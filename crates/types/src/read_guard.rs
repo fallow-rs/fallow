@@ -432,8 +432,10 @@ mod tests {
     use super::*;
 
     /// A path that leaves the canonical root and comes back through `..` is
-    /// refused, whether the entry outside exists or not.
+    /// refused, whether the entry outside exists or not. Windows applies `..`
+    /// by text before it opens a path, so the case exists on Unix only.
     #[test]
+    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_path_that_leaves_the_canonical_root_and_comes_back_is_refused() {
         let dir = tempfile::tempdir().unwrap();

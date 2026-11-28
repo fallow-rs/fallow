@@ -710,7 +710,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    /// Windows applies `..` by text before it opens a path, so the case
+    /// exists on Unix only.
     #[test]
+    #[cfg(unix)]
     fn tsconfig_reference_that_leaves_and_reenters_the_root_is_not_a_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("proj");

@@ -411,7 +411,10 @@ fn arithmetic_shift_does_not_hide_later_commands() {
     assert_eq!(commands, vec!["x=$((1 << 3))", "after-cli"]);
 }
 
+/// Windows applies `..` by text before it opens a path, so the case
+/// exists on Unix only.
 #[test]
+#[cfg(unix)]
 fn helper_path_that_leaves_and_reenters_the_project_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = dir.path().join("pkg");
@@ -424,7 +427,10 @@ fn helper_path_that_leaves_and_reenters_the_project_is_not_read() {
     assert_eq!(present, missing, "the answer must not depend on ../other");
 }
 
+/// Windows applies `..` by text before it opens a path, so the case
+/// exists on Unix only.
 #[test]
+#[cfg(unix)]
 fn directory_change_that_leaves_and_reenters_the_project_is_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = dir.path().join("pkg");
