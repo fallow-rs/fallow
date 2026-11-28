@@ -1275,7 +1275,8 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
         (
             "pushd and popd",
             "pushd ../../wt-c; popd; git commit".to_owned(),
-            vec![a],
+            // Like a `cd`, the `pushd` target is a candidate.
+            vec![a, c],
         ),
         (
             "cd $OLDPWD",
@@ -1560,6 +1561,121 @@ fn gate_follows_cd_steps_through_a_symlink_logically() {
         ),
     ];
     assert_cases(&trees, &cases);
+}
+
+/// The scan reads the words of `cd`, `pushd` and `popd` as the shell does:
+/// control bytes in a directory name, `cd` options, `-P`, a leading `~`, the
+/// directory stack, and a `cd` that fails and leaves the shell where it was.
+#[test]
+fn gate_reads_cd_words_options_and_the_directory_stack() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let (a, c, main) = (trees.a.as_path(), trees.c.as_path(), trees.main.as_path());
+    let session = trees.a.join("src");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::create_dir_all(trees.c.join("src")).unwrap();
+    for name in ["x\u{2}y", "x\u{3}y"] {
+        std::os::unix::fs::symlink(trees.c.join("src"), session.join(name)).unwrap();
+    }
+    let other = trees.root.join("other");
+    let pkg = other.join("pkg");
+    init_repo(&other);
+    init_repo(&pkg);
+    std::os::unix::fs::symlink(&pkg, trees.a.join("docs")).unwrap();
+    let proj = trees.root.join("home/proj");
+    init_repo(&proj);
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "byte 2 in a directory name",
+            "cd ./x\u{2}y && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "byte 3 in a directory name, then -C",
+            "cd ./x\u{3}y && git -c core.pager=cat -C .. commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "cd -P",
+            "cd -P ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path(), other.as_path()],
+        ),
+        (
+            "cd -L",
+            "cd -L ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd --",
+            "cd -- ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "pushd",
+            "pushd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "popd returns to the directory before pushd",
+            "pushd ../../wt-c; popd; git -c core.pager=cat -C ../../main commit -m x".to_owned(),
+            vec![a, c, main],
+        ),
+        (
+            "a failed cd leaves the shell where it was",
+            "cd ../gone; cd ../../wt-c; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "leading ~",
+            "cd ~/proj && git commit -m x".to_owned(),
+            vec![a, proj.as_path()],
+        ),
+        (
+            "quoted ~",
+            "cd '~/proj' && git commit -m x".to_owned(),
+            vec![a],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// A harness can start the shell in the physical session directory, and
+/// then `cd ..` goes to the physical parent. The gate audits both parents
+/// when the logical and the physical one differ.
+#[test]
+fn gate_follows_cd_from_both_forms_of_a_symlinked_session() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let outer = trees.root.join("outer");
+    let nest = trees.root.join("nest");
+    let inner = nest.join("inner");
+    init_repo(&outer);
+    init_repo(&nest);
+    init_repo(&inner);
+    let session = outer.join("rootlink");
+    std::os::unix::fs::symlink(&inner, &session).unwrap();
+    let run = run_gate(
+        &trees.gate,
+        &trees.main,
+        &trees.root.join("home"),
+        &command_payload(&session, "cd .. && git commit -m x"),
+    );
+    assert_eq!(
+        run.output.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+    assert_eq!(
+        run.audit_dirs,
+        [inner.as_path(), outer.as_path(), nest.as_path()],
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
 }
 
 /// A session directory through a symlink: `cd ..` goes to the parent of the
