@@ -1250,7 +1250,12 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
             format!("git -C {} commit -m x", bq.replace(' ', "\\ ")),
             vec![a],
         ),
-        ("cd and ;", format!("cd \"{bq}\"; git commit -m x"), vec![a]),
+        (
+            "cd and ;",
+            format!("cd \"{bq}\"; git commit -m x"),
+            // The quoted `cd` target is a candidate.
+            vec![a, trees.b.as_path()],
+        ),
         (
             "--git-dir and --work-tree",
             "git --git-dir=../../wt-c/.git --work-tree=../../wt-c commit".to_owned(),
@@ -1317,7 +1322,8 @@ fn gate_audits_the_session_tree_for_shell_forms() {
         (
             "line continuation",
             "git \\\n  -C ../../wt-c \\\n  commit -m x".to_owned(),
-            vec![a],
+            // A backslash and a new line join the lines, as in bash.
+            vec![a, c],
         ),
         (
             "bash -c",
@@ -1623,6 +1629,11 @@ fn gate_reads_cd_words_options_and_the_directory_stack() {
             vec![a, c, main],
         ),
         (
+            "pushd -n puts the directory on the stack for popd",
+            "pushd -n ../../wt-c; popd; git -c a=b -C ../main commit".to_owned(),
+            vec![a, c, main],
+        ),
+        (
             "a failed cd leaves the shell where it was",
             "cd ../gone; cd ../../wt-c; git commit -m x".to_owned(),
             vec![a, c],
@@ -1639,6 +1650,109 @@ fn gate_reads_cd_words_options_and_the_directory_stack() {
         ),
     ];
     assert_cases(&trees, &cases);
+}
+
+/// The scan reads a directory word as the shell does: quotes and escapes in
+/// the word, words before the `cd`, and a backslash at the end of a line.
+#[test]
+fn gate_reads_quoted_and_prefixed_cd_words() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let (a, b, c) = (trees.a.as_path(), trees.b.as_path(), trees.c.as_path());
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "double quotes around a blank",
+            "cd \"../../wt b\"; git commit -m x".to_owned(),
+            vec![a, b],
+        ),
+        (
+            "an escaped blank",
+            "cd ../../wt\\ b; git commit -m x".to_owned(),
+            vec![a, b],
+        ),
+        (
+            "quotes inside a word",
+            "cd ../../w\"t-c\"; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a variable directory, then a relative cd",
+            "cd \"$D\"; cd ../../wt-c; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "cd in an if",
+            "if cd ../../wt-c; then git commit -m x; fi".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "command cd",
+            "command cd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "an assignment and builtin before cd",
+            "FOO=1 builtin cd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a line continuation in a cd",
+            "cd \\\n  ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            // A backslash at the end of a comment does not join the lines.
+            "a comment that ends in a backslash",
+            "# note \\\ncd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a line continuation in a command with a comment",
+            "git \\\n  -C ../../wt-c commit -m x # note".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a quoted word in a long command",
+            format!("cd \"../../wt b\"; git commit -m x; : {}", "a".repeat(9000)),
+            vec![a, b],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// The scan follows at most 32 `cd` and `pushd` steps of one command, so the
+/// time to resolve the candidates stays bounded. A git write with more steps
+/// is blocked, and another command is not.
+#[test]
+fn gate_blocks_a_git_write_with_too_many_cd_steps() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let session = trees.a.join("src");
+    std::fs::create_dir_all(&session).unwrap();
+    let steps = "cd .; ".repeat(32);
+    for (command, code) in [
+        (format!("{steps}git commit -m x"), 0),
+        (format!("{steps}cd ../../wt-c; git commit -m x"), 2),
+        (format!("{steps}cd ..; ls"), 0),
+    ] {
+        let run = run_gate(
+            &trees.gate,
+            &trees.main,
+            &trees.root.join("home"),
+            &command_payload(&session, &command),
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(code), "stderr={stderr}");
+        assert_eq!(
+            code == 2,
+            stderr.contains("split the command"),
+            "stderr={stderr}"
+        );
+    }
 }
 
 /// A harness can start the shell in the physical session directory, and

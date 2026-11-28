@@ -45,6 +45,11 @@ GATE_SMALL_INPUT_LIMIT=8192
 # The longest command, in characters, for the quote-aware subshell scan. The
 # scan reads one character at a time, so its time grows only with the length.
 GATE_TRACK_LIMIT=8192
+# The most `cd` and `pushd` steps of one command that the scan follows. The
+# time to resolve the candidates grows with the square of the steps, so the
+# gate blocks a git write with more steps.
+GATE_CD_STEP_LIMIT=32
+GATE_CD_OVERFLOW=0
 GATE_NL=$'\n'
 
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
@@ -182,31 +187,47 @@ gate_step_path() {
 # and GATE_STEP_FAILED becomes 1. The git path goes physically, like the
 # chdir() of git. Returns 1 when $1 or the git path fails.
 gate_resolve_candidate() {
-  local back="$PWD" steps="${2%%"$GATE_REST_SEP"*}" rest="${2#*"$GATE_REST_SEP"}" step ok=0
+  local back="$PWD" base="$1" step ok=0
   RESOLVED=""
   GATE_STEP_FAILED=0
-  if CDPATH='' cd -L -- "$1" 2>/dev/null; then
+  gate_candidate_parts "$2"
+  set -- ${CANDIDATE_STEPS[@]+"${CANDIDATE_STEPS[@]}"}
+  if CDPATH='' cd -L -- "$base" 2>/dev/null; then
     ok=1
-    while [ -n "$steps" ]; do
-      step="${steps%%"$GATE_CD_SEP"*}"
-      case "$steps" in
-        *"$GATE_CD_SEP"*) steps="${steps#*"$GATE_CD_SEP"}" ;;
-        *) steps="" ;;
-      esac
+    for step in "$@"; do
       gate_step_path "${step:1}"
       CDPATH='' cd "-${step:0:1}" -- "$STEP_PATH" 2>/dev/null || GATE_STEP_FAILED=1
     done
-    case "$rest" in
+    step="$CANDIDATE_REST"
+    case "$step" in
       "" | /*) ;;
-      *) rest="./$rest" ;;
+      *) step="./$step" ;;
     esac
-    CDPATH='' cd -P -- "${rest:-.}" 2>/dev/null && RESOLVED="$PWD" || ok=0
+    CDPATH='' cd -P -- "${step:-.}" 2>/dev/null && RESOLVED="$PWD" || ok=0
   fi
   if ! CDPATH='' cd -- "$back" 2>/dev/null; then
     echo "fallow-gate: cannot return to $back, skipping audit." >&2
     exit 0
   fi
   [ "$ok" -eq 1 ]
+}
+
+# Sets CANDIDATE_STEPS to the `cd` steps of candidate $1 and CANDIDATE_REST
+# to its git path. A step is never empty, so a split at each tab finds them
+# all. The split and the offset take one pass over the text: a pattern such
+# as `${1#*x}` takes time that grows with the square of the length.
+gate_candidate_parts() {
+  local LC_ALL=C
+  local IFS="$GATE_CD_SEP" steps="${1%%"$GATE_REST_SEP"*}" noglob=0
+  CANDIDATE_REST="${1:${#steps}+1}"
+  case "$-" in
+    *f*) noglob=1 ;;
+  esac
+  set -f
+  # Intentional word splitting at tabs; globbing is disabled above.
+  # shellcheck disable=SC2206
+  CANDIDATE_STEPS=($steps)
+  [ "$noglob" -eq 1 ] || set +f
 }
 
 # Sets CANDIDATE_DIRS to the directories of candidate $3, from the session
@@ -231,12 +252,11 @@ gate_candidate_dirs() {
 # Sets CANDIDATE_TEXT to the parts of candidate $2 joined as text below the
 # directory $1. An absolute part starts the path again.
 gate_candidate_text() {
-  local steps="${2%%"$GATE_REST_SEP"*}" rest="${2#*"$GATE_REST_SEP"}" part
+  local part rest
   CANDIDATE_TEXT="$1"
-  steps="${steps:+$steps$GATE_CD_SEP}"
-  while [ -n "$steps" ]; do
-    part="${steps%%"$GATE_CD_SEP"*}"
-    steps="${steps#*"$GATE_CD_SEP"}"
+  gate_candidate_parts "$2"
+  rest="$CANDIDATE_REST"
+  for part in ${CANDIDATE_STEPS[@]+"${CANDIDATE_STEPS[@]}"}; do
     gate_step_path "${part:1}"
     case "$STEP_PATH" in
       /*) CANDIDATE_TEXT="$STEP_PATH" ;;
@@ -847,13 +867,98 @@ GIT_WRITE_CANDIDATES=()
 GATE_CD_SEP=$'\t'
 GATE_REST_SEP=$'\n'
 
+# Sets CD_WORD to the directory word that starts at $1, as the shell reads
+# it. The scan splits words at blanks, so a quoted or escaped blank spans more
+# words: the reader joins them with one space. Quotes and backslash escapes
+# go. An expansion or a pattern stays as text. Each pass takes the text up to
+# the next quote or backslash, so the time grows with the number of these
+# characters, not with each character. A word over GATE_TRACK_LIMIT
+# characters loses only one pair of outer quotes.
+gate_cd_word() {
+  local LC_ALL=C
+  local s="$1" out="" quote="" chunk c more
+  CD_WORD="$1"
+  case "$1" in
+    *[\"\'\\]*) ;;
+    *) return 0 ;;
+  esac
+  shift
+  while :; do
+    if [ $((${#out} + ${#s})) -gt "$GATE_TRACK_LIMIT" ]; then
+      case "$CD_WORD" in
+        \'*\' | \"*\") CD_WORD="${CD_WORD:1:${#CD_WORD}-2}" ;;
+      esac
+      return 0
+    fi
+    more=0
+    while [ -n "$s" ]; do
+      case "$quote" in
+        "'") chunk="${s%%\'*}" ;;
+        '"') chunk="${s%%[\"\\]*}" ;;
+        *) chunk="${s%%[\"\'\\]*}" ;;
+      esac
+      out+="$chunk"
+      s="${s:${#chunk}}"
+      [ -n "$s" ] || break
+      c="${s:0:1}"
+      s="${s:1}"
+      if [ "$c" != \\ ]; then
+        # A quote opens or closes the quoted part.
+        if [ -z "$quote" ]; then quote="$c"; else quote=""; fi
+      elif [ "$quote" = '"' ]; then
+        case "${s:0:1}" in
+          '$' | '`' | '"' | \\)
+            out+="${s:0:1}"
+            s="${s:1}"
+            ;;
+          *) out+="$c" ;;
+        esac
+      elif [ -n "$s" ]; then
+        out+="${s:0:1}"
+        s="${s:1}"
+      else
+        more=1
+      fi
+    done
+    [ -n "$quote" ] || [ "$more" -eq 1 ] || break
+    [ "$#" -gt 0 ] || break
+    out+=" "
+    s="$1"
+    shift
+  done
+  CD_WORD="$out"
+}
+
 # Adds the `cd`, `pushd` or `popd` command in "$@" to `cd_dir` and
 # `pushed_dirs` of is_git_write_command, and the new directory to the
-# candidates. A word that the scan cannot follow (`pushd -n`, `pushd +1`, a
-# `popd` with a word) changes nothing.
+# candidates. Assignments, `builtin`, `command`, `time` and the reserved
+# words that can start a command before a `cd` are skipped. A `pushd` or
+# `popd` that the scan cannot follow (`pushd +1`, a `popd` with a word)
+# changes nothing. A directory word with an expansion stays as text. When
+# no such directory exists, gate_resolve_candidate skips the step, so the
+# current directory counts. A step after GATE_CD_STEP_LIMIT sets
+# GATE_CD_OVERFLOW and changes nothing. The scan does not expand
+# variables, `~user`, `cd -`, CDPATH or a `set -P` of the shell.
 gate_scan_cd() {
-  local name="$1" mode=L raw word flags
+  local name mode=L word flags dir no_cd=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      if | then | elif | else | do | while | until | '{' | '!' | time | builtin | command | -p | [[:alpha:]_]*=*) shift ;;
+      *) break ;;
+    esac
+  done
+  case "${1:-}" in
+    cd | pushd | popd) name="$1" ;;
+    *) return 0 ;;
+  esac
   shift
+  if [ "$name" != popd ]; then
+    cd_steps=$((cd_steps + 1))
+    if [ "$cd_steps" -gt "$GATE_CD_STEP_LIMIT" ]; then
+      GATE_CD_OVERFLOW=1
+      return 0
+    fi
+  fi
   if [ "$name" = popd ]; then
     if [ "$#" -eq 0 ] && [ "${#pushed_dirs[@]}" -gt 0 ]; then
       cd_dir="${pushed_dirs[${#pushed_dirs[@]}-1]}"
@@ -863,34 +968,48 @@ gate_scan_cd() {
   fi
   while [ "$#" -gt 0 ]; do
     [ "$1" != -- ] || { shift; break; }
-    [ "$name" = cd ] || break
-    flags="${1#-}"
     case "$1" in
-      -?*) [ -z "${flags//[LPe@]/}" ] || break ;;
+      -?*) ;;
       *) break ;;
     esac
-    flags="${flags//[e@]/}"
-    [ -z "$flags" ] || mode="${flags: -1}"
+    if [ "$name" = pushd ]; then
+      [ "$1" = -n ] || break
+      no_cd=1
+    else
+      flags="${1#-}"
+      [ -z "${flags//[LPe@]/}" ] || break
+      flags="${flags//[e@]/}"
+      [ -z "$flags" ] || mode="${flags: -1}"
+    fi
     shift
   done
   [ "$#" -gt 0 ] || return 0
-  raw="$1"
   if [ "$name" = pushd ]; then
-    case "$raw" in
+    case "$1" in
       [-+]*) return 0 ;;
     esac
-    pushed_dirs+=("$cd_dir")
   fi
-  word="$(gate_unquote "$raw")"
-  case "$raw" in
+  gate_cd_word "$@"
+  word="$CD_WORD"
+  case "$1" in
     \~*) ;;
     *) case "$word" in \~*) word="./$word" ;; esac ;;
   esac
   case "$word" in
-    /* | \~ | \~/*) cd_dir="$mode$word" ;;
-    *) cd_dir="${cd_dir:+$cd_dir$GATE_CD_SEP}$mode$word" ;;
+    /* | \~ | \~/*) dir="$mode$word" ;;
+    *) dir="${cd_dir:+$cd_dir$GATE_CD_SEP}$mode$word" ;;
   esac
-  GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP")
+  GIT_WRITE_CANDIDATES+=("$dir$GATE_REST_SEP")
+  if [ "$name" = pushd ]; then
+    # `pushd -n` puts the directory below the current one on the stack, so
+    # the next `popd` goes there.
+    if [ "$no_cd" -eq 1 ]; then
+      pushed_dirs+=("$dir")
+      return 0
+    fi
+    pushed_dirs+=("$cd_dir")
+  fi
+  cd_dir="$dir"
 }
 
 gate_unquote() {
@@ -981,7 +1100,8 @@ gate_git_word() {
 
 is_git_write_command() {
   local cmd="$1" segment cd_dir="" dir value found=1 track=1 separators=';|&'
-  local open_mark=$'\001(' close_mark=$'\001)'
+  local open_mark=$'\001(' close_mark=$'\001)' reset_mark=$'\001R' joined=""
+  local cd_steps=0
   local -a saved_dirs=() pushed_dirs=()
   GIT_WRITE_CANDIDATES=()
   # Each `cd` target is an audit candidate, also a `cd` in a subshell. A `cd`
@@ -991,16 +1111,38 @@ is_git_write_command() {
   # a `#`, a `case` or a here-document, has no quote-aware scan: there each
   # parenthesis is only a separator, and the directory stays.
   [ "${#cmd}" -le "$GATE_TRACK_LIMIT" ] || track=0
+  # A backslash before a new line joins the lines, but not in a comment or
+  # in single quotes. The scan reads the command as written and again with
+  # the lines joined, and each reading adds its candidates. A pair of
+  # backslashes is one escaped backslash, so it moves aside first.
+  if [ "$track" -eq 1 ]; then
+    case "$cmd" in
+      *\\$'\n'*)
+        joined="${cmd//\\\\/$'\002'}"
+        joined="${joined//\\$'\n'/}"
+        joined="${joined//$'\002'/\\\\}"
+        ;;
+    esac
+  fi
   case "$cmd" in
     *"\$'"* | *'#'* | *case* | *'<<'*) track=0 ;;
   esac
   if [ "$track" -eq 1 ]; then
     cmd="$(gate_mark_subshells "$cmd" "$open_mark" "$close_mark")"
+    [ -z "$joined" ] || joined="$(gate_mark_subshells "$joined" "$open_mark" "$close_mark")"
   else
     separators=';|&()'
   fi
+  [ -z "$joined" ] || cmd="$cmd$GATE_NL$reset_mark$GATE_NL$joined"
   # Control operators separate simple commands; each becomes its own line.
   while IFS= read -r segment; do
+    if [ "$segment" = "$reset_mark" ]; then
+      cd_dir=""
+      cd_steps=0
+      saved_dirs=()
+      pushed_dirs=()
+      continue
+    fi
     if [ "$segment" = "$open_mark" ]; then
       saved_dirs+=("$cd_dir")
       continue
@@ -1016,7 +1158,9 @@ is_git_write_command() {
     # shellcheck disable=SC2086
     set -- $segment
     case "${1:-}" in
-      cd | pushd | popd) gate_scan_cd "$@" ;;
+      cd | pushd | popd | if | then | elif | else | do | while | until | '{' | '!' | time | builtin | command | [[:alpha:]_]*=*)
+        gate_scan_cd "$@"
+        ;;
     esac
     while [ "$#" -gt 0 ]; do
       if ! gate_git_word "$1"; then
@@ -1253,6 +1397,13 @@ fi
 set +f
 if [ "$GIT_WRITE" -eq 0 ]; then
   gate_skip_not_git_write
+fi
+if [ "$GATE_CD_OVERFLOW" -eq 1 ]; then
+  {
+    echo "fallow-gate: blocked: the command has more than $GATE_CD_STEP_LIMIT cd or pushd steps, so the gate cannot follow the directory of the git write."
+    echo "fallow-gate: split the command."
+  } >&2
+  exit 2
 fi
 GATE_CANDIDATE_BASE="$PWD"
 GATE_CANDIDATE_TEXT_BASE="$PWD"
