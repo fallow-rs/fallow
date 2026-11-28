@@ -6,15 +6,22 @@
 //! cancel, protocol error) drops its process: the drop kills the process tree
 //! on a background thread, and a background thread starts the next idle
 //! process.
+//!
+//! A process that the server no longer needs but that did nothing wrong (the
+//! idle process at the end of the server, a process that asked for a
+//! replacement) gets a close of its stdin and ends by itself. The server kills
+//! it only when it is still running after [`EXIT_GRACE`]. A kill during the
+//! normal exit can cut the exit work of the process, such as the write of a
+//! coverage profile.
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fallow_process::{
     ChildCleanup, ProcessTree, cleanup_std_child, configure_std_command,
@@ -37,6 +44,13 @@ const MCP_SERVER_SUBCOMMAND: &str = "mcp-server";
 /// cap only keeps a defect in the snippet process from growing the server
 /// memory without limit.
 const MAX_WORKER_LINE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How long a snippet process may take to end by itself after the close of
+/// its stdin, before the server kills it.
+const EXIT_GRACE: Duration = Duration::from_secs(1);
+
+/// How often the server checks whether a closed snippet process has ended.
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 /// The error of a snippet process that closed its pipes.
 pub(super) const ENDED_WITHOUT_RESULT: &str = "code mode snippet process ended without a result";
@@ -104,12 +118,17 @@ impl CodeModeWorker {
     }
 
     /// Keep `process` as the idle snippet process. When the pool already has
-    /// one, `process` is dropped.
+    /// one, `process` is closed.
     pub(super) fn give_back(&self, process: WorkerProcess) {
-        if let Ok(mut slot) = self.pool.idle.lock()
-            && slot.is_none()
-        {
+        let Ok(mut slot) = self.pool.idle.lock() else {
+            process.close_in_background();
+            return;
+        };
+        if slot.is_none() {
             *slot = Some(process);
+        } else {
+            drop(slot);
+            process.close_in_background();
         }
     }
 
@@ -133,7 +152,9 @@ impl CodeModeWorker {
     #[cfg(all(test, unix))]
     pub(super) fn discard_idle(&self) {
         let idle = self.pool.idle.lock().ok().and_then(|mut slot| slot.take());
-        drop(idle);
+        if let Some(process) = idle {
+            process.close();
+        }
     }
 
     #[cfg(test)]
@@ -188,6 +209,22 @@ impl CodeModeWorker {
             messages,
             ready: false,
         })
+    }
+}
+
+/// The end of the server closes the idle snippet process. The wait is part of
+/// the end of the server: the process must end before the server process
+/// does, because on Linux the end of the server kills it.
+impl Drop for Pool {
+    fn drop(&mut self) {
+        let idle = self
+            .idle
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(process) = idle {
+            process.close();
+        }
     }
 }
 
@@ -311,23 +348,80 @@ impl WorkerProcess {
     pub(super) fn is_ready(&self) -> bool {
         self.ready
     }
-}
 
-impl Drop for WorkerProcess {
-    fn drop(&mut self) {
-        self.lines = None;
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        let tree = self.tree.take();
-        let cleanup = move || log_cleanup_errors(&cleanup_std_child(tree.as_ref(), &mut child));
-        if let Err(error) = thread::Builder::new()
-            .name("code-mode-cleanup".to_string())
-            .spawn(cleanup)
-        {
-            tracing::warn!(%error, "code mode could not start a cleanup thread");
+    /// Close the stdin of the process, so that it ends by itself, and wait
+    /// for that end for at most [`EXIT_GRACE`]. Then kill what is left of the
+    /// process tree.
+    fn close(mut self) {
+        if let Some(end) = self.end(EXIT_GRACE) {
+            end();
         }
     }
+
+    /// [`Self::close`] on a background thread.
+    pub(super) fn close_in_background(mut self) {
+        if let Some(end) = self.end(EXIT_GRACE) {
+            run_cleanup_thread(end);
+        }
+    }
+
+    /// Close the stdin and take the process out of `self`. The returned
+    /// function waits up to `grace` for the process to end by itself, then
+    /// kills its tree and reaps it.
+    fn end(&mut self, grace: Duration) -> Option<impl FnOnce() + Send + 'static> {
+        self.lines = None;
+        let mut child = self.child.take()?;
+        let tree = self.tree.take();
+        Some(move || {
+            wait_for_exit(&mut child, tree.as_ref(), grace);
+            log_cleanup_errors(&cleanup_std_child(tree.as_ref(), &mut child));
+        })
+    }
+}
+
+/// Drop kills the process tree at once, on a background thread. The server
+/// drops a process when it stops a snippet: at the deadline, at a cancel, or
+/// at a protocol error.
+impl Drop for WorkerProcess {
+    fn drop(&mut self) {
+        if let Some(end) = self.end(Duration::ZERO) {
+            run_cleanup_thread(end);
+        }
+    }
+}
+
+fn run_cleanup_thread(cleanup: impl FnOnce() + Send + 'static) {
+    if let Err(error) = thread::Builder::new()
+        .name("code-mode-cleanup".to_string())
+        .spawn(cleanup)
+    {
+        tracing::warn!(%error, "code mode could not start a cleanup thread");
+    }
+}
+
+/// Wait up to `grace` for `child` to end.
+fn wait_for_exit(child: &mut Child, tree: Option<&ProcessTree>, grace: Duration) {
+    let deadline = Instant::now() + grace;
+    while !has_exited(child, tree) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        thread::sleep(left.min(EXIT_POLL_INTERVAL));
+    }
+}
+
+/// Whether `child` ended. A check that fails counts as an end, so the cleanup
+/// that follows runs at once.
+fn has_exited(child: &mut Child, tree: Option<&ProcessTree>) -> bool {
+    // On Unix the leader stays unreaped, so its process group ID stays
+    // reserved for the kill of the rest of the tree.
+    #[cfg(unix)]
+    if let Some(tree) = tree {
+        return tree.has_exited_without_reaping().unwrap_or(true);
+    }
+    let _ = tree;
+    !matches!(child.try_wait(), Ok(None))
 }
 
 /// How long the next wait may take: up to [`CANCEL_POLL_INTERVAL`], and not

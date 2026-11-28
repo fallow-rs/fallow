@@ -10,11 +10,13 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 const WORKER_FLAG: &str = "--code-mode-worker";
 const PROTOCOL: u32 = 1;
+
+/// How long a snippet process may take to end after it refused a start.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn start_line(protocol: u32, code: &str, timeout_ms: u64) -> String {
     let start = serde_json::json!({
@@ -59,8 +61,19 @@ fn a_snippet_process_refuses_a_start_of_another_protocol() {
         "{done}"
     );
     drop(stdin);
-    let _ = child.kill();
-    let _ = child.wait();
+    let give_up = Instant::now() + EXIT_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll the snippet process") {
+            break status;
+        }
+        if Instant::now() > give_up {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the snippet process did not end {EXIT_TIMEOUT:?} after a refused start");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(2), "{status}");
 }
 
 /// A snippet process inside a long builtin call must end soon after its server
