@@ -105,12 +105,13 @@ pub(super) fn parse_tsconfig_references_with_diagnostics(
         };
         let cleaned = raw_path.strip_prefix("./").unwrap_or(raw_path);
         let candidate = root.join(cleaned);
-        if candidate.is_dir() {
-            results.push(candidate);
-            continue;
-        }
-
-        if candidate.is_file() {
+        // Each step must stay inside the root, so a reference that leaves
+        // the root and comes back through `..` gets the same answer whether
+        // the entry outside exists or not.
+        if fallow_types::read_guard::is_inside_root(root, &candidate) {
+            if candidate.is_dir() {
+                results.push(candidate);
+            }
             continue;
         }
         // Only a reference that stays inside the root, and names nothing
@@ -707,6 +708,25 @@ mod tests {
         assert!(refs.iter().any(|p| p.ends_with("packages/ui")));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    /// Windows applies `..` by text before it opens a path, so the case
+    /// exists on Unix only.
+    #[test]
+    #[cfg(unix)]
+    fn tsconfig_reference_that_leaves_and_reenters_the_root_is_not_a_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{ "references": [{ "path": "../other/../proj/pkg" }] }"#,
+        )
+        .unwrap();
+        let missing = parse_tsconfig_references(&root);
+        std::fs::create_dir_all(dir.path().join("other")).unwrap();
+        assert_eq!(parse_tsconfig_references(&root), missing);
+        assert!(missing.is_empty());
     }
 
     #[test]

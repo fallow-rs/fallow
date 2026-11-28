@@ -130,6 +130,13 @@ pub fn is_inside_root(root: &Path, path: &Path) -> bool {
     resolve_below(root, &canonical_root, path).is_ok()
 }
 
+/// [`is_inside_root`] for a `canonical_root` that is already resolved, so
+/// the check does not resolve the root again.
+#[must_use]
+pub fn is_inside_canonical_root(canonical_root: &Path, path: &Path) -> bool {
+    resolve_below(canonical_root, canonical_root, path).is_ok()
+}
+
 /// Read `path` in full when it resolves inside `root`, is a regular file and
 /// has at most `max_bytes` bytes. A relative `path` is taken relative to
 /// `root`. Use [`DEFAULT_MAX_READ_BYTES`] when no other limit applies.
@@ -423,6 +430,24 @@ fn into_string(path: &Path, bytes: Vec<u8>) -> Result<String, ReadRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path that leaves the canonical root and comes back through `..` is
+    /// refused, whether the entry outside exists or not. Windows applies `..`
+    /// by text before it opens a path, so the case exists on Unix only.
+    #[test]
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_path_that_leaves_the_canonical_root_and_comes_back_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = canonicalize(dir.path()).unwrap();
+        let root = outer.join("root");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let reentry = root.join("../other/../root/sub");
+        assert!(is_inside_canonical_root(&root, &root.join("sub")));
+        assert!(!is_inside_canonical_root(&root, &reentry));
+        std::fs::create_dir(outer.join("other")).unwrap();
+        assert!(!is_inside_canonical_root(&root, &reentry));
+    }
 
     /// The checked open does not wait for a FIFO writer, and the check of
     /// the opened file refuses what is not a regular file.

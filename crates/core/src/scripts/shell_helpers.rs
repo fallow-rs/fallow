@@ -191,7 +191,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
             HelperBase::Directory(dir) => dir.as_str(),
             HelperBase::Unknown => return None,
         };
-        let base = project_root.join(dir).canonicalize().ok()?;
+        let base = canonical_inside(&project_root, &project_root.join(dir))?;
         Some(Self {
             root,
             bin_map,
@@ -354,8 +354,8 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         {
             return None;
         }
-        let dir = start.join(rest).canonicalize().ok()?;
-        (dir.is_dir() && dir.starts_with(&self.project_root)).then_some(dir)
+        let dir = canonical_inside(&self.project_root, &start.join(rest))?;
+        dir.is_dir().then_some(dir)
     }
 
     /// Return the project-local shell helper that `cmd` runs from `cwd`, as
@@ -368,7 +368,7 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         } else {
             return None;
         };
-        let path = cwd.join(candidate).canonicalize().ok()?;
+        let path = canonical_inside(&self.project_root, &cwd.join(candidate))?;
         let in_dependency = path
             .strip_prefix(&self.project_root)
             .ok()?
@@ -379,6 +379,28 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
         }
         (!direct || is_shell_helper(&path)).then_some(path)
     }
+}
+
+/// The canonical form of `path` when it resolves inside the canonical
+/// `project_root`.
+///
+/// The step-by-step check applies to a path with a `..` step: each step
+/// must stay inside the root, so a path that leaves the root and comes back
+/// through `..` is refused, and the answer does not depend on entries
+/// outside the root. A path without a `..` step gets only the check of where
+/// it ends, which keeps the common case at one resolve. A link target that
+/// leaves the root and comes back, with no `..` in the path text, is thus
+/// checked only where it ends. No file outside the root is read in that
+/// case.
+fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
+    let steps_up = path
+        .components()
+        .any(|component| component == std::path::Component::ParentDir);
+    if steps_up && !fallow_types::read_guard::is_inside_canonical_root(project_root, path) {
+        return None;
+    }
+    let canonical = path.canonicalize().ok()?;
+    canonical.starts_with(project_root).then_some(canonical)
 }
 
 /// Whether a file that runs as its own command is a shell script: it has a
