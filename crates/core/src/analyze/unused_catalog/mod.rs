@@ -84,6 +84,7 @@ use super::package_manager::{
 
 mod suppressions;
 
+use crate::discover::project_read::read_project_file;
 use suppressions::suppressed_yaml_catalog_entries;
 
 const PNPM_WORKSPACE_FILE: &str = "pnpm-workspace.yaml";
@@ -200,7 +201,7 @@ fn gather_nested_pnpm_catalog_state(
     can_prove_unused: bool,
 ) -> Option<PnpmCatalogState> {
     let yaml_path = project.join(PNPM_WORKSPACE_FILE);
-    let yaml_source = std::fs::read_to_string(&yaml_path).ok()?;
+    let yaml_source = read_project_file(root, &yaml_path)?;
     let data = match parse_pnpm_catalog_data(&yaml_source) {
         Ok(data) => data,
         Err(error) => {
@@ -247,7 +248,7 @@ fn gather_pnpm_catalog_state(
 ) -> Option<PnpmCatalogState> {
     let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
     let (data, source_path, suppressed_entry_lines) =
-        if let Ok(yaml_source) = std::fs::read_to_string(&yaml_path) {
+        if let Some(yaml_source) = read_project_file(&config.root, &yaml_path) {
             let data = match parse_pnpm_catalog_data(&yaml_source) {
                 Ok(data) => data,
                 Err(error) => {
@@ -695,8 +696,7 @@ fn pnpm_override_sources(root: &Path) -> Vec<(PnpmOverrideData, PathBuf)> {
 
     let yaml_path = root.join(PNPM_WORKSPACE_FILE);
     if !yaml_ignored
-        && let Some(data) = std::fs::read_to_string(&yaml_path)
-            .ok()
+        && let Some(data) = read_project_file(root, &yaml_path)
             .and_then(|source| parse_pnpm_workspace_overrides(&source).ok())
     {
         sources.push((data, yaml_path));

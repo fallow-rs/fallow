@@ -346,6 +346,9 @@ mod non_loading_edges;
 mod pnpm_package_json_overrides_version;
 #[path = "integration_test/pnpm_workspace_layout_diagnostics.rs"]
 mod pnpm_workspace_layout_diagnostics;
+#[cfg(unix)]
+#[path = "integration_test/pnpm_workspace_link_out_of_project.rs"]
+mod pnpm_workspace_link_out_of_project;
 #[path = "integration_test/pnpm_workspace_overrides_precedence.rs"]
 mod pnpm_workspace_overrides_precedence;
 #[path = "integration_test/pnpmfile_hooks.rs"]
