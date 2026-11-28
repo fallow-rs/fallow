@@ -1,0 +1,3 @@
+### Fixed
+
+- **The commit gate follows `cd` steps the way the shell does.** The shell resolves `..` in a `cd` from the path it used, also through a symlink. The gate resolved the `cd` directories of a git write from the physical path. After `cd docs && cd ..` with `docs` a symlink, the gate audited the parent of the link target, a tree that the command does not reach. From a session directory that is a symlink, `cd .. && git commit` commits in the parent of the link, and the gate did not audit that tree. The gate now resolves `cd` steps logically and the `-C`, `--work-tree` and `--git-dir` paths of git physically, as git does.

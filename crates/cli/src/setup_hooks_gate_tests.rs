@@ -1521,6 +1521,80 @@ fn gate_resolves_the_strict_target_physically() {
     assert_cases(&trees, &cases);
 }
 
+/// The shell follows `cd ..` logically: after `cd docs` through a symlink,
+/// `cd ..` returns to the directory of the link, not to the parent of its
+/// target. Git follows `-C ..` physically. The audit follows the same
+/// directories as the command.
+#[test]
+fn gate_follows_cd_steps_through_a_symlink_logically() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let a = trees.a.as_path();
+    let other = trees.root.join("other");
+    let pkg = other.join("pkg");
+    init_repo(&other);
+    init_repo(&pkg);
+    std::os::unix::fs::symlink(&pkg, trees.a.join("docs")).unwrap();
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "cd back out of a symlink",
+            "cd ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd back out of a symlink with ;",
+            "cd ../docs; cd ..; git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd through a symlink and back in one step",
+            "cd ../docs/.. && git commit -m x".to_owned(),
+            vec![a],
+        ),
+        (
+            "-C .. after a cd through a symlink",
+            "cd ../docs && git -c core.pager=cat -C .. commit -m x".to_owned(),
+            vec![a, pkg.as_path(), other.as_path()],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// A session directory through a symlink: `cd ..` goes to the parent of the
+/// link, so the gate audits the tree there.
+#[test]
+fn gate_follows_cd_from_a_symlinked_session_logically() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let outer = trees.root.join("outer");
+    init_repo(&outer);
+    std::fs::create_dir_all(trees.a.join("src")).unwrap();
+    let session = outer.join("link");
+    std::os::unix::fs::symlink(trees.a.join("src"), &session).unwrap();
+    let run = run_gate(
+        &trees.gate,
+        &trees.main,
+        &trees.root.join("home"),
+        &command_payload(&session, "cd .. && git commit -m x"),
+    );
+    assert_eq!(
+        run.output.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+    assert_eq!(
+        run.audit_dirs,
+        [trees.a.as_path(), outer.as_path()],
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+}
+
 /// A strict command into another part of the same work tree must not move
 /// the audit: `git commit` commits the whole index. Only git decides whether
 /// a target is another work tree. Here the install root is below the git
@@ -1591,8 +1665,8 @@ fn gate_keeps_the_session_audit_inside_the_same_work_tree() {
 
 /// `git -C` changes the directory with chdir(), so `link/..` is the parent
 /// of the link target, not the directory that holds the link. A `cd` resolves
-/// `..` logically, so `cd ./link/..` is not strict: the session tree stays in
-/// the audit, and the physical candidate only adds an audit.
+/// `..` logically, so `cd ./link/..` stays in the session directory: the
+/// command reaches no other tree, and the gate audits only the session tree.
 #[test]
 fn gate_resolves_git_c_physically_through_a_symlink() {
     if skip_without_tools() {
@@ -1612,7 +1686,7 @@ fn gate_resolves_git_c_physically_through_a_symlink() {
         (
             "cd link/..",
             "cd ./link/.. && git commit -m x".to_owned(),
-            vec![trees.a.as_path(), trees.c.as_path()],
+            vec![trees.a.as_path()],
         ),
     ];
     assert_cases(&trees, &cases);

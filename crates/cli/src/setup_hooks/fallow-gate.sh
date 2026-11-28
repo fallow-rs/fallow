@@ -161,6 +161,60 @@ gate_resolve_dir() {
   fi
 }
 
+# Sets RESOLVED to the physical path of the directory that the git write
+# candidate $2 names, from the directory $1 as the shell names it. The `cd`
+# steps go logically, like the `cd` of the shell, and the git path goes
+# physically, like the chdir() of git. A relative word gets `./`, so CDPATH,
+# `-` and `~` keep their plain meaning. Returns 1 when a step fails.
+gate_resolve_candidate() {
+  local back="$PWD" steps="${2%%"$GATE_REST_SEP"*}" rest="${2#*"$GATE_REST_SEP"}" step ok=0
+  RESOLVED=""
+  if CDPATH='' cd -L -- "$1" 2>/dev/null; then
+    ok=1
+    while [ "$ok" -eq 1 ] && [ -n "$steps" ]; do
+      step="${steps%%"$GATE_CD_SEP"*}"
+      case "$steps" in
+        *"$GATE_CD_SEP"*) steps="${steps#*"$GATE_CD_SEP"}" ;;
+        *) steps="" ;;
+      esac
+      case "$step" in
+        /*) ;;
+        *) step="./$step" ;;
+      esac
+      CDPATH='' cd -L -- "$step" 2>/dev/null || ok=0
+    done
+    if [ "$ok" -eq 1 ]; then
+      case "$rest" in
+        "" | /*) ;;
+        *) rest="./$rest" ;;
+      esac
+      CDPATH='' cd -P -- "${rest:-.}" 2>/dev/null && RESOLVED="$PWD" || ok=0
+    fi
+  fi
+  if ! CDPATH='' cd -- "$back" 2>/dev/null; then
+    echo "fallow-gate: cannot return to $back, skipping audit." >&2
+    exit 0
+  fi
+  [ "$ok" -eq 1 ]
+}
+
+# Sets CANDIDATE_TEXT to the parts of candidate $2 joined as text below the
+# directory $1. An absolute part starts the path again.
+gate_candidate_text() {
+  local rest="$2${GATE_CD_SEP}" part
+  CANDIDATE_TEXT="$1"
+  rest="${rest//"$GATE_REST_SEP"/$GATE_CD_SEP}"
+  while [ -n "$rest" ]; do
+    part="${rest%%"$GATE_CD_SEP"*}"
+    rest="${rest#*"$GATE_CD_SEP"}"
+    case "$part" in
+      "") ;;
+      /*) CANDIDATE_TEXT="$part" ;;
+      *) CANDIDATE_TEXT="$CANDIDATE_TEXT/$part" ;;
+    esac
+  done
+}
+
 # Returns 0 when path $1 is directory $2 or a path below it, in any letter
 # case.
 gate_inside() {
@@ -745,7 +799,15 @@ gate_read_input() {
 # `GIT_DIR` prefixes). The word split is simple, so a candidate can
 # be wrong. A candidate only adds an audit: the session tree is audited too,
 # unless gate_allowlisted_target below proves the target.
+#
+# A candidate keeps two parts, joined by GATE_REST_SEP: the words of the `cd`
+# steps before the git command, joined by GATE_CD_SEP, and the path that git
+# follows from there. The shell follows a `cd` step logically (`docs/..` is
+# the directory of `docs`, also when `docs` is a symlink), and git follows its
+# path physically, so gate_resolve_candidate resolves each part the same way.
 GIT_WRITE_CANDIDATES=()
+GATE_CD_SEP=$'\002'
+GATE_REST_SEP=$'\003'
 
 gate_unquote() {
   local word="$1"
@@ -870,21 +932,25 @@ is_git_write_command() {
     # shellcheck disable=SC2086
     set -- $segment
     if [ "$#" -ge 2 ] && [ "$1" = cd ]; then
-      cd_dir="$(gate_join "$cd_dir" "$(gate_unquote "$2")")"
-      GIT_WRITE_CANDIDATES+=("$cd_dir")
+      value="$(gate_unquote "$2")"
+      case "$value" in
+        /*) cd_dir="$value" ;;
+        *) cd_dir="${cd_dir:+$cd_dir$GATE_CD_SEP}$value" ;;
+      esac
+      GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP")
     fi
     while [ "$#" -gt 0 ]; do
       if ! gate_git_word "$1"; then
         # A git location prefix names a candidate too.
         case "$1" in
           GIT_WORK_TREE=?*)
-            GIT_WRITE_CANDIDATES+=("$(gate_join "$cd_dir" "$(gate_unquote "${1#*=}")")")
+            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_unquote "${1#*=}")")
             ;;
           GIT_DIR=?*)
             value="$(gate_unquote "${1#*=}")"
             value="${value%/}"
             if [ "${value##*/}" = .git ]; then
-              GIT_WRITE_CANDIDATES+=("$(gate_join "$cd_dir" "$(gate_parent "$value")")")
+              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_parent "$value")")
             fi
             ;;
         esac
@@ -892,13 +958,13 @@ is_git_write_command() {
         continue
       fi
       shift
-      dir="$cd_dir"
+      dir=""
       while [ "$#" -gt 0 ]; do
         value="${2:-}"
         case "$1" in
           commit | push)
             found=0
-            [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
+            [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
             break
             ;;
           -C | --work-tree | --git-dir)
@@ -924,7 +990,7 @@ is_git_write_command() {
             # An expansion, a brace or a glob can make the subcommand a
             # write (`git c{o,}mmit`, `git co${x}mit`).
             found=0
-            [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
+            [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
             break
             ;;
           *)
@@ -934,11 +1000,11 @@ is_git_write_command() {
         esac
         case "$1" in
           -C) dir="$(gate_join "$dir" "$value")" ;;
-          --work-tree) GIT_WRITE_CANDIDATES+=("$(gate_join "$dir" "$value")") ;;
+          --work-tree) GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$value")") ;;
           --git-dir)
             value="${value%/}"
             if [ "${value##*/}" = .git ]; then
-              GIT_WRITE_CANDIDATES+=("$(gate_join "$dir" "$(gate_parent "$value")")")
+              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$(gate_parent "$value")")")
             fi
             ;;
         esac
@@ -1110,11 +1176,20 @@ if [ "$GIT_WRITE" -eq 0 ]; then
   gate_skip_not_git_write
 fi
 GATE_CANDIDATE_BASE="$PWD"
+GATE_CANDIDATE_TEXT_BASE="$PWD"
 if [ -n "$SESSION_CWD" ] && gate_resolve_dir "$SESSION_CWD"; then
-  GATE_CANDIDATE_BASE="$RESOLVED"
+  GATE_CANDIDATE_BASE="$SESSION_CWD"
+  GATE_CANDIDATE_TEXT_BASE="$RESOLVED"
 fi
 for GATE_CANDIDATE in ${GIT_WRITE_CANDIDATES[@]+"${GIT_WRITE_CANDIDATES[@]}"}; do
-  gate_exclude_target "$(gate_join "$GATE_CANDIDATE_BASE" "$GATE_CANDIDATE")"
+  if gate_resolve_candidate "$GATE_CANDIDATE_BASE" "$GATE_CANDIDATE"; then
+    gate_exclude_target "$RESOLVED"
+  else
+    # A directory that the command can still create keeps the tree of its
+    # text path out of PATH.
+    gate_candidate_text "$GATE_CANDIDATE_TEXT_BASE" "$GATE_CANDIDATE"
+    gate_exclude_target "$CANDIDATE_TEXT"
+  fi
 done
 # A JSON reader that the gate found before the targets were known can lie in
 # a target tree. The check runs before the next reader probe.
@@ -1536,8 +1611,8 @@ else
   fi
   if [ "${#GIT_WRITE_CANDIDATES[@]}" -gt 0 ]; then
     for CANDIDATE in "${GIT_WRITE_CANDIDATES[@]}"; do
-      CANDIDATE="$(gate_join "$BASE_DIR" "$CANDIDATE")"
-      CANDIDATE_DIR="$(CDPATH='' cd -P "$CANDIDATE" 2>/dev/null && pwd -P)" || continue
+      gate_resolve_candidate "$LOGICAL_BASE" "$CANDIDATE" || continue
+      CANDIDATE_DIR="$RESOLVED"
       gate_exclude_target "$CANDIDATE_DIR"
       if gate_other_work_tree "$CANDIDATE_DIR"; then
         add_audit_root "$CANDIDATE_DIR"
