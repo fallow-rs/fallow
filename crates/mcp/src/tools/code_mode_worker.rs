@@ -260,7 +260,7 @@ fn execute_isolated_in(
     match run_snippet(&mut process, &start, &mut host, deadlines) {
         Ok(done) => {
             if done.replace {
-                drop(process);
+                process.close_in_background();
                 worker.refill_in_background();
             } else {
                 worker.give_back(process);
@@ -1118,6 +1118,83 @@ mod tests {
             "the cancel, not the deadline, must end the wait: {:?}",
             started.elapsed()
         );
+    }
+
+    /// A snippet process that answers one snippet, and after the close of its
+    /// stdin waits 0.3 s and then creates `marker`. The wait stands for the
+    /// work of a normal exit, such as the write of a coverage profile.
+    #[cfg(unix)]
+    fn process_with_a_slow_exit(marker: &Path, replace: bool) -> CodeModeWorker {
+        let ready = format!(
+            r#"{{"kind":"ready","protocol":{PROTOCOL_VERSION},"version":"{BUILD_VERSION}"}}"#
+        );
+        let done = format!(r#"{{"kind":"done","ok":true,"output":"done","replace":{replace}}}"#);
+        let script = format!(
+            "printf '%s\\n' '{ready}'; read start; printf '%s\\n' '{done}'; \
+             while read line; do :; done; sleep 0.3; : > '{}'",
+            marker.display()
+        );
+        CodeModeWorker::with_args(PathBuf::from("/bin/sh"), &["-c", &script])
+    }
+
+    /// The end of the server closes the stdin of the idle snippet process. The
+    /// process must end by itself, and the server must not kill it.
+    #[cfg(unix)]
+    #[test]
+    fn the_idle_snippet_process_ends_by_itself_when_the_server_ends() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("ended");
+        let worker = process_with_a_slow_exit(&marker, false);
+        run(&worker, "return 1;", 5_000, dir.path()).expect("snippet");
+        assert!(worker.idle_pid().is_some(), "the process stays idle");
+        drop(worker);
+        assert!(marker.is_file(), "the idle process must end by itself");
+    }
+
+    /// A snippet process that asked for a replacement ends by itself after the
+    /// server closes its stdin.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_snippet_process_ends_by_itself() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("ended");
+        let worker = process_with_a_slow_exit(&marker, true);
+        run(&worker, "return 1;", 5_000, dir.path()).expect("snippet");
+        let started = Instant::now();
+        while !marker.is_file() && started.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.is_file(), "the replaced process must end by itself");
+    }
+
+    /// A process that does not end after the close of its stdin must not hold
+    /// the end of the server for longer than the exit grace.
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_snippet_process_that_ignores_the_close_is_killed() {
+        let cwd = tempfile::tempdir().expect("tempdir");
+        let ready = format!(
+            r#"{{"kind":"ready","protocol":{PROTOCOL_VERSION},"version":"{BUILD_VERSION}"}}"#
+        );
+        let done = r#"{"kind":"done","ok":true,"output":"done"}"#;
+        let script =
+            format!("printf '%s\\n' '{ready}'; read start; printf '%s\\n' '{done}'; sleep 30");
+        let worker = CodeModeWorker::with_args(PathBuf::from("/bin/sh"), &["-c", &script]);
+        run(&worker, "return 1;", 5_000, cwd.path()).expect("snippet");
+        let pid = worker.idle_pid().expect("an idle process");
+        let started = Instant::now();
+        drop(worker);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the end of the server waited {:?}",
+            started.elapsed()
+        );
+        let status = std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("run kill");
+        assert!(!status.success(), "the process must be gone");
     }
 
     #[cfg(unix)]
