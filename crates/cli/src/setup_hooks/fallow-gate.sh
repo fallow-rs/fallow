@@ -50,6 +50,20 @@ GATE_TRACK_LIMIT=8192
 # gate blocks a git write with more steps.
 GATE_CD_STEP_LIMIT=32
 GATE_CD_OVERFLOW=0
+# The longest `cd` word, in characters, that the word reader reads (PATH_MAX
+# on macOS), and the most characters that it reads in one command. Each step
+# of the reader copies the rest of the word, so its time grows with the
+# square of the word length.
+GATE_CD_WORD_LIMIT=1024
+GATE_CD_READ_BUDGET=4096
+# The longest command, in characters, that the scan reads a second time with
+# its continued lines joined. The second reading doubles the time of the
+# scan, and a replacement in bash 3.2 takes time that grows with the square
+# of the length.
+GATE_JOIN_LIMIT=1024
+# The longest candidate, in characters, that the gate resolves. chdir()
+# refuses a longer path (PATH_MAX is 4096 bytes on Linux and less on macOS).
+GATE_CD_PATH_LIMIT=4096
 GATE_NL=$'\n'
 
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
@@ -214,11 +228,12 @@ gate_resolve_candidate() {
 
 # Sets CANDIDATE_STEPS to the `cd` steps of candidate $1 and CANDIDATE_REST
 # to its git path. A step is never empty, so a split at each tab finds them
-# all. The split and the offset take one pass over the text: a pattern such
-# as `${1#*x}` takes time that grows with the square of the length.
+# all. A candidate holds one new line, and the git path after it is short, so
+# the shortest suffix match (`%`) ends at once. A longest match (`%%`) or a
+# prefix match (`#*`) takes time that grows with the length of the steps.
 gate_candidate_parts() {
   local LC_ALL=C
-  local IFS="$GATE_CD_SEP" steps="${1%%"$GATE_REST_SEP"*}" noglob=0
+  local IFS="$GATE_CD_SEP" steps="${1%"$GATE_REST_SEP"*}" noglob=0
   CANDIDATE_REST="${1:${#steps}+1}"
   case "$-" in
     *f*) noglob=1 ;;
@@ -230,12 +245,27 @@ gate_candidate_parts() {
   [ "$noglob" -eq 1 ] || set +f
 }
 
+# Returns 0 and adds $1 to GATE_SEEN when GATE_SEEN does not hold it yet. A
+# failed `cd` step leaves the directory before it, so many candidates can
+# give one directory, and each check of a directory can start git.
+GATE_SEEN=()
+gate_first_seen() {
+  local known
+  for known in ${GATE_SEEN[@]+"${GATE_SEEN[@]}"}; do
+    [ "$known" != "$1" ] || return 1
+  done
+  GATE_SEEN+=("$1")
+}
+
 # Sets CANDIDATE_DIRS to the directories of candidate $3, from the session
 # directory as the shell names it ($1) and as a physical path ($2). A harness
 # can start the shell in either one, and `cd ..` then goes to another parent.
-# GATE_CANDIDATE_FAILED is 1 when a `cd` step fails from the first one.
+# GATE_CANDIDATE_FAILED is 1 when a `cd` step fails from the first one. A
+# candidate over GATE_CD_PATH_LIMIT characters gives no directory.
 gate_candidate_dirs() {
   CANDIDATE_DIRS=()
+  GATE_CANDIDATE_FAILED=0
+  [ "${#3}" -le "$GATE_CD_PATH_LIMIT" ] || return 0
   GATE_CANDIDATE_FAILED=1
   if gate_resolve_candidate "$1" "$3"; then
     CANDIDATE_DIRS+=("$RESOLVED")
@@ -870,10 +900,10 @@ GATE_REST_SEP=$'\n'
 # Sets CD_WORD to the directory word that starts at $1, as the shell reads
 # it. The scan splits words at blanks, so a quoted or escaped blank spans more
 # words: the reader joins them with one space. Quotes and backslash escapes
-# go. An expansion or a pattern stays as text. Each pass takes the text up to
-# the next quote or backslash, so the time grows with the number of these
-# characters, not with each character. A word over GATE_TRACK_LIMIT
-# characters loses only one pair of outer quotes.
+# go. An expansion or a pattern stays as text. A word over
+# GATE_CD_WORD_LIMIT characters, or one past GATE_CD_READ_BUDGET characters of
+# the command (`cd_read` of is_git_write_command), loses only one pair of
+# outer quotes, as before the reader.
 gate_cd_word() {
   local LC_ALL=C
   local s="$1" out="" quote="" chunk c more
@@ -884,7 +914,8 @@ gate_cd_word() {
   esac
   shift
   while :; do
-    if [ $((${#out} + ${#s})) -gt "$GATE_TRACK_LIMIT" ]; then
+    cd_read=$((cd_read + ${#s}))
+    if [ $((${#out} + ${#s})) -gt "$GATE_CD_WORD_LIMIT" ] || [ "$cd_read" -gt "$GATE_CD_READ_BUDGET" ]; then
       case "$CD_WORD" in
         \'*\' | \"*\") CD_WORD="${CD_WORD:1:${#CD_WORD}-2}" ;;
       esac
@@ -937,8 +968,12 @@ gate_cd_word() {
 # changes nothing. A directory word with an expansion stays as text. When
 # no such directory exists, gate_resolve_candidate skips the step, so the
 # current directory counts. A step after GATE_CD_STEP_LIMIT sets
-# GATE_CD_OVERFLOW and changes nothing. The scan does not expand
-# variables, `~user`, `cd -`, CDPATH or a `set -P` of the shell.
+# GATE_CD_OVERFLOW and changes nothing. The scan does not follow variables,
+# `~user`, `cd -`, CDPATH, a `set -P` of the shell, glob directories,
+# `eval cd`, a quoted or escaped `cd` word (`\cd`, `'cd'`), a redirection
+# before `cd`, a command that holds the byte 1, a backslash and new line in
+# a command over GATE_JOIN_LIMIT, or a candidate over GATE_CD_PATH_LIMIT that
+# `..` steps make shorter.
 gate_scan_cd() {
   local name mode=L word flags dir no_cd=0
   while [ "$#" -gt 0 ]; do
@@ -1101,7 +1136,7 @@ gate_git_word() {
 is_git_write_command() {
   local cmd="$1" segment cd_dir="" dir value found=1 track=1 separators=';|&'
   local open_mark=$'\001(' close_mark=$'\001)' reset_mark=$'\001R' joined=""
-  local cd_steps=0
+  local cd_steps=0 cd_read=0
   local -a saved_dirs=() pushed_dirs=()
   GIT_WRITE_CANDIDATES=()
   # Each `cd` target is an audit candidate, also a `cd` in a subshell. A `cd`
@@ -1115,7 +1150,7 @@ is_git_write_command() {
   # in single quotes. The scan reads the command as written and again with
   # the lines joined, and each reading adds its candidates. A pair of
   # backslashes is one escaped backslash, so it moves aside first.
-  if [ "$track" -eq 1 ]; then
+  if [ "${#cmd}" -le "$GATE_JOIN_LIMIT" ]; then
     case "$cmd" in
       *\\$'\n'*)
         joined="${cmd//\\\\/$'\002'}"
@@ -1411,16 +1446,17 @@ if [ -n "$SESSION_CWD" ] && gate_resolve_dir "$SESSION_CWD"; then
   GATE_CANDIDATE_BASE="$SESSION_CWD"
   GATE_CANDIDATE_TEXT_BASE="$RESOLVED"
 fi
+GATE_SEEN=()
 for GATE_CANDIDATE in ${GIT_WRITE_CANDIDATES[@]+"${GIT_WRITE_CANDIDATES[@]}"}; do
   gate_candidate_dirs "$GATE_CANDIDATE_BASE" "$GATE_CANDIDATE_TEXT_BASE" "$GATE_CANDIDATE"
   for GATE_CANDIDATE_DIR in ${CANDIDATE_DIRS[@]+"${CANDIDATE_DIRS[@]}"}; do
-    gate_exclude_target "$GATE_CANDIDATE_DIR"
+    ! gate_first_seen "$GATE_CANDIDATE_DIR" || gate_exclude_target "$GATE_CANDIDATE_DIR"
   done
   if [ "$GATE_CANDIDATE_FAILED" -eq 1 ]; then
     # A directory that the command can still create keeps the tree of its
     # text path out of PATH.
     gate_candidate_text "$GATE_CANDIDATE_TEXT_BASE" "$GATE_CANDIDATE"
-    gate_exclude_target "$CANDIDATE_TEXT"
+    ! gate_first_seen "$CANDIDATE_TEXT" || gate_exclude_target "$CANDIDATE_TEXT"
   fi
 done
 # A JSON reader that the gate found before the targets were known can lie in
@@ -1842,9 +1878,11 @@ else
     add_audit_root "$TARGET_DIR"
   fi
   if [ "${#GIT_WRITE_CANDIDATES[@]}" -gt 0 ]; then
+    GATE_SEEN=()
     for CANDIDATE in "${GIT_WRITE_CANDIDATES[@]}"; do
       gate_candidate_dirs "$LOGICAL_BASE" "$BASE_DIR" "$CANDIDATE"
       for CANDIDATE_DIR in ${CANDIDATE_DIRS[@]+"${CANDIDATE_DIRS[@]}"}; do
+        gate_first_seen "$CANDIDATE_DIR" || continue
         gate_exclude_target "$CANDIDATE_DIR"
         if gate_other_work_tree "$CANDIDATE_DIR"; then
           add_audit_root "$CANDIDATE_DIR"

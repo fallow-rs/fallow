@@ -1718,6 +1718,26 @@ fn gate_reads_quoted_and_prefixed_cd_words() {
             format!("cd \"../../wt b\"; git commit -m x; : {}", "a".repeat(9000)),
             vec![a, b],
         ),
+        (
+            // Over the join limit, the scan reads the lines only as written,
+            // so its time stays bounded.
+            "a line continuation in a long command",
+            format!(
+                "cd \\\n  ../../wt-c && git commit -m x; : {}",
+                "a".repeat(1100)
+            ),
+            vec![a],
+        ),
+        (
+            // Past the read budget of one command, a quoted word keeps the
+            // plain reading, so the time of the reader stays bounded.
+            "a quoted word past the read budget",
+            format!(
+                "{}cd \"../../wt b\"; git commit -m x",
+                format!("cd \"{}\"; ", "x".repeat(1000)).repeat(5)
+            ),
+            vec![a],
+        ),
     ];
     assert_cases(&trees, &cases);
 }
