@@ -1250,7 +1250,12 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
             format!("git -C {} commit -m x", bq.replace(' ', "\\ ")),
             vec![a],
         ),
-        ("cd and ;", format!("cd \"{bq}\"; git commit -m x"), vec![a]),
+        (
+            "cd and ;",
+            format!("cd \"{bq}\"; git commit -m x"),
+            // The quoted `cd` target is a candidate.
+            vec![a, trees.b.as_path()],
+        ),
         (
             "--git-dir and --work-tree",
             "git --git-dir=../../wt-c/.git --work-tree=../../wt-c commit".to_owned(),
@@ -1275,7 +1280,8 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
         (
             "pushd and popd",
             "pushd ../../wt-c; popd; git commit".to_owned(),
-            vec![a],
+            // Like a `cd`, the `pushd` target is a candidate.
+            vec![a, c],
         ),
         (
             "cd $OLDPWD",
@@ -1316,7 +1322,8 @@ fn gate_audits_the_session_tree_for_shell_forms() {
         (
             "line continuation",
             "git \\\n  -C ../../wt-c \\\n  commit -m x".to_owned(),
-            vec![a],
+            // A backslash and a new line join the lines, as in bash.
+            vec![a, c],
         ),
         (
             "bash -c",
@@ -1521,6 +1528,323 @@ fn gate_resolves_the_strict_target_physically() {
     assert_cases(&trees, &cases);
 }
 
+/// The shell follows `cd ..` logically: after `cd docs` through a symlink,
+/// `cd ..` returns to the directory of the link, not to the parent of its
+/// target. Git follows `-C ..` physically. The audit follows the same
+/// directories as the command.
+#[test]
+fn gate_follows_cd_steps_through_a_symlink_logically() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let a = trees.a.as_path();
+    let other = trees.root.join("other");
+    let pkg = other.join("pkg");
+    init_repo(&other);
+    init_repo(&pkg);
+    std::os::unix::fs::symlink(&pkg, trees.a.join("docs")).unwrap();
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "cd back out of a symlink",
+            "cd ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd back out of a symlink with ;",
+            "cd ../docs; cd ..; git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd through a symlink and back in one step",
+            "cd ../docs/.. && git commit -m x".to_owned(),
+            vec![a],
+        ),
+        (
+            "-C .. after a cd through a symlink",
+            "cd ../docs && git -c core.pager=cat -C .. commit -m x".to_owned(),
+            vec![a, pkg.as_path(), other.as_path()],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// The scan reads the words of `cd`, `pushd` and `popd` as the shell does:
+/// control bytes in a directory name, `cd` options, `-P`, a leading `~`, the
+/// directory stack, and a `cd` that fails and leaves the shell where it was.
+#[test]
+fn gate_reads_cd_words_options_and_the_directory_stack() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let (a, c, main) = (trees.a.as_path(), trees.c.as_path(), trees.main.as_path());
+    let session = trees.a.join("src");
+    std::fs::create_dir_all(&session).unwrap();
+    std::fs::create_dir_all(trees.c.join("src")).unwrap();
+    for name in ["x\u{2}y", "x\u{3}y"] {
+        std::os::unix::fs::symlink(trees.c.join("src"), session.join(name)).unwrap();
+    }
+    let other = trees.root.join("other");
+    let pkg = other.join("pkg");
+    init_repo(&other);
+    init_repo(&pkg);
+    std::os::unix::fs::symlink(&pkg, trees.a.join("docs")).unwrap();
+    let proj = trees.root.join("home/proj");
+    init_repo(&proj);
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "byte 2 in a directory name",
+            "cd ./x\u{2}y && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "byte 3 in a directory name, then -C",
+            "cd ./x\u{3}y && git -c core.pager=cat -C .. commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "cd -P",
+            "cd -P ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path(), other.as_path()],
+        ),
+        (
+            "cd -L",
+            "cd -L ../docs && cd .. && git commit -m x".to_owned(),
+            vec![a, pkg.as_path()],
+        ),
+        (
+            "cd --",
+            "cd -- ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "pushd",
+            "pushd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "popd returns to the directory before pushd",
+            "pushd ../../wt-c; popd; git -c core.pager=cat -C ../../main commit -m x".to_owned(),
+            vec![a, c, main],
+        ),
+        (
+            "pushd -n puts the directory on the stack for popd",
+            "pushd -n ../../wt-c; popd; git -c a=b -C ../main commit".to_owned(),
+            vec![a, c, main],
+        ),
+        (
+            "a failed cd leaves the shell where it was",
+            "cd ../gone; cd ../../wt-c; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "leading ~",
+            "cd ~/proj && git commit -m x".to_owned(),
+            vec![a, proj.as_path()],
+        ),
+        (
+            "quoted ~",
+            "cd '~/proj' && git commit -m x".to_owned(),
+            vec![a],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// The scan reads a directory word as the shell does: quotes and escapes in
+/// the word, words before the `cd`, and a backslash at the end of a line.
+#[test]
+fn gate_reads_quoted_and_prefixed_cd_words() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let (a, b, c) = (trees.a.as_path(), trees.b.as_path(), trees.c.as_path());
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "double quotes around a blank",
+            "cd \"../../wt b\"; git commit -m x".to_owned(),
+            vec![a, b],
+        ),
+        (
+            "an escaped blank",
+            "cd ../../wt\\ b; git commit -m x".to_owned(),
+            vec![a, b],
+        ),
+        (
+            "quotes inside a word",
+            "cd ../../w\"t-c\"; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a variable directory, then a relative cd",
+            "cd \"$D\"; cd ../../wt-c; git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "cd in an if",
+            "if cd ../../wt-c; then git commit -m x; fi".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "command cd",
+            "command cd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "an assignment and builtin before cd",
+            "FOO=1 builtin cd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a line continuation in a cd",
+            "cd \\\n  ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            // A backslash at the end of a comment does not join the lines.
+            "a comment that ends in a backslash",
+            "# note \\\ncd ../../wt-c && git commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a line continuation in a command with a comment",
+            "git \\\n  -C ../../wt-c commit -m x # note".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a quoted word in a long command",
+            format!("cd \"../../wt b\"; git commit -m x; : {}", "a".repeat(9000)),
+            vec![a, b],
+        ),
+        (
+            // Over the join limit, the scan reads the lines only as written,
+            // so its time stays bounded.
+            "a line continuation in a long command",
+            format!(
+                "cd \\\n  ../../wt-c && git commit -m x; : {}",
+                "a".repeat(1100)
+            ),
+            vec![a],
+        ),
+        (
+            // Past the read budget of one command, a quoted word keeps the
+            // plain reading, so the time of the reader stays bounded.
+            "a quoted word past the read budget",
+            format!(
+                "{}cd \"../../wt b\"; git commit -m x",
+                format!("cd \"{}\"; ", "x".repeat(1000)).repeat(5)
+            ),
+            vec![a],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
+/// The scan follows at most 32 `cd` and `pushd` steps of one command, so the
+/// time to resolve the candidates stays bounded. A git write with more steps
+/// is blocked, and another command is not.
+#[test]
+fn gate_blocks_a_git_write_with_too_many_cd_steps() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let session = trees.a.join("src");
+    std::fs::create_dir_all(&session).unwrap();
+    let steps = "cd .; ".repeat(32);
+    for (command, code) in [
+        (format!("{steps}git commit -m x"), 0),
+        (format!("{steps}cd ../../wt-c; git commit -m x"), 2),
+        (format!("{steps}cd ..; ls"), 0),
+    ] {
+        let run = run_gate(
+            &trees.gate,
+            &trees.main,
+            &trees.root.join("home"),
+            &command_payload(&session, &command),
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(code), "stderr={stderr}");
+        assert_eq!(
+            code == 2,
+            stderr.contains("split the command"),
+            "stderr={stderr}"
+        );
+    }
+}
+
+/// A harness can start the shell in the physical session directory, and
+/// then `cd ..` goes to the physical parent. The gate audits both parents
+/// when the logical and the physical one differ.
+#[test]
+fn gate_follows_cd_from_both_forms_of_a_symlinked_session() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let outer = trees.root.join("outer");
+    let nest = trees.root.join("nest");
+    let inner = nest.join("inner");
+    init_repo(&outer);
+    init_repo(&nest);
+    init_repo(&inner);
+    let session = outer.join("rootlink");
+    std::os::unix::fs::symlink(&inner, &session).unwrap();
+    let run = run_gate(
+        &trees.gate,
+        &trees.main,
+        &trees.root.join("home"),
+        &command_payload(&session, "cd .. && git commit -m x"),
+    );
+    assert_eq!(
+        run.output.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+    assert_eq!(
+        run.audit_dirs,
+        [inner.as_path(), outer.as_path(), nest.as_path()],
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+}
+
+/// A session directory through a symlink: `cd ..` goes to the parent of the
+/// link, so the gate audits the tree there.
+#[test]
+fn gate_follows_cd_from_a_symlinked_session_logically() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let outer = trees.root.join("outer");
+    init_repo(&outer);
+    std::fs::create_dir_all(trees.a.join("src")).unwrap();
+    let session = outer.join("link");
+    std::os::unix::fs::symlink(trees.a.join("src"), &session).unwrap();
+    let run = run_gate(
+        &trees.gate,
+        &trees.main,
+        &trees.root.join("home"),
+        &command_payload(&session, "cd .. && git commit -m x"),
+    );
+    assert_eq!(
+        run.output.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+    assert_eq!(
+        run.audit_dirs,
+        [trees.a.as_path(), outer.as_path()],
+        "stderr={}",
+        String::from_utf8_lossy(&run.output.stderr)
+    );
+}
+
 /// A strict command into another part of the same work tree must not move
 /// the audit: `git commit` commits the whole index. Only git decides whether
 /// a target is another work tree. Here the install root is below the git
@@ -1591,8 +1915,8 @@ fn gate_keeps_the_session_audit_inside_the_same_work_tree() {
 
 /// `git -C` changes the directory with chdir(), so `link/..` is the parent
 /// of the link target, not the directory that holds the link. A `cd` resolves
-/// `..` logically, so `cd ./link/..` is not strict: the session tree stays in
-/// the audit, and the physical candidate only adds an audit.
+/// `..` logically, so `cd ./link/..` stays in the session directory: the
+/// command reaches no other tree, and the gate audits only the session tree.
 #[test]
 fn gate_resolves_git_c_physically_through_a_symlink() {
     if skip_without_tools() {
@@ -1612,7 +1936,7 @@ fn gate_resolves_git_c_physically_through_a_symlink() {
         (
             "cd link/..",
             "cd ./link/.. && git commit -m x".to_owned(),
-            vec![trees.a.as_path(), trees.c.as_path()],
+            vec![trees.a.as_path()],
         ),
     ];
     assert_cases(&trees, &cases);
