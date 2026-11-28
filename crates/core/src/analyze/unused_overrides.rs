@@ -82,6 +82,10 @@ use super::package_manager::{
     pnpm_workspace_overrides_ignored,
 };
 
+#[path = "unused_overrides_lockfiles.rs"]
+mod lockfiles;
+use lockfiles::{collect_lockfile_packages, project_file, uses_bun};
+
 const PNPM_WORKSPACE_FILE: &str = "pnpm-workspace.yaml";
 const PNPM_LOCK_FILE: &str = "pnpm-lock.yaml";
 const NPM_LOCK_FILE: &str = "package-lock.json";
@@ -159,8 +163,8 @@ pub fn gather_pnpm_override_state(
     workspaces: &[WorkspaceInfo],
 ) -> Option<PnpmOverrideState> {
     let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
-    let mut workspace_yaml_data = std::fs::read_to_string(&yaml_path)
-        .ok()
+    let mut workspace_yaml_data = project_file(&config.root, PNPM_WORKSPACE_FILE)
+        .and_then(|path| crate::discover::project_read::read_project_file(&config.root, &path))
         .map(|yaml_source| {
             parse_pnpm_workspace_overrides(&yaml_source).unwrap_or_else(|error| {
                 super::unused_catalog::report_malformed_pnpm_workspace_yaml(
@@ -321,120 +325,6 @@ enum UnreadableLockfile {
     /// The npm lockfile that does not parse: `package-lock.json` or
     /// `npm-shrinkwrap.json`.
     Npm(&'static str),
-}
-
-/// Parse `pnpm-lock.yaml`, `package-lock.json` / `npm-shrinkwrap.json`, and
-/// `bun.lock` and collect package names from resolved package keys plus
-/// dependency maps. Missing lockfiles preserve the package.json-only fallback.
-/// An unreadable lockfile is different: a `pnpm-lock.yaml`, npm lockfile, or
-/// text `bun.lock` that fails to parse, or a binary `bun.lockb`, fills `unreadable_lockfiles`
-/// when no other lockfile parses to provide resolution ground truth. Callers
-/// then skip unused analysis instead of flagging every transitive-only
-/// override.
-fn collect_lockfile_packages(
-    config: &ResolvedConfig,
-    declared_manager: Option<PackageManagerKind>,
-) -> LockfileResolution {
-    let mut packages = FxHashSet::default();
-
-    let has_pnpm_lock = config.root.join(PNPM_LOCK_FILE).exists();
-    let pnpm_lock_parsed = if let Ok(raw_source) =
-        std::fs::read_to_string(config.root.join(PNPM_LOCK_FILE))
-        && let Some(pnpm_packages) = collect_pnpm_lock_packages(&raw_source)
-    {
-        packages.extend(pnpm_packages);
-        true
-    } else {
-        false
-    };
-    // npm renames package-lock.json to npm-shrinkwrap.json for publishable
-    // packages; the format is identical and a shrinkwrap repo usually carries
-    // no package-lock.json at all.
-    let mut has_npm_lock = false;
-    let mut npm_lock_parsed = false;
-    let mut unparseable_npm_locks = Vec::new();
-    for npm_lock_file in [NPM_LOCK_FILE, NPM_SHRINKWRAP_FILE] {
-        let npm_lock_path = config.root.join(npm_lock_file);
-        if !npm_lock_path.exists() {
-            continue;
-        }
-        has_npm_lock = true;
-        // A lockfile that exists but cannot be read (for example non-UTF-8
-        // bytes) gives no ground truth, the same as one that does not parse.
-        if let Some(npm_packages) = std::fs::read_to_string(&npm_lock_path)
-            .ok()
-            .and_then(|raw_source| collect_npm_lock_packages(&raw_source))
-        {
-            packages.extend(npm_packages);
-            npm_lock_parsed = true;
-        } else {
-            unparseable_npm_locks.push(npm_lock_file);
-        }
-    }
-
-    let has_bun_lock = config.root.join(BUN_LOCK_FILE).exists();
-    let bun_lock_parsed = if let Ok(raw_source) =
-        std::fs::read_to_string(config.root.join(BUN_LOCK_FILE))
-        && let Some(bun_packages) = collect_bun_lock_packages(&raw_source)
-    {
-        packages.extend(bun_packages);
-        true
-    } else {
-        false
-    };
-    let has_bun_lockb = config.root.join(BUN_LOCKB_FILE).exists();
-    let has_yarn_lock = config.root.join(YARN_LOCK_FILE).exists();
-
-    let transitive_hint = match declared_manager {
-        Some(PackageManagerKind::Bun) => HINT_MAY_BE_TRANSITIVE_BUN,
-        Some(PackageManagerKind::Npm) => HINT_MAY_BE_TRANSITIVE_NPM,
-        Some(PackageManagerKind::Yarn) => HINT_OVERRIDES_IGNORED_BY_YARN,
-        None if has_pnpm_lock => HINT_MAY_BE_TRANSITIVE_PNPM,
-        None if has_bun_lock || has_bun_lockb => HINT_MAY_BE_TRANSITIVE_BUN,
-        None if has_npm_lock => HINT_MAY_BE_TRANSITIVE_NPM,
-        None if has_yarn_lock => HINT_OVERRIDES_IGNORED_BY_YARN,
-        Some(PackageManagerKind::Pnpm) | None => HINT_MAY_BE_TRANSITIVE_PNPM,
-    };
-
-    // Any parseable lockfile is complete resolution ground truth on its own;
-    // a stale leftover bun.lockb or a broken second lockfile must not
-    // silently disable the analysis when one is present.
-    let mut unreadable_lockfiles = Vec::new();
-    if !pnpm_lock_parsed && !npm_lock_parsed && !bun_lock_parsed {
-        if has_pnpm_lock {
-            unreadable_lockfiles.push(UnreadableLockfile::Pnpm);
-        }
-        unreadable_lockfiles.extend(
-            unparseable_npm_locks
-                .into_iter()
-                .map(UnreadableLockfile::Npm),
-        );
-        if has_bun_lock {
-            unreadable_lockfiles.push(UnreadableLockfile::BunText);
-        } else if has_bun_lockb {
-            unreadable_lockfiles.push(UnreadableLockfile::BunBinary);
-        }
-    }
-
-    LockfileResolution {
-        packages,
-        unreadable_lockfiles,
-        transitive_hint,
-    }
-}
-
-/// Whether the repository installs with bun, which decides if the root
-/// manifest's `resolutions` object is an override source. The corepack
-/// `packageManager` field wins when it names a known manager; without one, a
-/// `bun.lock` or `bun.lockb` at the root counts. A manifest naming npm, pnpm,
-/// or yarn is never a bun repository, even next to a leftover bun lockfile,
-/// mirroring the packageManager-first rule the transitive hint uses.
-fn uses_bun(declared_manager: Option<PackageManagerKind>, root: &std::path::Path) -> bool {
-    match declared_manager {
-        Some(PackageManagerKind::Bun) => true,
-        Some(_) => false,
-        None => root.join(BUN_LOCK_FILE).exists() || root.join(BUN_LOCKB_FILE).exists(),
-    }
 }
 
 /// Collect package names from bun's text lockfile (`bun.lock`, bun 1.2+).
