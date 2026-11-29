@@ -469,3 +469,106 @@ fn a_part_of_the_self_check_that_executes_no_test_stops_the_run() {
     };
     assert!(message.contains("executes no tests"), "{message}");
 }
+
+/// A cache that holds a kill of m1 by the test of `test/d.test.ts`.
+#[derive(Debug)]
+struct CachedKillByD;
+
+impl ResultLookup for CachedKillByD {
+    fn key(&self, _: &Ready, mutant: &ScheduledMutant, _: &[String], _: &[String]) -> String {
+        format!("key-{}", mutant.id)
+    }
+
+    fn get(&self, mutant_id: &str, _: &str) -> Option<CachedResult> {
+        (mutant_id == "m1").then(|| CachedResult {
+            status: MutantStatus::Killed,
+            killing_tests: Vec::new(),
+            kill_matrix_complete: false,
+            killed_by: Some(file_test_id("test/d.test.ts")),
+            duration_ms: Some(3),
+        })
+    }
+}
+
+#[test]
+fn a_split_mutant_runs_the_killer_of_its_function_first_and_alone() {
+    // The cache holds a kill of m1 by d. m2 is in the same function, so it
+    // runs d first as a probe part, and the kill of the probe leaves the
+    // other parts unrun (issue #5500).
+    let spawner = FakeSpawner::new(move |_, request| {
+        if let Request::DryRun { test_files } = request {
+            let mut dry = dry_of(test_files);
+            for hits in dry.hits.values_mut() {
+                hits.push("m2".to_owned());
+            }
+            return Ok(Response::DryRun(dry));
+        }
+        wide_script(ADOPT_CAPS, request, &kill_by(&["test/d.test.ts"]))
+    });
+    let mut plan = wide_plan();
+    plan.mutants = ["m1", "m2"]
+        .map(|id| ScheduledMutant {
+            id: id.to_owned(),
+            file: "src/a.ts".to_owned(),
+            function: Some(1),
+        })
+        .to_vec();
+    let mut config = config(4);
+    config.cache = Some(Arc::new(CachedKillByD) as Arc<dyn ResultLookup>);
+    let outcome = run_schedule(&spawner, &plan, &config).expect("run");
+    let m2_runs: Vec<Vec<String>> = spawner
+        .runs()
+        .into_iter()
+        .filter(|(_, run)| run.mutant_id.as_deref() == Some("m2"))
+        .map(|(_, run)| run.test_ids)
+        .collect();
+    assert_eq!(m2_runs, [vec![file_test_id("test/d.test.ts")]]);
+    let result = &outcome.results["m2"];
+    assert_eq!(result.status, MutantStatus::Killed);
+    assert_eq!(result.killed_by, Some(file_test_id("test/d.test.ts")));
+    assert_eq!(result.covering_tests.len(), FILES.len());
+}
+
+#[test]
+fn a_probe_part_with_no_kill_runs_the_other_parts() {
+    let spawner = FakeSpawner::new(move |_, request| {
+        if let Request::DryRun { test_files } = request {
+            let mut dry = dry_of(test_files);
+            for hits in dry.hits.values_mut() {
+                hits.push("m2".to_owned());
+            }
+            return Ok(Response::DryRun(dry));
+        }
+        wide_script(ADOPT_CAPS, request, &|run| {
+            run_result(run, RunStatus::Survived, None)
+        })
+    });
+    let mut plan = wide_plan();
+    plan.mutants = ["m1", "m2"]
+        .map(|id| ScheduledMutant {
+            id: id.to_owned(),
+            file: "src/a.ts".to_owned(),
+            function: Some(1),
+        })
+        .to_vec();
+    let mut config = config(4);
+    config.cache = Some(Arc::new(CachedKillByD) as Arc<dyn ResultLookup>);
+    let outcome = run_schedule(&spawner, &plan, &config).expect("run");
+    let mut first_pass: Vec<Vec<String>> = spawner
+        .runs()
+        .into_iter()
+        .filter(|(_, run)| run.mutant_id.as_deref() == Some("m2"))
+        .map(|(_, run)| run.test_ids)
+        .collect();
+    assert_eq!(
+        first_pass[0],
+        [file_test_id("test/d.test.ts")],
+        "the probe runs first"
+    );
+    first_pass.truncate(FILES.len());
+    let mut ran: Vec<String> = first_pass.into_iter().flatten().collect();
+    ran.sort();
+    let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
+    assert_eq!(ran, all, "a survivor still runs each covering test");
+    assert_eq!(outcome.results["m2"].status, MutantStatus::Survived);
+}

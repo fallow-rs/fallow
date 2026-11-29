@@ -13,6 +13,11 @@
 //! - `duration_ms` is the wall time from the split to the end of the last
 //!   part.
 //!
+//! When the kills of the run moved tests to the front of the job (issue
+//! #5500), those tests run first as a small probe part. The other parts
+//! start only when the probe does not kill the mutant. After a kill they do
+//! not run, so `killed_by` is the killer of the probe.
+//!
 //! The report and the cache key read the whole job, never a part.
 
 use super::*;
@@ -38,6 +43,10 @@ pub(super) struct Split {
     parts: usize,
     started: Instant,
     state: Mutex<SplitState>,
+    /// The smallest test id of the probe part. `None` without a probe.
+    probe: Option<String>,
+    /// The test sets of the parts that wait for the end of the probe.
+    held: Mutex<Vec<Vec<String>>>,
 }
 
 #[derive(Debug, Default)]
@@ -63,6 +72,22 @@ impl Split {
                     .as_deref()
                     .is_some_and(|kill_at| kill_at < first)
             })
+    }
+
+    /// The held parts after the end of the part `first`: empty unless that
+    /// part is the probe. The second value is true when the probe killed
+    /// the mutant, so the held parts do not run.
+    fn take_held(&self, first: &str, attempt: Option<&Attempt>) -> (Vec<Vec<String>>, bool) {
+        if self.probe.as_deref() != Some(first) {
+            return (Vec::new(), false);
+        }
+        let held = self
+            .held
+            .lock()
+            .map(|mut held| std::mem::take(&mut *held))
+            .unwrap_or_default();
+        let killed = attempt.is_some_and(|attempt| attempt.status == MutantStatus::Killed);
+        (held, killed)
     }
 
     /// Ends one part. `attempt` is `None` for a part that did not run. Gives
@@ -173,13 +198,13 @@ fn part_count(estimate_ms: u64, share_ms: u64, files: usize, workers: usize) -> 
     count.min(files).min(workers)
 }
 
-/// Divides the tests of `job` into `count` sets of whole test files with
+/// Divides `tests` into `count` sets of whole test files with
 /// about equal dry-run time: the largest file first, each to the set with
 /// the least time. Each set keeps the test order of the job. The sets are
 /// in the order of their smallest test id.
-fn partition(facts: &DryRunFacts, job: &Job, count: usize) -> Vec<Vec<String>> {
+fn partition(facts: &DryRunFacts, tests: &[String], count: usize) -> Vec<Vec<String>> {
     let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
-    for test in &job.tests {
+    for test in tests {
         let (file, duration) = facts
             .passing
             .get(test)
@@ -201,7 +226,7 @@ fn partition(facts: &DryRunFacts, job: &Job, count: usize) -> Vec<Vec<String>> {
         set_of.insert(file, set);
     }
     let mut sets = vec![Vec::new(); count];
-    for test in &job.tests {
+    for test in tests {
         let file = facts
             .passing
             .get(test)
@@ -281,7 +306,7 @@ impl Phase<'_> {
     /// Gives `job`, or the first part of `job` when the job would outlast
     /// the work of the other workers. The other parts go to the front of
     /// `jobs`, the locked queue, so the next idle workers take them.
-    pub(super) fn spread(&self, jobs: &mut VecDeque<Job>, job: Job) -> Job {
+    pub(super) fn spread(&self, jobs: &mut VecDeque<Job>, job: Job, promoted: usize) -> Job {
         let facts = self.facts;
         if self.index.is_none() || self.workers < 2 || !splittable(&job, self.caps) {
             return job;
@@ -300,7 +325,12 @@ impl Phase<'_> {
         if count < 2 {
             return job;
         }
-        let sets = partition(facts, &job, count);
+        let (probe, rest) = job.tests.split_at(promoted);
+        let mut sets = partition(facts, rest, count - usize::from(!probe.is_empty()));
+        sets.retain(|set| !set.is_empty());
+        if !probe.is_empty() && !sets.is_empty() {
+            sets.insert(0, probe.to_vec());
+        }
         if sets.len() < 2 {
             return job;
         }
@@ -308,10 +338,18 @@ impl Phase<'_> {
             .iter()
             .map(|set| set.iter().min().cloned().unwrap_or_default())
             .collect();
+        let probe = (!probe.is_empty()).then(|| firsts[0].clone());
+        let held = if probe.is_some() {
+            sets.split_off(1)
+        } else {
+            Vec::new()
+        };
         let group = Arc::new(Split {
-            parts: sets.len(),
+            parts: sets.len() + held.len(),
             started: self.config.clock.now(),
             state: Mutex::new(SplitState::default()),
+            probe,
+            held: Mutex::new(held),
             job,
         });
         let mut parts = sets.into_iter().zip(firsts).map(|(tests, first)| {
@@ -331,6 +369,22 @@ impl Phase<'_> {
         own
     }
 
+    /// Puts the held parts of `group` at the front of the queue, so the next
+    /// idle workers take them.
+    fn queue_held(&self, group: &Arc<Split>, held: Vec<Vec<String>>) {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return;
+        };
+        for tests in held.into_iter().rev() {
+            let first = tests.iter().min().cloned().unwrap_or_default();
+            let part = Part {
+                group: Arc::clone(group),
+                first,
+            };
+            jobs.push_front(part_job(self.facts, &group.job, tests, part));
+        }
+    }
+
     /// Runs one part of a split job. After the last part, the phase records
     /// the whole job one time, and the time reserve counts it as one job.
     pub(super) fn run_part(
@@ -347,8 +401,25 @@ impl Phase<'_> {
         } else {
             Some(worker.run_with_retry(job, self.caps)?)
         };
+        if let Some(attempt) = &attempt {
+            self.note_kill(job, attempt);
+        }
+        let (held, probe_killed) = group.take_held(&part.first, attempt.as_ref());
+        let held_firsts: Vec<String> = held
+            .iter()
+            .map(|set| set.iter().min().cloned().unwrap_or_default())
+            .collect();
+        if !probe_killed && !held.is_empty() {
+            self.queue_held(group, held);
+        }
         let now = self.config.clock.now();
-        if let Some((whole, merged, wall)) = group.end(&part.first, attempt, now) {
+        let mut ended = group.end(&part.first, attempt, now);
+        if probe_killed {
+            for first in held_firsts {
+                ended = group.end(&first, None, now);
+            }
+        }
+        if let Some((whole, merged, wall)) = ended {
             // A pending job did not run, the same as a pending whole job.
             if let Some(deadline) = self
                 .deadline
@@ -395,6 +466,8 @@ mod tests {
             parts,
             started,
             state: Mutex::new(SplitState::default()),
+            probe: None,
+            held: Mutex::default(),
         };
         (split, started)
     }

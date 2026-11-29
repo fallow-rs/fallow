@@ -1396,6 +1396,24 @@ mutant. Their results decide no mutant status.
   split. The survivor retry uses the same rule. The time reserve of a
   budget counts the split mutant one time, and the result cache key does not
   depend on the split. Each part keeps the timeout of the whole mutant.
+- A mutant run stops at its first failing test, so the test order decides
+  how many tests a kill needs. When a worker starts a job of the first pass,
+  up to 3 of its covering tests move to the front: first the tests that
+  killed other mutants of the same function in this run, then the tests that
+  killed other mutants of the same file. More kills come first, then the
+  smaller test id. The other tests keep their fastest-first order. The kills
+  of the result cache and of a resumed run count from the start. When the
+  job splits, the moved tests run first as a small probe part. The other
+  parts start only when the probe does not kill the mutant, and after a
+  kill they do not run. The kill of each part counts at once. The Vitest companion runs the test files in the order of
+  the request, not in the order of the Vitest sequencer. A kill-matrix run
+  and a `--kill-matrix-for` job keep the fastest-first order, and the retry
+  phase keeps the order of the first run. The order changes no verdict: a
+  survivor still runs each covering test. When more than one covering test
+  kills a mutant, `killed_by` can name another of them than in an earlier
+  version. With more than one worker, the kills that a job sees depend on
+  which jobs ended first, so `killed_by` can then also differ between two
+  runs of the same input.
 - A fault of any companion in the first dry run stops the run, the same as a
   fault of the first companion.
 - Companions that dry-run at the same time can fail on shared outside state,

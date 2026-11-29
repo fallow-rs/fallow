@@ -225,6 +225,7 @@ fn a_pruned_mutant_leaves_its_place_inside_the_limit() {
     plan.pending = vec![ScheduledMutant {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
+        function: None,
     }];
     let outcome = run_schedule(&spawner, &plan, &target_config(&[tid("t2")])).expect("schedule");
     assert_eq!(outcome.results["m1"].status, MutantStatus::Pruned);

@@ -36,6 +36,8 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod issues;
+mod kill_order;
+use kill_order::KillOrder;
 mod reach_select;
 pub use reach_select::{ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes};
 pub mod modes;
@@ -80,6 +82,9 @@ pub struct ScheduledMutant {
     pub id: String,
     /// The root-relative source file.
     pub file: String,
+    /// The first line of the enclosing function. `None` for code outside
+    /// each function. The test order of a run uses it (issue #5500).
+    pub function: Option<u32>,
 }
 
 /// What the scheduler runs.
@@ -1281,10 +1286,19 @@ struct Phase<'a> {
     report: &'a (dyn Fn(usize) + Sync),
     /// Receives each finished job before the phase records it.
     finished: Finished<'a>,
+    /// The kills that order the tests of a job. `None` keeps the order.
+    order: Option<&'a KillOrder>,
 }
 
 /// Receives each finished job of a phase, on the worker thread.
 type Finished<'a> = &'a (dyn Fn(&Job, &Attempt) + Sync);
+/// The warm companions, the finish callback, the facts and the kill order.
+type PhaseInputs<'a> = (
+    Vec<WarmLink>,
+    Finished<'a>,
+    &'a DryRunFacts,
+    Option<&'a KillOrder>,
+);
 
 impl Phase<'_> {
     /// Adds a finished job and reports the new count of finished jobs.
@@ -1315,7 +1329,7 @@ impl Phase<'_> {
     fn next_job(&self, slot: usize, worker: &Worker<'_>) -> Option<Job> {
         let mut jobs = self.jobs.lock().ok()?;
         let job = self.pick(slot, worker, &mut jobs)?;
-        let job = self.spread(&mut jobs, job);
+        let job = self.lead(&mut jobs, job);
         drop(jobs);
         Some(job)
     }
@@ -1408,7 +1422,10 @@ impl Phase<'_> {
             match PhaseDeadline::timed(self.deadline.as_ref(), &job, || {
                 worker.run_with_retry(&job, self.caps)
             }) {
-                Ok(attempt) => self.push(job, attempt),
+                Ok(attempt) => {
+                    self.note_kill(&job, &attempt);
+                    self.push(job, attempt);
+                }
                 Err(error) => {
                     self.fail(error);
                     break;
@@ -1448,7 +1465,7 @@ fn run_phase(
     dry_files: &[String],
     jobs: Vec<Job>,
     deadline: Option<PhaseDeadline>,
-    (primaries, finished, facts): (Vec<WarmLink>, Finished<'_>, &DryRunFacts),
+    (primaries, finished, facts, order): PhaseInputs<'_>,
     event: fn(usize, usize) -> MutationProgress,
 ) -> Result<(Vec<(Job, Attempt)>, usize), ScheduleError> {
     let workers = runner
@@ -1488,6 +1505,7 @@ fn run_phase(
         facts,
         report: &report,
         finished,
+        order,
     };
     let mut primaries = primaries.into_iter();
     std::thread::scope(|scope| {
@@ -1729,7 +1747,7 @@ fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
 fn run_first_pass(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
-    (jobs, phase_files, links): (Vec<Job>, &[String], Vec<WarmLink>),
+    (jobs, phase_files, links, order): (Vec<Job>, &[String], Vec<WarmLink>, Option<&KillOrder>),
     outcome: &mut ScheduleOutcome,
 ) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
     let config = runner.config;
@@ -1745,7 +1763,7 @@ fn run_first_pass(
         phase_files,
         jobs,
         PhaseDeadline::first_pass(config, start),
-        (links, &finished, facts),
+        (links, &finished, facts, order),
         |done, total| MutationProgress::Mutants { done, total },
     )?;
     outcome.workers = workers;
@@ -1801,7 +1819,7 @@ fn retry_suspects(
         &retry_files,
         suspects,
         PhaseDeadline::retries(runner.config),
-        (Vec::new(), &finished, facts),
+        (Vec::new(), &finished, facts, None),
         |done, total| MutationProgress::Retries { done, total },
     )?;
     outcome.timings.retry_wide_worker = wide.total();
@@ -1950,7 +1968,9 @@ pub fn run_schedule_with_progress(
     let mutants_started = config.clock.now();
     let (jobs, phase_files, links) =
         checked_jobs(runner, plan, &mut facts, &context, links, &mut outcome)?;
-    let attempts = run_first_pass(runner, &facts, (jobs, &phase_files, links), &mut outcome)?;
+    let order = KillOrder::for_run(plan, config, &outcome);
+    let first = (jobs, phase_files.as_slice(), links, order.as_ref());
+    let attempts = run_first_pass(runner, &facts, first, &mut outcome)?;
     outcome.timings.mutants = config
         .clock
         .now()
