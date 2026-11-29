@@ -432,3 +432,16 @@ fn a_directive_or_a_pragma_changes_the_skeleton() {
     assert_ne!(ts_outline(base).skeleton, ts_outline(pragma).skeleton);
     assert_eq!(ts_outline(base).skeleton, ts_outline(comment).skeleton);
 }
+
+#[test]
+fn code_that_loads_a_module_by_a_value_marks_its_function() {
+    let source = "export function load() { return import('./a'); }\nexport function make() { return new Function('return 1'); }\nexport function check(x) { return Function.prototype.toString.call(x); }\n";
+    let outline = ts_outline(source);
+    let loads: Vec<bool> = outline.bodies.iter().map(|body| body.loads).collect();
+    assert_eq!(
+        loads,
+        vec![true, true, false],
+        "a member of `Function` loads nothing"
+    );
+    assert!(!outline.skeleton_loads);
+}

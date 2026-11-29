@@ -233,9 +233,9 @@ struct References {
 /// or that runs text as code: `require`, the `importOriginal` argument of a
 /// mock factory, `createRequire`, the mock helpers when code takes them out
 /// of `vi` or `jest`, the `exports` and `module` objects of a CommonJS
-/// wrapper, `eval` and `Function`. A reference counts, not only a call,
-/// because code can call the function under another name.
-const LOAD_NAMES: [&str; 11] = [
+/// wrapper, and `eval`. A reference counts, not only a call, because code
+/// can call the function under another name.
+const LOAD_NAMES: [&str; 10] = [
     "require",
     "importOriginal",
     "createRequire",
@@ -246,7 +246,6 @@ const LOAD_NAMES: [&str; 11] = [
     "exports",
     "module",
     "eval",
-    "Function",
 ];
 
 /// The member names of a mock call (`vi.mock`, `vi.doMock`, `jest.mock`,
@@ -282,6 +281,10 @@ impl<'a> Visit<'a> for References {
     }
 
     fn visit_call_expression(&mut self, it: &oxc_ast::ast::CallExpression<'a>) {
+        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
+        {
+            self.loads.push(it.span.start);
+        }
         if let Expression::StaticMemberExpression(member) = it.callee.without_parentheses() {
             let property = member.property.name.as_str();
             let factory = MOCK_MEMBERS.contains(&property) && it.arguments.len() > 1;
@@ -290,6 +293,16 @@ impl<'a> Visit<'a> for References {
             }
         }
         oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &oxc_ast::ast::NewExpression<'a>) {
+        // `new Function(text)` runs text as code. A member of `Function`,
+        // such as `Function.prototype`, does not.
+        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
+        {
+            self.loads.push(it.span.start);
+        }
+        oxc_ast_visit::walk::walk_new_expression(self, it);
     }
 
     fn visit_ts_external_module_reference(
