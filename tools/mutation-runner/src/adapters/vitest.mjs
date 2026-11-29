@@ -140,22 +140,6 @@ const vitestRequire = (root) => {
   throw new CompanionError("runner-not-found", `vitest is not installed in ${root}`);
 };
 
-/**
- * A sequencer that runs the test modules in the order of the request. The
- * default sequencer runs failed and slow modules first, so it would undo the
- * order of the scheduler: the tests that killed other mutants first, then
- * the fastest. A run stops at its first failure, so that order decides how
- * many tests a kill needs. `null` when Vitest exports no base sequencer.
- */
-const requestOrderSequencer = (BaseSequencer) =>
-  typeof BaseSequencer === "function"
-    ? class RequestOrderSequencer extends BaseSequencer {
-        async sort(files) {
-          return files;
-        }
-      }
-    : null;
-
 /** Loads `vitest/node` from the project, never from the companion. */
 const loadProjectVitest = async (root) => {
   const projectRequire = vitestRequire(root);
@@ -169,7 +153,6 @@ const loadProjectVitest = async (root) => {
     const node = await import(pathToFileURL(projectRequire.resolve("vitest/node")).href);
     return {
       createVitest: node.createVitest,
-      sequencer: requestOrderSequencer(node.BaseSequencer),
       version,
       workers: { forks: node.ForksPoolWorker, threads: node.ThreadsPoolWorker },
     };
@@ -367,7 +350,7 @@ const projectFilter = (projects) =>
  * sets none. The protocol paths stay relative to `init.root`, because the
  * adapter maps each path from its absolute module id.
  */
-const createVitestInstance = async ({ createVitest, sequencer, version, init, plugin }) => {
+const createVitestInstance = async ({ createVitest, version, init, plugin }) => {
   const configPath = resolveConfigPath(init);
   process.chdir(init.root);
   try {
@@ -384,7 +367,6 @@ const createVitestInstance = async ({ createVitest, sequencer, version, init, pl
         bail: 0,
         includeTaskLocation: true,
         coverage: { enabled: false },
-        ...(sequencer === null ? {} : { sequence: { sequencer } }),
         ...moduleCacheOptions(version),
         ...projectFilter(init.options?.projects),
       },
@@ -859,7 +841,7 @@ const replayProject = (projects, path) => {
 export const createAdapter = async (init) => {
   validateInit(init);
   const root = resolve(init.root);
-  const { createVitest, sequencer, version, workers } = await loadProjectVitest(root);
+  const { createVitest, version, workers } = await loadProjectVitest(root);
   const overlay = buildOverlay(root, init.run_dir, init.path_map);
   const directories = errorDirectories(root, init.run_dir);
   const loaded = new Set();
@@ -869,7 +851,6 @@ export const createAdapter = async (init) => {
 
   const vitest = await createVitestInstance({
     createVitest,
-    sequencer,
     version,
     init: { ...init, root },
     plugin: overlayPlugin(overlay, loaded),
