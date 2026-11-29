@@ -560,7 +560,7 @@ fn a_new_export_that_clashes_with_an_import_through_a_star_keeps_the_file() {
 #[test]
 fn a_namespace_or_a_dynamic_import_reads_each_new_export() {
     for test_text in [
-        "import * as all from './index';\ntest('b', () => { expect(all.b(2)).toBe(4); });\n",
+        "import * as all from './index';\ntest('b', () => { expect(Object.keys(all)).toContain('b'); });\n",
         "test('b', async () => { const all = await import('./index'); expect(all.b(2)).toBe(4); });\n",
         "vi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
         "const load = require;\nconst { b } = load('./index');\n",
@@ -784,7 +784,7 @@ fn other_ways_to_read_each_export_keep_the_file() {
         "import m = require('./index');\ntest('b', () => { expect(m.b(2)).toBe(4); });\n",
         "vi.mock('./a', async (orig) => ({ ...(await orig()) }));\nimport { b } from './index';\n",
         "const { importActual } = vi;\nconst all = await importActual('./index');\n",
-        "import * as path from 'path';\nimport { b } from './index';\n",
+        "import * as path from 'path';\nimport { b } from './index';\ncheck(path);\n",
     ] {
         let mut run = Run::new();
         run.write(TEST, test_text);
@@ -891,5 +891,37 @@ fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
         let store = recorded(&run, &probes, &[]);
         run.edit(A, A_WITH_C);
         assert_eq!(decide(&store, &run, &[]), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_namespace_member_reads_only_its_name() {
+    for (test_text, expected) in [
+        (
+            "import * as all from './index';\ntest('b', () => { expect(all.b(2)).toBe(4); });\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\ntest('c', () => { expect(all.c(2)).toBe(1); });\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "test('b', () => import('./index').then(({ b }) => expect(b(2)).toBe(4)));\n",
+            Ok(()),
+        ),
+        (
+            "test('b', () => import('./index').then((all) => expect(all.b(2)).toBe(4)));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "vi.mock('./b', () => ({ b: () => 4 }));\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
     }
 }

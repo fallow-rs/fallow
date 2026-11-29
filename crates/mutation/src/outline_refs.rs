@@ -1,0 +1,232 @@
+//! The references of a source text that the outline reads: each name, each
+//! call that loads a module by a value, each export name that a dynamic
+//! import gives to a pattern, and each static member of a name.
+
+use oxc_ast::ast::{
+    Argument, BindingPattern, Expression, FormalParameters, ImportExpression, ObjectPattern,
+    PropertyKey, VariableDeclarator,
+};
+use oxc_ast_visit::Visit;
+
+/// The names that the text references. A name in a TypeScript type is not a
+/// value reference: the transform removes it, and an import whose names have
+/// only such references does not load its module.
+#[derive(Default)]
+pub struct References {
+    /// The offset, the name, and true for a value reference.
+    pub names: Vec<(u32, String, bool)>,
+    types: u32,
+    /// The offset of each call that loads a module by a value.
+    pub loads: Vec<u32>,
+    /// The offset of each dynamic import that code takes apart, with the
+    /// export names that it reads.
+    pub reads: Vec<(u32, String)>,
+    /// The offset of each name that is the object of a static member
+    /// (`ns.a`), with the member name.
+    pub members: Vec<(u32, String)>,
+}
+
+/// The export names that an object pattern takes, or `None` when a rest
+/// element or a computed key can take each export.
+fn pattern_names(pattern: &ObjectPattern<'_>) -> Option<Vec<String>> {
+    if pattern.rest.is_some() {
+        return None;
+    }
+    pattern
+        .properties
+        .iter()
+        .map(|property| match &property.key {
+            _ if property.computed => None,
+            PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+            PropertyKey::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The export names that `const { a, b: c } = await import('./m')` reads,
+/// or `None` for another declarator.
+fn destructured_import<'a>(
+    declarator: &'a VariableDeclarator<'a>,
+) -> Option<(&'a ImportExpression<'a>, Vec<String>)> {
+    let Expression::AwaitExpression(wait) = declarator.init.as_ref()?.without_parentheses() else {
+        return None;
+    };
+    let Expression::ImportExpression(import) = wait.argument.without_parentheses() else {
+        return None;
+    };
+    let BindingPattern::ObjectPattern(pattern) = &declarator.id else {
+        return None;
+    };
+    Some((import, pattern_names(pattern)?))
+}
+
+/// The parameters of a function argument, or `None` for another argument.
+fn parameters<'a>(argument: &'a Argument<'a>) -> Option<&'a FormalParameters<'a>> {
+    match argument {
+        Argument::ArrowFunctionExpression(arrow) => Some(&arrow.params),
+        Argument::FunctionExpression(function) => Some(&function.params),
+        _ => None,
+    }
+}
+
+/// The export names that `import('./m').then(({ a }) => ...)` reads, or
+/// `None` for another call.
+fn then_import<'a>(
+    call: &'a oxc_ast::ast::CallExpression<'a>,
+) -> Option<(&'a ImportExpression<'a>, Vec<String>)> {
+    let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let Expression::ImportExpression(import) = member.object.without_parentheses() else {
+        return None;
+    };
+    if member.property.name != "then" {
+        return None;
+    }
+    let params = parameters(call.arguments.first()?)?;
+    let names = match params.items.first().map(|param| &param.pattern) {
+        None if params.rest.is_none() => Vec::new(),
+        Some(BindingPattern::ObjectPattern(pattern)) => pattern_names(pattern)?,
+        _ => return None,
+    };
+    Some((import, names))
+}
+
+/// True for a mock call whose factory can get the original module: a
+/// factory with a parameter, or a factory that is not a function literal.
+fn mock_gets_original(call: &oxc_ast::ast::CallExpression<'_>) -> bool {
+    let Some(factory) = call.arguments.get(1) else {
+        return false;
+    };
+    parameters(factory).is_none_or(|params| !params.items.is_empty() || params.rest.is_some())
+}
+
+/// The names of a value that loads a module or reads the exports of a module,
+/// or that runs text as code: `require`, the `importOriginal` argument of a
+/// mock factory, `createRequire`, the mock helpers when code takes them out
+/// of `vi` or `jest`, the `exports` and `module` objects of a CommonJS
+/// wrapper, and `eval`. A reference counts, not only a call, because code
+/// can call the function under another name.
+const LOAD_NAMES: [&str; 10] = [
+    "require",
+    "importOriginal",
+    "createRequire",
+    "importActual",
+    "importMock",
+    "requireActual",
+    "requireMock",
+    "exports",
+    "module",
+    "eval",
+];
+
+/// The member names of a mock call (`vi.mock`, `vi.doMock`, `jest.mock`,
+/// `jest.doMock`, `jest.unstable_mockModule`). A factory with a parameter
+/// gets the original module under any parameter name.
+const MOCK_MEMBERS: [&str; 3] = ["mock", "doMock", "unstable_mockModule"];
+
+/// The member names of a call that loads a module by a value:
+/// `module.require`, `vi.importActual`, `vi.importMock`, `jest.requireActual`,
+/// `jest.requireMock`, `import.meta.glob`, `module.createRequire`.
+const LOAD_MEMBERS: [&str; 7] = [
+    "require",
+    "importActual",
+    "importMock",
+    "requireActual",
+    "requireMock",
+    "glob",
+    "createRequire",
+];
+
+impl<'a> Visit<'a> for References {
+    fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
+        if self.types == 0 && LOAD_NAMES.contains(&it.name.as_str()) {
+            self.loads.push(it.span.start);
+        }
+        self.names
+            .push((it.span.start, it.name.to_string(), self.types == 0));
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        let Some((import, names)) = destructured_import(it) else {
+            oxc_ast_visit::walk::walk_variable_declarator(self, it);
+            return;
+        };
+        // The import reads only the named exports, so it is no load of
+        // each export.
+        self.reads
+            .extend(names.into_iter().map(|name| (import.span.start, name)));
+        self.visit_binding_pattern(&it.id);
+        self.visit_expression(&import.source);
+        if let Some(options) = &import.options {
+            self.visit_expression(options);
+        }
+    }
+
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        self.loads.push(it.span.start);
+        oxc_ast_visit::walk::walk_import_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &oxc_ast::ast::CallExpression<'a>) {
+        if let Some((import, names)) = then_import(it) {
+            // The callback reads only the named exports of the module.
+            self.reads
+                .extend(names.into_iter().map(|name| (import.span.start, name)));
+            self.visit_expression(&import.source);
+            if let Some(options) = &import.options {
+                self.visit_expression(options);
+            }
+            for argument in &it.arguments {
+                self.visit_argument(argument);
+            }
+            return;
+        }
+        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
+        {
+            self.loads.push(it.span.start);
+        }
+        if let Expression::StaticMemberExpression(member) = it.callee.without_parentheses() {
+            let property = member.property.name.as_str();
+            let factory = MOCK_MEMBERS.contains(&property) && mock_gets_original(it);
+            if factory || LOAD_MEMBERS.contains(&property) {
+                self.loads.push(it.span.start);
+            }
+        }
+        oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &oxc_ast::ast::NewExpression<'a>) {
+        // `new Function(text)` runs text as code. A member of `Function`,
+        // such as `Function.prototype`, does not.
+        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
+        {
+            self.loads.push(it.span.start);
+        }
+        oxc_ast_visit::walk::walk_new_expression(self, it);
+    }
+
+    fn visit_ts_external_module_reference(
+        &mut self,
+        it: &oxc_ast::ast::TSExternalModuleReference<'a>,
+    ) {
+        // `import m = require('./m')` gives the whole module.
+        self.loads.push(it.span.start);
+        oxc_ast_visit::walk::walk_ts_external_module_reference(self, it);
+    }
+
+    fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
+        if let Expression::Identifier(object) = &it.object {
+            self.members
+                .push((object.span.start, it.property.name.to_string()));
+        }
+        oxc_ast_visit::walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_ts_type(&mut self, it: &oxc_ast::ast::TSType<'a>) {
+        self.types += 1;
+        oxc_ast_visit::walk::walk_ts_type(self, it);
+        self.types -= 1;
+    }
+}

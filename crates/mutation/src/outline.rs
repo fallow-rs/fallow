@@ -48,6 +48,7 @@ use oxc_span::GetSpan;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
+use crate::outline_refs::References;
 use crate::reach::Body;
 
 /// One outer function.
@@ -71,6 +72,10 @@ pub struct OutlineBody {
     /// that it takes apart (`const { a } = await import('./m')`), sorted.
     #[serde(default)]
     pub reads: Vec<String>,
+    /// Each use of a namespace import in the function text: the local name
+    /// and the static member that it reads, or `*` for another use, sorted.
+    #[serde(default)]
+    pub namespaces: Vec<(String, String)>,
 }
 
 /// The source and the imported name of one import binding.
@@ -131,6 +136,10 @@ pub struct Outline {
     /// it takes apart, sorted.
     #[serde(default)]
     pub skeleton_reads: Vec<String>,
+    /// Each use of a namespace import outside each function body, as in
+    /// [`OutlineBody::namespaces`].
+    #[serde(default)]
+    pub skeleton_namespaces: Vec<(String, String)>,
 }
 
 impl Outline {
@@ -223,162 +232,6 @@ impl Masker<'_> {
         self.source
             .get(from as usize..to as usize)
             .unwrap_or_default()
-    }
-}
-
-/// The names that the text references. A name in a TypeScript type is not a
-/// value reference: the transform removes it, and an import whose names have
-/// only such references does not load its module.
-#[derive(Default)]
-struct References {
-    /// The offset, the name, and true for a value reference.
-    names: Vec<(u32, String, bool)>,
-    types: u32,
-    /// The offset of each call that loads a module by a value.
-    loads: Vec<u32>,
-    /// The offset of each dynamic import that code takes apart, with the
-    /// export names that it reads.
-    reads: Vec<(u32, String)>,
-}
-
-/// The export names that `const { a, b: c } = await import('./m')` reads,
-/// or `None` for another declarator. A rest element or a computed key can
-/// read each export.
-fn destructured_import<'a>(
-    declarator: &'a oxc_ast::ast::VariableDeclarator<'a>,
-) -> Option<(&'a oxc_ast::ast::ImportExpression<'a>, Vec<String>)> {
-    let Expression::AwaitExpression(wait) = declarator.init.as_ref()?.without_parentheses() else {
-        return None;
-    };
-    let Expression::ImportExpression(import) = wait.argument.without_parentheses() else {
-        return None;
-    };
-    let oxc_ast::ast::BindingPattern::ObjectPattern(pattern) = &declarator.id else {
-        return None;
-    };
-    if pattern.rest.is_some() {
-        return None;
-    }
-    let names = pattern
-        .properties
-        .iter()
-        .map(|property| match &property.key {
-            _ if property.computed => None,
-            oxc_ast::ast::PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-            oxc_ast::ast::PropertyKey::StringLiteral(literal) => {
-                literal.value.as_str().map(str::to_owned)
-            }
-            _ => None,
-        })
-        .collect::<Option<Vec<String>>>()?;
-    Some((import, names))
-}
-
-/// The names of a value that loads a module or reads the exports of a module,
-/// or that runs text as code: `require`, the `importOriginal` argument of a
-/// mock factory, `createRequire`, the mock helpers when code takes them out
-/// of `vi` or `jest`, the `exports` and `module` objects of a CommonJS
-/// wrapper, and `eval`. A reference counts, not only a call, because code
-/// can call the function under another name.
-const LOAD_NAMES: [&str; 10] = [
-    "require",
-    "importOriginal",
-    "createRequire",
-    "importActual",
-    "importMock",
-    "requireActual",
-    "requireMock",
-    "exports",
-    "module",
-    "eval",
-];
-
-/// The member names of a mock call (`vi.mock`, `vi.doMock`, `jest.mock`,
-/// `jest.doMock`, `jest.unstable_mockModule`). With a factory, the factory
-/// gets the original module under any parameter name.
-const MOCK_MEMBERS: [&str; 3] = ["mock", "doMock", "unstable_mockModule"];
-
-/// The member names of a call that loads a module by a value:
-/// `module.require`, `vi.importActual`, `vi.importMock`, `jest.requireActual`,
-/// `jest.requireMock`, `import.meta.glob`, `module.createRequire`.
-const LOAD_MEMBERS: [&str; 7] = [
-    "require",
-    "importActual",
-    "importMock",
-    "requireActual",
-    "requireMock",
-    "glob",
-    "createRequire",
-];
-
-impl<'a> Visit<'a> for References {
-    fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
-        if self.types == 0 && LOAD_NAMES.contains(&it.name.as_str()) {
-            self.loads.push(it.span.start);
-        }
-        self.names
-            .push((it.span.start, it.name.to_string(), self.types == 0));
-    }
-
-    fn visit_variable_declarator(&mut self, it: &oxc_ast::ast::VariableDeclarator<'a>) {
-        let Some((import, names)) = destructured_import(it) else {
-            oxc_ast_visit::walk::walk_variable_declarator(self, it);
-            return;
-        };
-        // The import reads only the named exports, so it is no load of
-        // each export.
-        self.reads
-            .extend(names.into_iter().map(|name| (import.span.start, name)));
-        self.visit_binding_pattern(&it.id);
-        self.visit_expression(&import.source);
-        if let Some(options) = &import.options {
-            self.visit_expression(options);
-        }
-    }
-
-    fn visit_import_expression(&mut self, it: &oxc_ast::ast::ImportExpression<'a>) {
-        self.loads.push(it.span.start);
-        oxc_ast_visit::walk::walk_import_expression(self, it);
-    }
-
-    fn visit_call_expression(&mut self, it: &oxc_ast::ast::CallExpression<'a>) {
-        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
-        {
-            self.loads.push(it.span.start);
-        }
-        if let Expression::StaticMemberExpression(member) = it.callee.without_parentheses() {
-            let property = member.property.name.as_str();
-            let factory = MOCK_MEMBERS.contains(&property) && it.arguments.len() > 1;
-            if factory || LOAD_MEMBERS.contains(&property) {
-                self.loads.push(it.span.start);
-            }
-        }
-        oxc_ast_visit::walk::walk_call_expression(self, it);
-    }
-
-    fn visit_new_expression(&mut self, it: &oxc_ast::ast::NewExpression<'a>) {
-        // `new Function(text)` runs text as code. A member of `Function`,
-        // such as `Function.prototype`, does not.
-        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "Function")
-        {
-            self.loads.push(it.span.start);
-        }
-        oxc_ast_visit::walk::walk_new_expression(self, it);
-    }
-
-    fn visit_ts_external_module_reference(
-        &mut self,
-        it: &oxc_ast::ast::TSExternalModuleReference<'a>,
-    ) {
-        // `import m = require('./m')` gives the whole module.
-        self.loads.push(it.span.start);
-        oxc_ast_visit::walk::walk_ts_external_module_reference(self, it);
-    }
-
-    fn visit_ts_type(&mut self, it: &oxc_ast::ast::TSType<'a>) {
-        self.types += 1;
-        oxc_ast_visit::walk::walk_ts_type(self, it);
-        self.types -= 1;
     }
 }
 
@@ -767,6 +620,9 @@ struct Builder<'s, 'b> {
     loads: Vec<u32>,
     /// The dynamic imports that code takes apart, sorted by offset.
     reads: Vec<(u32, String)>,
+    /// The static member of each name that is the object of one, by the
+    /// offset of the name.
+    members: BTreeMap<u32, String>,
     skeleton_reads: BTreeSet<String>,
     /// The count of module code statements so far.
     code: u32,
@@ -807,6 +663,31 @@ impl Builder<'_, '_> {
             })
             .map(|(_, name)| name.clone())
             .collect()
+    }
+
+    /// The uses of the namespace imports in `from..to`, outside the
+    /// `outside` spans: the local name and the static member, or `*`.
+    fn namespaces_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> Vec<(String, String)> {
+        let start = self.refs.partition_point(|(offset, ..)| *offset < from);
+        let uses: BTreeSet<(String, String)> = self.refs[start..]
+            .iter()
+            .take_while(|(offset, ..)| *offset < to)
+            .filter(|(offset, ..)| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+            .filter(|(_, name, _)| {
+                self.imports
+                    .get(name)
+                    .is_some_and(|import| import.name == "*")
+            })
+            .map(|(offset, name, _)| {
+                let member = self.members.get(offset).map_or("*", String::as_str);
+                (name.clone(), member.to_owned())
+            })
+            .collect();
+        uses.into_iter().collect()
     }
 
     /// True when a call in `from..to`, outside the `outside` spans, loads a
@@ -1006,9 +887,11 @@ impl Builder<'_, '_> {
                         .reads_in(body.start, body.span.1, &[])
                         .into_iter()
                         .collect(),
+                    namespaces: self.namespaces_in(body.start, body.span.1, &[]),
                 }
             })
             .collect();
+        let skeleton_namespaces = self.namespaces_in(0, u32::MAX, &self.body_spans);
         let mut skeleton = self.skeleton;
         // A binding with the name of a module code declaration is a syntax
         // error or merges with the declaration (a namespace or an enum).
@@ -1047,6 +930,7 @@ impl Builder<'_, '_> {
             declared: self.declared.into_iter().collect(),
             skeleton_loads: self.skeleton_loads,
             skeleton_reads: self.skeleton_reads.into_iter().collect(),
+            skeleton_namespaces,
         }
     }
 }
@@ -1084,6 +968,7 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
     loads.sort_unstable();
     let mut reads = references.reads;
     reads.sort_unstable();
+    let members = references.members.into_iter().collect();
     let value_imports = value_imports(program);
     let masker = masker(program, source);
     let mut skeleton = Xxh3::new();
@@ -1117,6 +1002,7 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         declarators: Vec::new(),
         loads,
         reads,
+        members,
         skeleton_reads: BTreeSet::new(),
         code: 0,
         exports: BTreeSet::new(),

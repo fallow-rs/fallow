@@ -7,12 +7,13 @@
 //!   function of a loaded file names;
 //! - a re-export of a loaded file that forwards `N` as `M`, when such code
 //!   can read `M`;
-//! - a namespace import that module code or an entered function names. A
-//!   `node:` module is not a project module, so its namespace does not
+//! - a namespace import whose member `N`, or whose whole object (a use
+//!   other than a static member), module code or an entered function reads.
+//!   A `node:` module is not a project module, so its namespace does not
 //!   count;
 //! - a dynamic import that code takes apart (`const { N } = await
-//!   import('./m')`) and that names `N`, in module code or in an entered
-//!   function;
+//!   import('./m')`, `import('./m').then(({ N }) => ...)`) and that names
+//!   `N`, in module code or in an entered function;
 //! - code that loads a module by a value (another dynamic import, a `require`
 //!   call, `import m = require()`, `import.meta.glob`, `importActual`, a mock
 //!   factory) or that gives a namespace to other modules (`export * as ns`),
@@ -63,6 +64,13 @@ pub(super) fn may_run_code(path: &str) -> bool {
     !extension.is_some_and(|ext| DATA_EXTENSIONS.contains(&ext.as_str()))
 }
 
+/// True when the namespace `local` has a use in `uses` that can read
+/// `name`: the static member `name`, or another use (`*`).
+fn reads_member(uses: &[(String, String)], local: &str, name: &str) -> bool {
+    uses.iter()
+        .any(|(used, member)| used == local && (member == "*" || member == name))
+}
+
 fn named(list: &[String], name: &str) -> bool {
     list.binary_search_by(|item| item.as_str().cmp(name))
         .is_ok()
@@ -105,9 +113,15 @@ impl Loaded<'_> {
             outline.skeleton_loads
                 || named(&outline.skeleton_reads, name)
                 || outline.imports.iter().any(|(local, import)| {
-                    let imports_name =
-                        import.name == name || (import.name == "*" && !is_builtin(&import.source));
-                    imports_name
+                    if import.name == "*" {
+                        return !is_builtin(&import.source)
+                            && (reads_member(&outline.skeleton_namespaces, local, name)
+                                || self
+                                    .entered
+                                    .iter()
+                                    .any(|body| reads_member(&body.namespaces, local, name)));
+                    }
+                    import.name == name
                         && (named(&outline.skeleton_refs, local)
                             || self.entered.iter().any(|body| named(&body.refs, local)))
                 })
@@ -124,8 +138,16 @@ fn test_reads(test: &Outline, name: &str) -> bool {
             .bodies
             .iter()
             .any(|body| body.loads || named(&body.reads, name))
-        || test.imports.values().any(|import| {
-            import.name == name || (import.name == "*" && !is_builtin(&import.source))
+        || test.imports.iter().any(|(local, import)| {
+            if import.name == "*" {
+                return !is_builtin(&import.source)
+                    && (reads_member(&test.skeleton_namespaces, local, name)
+                        || test
+                            .bodies
+                            .iter()
+                            .any(|body| reads_member(&body.namespaces, local, name)));
+            }
+            import.name == name
         })
 }
 
