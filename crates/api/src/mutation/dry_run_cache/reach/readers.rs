@@ -1,0 +1,130 @@
+//! The code of one test file that can read an export of another module.
+//!
+//! A test file reads export `N` of a module only through code that it runs
+//! and that names `N` across a module boundary:
+//!
+//! - an import of `N` (under any local name) that module code or an entered
+//!   function of a loaded file names;
+//! - a re-export that forwards `N` from a loaded file;
+//! - a namespace import that module code or an entered function names. A
+//!   `node:` module is not a project module, so its namespace does not
+//!   count;
+//! - code that loads a module by a value (a dynamic import, a `require`
+//!   call, `import m = require()`, `import.meta.glob`, `importActual`, a mock
+//!   factory) or that gives a namespace to other modules (`export * as ns`),
+//!   in module code or in an entered function, and a use of the `exports`
+//!   or `module` object of a CommonJS wrapper;
+//! - an export named `then`, because a module runner awaits the module
+//!   object;
+//! - each such construct of the test file itself, which is not probed, so
+//!   each part of it counts as run;
+//! - a script file without probes that the test file reaches (a component
+//!   file, a file that does not parse), because the record does not show
+//!   what it runs.
+//!
+//! Other code cannot get the binding of `N`: a module scope is private, and
+//! a static import or a re-export names each binding. So when none of this
+//! code exists, a change of `N` (a new export, a new value of an exported
+//! constant, new parameters of an exported function) cannot change the run
+//! of the test file before it enters a changed function. The source of an
+//! import does not count, so an import of `N` from each module counts: the
+//! rule needs no module resolution, and a re-export chain or an `export *`
+//! name clash ends in an import of `N` somewhere.
+
+use std::cell::OnceCell;
+
+use fallow_engine::mutation::{Outline, OutlineBody};
+
+/// The extensions of a reached file without probes that cannot hold code
+/// that imports a module.
+const DATA_EXTENSIONS: [&str; 18] = [
+    "json", "json5", "jsonc", "css", "scss", "sass", "less", "pcss", "svg", "txt", "yaml", "yml",
+    "toml", "png", "jpg", "jpeg", "gif", "webp",
+];
+
+/// True for a `node:` specifier. A bare name such as `path` can be an alias
+/// of a project file, so it does not count.
+fn is_builtin(source: &str) -> bool {
+    source.starts_with("node:")
+}
+
+/// True when a reached file without probes at `path` can hold code that
+/// reads an export.
+pub(super) fn may_run_code(path: &str) -> bool {
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    !extension.is_some_and(|ext| DATA_EXTENSIONS.contains(&ext.as_str()))
+}
+
+fn named(list: &[String], name: &str) -> bool {
+    list.binary_search_by(|item| item.as_str().cmp(name))
+        .is_ok()
+}
+
+/// A loaded file with probes: its recorded outline, its current outline,
+/// and the functions of the recorded outline that the test file entered.
+pub(super) struct Loaded<'s> {
+    pub recorded: &'s Outline,
+    pub current: Outline,
+    pub entered: Vec<&'s OutlineBody>,
+    /// True when the current outline differs from the recorded one.
+    pub changed: bool,
+}
+
+impl Loaded<'_> {
+    fn reads(&self, name: &str) -> bool {
+        if self.entered.iter().any(|body| body.loads) {
+            return true;
+        }
+        [self.recorded, &self.current].into_iter().any(|outline| {
+            outline.skeleton_loads
+                || named(&outline.forwards, name)
+                || outline.imports.iter().any(|(local, import)| {
+                    let imports_name =
+                        import.name == name || (import.name == "*" && !is_builtin(&import.source));
+                    imports_name
+                        && (named(&outline.skeleton_refs, local)
+                            || self.entered.iter().any(|body| named(&body.refs, local)))
+                })
+        })
+    }
+}
+
+/// True when the test file with the outline `test` reads export `name`.
+/// The test file has no probes, so each part of it counts as run.
+fn test_reads(test: &Outline, name: &str) -> bool {
+    test.skeleton_loads
+        || test.bodies.iter().any(|body| body.loads)
+        || named(&test.forwards, name)
+        || test.imports.values().any(|import| {
+            import.name == name || (import.name == "*" && !is_builtin(&import.source))
+        })
+}
+
+/// The code of one test file that can read an export. See the module docs.
+pub(super) struct Readers<'s, 'l> {
+    pub loaded: &'l [Loaded<'s>],
+    /// True when the test file reaches a script file without probes.
+    pub opaque: bool,
+    /// Gives the outline of the test file, or `None` when it has none.
+    pub test: &'l dyn Fn() -> Option<Outline>,
+    pub test_outline: OnceCell<Option<Outline>>,
+}
+
+impl Readers<'_, '_> {
+    /// True when code that the test file runs can read export `name` of
+    /// another module.
+    pub(super) fn reads(&self, name: &str) -> bool {
+        // A module runner awaits a module object, so a `then` export makes
+        // each import of the module wait for it.
+        if self.opaque || name == "then" {
+            return true;
+        }
+        let test = self.test_outline.get_or_init(|| (self.test)());
+        let Some(test) = test else {
+            return true;
+        };
+        test_reads(test, name) || self.loaded.iter().any(|file| file.reads(name))
+    }
+}
