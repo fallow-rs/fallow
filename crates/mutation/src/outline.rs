@@ -623,6 +623,8 @@ struct Builder<'s, 'b> {
     /// The static member of each name that is the object of one, by the
     /// offset of the name.
     members: BTreeMap<u32, Vec<String>>,
+    /// True when the text has a decorator.
+    decorated: bool,
     skeleton_reads: BTreeSet<String>,
     /// The count of module code statements so far.
     code: u32,
@@ -682,8 +684,9 @@ impl Builder<'_, '_> {
                     .get(name)
                     .is_some_and(|import| import.name == "*")
             })
-            // A type position is no use at run time.
-            .filter(|(_, _, value)| *value)
+            // A type position is no use at run time, except for decorator
+            // metadata.
+            .filter(|(_, _, value)| *value || self.decorated)
             .flat_map(|(offset, name, _)| {
                 let members = self
                     .members
@@ -815,24 +818,50 @@ impl Builder<'_, '_> {
                     self.forwards.insert((imported, exported));
                 }
             }
-            Group::Code { name } => {
-                self.code += 1;
-                declared_names(statement, &mut self.declared);
-                code_export_names(statement, &mut self.code_exports);
-                let inside = &self.body_spans[functions.clone()];
-                let digest = self.masker.digest(span, inside);
-                self.skeleton.update(b"code\0");
-                self.skeleton.update(&digest.to_le_bytes());
-                let refs = self.refs_in(span.0, span.1, inside);
-                self.skeleton_refs.extend(refs);
-                let namespace = matches!(statement, Statement::ExportAllDeclaration(export) if export.exported.is_some());
-                self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
-                let reads = self.reads_in(span.0, span.1, inside);
-                self.skeleton_reads.extend(reads);
-                let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
-                self.name_functions(functions, |index| format!("{prefix}#{index}"));
-            }
+            Group::Code { name } => self.code_statement(statement, span, functions, name),
         }
+    }
+
+    /// Adds a module code statement at `span` that holds the outer
+    /// `functions`, named after `name` when the statement names them.
+    fn code_statement(
+        &mut self,
+        statement: &Statement<'_>,
+        span: (u32, u32),
+        functions: std::ops::Range<usize>,
+        name: Option<String>,
+    ) {
+        self.code += 1;
+        declared_names(statement, &mut self.declared);
+        code_export_names(statement, &mut self.code_exports);
+        // A re-export that stays module code (it has an inline
+        // `type` name) still forwards its value names.
+        if let Statement::ExportFromDeclaration(export) = statement {
+            self.forwards.extend(
+                export
+                    .specifiers
+                    .iter()
+                    .filter(|specifier| !specifier.export_kind.is_type())
+                    .map(|specifier| {
+                        (
+                            specifier.local.name().to_string(),
+                            specifier.exported.name().to_string(),
+                        )
+                    }),
+            );
+        }
+        let inside = &self.body_spans[functions.clone()];
+        let digest = self.masker.digest(span, inside);
+        self.skeleton.update(b"code\0");
+        self.skeleton.update(&digest.to_le_bytes());
+        let refs = self.refs_in(span.0, span.1, inside);
+        self.skeleton_refs.extend(refs);
+        let namespace = matches!(statement, Statement::ExportAllDeclaration(export) if export.exported.is_some());
+        self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
+        let reads = self.reads_in(span.0, span.1, inside);
+        self.skeleton_reads.extend(reads);
+        let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
+        self.name_functions(functions, |index| format!("{prefix}#{index}"));
     }
 
     /// An import is module code by its source and by whether the file reads
@@ -1011,6 +1040,7 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         loads,
         reads,
         members,
+        decorated: references.decorated,
         skeleton_reads: BTreeSet::new(),
         code: 0,
         exports: BTreeSet::new(),

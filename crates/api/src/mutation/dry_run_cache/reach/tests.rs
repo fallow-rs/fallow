@@ -957,3 +957,35 @@ fn reads_of_node_modules_and_namespace_patterns_name_their_exports() {
         assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
     }
 }
+
+#[test]
+fn hidden_ways_to_get_a_module_keep_the_file() {
+    for test_text in [
+        "test('c', () => import('./index').then(function () { return arguments[0].c; }));\n",
+        "vi.mock('./a', function () { return arguments[0](); });\nimport { b } from './index';\n",
+        "const F = Function;\nF('return 1');\nimport { b } from './index';\n",
+        "export { type Shape, c as later } from './a';\nimport { later } from './index';\n",
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{test_text}"
+        );
+    }
+}
+
+#[test]
+fn a_type_use_of_a_namespace_counts_in_a_decorated_file() {
+    let mut run = Run::new();
+    run.write(
+        TEST,
+        "import * as all from './index';\n@sealed class Holder { constructor(value: all.c) {} }\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}

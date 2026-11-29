@@ -27,6 +27,11 @@ pub struct References {
     /// The depth of the mock factories of a `node:` module around the
     /// current node.
     builtin_mocks: u32,
+    /// The offset of the `Function` of the last `Function.prototype`.
+    function_prototype: Option<u32>,
+    /// True when the text has a decorator. Decorator metadata can emit a
+    /// type reference as a value.
+    pub decorated: bool,
 }
 
 /// True when the first argument of `call` is a `node:` specifier.
@@ -36,11 +41,6 @@ fn names_builtin(call: &oxc_ast::ast::CallExpression<'_>) -> bool {
         Some(Argument::StringLiteral(literal))
             if literal.value.as_str().is_some_and(|value| value.starts_with("node:"))
     )
-}
-
-/// True when the pattern at `offset` named no member, as in `const {} = ns`.
-fn names_is_empty_guard(members: &[(u32, String)], offset: u32) -> bool {
-    !members.iter().any(|(at, _)| *at == offset)
 }
 
 /// The export names that an object pattern takes, or `None` when a rest
@@ -79,10 +79,12 @@ fn destructured_import<'a>(
 }
 
 /// The parameters of a function argument, or `None` for another argument.
+///
+/// Only an arrow counts: a `function` gets its arguments through
+/// `arguments` too, also without a parameter.
 fn parameters<'a>(argument: &'a Argument<'a>) -> Option<&'a FormalParameters<'a>> {
     match argument {
         Argument::ArrowFunctionExpression(arrow) => Some(&arrow.params),
-        Argument::FunctionExpression(function) => Some(&function.params),
         _ => None,
     }
 }
@@ -159,7 +161,10 @@ const LOAD_MEMBERS: [&str; 7] = [
 impl<'a> Visit<'a> for References {
     fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
         let original = self.builtin_mocks > 0 && it.name == "importOriginal";
-        if self.types == 0 && !original && LOAD_NAMES.contains(&it.name.as_str()) {
+        // `Function` runs text as code under any name, except as the object
+        // of `Function.prototype`.
+        let function = it.name == "Function" && self.function_prototype != Some(it.span.start);
+        if self.types == 0 && !original && (function || LOAD_NAMES.contains(&it.name.as_str())) {
             self.loads.push(it.span.start);
         }
         self.names
@@ -173,11 +178,11 @@ impl<'a> Visit<'a> for References {
             &it.id,
         ) && let Some(names) = pattern_names(pattern)
         {
-            self.members
-                .extend(names.into_iter().map(|name| (object.span.start, name)));
-            if names_is_empty_guard(&self.members, object.span.start) {
+            if names.is_empty() {
                 self.members.push((object.span.start, "*".to_owned()));
             }
+            self.members
+                .extend(names.into_iter().map(|name| (object.span.start, name)));
         }
         let Some((import, names)) = destructured_import(it) else {
             oxc_ast_visit::walk::walk_variable_declarator(self, it);
@@ -263,10 +268,18 @@ impl<'a> Visit<'a> for References {
 
     fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
         if let Expression::Identifier(object) = &it.object {
+            if object.name == "Function" && it.property.name == "prototype" {
+                self.function_prototype = Some(object.span.start);
+            }
             self.members
                 .push((object.span.start, it.property.name.to_string()));
         }
         oxc_ast_visit::walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_decorator(&mut self, it: &oxc_ast::ast::Decorator<'a>) {
+        self.decorated = true;
+        oxc_ast_visit::walk::walk_decorator(self, it);
     }
 
     fn visit_ts_type(&mut self, it: &oxc_ast::ast::TSType<'a>) {
