@@ -492,10 +492,12 @@ pub struct MutationPlan {
     /// probes, except the files of `config_support_files`.
     #[serde(skip)]
     pub probes: Option<PlanProbes>,
-    /// The runner config modules at the root and the files that they reach
+    /// The runner config modules at the root and the files that they load
     /// through static imports, sorted: the part of `support_files` that the
-    /// runner loads in its main process, outside each test worker. Filled
-    /// only when the request asked for probes.
+    /// runner loads in its main process, outside each test worker. A file
+    /// that the config reaches only through an `import type` or
+    /// `export type` declaration is not in the list, because the transform
+    /// removes such an import. Filled only when the request asked for probes.
     #[serde(skip)]
     pub config_support_files: Vec<String>,
     /// The selected files that the plan did not instrument, sorted by path.

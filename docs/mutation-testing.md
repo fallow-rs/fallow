@@ -2163,10 +2163,16 @@ The record of a test file is in `dry-runs.json`, next to the dry-run facts:
 - the environment part of the key: the result cache key without the reached
   files and the support files, the runner and runtime versions and
   capabilities, and the shared part of the dry-run key;
-- the digest of the runner config modules and the files that they reach. The
+- the digest of the runner config modules and the files that they load. The
   runner loads them in its main process, where no probe records, so the
   record holds their content. A change of such a file keeps each test file
-  (`runner-config-changed`);
+  (`runner-config-changed`). The digest follows each import of the config
+  except an `import type` or `export type` declaration and an `import()`
+  type: the TypeScript transform always removes these, so the main process
+  never runs a file that the config reaches only through them. Such a file
+  gets probes in the test workers. An import with only inline `type` names
+  (`import { type A }`) counts as a load, because `verbatimModuleSyntax`
+  keeps its module;
 - the outline key of each reached file of the run, or the content hash of a
   file without probes (a JSON file, a component file, a file that does not
   parse);

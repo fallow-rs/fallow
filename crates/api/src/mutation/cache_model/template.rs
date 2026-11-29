@@ -66,7 +66,7 @@ test("gives a number", () => {
 });
 "#;
 
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 17] = [
     (
         "package.json",
         "{\"name\":\"result-cache-model\",\"private\":true,\"type\":\"module\",\"devDependencies\":{\"@types/bun\":\"1.3.0\"},\"dependencies\":{\"mode-pkg\":\"1.0.0\"}}\n",
@@ -86,8 +86,12 @@ const FILES: [(&str, &str); 16] = [
     (".gitignore", "node_modules\n.fallow\n"),
     ("README.md", "# Result cache model\n"),
     (
-        "vitest.config.mjs",
-        "export default { test: { include: [\"test/**/*.test.ts\"], setupFiles: [\"./test/setup.ts\"] } };\n",
+        "vitest.config.ts",
+        "import type { Mode } from \"./test/mode\";\n\nconst environment: Mode = \"node\";\n\nexport default { test: { environment, include: [\"test/**/*.test.ts\"], setupFiles: [\"./test/setup.ts\"] } };\n",
+    ),
+    (
+        "test/mode.ts",
+        "export type Mode = \"node\";\n\nexport const modes: readonly Mode[] = [\"node\"];\n",
     ),
     ("bunfig.toml", "[test]\npreload = [\"./test/preload.ts\"]\n"),
     (
@@ -174,6 +178,9 @@ pub enum Step {
     /// `package.json` lists `@types/bun`, which enables the Bun plugin of
     /// the analysis, or no such package.
     ToggleBunTypes,
+    /// The type that the Vitest config imports with `import type` changes.
+    /// The runner removes the import, so no process runs the file.
+    ToggleConfigType,
     /// An edit of the other test file makes its test fail, or pass again.
     ToggleOtherFails,
     /// An edit of the other test file and a new [`FLAKY_MARKER`] make its
@@ -230,7 +237,7 @@ pub fn apply(root: &Path, step: Step) {
         Step::ToggleSourceForm => swap(root, "src/math.ts", "=> a + b", "=> (a + b)"),
         Step::ToggleSetupListed => swap(
             root,
-            "vitest.config.mjs",
+            "vitest.config.ts",
             "setupFiles: [\"./test/setup.ts\"]",
             "setupFiles: []",
         ),
@@ -256,6 +263,12 @@ pub fn apply(root: &Path, step: Step) {
             swap(root, "node_modules/mode-pkg/index.js", "true", "false");
             swap(root, "package-lock.json", "\"1.0.0\"", "\"1.0.1\"");
         }
+        Step::ToggleConfigType => swap(
+            root,
+            "test/mode.ts",
+            "type Mode = \"node\";",
+            "type Mode = \"node\" | \"jsdom\";",
+        ),
         Step::ToggleBunTypes => swap(
             root,
             "package.json",

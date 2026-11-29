@@ -1687,6 +1687,37 @@ fn a_runner_config_file_and_its_imports_are_support_files() {
 }
 
 #[test]
+fn a_file_that_the_runner_config_reaches_only_through_type_imports_is_no_config_file() {
+    let root = fixture("mutation-config-type-reach");
+    let session = session(&root);
+    let mut request = MutationPlanRequest::new(MutationScope::All);
+    request.probes = true;
+    let plan = plan_mutations_for_session(&session, &request).expect("plan");
+    assert_eq!(
+        plan.config_support_files,
+        vec![
+            "config/shared.ts".to_owned(),
+            "src/levels.ts".to_owned(),
+            "vitest.config.ts".to_owned(),
+        ],
+        "an `import type` and an `export type` declaration load nothing in the main process, but an import with only inline `type` names can keep its module under `verbatimModuleSyntax`"
+    );
+    let probes = plan.probes.as_ref().expect("probes");
+    assert!(
+        probes.files.contains_key("src/modes.ts") && probes.files.contains_key("src/shapes.ts"),
+        "a file that the config reaches only through type imports gets probes: {:?}",
+        probes.files.keys().collect::<Vec<_>>()
+    );
+    for file in ["src/levels.ts", "src/modes.ts", "src/shapes.ts"] {
+        assert!(
+            plan.support_files.contains(&file.to_owned()),
+            "the result cache key still holds {file}: {:?}",
+            plan.support_files
+        );
+    }
+}
+
+#[test]
 fn direct_export_test_files_are_retained_without_changing_public_reach_fields() {
     let plan = plan_all(&fixture("mutation-test-reach"));
     let add = plan
