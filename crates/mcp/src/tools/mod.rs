@@ -604,6 +604,37 @@ impl ProcessStop {
     }
 }
 
+/// Ends the process tree of a call when the call future is dropped before
+/// its cleanup ran. The server drops the future of each call that still runs
+/// when the client disconnects, or when a task outlives its time to live.
+/// The child runs in its own process group, so without this guard the CLI
+/// keeps running after the server is gone.
+struct KillTreeOnDrop<'a> {
+    process_tree: Option<&'a ProcessTree>,
+}
+
+impl<'a> KillTreeOnDrop<'a> {
+    const fn armed(process_tree: &'a ProcessTree) -> Self {
+        Self {
+            process_tree: Some(process_tree),
+        }
+    }
+
+    /// Called after `cleanup_tokio_child` reaped the child. A later kill of
+    /// the process group could then reach a group that reused the id.
+    const fn disarm(&mut self) {
+        self.process_tree = None;
+    }
+}
+
+impl Drop for KillTreeOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(process_tree) = self.process_tree {
+            let _ = process_tree.terminate();
+        }
+    }
+}
+
 struct RunningFallowProcess {
     child: tokio::process::Child,
     process_tree: ProcessTree,
@@ -628,6 +659,7 @@ async fn complete_fallow_process(
         mut stderr_task,
         exit_one_is_error,
     } = process;
+    let mut kill_on_drop = KillTreeOnDrop::armed(&process_tree);
 
     #[cfg(unix)]
     let (status, cleanup_errors) = match stop
@@ -636,6 +668,7 @@ async fn complete_fallow_process(
     {
         Waited::Done(Ok(())) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             let Some(status) = cleanup.status else {
                 abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
                 return Err(subprocess_error_with_cleanup(
@@ -648,6 +681,7 @@ async fn complete_fallow_process(
         }
         Waited::Done(Err(error)) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
@@ -657,6 +691,7 @@ async fn complete_fallow_process(
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
@@ -666,10 +701,12 @@ async fn complete_fallow_process(
     let (status, cleanup_errors) = match stop.wait(child.wait()).await {
         Waited::Done(Ok(status)) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             (status, cleanup.errors)
         }
         Waited::Done(Err(error)) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
@@ -679,6 +716,7 @@ async fn complete_fallow_process(
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
             let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            kill_on_drop.disarm();
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
