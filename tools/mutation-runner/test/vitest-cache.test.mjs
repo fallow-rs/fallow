@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
 import { startCompanion } from "./support/companion-process.mjs";
@@ -7,12 +9,34 @@ import { VITEST_MAJORS, createFixtureProject } from "./support/vitest-fixture.mj
 const FILE = "test/math.test.ts";
 const id = (name) => `${FILE}::${name}`;
 
+/** The name prefix of each shared transform cache folder in the run directory. */
+const TRANSFORMS = "vitest-transforms-";
+
+/** The shared transform cache folders of the run directory. */
+const cacheFolders = (runDir) => readdirSync(runDir).filter((name) => name.startsWith(TRANSFORMS));
+
+/** The text of each file below `dir`, or an empty list for no folder. */
+const cachedTexts = (dir) =>
+  existsSync(dir)
+    ? readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
+    : [];
+
+/** The dry-run facts that a cached transform must not change. */
+const facts = (dry) => ({
+  tests: dry.tests.map(({ test_id, status }) => ({ test_id, status })),
+  hits: dry.hits,
+  static_hits: dry.static_hits,
+  unloaded_paths: dry.unloaded_paths,
+});
+
 for (const { packageName, version } of VITEST_MAJORS) {
   describe(`vitest ${version}`, () => {
     const fixture = createFixtureProject({ packageName });
     after(() => fixture.cleanup());
 
-    const dryRunWithNewCompanion = async () => {
+    const dryRunWithNewCompanion = async (configPath = "vitest.cache.config.mjs") => {
       const companion = startCompanion();
       try {
         const ready = await companion.request({
@@ -21,7 +45,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
           type: "init",
           root: fixture.root,
           runner: "vitest",
-          config_path: "vitest.cache.config.mjs",
+          config_path: configPath,
           run_dir: fixture.runDir,
           path_map: fixture.pathMap,
           options: { test_files: [FILE] },
@@ -46,6 +70,58 @@ for (const { packageName, version } of VITEST_MAJORS) {
       });
       assert.deepEqual(second.static_hits, ["m3b"]);
       assert.deepEqual(second.unloaded_paths, ["src/faults.ts", "src/unused.ts"]);
+    });
+
+    test("the companions of a run share the transforms of the files that the overlay does not serve", async () => {
+      const first = await dryRunWithNewCompanion("vitest.config.mjs");
+      const folders = cacheFolders(fixture.runDir);
+      assert.equal(folders.length, 1, JSON.stringify(folders));
+      const cached = cachedTexts(join(fixture.runDir, folders[0]));
+      assert.ok(cached.length > 0, "the dry run writes its transforms to the run directory");
+      assert.ok(
+        cached.some((text) => text.includes("adds numbers")),
+        "the test file is in the shared cache",
+      );
+      assert.ok(
+        cached.every((text) => !/__fallow_m_[ac]\("m\d/u.test(text)),
+        "no instrumented run-dir file is in the shared cache",
+      );
+
+      const second = await dryRunWithNewCompanion("vitest.config.mjs");
+      assert.deepEqual(facts(second), facts(first));
+      assert.deepEqual(first.unloaded_paths, ["src/faults.ts", "src/unused.ts"]);
+    });
+
+    test("a changed lockfile gives a new cache folder, so Vitest never clears a folder that another companion reads", async () => {
+      const first = await dryRunWithNewCompanion("vitest.config.mjs");
+      const before = cacheFolders(fixture.runDir);
+      writeFileSync(
+        join(fixture.root, "node_modules", ".package-lock.json"),
+        `{"v":${Date.now()}}`,
+      );
+      const second = await dryRunWithNewCompanion("vitest.config.mjs");
+      const later = cacheFolders(fixture.runDir);
+      assert.equal(later.length, before.length + 1, JSON.stringify({ before, later }));
+      for (const folder of before) {
+        assert.ok(
+          cachedTexts(join(fixture.runDir, folder)).length > 0,
+          `${folder} keeps its entries`,
+        );
+      }
+      assert.deepEqual(facts(second), facts(first));
+    });
+
+    test("an inline project with its own cache folder uses the cache folder of the run directory", async () => {
+      const dry = await dryRunWithNewCompanion("vitest.cache-projects.config.mjs");
+      assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
+      assert.deepEqual(cachedTexts(join(fixture.root, "user-cache")), []);
+      const texts = cacheFolders(fixture.runDir).flatMap((folder) =>
+        cachedTexts(join(fixture.runDir, folder)),
+      );
+      assert.ok(
+        texts.some((text) => text.includes("adds numbers")),
+        "the test file is in the run-dir cache",
+      );
     });
   });
 }

@@ -1,7 +1,8 @@
 // Generated from tools/mutation-runner/src/adapters/vitest.mjs. Do not edit.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { CompanionError, expectRequest, isPlainObject } from "../protocol.mjs";
@@ -173,6 +174,13 @@ const isComponent = (source) => COMPONENT_FILE.test(source);
 const isPlainRequest = (id) => !id.startsWith("\0") && !id.includes("?");
 
 /**
+ * True for each request of a file that the overlay maps, also with a query:
+ * a component sub-request holds the code of the served component.
+ */
+const isMappedRequest = (overlay, id) =>
+  !id.startsWith("\0") && overlay.has(realPath(id.split("?", 1)[0]));
+
+/**
  * The overlay entry that the plugin serves for a request, or undefined. A
  * script file gets its copy also for a request with a query. A component file
  * gets its copy only for a plain request.
@@ -210,8 +218,18 @@ const servedEntry = (overlay, id) => {
  * Vite refuses a file outside `server.fs.allow`, and the companion directory
  * is outside the project when `FALLOW_CACHE_DIR` is outside it. Vitest adds
  * its own default entries to the list, so the workspace root stays allowed.
+ *
+ * The `config` hook also gives each inline project the transform cache
+ * options of the run (`cacheOptions`). Vitest 4 keeps the cache folder of an
+ * inline project that sets its own.
+ *
+ * The `configureVitest` hook keeps each request of a mapped file out of the
+ * persistent transform cache. A cached module skips the `load` hook, so the
+ * run would miss the loaded path of the file, and a cache entry of an
+ * earlier run directory would replace the copy. A Vitest version without the
+ * cache key hook stops the init, so that no run serves a cached copy.
  */
-const overlayPlugin = (overlay, loaded) => {
+const overlayPlugin = (overlay, loaded, cacheOptions) => {
   const servedIds = new Set();
   const serve = (entry) => {
     loaded.add(entry.source);
@@ -228,11 +246,25 @@ const overlayPlugin = (overlay, loaded) => {
       if (Array.isArray(projects)) {
         config.test.projects = projects.map((project) =>
           isPlainObject(project)
-            ? { ...project, plugins: [...(project.plugins ?? []), plugin] }
+            ? {
+                ...project,
+                plugins: [...(project.plugins ?? []), plugin],
+                test: withCacheOptions(project.test, cacheOptions),
+              }
             : project,
         );
       }
       return { server: { fs: { allow: [COMPANION_DIR] } } };
+    },
+    configureVitest(api) {
+      const define = api.defineCacheKeyGenerator ?? api.experimental_defineCacheKeyGenerator;
+      if (typeof define !== "function") {
+        throw new CompanionError(
+          "config-load-failed",
+          "this Vitest version cannot keep the mutated files out of its transform cache",
+        );
+      }
+      define(({ id }) => (isMappedRequest(overlay, id) ? false : undefined));
     },
     load(id) {
       const entry = servedEntry(overlay, id);
@@ -287,16 +319,89 @@ const failureKind = (testCase) => {
   return errors.some((error) => error?.name === "AssertionError") ? "assertion" : "error";
 };
 
+/** The name prefix of each shared transform cache folder in the run directory. */
+const TRANSFORM_CACHE_PREFIX = "vitest-transforms-";
+
 /**
- * Turns off the persistent transform cache. Its key covers the original file
- * text, not the run-dir file, so a cached entry from an earlier run directory
- * would replace the overlay. Vitest 5 has the option at the top level and
- * turns it on by default. Vitest 4 has it under `experimental`.
+ * The files that Vitest reads for the lockfile hash of its transform cache,
+ * each with the patch folder whose time it adds. The list is the one of
+ * Vitest 4.1 and 5.
  */
-const moduleCacheOptions = (version) =>
-  parseVersion(version)[0] >= 5
-    ? { fsModuleCache: false }
-    : { experimental: { fsModuleCache: false } };
+const LOCKFILES = [
+  ["node_modules/.package-lock.json", "patches"],
+  ["node_modules/.yarn-state.yml", null],
+  [".pnp.cjs", ".yarn/patches"],
+  [".pnp.js", ".yarn/patches"],
+  ["node_modules/.yarn-integrity", "patches"],
+  ["node_modules/.pnpm/lock.yaml", null],
+  [".rush/temp/shrinkwrap-deps.json", null],
+  ["bun.lock", "patches"],
+  ["bun.lockb", "patches"],
+];
+
+const fileStat = (path) => {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A digest of each lockfile that Vitest can read from `root` and each folder
+ * above it, and of the Vitest version.
+ */
+const lockfileDigest = (root, version) => {
+  const digest = createHash("sha256").update(version);
+  for (let dir = root; ; dir = dirname(dir)) {
+    for (const [name, patches] of LOCKFILES) {
+      const path = join(dir, name);
+      if (!fileStat(path)?.isFile()) continue;
+      digest.update(`\0${path}\0`).update(readFileSync(path));
+      const patchDir = patches === null ? null : fileStat(join(dir, patches));
+      if (patchDir?.isDirectory()) digest.update(`\0${patchDir.mtimeMs}`);
+    }
+    if (dirname(dir) === dir) break;
+  }
+  return digest.digest("hex").slice(0, 16);
+};
+
+/**
+ * The options of the persistent transform cache of Vitest: on, in a folder
+ * of the run directory. The companions of a run, and later runs on the same
+ * run directory, then transform each module that the overlay does not serve
+ * one time, not one time in each companion.
+ *
+ * The key of a cache entry covers the original file text, not the run-dir
+ * copy that the overlay serves, and a cached module skips the `load` hook.
+ * So the overlay plugin keeps each served file out of the cache (see
+ * `overlayPlugin`). The run directory is named after the hash of its files,
+ * and fallow prunes it with the cache folders in it.
+ *
+ * Vitest clears its whole cache folder at start when the lockfile hash in the
+ * folder differs from the current one. A companion that clears a folder that
+ * another companion reads gives that companion a missing cache file. So the
+ * folder name holds a digest of each lockfile that Vitest can read: a changed
+ * lockfile gives a new, empty folder. Vitest 5 has the options at the top
+ * level, Vitest 4 under `experimental`.
+ */
+const moduleCacheOptions = (version, root, runDir) => {
+  const options = {
+    fsModuleCache: true,
+    fsModuleCachePath: join(
+      resolve(runDir),
+      `${TRANSFORM_CACHE_PREFIX}${lockfileDigest(resolve(root), version)}`,
+    ),
+  };
+  return parseVersion(version)[0] >= 5 ? options : { experimental: options };
+};
+
+/** The test config of an inline project with the cache `options` of the run. */
+const withCacheOptions = (test, options) => ({
+  ...test,
+  ...options,
+  experimental: { ...test?.experimental, ...options.experimental },
+});
 
 /** Gives the test-file path of `path` relative to the root, or null. */
 const relativeTestFile = (root, path) =>
@@ -351,7 +456,7 @@ const projectFilter = (projects) =>
  * sets none. The protocol paths stay relative to `init.root`, because the
  * adapter maps each path from its absolute module id.
  */
-const createVitestInstance = async ({ createVitest, version, init, plugin }) => {
+const createVitestInstance = async ({ createVitest, init, plugin, cacheOptions }) => {
   const configPath = resolveConfigPath(init);
   process.chdir(init.root);
   try {
@@ -368,7 +473,7 @@ const createVitestInstance = async ({ createVitest, version, init, plugin }) => 
         bail: 0,
         includeTaskLocation: true,
         coverage: { enabled: false },
-        ...moduleCacheOptions(version),
+        ...cacheOptions,
         ...projectFilter(init.options?.projects),
       },
       { plugins: [plugin] },
@@ -850,11 +955,12 @@ export const createAdapter = async (init) => {
   Object.assign(process.env, init.options?.env ?? {});
   clearWorkerCountEnv();
 
+  const cacheOptions = moduleCacheOptions(version, root, init.run_dir);
   const vitest = await createVitestInstance({
     createVitest,
-    version,
     init: { ...init, root },
-    plugin: overlayPlugin(overlay, loaded),
+    plugin: overlayPlugin(overlay, loaded, cacheOptions),
+    cacheOptions,
   });
   await assertOverlayInEachProject(vitest);
   forceRunnerOptions(vitest);
