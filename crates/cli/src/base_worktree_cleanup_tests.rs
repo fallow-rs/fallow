@@ -329,3 +329,58 @@ fn remove_lock_file_keeps_a_lock_file_that_replaced_the_held_one() {
         "only the held inode may be unlinked, never a newer lock file",
     );
 }
+
+fn commit_file(repo: &Path, name: &str, body: &str) -> String {
+    let file = repo.join(name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, body).unwrap();
+    git(repo, &["add", "."]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            name,
+        ],
+    );
+    git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// The audit cache key holds the SHA that the base ref named when the key
+/// was computed. When another process holds the reusable snapshot, the
+/// fallback snapshot must check out that SHA, not the ref again, because the
+/// ref can move in between and the result is cached under the key.
+#[test]
+fn fallback_snapshot_checks_out_the_requested_sha_when_the_ref_moved() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let repo = init_repo(tmp.path());
+    let base_sha = commit_file(&repo, "src/old.ts", "export const old = 1;\n");
+    let moved_sha = commit_file(&repo, "src/new.ts", "export const moved = 2;\n");
+    assert_ne!(base_sha, moved_sha);
+
+    let reusable = reusable_audit_worktree_path(&repo);
+    ensure_snapshot_dir().unwrap();
+    let held = ReusableWorktreeLock::try_acquire(&reusable, "test")
+        .expect("the test holds the reusable snapshot lock");
+
+    let worktree = BaseWorktree::create(&repo, "HEAD", Some(&base_sha), &[])
+        .expect("the fallback snapshot is created");
+    assert_ne!(worktree.path(), reusable.as_path());
+    assert!(
+        worktree.path().join("src/old.ts").is_file(),
+        "the snapshot holds the files of the requested SHA",
+    );
+    assert!(
+        !worktree.path().join("src/new.ts").exists(),
+        "the snapshot must not hold files of the commit that the ref moved to",
+    );
+    drop(worktree);
+    drop(held);
+}

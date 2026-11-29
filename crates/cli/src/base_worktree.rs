@@ -68,10 +68,12 @@ impl BaseWorktree {
         }
         let path = non_reusable_worktree_path()?;
         let mut guard = WorktreeCleanupGuard::new(repo_root, &path);
+        // The caller keys its cache on `base_sha`. The ref can move after the
+        // SHA was resolved, so check out the SHA when there is one.
         if let Err(error) = fallow_engine::repo_refs::create_detached_base_worktree(
             repo_root,
             guard.path(),
-            base_ref,
+            base_sha.unwrap_or(base_ref),
         ) {
             tracing::debug!(
                 base_ref,
