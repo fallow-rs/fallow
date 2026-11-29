@@ -32,6 +32,9 @@ pub struct References {
     /// True when the text has a decorator. Decorator metadata can emit a
     /// type reference as a value.
     pub decorated: bool,
+    /// The spans of the calls, identifiers and dynamic imports that read
+    /// fewer exports than a load (see `outline_held`).
+    pub bounded: rustc_hash::FxHashSet<(u32, u32)>,
     /// The offset of each `this`, with the static member that it reads, or
     /// `*` for another use.
     pub this_reads: Vec<(u32, String)>,
@@ -54,7 +57,15 @@ pub struct References {
     /// [`LOAD_NAMES`], also under another local name
     /// (`import { createRequire as load } from 'node:module'`).
     pub load_imports: rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId>,
+    /// The references of the local bindings named like a CommonJS wrapper
+    /// value (see [`WRAPPER_NAMES`]). Such a binding is no wrapper value.
+    pub wrapper_locals: rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId>,
 }
+
+/// The names in [`LOAD_NAMES`] of the values that a CommonJS wrapper or the
+/// global scope gives. A local binding of such a name holds another value,
+/// and the code that gives it a module object is a load where it gets it.
+pub const WRAPPER_NAMES: [&str; 4] = ["require", "exports", "module", "eval"];
 
 /// The offset of the object name and the member name of the callee
 /// `callee` when the callee is a static member of a name.
@@ -218,8 +229,14 @@ impl<'a> Visit<'a> for References {
             .reference_id
             .get()
             .is_some_and(|id| self.load_imports.contains(&id));
+        let bounded = self.bounded.contains(&(it.span.start, it.span.end))
+            || it
+                .reference_id
+                .get()
+                .is_some_and(|id| self.wrapper_locals.contains(&id));
         if self.types == 0
             && !original
+            && !bounded
             && (function || load_import || LOAD_NAMES.contains(&it.name.as_str()))
         {
             self.loads.push(it.span.start);
@@ -262,7 +279,7 @@ impl<'a> Visit<'a> for References {
             Expression::StringLiteral(literal)
                 if literal.value.as_str().is_some_and(|value| value.starts_with("node:"))
         );
-        if !builtin {
+        if !builtin && !self.bounded.contains(&(it.span.start, it.span.end)) {
             self.loads.push(it.span.start);
         }
         oxc_ast_visit::walk::walk_import_expression(self, it);
@@ -290,7 +307,8 @@ impl<'a> Visit<'a> for References {
         if let Expression::StaticMemberExpression(member) = it.callee.without_parentheses() {
             let property = member.property.name.as_str();
             let factory = MOCK_MEMBERS.contains(&property) && mock_gets_original(it);
-            if (factory || LOAD_MEMBERS.contains(&property)) && !names_builtin(it) {
+            let bounded = self.bounded.contains(&(it.span.start, it.span.end));
+            if (factory || LOAD_MEMBERS.contains(&property)) && !names_builtin(it) && !bounded {
                 self.loads.push(it.span.start);
             }
             if factory && names_builtin(it) {

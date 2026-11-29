@@ -96,6 +96,16 @@ const REACH_DRY_RUN_REGRESSIONS: &[FailureRegression] = &[
         ],
         dry_runs: &[2, 2, 1, 1, 0],
     },
+    FailureRegression {
+        name: "reach: a new export that a mock factory spreads into the mock",
+        steps: &[
+            Step::ToggleHelperCalls,
+            Step::ToggleHelperSpread,
+            Step::ToggleExtraExport,
+            Step::ToggleExtraExport,
+        ],
+        dry_runs: &[2, 2, 2, 1, 1, 0],
+    },
 ];
 
 /// A sequence with a failed test, and the count of test files that each warm

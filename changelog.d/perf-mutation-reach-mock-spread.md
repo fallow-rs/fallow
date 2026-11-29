@@ -1,0 +1,4 @@
+### Performance
+
+- **`fallow mutation --reach-selection` keeps fewer test files for a changed export when code holds a module object.** A module object from an awaited dynamic import, from the `importOriginal` argument of a mock factory, from `vi.importActual()` or from `jest.requireActual()` counted as a read of each export. Now a static member reads one export, an object pattern reads its names, and a truth test or a strict comparison reads none. A spread into the object that a Vitest mock factory returns (`({ ...(await importOriginal()), run: vi.fn() })`) copies the exports into the mock and reads none. A `const` that holds `createRequire()` counts only where code uses it, and a local binding named `require`, `exports`, `module` or `eval` is no CommonJS wrapper value. Each other use still reads each export. The dry-run cache format goes to version 7.
+  (Refs [#5524](https://github.com/fallow-rs/fallow/issues/5524))

@@ -561,8 +561,8 @@ fn a_new_export_that_clashes_with_an_import_through_a_star_keeps_the_file() {
 fn a_namespace_or_a_dynamic_import_reads_each_new_export() {
     for test_text in [
         "import * as all from './index';\ntest('b', () => { expect(Object.keys(all)).toContain('b'); });\n",
-        "test('b', async () => { const all = await import('./index'); expect(all.b(2)).toBe(4); });\n",
-        "vi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
+        "test('b', async () => { const all = await import('./index'); expect(Object.keys(all)).toContain('b'); });\n",
+        "vi.mock('./a', async (importOriginal) => helper(importOriginal));\nimport { b } from './index';\n",
         "const load = require;\nconst { b } = load('./index');\n",
     ] {
         let mut run = Run::new();
@@ -782,7 +782,7 @@ fn a_new_export_with_the_name_of_a_re_export_keeps_the_file() {
 fn other_ways_to_read_each_export_keep_the_file() {
     for test_text in [
         "import m = require('./index');\ntest('b', () => { expect(m.b(2)).toBe(4); });\n",
-        "vi.mock('./a', async (orig) => ({ ...(await orig()) }));\nimport { b } from './index';\n",
+        "vi.mock('./a', async (orig) => keep(await orig()));\nimport { b } from './index';\n",
         "const { importActual } = vi;\nconst all = await importActual('./index');\n",
         "import * as path from 'path';\nimport { b } from './index';\ncheck(path);\n",
     ] {
@@ -990,6 +990,113 @@ fn a_type_use_of_a_namespace_counts_in_a_decorated_file() {
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
 }
 
+/// Runs each test file text against the new export `c` of `a.ts`.
+fn decide_new_export(cases: &[(&str, Result<(), KeepReason>)]) {
+    for (test_text, expected) in cases {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), *expected, "{test_text}");
+    }
+}
+
+#[test]
+fn a_spread_of_the_original_module_into_the_mock_reads_no_export() {
+    let tail = "import { b } from './index';\n";
+    let cases: Vec<String> = [
+        "vi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()), a: vi.fn() }));\n",
+        "vi.mock('./a', async (original) => ({ ...((await original<typeof import('./a')>()) as object) }));\n",
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  return { ...actual, a: vi.fn(actual.a) };\n});\n",
+        "vi.mock('./a', async () => {\n  const actual = await vi.importActual('./a');\n  if (actual.a) return { ...actual };\n  return { ...actual, a: vi.fn() };\n});\n",
+        "vi.mock(import('./a'), async (importOriginal) => ({ ...(await importOriginal()) }));\n",
+        "import { vi as mocks } from 'vitest';\nmocks.doMock('./a', async (importOriginal) => {\n  const { a } = await importOriginal();\n  return { a: mocks.fn(a) };\n});\n",
+        "const actual = await vi.importActual('./a');\nvi.mock('./b', () => ({ ...actual, b: actual.a }));\n",
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  actual.a(1);\n  return { ...actual, a: () => 1 };\n});\n",
+        "const jestActual = jest.requireActual('./a');\njest.mock('./b', () => ({ b: jestActual.a }));\n",
+        "test('b', async () => { const all = await import('./index'); expect(all.b(2)).toBe(4); });\n",
+        "test('b', async () => { expect((await import('./index')).b(2)).toBe(4); });\n",
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  return { a: actual?.a };\n});\n",
+        "const pick = flag ? await import('./index') : undefined;\nif (flag && pick) pick.b(1);\nif (pick === undefined) skip();\n",
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nfunction parse(module) { return module.body; }\n",
+        // No code calls a member of a module object, or no module object can
+        // hold the function as the called member, so `this` is no module.
+        "function reader() { return this.c; }\n",
+        "import * as all from './index';\nfunction reader() { return this.c; }\ntest('b', () => all.b(1));\n",
+        "class K { static b() { return this.c; } constructor() { this.c = Object.keys(this); } }\nimport * as all from './index';\ntest('b', () => all.b(1));\n",
+    ]
+    .iter()
+    .map(|text| format!("{text}{tail}"))
+    .collect();
+    let cases: Vec<(&str, Result<(), KeepReason>)> =
+        cases.iter().map(|text| (text.as_str(), Ok(()))).collect();
+    decide_new_export(&cases);
+}
+
+#[test]
+fn a_held_original_module_that_reads_the_export_keeps_the_file() {
+    let keep = Err(KeepReason::ChangedBinding);
+    decide_new_export(&[
+        (
+            "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  return { ...actual, a: vi.fn(actual.c) };\n});\n",
+            keep,
+        ),
+        (
+            "vi.mock('./a', async (importOriginal) => {\n  const { c } = await importOriginal();\n  return { a: c };\n});\n",
+            keep,
+        ),
+        (
+            "const actual = await vi.importActual('./a');\ntest('c', () => { actual.c(); });\n",
+            keep,
+        ),
+    ]);
+}
+
+#[test]
+fn other_uses_of_the_original_module_read_each_export() {
+    let keep = Err(KeepReason::ChangedBinding);
+    let tail = "import { b } from './index';\n";
+    let cases: Vec<String> = [
+        // The copy leaves the module object of the mock.
+        "vi.mock('./a', async (importOriginal) => {\n  const copy = { ...(await importOriginal()) };\n  return copy;\n});\n",
+        "vi.mock('./a', async (importOriginal) => ({ inner: { ...(await importOriginal()) } }));\n",
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  const helper = () => ({ ...actual });\n  return helper();\n});\n",
+        // Code reads each key of the module object.
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  register(Object.keys(actual));\n  return actual;\n});\n",
+        "vi.mock('./a', async (importOriginal) => {\n  const { a, ...rest } = await importOriginal();\n  return { a };\n});\n",
+        // A function that gets the mock object or a module object as `this`.
+        "vi.mock('./a', async (io) => ({ ...(await io()), get a() { return () => this.c(1); } }));\n",
+        "vi.mock('./a', async (io) => ({ ...(await io()), a() { return 1; } }));\n",
+        "vi.mock('./a', async (io) => ({ ...(await io()), a: function () { return 1; } }));\n",
+        "import * as all from './index';\nfunction b() { return this.c; }\ntest('b', () => all.b(1));\n",
+        "const b = function () { return Object.keys(this); };\ntest('b', async () => (await import('./index')).b(1));\n",
+        "export { reader as b };\nfunction reader() { return this.c; }\ntest('b', async () => (await import('./index')).b(1));\n",
+        "class K { static b() { return this.c; } }\nexport const b = K.b;\nimport * as all from './index';\ntest('b', () => all.b(1));\n",
+        "vi.mock('./b', async (io) => ({ ...(await io()), b: K.b }));\nclass K { static b() { return this.c; } }\nimport * as all from './index';\ntest('b', () => all.b(1));\n",
+        "vi.mock('./b', async (io) => ({ ...(await io()), ...helpers }));\nconst helpers = { b() { return this.c; } };\nimport * as all from './index';\ntest('b', () => all.b(1));\n",
+        // Jest runs the file as CommonJS: a default import of a mock without
+        // `__esModule` gives the whole mock object.
+        "jest.mock('./a', () => ({ ...jest.requireActual('./a'), a: jest.fn() }));\n",
+        "jest.mock('./a', () => {\n  const actual = jest.requireActual('./a');\n  return { ...actual, a: jest.fn() };\n});\n",
+        // A write, a `let`, an export, an unawaited call.
+        "vi.mock('./a', async (importOriginal) => {\n  const actual = await importOriginal();\n  actual.a = vi.fn();\n  return { ...actual };\n});\n",
+        "vi.mock('./a', async (importOriginal) => {\n  let actual = await importOriginal();\n  return { ...actual };\n});\n",
+        "export const actual = await vi.importActual('./a');\nvi.mock('./b', () => ({ ...actual }));\n",
+        "vi.mock('./a', async (importOriginal) => importOriginal());\n",
+        "vi.mock('./a', async (importOriginal, extra) => ({ ...(await importOriginal()) }));\n",
+        "vi.mock('./a', async (importOriginal = load) => ({ ...(await importOriginal()) }));\n",
+        // An object that is not the mock API.
+        "const vi = { mock: (path, factory) => factory(() => import('./index')) };\nvi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\n",
+        "import { vi } from './fake-vitest';\nvi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\n",
+    ]
+    .iter()
+    .map(|text| format!("{text}{tail}"))
+    .collect();
+    let cases: Vec<(&str, Result<(), KeepReason>)> =
+        cases.iter().map(|text| (text.as_str(), keep)).collect();
+    decide_new_export(&cases);
+}
+
 #[test]
 fn an_entered_function_that_reads_this_can_read_a_new_export() {
     // `all.b(2)` gives the namespace of the barrel to `b` as `this`, so
@@ -1021,51 +1128,45 @@ fn an_entered_function_that_reads_this_can_read_a_new_export() {
 }
 
 #[test]
-fn this_reads_a_new_export_only_in_a_function_that_a_module_member_call_can_reach() {
-    let tail = "import { b } from './index';\n";
-    for (text, expected) in [
-        // The function of the called name reads `this`.
+fn a_require_that_createrequire_gives_reads_each_export_where_code_uses_it() {
+    decide_new_export(&[
         (
-            "import * as all from './index';\nfunction b() { return this.c; }\ntest('b', () => all.b(1));\n",
+            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nconst all = load('./index');\n",
             Err(KeepReason::ChangedBinding),
         ),
         (
-            "import * as all from './index';\nconst b = function () { return Object.keys(this); };\ntest('b', () => all.b(1));\n",
-            Err(KeepReason::ChangedBinding),
-        ),
-        // Module code can export any function under the called name.
-        (
-            "import * as all from './index';\nexport { reader as b };\nfunction reader() { return this.c; }\ntest('b', () => all.b(1));\n",
+            "import { createRequire } from 'node:module';\nexport const load = createRequire(import.meta.url);\n",
             Err(KeepReason::ChangedBinding),
         ),
         (
-            "import * as all from './index';\nclass K { static b() { return this.c; } }\nexport const b = K.b;\ntest('b', () => all.b(1));\n",
+            "const require = createRequire(import.meta.url);\nfunction later() { return require('./index'); }\n",
             Err(KeepReason::ChangedBinding),
         ),
-        // No code calls a member of a module object.
-        ("function reader() { return this.c; }\n", Ok(())),
-        // No module object can hold the function under the called name.
         (
-            "import * as all from './index';\nfunction reader() { return this.c; }\ntest('b', () => all.b(1));\n",
+            "test('b', () => module.exports);\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+    ]);
+}
+
+#[test]
+fn a_require_that_createrequire_gives_counts_only_in_code_that_ran() {
+    for (index_source, expected) in [
+        (
+            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport * from './b';\nexport function later() { return load('./a'); }\n",
             Ok(()),
         ),
-        // A constructor gets an instance as `this`, never a module object.
         (
-            "import * as all from './index';\nclass K { constructor() { this.c = Object.keys(this); } }\ntest('b', () => all.b(1));\n",
-            Ok(()),
-        ),
-        // A namespace of a Node built-in module holds no project export.
-        (
-            "import * as path from 'node:path';\nfunction join() { return this.c; }\ntest('b', () => path.join('a'));\n",
-            Ok(()),
+            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport * from './b';\nload('./a');\n",
+            Err(KeepReason::ChangedBinding),
         ),
     ] {
-        let text = format!("{text}{tail}");
         let mut run = Run::new();
-        run.write(TEST, &text);
+        run.write(TEST, &test_importing("b"));
+        run.edit(INDEX, index_source);
         let store = recorded(&run, &calls_b(), &[]);
         run.edit(A, A_WITH_C);
-        assert_eq!(decide(&store, &run, &[]), expected, "{text}");
+        assert_eq!(decide(&store, &run, &[]), expected, "{index_source}");
     }
 }
 
@@ -1128,4 +1229,43 @@ fn module_level_this_and_an_alias_of_a_load_function_read_each_export() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_copy_mock_with_a_prototype_or_a_declared_require_reads_each_export() {
+    let keep = Err(KeepReason::ChangedBinding);
+    decide_new_export(&[
+        (
+            "vi.mock('./a', async (io) => ({ ...(await io()), __proto__: { get z() { return this.c; } } }));\n",
+            keep,
+        ),
+        (
+            "const proto = { z() { return this.c; } };\nvi.mock('./a', async (io) => ({ ...(await io()), '__proto__': proto }));\n",
+            keep,
+        ),
+        (
+            "declare const require: (id: string) => unknown;\nconst all = require('./index');\n",
+            keep,
+        ),
+        (
+            "declare function require(id: string): any;\nrequire('./index');\n",
+            keep,
+        ),
+    ]);
+}
+
+#[test]
+fn a_call_of_a_member_of_a_held_module_through_an_optional_chain_gives_this() {
+    let mut run = Run::new();
+    run.edit(
+        B,
+        "export function b(x: number): number { return this?.c ? x : x * 2; }\n",
+    );
+    run.write(
+        TEST,
+        "test('b', async () => { const all = await import('./index'); expect((all?.b)(2)).toBe(4); });\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
 }

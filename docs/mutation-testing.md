@@ -2342,6 +2342,47 @@ local name (`import { createRequire as load } from 'node:module'`)
 counts too. Such code for a `node:` module does not
 count.
 
+A module object that code holds reads fewer exports when the file uses it
+only in these ways. The module object comes from an awaited dynamic import,
+from the `importOriginal` argument of a mock factory (an arrow with one
+plain parameter, called with no arguments and awaited), from
+`await vi.importActual()`, or from `jest.requireActual()`. The mock API must
+be `vi`, `vitest` or `jest`, as a global or as an import of `vitest` or
+`@jest/globals`. A conditional or a logical expression passes the module
+object on (`flag ? await import('./m') : undefined`).
+
+- A static member (`actual.run`, `(await import('./m')).run`,
+  `actual?.run`) reads one export. A call of the member gives the module
+  object to the function as `this`, which the `this` rule below checks.
+- A `const` that holds the module object (and that the file does not
+  export) reads the exports of its static members and the names of an
+  object pattern without a rest element. A truth test (`if (actual)`, `!`,
+  `typeof`) and a strict comparison read no export.
+- A spread into the object that a Vitest mock factory returns
+  (`({ ...(await importOriginal()), run: vi.fn() })`) reads no export. It
+  copies each export into the mock module, and other code can get a copied
+  value only through an import of its name, a namespace, a dynamic import,
+  or `this` in a call of a member of the mock, which the rule checks. The
+  copy runs no code of the module. The object must have no method, getter,
+  setter, function expression or `__proto__` key, because such a function
+  gets the mock as `this` when code reads a property. Each other property
+  of the object can hold any function, so the rule counts it as an export
+  that module code gives. A Jest mock copies no export in this way: Jest
+  runs the file as CommonJS, and a default import of a mock without
+  `__esModule` gives the whole mock object.
+- Each other use reads each export: a write, a spread into another object,
+  and the module object as a value.
+
+`vi.mock(import('./m'))` is no dynamic import when the object is named `vi`
+or `vitest`: Vitest replaces the import with its source text before the
+file runs.
+
+A `const` that holds the result of `createRequire()` (an import from
+`node:module`) can load a module only where code uses it, so only such a
+use counts as code that reads each export. A local binding named
+`require`, `exports`, `module` or `eval` holds no CommonJS wrapper value,
+unless it is a `declare` binding.
+
 Comments do not count. Each outer function gets a key that stays the same
 when other code moves (the name of its declaration, or the hash of the
 statement that holds it and its index there), the hash of its name,
