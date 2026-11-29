@@ -20,11 +20,11 @@ use super::protocol::{
 };
 use super::setup_timeout::{self_check_help, setup_timeout_hint};
 use super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
-use super::{MutationProgress, MutationProgressSink};
+use super::{MutationProgress, MutationProgressSink, RetryScope};
 use reserve::{CompanionStart, PhaseDeadline, Retry};
 use retry_set::{
-    WideTime, confirmation_tests, fastest_first, retried_status, retry_extra_ms, retry_order,
-    whole_files,
+    WideTime, confirmation_tests, fastest_first, narrow_key, retried_status, retry_extra_ms,
+    retry_order, whole_files,
 };
 
 mod adopt;
@@ -150,6 +150,8 @@ pub struct ScheduleConfig {
     /// The outcome journal. It receives each final result when it is final,
     /// and gives the results of an interrupted earlier run on `--resume`.
     pub journal: Option<Arc<dyn OutcomeJournal>>,
+    /// The tests of the retry that confirms a survivor.
+    pub retry_scope: RetryScope,
 }
 
 /// The result of one mutant.
@@ -1082,6 +1084,7 @@ struct JobContext<'a> {
     journal: Option<&'a dyn OutcomeJournal>,
     /// True when a time budget is set.
     budgeted: bool,
+    retry_scope: RetryScope,
 }
 
 impl JobContext<'_> {
@@ -1201,6 +1204,8 @@ fn build_jobs(
         let confirmation = (!context.collects_evidence() && !static_mutant && caps.test_filter)
             .then(|| confirmation_tests(facts, &tests))
             .flatten();
+        let narrowed = context.retry_scope == RetryScope::Covering && confirmation.is_some();
+        let confirmation = confirmation.filter(|_| !narrowed);
         let (tests, total) = fastest_first(facts, tests);
         let retry_extra_ms = confirmation
             .as_ref()
@@ -1210,7 +1215,8 @@ fn build_jobs(
         let setup_ms = scaled_ms(setup);
         let test_files = split::files_of(facts, &tests);
         let targets = job_targets(context, &tests);
-        let cache_key = job_key(context, mutant, (&tests, &targets), &test_files);
+        let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
+            .map(|key| narrow_key(key, narrowed));
         if record_stored(
             context,
             cache_key.as_ref(),
@@ -1939,6 +1945,7 @@ pub fn run_schedule_with_progress(
         cache: config.cache.as_deref(),
         journal: config.journal.as_deref(),
         budgeted: config.deadline.is_some(),
+        retry_scope: config.retry_scope,
     };
     let mutants_started = config.clock.now();
     let (jobs, phase_files, links) =

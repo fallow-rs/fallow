@@ -47,6 +47,9 @@ pub struct SavedReport {
     /// The result cache facts. Absent with `--no-cache`.
     #[serde(default)]
     pub cache: Option<SavedCache>,
+    /// Present when the run confirmed its survivors with the narrow retry.
+    #[serde(default)]
+    pub retry_scope: Option<fallow_output::MutationRetryScopeOutput>,
 }
 
 #[derive(Debug, Deserialize)]

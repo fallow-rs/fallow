@@ -836,16 +836,20 @@ mod end_to_end {
         (project, root)
     }
 
-    #[test]
-    fn a_test_that_reads_a_cached_value_kills_the_mutant_of_its_initializer() {
-        let Some(package) = companion_fixture() else {
-            return;
-        };
-        let (_project, root) = cached_value_project(&package);
-        let report = run_mutation(&options(
-            &root,
-            MutationRunScope::Paths(vec![PathBuf::from("src/catalog.ts")]),
-        ))
+    /// The report of a run of the cached-value project with `retry_scope`,
+    /// and the string-literal mutant of `"North"`.
+    fn north_mutant(
+        package: &Path,
+        retry_scope: crate::mutation::RetryScope,
+    ) -> (fallow_output::MutationReport, fallow_output::MutantResult) {
+        let (_project, root) = cached_value_project(package);
+        let report = run_mutation(&crate::mutation::MutationRunOptions {
+            retry_scope,
+            ..options(
+                &root,
+                MutationRunScope::Paths(vec![PathBuf::from("src/catalog.ts")]),
+            )
+        })
         .expect("the run completes");
         assert!(report.errors.is_empty(), "{:#?}", report.errors);
         let source = fs::read_to_string(root.join("src/catalog.ts")).expect("read");
@@ -856,7 +860,32 @@ mod end_to_end {
             .find(|mutant| {
                 mutant.location.operator == "string-literal" && mutant.location.span.0 == north
             })
-            .expect("the string-literal mutant of \"North\"");
+            .expect("the string-literal mutant of \"North\"")
+            .clone();
+        (report, label)
+    }
+
+    #[test]
+    fn the_narrow_retry_misses_a_test_that_reads_a_cached_value() {
+        let Some(package) = companion_fixture() else {
+            return;
+        };
+        let (report, label) = north_mutant(&package, crate::mutation::RetryScope::Covering);
+        assert_eq!(label.status, MutantStatus::Survived, "{label:#?}");
+        assert!(label.retried, "{label:#?}");
+        assert_eq!(
+            report.retry_scope,
+            Some(fallow_output::MutationRetryScopeOutput::Covering)
+        );
+    }
+
+    #[test]
+    fn a_test_that_reads_a_cached_value_kills_the_mutant_of_its_initializer() {
+        let Some(package) = companion_fixture() else {
+            return;
+        };
+        let (report, label) = north_mutant(&package, crate::mutation::RetryScope::File);
+        assert_eq!(report.retry_scope, None);
         assert_eq!(label.status, MutantStatus::Killed, "{label:#?}");
         assert_eq!(
             label.killed_by.as_deref(),

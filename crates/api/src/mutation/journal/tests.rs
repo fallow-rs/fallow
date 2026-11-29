@@ -16,6 +16,7 @@ fn header() -> JournalHeader {
         kill_matrix: false,
         kill_matrix_targets: Vec::new(),
         kill_matrix_full: false,
+        retry_scope: RetryScope::File,
         run_id: String::new(),
     }
 }
@@ -367,4 +368,33 @@ fn a_run_removes_only_its_own_journal() {
     assert!(Journal::remove_owned(dir.path(), &newer_id).unwrap());
     assert!(!Journal::path(dir.path()).exists());
     assert!(!Journal::remove_owned(dir.path(), &newer_id).unwrap());
+}
+
+#[test]
+fn a_resume_in_the_other_retry_scope_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path(), &header(), false).unwrap());
+    let narrow = JournalHeader {
+        retry_scope: RetryScope::Covering,
+        ..header()
+    };
+    let Err(mismatch) = open(dir.path(), &narrow, true) else {
+        panic!("a journal of the wide retry never resumes a narrow run");
+    };
+    assert_eq!(
+        mismatch.differences,
+        vec!["retry scope (journal: file, this run: covering)".to_owned()]
+    );
+}
+
+#[test]
+fn the_default_retry_scope_keeps_the_header_line() {
+    let line = header_line("r1");
+    assert!(!line.contains("retry_scope"), "{line}");
+    let narrow = serde_json::to_string(&JournalHeader {
+        retry_scope: RetryScope::Covering,
+        ..header()
+    })
+    .unwrap();
+    assert!(narrow.contains(r#""retry_scope":"covering""#), "{narrow}");
 }

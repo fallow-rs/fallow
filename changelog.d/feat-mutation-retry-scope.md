@@ -1,0 +1,4 @@
+### Added
+
+- **`fallow mutation --retry-scope covering` makes the confirmation of survivors cheaper.** The default retry of a survivor runs each passing test of its test files, because a test can read a value that an earlier test of its file cached (#3670). That retry can cost many times the first run. With `--retry-scope covering` (config key `mutation.retryScope`), a survivor runs again with the tests of its first run only, in a fresh companion. A survivor of this retry is weaker evidence: the report gets `retry_scope: "covering"` and the human output says so. The default stays `file`, so no result changes without the flag. A narrow survivor never answers a run with the default scope from the result cache, `--resume` refuses a journal of the other scope, and `--compare` refuses a narrow run against a report of the default scope.
+  (Closes [#5488](https://github.com/fallow-rs/fallow/issues/5488))

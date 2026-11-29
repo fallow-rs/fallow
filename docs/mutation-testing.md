@@ -1186,6 +1186,61 @@ exception (see [Timeouts](#timeouts)).
 - A `killed` result after a retry reports the duration of the retry. Each
   other status keeps the duration of the first run.
 
+### Retry scope
+
+`--retry-scope` (config key `mutation.retryScope`) selects the tests of the
+retry that confirms a survivor. The flag wins over the key.
+
+| Scope | Retry tests of a survivor | Cost of the retry |
+|---|---|---|
+| `file` (default) | each passing test of the files of its covering tests | can be many times the first run |
+| `covering` | the tests of its first run only, again in a fresh companion | about the first run |
+
+The `covering` scope makes a survivor weaker evidence. Example: a test file
+has two tests. The first test calls a function that computes a list and
+keeps it in a module variable. The second test reads the kept list and
+checks its content. The dry run gives the hit of the function only to the
+first test, so the first run of a mutant of the list runs only the first
+test, and that test does not check the content. The `file` retry also runs
+the second test, and that test kills the mutant. The `covering` retry runs
+the first test again, and the mutant stays `survived` (issue #3670).
+
+Use `covering` when the time of a sweep counts more than each survivor, for
+example to find the functions with the most survivors. Use `file` for a
+result that a person acts on, and for a gate. A `covering` run can only add
+survivors, so its score is a lower bound of the `file` score. A
+`--min-score` threshold that you set on `file` runs can fail more often
+with `covering`.
+
+- The retry of a timeout and of a target kill does not change with the
+  scope.
+- A run with `covering` has the top-level field `retry_scope: "covering"`
+  in the JSON report, and a `Retry scope:` line in the human output. A
+  report without the field used `file`, also a report of an older version.
+- With `--time-budget`, the reserve of the first pass uses the cost of the
+  chosen scope. With `covering`, a survivor reserves its measured run time
+  only, so more first runs fit in the budget.
+- With `covering`, `timings.retry_wide_worker_ms` is zero.
+- The result cache key of a survivor whose files hold other tests has the
+  prefix `retry-covering:` in a `covering` run, so a narrow survivor never
+  answers a run with the `file` scope. A mutant whose covering tests are
+  each test of their files runs the same retry in each scope and keeps one
+  key.
+- The outcome journal records the scope. `--resume` refuses a journal of
+  the other scope with `FALLOW_MUTATION_RESUME_MISMATCH`.
+- `--compare` refuses a `covering` run against a saved report of the `file`
+  scope with `FALLOW_MUTATION_COMPARE_RETRY_SCOPE`: a mutant that only a
+  wider test detects would show as `regressed`.
+- `--recheck` uses the scope of its own run. When the saved report has
+  `retry_scope: "covering"` and the merged report carries a survivor of it,
+  the merged report keeps the field. A recheck without `--mutant` runs each
+  survivor again, so a recheck with `--retry-scope file` clears the field.
+- `fallow mutation tasks` copies `retry_scope` from the report. With
+  survivors, its text and Markdown output say that a test of the same file
+  can already detect a survivor.
+- `fallow mutation export` writes no scope: the open report format has no
+  field for it.
+
 ### Measure the flaky rate
 
 `scripts/mutation-flaky-rate.mjs` compares the saved reports of repeated runs
@@ -3272,6 +3327,8 @@ reads files only. It runs no test.
   `--runner-config` wins. See [Runner config](#runner-config).
 - `runnerProjects` selects the Vitest projects for each run.
   `--runner-project` wins. See [Runner projects](#runner-projects).
+- `retryScope` is `file` (default) or `covering`. `--retry-scope` wins.
+  See [Retry scope](#retry-scope).
 - `typecheck: true` turns on the survivor type check for each run.
   `--typecheck` turns it on for one run. No flag turns it off.
 - The section has no source globs and no timeout keys. `MutationRunOptions`

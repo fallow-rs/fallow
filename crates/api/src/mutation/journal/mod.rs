@@ -24,6 +24,7 @@ use fallow_output::MutantStatus;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
+use super::RetryScope;
 use super::protocol::Ready;
 use super::result_cache::ResultCache;
 use super::scheduler::{CachedResult, OutcomeJournal, ResultLookup, ScheduledMutant};
@@ -78,6 +79,11 @@ pub struct JournalHeader {
     /// True for `--kill-matrix-full`.
     #[serde(default)]
     pub kill_matrix_full: bool,
+    /// The tests of the survivor retry. A narrow survivor is weaker evidence,
+    /// so a run never resumes a journal of the other scope. The default
+    /// scope is not written, so its header line is the same as before.
+    #[serde(default, skip_serializing_if = "RetryScope::is_file")]
+    pub retry_scope: RetryScope,
     /// The id of the run that wrote the journal. [`Journal::open`] sets it.
     /// It is not part of the fingerprint: a resumed run writes its own id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -145,6 +151,11 @@ impl JournalHeader {
                 "kill matrix full",
                 self.kill_matrix_full.to_string(),
                 current.kill_matrix_full.to_string(),
+            ),
+            (
+                "retry scope",
+                self.retry_scope.name().to_owned(),
+                current.retry_scope.name().to_owned(),
             ),
             (
                 "operators",

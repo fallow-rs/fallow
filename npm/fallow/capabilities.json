@@ -1402,6 +1402,16 @@
           ]
         },
         {
+          "name": "--retry-scope",
+          "type": "string",
+          "required": false,
+          "description": "The tests of the retry that confirms a survivor (default: `file`). `file` runs each test of the test files of the covering tests, so it also finds a test that reads a value that an earlier test of its file cached. `covering` runs only the tests of the first run again: faster, but a survivor is weaker evidence. Overrides `mutation.retryScope`",
+          "possible_values": [
+            "file",
+            "covering"
+          ]
+        },
+        {
           "name": "--min-score",
           "type": "string",
           "required": false,

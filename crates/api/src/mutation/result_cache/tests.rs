@@ -536,6 +536,9 @@ fn each_run_option_has_a_result_key_decision() {
         kill_matrix: _,
         kill_matrix_targets: _,
         kill_matrix_full: _,
+        // Keyed: `job_key` adds the `retry-covering:` prefix when the narrow
+        // retry leaves out tests of the files.
+        retry_scope: _,
         // Keyed: `key` holds the runtime version of the companion.
         runtime: _,
         // Keyed: `key_files` adds the file to the support files.

@@ -467,6 +467,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         runner: None,
         cache: None,
         resume: None,
+        retry_scope: None,
         summary: MutationSummary::from_results(&mutants),
         kill_matrix: fallow_output::MutationKillMatrix::default(),
         functions: Vec::<MutationFunctionResult>::new(),
@@ -2590,3 +2591,6 @@ fn min_score_flag_with_the_target_first_mode_is_an_input_error() {
         "the project minScore skips the gate instead of failing the run"
     );
 }
+
+#[path = "mutation_cli_retry_scope_tests.rs"]
+mod retry_scope;

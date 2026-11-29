@@ -56,6 +56,15 @@ pub enum ReachSelectionFlag {
     Check,
 }
 
+/// The values of `--retry-scope`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RetryScopeFlag {
+    /// Each test of the test files of the covering tests.
+    File,
+    /// Only the tests of the first run.
+    Covering,
+}
+
 #[derive(Subcommand)]
 pub enum MutationSubcommand {
     /// Show one mutant of a saved report against the current file. Runs no code.
@@ -185,6 +194,13 @@ pub struct MutationArgs {
     /// cache. Overrides `mutation.reachSelection`.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Run")]
     pub reach_selection: Option<ReachSelectionFlag>,
+    /// The tests of the retry that confirms a survivor (default: `file`).
+    /// `file` runs each test of the test files of the covering tests, so it
+    /// also finds a test that reads a value that an earlier test of its file
+    /// cached. `covering` runs only the tests of the first run again: faster,
+    /// but a survivor is weaker evidence. Overrides `mutation.retryScope`.
+    #[arg(long, value_name = "SCOPE", value_enum, help_heading = "Run")]
+    pub retry_scope: Option<RetryScopeFlag>,
     /// Exit with code 1 when the mutation score is below this percentage.
     #[arg(long, value_name = "0-100", help_heading = "Gates")]
     pub min_score: Option<f64>,
@@ -531,6 +547,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             Some(RecordArgsFlag::Values) => fallow_api::mutation::RecordArgsMode::Values,
         },
         reach_selection: reach_selection(input)?,
+        retry_scope: retry_scope(input),
     })
 }
 
@@ -796,6 +813,9 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         .as_deref()
         .map(compare::load)
         .transpose()?;
+    if let Some(baseline) = &baseline {
+        baseline.guard_retry_scope(options.retry_scope)?;
+    }
     if input.args.plan {
         refuse_run_flags_in_plan(&input.args)?;
         let plan = plan_mutation(&options)
@@ -1041,6 +1061,18 @@ fn reach_selection(
         ));
     }
     Ok(mode)
+}
+
+/// The retry scope of the run: the flag, else the config key, else `file`.
+fn retry_scope(input: &MutationCliInput<'_>) -> fallow_api::mutation::RetryScope {
+    use fallow_api::mutation::RetryScope;
+    use fallow_config::MutationRetryScope;
+    match (input.args.retry_scope, input.config.retry_scope) {
+        (Some(RetryScopeFlag::Covering), _) | (None, Some(MutationRetryScope::Covering)) => {
+            RetryScope::Covering
+        }
+        _ => RetryScope::File,
+    }
 }
 
 /// The `--report` file of a recheck, which the run replaces. The run writes

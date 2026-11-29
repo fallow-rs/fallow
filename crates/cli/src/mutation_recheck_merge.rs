@@ -20,7 +20,7 @@ use crate::mutation_cli::tasks::test_file_of;
 
 use fallow_output::{
     MutantResult, MutantStatus, MutationFunctionResult, MutationPlanFile, MutationReport,
-    MutationStatusCounts, MutationSummary,
+    MutationRetryScopeOutput, MutationStatusCounts, MutationSummary,
 };
 
 use crate::mutation_inspect::{report_relative_path, sha256_hex};
@@ -39,6 +39,10 @@ pub struct Previous {
     functions: Vec<serde_json::Value>,
     #[serde(default)]
     files: Vec<PreviousFile>,
+    /// Present when the earlier run confirmed its survivors with the narrow
+    /// retry. A report of an older version has no such field.
+    #[serde(default)]
+    retry_scope: Option<MutationRetryScopeOutput>,
 }
 
 /// One file of the earlier report. A report of an older version can lack
@@ -101,11 +105,30 @@ pub fn merge(
     }
     carried += outside.len();
     add_outside_files(report, previous, outside, &outside_files);
+    report.retry_scope = merged_retry_scope(report.retry_scope, previous, &report.mutants);
     report.summary = MutationSummary::from_results(&report.mutants);
     Merged {
         carried,
         stale_files,
     }
+}
+
+/// The retry scope of the merged report. A carried survivor of a narrow
+/// earlier run keeps the merged report narrow. A carried kill is a kill in
+/// each scope, so a recheck with the default scope that runs each survivor
+/// again clears the mark.
+pub(super) fn merged_retry_scope(
+    run: Option<MutationRetryScopeOutput>,
+    previous: &Previous,
+    merged: &[MutantResult],
+) -> Option<MutationRetryScopeOutput> {
+    run.or_else(|| {
+        previous.retry_scope.filter(|_| {
+            merged
+                .iter()
+                .any(|mutant| mutant.carried && mutant.status == MutantStatus::Survived)
+        })
+    })
 }
 
 /// Whether `mutant` is `pruned` because a recheck did not select it. Such

@@ -208,3 +208,27 @@ fn human_output_without_a_shared_mutant_does_not_claim_a_clean_compare() {
     assert!(!text.contains("No mutant lost its detection."), "{text}");
     assert!(text.contains("No mutant id is in both runs"), "{text}");
 }
+
+#[test]
+fn a_narrow_run_against_a_wide_report_is_refused() {
+    use fallow_api::mutation::RetryScope;
+    let (_dir, path) = write_report(&[saved("a", 1, "killed", &[])], Some("complete"));
+    let wide = load(&path).unwrap();
+    assert!(wide.guard_retry_scope(RetryScope::File).is_ok());
+    let error = wide.guard_retry_scope(RetryScope::Covering).unwrap_err();
+    assert_eq!(error.exit_code, 2);
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_COMPARE_RETRY_SCOPE")
+    );
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    value["retry_scope"] = serde_json::json!("covering");
+    std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let narrow = load(&path).unwrap();
+    assert!(narrow.guard_retry_scope(RetryScope::Covering).is_ok());
+    assert!(
+        narrow.guard_retry_scope(RetryScope::File).is_ok(),
+        "a wide run finds no false regression against a narrow report"
+    );
+}

@@ -168,6 +168,39 @@ pub enum ReachSelectionMode {
     Check,
 }
 
+/// The tests of the retry that confirms a survivor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryScope {
+    /// Each passing test of the test files of the covering tests. A test
+    /// can read a value that an earlier test of its file cached, so the dry
+    /// run attributes no hit to it (issue #3670). The wide set finds that
+    /// test.
+    #[default]
+    File,
+    /// Only the tests of the first run, again in a fresh companion. The
+    /// retry costs about as much as the first run, but it does not find the
+    /// test of a cached value, so a survivor is weaker evidence.
+    Covering,
+}
+
+impl RetryScope {
+    /// The value of `--retry-scope` and `mutation.retryScope`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Covering => "covering",
+        }
+    }
+
+    /// True for the default wide scope.
+    #[must_use]
+    pub const fn is_file(&self) -> bool {
+        matches!(self, Self::File)
+    }
+}
+
 /// Options of [`crate::replay_mutation`]: one export called on the original
 /// and on one mutant.
 #[derive(Debug, Clone, Default)]
@@ -347,4 +380,7 @@ pub struct MutationRunOptions {
     /// The selection of the dry-run test files by recorded function reach.
     /// Off by default.
     pub reach_selection: ReachSelectionMode,
+    /// The tests of the retry that confirms a survivor. The default is
+    /// [`RetryScope::File`].
+    pub retry_scope: RetryScope,
 }

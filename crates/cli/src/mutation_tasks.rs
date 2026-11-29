@@ -79,6 +79,7 @@ pub fn tasks(
             .as_ref()
             .map(|completion| completion.status),
         scope: run_scope(report),
+        retry_scope: report.retry_scope,
         summary: summary(&tasks),
         tasks,
     })
@@ -323,6 +324,11 @@ fn push_partial_note(text: &mut String, output: &MutationTasksOutput) {
     if output.report_completion == Some(fallow_output::MutationCompletionStatus::Partial) {
         text.push_str(
             "\nThe report is partial, so this list can miss a mutant that did not run.\n",
+        );
+    }
+    if output.retry_scope.is_some() && output.summary.survived > 0 {
+        text.push_str(
+            "\nRetry scope: covering. Each survivor ran again with its first-run tests only, so a test that reads a value that an earlier test cached can still detect it. Run fallow mutation --recheck --retry-scope file before you write a test.\n",
         );
     }
 }
