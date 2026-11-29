@@ -2262,21 +2262,40 @@ outside each test (for example while a module loads). The dry run divides
 its test files over the companions; the files of one companion are a share.
 The probes outside each test belong to each test file of the same share.
 
-The outline of a file sorts its top-level statements into four groups:
+The outline of a file sorts its top-level statements into five groups:
 
 - Type-only statements (interfaces, type aliases, `import type`,
   `export type`, `declare` statements). The runtime never sees them, so the
   outline leaves them out.
 - Imports. The skeleton holds the source of each import, in order, because
   that order is the load order. Each imported name is a binding.
-- Pure declarations: a function declaration with no `export`, and a `const`,
-  `let` or `var` with no `export` whose initializers run no code (literals,
-  arrays and objects of them, functions and arrows). Each declared name is a
-  binding. A function declaration gives the hash of its name and
-  parameters; its body counts only for a test file that entered it.
+- Pure declarations: a function declaration, and a `const`, `let` or `var`
+  whose initializers run no code (literals, arrays and objects of them,
+  functions and arrows), with or without `export`. An exported value must
+  not hold a getter or a setter. Each declared name is a binding. A function
+  declaration gives the hash of its name and parameters; its body counts
+  only for a test file that entered it. A variable gives the hash of its
+  declarator and the count of module code statements before it, because
+  module code before the declaration meets the name before its value.
+- Re-exports by name (`export { a as b } from './m'`). The skeleton holds
+  the source, as for an import. Each exported name is a binding of the
+  exports.
 - Each other statement is module code. The skeleton holds its text with each
-  outer function body replaced by a marker. Exports are module code, so a
-  new or changed export changes the skeleton.
+  outer function body replaced by a marker. A class, an enum, a namespace,
+  `export default`, an export list (`export { a }`) and `export *` are
+  module code. A binding with the name of a module code declaration, or a
+  second binding of one name, changes the skeleton.
+
+The outline also lists the exported names, the imported name and the source
+of each import, the names that the re-exports forward, each use of a
+namespace import with the member that it reads, the export names that code
+takes from a dynamic import (`const { a } = await import('./m')`,
+`import('./m').then(({ a }) => ...)`), and the code that can read each
+export of a module: another dynamic import, a `require` call,
+`import m = require()`, `import.meta.glob`, `importActual`, a mock factory
+with a parameter, the `exports` and `module` objects, `eval`, a call of
+`Function`, and `export * as ns`. Such code for a `node:` module does not
+count.
 
 Comments do not count. Each outer function gets a key that stays the same
 when other code moves (the name of its declaration, or the hash of the
@@ -2323,16 +2342,44 @@ A test file T stays out of the dry run only when each of these holds:
      equal, each function that T entered has the same text under the same
      key, and each binding that changed is named by no module code and by no
      function that T entered. A new binding must not take a name that the
-     recorded text used, because it would hide a global.
+     recorded text used, because it would hide a global. An export that
+     changed (a new, removed or changed exported binding or re-export) must
+     be read by no code that T runs in another module (see below).
 4. No mutant of the run is in module code of a file that T loaded, in a
    function that T entered, or in a file without probes that T reaches. A
    mutant in a pure variable declaration counts only when module code or a
-   function that T entered names the variable: T runs the declaration when
+   function that T entered names the variable, or, for an export, when code
+   that T runs can read the export: T runs the declaration when
    it loads the module, but no code of T reads the value. A dropped file then
    no longer counts as a covering test of that mutant. For each such mutant,
    one file that loads the module stays in the dry run
    (`loads-mutated-declarator`), so the mutant keeps a covering test and the
    verdict of a run without the selection.
+
+Code that T runs can read export `N` of a module only through one of these:
+
+- an import of `N` from any module, which module code or a function that T
+  entered names, in a file that T loaded;
+- a re-export of a loaded file that forwards `N` as `M`, when code that T
+  runs can read `M`;
+- a namespace import (not of a `node:` module) whose member `N`, or whose
+  whole object, module code or a function that T entered uses;
+- a dynamic import that takes `N` apart, in module code or in a function
+  that T entered;
+- code that reads each export of a module (see the outline above), in module
+  code or in a function that T entered;
+- each of these in the test file or in a reached script file without probes
+  (a file that the runner config also loads). Such a file has no record of
+  what ran, so each part of it counts. A file without an outline, such as a
+  component file, reads each export;
+- an export named `then`, because a module runner awaits a module object.
+
+The rule does not resolve the source of an import, so an import of `N` from
+each module counts. A module scope is private, and each other way to get a
+binding names it, so a re-export chain or a name clash of two `export *`
+ends in one of these. When none exists, a new export, a new value of an
+exported constant, or new parameters of an exported function cannot change
+the run of T before T enters a changed function.
 
 Each other case keeps T. With an equal environment, equal module code of
 each loaded file, equal entered functions and equal values of each name that
@@ -2346,7 +2393,9 @@ Limits:
 - The rule assumes that a test gives the same run for the same inputs, as
   the result cache does.
 - The limits of the result cache apply: dynamic imports that the module
-  graph does not resolve, and files that a test reads.
+  graph does not resolve, and files that a test reads. A package outside
+  the project that loads a project module and reads its exports is outside
+  the record too.
 - Code that reads the text of a function that it never calls
   (`fn.toString()`), or that runs the text in another realm, is outside the
   record. A function that another module gets as a value and whose

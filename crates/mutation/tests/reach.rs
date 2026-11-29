@@ -91,20 +91,27 @@ fn a_body_change_keeps_the_skeleton() {
 fn code_outside_bodies_changes_the_skeleton() {
     let base = "export function f(a) { return a; }\nclass C { x = 1; }\n";
     for changed in [
-        // a parameter: `f.length` and default values
-        "export function f(a, b) { return a; }\nclass C { x = 1; }\n",
         // a class field initializer
         "export function f(a) { return a; }\nclass C { x = 2; }\n",
         // a new import
         "import './side';\nexport function f(a) { return a; }\nclass C { x = 1; }\n",
         // a decorator
         "export function f(a) { return a; }\n@sealed class C { x = 1; }\n",
-        // a new function
-        "export function f(a) { return a; }\nexport function g() {}\nclass C { x = 1; }\n",
     ] {
         let old = outline(base, SourceKind::Ts).expect("outline");
         let new = outline(changed, SourceKind::Ts).expect("outline");
         assert_ne!(old.skeleton, new.skeleton, "{changed}");
+    }
+    // A parameter (`f.length`, default values) and a new exported function
+    // change a binding, which the rule checks against the code that reads
+    // it.
+    for changed in [
+        "export function f(a, b) { return a; }\nclass C { x = 1; }\n",
+        "export function f(a) { return a; }\nexport function g() {}\nclass C { x = 1; }\n",
+    ] {
+        let old = outline(base, SourceKind::Ts).expect("outline");
+        let new = outline(changed, SourceKind::Ts).expect("outline");
+        assert_ne!(old.bindings, new.bindings, "{changed}");
     }
 }
 
@@ -316,7 +323,7 @@ fn a_new_internal_declaration_is_a_binding_and_keeps_the_skeleton() {
         );
     }
     // The keys of the other functions do not move with the insertion.
-    for key in ["fn:f#0", "fn:g"] {
+    for key in ["fn:f", "fn:g"] {
         let before = old.function(key).map(|index| old.bodies[index].hash);
         let after = new.function(key).map(|index| new.bodies[index].hash);
         assert!(before.is_some() && before == after, "{key}");
@@ -324,17 +331,15 @@ fn a_new_internal_declaration_is_a_binding_and_keeps_the_skeleton() {
 }
 
 #[test]
-fn module_code_and_exports_change_the_skeleton() {
+fn module_code_changes_the_skeleton() {
     let base = "import { a } from './a';\nexport const LIMIT = 2;\nregister(a);\n";
     for changed in [
-        // an exported value
-        "import { a } from './a';\nexport const LIMIT = 3;\nregister(a);\n",
         // a call at load
         "import { a } from './a';\nexport const LIMIT = 2;\nregister(a, 1);\n",
         // a new module
         "import { a } from './a';\nimport { c } from './c';\nexport const LIMIT = 2;\nregister(a);\n",
-        // a new export
-        "import { a } from './a';\nexport const LIMIT = 2;\nexport function g() {}\nregister(a);\n",
+        // a new exported class
+        "import { a } from './a';\nexport const LIMIT = 2;\nexport class G {}\nregister(a);\n",
         // a call in the initializer of an internal constant
         "import { a } from './a';\nconst seed = a();\nexport const LIMIT = 2;\nregister(a);\n",
     ] {
@@ -344,6 +349,32 @@ fn module_code_and_exports_change_the_skeleton() {
             "{changed}"
         );
     }
+}
+
+#[test]
+fn an_exported_function_or_pure_constant_is_an_exported_binding() {
+    let base = "import { a } from './a';\nexport const LIMIT = 2;\nregister(a);\nexport { a } from './a';\n";
+    let old = ts_outline(base);
+    for changed in [
+        "import { a } from './a';\nexport const LIMIT = 3;\nregister(a);\nexport { a } from './a';\n",
+        "import { a } from './a';\nexport const LIMIT = 2;\nexport function g() {}\nregister(a);\nexport { a } from './a';\n",
+        "import { a } from './a';\nexport const LIMIT = 2;\nregister(a);\nexport { a, a as b } from './a';\n",
+    ] {
+        let new = ts_outline(changed);
+        assert_eq!(old.skeleton, new.skeleton, "{changed}");
+        assert!(
+            old.bindings != new.bindings || old.reexports != new.reexports,
+            "{changed}"
+        );
+    }
+    assert_eq!(old.exports, vec!["LIMIT".to_owned(), "a".to_owned()]);
+    let getter = ts_outline(
+        "import { a } from './a';\nexport const LIMIT = { get v() { return 2; } };\nregister(a);\n",
+    );
+    assert!(
+        !getter.exports.contains(&"LIMIT".to_owned()),
+        "a getter is module code"
+    );
 }
 
 #[test]
@@ -364,11 +395,8 @@ fn a_pure_declarator_names_its_span() {
     let kinds = source.find("'bar'").expect("literal") as u32;
     assert_eq!(outline.declarator_of((kinds, kinds + 5)), Some("KINDS"));
     let limit = source.find('2').expect("literal") as u32;
-    assert_eq!(
-        outline.declarator_of((limit, limit + 1)),
-        None,
-        "an export is module code"
-    );
+    assert_eq!(outline.declarator_of((limit, limit + 1)), Some("LIMIT"));
+    assert!(outline.exports_name("LIMIT") && !outline.exports_name("KINDS"));
 }
 
 #[test]
@@ -403,4 +431,29 @@ fn a_directive_or_a_pragma_changes_the_skeleton() {
     assert_ne!(ts_outline(base).skeleton, ts_outline(strict).skeleton);
     assert_ne!(ts_outline(base).skeleton, ts_outline(pragma).skeleton);
     assert_eq!(ts_outline(base).skeleton, ts_outline(comment).skeleton);
+}
+
+#[test]
+fn code_that_loads_a_module_by_a_value_marks_its_function() {
+    let source = "export function load() { return import('./a'); }\nexport function make() { return new Function('return 1'); }\nexport function check(x) { return Function.prototype.toString.call(x); }\n";
+    let outline = ts_outline(source);
+    let loads: Vec<bool> = outline.bodies.iter().map(|body| body.loads).collect();
+    assert_eq!(
+        loads,
+        vec![true, true, false],
+        "a member of `Function` loads nothing"
+    );
+    assert!(!outline.skeleton_loads);
+}
+
+#[test]
+fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
+    let source = "export async function run() { const { a, b: other } = await import('./a'); return a(other); }\nexport async function all() { const { a, ...rest } = await import('./a'); return rest; }\n";
+    let outline = ts_outline(source);
+    assert!(!outline.bodies[0].loads);
+    assert_eq!(
+        outline.bodies[0].reads,
+        vec!["a".to_owned(), "b".to_owned()]
+    );
+    assert!(outline.bodies[1].loads, "a rest element reads each export");
 }

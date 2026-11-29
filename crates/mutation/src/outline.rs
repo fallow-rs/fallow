@@ -9,14 +9,26 @@
 //! - Imports. The skeleton holds the source of each import in order, because
 //!   the order of the sources is the order in which the modules load. Each
 //!   imported binding is a binding of the outline.
-//! - Pure declarations: a function declaration with no `export`, and a
-//!   `const`, `let` or `var` with no `export` whose initializers run no code
-//!   (literals, arrays and objects of them, function expressions and arrows).
-//!   Each declared name is a binding: a function declaration gives the hash
-//!   of its name and parameters, a variable the hash of its declarator with
-//!   each function body left out.
+//! - Pure declarations: a function declaration, and a `const`, `let` or
+//!   `var` whose initializers run no code (literals, arrays and objects of
+//!   them, function expressions and arrows), with or without `export`. Each
+//!   declared name is a binding: a function declaration gives the hash of its
+//!   name and parameters, a variable the hash of its declarator with each
+//!   function body left out and the count of module code statements before
+//!   it, because module code before the declaration cannot read the value.
+//!   An exported variable must not hold a getter or a setter.
+//! - Re-exports by name (`export { a as b } from './m'`). The skeleton holds
+//!   the source, as for an import. Each exported name is a binding of the
+//!   export side.
 //! - Each other statement is module code: the skeleton holds its text with
 //!   each outer function body replaced by a marker.
+//!
+//! The outline lists the exported names of its bindings, the imported name
+//! of each import, and the names that its re-exports forward, so that a
+//! change of an export keeps only the test files that run code that can read
+//! it. Code that can read each export of another module (a dynamic import, a
+//! `require` call, a namespace object that leaves the module) marks its
+//! function body, or the module code.
 //!
 //! Comments do not count. An outer function gets a key that stays the same
 //! when other code moves: the name of its declaration, or the hash of the
@@ -27,14 +39,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
-    ArrayExpressionElement, Declaration, Expression, ImportDeclarationSpecifier,
-    ObjectPropertyKind, Program, Statement, UnaryOperator,
+    ArrayExpressionElement, Declaration, ExportDefaultDeclarationKind, Expression,
+    ImportDeclarationSpecifier, ObjectPropertyKind, Program, PropertyKind, Statement,
+    UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
+use crate::outline_refs::References;
 use crate::reach::Body;
 
 /// One outer function.
@@ -50,6 +64,27 @@ pub struct OutlineBody {
     pub key: String,
     /// The names that the function text references, sorted.
     pub refs: Vec<String>,
+    /// True when the function text loads a module by a value or reads a
+    /// whole module (see [`Outline::skeleton_loads`]).
+    #[serde(default)]
+    pub loads: bool,
+    /// The export names that the function text reads from a dynamic import
+    /// that it takes apart (`const { a } = await import('./m')`), sorted.
+    #[serde(default)]
+    pub reads: Vec<String>,
+    /// Each use of a namespace import in the function text: the local name
+    /// and the static member that it reads, or `*` for another use, sorted.
+    #[serde(default)]
+    pub namespaces: Vec<(String, String)>,
+}
+
+/// The source and the imported name of one import binding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineImport {
+    /// The module specifier.
+    pub source: String,
+    /// The imported name: a name, `default`, or `*` for a namespace.
+    pub name: String,
 }
 
 /// The outline of a source text. See the module docs.
@@ -72,6 +107,39 @@ pub struct Outline {
     /// module loads, and only code that reads the name can observe it.
     #[serde(default)]
     pub declarators: Vec<(String, (u32, u32))>,
+    /// The exported names of the bindings and of the re-exports, sorted.
+    #[serde(default)]
+    pub exports: Vec<String>,
+    /// The hash of the source and the imported name of each re-export by
+    /// name, by exported name.
+    #[serde(default)]
+    pub reexports: BTreeMap<String, u64>,
+    /// The imported name and the exported name of each re-export by name,
+    /// sorted.
+    #[serde(default)]
+    pub forwards: Vec<(String, String)>,
+    /// The source and the imported name of each import binding, by local
+    /// name.
+    #[serde(default)]
+    pub imports: BTreeMap<String, OutlineImport>,
+    /// The names that module code declares, sorted. A binding must not
+    /// take such a name.
+    #[serde(default)]
+    pub declared: Vec<String>,
+    /// True when module code loads a module by a value (a dynamic import, a
+    /// `require` call, `import.meta.glob`, `importActual`) or gives a module
+    /// namespace to other modules (`export * as ns`). Such code can read
+    /// each export of a module.
+    #[serde(default)]
+    pub skeleton_loads: bool,
+    /// The export names that module code reads from a dynamic import that
+    /// it takes apart, sorted.
+    #[serde(default)]
+    pub skeleton_reads: Vec<String>,
+    /// Each use of a namespace import outside each function body, as in
+    /// [`OutlineBody::namespaces`].
+    #[serde(default)]
+    pub skeleton_namespaces: Vec<(String, String)>,
 }
 
 impl Outline {
@@ -97,6 +165,13 @@ impl Outline {
     /// The ordinal of the function with `key`.
     pub fn function(&self, key: &str) -> Option<usize> {
         self.bodies.iter().position(|body| body.key == key)
+    }
+
+    /// True when `name` is an exported name of the outline.
+    pub fn exports_name(&self, name: &str) -> bool {
+        self.exports
+            .binary_search_by(|item| item.as_str().cmp(name))
+            .is_ok()
     }
 }
 
@@ -160,26 +235,29 @@ impl Masker<'_> {
     }
 }
 
-/// The names that the text references. A name in a TypeScript type is not a
-/// value reference: the transform removes it, and an import whose names have
-/// only such references does not load its module.
-#[derive(Default)]
-struct References {
-    /// The offset, the name, and true for a value reference.
-    names: Vec<(u32, String, bool)>,
-    types: u32,
+/// True when evaluating `expression` runs no code, and the value has no
+/// getter or setter. Another module can read each property of an exported
+/// value without a call, so a getter of it is code that runs outside each
+/// function body.
+fn is_pure_export(expression: &Expression<'_>) -> bool {
+    is_pure(expression) && !has_accessor(expression)
 }
 
-impl<'a> Visit<'a> for References {
-    fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
-        self.names
-            .push((it.span.start, it.name.to_string(), self.types == 0));
-    }
-
-    fn visit_ts_type(&mut self, it: &oxc_ast::ast::TSType<'a>) {
-        self.types += 1;
-        oxc_ast_visit::walk::walk_ts_type(self, it);
-        self.types -= 1;
+fn has_accessor(expression: &Expression<'_>) -> bool {
+    match expression.without_parentheses() {
+        Expression::ObjectExpression(object) => object.properties.iter().any(|property| {
+            matches!(property, ObjectPropertyKind::ObjectProperty(property)
+                if property.kind != PropertyKind::Init || has_accessor(&property.value))
+        }),
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .any(|element| element.as_expression().is_some_and(has_accessor)),
+        Expression::TSAsExpression(inner) => has_accessor(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => has_accessor(&inner.expression),
+        Expression::TSNonNullExpression(inner) => has_accessor(&inner.expression),
+        Expression::TSTypeAssertion(inner) => has_accessor(&inner.expression),
+        _ => false,
     }
 }
 
@@ -232,12 +310,20 @@ enum Group {
     },
     Function {
         name: String,
+        exported: bool,
     },
     Variables {
         /// `const`, `let` or `var`.
         kind: &'static str,
         /// The name and the declarator span of each declarator.
         declarators: Vec<(String, (u32, u32))>,
+        exported: bool,
+    },
+    /// `export { a as b } from './m'`: the source, and the exported and the
+    /// imported name of each specifier.
+    ReExport {
+        source: String,
+        specifiers: Vec<(String, String)>,
     },
     /// Module code. The prefix of the key of its functions, when the
     /// statement names them: a declaration name or `default`.
@@ -258,12 +344,14 @@ fn group(statement: &Statement<'_>) -> Group {
             _ if function.declare => Group::Type,
             (Some(id), Some(_)) => Group::Function {
                 name: id.name.to_string(),
+                exported: false,
             },
             _ => Group::Code { name: None },
         },
-        Statement::VariableDeclaration(declaration) => variables_group(declaration),
+        Statement::VariableDeclaration(declaration) => variables_group(declaration, false),
         Statement::ExportNamedDeclaration(export) if export.export_kind.is_type() => Group::Type,
         Statement::ExportFromDeclaration(export) if export.export_kind.is_type() => Group::Type,
+        Statement::ExportFromDeclaration(export) => re_export_group(export),
         Statement::ExportDeclaration(export) => export_group(&export.declaration),
         Statement::ExportDefaultDeclaration(_) => Group::Code {
             name: Some("default".to_owned()),
@@ -305,7 +393,35 @@ fn import_group(import: &oxc_ast::ast::ImportDeclaration<'_>) -> Group {
     Group::Import { source, bindings }
 }
 
-fn variables_group(declaration: &oxc_ast::ast::VariableDeclaration<'_>) -> Group {
+/// A re-export by name is a [`Group::ReExport`] when each specifier is a
+/// value and the declaration has no import attributes. An inline `type`
+/// specifier can keep an empty re-export under `verbatimModuleSyntax`, so
+/// such a declaration stays module code.
+fn re_export_group(export: &oxc_ast::ast::ExportFromDeclaration<'_>) -> Group {
+    let plain = export.with_clause.is_none()
+        && export
+            .specifiers
+            .iter()
+            .all(|specifier| !specifier.export_kind.is_type());
+    if !plain {
+        return Group::Code { name: None };
+    }
+    Group::ReExport {
+        source: export.source.value.as_str().unwrap_or_default().to_owned(),
+        specifiers: export
+            .specifiers
+            .iter()
+            .map(|specifier| {
+                (
+                    specifier.exported.name().to_string(),
+                    specifier.local.name().to_string(),
+                )
+            })
+            .collect(),
+    }
+}
+
+fn variables_group(declaration: &oxc_ast::ast::VariableDeclaration<'_>, exported: bool) -> Group {
     if declaration.declare {
         return Group::Type;
     }
@@ -314,7 +430,13 @@ fn variables_group(declaration: &oxc_ast::ast::VariableDeclaration<'_>) -> Group
         .iter()
         .map(|declarator| {
             let id = declarator.id.get_binding_identifier()?;
-            let pure = declarator.init.as_ref().is_none_or(is_pure);
+            let pure = declarator.init.as_ref().is_none_or(|init| {
+                if exported {
+                    is_pure_export(init)
+                } else {
+                    is_pure(init)
+                }
+            });
             pure.then(|| {
                 (
                     id.name.to_string(),
@@ -327,6 +449,7 @@ fn variables_group(declaration: &oxc_ast::ast::VariableDeclaration<'_>) -> Group
         Some(declarators) => Group::Variables {
             kind: declaration.kind.as_str(),
             declarators,
+            exported,
         },
         None => Group::Code {
             name: single_variable(declaration),
@@ -343,13 +466,21 @@ fn export_group(declaration: &Declaration<'_>) -> Group {
         Declaration::VariableDeclaration(declaration) if declaration.declare => {
             return Group::Type;
         }
-        Declaration::FunctionDeclaration(function) => {
-            function.id.as_ref().map(|id| format!("fn:{}", id.name))
-        }
+        Declaration::FunctionDeclaration(function) => match (&function.id, &function.body) {
+            (Some(id), Some(_)) => {
+                return Group::Function {
+                    name: id.name.to_string(),
+                    exported: true,
+                };
+            }
+            (id, _) => id.as_ref().map(|id| format!("fn:{}", id.name)),
+        },
         Declaration::ClassDeclaration(class) => {
             class.id.as_ref().map(|id| format!("class:{}", id.name))
         }
-        Declaration::VariableDeclaration(declaration) => single_variable(declaration),
+        Declaration::VariableDeclaration(declaration) => {
+            return variables_group(declaration, true);
+        }
         _ => None,
     };
     Group::Code { name }
@@ -362,6 +493,81 @@ fn single_variable(declaration: &oxc_ast::ast::VariableDeclaration<'_>) -> Optio
             .get_binding_identifier()
             .map(|id| format!("var:{}", id.name)),
         _ => None,
+    }
+}
+
+/// The names that a module code statement declares at the top level.
+fn declared_names(statement: &Statement<'_>, names: &mut BTreeSet<String>) {
+    let declaration = match statement {
+        Statement::ExportDeclaration(export) => Some(&export.declaration),
+        Statement::ExportDefaultDeclaration(export) => {
+            let id = match &export.declaration {
+                ExportDefaultDeclarationKind::FunctionDeclaration(function) => function.id.as_ref(),
+                ExportDefaultDeclarationKind::ClassDeclaration(class) => class.id.as_ref(),
+                _ => None,
+            };
+            names.extend(id.map(|id| id.name.to_string()));
+            None
+        }
+        other => other.as_declaration(),
+    };
+    let Some(declaration) = declaration else {
+        return;
+    };
+    match declaration {
+        Declaration::VariableDeclaration(variables) => {
+            for declarator in &variables.declarations {
+                names.extend(
+                    declarator
+                        .id
+                        .get_binding_identifiers()
+                        .into_iter()
+                        .map(|id| id.name.to_string()),
+                );
+            }
+        }
+        Declaration::FunctionDeclaration(function) => {
+            names.extend(function.id.as_ref().map(|id| id.name.to_string()));
+        }
+        Declaration::ClassDeclaration(class) => {
+            names.extend(class.id.as_ref().map(|id| id.name.to_string()));
+        }
+        Declaration::TSEnumDeclaration(item) => {
+            names.insert(item.id.name.to_string());
+        }
+        Declaration::TSNamespaceDeclaration(item) => {
+            names.insert(item.id.name.to_string());
+        }
+        Declaration::TSImportEqualsDeclaration(item) => {
+            names.insert(item.id.name.to_string());
+        }
+        _ => {}
+    }
+}
+
+/// The export names that a module code statement gives.
+fn code_export_names(statement: &Statement<'_>, names: &mut BTreeSet<String>) {
+    match statement {
+        Statement::ExportNamedDeclaration(export) => names.extend(
+            export
+                .specifiers
+                .iter()
+                .map(|specifier| specifier.exported.name().to_string()),
+        ),
+        Statement::ExportFromDeclaration(export) => names.extend(
+            export
+                .specifiers
+                .iter()
+                .map(|specifier| specifier.exported.name().to_string()),
+        ),
+        Statement::ExportDefaultDeclaration(_) => {
+            names.insert("default".to_owned());
+        }
+        Statement::ExportAllDeclaration(export) => {
+            names.extend(export.exported.as_ref().map(|name| name.name().to_string()));
+        }
+        Statement::ExportDeclaration(_) => declared_names(statement, names),
+        _ => {}
     }
 }
 
@@ -410,9 +616,102 @@ struct Builder<'s, 'b> {
     skeleton_refs: BTreeSet<String>,
     bindings: BTreeMap<String, u64>,
     declarators: Vec<(String, (u32, u32))>,
+    /// The offsets of the calls that load a module by a value, sorted.
+    loads: Vec<u32>,
+    /// The dynamic imports that code takes apart, sorted by offset.
+    reads: Vec<(u32, String)>,
+    /// The static member of each name that is the object of one, by the
+    /// offset of the name.
+    members: BTreeMap<u32, Vec<String>>,
+    /// True when the text has a decorator.
+    decorated: bool,
+    skeleton_reads: BTreeSet<String>,
+    /// The count of module code statements so far.
+    code: u32,
+    exports: BTreeSet<String>,
+    reexports: BTreeMap<String, u64>,
+    forwards: BTreeSet<(String, String)>,
+    imports: BTreeMap<String, OutlineImport>,
+    declared: BTreeSet<String>,
+    /// The export names that module code gives (an export list, a class,
+    /// `export default`), and the exported names of the bindings.
+    code_exports: BTreeSet<String>,
+    binding_exports: BTreeSet<String>,
+    skeleton_loads: bool,
 }
 
 impl Builder<'_, '_> {
+    /// Adds a binding. A second binding of one name is a syntax error when
+    /// the module loads, so it changes the skeleton.
+    fn bind(&mut self, name: String, digest: u64) {
+        if self.bindings.contains_key(&name) {
+            self.skeleton.update(b"duplicate\0");
+            self.skeleton.update(name.as_bytes());
+        }
+        self.bindings.insert(name, digest);
+    }
+
+    /// The export names that dynamic imports in `from..to`, outside the
+    /// `outside` spans, read.
+    fn reads_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> BTreeSet<String> {
+        let start = self.reads.partition_point(|(offset, _)| *offset < from);
+        self.reads[start..]
+            .iter()
+            .take_while(|(offset, _)| *offset < to)
+            .filter(|(offset, _)| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
+    /// The uses of the namespace imports in `from..to`, outside the
+    /// `outside` spans: the local name and the static member, or `*`.
+    fn namespaces_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> Vec<(String, String)> {
+        let start = self.refs.partition_point(|(offset, ..)| *offset < from);
+        let uses: BTreeSet<(String, String)> = self.refs[start..]
+            .iter()
+            .take_while(|(offset, ..)| *offset < to)
+            .filter(|(offset, ..)| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+            .filter(|(_, name, _)| {
+                self.imports
+                    .get(name)
+                    .is_some_and(|import| import.name == "*")
+            })
+            // A type position is no use at run time, except for decorator
+            // metadata.
+            .filter(|(_, _, value)| *value || self.decorated)
+            .flat_map(|(offset, name, _)| {
+                let members = self
+                    .members
+                    .get(offset)
+                    .map_or_else(|| vec!["*".to_owned()], Clone::clone);
+                members.into_iter().map(|member| (name.clone(), member))
+            })
+            .collect();
+        uses.into_iter().collect()
+    }
+
+    /// True when a call in `from..to`, outside the `outside` spans, loads a
+    /// module by a value.
+    fn loads_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> bool {
+        let start = self.loads.partition_point(|offset| *offset < from);
+        self.loads[start..]
+            .iter()
+            .take_while(|offset| **offset < to)
+            .any(|offset| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+    }
+
     /// The names that `from..to` references, outside the `outside` spans.
     fn refs_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> BTreeSet<String> {
         let start = self.refs.partition_point(|(offset, ..)| *offset < from);
@@ -449,7 +748,7 @@ impl Builder<'_, '_> {
         match group(statement) {
             Group::Type => {}
             Group::Import { source, bindings } => self.import(&source, bindings),
-            Group::Function { name } => {
+            Group::Function { name, exported } => {
                 self.name_functions(functions.clone(), |index| {
                     if index == 0 {
                         format!("fn:{name}")
@@ -464,32 +763,105 @@ impl Builder<'_, '_> {
                     .get(functions.start)
                     .map_or(span, |body| (span.0, body.span.0));
                 let digest = self.masker.digest(header, &[]);
-                self.bindings.insert(name, digest);
+                if exported {
+                    self.exports.insert(name.clone());
+                    self.binding_exports.insert(name.clone());
+                }
+                self.bind(name, digest);
             }
-            Group::Variables { kind, declarators } => {
+            Group::Variables {
+                kind,
+                declarators,
+                exported,
+            } => {
                 for (name, declarator) in declarators {
                     let inner = self.functions_in(declarator);
                     self.name_functions(inner.clone(), |index| format!("var:{name}#{index}"));
                     let mut hasher = Xxh3::new();
                     hasher.update(kind.as_bytes());
-                    hasher.update(b"\0");
+                    hasher.update(if exported {
+                        b"\0export\0"
+                    } else {
+                        b"\0local\0"
+                    });
+                    // Module code before the declaration meets the binding
+                    // before its value, so the position counts.
+                    hasher.update(&self.code.to_le_bytes());
                     self.masker
                         .hash(declarator, &self.body_spans[inner], &mut hasher);
-                    self.bindings.insert(name.clone(), hasher.digest());
+                    if exported {
+                        self.exports.insert(name.clone());
+                        self.binding_exports.insert(name.clone());
+                    }
+                    self.bind(name.clone(), hasher.digest());
                     self.declarators.push((name, declarator));
                 }
             }
-            Group::Code { name } => {
-                let inside = &self.body_spans[functions.clone()];
-                let digest = self.masker.digest(span, inside);
-                self.skeleton.update(b"code\0");
-                self.skeleton.update(&digest.to_le_bytes());
-                let refs = self.refs_in(span.0, span.1, inside);
-                self.skeleton_refs.extend(refs);
-                let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
-                self.name_functions(functions, |index| format!("{prefix}#{index}"));
+            Group::ReExport { source, specifiers } => {
+                self.skeleton.update(b"export\0");
+                self.skeleton.update(source.as_bytes());
+                self.skeleton.update(b"\0");
+                for (exported, imported) in specifiers {
+                    let mut hasher = Xxh3::new();
+                    hasher.update(source.as_bytes());
+                    hasher.update(b"\0");
+                    hasher.update(imported.as_bytes());
+                    if self
+                        .reexports
+                        .insert(exported.clone(), hasher.digest())
+                        .is_some()
+                    {
+                        self.skeleton.update(b"duplicate export\0");
+                        self.skeleton.update(exported.as_bytes());
+                    }
+                    self.exports.insert(exported.clone());
+                    self.forwards.insert((imported, exported));
+                }
             }
+            Group::Code { name } => self.code_statement(statement, span, functions, name),
         }
+    }
+
+    /// Adds a module code statement at `span` that holds the outer
+    /// `functions`, named after `name` when the statement names them.
+    fn code_statement(
+        &mut self,
+        statement: &Statement<'_>,
+        span: (u32, u32),
+        functions: std::ops::Range<usize>,
+        name: Option<String>,
+    ) {
+        self.code += 1;
+        declared_names(statement, &mut self.declared);
+        code_export_names(statement, &mut self.code_exports);
+        // A re-export that stays module code (it has an inline
+        // `type` name) still forwards its value names.
+        if let Statement::ExportFromDeclaration(export) = statement {
+            self.forwards.extend(
+                export
+                    .specifiers
+                    .iter()
+                    .filter(|specifier| !specifier.export_kind.is_type())
+                    .map(|specifier| {
+                        (
+                            specifier.local.name().to_string(),
+                            specifier.exported.name().to_string(),
+                        )
+                    }),
+            );
+        }
+        let inside = &self.body_spans[functions.clone()];
+        let digest = self.masker.digest(span, inside);
+        self.skeleton.update(b"code\0");
+        self.skeleton.update(&digest.to_le_bytes());
+        let refs = self.refs_in(span.0, span.1, inside);
+        self.skeleton_refs.extend(refs);
+        let namespace = matches!(statement, Statement::ExportAllDeclaration(export) if export.exported.is_some());
+        self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
+        let reads = self.reads_in(span.0, span.1, inside);
+        self.skeleton_reads.extend(reads);
+        let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
+        self.name_functions(functions, |index| format!("{prefix}#{index}"));
     }
 
     /// An import is module code by its source and by whether the file reads
@@ -508,7 +880,14 @@ impl Builder<'_, '_> {
             hasher.update(source.as_bytes());
             hasher.update(b"\0");
             hasher.update(name.as_bytes());
-            self.bindings.insert(local, hasher.digest());
+            self.imports.insert(
+                local.clone(),
+                OutlineImport {
+                    source: source.to_owned(),
+                    name,
+                },
+            );
+            self.bind(local, hasher.digest());
         }
         self.skeleton.update(b"\0");
     }
@@ -537,17 +916,55 @@ impl Builder<'_, '_> {
                         .refs_in(body.start, body.span.1, &[])
                         .into_iter()
                         .collect(),
+                    loads: self.loads_in(body.start, body.span.1, &[]),
+                    reads: self
+                        .reads_in(body.start, body.span.1, &[])
+                        .into_iter()
+                        .collect(),
+                    namespaces: self.namespaces_in(body.start, body.span.1, &[]),
                 }
             })
             .collect();
+        let skeleton_namespaces = self.namespaces_in(0, u32::MAX, &self.body_spans);
+        let mut skeleton = self.skeleton;
+        // A binding with the name of a module code declaration is a syntax
+        // error or merges with the declaration (a namespace or an enum).
+        for name in self
+            .bindings
+            .keys()
+            .filter(|name| self.declared.contains(*name))
+        {
+            skeleton.update(b"declared\0");
+            skeleton.update(name.as_bytes());
+        }
+        // Two exports of one name are a syntax error.
+        let reexported_twice = self.reexports.keys().filter(|name| {
+            self.binding_exports.contains(*name) || self.code_exports.contains(*name)
+        });
+        let bound_twice = self
+            .binding_exports
+            .iter()
+            .filter(|name| self.code_exports.contains(*name));
+        for name in reexported_twice.chain(bound_twice) {
+            skeleton.update(b"exported twice\0");
+            skeleton.update(name.as_bytes());
+        }
         let refs: BTreeSet<String> = self.refs.into_iter().map(|(_, name, _)| name).collect();
         Outline {
-            skeleton: self.skeleton.digest(),
+            skeleton: skeleton.digest(),
             bodies,
             bindings: self.bindings,
             skeleton_refs: self.skeleton_refs.into_iter().collect(),
             refs: refs.into_iter().collect(),
             declarators: self.declarators,
+            exports: self.exports.into_iter().collect(),
+            reexports: self.reexports,
+            forwards: self.forwards.into_iter().collect(),
+            imports: self.imports,
+            declared: self.declared.into_iter().collect(),
+            skeleton_loads: self.skeleton_loads,
+            skeleton_reads: self.skeleton_reads.into_iter().collect(),
+            skeleton_namespaces,
         }
     }
 }
@@ -581,6 +998,14 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
     references.visit_program(program);
     let mut refs = references.names;
     refs.sort_unstable();
+    let mut loads = references.loads;
+    loads.sort_unstable();
+    let mut reads = references.reads;
+    reads.sort_unstable();
+    let mut members: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (offset, member) in references.members {
+        members.entry(offset).or_default().push(member);
+    }
     let value_imports = value_imports(program);
     let masker = masker(program, source);
     let mut skeleton = Xxh3::new();
@@ -612,6 +1037,20 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         skeleton_refs: BTreeSet::new(),
         bindings: BTreeMap::new(),
         declarators: Vec::new(),
+        loads,
+        reads,
+        members,
+        decorated: references.decorated,
+        skeleton_reads: BTreeSet::new(),
+        code: 0,
+        exports: BTreeSet::new(),
+        reexports: BTreeMap::new(),
+        forwards: BTreeSet::new(),
+        imports: BTreeMap::new(),
+        declared: BTreeSet::new(),
+        code_exports: BTreeSet::new(),
+        binding_exports: BTreeSet::new(),
+        skeleton_loads: false,
     };
     for statement in &program.body {
         builder.statement(statement);

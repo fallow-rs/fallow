@@ -1,0 +1,205 @@
+//! The code of one test file that can read an export of another module.
+//!
+//! A test file reads export `N` of a module only through code that it runs
+//! and that names `N` across a module boundary:
+//!
+//! - an import of `N` (under any local name) that module code or an entered
+//!   function of a loaded file names;
+//! - a re-export of a loaded file that forwards `N` as `M`, when such code
+//!   can read `M`;
+//! - a namespace import whose member `N`, or whose whole object (a use
+//!   other than a static member), module code or an entered function reads.
+//!   A `node:` module is not a project module, so its namespace does not
+//!   count;
+//! - a dynamic import that code takes apart (`const { N } = await
+//!   import('./m')`, `import('./m').then(({ N }) => ...)`) and that names
+//!   `N`, in module code or in an entered function;
+//! - code that loads a module by a value (another dynamic import, a `require`
+//!   call, `import m = require()`, `import.meta.glob`, `importActual`, a mock
+//!   factory) or that gives a namespace to other modules (`export * as ns`),
+//!   in module code or in an entered function, and a use of the `exports`
+//!   or `module` object of a CommonJS wrapper;
+//! - an export named `then`, because a module runner awaits the module
+//!   object;
+//! - each such construct of the test file itself, or of a reached script
+//!   file without probes (a file that the runner config also loads). Such
+//!   a file is equal to the record, but the record does not show which of
+//!   its code ran, so each part of it counts as run. A file without an
+//!   outline (a component file, a file that does not parse) reads each
+//!   export.
+//!
+//! Other code cannot get the binding of `N`: a module scope is private, and
+//! a static import or a re-export names each binding. So when none of this
+//! code exists, a change of `N` (a new export, a new value of an exported
+//! constant, new parameters of an exported function) cannot change the run
+//! of the test file before it enters a changed function. The source of an
+//! import does not count, so an import of `N` from each module counts: the
+//! rule needs no module resolution, and a re-export chain or an `export *`
+//! name clash ends in an import of `N` somewhere.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use fallow_engine::mutation::{Outline, OutlineBody};
+
+/// The extensions of a reached file without probes that cannot hold code
+/// that imports a module.
+const DATA_EXTENSIONS: [&str; 18] = [
+    "json", "json5", "jsonc", "css", "scss", "sass", "less", "pcss", "svg", "txt", "yaml", "yml",
+    "toml", "png", "jpg", "jpeg", "gif", "webp",
+];
+
+/// True for a `node:` specifier. A bare name such as `path` can be an alias
+/// of a project file, so it does not count.
+fn is_builtin(source: &str) -> bool {
+    source.starts_with("node:")
+}
+
+/// True when a reached file without probes at `path` can hold code that
+/// reads an export.
+pub(super) fn may_run_code(path: &str) -> bool {
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    !extension.is_some_and(|ext| DATA_EXTENSIONS.contains(&ext.as_str()))
+}
+
+/// True when the namespace `local` has a use in `uses` that can read
+/// `name`: the static member `name`, or another use (`*`).
+fn reads_member(uses: &[(String, String)], local: &str, name: &str) -> bool {
+    uses.iter()
+        .any(|(used, member)| used == local && (member == "*" || member == name))
+}
+
+fn named(list: &[String], name: &str) -> bool {
+    list.binary_search_by(|item| item.as_str().cmp(name))
+        .is_ok()
+}
+
+/// A loaded file with probes: its recorded outline, its current outline,
+/// and the functions of the recorded outline that the test file entered.
+pub(super) struct Loaded<'s> {
+    pub recorded: &'s Outline,
+    pub current: Outline,
+    pub entered: Vec<&'s OutlineBody>,
+    /// True when the current outline differs from the recorded one.
+    pub changed: bool,
+}
+
+/// The exported names under which the re-exports of `outline` forward
+/// `name`.
+fn forwarded_as<'o>(outline: &'o Outline, name: &str) -> impl Iterator<Item = &'o str> {
+    let start = outline
+        .forwards
+        .partition_point(|(imported, _)| imported.as_str() < name);
+    outline.forwards[start..]
+        .iter()
+        .take_while(move |(imported, _)| imported == name)
+        .map(|(_, exported)| exported.as_str())
+}
+
+impl Loaded<'_> {
+    /// True when the code of this file that the test file ran can read
+    /// `name` directly, without a re-export.
+    fn reads(&self, name: &str) -> bool {
+        if self
+            .entered
+            .iter()
+            .any(|body| body.loads || named(&body.reads, name))
+        {
+            return true;
+        }
+        [self.recorded, &self.current].into_iter().any(|outline| {
+            outline.skeleton_loads
+                || named(&outline.skeleton_reads, name)
+                || outline.imports.iter().any(|(local, import)| {
+                    if import.name == "*" {
+                        return !is_builtin(&import.source)
+                            && (reads_member(&outline.skeleton_namespaces, local, name)
+                                || self
+                                    .entered
+                                    .iter()
+                                    .any(|body| reads_member(&body.namespaces, local, name)));
+                    }
+                    import.name == name
+                        && (named(&outline.skeleton_refs, local)
+                            || self.entered.iter().any(|body| named(&body.refs, local)))
+                })
+        })
+    }
+}
+
+/// True when a file without probes with the outline `test` reads export
+/// `name` directly. Each part of the file counts as run.
+fn test_reads(test: &Outline, name: &str) -> bool {
+    test.skeleton_loads
+        || named(&test.skeleton_reads, name)
+        || test
+            .bodies
+            .iter()
+            .any(|body| body.loads || named(&body.reads, name))
+        || test.imports.iter().any(|(local, import)| {
+            if import.name == "*" {
+                return !is_builtin(&import.source)
+                    && (reads_member(&test.skeleton_namespaces, local, name)
+                        || test
+                            .bodies
+                            .iter()
+                            .any(|body| reads_member(&body.namespaces, local, name)));
+            }
+            import.name == name
+        })
+}
+
+/// The code of one test file that can read an export. See the module docs.
+pub(super) struct Readers<'s, 'l> {
+    pub loaded: &'l [Loaded<'s>],
+    /// The test file and each reached script file without probes. The
+    /// record does not show which of their code ran, so each part counts.
+    pub unprobed: Vec<&'l str>,
+    /// Gives the outline of a file on disk, or `None` when it has none.
+    pub outline: &'l dyn Fn(&str) -> Option<Arc<Outline>>,
+}
+
+impl Readers<'_, '_> {
+    /// True when code that the test file runs can read export `name` of
+    /// another module.
+    pub(super) fn reads(&self, name: &str) -> bool {
+        self.reads_from(name, &mut BTreeSet::new())
+    }
+
+    /// [`Self::reads`] for one name of a re-export chain. A re-export that
+    /// forwards `name` as `exported` changes only what `exported` gives, so
+    /// it reads `name` when code can read `exported`. `seen` stops a cycle.
+    fn reads_from(&self, name: &str, seen: &mut BTreeSet<String>) -> bool {
+        // A module runner awaits a module object, so a `then` export makes
+        // each import of the module wait for it.
+        if name == "then" {
+            return true;
+        }
+        if !seen.insert(name.to_owned()) {
+            return false;
+        }
+        let mut forwarded: Vec<String> = Vec::new();
+        for path in &self.unprobed {
+            let Some(outline) = (self.outline)(path) else {
+                return true;
+            };
+            if test_reads(&outline, name) {
+                return true;
+            }
+            forwarded.extend(forwarded_as(&outline, name).map(str::to_owned));
+        }
+        for file in self.loaded {
+            if file.reads(name) {
+                return true;
+            }
+            for outline in [file.recorded, &file.current] {
+                forwarded.extend(forwarded_as(outline, name).map(str::to_owned));
+            }
+        }
+        forwarded
+            .iter()
+            .any(|exported| self.reads_from(exported, seen))
+    }
+}

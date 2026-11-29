@@ -181,6 +181,8 @@ pub enum Step {
     /// The type that the Vitest config imports with `import type` changes.
     /// The runner removes the import, so no process runs the file.
     ToggleConfigType,
+    /// The source file gets a new export that no test imports, or loses it.
+    ToggleExtraExport,
     /// An edit of the other test file makes its test fail, or pass again.
     ToggleOtherFails,
     /// An edit of the other test file and a new [`FLAKY_MARKER`] make its
@@ -268,6 +270,12 @@ pub fn apply(root: &Path, step: Step) {
             "test/mode.ts",
             "type Mode = \"node\";",
             "type Mode = \"node\" | \"jsdom\";",
+        ),
+        Step::ToggleExtraExport => swap(
+            root,
+            "src/math.ts",
+            "number => a + b;\n",
+            "number => a + b; export const sub = (a: number, b: number): number => a - b;\n",
         ),
         Step::ToggleBunTypes => swap(
             root,

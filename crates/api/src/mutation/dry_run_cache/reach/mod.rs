@@ -28,13 +28,15 @@
 //! 3. For each such file F: F is equal to the snapshot; or F has probes and T
 //!    did not load F; or F has probes and T runs the same code of F (see
 //!    `same_run`: equal module code and import sources, each entered
-//!    function unchanged under its key, and no changed binding that module
-//!    code or an entered function names). A file without probes must be
-//!    equal.
+//!    function unchanged under its key, no changed binding that module code
+//!    or an entered function names, and no changed export that code of T in
+//!    another module can read, see the `readers` module). A file without
+//!    probes must be equal.
 //! 4. No mutant of the run is in module code of a file that T loaded, in a
 //!    function that T entered, or in a file without probes that T reaches. A
 //!    mutant in a pure variable declarator counts only when module code or a
-//!    function that T entered names the variable: T runs the declarator when
+//!    function that T entered names the variable, or code of T can read the
+//!    export of that name: T runs the declarator when
 //!    it loads the module, but no code of T reads the value.
 //!
 //! Each other case keeps T. With an equal environment, equal module code of
@@ -48,7 +50,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use fallow_engine::mutation::{MutationPlan, Outline, OutlineBody, probe_key};
 use rustc_hash::FxHashMap;
@@ -56,6 +58,9 @@ use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use super::super::scheduler::{ReachSelection, ShareProbes};
+use readers::{Loaded, Readers};
+
+mod readers;
 
 /// The most snapshots that the store keeps. An entry whose snapshot is gone
 /// has no record.
@@ -189,6 +194,8 @@ pub struct ReachFacts {
     /// The runner config modules and the files that they reach.
     config_files: Vec<String>,
     facts: Mutex<FxHashMap<String, Fact>>,
+    /// The outline on disk of each file without probes that a rule read.
+    disk: Mutex<FxHashMap<String, Option<Arc<Outline>>>>,
 }
 
 impl ReachFacts {
@@ -253,6 +260,7 @@ impl ReachFacts {
             mutants,
             config_files: plan.config_support_files.clone(),
             facts: Mutex::new(FxHashMap::default()),
+            disk: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -281,6 +289,7 @@ impl ReachFacts {
             mutants,
             config_files: Vec::new(),
             facts: Mutex::new(FxHashMap::default()),
+            disk: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -325,6 +334,24 @@ impl ReachFacts {
         let source = std::fs::read_to_string(self.root.join(path)).ok()?;
         fallow_engine::mutation::outline_source(&source, path)
     }
+
+    /// [`Self::outline_on_disk`] with a cache, for the files without probes
+    /// that the export rule reads once for each test file.
+    fn disk_outline(&self, path: &str) -> Option<Arc<Outline>> {
+        if let Some(outline) = self
+            .disk
+            .lock()
+            .ok()
+            .and_then(|disk| disk.get(path).cloned())
+        {
+            return outline;
+        }
+        let outline = self.outline_on_disk(path).map(Arc::new);
+        if let Ok(mut disk) = self.disk.lock() {
+            disk.insert(path.to_owned(), outline.clone());
+        }
+        outline
+    }
 }
 
 /// Checks that a test file that loaded a file with the `recorded` outline,
@@ -335,11 +362,15 @@ impl ReachFacts {
 /// - each entered function has the same text under the same key;
 /// - each binding that changed (an import or a pure declaration) is named by
 ///   no module code and by no entered function, and a new binding does not
-///   take a name that the recorded text already used (a global).
+///   take a name that the recorded text already used (a global);
+/// - each export that changed (an exported binding or a re-export, also a
+///   new or a removed one) is read by no code that the test file runs in
+///   another module (see [`readers`]).
 fn same_run(
     recorded: &Outline,
     current: &Outline,
     entered: &[&OutlineBody],
+    readers: &Readers<'_, '_>,
 ) -> Result<(), KeepReason> {
     if recorded.skeleton != current.skeleton {
         return Err(KeepReason::ChangedSkeleton);
@@ -366,7 +397,18 @@ fn same_run(
             || named(&current.skeleton_refs, name)
             || entered.iter().any(|body| named(&body.refs, name))
             || (!recorded.bindings.contains_key(name) && named(&recorded.refs, name));
-        if used {
+        let exported = recorded.exports_name(name) || current.exports_name(name);
+        if used || (exported && readers.reads(name)) {
+            return Err(KeepReason::ChangedBinding);
+        }
+    }
+    let reexports: BTreeSet<&String> = recorded
+        .reexports
+        .keys()
+        .chain(current.reexports.keys())
+        .collect();
+    for name in reexports {
+        if recorded.reexports.get(name) != current.reexports.get(name) && readers.reads(name) {
             return Err(KeepReason::ChangedBinding);
         }
     }
@@ -377,9 +419,15 @@ fn same_run(
 /// `entered` functions of it can observe a mutant at `span` outside each
 /// function body. A mutant in a pure variable declarator runs when the module
 /// loads, and only code that reads the name sees its value: module code that
-/// names it, or an entered function that names it. Each other mutant outside
-/// a function body runs as module code.
-fn observes_declarator(outline: &Outline, entered: &[&OutlineBody], span: (u32, u32)) -> bool {
+/// names it, an entered function that names it, or, for an export, code in
+/// another module that can read it. Each other mutant outside a function
+/// body runs as module code.
+fn observes_declarator(
+    outline: &Outline,
+    entered: &[&OutlineBody],
+    span: (u32, u32),
+    readers: &Readers<'_, '_>,
+) -> bool {
     let Some(name) = outline.declarator_of(span) else {
         return true;
     };
@@ -387,7 +435,54 @@ fn observes_declarator(outline: &Outline, entered: &[&OutlineBody], span: (u32, 
         list.binary_search_by(|item| item.as_str().cmp(name))
             .is_ok()
     };
-    named(&outline.skeleton_refs) || entered.iter().any(|body| named(&body.refs))
+    named(&outline.skeleton_refs)
+        || entered.iter().any(|body| named(&body.refs))
+        || (outline.exports_name(name) && readers.reads(name))
+}
+
+/// The kind of one reached file of a test file.
+enum Visit<'s> {
+    /// A file with probes that the test file loaded.
+    Loaded(Box<Loaded<'s>>),
+    /// An unchanged file without probes.
+    WithoutProbes,
+    /// A file with probes that the test file did not load.
+    NotLoaded,
+}
+
+/// Checks that the test file runs the same code of the loaded `file` at
+/// `path`, and that it runs no mutant of it. Adds to `unobserved` each
+/// mutant in a pure declarator whose value the test file never reads.
+fn check_loaded(
+    facts: &ReachFacts,
+    path: &str,
+    file: &Loaded<'_>,
+    readers: &Readers<'_, '_>,
+    unobserved: &mut Vec<(String, (u32, u32))>,
+) -> Result<(), KeepReason> {
+    let (outline, entered) = (&file.current, &file.entered);
+    if file.changed {
+        same_run(file.recorded, outline, entered, readers)?;
+    }
+    let mutants = facts
+        .mutants
+        .get(path)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let entered_keys: BTreeSet<&str> = entered.iter().map(|body| body.key.as_str()).collect();
+    for &span in mutants {
+        match outline.body_of(span) {
+            None if observes_declarator(outline, entered, span, readers) => {
+                return Err(KeepReason::MutantInLoadedCode);
+            }
+            None => unobserved.push((path.to_owned(), span)),
+            Some(ordinal) if entered_keys.contains(outline.bodies[ordinal].key.as_str()) => {
+                return Err(KeepReason::MutantInEnteredFunction);
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// The probe ids of one file in a record: the module probe and the entered
@@ -474,21 +569,38 @@ impl ReachStore {
             }
             files.insert(path);
         }
+        let mut loaded: Vec<(&str, Loaded<'_>)> = Vec::new();
+        let mut unprobed = vec![test_file];
         for path in files {
             let probes = groups.get(probe_key(path).as_str());
-            self.check_file(facts, snapshot, path, probes, unobserved)?;
+            match self.check_file(facts, snapshot, path, probes)? {
+                Visit::Loaded(file) => loaded.push((path, *file)),
+                Visit::WithoutProbes if readers::may_run_code(path) => unprobed.push(path),
+                Visit::WithoutProbes | Visit::NotLoaded => {}
+            }
+        }
+        let (paths, loaded): (Vec<&str>, Vec<Loaded<'_>>) = loaded.into_iter().unzip();
+        let outline = |path: &str| facts.disk_outline(path);
+        let readers = Readers {
+            loaded: &loaded,
+            unprobed,
+            outline: &outline,
+        };
+        for (path, file) in paths.into_iter().zip(&loaded) {
+            check_loaded(facts, path, file, &readers, unobserved)?;
         }
         Ok(())
     }
 
-    fn check_file(
-        &self,
+    /// Checks the parts of `path` that need no other file, and gives the
+    /// facts of a loaded file with probes for [`check_loaded`].
+    fn check_file<'s>(
+        &'s self,
         facts: &ReachFacts,
         snapshot: &Snapshot,
         path: &str,
         probes: Option<&FileProbes>,
-        unobserved: &mut Vec<(String, (u32, u32))>,
-    ) -> Result<(), KeepReason> {
+    ) -> Result<Visit<'s>, KeepReason> {
         let Some(old) = snapshot.files.get(path) else {
             return Err(KeepReason::NewReachFile);
         };
@@ -505,12 +617,12 @@ impl ReachStore {
             if !mutants.is_empty() {
                 return Err(KeepReason::MutantInFileWithoutProbes);
             }
-            return Ok(());
+            return Ok(Visit::WithoutProbes);
         }
         let Some(probes) = probes.filter(|probes| probes.loaded) else {
             // The test file did not load the file. A change of the file
             // reaches it only through code that it runs and that changed.
-            return Ok(());
+            return Ok(Visit::NotLoaded);
         };
         let recorded = self.outlines.get(old).ok_or(KeepReason::NoRecord)?;
         let entered: Vec<&OutlineBody> = probes
@@ -526,23 +638,12 @@ impl ReachStore {
                 .outline_on_disk(path)
                 .ok_or(KeepReason::ChangedFileWithoutProbes)?,
         };
-        if current.key != *old {
-            same_run(recorded, &outline, &entered)?;
-        }
-        let entered_keys: BTreeSet<&str> = entered.iter().map(|body| body.key.as_str()).collect();
-        for &span in mutants {
-            match outline.body_of(span) {
-                None if observes_declarator(&outline, &entered, span) => {
-                    return Err(KeepReason::MutantInLoadedCode);
-                }
-                None => unobserved.push((path.to_owned(), span)),
-                Some(ordinal) if entered_keys.contains(outline.bodies[ordinal].key.as_str()) => {
-                    return Err(KeepReason::MutantInEnteredFunction);
-                }
-                Some(_) => {}
-            }
-        }
-        Ok(())
+        Ok(Visit::Loaded(Box::new(Loaded {
+            recorded,
+            current: outline,
+            entered,
+            changed: current.key != *old,
+        })))
     }
 
     /// Selects the files of `dry_files` that the dry run can leave out.

@@ -169,11 +169,14 @@ fn a_change_of_an_entered_body_keeps_the_file() {
 fn code_outside_the_bodies_of_a_loaded_file_keeps_the_file() {
     let mut run = Run::new();
     let store = recorded(&run, &calls_b(), &[]);
-    // A new parameter: arity checks read it without a call.
+    // A new parameter: arity checks read it without a call. The test file
+    // is not on disk, so each export counts as read.
     run.edit(
         A,
         "export const a = (x: number, y = 1): number => (x > 0 ? x + 1 : x - 1);\n",
     );
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+    run.edit(A, A_SOURCE).edit(B, "register(b);\nexport const b = (x: number): number => x * 2;\nexport function c() { return 1; }\n");
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedSkeleton));
 }
 
@@ -512,4 +515,477 @@ fn one_loader_stays_for_a_mutant_in_a_constant_that_no_dropped_file_reads() {
     let selection = store.select(&facts(&run), &dry_files, (|_: &str| ENV.to_owned(), CONFIG));
     assert_eq!(selection.dropped, vec![other.to_owned()]);
     assert_eq!(selection.kept.get("loads-mutated-declarator"), Some(&1));
+}
+
+/// The test file text that imports `names` from the barrel.
+fn test_importing(names: &str) -> String {
+    format!(
+        "import {{ expect, test }} from 'vitest';\nimport {{ {names} }} from './index';\ntest('b', () => {{ expect(b(2)).toBe(4); }});\n"
+    )
+}
+
+const A_WITH_C: &str = "export const a = (x: number): number => (x > 0 ? x + 1 : x - 1);\nexport const c = (x: number): number => x - 3;\n";
+
+#[test]
+fn a_new_export_that_no_run_code_reads_drops_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C).mutant(A, "x - 3");
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+}
+
+#[test]
+fn a_new_export_that_the_test_file_imports_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b, c"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_new_export_that_clashes_with_an_import_through_a_star_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    // `export *` of the barrel now gets `b` from two modules.
+    run.edit(
+        A,
+        &format!("{A_SOURCE}export const b = (x: number): number => x;\n"),
+    );
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_namespace_or_a_dynamic_import_reads_each_new_export() {
+    for test_text in [
+        "import * as all from './index';\ntest('b', () => { expect(Object.keys(all)).toContain('b'); });\n",
+        "test('b', async () => { const all = await import('./index'); expect(all.b(2)).toBe(4); });\n",
+        "vi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
+        "const load = require;\nconst { b } = load('./index');\n",
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{test_text}"
+        );
+    }
+    let mut run = Run::new();
+    run.write(
+        TEST,
+        &format!(
+            "import * as path from 'node:path';\n{}",
+            test_importing("b")
+        ),
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &[]),
+        Ok(()),
+        "a namespace of a Node built-in module holds no project export"
+    );
+}
+
+#[test]
+fn a_loaded_file_that_reads_a_new_export_in_module_code_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(
+        INDEX,
+        "import { c } from './a';\nexport * from './a';\nexport * from './b';\nregister(c);\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_loaded_file_that_reads_a_new_export_only_in_a_function_that_never_ran_drops_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(
+        INDEX,
+        "import { c } from './a';\nexport * from './a';\nexport * from './b';\nexport const later = () => c(1);\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+}
+
+#[test]
+fn a_loaded_file_that_gives_a_namespace_away_reads_each_new_export() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(INDEX, "export * as all from './a';\nexport * from './b';\n");
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_reached_script_without_probes_reads_each_new_export() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write(
+        "src/view.vue",
+        "<script setup>import { c } from './a';</script>\n",
+    );
+    let store = recorded(&run, &calls_b(), &["src/view.vue"]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &["src/view.vue"]),
+        Err(KeepReason::ChangedBinding)
+    );
+}
+
+#[test]
+fn a_test_file_that_is_not_on_disk_reads_each_new_export() {
+    let mut run = Run::new();
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+const B_WITH_EXPORTED_LIMIT: &str = "export const LIMIT = 2;\nexport const b = (x: number): number => x * 2;\nexport function c() { return 1; }\n";
+
+#[test]
+fn a_changed_exported_constant_keeps_only_a_file_that_can_read_it() {
+    let mut run = Run::new();
+    run.edit(B, B_WITH_EXPORTED_LIMIT);
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(B, &B_WITH_EXPORTED_LIMIT.replace("LIMIT = 2", "LIMIT = 3"));
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+    run.write(TEST, &test_importing("b, LIMIT"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_mutant_in_an_exported_constant_counts_only_for_a_file_that_can_read_it() {
+    let mut run = Run::new();
+    run.edit(B, B_WITH_EXPORTED_LIMIT);
+    run.write(TEST, &test_importing("b"));
+    let probes = share(
+        &[module_probe(&probe_key(INDEX)), module_probe(&probe_key(B))],
+        &[function_probe(&probe_key(B), 0)],
+    );
+    let store = recorded(&run, &probes, &[]);
+    run.mutant(B, "= 2");
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+    run.write(TEST, &test_importing("b, LIMIT"));
+    assert_eq!(
+        decide(&store, &run, &[]),
+        Err(KeepReason::MutantInLoadedCode)
+    );
+}
+
+#[test]
+fn new_parameters_of_an_export_that_no_run_code_reads_drop_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(
+        B,
+        "export const b = (x: number): number => x * 2;\nexport function c(y = 1) { return y; }\n",
+    );
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+}
+
+#[test]
+fn a_new_export_with_the_name_of_a_module_code_declaration_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let with_namespace = format!("{B_SOURCE}export namespace d {{ export const x = 1; }}\n");
+    run.edit(B, &with_namespace);
+    let store = recorded(&run, &calls_b(), &[]);
+    // The function merges with the namespace.
+    run.edit(
+        B,
+        &format!("{with_namespace}export function d() {{ return 2; }}\n"),
+    );
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedSkeleton));
+}
+
+#[test]
+fn a_new_export_with_a_getter_is_module_code() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(
+        A,
+        &format!("{A_SOURCE}export const o = {{ get v() {{ return 1; }} }};\n"),
+    );
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedSkeleton));
+}
+
+#[test]
+fn a_constant_that_moves_after_module_code_that_reads_it_keeps_the_file() {
+    let mut run = Run::new();
+    run.edit(
+        B,
+        "const K = 1;\nregister(K);\nexport const b = (x: number): number => x * 2;\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    // `register(K)` now meets `K` before its value.
+    run.edit(
+        B,
+        "register(K);\nconst K = 1;\nexport const b = (x: number): number => x * 2;\n",
+    );
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_new_name_in_a_re_export_list_drops_a_file_that_cannot_read_it() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(INDEX, "export { a } from './a';\nexport * from './b';\n");
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(
+        INDEX,
+        "export { a, a as first } from './a';\nexport * from './b';\n",
+    );
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+    run.write(TEST, &test_importing("b, first"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_changed_constant_in_an_export_list_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let with_list = format!("const K = 1;\nexport {{ K }};\n{B_SOURCE}");
+    run.edit(B, &with_list);
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(B, &with_list.replace("K = 1", "K = 2"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_new_export_with_the_name_of_a_re_export_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let with_reexport = format!("export {{ a as d }} from './a';\n{B_SOURCE}");
+    run.edit(B, &with_reexport);
+    let store = recorded(&run, &calls_b(), &[]);
+    // Two exports of `d` are a syntax error, so the module no longer loads.
+    run.edit(B, &format!("{with_reexport}export const d = 1;\n"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedSkeleton));
+}
+
+#[test]
+fn other_ways_to_read_each_export_keep_the_file() {
+    for test_text in [
+        "import m = require('./index');\ntest('b', () => { expect(m.b(2)).toBe(4); });\n",
+        "vi.mock('./a', async (orig) => ({ ...(await orig()) }));\nimport { b } from './index';\n",
+        "const { importActual } = vi;\nconst all = await importActual('./index');\n",
+        "import * as path from 'path';\nimport { b } from './index';\ncheck(path);\n",
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{test_text}"
+        );
+    }
+}
+
+#[test]
+fn a_loaded_file_that_reads_its_commonjs_exports_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(
+        INDEX,
+        "export * from './a';\nexport * from './b';\ncheck(Object.keys(exports));\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_new_then_export_keeps_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, &format!("{A_SOURCE}export const then = () => 1;\n"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_reached_script_without_probes_reads_only_the_names_that_it_imports() {
+    let part = "src/part.ts";
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write(
+        part,
+        "import { b } from './b';\nexport const twice = (x: number) => b(b(x));\n",
+    );
+    let store = recorded(&run, &calls_b(), &[part]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &[part]),
+        Ok(()),
+        "the file has no probes, so each part of it counts as run, but it names no new export"
+    );
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write(
+        part,
+        "import { c } from './a';\nexport const later = () => c(1);\n",
+    );
+    let store = recorded(&run, &calls_b(), &[part]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &[part]),
+        Err(KeepReason::ChangedBinding)
+    );
+}
+
+#[test]
+fn a_re_export_reads_a_name_only_when_code_reads_its_exported_name() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(
+        INDEX,
+        "export { c as later } from './a';\nexport * from './b';\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+    run.write(TEST, &test_importing("b, later"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
+    let lazy = |name: &str| {
+        format!(
+            "export async function run() {{ const {{ {name} }} = await import('./a'); return {name}(1); }}\nexport * from './a';\nexport * from './b';\n"
+        )
+    };
+    for (name, expected) in [("a", Ok(())), ("c", Err(KeepReason::ChangedBinding))] {
+        let mut run = Run::new();
+        run.write(TEST, &test_importing("b"));
+        run.edit(INDEX, &lazy(name));
+        // The test file entered `run` (ordinal 0 of the barrel) and `b`.
+        let probes = share(
+            &[
+                module_probe(&probe_key(INDEX)),
+                module_probe(&probe_key(A)),
+                module_probe(&probe_key(B)),
+            ],
+            &[
+                function_probe(&probe_key(INDEX), 0),
+                function_probe(&probe_key(B), 0),
+            ],
+        );
+        let store = recorded(&run, &probes, &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_namespace_member_reads_only_its_name() {
+    for (test_text, expected) in [
+        (
+            "import * as all from './index';\ntest('b', () => { expect(all.b(2)).toBe(4); });\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\ntest('c', () => { expect(all.c(2)).toBe(1); });\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "test('b', () => import('./index').then(({ b }) => expect(b(2)).toBe(4)));\n",
+            Ok(()),
+        ),
+        (
+            "test('b', () => import('./index').then((all) => expect(all.b(2)).toBe(4)));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "vi.mock('./b', () => ({ b: () => 4 }));\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
+    }
+}
+
+#[test]
+fn reads_of_node_modules_and_namespace_patterns_name_their_exports() {
+    for (test_text, expected) in [
+        (
+            "vi.mock('node:timers/promises', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+        (
+            "test('b', async () => { const fs = await import('node:fs'); fs.readFileSync; });\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\nconst { b } = all;\ntype Shape = typeof all.c;\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\nconst { c } = all;\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "import * as all from './index';\nconst { b, ...rest } = all;\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
+    }
+}
+
+#[test]
+fn hidden_ways_to_get_a_module_keep_the_file() {
+    for test_text in [
+        "test('c', () => import('./index').then(function () { return arguments[0].c; }));\n",
+        "vi.mock('./a', function () { return arguments[0](); });\nimport { b } from './index';\n",
+        "const F = Function;\nF('return 1');\nimport { b } from './index';\n",
+        "export { type Shape, c as later } from './a';\nimport { later } from './index';\n",
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{test_text}"
+        );
+    }
+}
+
+#[test]
+fn a_type_use_of_a_namespace_counts_in_a_decorated_file() {
+    let mut run = Run::new();
+    run.write(
+        TEST,
+        "import * as all from './index';\n@sealed class Holder { constructor(value: all.c) {} }\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
 }

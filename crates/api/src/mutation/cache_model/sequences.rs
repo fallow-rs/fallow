@@ -76,15 +76,27 @@ const REACH_REGRESSIONS: &[Regression] = &[
 
 /// The reach sequences with the count of test files that each warm run
 /// dry-runs: the first run, one run after each step, and the repeat run.
-const REACH_DRY_RUN_REGRESSIONS: &[FailureRegression] = &[FailureRegression {
-    name: "reach: a type that the runner config imports with `import type`",
-    steps: &[
-        Step::ToggleHelperCalls,
-        Step::ToggleConfigType,
-        Step::ToggleConfigType,
-    ],
-    dry_runs: &[2, 2, 1, 1, 0],
-}];
+/// After the helper step, the first test file calls no mutated function.
+const REACH_DRY_RUN_REGRESSIONS: &[FailureRegression] = &[
+    FailureRegression {
+        name: "reach: a type that the runner config imports with `import type`",
+        steps: &[
+            Step::ToggleHelperCalls,
+            Step::ToggleConfigType,
+            Step::ToggleConfigType,
+        ],
+        dry_runs: &[2, 2, 1, 1, 0],
+    },
+    FailureRegression {
+        name: "reach: a new export that no test file imports",
+        steps: &[
+            Step::ToggleHelperCalls,
+            Step::ToggleExtraExport,
+            Step::ToggleExtraExport,
+        ],
+        dry_runs: &[2, 2, 1, 1, 0],
+    },
+];
 
 /// A sequence with a failed test, and the count of test files that each warm
 /// run dry-runs: the first run, one run after each step, and the repeat run.
