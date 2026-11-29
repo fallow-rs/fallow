@@ -1932,7 +1932,7 @@ fn trim_spool_if_oversized(path: &Path) {
         return;
     }
     let keep_from = lines.len() - SPOOL_MAX_EVENTS;
-    rewrite_spool(path, &lines[keep_from..]);
+    let _ = rewrite_spool(path, &lines[keep_from..]);
 }
 
 /// Atomically replace the spool with `lines`, or remove it when `lines` is empty.
@@ -1940,28 +1940,29 @@ fn trim_spool_if_oversized(path: &Path) {
 /// The temp file is named per-process so a trim and a drain in different
 /// processes cannot clobber each other's staging file; the final `rename` is
 /// atomic, so a reader (or a process killed mid-write) sees either the old spool
-/// or the new one, never a torn file.
-fn rewrite_spool(path: &Path, lines: &[&str]) {
+/// or the new one, never a torn file. Returns the new content of the spool (an
+/// empty string when the spool is removed), or `None` when the spool did not
+/// change.
+fn rewrite_spool(path: &Path, lines: &[&str]) -> Option<String> {
     if lines.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return;
+        return match std::fs::remove_file(path) {
+            Ok(()) => Some(String::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+            Err(_) => None,
+        };
     }
-    let Some(parent) = path.parent() else {
-        return;
-    };
+    let parent = path.parent()?;
     let mut body = String::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
     for line in lines {
         body.push_str(line);
         body.push('\n');
     }
     let tmp = parent.join(format!("telemetry-spool.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, body).is_ok() {
-        if std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    } else {
-        let _ = std::fs::remove_file(&tmp);
+    if std::fs::write(&tmp, &body).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        return Some(body);
     }
+    let _ = std::fs::remove_file(&tmp);
+    None
 }
 
 /// Drain any spooled telemetry events on a detached background thread.
