@@ -183,6 +183,11 @@ impl WatchFilter {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return false;
         };
+        // Discovery reads `.git/info/exclude`, so a change to it changes the
+        // result, although the file is in a hidden directory.
+        if relative == Path::new(GIT_EXCLUDE) {
+            return true;
+        }
         // A `!` entry in `ignorePatterns` can add a file in a hidden directory
         // to discovery (issue #2452), so a change to it must trigger a rerun.
         if has_disallowed_hidden_dir(relative) && !self.ignore_patterns.is_lifted(relative) {
@@ -211,7 +216,7 @@ impl WatchFilter {
                 }
             }
         }
-        is_relevant_source(path) || is_relevant_config(path) || path == self.root.join(".gitignore")
+        is_relevant_source(path) || is_relevant_config(path) || is_ignore_file(path)
     }
 
     fn project_gitignore_match(&self, path: &Path, is_dir: bool) -> Option<bool> {
@@ -265,7 +270,7 @@ fn build_project_gitignores(
     let root = &config.root;
     let mut gitignores = Vec::new();
 
-    let git_exclude = root.join(".git/info/exclude");
+    let git_exclude = root.join(GIT_EXCLUDE);
     if let Some(gitignore) = build_gitignore(root, &git_exclude, root) {
         gitignores.push(gitignore);
     }
@@ -329,7 +334,21 @@ fn discover_project_gitignores(
     paths
 }
 
+/// The git exclude file, relative to the root.
+const GIT_EXCLUDE: &str = ".git/info/exclude";
+
+/// Discovery reads every `.gitignore` below the root, not only the root one.
+fn is_ignore_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == ".gitignore")
+}
+
 fn filter_event_paths(event: notify::Event, filter: &WatchFilter) -> Vec<PathBuf> {
+    // The watcher sends a rescan event without paths after the kernel queue
+    // overflowed and dropped events. Any file can have changed, so report
+    // the root.
+    if event.need_rescan() {
+        return vec![filter.root.clone()];
+    }
     if let notify::EventKind::Access(access) = event.kind
         && !matches!(
             access,
@@ -395,11 +414,12 @@ fn display_changed_paths(paths: Vec<PathBuf>, root: &Path) -> Vec<String> {
     let mut seen = FxHashSet::default();
     let mut display_paths = Vec::with_capacity(paths.len());
     for path in paths {
-        let display = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .display()
-            .to_string();
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        let display = if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            relative.display().to_string()
+        };
         if seen.insert(display.clone()) {
             display_paths.push(display);
         }
@@ -1153,6 +1173,34 @@ mod tests {
         ]);
         let paths = display_changed_paths(filter_event_paths(event, &filter), &root);
         assert_eq!(paths, vec![".gitignore"]);
+    }
+
+    /// Discovery reads every `.gitignore` below the root and
+    /// `.git/info/exclude`, so a change to one of them changes the result.
+    #[test]
+    fn watch_filter_allows_every_ignore_file_that_discovery_reads() {
+        let root = PathBuf::from("/project");
+        let config = make_config(&root, OutputFormat::Human, 1, false);
+        let filter = WatchFilter::new(&config);
+        let event = make_event(&[
+            Path::new("/project/packages/web/.gitignore"),
+            Path::new("/project/.git/info/exclude"),
+        ]);
+        let paths = display_changed_paths(filter_event_paths(event, &filter), &root);
+        assert_eq!(paths, vec!["packages/web/.gitignore", ".git/info/exclude"]);
+    }
+
+    /// A kernel queue overflow drops events, and the watcher then sends one
+    /// rescan event without paths. The loop must analyze again, or the output
+    /// stays old until the next change.
+    #[test]
+    fn watch_filter_turns_a_rescan_event_into_a_rerun() {
+        let root = PathBuf::from("/project");
+        let config = make_config(&root, OutputFormat::Human, 1, false);
+        let filter = WatchFilter::new(&config);
+        let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let paths = display_changed_paths(filter_event_paths(event, &filter), &root);
+        assert_eq!(paths, vec!["."]);
     }
 
     #[test]

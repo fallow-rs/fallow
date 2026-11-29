@@ -35,7 +35,7 @@ const DEFAULT_FILE_MODE: u32 = 0o666;
 /// Returns the IO error when `path` has no parent directory or file name, or
 /// when the temp file cannot be created, written, or renamed into place.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, false)
+    write_through_temp(path, data, false, false)
 }
 
 /// [`write_atomic`] with a best-effort `fsync` of the temp file before the
@@ -45,10 +45,26 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 ///
 /// Returns the errors of [`write_atomic`].
 pub fn write_atomic_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, true)
+    write_through_temp(path, data, true, false)
 }
 
-fn write_through_temp(path: &Path, data: &[u8], sync: bool) -> std::io::Result<()> {
+/// [`write_atomic_synced`] for a file that the user owns, such as a baseline
+/// or a config file. On Unix the new file gets the permission bits of the
+/// file it replaces, so a rewrite does not widen or narrow its access.
+///
+/// # Errors
+///
+/// Returns the errors of [`write_atomic`].
+pub fn replace_user_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_through_temp(path, data, true, true)
+}
+
+fn write_through_temp(
+    path: &Path,
+    data: &[u8],
+    sync: bool,
+    keep_mode: bool,
+) -> std::io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -70,8 +86,16 @@ fn write_through_temp(path: &Path, data: &[u8], sync: bool) -> std::io::Result<(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        builder.permissions(std::fs::Permissions::from_mode(DEFAULT_FILE_MODE));
+        let mode = keep_mode
+            .then(|| std::fs::metadata(path).ok())
+            .flatten()
+            .map_or(DEFAULT_FILE_MODE, |metadata| {
+                metadata.permissions().mode() & 0o7777
+            });
+        builder.permissions(std::fs::Permissions::from_mode(mode));
     }
+    #[cfg(not(unix))]
+    let _ = keep_mode;
     let mut tmp = builder.tempfile_in(dir)?;
     tmp.write_all(data)?;
     if sync {

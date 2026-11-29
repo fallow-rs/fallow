@@ -237,7 +237,7 @@ pub(super) fn write_regression_baseline(
             output,
         )
     })?;
-    fallow_engine::write_guard::write_file(
+    fallow_engine::write_guard::replace_file(
         path,
         json.as_bytes(),
         fallow_engine::write_guard::WriteTarget::Path,
@@ -326,7 +326,7 @@ pub fn save_baseline_to_config_with_identity(
         )
     })?;
 
-    fallow_engine::write_guard::write_file(
+    fallow_engine::write_guard::replace_file(
         config_path,
         updated.as_bytes(),
         fallow_engine::write_guard::WriteTarget::DiscoveredConfig,
@@ -633,6 +633,39 @@ mod tests {
         output: OutputFormat,
     ) -> Result<RegressionBaseline, ExitCode> {
         load_regression_baseline_for(path, output, check_command("dead-code"))
+    }
+
+    /// A run that reads the baseline while another run saves it, or a save
+    /// that an interrupt stops, must never leave a reader with a cut file.
+    /// The save puts a complete new file in place, so a reader that opened
+    /// the old file still reads all of it.
+    #[cfg(unix)]
+    #[test]
+    fn baseline_save_keeps_the_old_file_whole_for_an_open_reader() {
+        use std::io::Read as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regression-baseline.json");
+        std::fs::write(&path, "old baseline\n").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        let baseline = RegressionBaseline {
+            schema_version: REGRESSION_SCHEMA_VERSION,
+            fallow_version: "test".to_owned(),
+            timestamp: chrono_now(),
+            git_sha: None,
+            analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            check: None,
+            dupes: None,
+            entry_weight: None,
+            flags: None,
+        };
+
+        write_regression_baseline(&path, dir.path(), &baseline, OutputFormat::Human).unwrap();
+
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "old baseline\n");
+        assert!(load_regression_baseline(&path, OutputFormat::Human).is_ok());
     }
 
     #[test]

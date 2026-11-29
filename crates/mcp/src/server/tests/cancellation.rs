@@ -212,3 +212,24 @@ async fn a_client_cancel_kills_the_subprocess_of_a_code_mode_host_call() {
         "the cancelled Code Mode call left its subprocess {pid} running"
     );
 }
+
+/// When the client disconnects, the server stops and drops the work of a
+/// call that still runs. The CLI process of that call must end too, or it
+/// keeps running after the server is gone.
+#[tokio::test]
+async fn a_dropped_tool_call_ends_its_cli_process() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let pid_path = temp.path().join("cli.pid");
+    let binary = fake_cli(temp.path(), &pid_path);
+    let binary = binary.to_str().expect("UTF-8 temp path").to_owned();
+    let call =
+        crate::tools::run_tool_with_timeout(&binary, "audit", &[], Duration::from_secs(600), None);
+    let pid = tokio::select! {
+        _ = call => panic!("the fake CLI does not end by itself"),
+        pid = wait_for_pid(&pid_path) => pid,
+    };
+    assert!(
+        wait_for_exit(pid).await,
+        "the CLI process {pid} still runs after its call was dropped"
+    );
+}

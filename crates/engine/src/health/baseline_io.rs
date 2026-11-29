@@ -105,7 +105,7 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
     };
     match serde_json::to_string_pretty(&baseline) {
         Ok(json) => {
-            match crate::write_guard::write_file(
+            match crate::write_guard::replace_file(
                 save_path,
                 json.as_bytes(),
                 crate::write_guard::WriteTarget::Path,

@@ -434,6 +434,46 @@ struct StagedEntry {
     resolved: PathBuf,
     expected: ExpectedTargetState,
     base: Option<PathBuf>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held for its Drop; only tests read the id")
+    )]
+    cleanup: SignalCleanup,
+}
+
+/// The registration of a staged temp file with the signal cleanup. A signal
+/// ends fallow with `exit`, so the `NamedTempFile` destructor does not run,
+/// and the temp file would stay in the project. The registration ends when
+/// the entry drops: after the rename, or after the temp file was removed.
+struct SignalCleanup(u64);
+
+impl Drop for SignalCleanup {
+    fn drop(&mut self) {
+        fallow_process::deregister_cleanup_paths(self.0);
+    }
+}
+
+/// Create a private temp file in `dir`, registered with the signal cleanup.
+/// The short fixed name works for a target with the longest file name.
+fn create_staging_file(dir: &Path) -> std::io::Result<(NamedTempFile, SignalCleanup)> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!(".fallow-fix-{}-{sequence}.tmp", std::process::id()));
+    let (file, id) = fallow_process::create_cleanup_paths(vec![path.clone()], || {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The new content is readable by the owner only until the rename,
+        // as with `NamedTempFile`. `preserve_target_mode` then copies the
+        // mode of an existing target.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options.open(&path)
+    })?;
+    let handle = NamedTempFile::from_parts(file, tempfile::TempPath::try_from_path(path)?);
+    Ok((handle, SignalCleanup(id)))
 }
 
 fn stage_one(
@@ -453,7 +493,8 @@ fn stage_one(
             ),
         )
     })?;
-    let mut handle = NamedTempFile::new_in(dir).map_err(|error| (target.clone(), error))?;
+    let (mut handle, cleanup) =
+        create_staging_file(dir).map_err(|error| (target.clone(), error))?;
     use std::io::Write;
     handle
         .write_all(&entry.content)
@@ -469,6 +510,7 @@ fn stage_one(
         resolved,
         expected: entry.expected,
         base: entry.base,
+        cleanup,
     })
 }
 
@@ -708,6 +750,57 @@ mod tests {
     }
 
     use super::*;
+
+    /// A signal ends fallow without destructors, so each staged temp file
+    /// must be known to the signal cleanup until the rename moves it into
+    /// place. Else Ctrl-C during a fix leaves temp files in the project.
+    #[test]
+    fn a_staged_temp_file_is_registered_for_the_signal_cleanup_until_it_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target = root.join("a.txt");
+        let stage = stage_one(
+            &root,
+            PlannedWrite {
+                path: target,
+                content: b"new".to_vec(),
+                expected: ExpectedTargetState::Missing,
+                base: None,
+            },
+        )
+        .unwrap();
+        let id = stage.cleanup.0;
+        let temp = stage.handle.path().to_path_buf();
+        assert!(temp.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "the staged content is private until the rename"
+            );
+        }
+        assert!(fallow_process::is_cleanup_registered(id));
+        drop(stage);
+        assert!(!temp.exists());
+        assert!(!fallow_process::is_cleanup_registered(id));
+    }
+
+    /// A file system limits a name to 255 bytes. The temp name must not
+    /// grow with the name of the target.
+    #[cfg(unix)]
+    #[test]
+    fn commit_writes_a_target_with_a_name_at_the_length_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{}.ts", "a".repeat(250)));
+        std::fs::write(&target, "old").unwrap();
+        let mut plan = FixPlan::for_root(dir.path()).unwrap();
+        plan.stage(target.clone(), b"new".to_vec());
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
 
     #[test]
     fn commit_writes_every_staged_entry() {

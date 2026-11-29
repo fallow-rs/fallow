@@ -134,7 +134,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use fallow_process::{
-    ProcessTree, cleanup_tokio_child, configure_tokio_command, spawn_tokio_retrying_busy_executable,
+    ChildCleanup, ProcessTree, cleanup_tokio_child, configure_tokio_command,
+    spawn_tokio_retrying_busy_executable,
 };
 
 /// Default subprocess timeout in seconds.
@@ -553,7 +554,7 @@ async fn spawn_fallow(
     let stderr_task = tokio::spawn(drain_pipe(stderr, max_output_bytes));
     let process = RunningFallowProcess {
         child,
-        process_tree,
+        process_tree: OwnedProcessTree::new(process_tree),
         stdin_task,
         stdout_task,
         stderr_task,
@@ -604,9 +605,41 @@ impl ProcessStop {
     }
 }
 
+/// The process tree of a running call. It ends the tree when the call
+/// future is dropped before its cleanup ran. The server drops the future of
+/// each call that still runs when the client disconnects, or when a task
+/// outlives its time to live. The child runs in its own process group, so
+/// without this guard the CLI keeps running after the server is gone.
+struct OwnedProcessTree {
+    tree: ProcessTree,
+    armed: bool,
+}
+
+impl OwnedProcessTree {
+    const fn new(tree: ProcessTree) -> Self {
+        Self { tree, armed: true }
+    }
+
+    /// End and reap the child. After the reap, a kill of the process group
+    /// could reach a group that reused the id, so the drop no longer kills.
+    async fn cleanup(&mut self, child: &mut tokio::process::Child) -> ChildCleanup {
+        let cleanup = cleanup_tokio_child(Some(&self.tree), child).await;
+        self.armed = false;
+        cleanup
+    }
+}
+
+impl Drop for OwnedProcessTree {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tree.terminate();
+        }
+    }
+}
+
 struct RunningFallowProcess {
     child: tokio::process::Child,
-    process_tree: ProcessTree,
+    process_tree: OwnedProcessTree,
     stdin_task: Option<tokio::task::JoinHandle<io::Result<()>>>,
     stdout_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     stderr_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
@@ -622,7 +655,7 @@ async fn complete_fallow_process(
 ) -> Result<CallToolResult, McpError> {
     let RunningFallowProcess {
         mut child,
-        process_tree,
+        mut process_tree,
         mut stdin_task,
         mut stdout_task,
         mut stderr_task,
@@ -631,11 +664,11 @@ async fn complete_fallow_process(
 
     #[cfg(unix)]
     let (status, cleanup_errors) = match stop
-        .wait(process_tree.wait_for_exit_without_reaping())
+        .wait(process_tree.tree.wait_for_exit_without_reaping())
         .await
     {
         Waited::Done(Ok(())) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             let Some(status) = cleanup.status else {
                 abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
                 return Err(subprocess_error_with_cleanup(
@@ -647,7 +680,7 @@ async fn complete_fallow_process(
             (status, cleanup.errors)
         }
         Waited::Done(Err(error)) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
@@ -656,7 +689,7 @@ async fn complete_fallow_process(
             ));
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
@@ -665,11 +698,11 @@ async fn complete_fallow_process(
     #[cfg(not(unix))]
     let (status, cleanup_errors) = match stop.wait(child.wait()).await {
         Waited::Done(Ok(status)) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             (status, cleanup.errors)
         }
         Waited::Done(Err(error)) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Err(subprocess_error_with_cleanup(
                 binary,
@@ -678,7 +711,7 @@ async fn complete_fallow_process(
             ));
         }
         stopped @ (Waited::TimedOut | Waited::Cancelled) => {
-            let cleanup = cleanup_tokio_child(Some(&process_tree), &mut child).await;
+            let cleanup = process_tree.cleanup(&mut child).await;
             abort_process_tasks(stdin_task.as_ref(), &stdout_task, &stderr_task);
             return Ok(stop.stopped_result(matches!(stopped, Waited::Cancelled), &cleanup.errors));
         }
