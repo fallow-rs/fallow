@@ -2475,6 +2475,18 @@ directory.
   the directory of a concurrent run. The run never removes its own
   directory. A `.staging-*` directory older than one hour, which a crash can
   leave, is also removed.
+- The Vitest companions keep the persistent transform cache of Vitest in a
+  `vitest-transforms-<digest>` folder of the run directory. Each companion of
+  a run, and each later run on the same run directory, then reads the
+  transform of a module that another companion made, so the shared modules
+  are transformed one time and not one time for each companion. The cache
+  holds no request of a file that the run directory maps: the key of an
+  entry covers the original file text, and a cached module skips the copy
+  of the run directory. The digest covers each lockfile that Vitest reads
+  for the key of its cache and the Vitest version. A changed lockfile gives
+  a new, empty folder, so Vitest never clears a folder that a running
+  companion reads. The folders go with the run directory. Each inline
+  project uses this folder, also when its config sets another one.
 
 ## Type check of survivors
 
