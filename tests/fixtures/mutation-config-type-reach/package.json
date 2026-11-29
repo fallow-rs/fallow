@@ -1,0 +1,8 @@
+{
+  "name": "mutation-config-type-reach",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

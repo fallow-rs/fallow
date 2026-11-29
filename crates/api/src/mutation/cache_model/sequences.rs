@@ -74,6 +74,18 @@ const REACH_REGRESSIONS: &[Regression] = &[
     },
 ];
 
+/// The reach sequences with the count of test files that each warm run
+/// dry-runs: the first run, one run after each step, and the repeat run.
+const REACH_DRY_RUN_REGRESSIONS: &[FailureRegression] = &[FailureRegression {
+    name: "reach: a type that the runner config imports with `import type`",
+    steps: &[
+        Step::ToggleHelperCalls,
+        Step::ToggleConfigType,
+        Step::ToggleConfigType,
+    ],
+    dry_runs: &[2, 2, 1, 1, 0],
+}];
+
 /// A sequence with a failed test, and the count of test files that each warm
 /// run dry-runs: the first run, one run after each step, and the repeat run.
 /// A file with a failed test gets no stored facts, so it dry-runs in each
@@ -339,6 +351,28 @@ fn reach_selection_sequences_match_cache_free_runs() {
         .filter_map(|regression| {
             let mode = (regression.runner, ReachSelectionMode::On);
             run_sequence_with(&vitest, regression.name, mode, regression.steps).err()
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn reach_selection_sequences_bound_the_dry_run() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let failures: Vec<String> = REACH_DRY_RUN_REGRESSIONS
+        .iter()
+        .filter_map(|regression| {
+            let mode = (Runner::Vitest, ReachSelectionMode::On);
+            match run_sequence_with(&vitest, regression.name, mode, regression.steps) {
+                Err(failure) => Some(failure),
+                Ok(dry_runs) if dry_runs != regression.dry_runs => Some(format!(
+                    "{}: the warm runs dry-run {dry_runs:?} test files, expected {:?}",
+                    regression.name, regression.dry_runs
+                )),
+                Ok(_) => None,
+            }
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

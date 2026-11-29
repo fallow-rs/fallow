@@ -253,7 +253,7 @@ fn probes_of(
         return (None, Vec::new());
     }
     let root = inputs.root;
-    let config = super::reach::support_files(inputs.graph.as_graph(), root, &[]);
+    let config = super::reach::config_files(inputs.graph.as_graph(), root, inputs.modules);
     let probed = probed
         .into_iter()
         .filter(|(path, _)| runnable.contains(path.as_str()))

@@ -23,7 +23,7 @@ fn expected_reads(runner: Runner) -> Vec<&'static str> {
         "test/math.test.ts",
     ];
     match runner {
-        Runner::Vitest => reads.extend(["test/setup.ts", "vitest.config.mjs"]),
+        Runner::Vitest => reads.extend(["test/setup.ts", "vitest.config.ts"]),
         Runner::Bun => reads.extend([
             "bunfig.toml",
             "test/preload.ts",

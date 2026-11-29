@@ -8,9 +8,9 @@
 //! - the environment part of its key: the result cache key without the
 //!   reached files and the support files, the runner and runtime versions and
 //!   capabilities, and the shared part of the dry-run key;
-//! - the digest of the runner config modules and the files that they reach.
-//!   The runner loads them in its main process, where no probe records, so
-//!   the record holds their content;
+//! - the digest of the runner config modules and the files that they load
+//!   (see `MutationPlan::config_support_files`). The runner loads them in its
+//!   main process, where no probe records, so the record holds their content;
 //! - a snapshot of each reached file of the run: the key of its outline, or
 //!   the hash of its content for a file without probes;
 //! - the probe ids that its tests gave, and the probe ids of its dry-run
