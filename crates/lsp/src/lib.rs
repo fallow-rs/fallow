@@ -675,11 +675,12 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
+        // Take the generation under the write lock, so two opens of one URI
+        // insert in the order of their generations.
+        let mut documents = self.documents.write().await;
         let generation = self.next_open_generation();
-        self.documents
-            .write()
-            .await
-            .insert(uri.clone(), DocumentState::new(generation, version, text));
+        documents.insert(uri.clone(), DocumentState::new(generation, version, text));
+        drop(documents);
 
         if self.client_pulls.load(Ordering::SeqCst) {
             self.client
