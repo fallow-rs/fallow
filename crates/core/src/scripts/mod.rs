@@ -11,7 +11,7 @@
 
 mod argument_entries;
 pub use argument_entries::{
-    ArgumentEntries, argument_entries, is_glob, is_script_runtime, runs_modules,
+    ArgumentEntries, argument_entries, is_glob, is_script_runtime, listed_runs_modules,
 };
 mod borp;
 pub mod ci;
