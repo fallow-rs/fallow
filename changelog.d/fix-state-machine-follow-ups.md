@@ -1,0 +1,6 @@
+### Fixed
+
+- **The LSP server no longer queues one analysis per save behind a long run.** Under steady autosave, each save during a run started one more waiting task, and these tasks then ran back to back without the debounce. At most one task now waits, and the debounce applies to it. (Closes [#5512](https://github.com/fallow-rs/fallow/issues/5512))
+- **The LSP server no longer shows old diagnostics on a file that was closed, opened again and edited during a run.** A reopened buffer can reach the version number of the buffer that the run read. The server now counts each open and compares the open count and the version. (Closes [#5513](https://github.com/fallow-rs/fallow/issues/5513))
+- **Two MCP servers no longer ask for telemetry consent at the same time, and a telemetry event is no longer sent twice after an early exit.** The consent claim now uses an OS file lock, and the spool drain removes each event from the spool right after its upload. (Closes [#5514](https://github.com/fallow-rs/fallow/issues/5514))
+- **`fallow mutation` no longer writes its results into the journal of another run.** A run now appends to the file that holds its own header, also when a second run starts at the same moment. (Closes [#5515](https://github.com/fallow-rs/fallow/issues/5515))
