@@ -244,6 +244,7 @@ jobs:
               - 'crates/cli/src/setup_hooks.rs'
               - 'crates/cli/src/similar_code_cli.rs'
               - 'crates/cli/src/telemetry.rs'
+              - 'crates/cli/src/telemetry_config_file.rs'
               - 'crates/cli/tests/audit_brief_runtime_focus_tests.rs'
               - 'crates/cli/tests/common/mod.rs'
               - 'crates/cli/tests/runtime_coverage_tests.rs'

@@ -19,10 +19,13 @@ use sha2::{Digest, Sha256};
 use crate::api::{SendCompactJson, api_url, try_api_agent_with_timeout, without_redirects};
 use crate::{exit_codes, json_style::JsonStyle};
 
+#[path = "telemetry_config_file.rs"]
+mod config_file;
 #[path = "telemetry_mcp_record.rs"]
 mod mcp_record;
 #[path = "telemetry_spool_drain.rs"]
 mod spool_drain;
+use config_file::{read_config_from, write_config_to};
 pub use mcp_record::{McpCall, McpCommand};
 use spool_drain::drain_spool_file;
 
@@ -1150,14 +1153,28 @@ fn print_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
 }
 
 fn collect_status() -> TelemetryStatus {
-    let effective = effective_config();
+    let (effective, config) = match env_override() {
+        Some(effective) => {
+            let config = effective
+                .config_path
+                .as_deref()
+                .and_then(|path| read_config_from(path).ok());
+            (effective, config)
+        }
+        None => {
+            let path = config_path();
+            let config = path.as_deref().and_then(|path| read_config_from(path).ok());
+            (from_user_config(path, config.as_ref()), config)
+        }
+    };
+    status_from(effective, config)
+}
+
+/// Build the status from one read of `telemetry.json`, so that `state`,
+/// `source` and `explicit_decision` always describe the same file (#5508).
+fn status_from(effective: EffectiveConfig, config: Option<TelemetryConfig>) -> TelemetryStatus {
     let state = mode_label(effective.mode);
     let source = source_label(effective.source);
-    let config = effective
-        .config_path
-        .as_deref()
-        .and_then(|path| read_config_from(path).ok());
-
     TelemetryStatus {
         state,
         source,
@@ -1682,41 +1699,43 @@ fn transport_headers() -> Vec<(&'static str, &'static str)> {
 }
 
 fn effective_config() -> EffectiveConfig {
-    if admin_disabled() {
-        return EffectiveConfig {
-            mode: EffectiveMode::DisabledByAdmin,
-            source: ModeSource::AdminEnv,
-            config_path: config_path(),
-        };
-    }
-    if debug_enabled() {
-        return EffectiveConfig {
-            mode: EffectiveMode::Inspect,
-            source: ModeSource::Env,
-            config_path: config_path(),
-        };
-    }
-    if let Ok(value) = std::env::var(MODE_ENV)
-        && let Some(mode) = parse_env_mode(&value)
-    {
-        return EffectiveConfig {
-            mode,
-            source: ModeSource::Env,
-            config_path: config_path(),
-        };
-    }
-    if fallow_engine::ci_env::is_ci() {
-        return EffectiveConfig {
-            mode: EffectiveMode::Off,
-            source: ModeSource::Default,
-            config_path: config_path(),
-        };
+    if let Some(effective) = env_override() {
+        return effective;
     }
     let path = config_path();
-    if let Some(path_ref) = path.as_ref()
-        && let Ok(config) = read_config_from(path_ref)
+    let config = path.as_deref().and_then(|path| read_config_from(path).ok());
+    from_user_config(path, config.as_ref())
+}
+
+/// The mode that the environment or CI sets, without a read of
+/// `telemetry.json`. `None` when the user config decides.
+fn env_override() -> Option<EffectiveConfig> {
+    let (mode, source) = if admin_disabled() {
+        (EffectiveMode::DisabledByAdmin, ModeSource::AdminEnv)
+    } else if debug_enabled() {
+        (EffectiveMode::Inspect, ModeSource::Env)
+    } else if let Some(mode) = std::env::var(MODE_ENV)
+        .ok()
+        .and_then(|value| parse_env_mode(&value))
     {
-        return EffectiveConfig {
+        (mode, ModeSource::Env)
+    } else if fallow_engine::ci_env::is_ci() {
+        (EffectiveMode::Off, ModeSource::Default)
+    } else {
+        return None;
+    };
+    Some(EffectiveConfig {
+        mode,
+        source,
+        config_path: config_path(),
+    })
+}
+
+/// The mode that an already read `telemetry.json` sets. A missing or
+/// unreadable file means the default: off.
+fn from_user_config(path: Option<PathBuf>, config: Option<&TelemetryConfig>) -> EffectiveConfig {
+    match config {
+        Some(config) => EffectiveConfig {
             mode: if config.enabled {
                 EffectiveMode::On
             } else {
@@ -1724,12 +1743,12 @@ fn effective_config() -> EffectiveConfig {
             },
             source: ModeSource::UserConfig,
             config_path: path,
-        };
-    }
-    EffectiveConfig {
-        mode: EffectiveMode::Off,
-        source: ModeSource::Default,
-        config_path: path,
+        },
+        None => EffectiveConfig {
+            mode: EffectiveMode::Off,
+            source: ModeSource::Default,
+            config_path: path,
+        },
     }
 }
 
@@ -1821,20 +1840,6 @@ pub fn config_dir() -> Option<PathBuf> {
 
 fn config_path() -> Option<PathBuf> {
     Some(config_dir()?.join("telemetry.json"))
-}
-
-fn read_config_from(path: &std::path::Path) -> Result<TelemetryConfig, String> {
-    let raw = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    serde_json::from_str(&raw).map_err(|err| err.to_string())
-}
-
-fn write_config_to(path: &std::path::Path, config: &TelemetryConfig) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
-    let mut raw = serde_json::to_string_pretty(config).map_err(|err| err.to_string())?;
-    raw.push('\n');
-    std::fs::write(path, raw).map_err(|err| err.to_string())
 }
 
 /// Path to a spool-related file in the same directory as `telemetry.json`.
@@ -4025,36 +4030,25 @@ mod tests {
         assert_eq!(parse_env_mode("maybe"), None);
     }
 
-    // --- config_dir / read_config / write_config (lines 1663-1695) ---
-
     #[test]
-    fn read_config_from_returns_err_on_missing_file() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("nonexistent.json");
-        assert!(
-            read_config_from(&path).is_err(),
-            "missing file must return Err"
-        );
-    }
+    fn status_state_and_decision_come_from_one_config() {
+        let config = TelemetryConfig {
+            enabled: true,
+            prompt_shown: true,
+            explicit_decision: true,
+            install_id: Some("a".repeat(64)),
+            ..TelemetryConfig::default()
+        };
+        let status = status_from(from_user_config(None, Some(&config)), Some(config));
+        assert_eq!(status.state, mode_label(EffectiveMode::On));
+        assert_eq!(status.source, source_label(ModeSource::UserConfig));
+        assert!(status.explicit_decision);
+        assert!(status.install_grouping_token);
 
-    #[test]
-    fn read_config_from_returns_err_on_invalid_json() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("bad.json");
-        std::fs::write(&path, "{ not valid json }").expect("write");
-        assert!(
-            read_config_from(&path).is_err(),
-            "invalid JSON must return Err"
-        );
-    }
-
-    #[test]
-    fn write_config_creates_parent_directories() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let deep = dir.path().join("a").join("b").join("telemetry.json");
-        let config = TelemetryConfig::default();
-        write_config_to(&deep, &config).expect("write must create parent dirs");
-        assert!(deep.exists(), "config file must be created");
+        let status = status_from(from_user_config(None, None), None);
+        assert_eq!(status.state, mode_label(EffectiveMode::Off));
+        assert_eq!(status.source, source_label(ModeSource::Default));
+        assert!(!status.explicit_decision);
     }
 
     // --- spool_event / rewrite_spool (lines 1732-1816) ---
