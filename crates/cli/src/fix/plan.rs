@@ -449,26 +449,24 @@ impl Drop for SignalCleanup {
     }
 }
 
-/// Create a temp file in `dir` for `target`, registered with the signal
-/// cleanup.
-fn create_staging_file(
-    dir: &Path,
-    target: &Path,
-) -> std::io::Result<(NamedTempFile, SignalCleanup)> {
+/// Create a private temp file in `dir`, registered with the signal cleanup.
+/// The short fixed name works for a target with the longest file name.
+fn create_staging_file(dir: &Path) -> std::io::Result<(NamedTempFile, SignalCleanup)> {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let name = target
-        .file_name()
-        .map_or_else(Default::default, |name| name.to_string_lossy());
     let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = dir.join(format!(
-        ".{name}.fallow-fix-{}-{sequence}.tmp",
-        std::process::id()
-    ));
+    let path = dir.join(format!(".fallow-fix-{}-{sequence}.tmp", std::process::id()));
     let (file, id) = fallow_process::create_cleanup_paths(vec![path.clone()], || {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The new content is readable by the owner only until the rename,
+        // as with `NamedTempFile`. `preserve_target_mode` then copies the
+        // mode of an existing target.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options.open(&path)
     })?;
     let handle = NamedTempFile::from_parts(file, tempfile::TempPath::from_path(path));
     Ok((handle, SignalCleanup(id)))
@@ -492,7 +490,7 @@ fn stage_one(
         )
     })?;
     let (mut handle, cleanup) =
-        create_staging_file(dir, &resolved).map_err(|error| (target.clone(), error))?;
+        create_staging_file(dir).map_err(|error| (target.clone(), error))?;
     use std::io::Write;
     handle
         .write_all(&entry.content)
@@ -770,10 +768,33 @@ mod tests {
         let id = stage.cleanup.0;
         let temp = stage.handle.path().to_path_buf();
         assert!(temp.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "the staged content is private until the rename"
+            );
+        }
         assert!(fallow_process::is_cleanup_registered(id));
         drop(stage);
         assert!(!temp.exists());
         assert!(!fallow_process::is_cleanup_registered(id));
+    }
+
+    /// A file system limits a name to 255 bytes. The temp name must not
+    /// grow with the name of the target.
+    #[test]
+    fn commit_writes_a_target_with_a_name_at_the_length_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{}.ts", "a".repeat(250)));
+        std::fs::write(&target, "old").unwrap();
+        let mut plan = FixPlan::for_root(dir.path()).unwrap();
+        plan.stage(target.clone(), b"new".to_vec());
+        let outcome = plan.commit();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
     }
 
     #[test]
