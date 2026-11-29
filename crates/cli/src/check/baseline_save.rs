@@ -24,7 +24,7 @@ pub(super) fn save_baseline_file(
     let mut json = serde_json::to_string_pretty(&baseline_data)
         .map_err(|e| emit_input_error(&format!("failed to serialize baseline: {e}"), io.output))?;
     json.push('\n');
-    match fallow_engine::write_guard::write_file(
+    match fallow_engine::write_guard::replace_file(
         baseline_path,
         json.as_bytes(),
         fallow_engine::write_guard::WriteTarget::Path,

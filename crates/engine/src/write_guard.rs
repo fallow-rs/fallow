@@ -498,6 +498,11 @@ impl From<WriteFailure> for io::Error {
 /// call when the final component became a symlink after the path was resolved
 /// (Unix) or the file cannot be created.
 pub fn create_file(path: &Path, target: WriteTarget) -> Result<File, WriteFailure> {
+    let (absolute, scope) = absolute_and_scope(path, target);
+    create_checked(path, &absolute, scope)
+}
+
+fn absolute_and_scope(path: &Path, target: WriteTarget) -> (PathBuf, Option<&'static WriteScope>) {
     let confinement = CONFINEMENT.get();
     let absolute = match confinement {
         Some(confinement) => confinement.cwd.join(path),
@@ -507,7 +512,7 @@ pub fn create_file(path: &Path, target: WriteTarget) -> Result<File, WriteFailur
         WriteTarget::Path => &confinement.paths,
         WriteTarget::DiscoveredConfig => &confinement.config,
     });
-    create_checked(path, &absolute, scope)
+    (absolute, scope)
 }
 
 /// Write `contents` to `path` through [`create_file`].
@@ -517,18 +522,26 @@ pub fn create_file(path: &Path, target: WriteTarget) -> Result<File, WriteFailur
 /// Returns the errors of [`create_file`], and a write or flush error as
 /// [`WriteFailure::File`].
 pub fn write_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result<(), WriteFailure> {
-    let mut file = create_file(path, target)?;
-    file.write_all(contents).map_err(WriteFailure::File)?;
-    file.flush().map_err(WriteFailure::File)
+    write_contents(Ok(create_file(path, target)?), contents)
 }
 
-fn create_checked(
+/// Where a checked write goes.
+enum CheckedTarget {
+    /// The Windows null device.
+    NullDevice,
+    /// An existing character device or named pipe.
+    Stream(PathBuf),
+    /// A regular file, whose parent directory exists.
+    File(PathBuf),
+}
+
+fn check_target(
     requested: &Path,
     absolute: &Path,
     scope: Option<&WriteScope>,
-) -> Result<File, WriteFailure> {
+) -> Result<CheckedTarget, WriteFailure> {
     if is_null_device(requested) {
-        return open_null_device().map_err(WriteFailure::File);
+        return Ok(CheckedTarget::NullDevice);
     }
     let walk = walk(absolute).map_err(WriteFailure::File)?;
     if let Some(error) = scope.and_then(|scope| scope.refusal_error(requested, &walk)) {
@@ -536,7 +549,7 @@ fn create_checked(
     }
     let resolved = walk.resolved;
     if is_stream_target(&resolved) {
-        return open_stream(&resolved).map_err(WriteFailure::File);
+        return Ok(CheckedTarget::Stream(resolved));
     }
     if let Some(parent) = resolved.parent()
         && !parent.as_os_str().is_empty()
@@ -555,7 +568,62 @@ fn create_checked(
             )));
         }
     }
-    open_no_follow(&resolved).map_err(WriteFailure::File)
+    Ok(CheckedTarget::File(resolved))
+}
+
+fn create_checked(
+    requested: &Path,
+    absolute: &Path,
+    scope: Option<&WriteScope>,
+) -> Result<File, WriteFailure> {
+    match check_target(requested, absolute, scope)? {
+        CheckedTarget::NullDevice => open_null_device(),
+        CheckedTarget::Stream(resolved) => open_stream(&resolved),
+        CheckedTarget::File(resolved) => open_no_follow(&resolved),
+    }
+    .map_err(WriteFailure::File)
+}
+
+/// Replace `path` with `contents` after the checks of [`create_file`]. A
+/// regular file gets a complete temp file beside it and a rename, so a
+/// reader sees the old file or the new file, never a cut file, and an
+/// interrupted write leaves the old file. The new file keeps the permission
+/// bits of the old one. A device or named pipe is written in place, as
+/// [`write_file`] does.
+///
+/// # Errors
+///
+/// Returns the errors of [`create_file`], with `PermissionDenied` when the
+/// final component is a symlink, and a write or rename error as
+/// [`WriteFailure::File`].
+pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result<(), WriteFailure> {
+    let (absolute, scope) = absolute_and_scope(path, target);
+    let resolved = match check_target(path, &absolute, scope)? {
+        CheckedTarget::NullDevice => return write_contents(open_null_device(), contents),
+        CheckedTarget::Stream(resolved) => return write_contents(open_stream(&resolved), contents),
+        CheckedTarget::File(resolved) => resolved,
+    };
+    // A rename replaces a symlink itself with a regular file, so refuse it as
+    // the no-follow open of `create_file` does.
+    if resolved
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(WriteFailure::File(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} became a symlink after fallow checked it, so fallow did not write it",
+                path.display()
+            ),
+        )));
+    }
+    fallow_types::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
+}
+
+fn write_contents(file: io::Result<File>, contents: &[u8]) -> Result<(), WriteFailure> {
+    let mut file = file.map_err(WriteFailure::File)?;
+    file.write_all(contents).map_err(WriteFailure::File)?;
+    file.flush().map_err(WriteFailure::File)
 }
 
 /// Open an existing character device or named pipe for writing. It is not
@@ -778,7 +846,32 @@ fn append_missing(mut resolved: PathBuf, missing: &[Component<'_>]) -> PathBuf {
 mod tests {
     use std::path::Path;
 
-    use super::{WriteScope, create_checked, names_windows_null_device, resolve};
+    use super::{
+        WriteScope, WriteTarget, create_checked, names_windows_null_device, replace_file, resolve,
+    };
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_keeps_the_mode_and_writes_through_a_resolved_symlink() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("baseline.json");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        replace_file(&target, b"new", WriteTarget::Path).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let real = dir.path().join("real.json");
+        std::fs::write(&real, "real").unwrap();
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        replace_file(&link, b"new", WriteTarget::Path).unwrap();
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+    }
 
     /// macOS sets `TMPDIR` to a per-user folder, but a user who passes
     /// `/tmp/x.json` means the system temp directory. Each Unix allows it,

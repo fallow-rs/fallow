@@ -608,7 +608,7 @@ fn save_duplication_baseline(
         return Err(emit_input_error(&refusal, opts.output));
     }
     let json = serialize_duplication_baseline(report, config, opts.output)?;
-    match fallow_engine::write_guard::write_file(
+    match fallow_engine::write_guard::replace_file(
         path,
         json.as_bytes(),
         fallow_engine::write_guard::WriteTarget::Path,
