@@ -1365,9 +1365,12 @@ mutant. Their results decide no mutant status.
   Shared state is a possible cause; the report keeps the original error.
   Serial phases and the first companion's setup do not receive this hint.
 - The first dry run divides the test files over up to `--concurrency`
-  companions. The files go to the companions in turn, and each companion
-  dry-runs its share at the same time as the others. Each companion keeps
-  its share for the mutant runs. A worker first takes a job whose test files
+  companions. The companions dry-run at the same time and take the files in
+  batches from one queue, so a companion that ends its batch takes the next
+  batch, and a companion with slow files does not decide the wall time. A
+  batch holds files that are far apart in the sorted list, and the batches
+  become smaller as the queue empties. The share of a companion is each file
+  of its batches. Each companion keeps its share for the mutant runs. A worker first takes a job whose test files
   are all in the share of its companion. Then it takes a job that no share of
   another worker holds. It takes a job of another share only when that share
   holds more than one queued job, and it takes that job from the end of the
