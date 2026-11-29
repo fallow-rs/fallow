@@ -588,14 +588,15 @@ fn create_checked(
 /// regular file gets a complete temp file beside it and a rename, so a
 /// reader sees the old file or the new file, never a cut file, and an
 /// interrupted write leaves the old file. The new file keeps the permission
-/// bits of the old one. A device or named pipe is written in place, as
-/// [`write_file`] does.
+/// bits of the old one, but the rename gives it the owner of the writer and
+/// drops its hard links, as an editor save does. A device or named pipe is
+/// written in place, as [`write_file`] does.
 ///
 /// # Errors
 ///
 /// Returns the errors of [`create_file`], with `PermissionDenied` when the
-/// final component is a symlink, and a write or rename error as
-/// [`WriteFailure::File`].
+/// final component is a symlink or the file is read-only, and a write or
+/// rename error as [`WriteFailure::File`].
 pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result<(), WriteFailure> {
     let (absolute, scope) = absolute_and_scope(path, target);
     let resolved = match check_target(path, &absolute, scope)? {
@@ -613,6 +614,20 @@ pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result
             io::ErrorKind::PermissionDenied,
             format!(
                 "{} became a symlink after fallow checked it, so fallow did not write it",
+                path.display()
+            ),
+        )));
+    }
+    // A rename replaces a read-only file without a check. The user set the
+    // mode to protect the file, so refuse it as an open for writing does.
+    if resolved
+        .metadata()
+        .is_ok_and(|meta| meta.permissions().readonly())
+    {
+        return Err(WriteFailure::File(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is read-only, so fallow did not write it",
                 path.display()
             ),
         )));
@@ -871,6 +886,12 @@ mod tests {
         replace_file(&link, b"new", WriteTarget::Path).unwrap();
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+
+        let protected = dir.path().join("protected.json");
+        std::fs::write(&protected, "kept").unwrap();
+        std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(replace_file(&protected, b"new", WriteTarget::Path).is_err());
+        assert_eq!(std::fs::read_to_string(&protected).unwrap(), "kept");
     }
 
     /// macOS sets `TMPDIR` to a per-user folder, but a user who passes
