@@ -371,9 +371,15 @@ fn wrapped_program(args: &[&str]) -> Option<usize> {
 /// names the index file of a directory (issue #5370).
 #[must_use]
 pub fn runs_modules(binary: &str, args: &[&str]) -> bool {
-    if !matches!(argument_entries(binary, args), ArgumentEntries::Listed(_)) {
-        return false;
-    }
+    matches!(argument_entries(binary, args), ArgumentEntries::Listed(_))
+        && listed_runs_modules(binary, args)
+}
+
+/// [`runs_modules`] for a command whose [`argument_entries`] are
+/// [`ArgumentEntries::Listed`]. A caller that already has those entries
+/// uses this function, so the arguments are not classified a second time.
+#[must_use]
+pub fn listed_runs_modules(binary: &str, args: &[&str]) -> bool {
     let name = tool_name(binary);
     if script_runtime(name).is_some() {
         return !SHELLS.contains(&name);
@@ -382,8 +388,10 @@ pub fn runs_modules(binary: &str, args: &[&str]) -> bool {
     if is_executable_script(binary) || FILE_UTILITIES.contains(&name) {
         return false;
     }
-    // Another program can run a known program (`time node x.js`).
-    wrapped_program(args).is_some_and(|idx| runs_modules(args[idx], &args[idx + 1..]))
+    // Another program can run a known program (`time node x.js`). The
+    // entries of the outer command are the entries of that program, so they
+    // are also listed.
+    wrapped_program(args).is_some_and(|idx| listed_runs_modules(args[idx], &args[idx + 1..]))
 }
 
 /// Return `true` when `binary` runs or loads every file argument that it
@@ -437,26 +445,36 @@ fn is_known_program(token: &str) -> bool {
 /// arguments that the caller found. When `binary` is itself a file that a
 /// command wrapper runs (`varlock run -- ./worker.js`), that file stays an
 /// entry point.
-pub(super) fn entry_file_args(binary: &str, args: &[&str], file_args: Vec<String>) -> Vec<String> {
+///
+/// The `bool` is [`runs_modules`] for `binary` and `args`.
+pub(super) fn entry_file_args(
+    binary: &str,
+    args: &[&str],
+    file_args: Vec<String>,
+) -> (Vec<String>, bool) {
     let executable = file_args.first().filter(|file| file.as_str() == binary);
     let mut entries: Vec<String> = executable.cloned().into_iter().collect();
     match argument_entries(binary, args) {
-        ArgumentEntries::All => return file_args,
+        ArgumentEntries::All => return (file_args, false),
         ArgumentEntries::Literal => {
-            return file_args
+            let files = file_args
                 .into_iter()
                 .filter(|file| !is_glob(file))
                 .collect();
+            return (files, false);
         }
-        ArgumentEntries::Listed(listed) => entries.extend(
-            listed
-                .into_iter()
-                .filter(|token| looks_like_file_path(token))
-                .map(str::to_string),
-        ),
+        ArgumentEntries::Listed(listed) => {
+            entries.extend(
+                listed
+                    .into_iter()
+                    .filter(|token| looks_like_file_path(token))
+                    .map(str::to_string),
+            );
+            return (entries, listed_runs_modules(binary, args));
+        }
         ArgumentEntries::Loaded(loaded) => entries.extend(loaded),
     }
-    entries
+    (entries, false)
 }
 
 /// Return the script that `runtime` runs and the modules that its flags

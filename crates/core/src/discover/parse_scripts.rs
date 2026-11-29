@@ -325,7 +325,7 @@ fn script_file_args(
         crate::scripts::argument_entries(cmd, &tokens[start + 1..])
     };
     let modules = matches!(entries, ArgumentEntries::Listed(_))
-        && crate::scripts::runs_modules(cmd, &tokens[start + 1..]);
+        && crate::scripts::listed_runs_modules(cmd, &tokens[start + 1..]);
     let (args, is_ref): (Vec<&str>, fn(&str) -> bool) = match entries {
         ArgumentEntries::All if RUNNERS.contains(&cmd) => {
             (tokens[start + 1..].to_vec(), looks_like_file_path)

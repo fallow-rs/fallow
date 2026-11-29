@@ -2997,3 +2997,25 @@ fn react_email_scripts_record_the_template_folder() {
         assert_eq!(result.entry_files, expected, "`{script}`");
     }
 }
+
+#[test]
+fn parsed_command_marks_the_modules_that_a_script_runtime_runs() {
+    let runs_modules = |script: &str| parse_script(script).iter().any(|cmd| cmd.runs_modules);
+    for script in [
+        "node scripts/build",
+        "time node scripts/build",
+        "varlock run -- node scripts/build",
+        "vp exec node scripts/build",
+    ] {
+        assert!(runs_modules(script), "`{script}` runs a module");
+    }
+    for script in [
+        "vitest run src/lib/",
+        "vp test src/lib/",
+        "bash scripts/deploy",
+        "varlock run -- vitest run src/lib/",
+        "cp src/lib dist/",
+    ] {
+        assert!(!runs_modules(script), "`{script}` runs no module");
+    }
+}

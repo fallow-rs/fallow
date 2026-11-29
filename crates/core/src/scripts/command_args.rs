@@ -16,27 +16,37 @@ pub(super) fn command_path_args(
     tokens: &[&str],
     idx: usize,
 ) -> (String, (Vec<String>, Vec<String>), bool) {
-    let (command, args_idx, args) = match vite_plus::subcommand_tool(tokens, idx) {
-        Some((Some(tool), sub_idx)) => (tool, sub_idx, binary_path_args(tool, tokens, sub_idx)),
-        Some((None, _)) => (binary, idx, (Vec::new(), Vec::new())),
-        None => (binary, idx, binary_path_args(binary, tokens, idx)),
+    let (command, (args, runs_modules)) = match vite_plus::subcommand_tool(tokens, idx) {
+        Some((Some(tool), sub_idx)) => (tool, binary_path_args(tool, tokens, sub_idx)),
+        Some((None, _)) => (
+            binary,
+            (
+                (Vec::new(), Vec::new()),
+                argument_entries::runs_modules(binary, &tokens[idx + 1..]),
+            ),
+        ),
+        None => (binary, binary_path_args(binary, tokens, idx)),
     };
-    let runs_modules = argument_entries::runs_modules(command, &tokens[args_idx + 1..]);
     (command.to_string(), args, runs_modules)
 }
 
-/// Return the file and config arguments of `binary` at `idx` in `tokens`.
-fn binary_path_args(binary: &str, tokens: &[&str], idx: usize) -> (Vec<String>, Vec<String>) {
+/// Return the file and config arguments of `binary` at `idx` in `tokens`,
+/// and whether `binary` runs the file arguments as modules.
+fn binary_path_args(
+    binary: &str,
+    tokens: &[&str],
+    idx: usize,
+) -> ((Vec<String>, Vec<String>), bool) {
     let args = &tokens[idx + 1..];
-    let (mut file_args, mut config_args) =
+    let (file_args, mut config_args) =
         extract_args_for_binary(tokens, idx + 1, NODE_RUNNERS.contains(&binary));
-    file_args = argument_entries::entry_file_args(binary, args, file_args);
+    let (mut file_args, runs_modules) = argument_entries::entry_file_args(binary, args, file_args);
     if is_task_runner(binary) {
         file_args.clear();
         config_args.clear();
     }
     let file_args = node_test::with_default_test_patterns(binary, args, file_args);
-    (file_args, config_args)
+    ((file_args, config_args), runs_modules)
 }
 
 /// The file and config arguments that a command wrapper records for the
@@ -95,8 +105,9 @@ pub(super) fn wrapped_command_args<'a>(
     if !runs_here {
         return WrappedCommandArgs::without_args(child);
     }
-    let (mut file_args, mut config_args) = extract_args_for_binary(tokens, command_start, false);
-    file_args = argument_entries::entry_file_args(child, &tokens[child_idx + 1..], file_args);
+    let (file_args, mut config_args) = extract_args_for_binary(tokens, command_start, false);
+    let (mut file_args, runs_modules) =
+        argument_entries::entry_file_args(child, &tokens[child_idx + 1..], file_args);
     if is_task_runner(child) {
         file_args.clear();
         config_args.clear();
@@ -105,7 +116,7 @@ pub(super) fn wrapped_command_args<'a>(
         node_test::with_default_test_patterns(child, &tokens[child_idx + 1..], file_args);
     WrappedCommandArgs {
         test_file_args: node_test::test_file_args(child, &tokens[child_idx + 1..], &file_args),
-        runs_modules: argument_entries::runs_modules(child, &tokens[child_idx + 1..]),
+        runs_modules,
         file_args,
         config_args,
         command: child,
