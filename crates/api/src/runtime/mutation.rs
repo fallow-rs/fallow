@@ -816,6 +816,7 @@ fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<Schedul
         .map(|mutant| ScheduledMutant {
             id: mutant.mutant.id.as_str().to_owned(),
             file: mutant.file.clone(),
+            function: mutant.function.as_ref().map(|function| function.line),
         })
         .collect()
 }

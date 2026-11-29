@@ -260,6 +260,7 @@ fn plan(ids: &[&str]) -> SchedulePlan {
             .map(|id| ScheduledMutant {
                 id: (*id).to_owned(),
                 file: "src/a.ts".to_owned(),
+                function: None,
             })
             .collect(),
         unreached: Vec::new(),
@@ -1392,6 +1393,7 @@ fn a_capped_run_gives_no_coverage_to_the_same_mutants_as_a_full_run() {
         .map(|id| ScheduledMutant {
             id: (*id).to_owned(),
             file: "src/a.ts".to_owned(),
+            function: None,
         })
         .collect();
     let capped = run_schedule(&capped_spawner, &capped_plan, &config(1)).expect("capped");
@@ -1433,6 +1435,7 @@ fn covered_pending_mutants_fill_the_limit_that_uncovered_planned_mutants_leave()
         .map(|id| ScheduledMutant {
             id: (*id).to_owned(),
             file: "src/a.ts".to_owned(),
+            function: None,
         })
         .collect();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
@@ -1459,6 +1462,7 @@ fn without_a_dry_run_each_pending_mutant_is_no_coverage() {
     plan.pending = vec![ScheduledMutant {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
+        function: None,
     }];
     plan.test_files.clear();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
@@ -1686,6 +1690,7 @@ fn a_dry_run_hit_on_a_statically_unreached_mutant_runs_it_and_reports_the_miss()
         .map(|id| ScheduledMutant {
             id: id.to_owned(),
             file: "src/lazy.ts".to_owned(),
+            function: None,
         })
         .collect();
     plan.known_ids.extend(["m4".to_owned(), "m5".to_owned()]);
@@ -1702,8 +1707,9 @@ fn a_dry_run_hit_on_a_statically_unreached_mutant_runs_it_and_reports_the_miss()
     );
     assert_eq!(
         runs.get("m4"),
-        Some(&vec![tid("t1"), tid("t2")]),
-        "a static hit with no static test file runs each passing dry-run test"
+        Some(&vec![tid("t2"), tid("t1")]),
+        "a static hit with no static test file runs each passing dry-run test, \
+         t2 first because it killed m3 of the same file"
     );
     assert!(!runs.contains_key("m5"), "no hit, so no run");
     assert_eq!(status(&outcome, "m3"), MutantStatus::Killed);
@@ -2260,6 +2266,7 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
     plan.pending = vec![ScheduledMutant {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
+        function: None,
     }];
     let mut config = config(1);
     config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
@@ -3007,6 +3014,7 @@ fn a_self_check_drop_inside_the_mutant_limit_gives_the_place_to_a_covered_pendin
     plan.pending = vec![ScheduledMutant {
         id: "m1".to_owned(),
         file: "src/a.ts".to_owned(),
+        function: None,
     }];
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
@@ -3093,6 +3101,7 @@ fn two_file_plan(mutants: &[(&str, &str)]) -> SchedulePlan {
         .map(|(id, file)| ScheduledMutant {
             id: (*id).to_owned(),
             file: (*file).to_owned(),
+            function: None,
         })
         .collect();
     plan.known_ids.extend(["m_a", "m_b"].map(str::to_owned));
@@ -3556,6 +3565,8 @@ mod dry_store_tests;
 #[path = "worker_checks_tests.rs"]
 mod worker_checks_tests;
 
+#[path = "kill_order_tests.rs"]
+mod kill_order_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "retry_order_tests.rs"]

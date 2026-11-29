@@ -54,6 +54,7 @@ fn mutant(id: &str) -> ScheduledMutant {
     ScheduledMutant {
         id: id.to_owned(),
         file: "src/a.ts".to_owned(),
+        function: None,
     }
 }
 
