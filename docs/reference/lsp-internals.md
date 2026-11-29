@@ -266,6 +266,10 @@ document closed during analysis prevents publication. A document opened during
 the run is publishable only if its current text matches disk. Files absent from
 both snapshots, including project manifests, remain valid cross-file targets.
 Keep these checks shared by publishing and cached diagnostic cleanup.
+A document state is the pair of its open generation and its version. The
+server counts each `didOpen` over all documents, because a client starts the
+version again on each open. So a buffer that is closed, opened again and
+edited during a run never matches the snapshot by its version alone.
 
 The disk match and the `PositionMapper` read a file without its leading UTF-8
 byte order mark, because the editor buffer and the analysis byte columns do

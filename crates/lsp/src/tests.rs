@@ -2652,17 +2652,17 @@ fn issue_type_mapping_codes_are_singular() {
 }
 
 async fn install_document(backend: &FallowLspServer, uri: &Uri, version: i32, text: &str) {
-    backend
-        .documents
-        .write()
-        .await
-        .insert(uri.clone(), DocumentState::new(version, text.to_string()));
+    backend.documents.write().await.insert(
+        uri.clone(),
+        DocumentState::new(0, version, text.to_string()),
+    );
 }
 
 fn snapshot_for(uri: &Uri, version: i32) -> VersionSnapshot {
     std::iter::once((
         uri.clone(),
         DocumentSnapshot {
+            open_generation: 0,
             version,
             matches_disk: true,
         },
@@ -2674,6 +2674,7 @@ fn dirty_snapshot_for(uri: &Uri, version: i32) -> VersionSnapshot {
     std::iter::once((
         uri.clone(),
         DocumentSnapshot {
+            open_generation: 0,
             version,
             matches_disk: false,
         },
@@ -3414,7 +3415,7 @@ async fn text_document_diagnostic_returns_cached_diagnostics_after_open_refresh(
         .insert(uri.clone(), None, vec![make_diagnostic()]);
     backend.documents.write().await.insert(
         uri.clone(),
-        DocumentState::new(1, "export const value = 1;".to_string()),
+        DocumentState::new(0, 1, "export const value = 1;".to_string()),
     );
 
     let diagnostics = Request::build("textDocument/diagnostic")
@@ -4050,13 +4051,14 @@ fn filter_disabled_diagnostics_removes_all_disabled() {
 // -------------------------------------------------------------------------
 
 fn make_doc(version: i32, text: &str) -> DocumentState {
-    DocumentState::new(version, text.to_string())
+    DocumentState::new(0, version, text.to_string())
 }
 
 fn clean_snapshot(uri: &Uri, version: i32) -> VersionSnapshot {
     std::iter::once((
         uri.clone(),
         DocumentSnapshot {
+            open_generation: 0,
             version,
             matches_disk: true,
         },
@@ -4068,6 +4070,7 @@ fn dirty_snapshot(uri: &Uri, version: i32) -> VersionSnapshot {
     std::iter::once((
         uri.clone(),
         DocumentSnapshot {
+            open_generation: 0,
             version,
             matches_disk: false,
         },
@@ -4122,6 +4125,20 @@ fn uri_is_stale_absent_from_both_is_not_stale() {
     assert!(
         !uri_is_stale(&uri, &snapshot, &live),
         "URI absent from both snapshot and live (e.g. package.json) must not be stale"
+    );
+}
+
+#[test]
+fn uri_is_stale_reopened_document_at_the_snapshot_version_is_stale() {
+    let uri: Uri = "file:///reopened.ts".parse().unwrap();
+    let snapshot = clean_snapshot(&uri, 2);
+    let mut reopened = make_doc(2, "edited after reopen");
+    reopened.open_generation = 1;
+    let live: FxHashMap<Uri, DocumentState> = std::iter::once((uri.clone(), reopened)).collect();
+
+    assert!(
+        uri_is_stale(&uri, &snapshot, &live),
+        "a buffer from a later open must not match the snapshot by version alone",
     );
 }
 
@@ -4938,6 +4955,35 @@ async fn watched_change_after_the_disk_reads_keeps_the_buffer_unproven() {
         "a read older than a watched-file event must not mark the buffer clean",
     );
     assert_eq!(pending_disk_reads(backend).await, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disk_read_of_a_closed_buffer_does_not_mark_its_reopen_clean() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let backend = service.inner();
+    backend
+        .startup_analysis_started
+        .store(true, Ordering::SeqCst);
+    let uri = write_open_document_fixture(dir.path(), "reopened.ts", "export const a = 1;\n");
+    open_document(backend, &uri, 1, "export const a = 1;\n").await;
+
+    let (mut snapshot, checks, generation) = backend.partition_documents().await;
+    let checked = document_state::check_disk(checks);
+    backend
+        .did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+        })
+        .await;
+    open_document(backend, &uri, 1, "export const edited = 2;\n").await;
+    backend
+        .remember_disk_matches(checked, generation, &mut snapshot)
+        .await;
+
+    assert!(
+        !backend.documents.read().await[&uri].known_clean,
+        "a disk match of the closed buffer must not mark the reopened buffer clean",
+    );
 }
 
 const RUNNER_RELEASE_LIMIT: Duration = Duration::from_secs(5);

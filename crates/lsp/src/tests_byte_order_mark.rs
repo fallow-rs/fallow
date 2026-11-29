@@ -59,7 +59,7 @@ async fn unused_export_on_the_first_line_of_a_file_with_a_byte_order_mark() {
     let backend = service.inner();
     backend.documents.write().await.insert(
         lib_uri.clone(),
-        DocumentState::new(1, LIB_SOURCE.to_string()),
+        DocumentState::new(0, 1, LIB_SOURCE.to_string()),
     );
     backend.run_analysis().await;
 

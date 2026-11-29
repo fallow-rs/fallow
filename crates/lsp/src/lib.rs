@@ -418,6 +418,9 @@ struct FallowLspServer {
     scheduler: Arc<StdMutex<RunScheduler>>,
     /// A debounce task waits for the scheduler deadline. One at a time.
     debounce_armed: Arc<AtomicBool>,
+    /// The number of `did_open` notifications so far. See
+    /// `DocumentState::open_generation`.
+    open_generation: Arc<AtomicU64>,
     #[cfg(test)]
     debounce_tasks: Arc<DebounceTaskCount>,
     /// The log lines of the last run for config patterns without a location
@@ -672,10 +675,11 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
+        let generation = self.next_open_generation();
         self.documents
             .write()
             .await
-            .insert(uri.clone(), DocumentState::new(version, text));
+            .insert(uri.clone(), DocumentState::new(generation, version, text));
 
         if self.client_pulls.load(Ordering::SeqCst) {
             self.client
@@ -691,10 +695,17 @@ impl LanguageServer for FallowLspServer {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            self.documents.write().await.insert(
-                params.text_document.uri,
-                DocumentState::new(params.text_document.version, change.text),
+            let uri = params.text_document.uri;
+            let mut documents = self.documents.write().await;
+            let generation = documents.get(&uri).map_or_else(
+                || self.next_open_generation(),
+                |state| state.open_generation,
             );
+            documents.insert(
+                uri,
+                DocumentState::new(generation, params.text_document.version, change.text),
+            );
+            drop(documents);
         }
     }
 
@@ -739,10 +750,10 @@ impl LanguageServer for FallowLspServer {
             .get(uri)
             .is_some_and(|snapshot| snapshot.matches_disk)
             && self.documents.read().await.get(uri).is_some_and(|live| {
-                analysis
-                    .document_versions
-                    .get(uri)
-                    .is_some_and(|snapshot| snapshot.version == live.version)
+                analysis.document_versions.get(uri).is_some_and(|snapshot| {
+                    snapshot.open_generation == live.open_generation
+                        && snapshot.version == live.version
+                })
             })
         {
             input = input.with_current_absent_prop_source(&file_content);
@@ -840,6 +851,7 @@ impl FallowLspServer {
             cancellation: Arc::new(AtomicBool::new(false)),
             scheduler: Arc::new(StdMutex::new(RunScheduler::default())),
             debounce_armed: Arc::new(AtomicBool::new(false)),
+            open_generation: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             debounce_tasks: Arc::default(),
             logged_config_patterns: Arc::default(),
@@ -944,6 +956,10 @@ impl FallowLspServer {
                 )
                 .await;
         });
+    }
+
+    fn next_open_generation(&self) -> u64 {
+        self.open_generation.fetch_add(1, Ordering::SeqCst)
     }
 
     fn lock_sessions(&self) -> std::sync::MutexGuard<'_, session_store::EditorSessionStore> {
@@ -1361,6 +1377,7 @@ impl FallowLspServer {
             if reads_are_current
                 && state.matches_disk
                 && let Some(live) = documents.get_mut(&uri)
+                && live.open_generation == state.open_generation
                 && live.version == state.version
             {
                 live.known_clean = true;
