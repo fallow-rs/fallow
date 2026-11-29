@@ -445,3 +445,15 @@ fn code_that_loads_a_module_by_a_value_marks_its_function() {
     );
     assert!(!outline.skeleton_loads);
 }
+
+#[test]
+fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
+    let source = "export async function run() { const { a, b: other } = await import('./a'); return a(other); }\nexport async function all() { const { a, ...rest } = await import('./a'); return rest; }\n";
+    let outline = ts_outline(source);
+    assert!(!outline.bodies[0].loads);
+    assert_eq!(
+        outline.bodies[0].reads,
+        vec!["a".to_owned(), "b".to_owned()]
+    );
+    assert!(outline.bodies[1].loads, "a rest element reads each export");
+}

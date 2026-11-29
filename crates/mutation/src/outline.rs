@@ -67,6 +67,10 @@ pub struct OutlineBody {
     /// whole module (see [`Outline::skeleton_loads`]).
     #[serde(default)]
     pub loads: bool,
+    /// The export names that the function text reads from a dynamic import
+    /// that it takes apart (`const { a } = await import('./m')`), sorted.
+    #[serde(default)]
+    pub reads: Vec<String>,
 }
 
 /// The source and the imported name of one import binding.
@@ -123,6 +127,10 @@ pub struct Outline {
     /// each export of a module.
     #[serde(default)]
     pub skeleton_loads: bool,
+    /// The export names that module code reads from a dynamic import that
+    /// it takes apart, sorted.
+    #[serde(default)]
+    pub skeleton_reads: Vec<String>,
 }
 
 impl Outline {
@@ -228,6 +236,42 @@ struct References {
     types: u32,
     /// The offset of each call that loads a module by a value.
     loads: Vec<u32>,
+    /// The offset of each dynamic import that code takes apart, with the
+    /// export names that it reads.
+    reads: Vec<(u32, String)>,
+}
+
+/// The export names that `const { a, b: c } = await import('./m')` reads,
+/// or `None` for another declarator. A rest element or a computed key can
+/// read each export.
+fn destructured_import<'a>(
+    declarator: &'a oxc_ast::ast::VariableDeclarator<'a>,
+) -> Option<(&'a oxc_ast::ast::ImportExpression<'a>, Vec<String>)> {
+    let Expression::AwaitExpression(wait) = declarator.init.as_ref()?.without_parentheses() else {
+        return None;
+    };
+    let Expression::ImportExpression(import) = wait.argument.without_parentheses() else {
+        return None;
+    };
+    let oxc_ast::ast::BindingPattern::ObjectPattern(pattern) = &declarator.id else {
+        return None;
+    };
+    if pattern.rest.is_some() {
+        return None;
+    }
+    let names = pattern
+        .properties
+        .iter()
+        .map(|property| match &property.key {
+            _ if property.computed => None,
+            oxc_ast::ast::PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+            oxc_ast::ast::PropertyKey::StringLiteral(literal) => {
+                literal.value.as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<String>>>()?;
+    Some((import, names))
 }
 
 /// The names of a value that loads a module or reads the exports of a module,
@@ -274,6 +318,22 @@ impl<'a> Visit<'a> for References {
         }
         self.names
             .push((it.span.start, it.name.to_string(), self.types == 0));
+    }
+
+    fn visit_variable_declarator(&mut self, it: &oxc_ast::ast::VariableDeclarator<'a>) {
+        let Some((import, names)) = destructured_import(it) else {
+            oxc_ast_visit::walk::walk_variable_declarator(self, it);
+            return;
+        };
+        // The import reads only the named exports, so it is no load of
+        // each export.
+        self.reads
+            .extend(names.into_iter().map(|name| (import.span.start, name)));
+        self.visit_binding_pattern(&it.id);
+        self.visit_expression(&import.source);
+        if let Some(options) = &import.options {
+            self.visit_expression(options);
+        }
     }
 
     fn visit_import_expression(&mut self, it: &oxc_ast::ast::ImportExpression<'a>) {
@@ -705,6 +765,9 @@ struct Builder<'s, 'b> {
     declarators: Vec<(String, (u32, u32))>,
     /// The offsets of the calls that load a module by a value, sorted.
     loads: Vec<u32>,
+    /// The dynamic imports that code takes apart, sorted by offset.
+    reads: Vec<(u32, String)>,
+    skeleton_reads: BTreeSet<String>,
     /// The count of module code statements so far.
     code: u32,
     exports: BTreeSet<String>,
@@ -728,6 +791,22 @@ impl Builder<'_, '_> {
             self.skeleton.update(name.as_bytes());
         }
         self.bindings.insert(name, digest);
+    }
+
+    /// The export names that dynamic imports in `from..to`, outside the
+    /// `outside` spans, read.
+    fn reads_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> BTreeSet<String> {
+        let start = self.reads.partition_point(|(offset, _)| *offset < from);
+        self.reads[start..]
+            .iter()
+            .take_while(|(offset, _)| *offset < to)
+            .filter(|(offset, _)| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+            .map(|(_, name)| name.clone())
+            .collect()
     }
 
     /// True when a call in `from..to`, outside the `outside` spans, loads a
@@ -862,6 +941,8 @@ impl Builder<'_, '_> {
                 self.skeleton_refs.extend(refs);
                 let namespace = matches!(statement, Statement::ExportAllDeclaration(export) if export.exported.is_some());
                 self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
+                let reads = self.reads_in(span.0, span.1, inside);
+                self.skeleton_reads.extend(reads);
                 let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
                 self.name_functions(functions, |index| format!("{prefix}#{index}"));
             }
@@ -921,6 +1002,10 @@ impl Builder<'_, '_> {
                         .into_iter()
                         .collect(),
                     loads: self.loads_in(body.start, body.span.1, &[]),
+                    reads: self
+                        .reads_in(body.start, body.span.1, &[])
+                        .into_iter()
+                        .collect(),
                 }
             })
             .collect();
@@ -961,6 +1046,7 @@ impl Builder<'_, '_> {
             imports: self.imports,
             declared: self.declared.into_iter().collect(),
             skeleton_loads: self.skeleton_loads,
+            skeleton_reads: self.skeleton_reads.into_iter().collect(),
         }
     }
 }
@@ -996,6 +1082,8 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
     refs.sort_unstable();
     let mut loads = references.loads;
     loads.sort_unstable();
+    let mut reads = references.reads;
+    reads.sort_unstable();
     let value_imports = value_imports(program);
     let masker = masker(program, source);
     let mut skeleton = Xxh3::new();
@@ -1028,6 +1116,8 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         bindings: BTreeMap::new(),
         declarators: Vec::new(),
         loads,
+        reads,
+        skeleton_reads: BTreeSet::new(),
         code: 0,
         exports: BTreeSet::new(),
         reexports: BTreeMap::new(),

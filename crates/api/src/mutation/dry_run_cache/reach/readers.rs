@@ -10,7 +10,10 @@
 //! - a namespace import that module code or an entered function names. A
 //!   `node:` module is not a project module, so its namespace does not
 //!   count;
-//! - code that loads a module by a value (a dynamic import, a `require`
+//! - a dynamic import that code takes apart (`const { N } = await
+//!   import('./m')`) and that names `N`, in module code or in an entered
+//!   function;
+//! - code that loads a module by a value (another dynamic import, a `require`
 //!   call, `import m = require()`, `import.meta.glob`, `importActual`, a mock
 //!   factory) or that gives a namespace to other modules (`export * as ns`),
 //!   in module code or in an entered function, and a use of the `exports`
@@ -91,11 +94,16 @@ impl Loaded<'_> {
     /// True when the code of this file that the test file ran can read
     /// `name` directly, without a re-export.
     fn reads(&self, name: &str) -> bool {
-        if self.entered.iter().any(|body| body.loads) {
+        if self
+            .entered
+            .iter()
+            .any(|body| body.loads || named(&body.reads, name))
+        {
             return true;
         }
         [self.recorded, &self.current].into_iter().any(|outline| {
             outline.skeleton_loads
+                || named(&outline.skeleton_reads, name)
                 || outline.imports.iter().any(|(local, import)| {
                     let imports_name =
                         import.name == name || (import.name == "*" && !is_builtin(&import.source));
@@ -111,7 +119,11 @@ impl Loaded<'_> {
 /// `name` directly. Each part of the file counts as run.
 fn test_reads(test: &Outline, name: &str) -> bool {
     test.skeleton_loads
-        || test.bodies.iter().any(|body| body.loads)
+        || named(&test.skeleton_reads, name)
+        || test
+            .bodies
+            .iter()
+            .any(|body| body.loads || named(&body.reads, name))
         || test.imports.values().any(|import| {
             import.name == name || (import.name == "*" && !is_builtin(&import.source))
         })

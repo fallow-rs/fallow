@@ -561,7 +561,7 @@ fn a_new_export_that_clashes_with_an_import_through_a_star_keeps_the_file() {
 fn a_namespace_or_a_dynamic_import_reads_each_new_export() {
     for test_text in [
         "import * as all from './index';\ntest('b', () => { expect(all.b(2)).toBe(4); });\n",
-        "test('b', async () => { const { b } = await import('./index'); expect(b(2)).toBe(4); });\n",
+        "test('b', async () => { const all = await import('./index'); expect(all.b(2)).toBe(4); });\n",
         "vi.mock('./a', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
         "const load = require;\nconst { b } = load('./index');\n",
     ] {
@@ -863,4 +863,33 @@ fn a_re_export_reads_a_name_only_when_code_reads_its_exported_name() {
     assert_eq!(decide(&store, &run, &[]), Ok(()));
     run.write(TEST, &test_importing("b, later"));
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
+    let lazy = |name: &str| {
+        format!(
+            "export async function run() {{ const {{ {name} }} = await import('./a'); return {name}(1); }}\nexport * from './a';\nexport * from './b';\n"
+        )
+    };
+    for (name, expected) in [("a", Ok(())), ("c", Err(KeepReason::ChangedBinding))] {
+        let mut run = Run::new();
+        run.write(TEST, &test_importing("b"));
+        run.edit(INDEX, &lazy(name));
+        // The test file entered `run` (ordinal 0 of the barrel) and `b`.
+        let probes = share(
+            &[
+                module_probe(&probe_key(INDEX)),
+                module_probe(&probe_key(A)),
+                module_probe(&probe_key(B)),
+            ],
+            &[
+                function_probe(&probe_key(INDEX), 0),
+                function_probe(&probe_key(B), 0),
+            ],
+        );
+        let store = recorded(&run, &probes, &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{name}");
+    }
 }
