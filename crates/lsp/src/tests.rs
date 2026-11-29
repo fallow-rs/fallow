@@ -5154,6 +5154,43 @@ async fn saves_within_the_debounce_start_one_run() {
     assert_eq!(server.gate.reached_analyze.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn saves_behind_a_held_guard_keep_one_debounce_task() {
+    let mut server = GatedServer::new().await;
+
+    let guard = server.backend().analysis_guard.lock().await;
+    for _ in 0..10 {
+        server.save().await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(
+        server.backend().debounce_tasks.peak.load(Ordering::SeqCst),
+        1,
+        "saves while a run holds the guard must not add debounce tasks",
+    );
+    drop(guard);
+    server.next_run().await;
+    server.release_run();
+    server.wait_for_completed_epoch(10).await;
+    assert!(
+        server.started.try_recv().is_err(),
+        "the saves behind the guard must start one run",
+    );
+
+    server.save().await;
+    server.next_run().await;
+    server.release_run();
+    server.wait_for_completed_epoch(11).await;
+    assert_eq!(
+        server.backend().debounce_tasks.peak.load(Ordering::SeqCst),
+        1
+    );
+    assert_eq!(
+        server.backend().debounce_tasks.live.load(Ordering::SeqCst),
+        0
+    );
+}
+
 /// A server with the real analysis that reports the parse work of each run.
 struct ParseWorkServer {
     service: LspService<FallowLspServer>,

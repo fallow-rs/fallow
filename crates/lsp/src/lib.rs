@@ -418,6 +418,8 @@ struct FallowLspServer {
     scheduler: Arc<StdMutex<RunScheduler>>,
     /// A debounce task waits for the scheduler deadline. One at a time.
     debounce_armed: Arc<AtomicBool>,
+    #[cfg(test)]
+    debounce_tasks: Arc<DebounceTaskCount>,
     /// The log lines of the last run for config patterns without a location
     /// in a config file. A run logs them only when they changed, so an
     /// unchanged config does not repeat them on every analysis.
@@ -838,6 +840,8 @@ impl FallowLspServer {
             cancellation: Arc::new(AtomicBool::new(false)),
             scheduler: Arc::new(StdMutex::new(RunScheduler::default())),
             debounce_armed: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            debounce_tasks: Arc::default(),
             logged_config_patterns: Arc::default(),
             analysis_runner: Arc::new(run_blocking_analysis),
         }
@@ -974,12 +978,20 @@ impl FallowLspServer {
         if self.debounce_armed.swap(true, Ordering::SeqCst) {
             return;
         }
+        #[cfg(test)]
+        self.debounce_tasks.enter();
         let server = self.clone();
         tokio::spawn(async move {
             server.debounce_then_run().await;
+            #[cfg(test)]
+            server.debounce_tasks.leave();
         });
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the guard moves into the run, which holds it until the run ends"
+    )]
     async fn debounce_then_run(&self) {
         loop {
             let deadline = self.lock_scheduler().run_deadline();
@@ -988,9 +1000,22 @@ impl FallowLspServer {
                     tokio::time::sleep_until(deadline).await;
                 }
                 Some(_) => {
-                    // Disarm first: an event during the run arms the next task.
+                    let guard = self.analysis_guard.lock().await;
+                    // An event while this task waited for the guard moved the
+                    // deadline, so the debounce applies again.
+                    if self
+                        .lock_scheduler()
+                        .run_deadline()
+                        .is_some_and(|deadline| tokio::time::Instant::now() < deadline)
+                    {
+                        drop(guard);
+                        continue;
+                    }
+                    // Disarm only while this task holds the guard: an event
+                    // before this point is covered by this run, and an event
+                    // after it arms one new task, which waits for this run.
                     self.debounce_armed.store(false, Ordering::SeqCst);
-                    self.run_analysis().await;
+                    self.run_analysis_locked(guard).await;
                     return;
                 }
                 None => {
@@ -1132,7 +1157,11 @@ impl FallowLspServer {
             return;
         }
 
-        let _guard = self.analysis_guard.lock().await;
+        self.run_analysis_locked(self.analysis_guard.lock().await)
+            .await;
+    }
+
+    async fn run_analysis_locked(&self, _guard: tokio::sync::MutexGuard<'_, ()>) {
         if self.cancellation.load(Ordering::SeqCst) {
             return;
         }
@@ -1793,6 +1822,26 @@ async fn serve_stdio() {
 fn find_project_roots(workspace_root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let root = canonicalize_for_lsp(workspace_root);
     vec![root]
+}
+
+/// The debounce tasks alive now, and the most that were alive at one time.
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct DebounceTaskCount {
+    live: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl DebounceTaskCount {
+    fn enter(&self) {
+        let live = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(live, Ordering::SeqCst);
+    }
+
+    fn leave(&self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]

@@ -152,7 +152,9 @@ lifecycle behavior.
 - Shutdown must prevent late publication and clean up owned subprocess work.
 - `schedule.rs` decides when a run starts and when a run is cancelled. Saves,
   watched-file changes and configuration changes start a run after 200 ms
-  without a new event, or 2 s after the first uncovered event. An event during
+  without a new event, or 2 s after the first uncovered event. At most one
+  debounce task waits for the analysis slot. It stays armed until it holds
+  the slot, and it checks the deadline again there. An event during
   a run cancels it through the engine cancellation token, but after a
   cancelled run the next run always finishes. A finished run publishes even
   when newer events arrived during it, because the per-URI staleness check
