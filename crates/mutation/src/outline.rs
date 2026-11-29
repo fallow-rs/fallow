@@ -105,9 +105,10 @@ pub struct Outline {
     /// name, by exported name.
     #[serde(default)]
     pub reexports: BTreeMap<String, u64>,
-    /// The imported names that the re-exports forward, sorted.
+    /// The imported name and the exported name of each re-export by name,
+    /// sorted.
     #[serde(default)]
-    pub forwards: Vec<String>,
+    pub forwards: Vec<(String, String)>,
     /// The source and the imported name of each import binding, by local
     /// name.
     #[serde(default)]
@@ -708,7 +709,7 @@ struct Builder<'s, 'b> {
     code: u32,
     exports: BTreeSet<String>,
     reexports: BTreeMap<String, u64>,
-    forwards: BTreeSet<String>,
+    forwards: BTreeSet<(String, String)>,
     imports: BTreeMap<String, OutlineImport>,
     declared: BTreeSet<String>,
     /// The export names that module code gives (an export list, a class,
@@ -845,8 +846,8 @@ impl Builder<'_, '_> {
                         self.skeleton.update(b"duplicate export\0");
                         self.skeleton.update(exported.as_bytes());
                     }
-                    self.exports.insert(exported);
-                    self.forwards.insert(imported);
+                    self.exports.insert(exported.clone());
+                    self.forwards.insert((imported, exported));
                 }
             }
             Group::Code { name } => {

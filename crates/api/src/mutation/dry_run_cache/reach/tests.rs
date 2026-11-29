@@ -849,3 +849,18 @@ fn a_reached_script_without_probes_reads_only_the_names_that_it_imports() {
         Err(KeepReason::ChangedBinding)
     );
 }
+
+#[test]
+fn a_re_export_reads_a_name_only_when_code_reads_its_exported_name() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.edit(
+        INDEX,
+        "export { c as later } from './a';\nexport * from './b';\n",
+    );
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+    run.write(TEST, &test_importing("b, later"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}

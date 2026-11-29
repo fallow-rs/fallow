@@ -5,7 +5,8 @@
 //!
 //! - an import of `N` (under any local name) that module code or an entered
 //!   function of a loaded file names;
-//! - a re-export that forwards `N` from a loaded file;
+//! - a re-export of a loaded file that forwards `N` as `M`, when such code
+//!   can read `M`;
 //! - a namespace import that module code or an entered function names. A
 //!   `node:` module is not a project module, so its namespace does not
 //!   count;
@@ -32,6 +33,7 @@
 //! rule needs no module resolution, and a re-export chain or an `export *`
 //! name clash ends in an import of `N` somewhere.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use fallow_engine::mutation::{Outline, OutlineBody};
@@ -73,14 +75,27 @@ pub(super) struct Loaded<'s> {
     pub changed: bool,
 }
 
+/// The exported names under which the re-exports of `outline` forward
+/// `name`.
+fn forwarded_as<'o>(outline: &'o Outline, name: &str) -> impl Iterator<Item = &'o str> {
+    let start = outline
+        .forwards
+        .partition_point(|(imported, _)| imported.as_str() < name);
+    outline.forwards[start..]
+        .iter()
+        .take_while(move |(imported, _)| imported == name)
+        .map(|(_, exported)| exported.as_str())
+}
+
 impl Loaded<'_> {
+    /// True when the code of this file that the test file ran can read
+    /// `name` directly, without a re-export.
     fn reads(&self, name: &str) -> bool {
         if self.entered.iter().any(|body| body.loads) {
             return true;
         }
         [self.recorded, &self.current].into_iter().any(|outline| {
             outline.skeleton_loads
-                || named(&outline.forwards, name)
                 || outline.imports.iter().any(|(local, import)| {
                     let imports_name =
                         import.name == name || (import.name == "*" && !is_builtin(&import.source));
@@ -93,11 +108,10 @@ impl Loaded<'_> {
 }
 
 /// True when a file without probes with the outline `test` reads export
-/// `name`. Each part of the file counts as run.
+/// `name` directly. Each part of the file counts as run.
 fn test_reads(test: &Outline, name: &str) -> bool {
     test.skeleton_loads
         || test.bodies.iter().any(|body| body.loads)
-        || named(&test.forwards, name)
         || test.imports.values().any(|import| {
             import.name == name || (import.name == "*" && !is_builtin(&import.source))
         })
@@ -117,15 +131,41 @@ impl Readers<'_, '_> {
     /// True when code that the test file runs can read export `name` of
     /// another module.
     pub(super) fn reads(&self, name: &str) -> bool {
+        self.reads_from(name, &mut BTreeSet::new())
+    }
+
+    /// [`Self::reads`] for one name of a re-export chain. A re-export that
+    /// forwards `name` as `exported` changes only what `exported` gives, so
+    /// it reads `name` when code can read `exported`. `seen` stops a cycle.
+    fn reads_from(&self, name: &str, seen: &mut BTreeSet<String>) -> bool {
         // A module runner awaits a module object, so a `then` export makes
         // each import of the module wait for it.
         if name == "then" {
             return true;
         }
-        let unprobed_reads = self
-            .unprobed
+        if !seen.insert(name.to_owned()) {
+            return false;
+        }
+        let mut forwarded: Vec<String> = Vec::new();
+        for path in &self.unprobed {
+            let Some(outline) = (self.outline)(path) else {
+                return true;
+            };
+            if test_reads(&outline, name) {
+                return true;
+            }
+            forwarded.extend(forwarded_as(&outline, name).map(str::to_owned));
+        }
+        for file in self.loaded {
+            if file.reads(name) {
+                return true;
+            }
+            for outline in [file.recorded, &file.current] {
+                forwarded.extend(forwarded_as(outline, name).map(str::to_owned));
+            }
+        }
+        forwarded
             .iter()
-            .any(|path| (self.outline)(path).is_none_or(|outline| test_reads(&outline, name)));
-        unprobed_reads || self.loaded.iter().any(|file| file.reads(name))
+            .any(|exported| self.reads_from(exported, seen))
     }
 }
