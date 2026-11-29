@@ -152,7 +152,9 @@ lifecycle behavior.
 - Shutdown must prevent late publication and clean up owned subprocess work.
 - `schedule.rs` decides when a run starts and when a run is cancelled. Saves,
   watched-file changes and configuration changes start a run after 200 ms
-  without a new event, or 2 s after the first uncovered event. An event during
+  without a new event, or 2 s after the first uncovered event. At most one
+  debounce task waits for the analysis slot. It stays armed until it holds
+  the slot, and it checks the deadline again there. An event during
   a run cancels it through the engine cancellation token, but after a
   cancelled run the next run always finishes. A finished run publishes even
   when newer events arrived during it, because the per-URI staleness check
@@ -264,6 +266,10 @@ document closed during analysis prevents publication. A document opened during
 the run is publishable only if its current text matches disk. Files absent from
 both snapshots, including project manifests, remain valid cross-file targets.
 Keep these checks shared by publishing and cached diagnostic cleanup.
+A document state is the pair of its open generation and its version. The
+server counts each `didOpen` over all documents, because a client starts the
+version again on each open. So a buffer that is closed, opened again and
+edited during a run never matches the snapshot by its version alone.
 
 The disk match and the `PositionMapper` read a file without its leading UTF-8
 byte order mark, because the editor buffer and the analysis byte columns do

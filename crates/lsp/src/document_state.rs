@@ -8,6 +8,10 @@ use rustc_hash::FxHashMap;
 /// "diagnostic publish staleness" invariant.
 #[derive(Debug, Clone)]
 pub struct DocumentState {
+    /// The `did_open` that started this buffer. The server counts opens over
+    /// all documents, because a client starts the version of each open
+    /// again, so a reopened buffer can reach the version of an older one.
+    pub open_generation: u64,
     pub version: i32,
     pub text: String,
     /// The buffer is known to equal the file on disk: the client saved this
@@ -19,8 +23,9 @@ pub struct DocumentState {
 
 impl DocumentState {
     /// A buffer that is not known to equal the file on disk.
-    pub const fn new(version: i32, text: String) -> Self {
+    pub const fn new(open_generation: u64, version: i32, text: String) -> Self {
         Self {
+            open_generation,
             version,
             text,
             known_clean: false,
@@ -33,6 +38,7 @@ impl DocumentState {
 /// differs from what the disk-based analyzer saw.
 #[derive(Debug, Clone, Copy)]
 pub struct DocumentSnapshot {
+    pub open_generation: u64,
     pub version: i32,
     pub matches_disk: bool,
 }
@@ -52,6 +58,7 @@ pub fn document_matches_disk(uri: &Uri, text: &str) -> bool {
 /// An open document whose disk match a run must read the file to decide.
 pub struct PendingDiskCheck {
     uri: Uri,
+    open_generation: u64,
     version: i32,
     text: String,
 }
@@ -69,6 +76,7 @@ pub fn partition_document_snapshot(
             snapshot.insert(
                 uri.clone(),
                 DocumentSnapshot {
+                    open_generation: state.open_generation,
                     version: state.version,
                     matches_disk: true,
                 },
@@ -76,6 +84,7 @@ pub fn partition_document_snapshot(
         } else {
             checks.push(PendingDiskCheck {
                 uri: uri.clone(),
+                open_generation: state.open_generation,
                 version: state.version,
                 text: state.text.clone(),
             });
@@ -94,6 +103,7 @@ pub fn check_disk(checks: Vec<PendingDiskCheck>) -> Vec<(Uri, DocumentSnapshot)>
             (
                 check.uri,
                 DocumentSnapshot {
+                    open_generation: check.open_generation,
                     version: check.version,
                     matches_disk,
                 },
@@ -106,9 +116,10 @@ pub fn check_disk(checks: Vec<PendingDiskCheck>) -> Vec<(Uri, DocumentSnapshot)>
 ///
 /// A URI is stale when we cannot prove that the analysis ran against the same
 /// document state the LSP currently holds for that URI. Three conditions count:
-///   1. The URI was in the snapshot and the live version advanced past it
-///      (strict `>`; equal versions mean the same document state). The user
-///      edited the file during the analysis run.
+///   1. The URI was in the snapshot and the live buffer comes from a later
+///      `did_open`, or its version advanced past the snapshot (strict `>`;
+///      the same open and version mean the same document state). The user
+///      edited, or closed and reopened, the file during the analysis run.
 ///   2. The URI was in the snapshot and the live document is now absent
 ///      (closed via `did_close` between snapshot and publish; we cannot prove
 ///      the client still owns the document).
@@ -130,7 +141,9 @@ pub fn uri_is_stale(
 ) -> bool {
     match (snapshot.get(uri), live_documents.get(uri)) {
         (Some(snapshot_state), Some(live_state)) => {
-            !snapshot_state.matches_disk || live_state.version > snapshot_state.version
+            !snapshot_state.matches_disk
+                || live_state.open_generation != snapshot_state.open_generation
+                || live_state.version > snapshot_state.version
         }
         (Some(_), None) => true,
         (None, Some(live_state)) => {

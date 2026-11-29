@@ -418,6 +418,11 @@ struct FallowLspServer {
     scheduler: Arc<StdMutex<RunScheduler>>,
     /// A debounce task waits for the scheduler deadline. One at a time.
     debounce_armed: Arc<AtomicBool>,
+    /// The number of `did_open` notifications so far. See
+    /// `DocumentState::open_generation`.
+    open_generation: Arc<AtomicU64>,
+    #[cfg(test)]
+    debounce_tasks: Arc<DebounceTaskCount>,
     /// The log lines of the last run for config patterns without a location
     /// in a config file. A run logs them only when they changed, so an
     /// unchanged config does not repeat them on every analysis.
@@ -670,10 +675,12 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
-        self.documents
-            .write()
-            .await
-            .insert(uri.clone(), DocumentState::new(version, text));
+        // Take the generation under the write lock, so two opens of one URI
+        // insert in the order of their generations.
+        let mut documents = self.documents.write().await;
+        let generation = self.next_open_generation();
+        documents.insert(uri.clone(), DocumentState::new(generation, version, text));
+        drop(documents);
 
         if self.client_pulls.load(Ordering::SeqCst) {
             self.client
@@ -689,10 +696,17 @@ impl LanguageServer for FallowLspServer {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            self.documents.write().await.insert(
-                params.text_document.uri,
-                DocumentState::new(params.text_document.version, change.text),
+            let uri = params.text_document.uri;
+            let mut documents = self.documents.write().await;
+            let generation = documents.get(&uri).map_or_else(
+                || self.next_open_generation(),
+                |state| state.open_generation,
             );
+            documents.insert(
+                uri,
+                DocumentState::new(generation, params.text_document.version, change.text),
+            );
+            drop(documents);
         }
     }
 
@@ -737,10 +751,10 @@ impl LanguageServer for FallowLspServer {
             .get(uri)
             .is_some_and(|snapshot| snapshot.matches_disk)
             && self.documents.read().await.get(uri).is_some_and(|live| {
-                analysis
-                    .document_versions
-                    .get(uri)
-                    .is_some_and(|snapshot| snapshot.version == live.version)
+                analysis.document_versions.get(uri).is_some_and(|snapshot| {
+                    snapshot.open_generation == live.open_generation
+                        && snapshot.version == live.version
+                })
             })
         {
             input = input.with_current_absent_prop_source(&file_content);
@@ -838,6 +852,9 @@ impl FallowLspServer {
             cancellation: Arc::new(AtomicBool::new(false)),
             scheduler: Arc::new(StdMutex::new(RunScheduler::default())),
             debounce_armed: Arc::new(AtomicBool::new(false)),
+            open_generation: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            debounce_tasks: Arc::default(),
             logged_config_patterns: Arc::default(),
             analysis_runner: Arc::new(run_blocking_analysis),
         }
@@ -942,6 +959,10 @@ impl FallowLspServer {
         });
     }
 
+    fn next_open_generation(&self) -> u64 {
+        self.open_generation.fetch_add(1, Ordering::SeqCst)
+    }
+
     fn lock_sessions(&self) -> std::sync::MutexGuard<'_, session_store::EditorSessionStore> {
         self.editor_sessions
             .lock()
@@ -974,12 +995,20 @@ impl FallowLspServer {
         if self.debounce_armed.swap(true, Ordering::SeqCst) {
             return;
         }
+        #[cfg(test)]
+        self.debounce_tasks.enter();
         let server = self.clone();
         tokio::spawn(async move {
             server.debounce_then_run().await;
+            #[cfg(test)]
+            server.debounce_tasks.leave();
         });
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the guard moves into the run, which holds it until the run ends"
+    )]
     async fn debounce_then_run(&self) {
         loop {
             let deadline = self.lock_scheduler().run_deadline();
@@ -988,9 +1017,22 @@ impl FallowLspServer {
                     tokio::time::sleep_until(deadline).await;
                 }
                 Some(_) => {
-                    // Disarm first: an event during the run arms the next task.
+                    let guard = self.analysis_guard.lock().await;
+                    // An event while this task waited for the guard moved the
+                    // deadline, so the debounce applies again.
+                    if self
+                        .lock_scheduler()
+                        .run_deadline()
+                        .is_some_and(|deadline| tokio::time::Instant::now() < deadline)
+                    {
+                        drop(guard);
+                        continue;
+                    }
+                    // Disarm only while this task holds the guard: an event
+                    // before this point is covered by this run, and an event
+                    // after it arms one new task, which waits for this run.
                     self.debounce_armed.store(false, Ordering::SeqCst);
-                    self.run_analysis().await;
+                    self.run_analysis_locked(guard).await;
                     return;
                 }
                 None => {
@@ -1132,7 +1174,11 @@ impl FallowLspServer {
             return;
         }
 
-        let _guard = self.analysis_guard.lock().await;
+        self.run_analysis_locked(self.analysis_guard.lock().await)
+            .await;
+    }
+
+    async fn run_analysis_locked(&self, _guard: tokio::sync::MutexGuard<'_, ()>) {
         if self.cancellation.load(Ordering::SeqCst) {
             return;
         }
@@ -1332,6 +1378,7 @@ impl FallowLspServer {
             if reads_are_current
                 && state.matches_disk
                 && let Some(live) = documents.get_mut(&uri)
+                && live.open_generation == state.open_generation
                 && live.version == state.version
             {
                 live.known_clean = true;
@@ -1793,6 +1840,26 @@ async fn serve_stdio() {
 fn find_project_roots(workspace_root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let root = canonicalize_for_lsp(workspace_root);
     vec![root]
+}
+
+/// The debounce tasks alive now, and the most that were alive at one time.
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct DebounceTaskCount {
+    live: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl DebounceTaskCount {
+    fn enter(&self) {
+        let live = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(live, Ordering::SeqCst);
+    }
+
+    fn leave(&self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! records the ask when it may. The count and the time stay on this
 //! machine and are never uploaded.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -23,10 +23,6 @@ const MAX_PROMPTS: u8 = 2;
 
 /// The least time between two forms.
 const MIN_PROMPT_GAP: Duration = Duration::from_hours(14 * 24);
-
-/// A lock file older than this belongs to a process that died, so a new
-/// claim may remove it.
-const STALE_LOCK: Duration = Duration::from_mins(1);
 
 const PROMPT_FILE_NAME: &str = "telemetry-prompt.json";
 const PROMPT_LOCK_NAME: &str = "telemetry-prompt.lock";
@@ -141,82 +137,26 @@ fn now_secs() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// A create-new lock file, so that two servers that claim at the same time
-/// cannot both ask. The file holds a token that is unique to this claim, so
-/// a claim removes only its own lock.
+/// An advisory OS lock on `telemetry-prompt.lock`, so that two servers that
+/// claim at the same time cannot both ask. The claim does not wait for the
+/// lock. The kernel releases the lock when the file handle closes, also when
+/// the process dies, so a lock file that a dead process left never blocks a
+/// claim. The lock file is never removed: a racer that opens the path after
+/// a removal would lock a different inode.
 struct PromptLock {
-    path: PathBuf,
-    token: String,
+    _file: std::fs::File,
 }
 
 impl PromptLock {
     fn acquire(path: &Path) -> Option<Self> {
-        let token = format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_nanos())
-        );
-        if Self::create(path, &token) {
-            return Some(Self {
-                path: path.to_path_buf(),
-                token,
-            });
-        }
-        if !Self::take_over_stale(path, &token) {
-            return None;
-        }
-        Self::create(path, &token).then(|| Self {
-            path: path.to_path_buf(),
-            token,
-        })
-    }
-
-    fn create(path: &Path, token: &str) -> bool {
-        let Ok(mut file) = std::fs::OpenOptions::new()
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
             .write(true)
-            .create_new(true)
             .open(path)
-        else {
-            return false;
-        };
-        std::io::Write::write_all(&mut file, token.as_bytes()).is_ok()
-    }
-
-    /// Remove a lock that a dead process left. The rename is atomic, so of
-    /// two claims that see the same stale lock, only one moves it. A claim
-    /// that moved a lock with other content (a fresh lock of another claim)
-    /// puts it back and gives up.
-    fn take_over_stale(path: &Path, token: &str) -> bool {
-        let Ok(seen) = std::fs::read_to_string(path) else {
-            return false;
-        };
-        // A modification time in the future (after a clock change) also
-        // counts as stale, so the lock cannot stop every later claim.
-        let stale = std::fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .is_ok_and(|modified| modified.elapsed().map_or(true, |age| age >= STALE_LOCK));
-        if !stale {
-            return false;
-        }
-        let moved = path.with_extension(format!("stale.{token}"));
-        if std::fs::rename(path, &moved).is_err() {
-            return false;
-        }
-        if std::fs::read_to_string(&moved).ok().as_deref() != Some(seen.as_str()) {
-            let _ = std::fs::rename(&moved, path);
-            return false;
-        }
-        std::fs::remove_file(&moved).is_ok()
-    }
-}
-
-impl Drop for PromptLock {
-    fn drop(&mut self) {
-        if std::fs::read_to_string(&self.path).ok().as_deref() == Some(self.token.as_str()) {
-            let _ = std::fs::remove_file(&self.path);
-        }
+            .ok()?;
+        file.try_lock().ok()?;
+        Some(Self { _file: file })
     }
 }
 
@@ -288,29 +228,16 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_lock_is_taken_over_and_a_fresh_lock_is_kept() {
+    fn a_lock_file_of_a_dead_process_does_not_block_a_claim() {
         let dir = tempfile::tempdir().expect("temp dir");
         let lock = dir.path().join(PROMPT_LOCK_NAME);
         std::fs::write(&lock, "dead-claim").expect("write lock");
-        let old = SystemTime::now() - STALE_LOCK - Duration::from_secs(1);
-        std::fs::File::options()
-            .write(true)
-            .open(&lock)
-            .and_then(|file| file.set_modified(old))
-            .expect("age the lock");
-        let held = PromptLock::acquire(&lock).expect("a stale lock is taken over");
-        assert!(PromptLock::acquire(&lock).is_none(), "a fresh lock is kept");
+        let held = PromptLock::acquire(&lock).expect("a leftover lock file is free");
+        assert!(PromptLock::acquire(&lock).is_none(), "the lock is held");
         drop(held);
-        assert!(!lock.exists(), "the claim removes its own lock");
-    }
-
-    #[test]
-    fn a_claim_never_removes_the_lock_of_another_claim() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let lock = dir.path().join(PROMPT_LOCK_NAME);
-        let held = PromptLock::acquire(&lock).expect("first lock");
-        std::fs::write(&lock, "another-claim").expect("replace the lock");
-        drop(held);
-        assert!(lock.exists(), "the lock of another claim stays");
+        assert!(
+            PromptLock::acquire(&lock).is_some(),
+            "the lock is free again"
+        );
     }
 }
