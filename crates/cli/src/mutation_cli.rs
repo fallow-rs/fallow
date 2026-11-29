@@ -162,12 +162,13 @@ pub struct MutationArgs {
     /// The others are `pending`.
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
     pub time_budget: Option<String>,
-    /// The cap of the estimated test time of one mutant, for example `90s`
+    /// The cap of the measured test time of one mutant, for example `90s`
     /// or `10m`, or `off` (default: `3m`, and `off` with `--kill-matrix`).
-    /// The estimate is 1.5 times the dry-run test time of the covering tests
-    /// and the setup time of their files, not wall time. A wider mutant runs
-    /// only the first tests up to the cap; with no kill it is `pending` with
-    /// the reason `mutant-time-cap`. Overrides `mutation.mutantTimeCap`.
+    /// A mutant whose estimate from the dry run is over the cap runs its
+    /// covering tests in stages. When the measured time of the stages
+    /// reaches the cap before each covering test ran and no test killed the
+    /// mutant, it is `pending` with the reason `mutant-time-cap`. Overrides
+    /// `mutation.mutantTimeCap`.
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
     pub mutant_time_cap: Option<String>,
     /// The number of mutation runner processes (default: one for each core up to 4, then half the

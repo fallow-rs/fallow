@@ -29,19 +29,26 @@ use super::{Attempt, Capabilities, Job, Phase, ScheduleError, Worker, reserve, r
 const FAST_CONTROL_DIVISOR: u64 = 2;
 
 impl Phase<'_> {
-    /// Runs `job` on `worker`. A timeout of the first pass gets the load
+    /// Runs `job` on `worker`, in stages when its estimate is over the
+    /// time cap. Gives the job that the phase records with the attempt, see
+    /// [`Self::run_staged`]. A timeout of the first pass gets the load
     /// check. A retry is the last attempt of a mutant, so a timeout of the
     /// retry phase gets none.
     pub(super) fn run_job(
         &self,
         worker: &mut Worker<'_>,
         job: &Job,
-    ) -> Result<Attempt, ScheduleError> {
+    ) -> Result<(Option<Job>, Attempt), ScheduleError> {
+        if let Some(staged) = self.run_staged(worker, job) {
+            let (ran, attempt) = staged?;
+            let attempt = worker.check_timeout_load(&ran, self.caps, attempt);
+            return Ok((Some(ran), attempt));
+        }
         let attempt = worker.run_with_retry(job, self.caps)?;
         if self.start.is_none() {
-            return Ok(attempt);
+            return Ok((None, attempt));
         }
-        Ok(worker.check_timeout_load(job, self.caps, attempt))
+        Ok((None, worker.check_timeout_load(job, self.caps, attempt)))
     }
 }
 

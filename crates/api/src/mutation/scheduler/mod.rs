@@ -1409,10 +1409,14 @@ impl Phase<'_> {
                 self.push(job, Attempt::decided(MutantStatus::Pending, None, None));
                 continue;
             }
+            let mut ran = None;
             match PhaseDeadline::timed(self.deadline.as_ref(), &job, || {
-                self.run_job(&mut worker, &job)
+                let (job, attempt) = self.run_job(&mut worker, &job)?;
+                ran = job;
+                Ok(attempt)
             }) {
                 Ok(attempt) => {
+                    let job = ran.unwrap_or(job);
                     self.note_kill(&job, &attempt);
                     self.push(job, attempt);
                 }

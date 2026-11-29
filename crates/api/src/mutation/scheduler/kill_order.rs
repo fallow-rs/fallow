@@ -174,9 +174,13 @@ impl Phase<'_> {
     /// Gives `job`, or its first part, with the killers of the run first.
     /// A split job runs the moved tests first as its probe part.
     pub(super) fn lead(&self, jobs: &mut VecDeque<Job>, mut job: Job) -> Job {
-        let promoted = self.start.map_or(0, |start| {
-            start.prepare(self.facts, &mut job, !self.caps.test_filter)
-        });
+        let Some(start) = self.start else {
+            return self.spread(jobs, job, 0);
+        };
+        let promoted = start.prepare(&mut job);
+        if start.stages(&job) {
+            return job;
+        }
         self.spread(jobs, job, promoted)
     }
 }

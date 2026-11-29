@@ -299,6 +299,7 @@ mod tests {
             pending_reason: None,
             tests_run: None,
             estimated_test_ms: None,
+            time_cap_ms: None,
             killing_tests: Vec::new(),
             kill_matrix_complete: false,
             killed_by: None,

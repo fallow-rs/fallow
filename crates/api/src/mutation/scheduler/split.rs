@@ -440,7 +440,7 @@ impl Phase<'_> {
         } else if self.deadline.as_ref().is_some_and(PhaseDeadline::passed) {
             Some(Attempt::decided(MutantStatus::Pending, None, None))
         } else {
-            Some(self.run_job(worker, job)?)
+            Some(self.run_job(worker, job)?.1)
         };
         if let Some(attempt) = &attempt {
             self.note_kill(job, attempt);

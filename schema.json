@@ -1338,7 +1338,7 @@
           ]
         },
         "mutantTimeCap": {
-          "description": "The cap of the estimated test time of one mutant: a duration such as\n`90s` or `3m`, or `off`. The estimate is 1.5 times the dry-run time of\nthe covering tests and the setup time of their test files. A wider\nmutant runs only the first tests of its run order up to the cap, and\nwith no kill it is `pending` with the reason `mutant-time-cap`. Unset\nis `3m`, and no cap with `--kill-matrix`. `--mutant-time-cap` wins.",
+          "description": "The cap of the measured test time of one mutant: a duration such as\n`90s` or `3m`, or `off`. A mutant whose estimate from the dry run is\nover the cap runs its covering tests in stages. When the measured\ntime of the stages reaches the cap before each covering test ran and\nno test killed the mutant, it is `pending` with the reason\n`mutant-time-cap`. Unset is `3m`, and no cap with `--kill-matrix`.\n`--mutant-time-cap` wins.",
           "type": [
             "string",
             "null"

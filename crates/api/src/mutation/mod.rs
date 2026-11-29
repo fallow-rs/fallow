@@ -168,9 +168,10 @@ pub enum ReachSelectionMode {
     Check,
 }
 
-/// The cap of the estimated test time of one mutant (issue #5501). A mutant
-/// whose covering tests need more runs only the first tests of its run order
-/// up to the cap. With no kill it is `pending` with the reason
+/// The cap of the measured test time of one mutant (issues #5501 and
+/// #5538). A mutant whose estimate is over the cap runs its covering tests
+/// in stages. When the measured time reaches the cap before each covering
+/// test ran and no test killed it, it is `pending` with the reason
 /// `mutant-time-cap`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MutantTimeCap {

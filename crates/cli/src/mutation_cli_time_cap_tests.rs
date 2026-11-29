@@ -1,5 +1,5 @@
 //! `--mutant-time-cap` and `mutation.mutantTimeCap`: the cap of the
-//! estimated test time of one mutant (issue #5501).
+//! measured test time of one mutant (issues #5501 and #5538).
 
 use std::time::Duration;
 
