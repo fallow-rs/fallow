@@ -1702,11 +1702,14 @@ fn path_entry_exists(path: &Path) -> bool {
 fn remove_reusable_cache_entry_locked(repo_root: &Path, path: &Path) -> std::io::Result<bool> {
     let existed = reusable_cache_entry_exists(path);
     ensure_cache_entry_is_owned(path)?;
+    // The `.sha` sidecar marks the directory as a complete snapshot. Remove
+    // it first, so a removal that stops part way through the directory
+    // leaves an entry that the next audit rebuilds instead of reusing.
+    remove_file_if_exists(&reusable_worktree_sha_path(path))?;
     if trusted_base_worktree_admin_dir(repo_root, path).is_some() {
         deregister_base_worktree(repo_root, path)?;
     }
     remove_dir_if_exists(path)?;
-    remove_file_if_exists(&reusable_worktree_sha_path(path))?;
     remove_file_if_exists(&reusable_worktree_last_used_path(path))?;
     Ok(existed)
 }

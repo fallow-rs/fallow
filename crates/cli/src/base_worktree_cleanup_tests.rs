@@ -384,3 +384,46 @@ fn fallback_snapshot_checks_out_the_requested_sha_when_the_ref_moved() {
     drop(worktree);
     drop(held);
 }
+
+/// A removal that stops inside the directory delete (an I/O error, or an
+/// interrupt) must not leave a readiness sidecar that names the partial
+/// directory as a complete snapshot.
+#[cfg(unix)]
+#[test]
+fn failed_cache_removal_does_not_leave_the_snapshot_ready() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let repo = init_repo(tmp.path());
+    let base_sha = commit_file(&repo, "pkg/index.ts", "export const a = 1;\n");
+
+    let worktree = BaseWorktree::create(&repo, "HEAD", Some(&base_sha), &[])
+        .expect("the reusable snapshot is created");
+    let path = worktree.path().to_path_buf();
+    drop(worktree);
+    let identity = reusable_snapshot_identity(&repo, &base_sha);
+    assert!(reusable_audit_worktree_is_ready(&path, &identity));
+
+    let locked_dir = path.join("pkg");
+    std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = locked_dir.join(".probe");
+    if std::fs::write(&probe, "").is_ok() {
+        // The test runs with rights that ignore directory modes.
+        let _ = std::fs::remove_file(&probe);
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = remove_reusable_cache_entry_locked(&repo, &path);
+        return;
+    }
+
+    let held = ReusableWorktreeLock::try_acquire(&path, "test").unwrap();
+    let removal = remove_reusable_cache_entry_locked(&repo, &path);
+    drop(held);
+    std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(removal.is_err(), "the directory delete fails in this test");
+    assert!(
+        !reusable_audit_worktree_is_ready(&path, &identity),
+        "a partly removed snapshot must not count as ready",
+    );
+    remove_reusable_cache_entry_locked(&repo, &path).unwrap();
+}
