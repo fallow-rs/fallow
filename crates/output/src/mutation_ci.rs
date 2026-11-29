@@ -528,6 +528,9 @@ const fn reason_text(reason: MutationIncompleteReason) -> &'static str {
         MutationIncompleteReason::MutantLimit => "the run reached the mutant limit",
         MutationIncompleteReason::SampledOut => "the run tested a sample of the mutants",
         MutationIncompleteReason::TimeBudget => "the run reached its time budget",
+        MutationIncompleteReason::MutantTimeCap => {
+            "some mutants need more test time than the mutant time cap"
+        }
         MutationIncompleteReason::SkippedFiles => "the run skipped some files",
         MutationIncompleteReason::UnloadedFiles => "the test runner did not load some files",
         MutationIncompleteReason::TestFilesNotDiscovered => "the run found no test files",

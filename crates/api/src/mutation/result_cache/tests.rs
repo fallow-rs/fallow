@@ -316,6 +316,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
         undiscovered_test_files: Vec::new(),
         issues: Vec::new(),
         unretried: Vec::new(),
+        capped: BTreeMap::new(),
         timings: ScheduleTimings::default(),
         workers: 1,
         cache_keys: keys
@@ -540,6 +541,8 @@ fn each_run_option_has_a_result_key_decision() {
         // Keyed: `job_key` adds the `retry-covering:` prefix when the narrow
         // retry leaves out tests of the files.
         retry_scope: _,
+        // Not keyed: the cache never stores a mutant that the cap cut.
+        mutant_time_cap: _,
         // Keyed: `key` holds the runtime version of the companion.
         runtime: _,
         // Keyed: `key_files` adds the file to the support files.

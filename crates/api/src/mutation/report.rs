@@ -6,11 +6,11 @@ use std::fmt::Write as _;
 use fallow_engine::module_graph::ExportTestReach;
 use fallow_engine::mutation::{MutantDisposition, MutationPlan, PlannedMutant, PruneReason};
 use fallow_output::{
-    MutantEquivalenceHint, MutantLocation, MutantResult, MutantStatus, MutantTestReach,
-    MutationBaselineFailure, MutationCompletion, MutationFunctionResult, MutationIncompleteReason,
-    MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile, MutationPlanMutant,
-    MutationReport, MutationRunIssue, MutationSkippedFile, MutationStatusCounts,
-    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
+    MUTANT_TIME_CAP_REASON, MutantEquivalenceHint, MutantLocation, MutantResult, MutantStatus,
+    MutantTestReach, MutationBaselineFailure, MutationCompletion, MutationFunctionResult,
+    MutationIncompleteReason, MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile,
+    MutationPlanMutant, MutationReport, MutationRunIssue, MutationSkippedFile,
+    MutationStatusCounts, SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, TestReachClass,
 };
 use fallow_types::envelope::ToolVersion;
 use rustc_hash::FxHashSet;
@@ -183,6 +183,8 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         status: MutantStatus::Pending,
         prune_reason: prune_reason(mutant),
         pending_reason: pending_reason(mutant),
+        tests_run: None,
+        estimated_test_ms: None,
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
         killed_by: None,
@@ -200,6 +202,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         witness: None,
     };
     let scheduled = outcome.and_then(|outcome| outcome.results.get(mutant.mutant.id.as_str()));
+    let capped = outcome.and_then(|outcome| outcome.capped.get(mutant.mutant.id.as_str()));
     match (mutant.disposition, scheduled) {
         (MutantDisposition::Pruned(_), _) => MutantResult {
             status: MutantStatus::Pruned,
@@ -213,7 +216,9 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             Some(result),
         ) => MutantResult {
             status: result.status,
-            pending_reason: None,
+            pending_reason: capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned()),
+            tests_run: capped.map(|capped| capped.tests_run),
+            estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
             killing_tests: result.killing_tests.clone(),
             kill_matrix_complete: result.kill_matrix_complete,
             killed_by: result.killed_by.clone(),
@@ -319,11 +324,14 @@ pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
     let mut limit_pending = false;
     let mut sampled_pending = false;
     let mut budget_pending = false;
+    let mut capped_pending = false;
     for (mutant, result) in facts.plan.mutants.iter().zip(facts.results) {
         if result.status != MutantStatus::Pending {
             continue;
         }
-        if is_scheduled(mutant, &promoted) {
+        if result.pending_reason.as_deref() == Some(MUTANT_TIME_CAP_REASON) {
+            capped_pending = true;
+        } else if is_scheduled(mutant, &promoted) {
             budget_pending = true;
         } else if mutant.disposition == MutantDisposition::Pending {
             limit_pending = true;
@@ -339,6 +347,9 @@ pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
     }
     if budget_pending || facts.unretried {
         reasons.push(MutationIncompleteReason::TimeBudget);
+    }
+    if capped_pending {
+        reasons.push(MutationIncompleteReason::MutantTimeCap);
     }
     if !facts.plan.skipped_files.is_empty() {
         reasons.push(MutationIncompleteReason::SkippedFiles);
@@ -662,6 +673,7 @@ mod tests {
             undiscovered_test_files: Vec::new(),
             issues: Vec::new(),
             unretried: Vec::new(),
+            capped: BTreeMap::new(),
             timings: ScheduleTimings::default(),
             workers: 1,
             cache_keys: FxHashMap::default(),
@@ -767,6 +779,53 @@ mod tests {
             reasons(MutantStatus::Pending),
             vec![MutationIncompleteReason::TimeBudget],
             "a promoted mutant that did not run before the deadline is a time budget miss"
+        );
+    }
+
+    #[test]
+    fn a_mutant_over_the_time_cap_is_pending_with_its_reason_and_makes_the_run_partial() {
+        let plan = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+            ],
+            0,
+        );
+        let mut outcome = outcome(&[("m1", MutantStatus::Killed), ("m2", MutantStatus::Pending)]);
+        outcome.capped.insert(
+            "m2".to_owned(),
+            crate::mutation::scheduler::CappedMutant {
+                covering_tests: 40,
+                tests_run: 12,
+                estimated_test_ms: 600_000,
+            },
+        );
+        let results = mutant_results(&plan, Some(&outcome));
+        assert_eq!(
+            results[1].pending_reason.as_deref(),
+            Some("mutant-time-cap")
+        );
+        assert_eq!(results[1].tests_run, Some(12));
+        assert_eq!(results[1].estimated_test_ms, Some(600_000));
+        assert_eq!(results[0].pending_reason, None);
+        let summary = fallow_output::MutationSummary::from_results(&results);
+        assert_eq!(summary.mutant_time_capped, 1);
+        let completion = completion(&CompletionFacts {
+            plan: &plan,
+            results: &results,
+            baseline_failures: &[],
+            worktree_changed: false,
+            worktree_unchecked: false,
+            unretried: false,
+            unloaded_paths: &[],
+            undiscovered_test_files: &[],
+            typecheck_failed: false,
+            promoted: &outcome.promoted,
+        });
+        assert_eq!(
+            completion.reasons,
+            vec![MutationIncompleteReason::MutantTimeCap],
+            "the cap is no time budget miss"
         );
     }
 

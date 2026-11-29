@@ -143,3 +143,17 @@ pub(super) const fn retried_status(first: MutantStatus, retry: MutantStatus) -> 
         _ => MutantStatus::Flaky,
     }
 }
+
+/// The final status of a retried job from its first status and the retry.
+/// A kill by a test that the first run did not execute is no disagreement
+/// with the first run. The worker already confirmed it with a control run.
+pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> MutantStatus {
+    if first == MutantStatus::Survived
+        && retry.status == MutantStatus::Killed
+        && job.is_new_killer(retry.killed_by.as_ref())
+    {
+        MutantStatus::Killed
+    } else {
+        retried_status(first, retry.status)
+    }
+}

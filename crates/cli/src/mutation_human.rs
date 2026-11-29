@@ -302,6 +302,13 @@ fn summary_line(report: &MutationReport) -> String {
             if label == "pending" && report.summary.sampled_out > 0 {
                 let _ = write!(line, " ({} sampled out)", report.summary.sampled_out);
             }
+            if label == "pending" && report.summary.mutant_time_capped > 0 {
+                let _ = write!(
+                    line,
+                    " ({} over the mutant time cap)",
+                    report.summary.mutant_time_capped
+                );
+            }
         }
     }
     let _ = write!(line, "  {}", completion_text(report));

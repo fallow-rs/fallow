@@ -98,6 +98,10 @@ pub enum MutantStatus {
 /// out of the plan.
 pub const SAMPLED_OUT_REASON: &str = "sampled-out";
 
+/// The `pending_reason` of a mutant that reached `--mutant-time-cap` with no
+/// kill.
+pub const MUTANT_TIME_CAP_REASON: &str = "mutant-time-cap";
+
 /// The number of mutants for each status, and the mutation score.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -235,6 +239,9 @@ pub enum MutationIncompleteReason {
     SampledOut,
     /// The time budget ended before each mutant ran.
     TimeBudget,
+    /// At least one mutant reached `--mutant-time-cap` with no kill. It is
+    /// `pending` with the reason `mutant-time-cap`.
+    MutantTimeCap,
     /// The plan did not instrument at least one selected file.
     SkippedFiles,
     /// The runner never loaded at least one instrumented file that has a
@@ -426,12 +433,25 @@ pub struct MutantResult {
     /// The static rule of a `pruned` mutant, kebab-case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prune_reason: Option<String>,
-    /// Why a `pending` mutant did not run, kebab-case. Only `sampled-out` has
-    /// a reason: the `--mutants-per-line` limit left the mutant out of the
-    /// plan. A mutant that the mutant limit or the time budget left out has
+    /// Why a `pending` mutant has no final status, kebab-case.
+    /// `sampled-out`: the `--mutants-per-line` limit left the mutant out of
+    /// the plan. `mutant-time-cap`: the covering tests need more test time
+    /// than `--mutant-time-cap`, and the tests that ran inside the cap did
+    /// not kill the mutant; `tests_run` and `estimated_test_ms` give the
+    /// cost. A mutant that the mutant limit or the time budget left out has
     /// no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_reason: Option<String>,
+    /// The covering tests that ran for a `mutant-time-cap` mutant: the first
+    /// tests of its run order that fit in the cap. The length of
+    /// `covering_tests` is the count of all covering tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_run: Option<usize>,
+    /// The estimated test time of a `mutant-time-cap` mutant in
+    /// milliseconds: 1.5 times the dry-run time of each covering test and
+    /// the setup time of their test files. The cap compares this value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_test_ms: Option<u64>,
     /// The test that killed the mutant in this run. Absent for a kill by an
     /// error outside a test.
     ///
@@ -685,6 +705,9 @@ pub struct MutationSummary {
     /// The `pending` mutants that the `--mutants-per-line` limit left out of
     /// the plan. They are part of `counts.pending`.
     pub sampled_out: usize,
+    /// The `pending` mutants that reached `--mutant-time-cap` with no kill.
+    /// They are part of `counts.pending`.
+    pub mutant_time_capped: usize,
 }
 
 impl MutationSummary {
@@ -693,13 +716,15 @@ impl MutationSummary {
     pub fn from_results(results: &[MutantResult]) -> Self {
         let mut counts = MutationStatusCounts::default();
         let (mut covered, mut uncovered) = (0usize, 0usize);
-        let mut sampled_out = 0usize;
+        let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         for result in results {
             counts.add(result.status);
-            if result.status == MutantStatus::Pending
-                && result.pending_reason.as_deref() == Some(SAMPLED_OUT_REASON)
-            {
-                sampled_out += 1;
+            if result.status == MutantStatus::Pending {
+                match result.pending_reason.as_deref() {
+                    Some(SAMPLED_OUT_REASON) => sampled_out += 1,
+                    Some(MUTANT_TIME_CAP_REASON) => mutant_time_capped += 1,
+                    _ => {}
+                }
             }
             match result.status {
                 MutantStatus::NoCoverage => uncovered += 1,
@@ -723,6 +748,7 @@ impl MutationSummary {
             score: counts.score(),
             coverage: ratio(covered, covered + uncovered),
             sampled_out,
+            mutant_time_capped,
         }
     }
 }
@@ -1694,6 +1720,8 @@ mod tests {
             status,
             prune_reason: None,
             pending_reason: None,
+            tests_run: None,
+            estimated_test_ms: None,
             killing_tests: Vec::new(),
             kill_matrix_complete: false,
             killed_by: None,
@@ -1842,6 +1870,8 @@ mod tests {
             status: MutantStatus::NoCoverage,
             prune_reason: None,
             pending_reason: None,
+            tests_run: None,
+            estimated_test_ms: None,
             killing_tests: Vec::new(),
             kill_matrix_complete: false,
             killed_by: None,
@@ -1904,6 +1934,8 @@ mod tests {
             status: MutantStatus::Flaky,
             prune_reason: None,
             pending_reason: None,
+            tests_run: None,
+            estimated_test_ms: None,
             killing_tests: Vec::new(),
             kill_matrix_complete: false,
             killed_by: None,

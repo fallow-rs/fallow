@@ -354,7 +354,7 @@
       "section": "commands",
       "row": "mutation",
       "column": "Key Flags",
-      "seed": "`--all`, `--plan`, `--max-mutants`, `--mutants-per-line`, `--function-scope`, `--time-budget`, `--concurrency`, `--runtime`"
+      "seed": "`--all`, `--plan`, `--max-mutants`, `--mutants-per-line`, `--function-scope`, `--time-budget`, `--mutant-time-cap`, `--concurrency`"
     },
     {
       "section": "commands",

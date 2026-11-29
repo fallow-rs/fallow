@@ -34942,6 +34942,11 @@
         },
         {
           "type": "string",
+          "const": "mutant-time-cap",
+          "description": "At least one mutant reached `--mutant-time-cap` with no kill. It is\n`pending` with the reason `mutant-time-cap`."
+        },
+        {
+          "type": "string",
           "const": "skipped-files",
           "description": "The plan did not instrument at least one selected file."
         },
@@ -35172,7 +35177,21 @@
             "string",
             "null"
           ],
-          "description": "Why a `pending` mutant did not run, kebab-case. Only `sampled-out` has\na reason: the `--mutants-per-line` limit left the mutant out of the\nplan. A mutant that the mutant limit or the time budget left out has\nno reason."
+          "description": "Why a `pending` mutant has no final status, kebab-case.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the covering tests need more test time\nthan `--mutant-time-cap`, and the tests that ran inside the cap did\nnot kill the mutant; `tests_run` and `estimated_test_ms` give the\ncost. A mutant that the mutant limit or the time budget left out has\nno reason."
+        },
+        "tests_run": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The covering tests that ran for a `mutant-time-cap` mutant: the first\ntests of its run order that fit in the cap. The length of\n`covering_tests` is the count of all covering tests."
+        },
+        "estimated_test_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The estimated test time of a `mutant-time-cap` mutant in\nmilliseconds: 1.5 times the dry-run time of each covering test and\nthe setup time of their test files. The cap compares this value."
         },
         "killed_by": {
           "type": [
@@ -35376,11 +35395,16 @@
         "sampled_out": {
           "type": "integer",
           "description": "The `pending` mutants that the `--mutants-per-line` limit left out of\nthe plan. They are part of `counts.pending`."
+        },
+        "mutant_time_capped": {
+          "type": "integer",
+          "description": "The `pending` mutants that reached `--mutant-time-cap` with no kill.\nThey are part of `counts.pending`."
         }
       },
       "required": [
         "counts",
-        "sampled_out"
+        "sampled_out",
+        "mutant_time_capped"
       ],
       "description": "The totals of a run."
     },

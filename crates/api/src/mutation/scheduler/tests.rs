@@ -312,6 +312,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         reach: None,
         journal: None,
         retry_scope: RetryScope::File,
+        mutant_time_cap: None,
     }
 }
 
@@ -459,13 +460,14 @@ fn a_time_budget_starts_the_job_with_the_cheapest_tests_first() {
 }
 
 #[test]
-fn without_a_time_budget_the_jobs_keep_the_plan_order() {
+fn without_a_time_budget_the_cheapest_job_runs_first() {
+    // m1 has t1 (2 ms), m2 has t1 and t2 (102 ms).
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
     ));
     run_schedule(&spawner, &plan(&["m2", "m1"]), &config(1)).expect("run");
-    assert_eq!(mutant_run_order(&spawner), ["m2", "m1"]);
+    assert_eq!(mutant_run_order(&spawner), ["m1", "m2"]);
 }
 
 #[test]
@@ -2430,9 +2432,14 @@ fn t2_fails_with_message_in_control(run: &RunRequest) -> Response {
     Response::Run(result)
 }
 
-/// t1 hits m1, and t2 hits m2 only.
+/// t1 hits m1, and t2 hits m2 only. t2 is the faster test, so the job of
+/// m2 runs first.
 fn split_dry() -> DryRunResult {
     DryRunResult {
+        tests: vec![
+            test("t1", 100.0, TestStatus::Pass),
+            test("t2", 2.0, TestStatus::Pass),
+        ],
         hits: BTreeMap::from([
             (tid("t1"), vec!["m1".to_owned()]),
             (tid("t2"), vec!["m2".to_owned()]),
@@ -3571,3 +3578,5 @@ mod kill_order_tests;
 mod reach_select_tests;
 #[path = "retry_order_tests.rs"]
 mod retry_order_tests;
+#[path = "time_cap_tests.rs"]
+mod time_cap_tests;

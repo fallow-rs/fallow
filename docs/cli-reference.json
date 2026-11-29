@@ -8826,6 +8826,33 @@
           "negated_by": null
         },
         {
+          "id": "mutant_time_cap",
+          "long": "--mutant-time-cap",
+          "short": null,
+          "aliases": [],
+          "value_name": "DURATION",
+          "value_names": [
+            "DURATION"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "The cap of the estimated test time of one mutant, for example `90s` or `10m`, or `off` (default: `3m`, and `off` with `--kill-matrix`). The estimate is 1.5 times the dry-run test time of the covering tests and the setup time of their files, not wall time. A wider mutant runs only the first tests up to the cap; with no kill it is `pending` with the reason `mutant-time-cap`. Overrides `mutation.mutantTimeCap`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Run",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "concurrency",
           "long": "--concurrency",
           "short": null,

@@ -162,6 +162,14 @@ pub struct MutationArgs {
     /// The others are `pending`.
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
     pub time_budget: Option<String>,
+    /// The cap of the estimated test time of one mutant, for example `90s`
+    /// or `10m`, or `off` (default: `3m`, and `off` with `--kill-matrix`).
+    /// The estimate is 1.5 times the dry-run test time of the covering tests
+    /// and the setup time of their files, not wall time. A wider mutant runs
+    /// only the first tests up to the cap; with no kill it is `pending` with
+    /// the reason `mutant-time-cap`. Overrides `mutation.mutantTimeCap`.
+    #[arg(long, value_name = "DURATION", help_heading = "Run")]
+    pub mutant_time_cap: Option<String>,
     /// The number of mutation runner processes (default: half the logical cores).
     #[arg(long, value_name = "N", help_heading = "Run")]
     pub concurrency: Option<usize>,
@@ -464,6 +472,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         })?),
         None => None,
     };
+    let mutant_time_cap = mutant_time_cap(input)?;
     let runner_timeout = match input.args.setup_timeout.as_deref() {
         Some(text) => Some(parse_duration(text).ok_or_else(|| {
             input_error(
@@ -548,6 +557,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         },
         reach_selection: reach_selection(input)?,
         retry_scope: retry_scope(input),
+        mutant_time_cap,
     })
 }
 
@@ -1061,6 +1071,30 @@ fn reach_selection(
         ));
     }
     Ok(mode)
+}
+
+/// The mutant time cap of the run: the flag, else the config key, else the
+/// default.
+fn mutant_time_cap(
+    input: &MutationCliInput<'_>,
+) -> Result<fallow_api::mutation::MutantTimeCap, ProgrammaticError> {
+    use fallow_api::mutation::MutantTimeCap;
+    let (text, name) = match (&input.args.mutant_time_cap, &input.config.mutant_time_cap) {
+        (Some(text), _) => (text.as_str(), "--mutant-time-cap"),
+        (None, Some(text)) => (text.as_str(), "mutation.mutantTimeCap"),
+        (None, None) => return Ok(MutantTimeCap::Default),
+    };
+    if text.trim() == "off" {
+        return Ok(MutantTimeCap::Off);
+    }
+    parse_duration(text)
+        .map(MutantTimeCap::Limit)
+        .ok_or_else(|| {
+            input_error(
+                format!("{name} `{text}` is not a duration such as 90s or 3m, or `off`"),
+                "mutation.mutantTimeCap",
+            )
+        })
 }
 
 /// The retry scope of the run: the flag, else the config key, else `file`.

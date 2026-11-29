@@ -232,6 +232,17 @@ fn mutant_result(
     Value::Object(result)
 }
 
+/// Why a `pending` mutant has no final status.
+fn pending_text(mutant: &SavedMutant) -> String {
+    match (mutant.pending_reason.as_deref(), mutant.tests_run) {
+        (Some(fallow_output::MUTANT_TIME_CAP_REASON), Some(ran)) => format!(
+            "Mutant time cap: {ran} of {} covering tests ran with no kill.",
+            mutant.covering_tests.len()
+        ),
+        _ => "The mutant did not run: the mutant limit or the time budget ended first.".to_owned(),
+    }
+}
+
 /// The schema status of a Fallow status, with the reason for each status that
 /// the schema has no exact name for. `flaky`, `pruned`, `equivalent` and
 /// `not_killed_by_target` are `Ignored`, so they never count as a kill or a
@@ -289,13 +300,7 @@ fn schema_status(mutant: &SavedMutant, status: MutantStatus) -> (&'static str, O
                     .to_owned(),
             ),
         ),
-        MutantStatus::Pending => (
-            "Pending",
-            Some(
-                "The mutant did not run: the mutant limit or the time budget ended first."
-                    .to_owned(),
-            ),
-        ),
+        MutantStatus::Pending => ("Pending", Some(pending_text(mutant))),
     }
 }
 

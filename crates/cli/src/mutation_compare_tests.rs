@@ -44,6 +44,8 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
         status,
         prune_reason: None,
         pending_reason: None,
+        tests_run: None,
+        estimated_test_ms: None,
         killed_by: None,
         killing_tests: Vec::new(),
         kill_matrix_complete: false,

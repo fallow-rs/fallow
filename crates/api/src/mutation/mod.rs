@@ -168,6 +168,39 @@ pub enum ReachSelectionMode {
     Check,
 }
 
+/// The cap of the estimated test time of one mutant (issue #5501). A mutant
+/// whose covering tests need more runs only the first tests of its run order
+/// up to the cap. With no kill it is `pending` with the reason
+/// `mutant-time-cap`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MutantTimeCap {
+    /// [`DEFAULT_MUTANT_TIME_CAP`], and no cap in a `--kill-matrix` run: a
+    /// capped mutant gives no complete kill evidence.
+    #[default]
+    Default,
+    /// No cap.
+    Off,
+    /// The given cap.
+    Limit(Duration),
+}
+
+/// The default cap of the estimated test time of one mutant: 1.5 times the
+/// dry-run time of its covering tests and the setup time of their files.
+pub const DEFAULT_MUTANT_TIME_CAP: Duration = Duration::from_secs(180);
+
+impl MutantTimeCap {
+    /// The cap of a run, `None` for no cap.
+    #[must_use]
+    pub const fn resolve(self, kill_matrix: bool) -> Option<Duration> {
+        match self {
+            Self::Default if kill_matrix => None,
+            Self::Default => Some(DEFAULT_MUTANT_TIME_CAP),
+            Self::Off => None,
+            Self::Limit(cap) => Some(cap),
+        }
+    }
+}
+
 /// The tests of the retry that confirms a survivor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -383,4 +416,6 @@ pub struct MutationRunOptions {
     /// The tests of the retry that confirms a survivor. The default is
     /// [`RetryScope::File`].
     pub retry_scope: RetryScope,
+    /// The cap of the estimated test time of one mutant.
+    pub mutant_time_cap: MutantTimeCap,
 }
