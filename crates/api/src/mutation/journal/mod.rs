@@ -10,8 +10,8 @@
 //! each line with one write call and flushes it to disk. A read ignores a
 //! line that does not parse, for example a last line that an interrupt cut.
 //!
-//! Only a `killed` result and a `survived` result that a retry confirmed are
-//! final. A run without `--resume` starts a new journal. A run with
+//! Only a `killed` result, a `survived` result that a retry confirmed, and a
+//! `not_killed_by_target` result of the target-first mode are final. A run without `--resume` starts a new journal. A run with
 //! `--resume` keeps the valid lines of a matching journal and appends to
 //! them. The journal does not depend on `--no-cache`.
 
@@ -196,7 +196,10 @@ struct Line {
 
 /// True for a status that the journal keeps as final.
 const fn is_final(status: MutantStatus) -> bool {
-    matches!(status, MutantStatus::Killed | MutantStatus::Survived)
+    matches!(
+        status,
+        MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
+    )
 }
 
 /// A journal whose header does not match the current run.

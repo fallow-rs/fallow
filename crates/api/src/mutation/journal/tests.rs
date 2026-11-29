@@ -398,3 +398,27 @@ fn the_default_retry_scope_keeps_the_header_line() {
     .unwrap();
     assert!(narrow.contains(r#""retry_scope":"covering""#), "{narrow}");
 }
+
+/// In the target-first mode, a mutant that no target kills is final: the
+/// scheduler journals it and the result cache stores it. A resume must not
+/// run it again.
+#[test]
+fn a_resume_keeps_a_mutant_that_no_target_kills() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = open(dir.path(), &header(), false).unwrap();
+    let not_killed = CachedResult {
+        status: MutantStatus::NotKilledByTarget,
+        killing_tests: Vec::new(),
+        kill_matrix_complete: false,
+        killed_by: None,
+        duration_ms: Some(7),
+    };
+    first.journal.append("m1", "targets-first:k1", &not_killed);
+    drop(first);
+
+    let resumed = open(dir.path(), &header(), true).unwrap();
+    assert_eq!(
+        resumed.journal.resumed("m1", "targets-first:k1"),
+        Some(not_killed)
+    );
+}
