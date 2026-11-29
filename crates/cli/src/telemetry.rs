@@ -1945,11 +1945,10 @@ fn trim_spool_if_oversized(path: &Path) {
 /// change.
 fn rewrite_spool(path: &Path, lines: &[&str]) -> Option<String> {
     if lines.is_empty() {
-        return match std::fs::remove_file(path) {
-            Ok(()) => Some(String::new()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
-            Err(_) => None,
-        };
+        let removed = std::fs::remove_file(path);
+        return removed
+            .map_or_else(|err| err.kind() == std::io::ErrorKind::NotFound, |()| true)
+            .then(String::new);
     }
     let parent = path.parent()?;
     let mut body = String::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
