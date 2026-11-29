@@ -2287,10 +2287,15 @@ The outline of a file sorts its top-level statements into five groups:
   second binding of one name, changes the skeleton.
 
 The outline also lists the exported names, the imported name and the source
-of each import, the names that the re-exports forward, and the code that can
-read each export of a module: a dynamic import, a `require` call,
-`import.meta.glob`, `importActual`, the `importOriginal` argument of a mock
-factory, and `export * as ns`.
+of each import, the names that the re-exports forward, each use of a
+namespace import with the member that it reads, the export names that code
+takes from a dynamic import (`const { a } = await import('./m')`,
+`import('./m').then(({ a }) => ...)`), and the code that can read each
+export of a module: another dynamic import, a `require` call,
+`import m = require()`, `import.meta.glob`, `importActual`, a mock factory
+with a parameter, the `exports` and `module` objects, `eval`, a call of
+`Function`, and `export * as ns`. Such code for a `node:` module does not
+count.
 
 Comments do not count. Each outer function gets a key that stays the same
 when other code moves (the name of its declaration, or the hash of the
@@ -2355,13 +2360,19 @@ Code that T runs can read export `N` of a module only through one of these:
 
 - an import of `N` from any module, which module code or a function that T
   entered names, in a file that T loaded;
-- a re-export that forwards `N`, in a file that T loaded;
-- a namespace import (not of a Node built-in module), which module code or
-  a function that T entered names;
+- a re-export of a loaded file that forwards `N` as `M`, when code that T
+  runs can read `M`;
+- a namespace import (not of a `node:` module) whose member `N`, or whose
+  whole object, module code or a function that T entered uses;
+- a dynamic import that takes `N` apart, in module code or in a function
+  that T entered;
 - code that reads each export of a module (see the outline above), in module
   code or in a function that T entered;
-- the test file itself, which has no probes, so each part of it counts;
-- a reached script file without probes, such as a component file.
+- each of these in the test file or in a reached script file without probes
+  (a file that the runner config also loads). Such a file has no record of
+  what ran, so each part of it counts. A file without an outline, such as a
+  component file, reads each export;
+- an export named `then`, because a module runner awaits a module object.
 
 The rule does not resolve the source of an import, so an import of `N` from
 each module counts. A module scope is private, and each other way to get a
