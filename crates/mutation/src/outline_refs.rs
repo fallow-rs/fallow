@@ -22,8 +22,25 @@ pub struct References {
     /// export names that it reads.
     pub reads: Vec<(u32, String)>,
     /// The offset of each name that is the object of a static member
-    /// (`ns.a`), with the member name.
+    /// (`ns.a`) or of a pattern (`const { a } = ns`), with each member name.
     pub members: Vec<(u32, String)>,
+    /// The depth of the mock factories of a `node:` module around the
+    /// current node.
+    builtin_mocks: u32,
+}
+
+/// True when the first argument of `call` is a `node:` specifier.
+fn names_builtin(call: &oxc_ast::ast::CallExpression<'_>) -> bool {
+    matches!(
+        call.arguments.first(),
+        Some(Argument::StringLiteral(literal))
+            if literal.value.as_str().is_some_and(|value| value.starts_with("node:"))
+    )
+}
+
+/// True when the pattern at `offset` named no member, as in `const {} = ns`.
+fn names_is_empty_guard(members: &[(u32, String)], offset: u32) -> bool {
+    !members.iter().any(|(at, _)| *at == offset)
 }
 
 /// The export names that an object pattern takes, or `None` when a rest
@@ -141,7 +158,8 @@ const LOAD_MEMBERS: [&str; 7] = [
 
 impl<'a> Visit<'a> for References {
     fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
-        if self.types == 0 && LOAD_NAMES.contains(&it.name.as_str()) {
+        let original = self.builtin_mocks > 0 && it.name == "importOriginal";
+        if self.types == 0 && !original && LOAD_NAMES.contains(&it.name.as_str()) {
             self.loads.push(it.span.start);
         }
         self.names
@@ -149,6 +167,18 @@ impl<'a> Visit<'a> for References {
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        // `const { a } = ns` reads only `a` of the object.
+        if let (Some(Expression::Identifier(object)), BindingPattern::ObjectPattern(pattern)) = (
+            it.init.as_ref().map(Expression::without_parentheses),
+            &it.id,
+        ) && let Some(names) = pattern_names(pattern)
+        {
+            self.members
+                .extend(names.into_iter().map(|name| (object.span.start, name)));
+            if names_is_empty_guard(&self.members, object.span.start) {
+                self.members.push((object.span.start, "*".to_owned()));
+            }
+        }
         let Some((import, names)) = destructured_import(it) else {
             oxc_ast_visit::walk::walk_variable_declarator(self, it);
             return;
@@ -165,7 +195,14 @@ impl<'a> Visit<'a> for References {
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
-        self.loads.push(it.span.start);
+        let builtin = matches!(
+            &it.source,
+            Expression::StringLiteral(literal)
+                if literal.value.as_str().is_some_and(|value| value.starts_with("node:"))
+        );
+        if !builtin {
+            self.loads.push(it.span.start);
+        }
         oxc_ast_visit::walk::walk_import_expression(self, it);
     }
 
@@ -190,8 +227,16 @@ impl<'a> Visit<'a> for References {
         if let Expression::StaticMemberExpression(member) = it.callee.without_parentheses() {
             let property = member.property.name.as_str();
             let factory = MOCK_MEMBERS.contains(&property) && mock_gets_original(it);
-            if factory || LOAD_MEMBERS.contains(&property) {
+            if (factory || LOAD_MEMBERS.contains(&property)) && !names_builtin(it) {
                 self.loads.push(it.span.start);
+            }
+            if factory && names_builtin(it) {
+                // The factory of a `node:` module gets that module, not a
+                // project module.
+                self.builtin_mocks += 1;
+                oxc_ast_visit::walk::walk_call_expression(self, it);
+                self.builtin_mocks -= 1;
+                return;
             }
         }
         oxc_ast_visit::walk::walk_call_expression(self, it);

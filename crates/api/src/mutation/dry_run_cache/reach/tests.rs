@@ -925,3 +925,35 @@ fn a_namespace_member_reads_only_its_name() {
         assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
     }
 }
+
+#[test]
+fn reads_of_node_modules_and_namespace_patterns_name_their_exports() {
+    for (test_text, expected) in [
+        (
+            "vi.mock('node:timers/promises', async (importOriginal) => ({ ...(await importOriginal()) }));\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+        (
+            "test('b', async () => { const fs = await import('node:fs'); fs.readFileSync; });\nimport { b } from './index';\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\nconst { b } = all;\ntype Shape = typeof all.c;\n",
+            Ok(()),
+        ),
+        (
+            "import * as all from './index';\nconst { c } = all;\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "import * as all from './index';\nconst { b, ...rest } = all;\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+    ] {
+        let mut run = Run::new();
+        run.write(TEST, test_text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{test_text}");
+    }
+}

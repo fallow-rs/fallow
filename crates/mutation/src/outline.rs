@@ -622,7 +622,7 @@ struct Builder<'s, 'b> {
     reads: Vec<(u32, String)>,
     /// The static member of each name that is the object of one, by the
     /// offset of the name.
-    members: BTreeMap<u32, String>,
+    members: BTreeMap<u32, Vec<String>>,
     skeleton_reads: BTreeSet<String>,
     /// The count of module code statements so far.
     code: u32,
@@ -682,9 +682,14 @@ impl Builder<'_, '_> {
                     .get(name)
                     .is_some_and(|import| import.name == "*")
             })
-            .map(|(offset, name, _)| {
-                let member = self.members.get(offset).map_or("*", String::as_str);
-                (name.clone(), member.to_owned())
+            // A type position is no use at run time.
+            .filter(|(_, _, value)| *value)
+            .flat_map(|(offset, name, _)| {
+                let members = self
+                    .members
+                    .get(offset)
+                    .map_or_else(|| vec!["*".to_owned()], Clone::clone);
+                members.into_iter().map(|member| (name.clone(), member))
             })
             .collect();
         uses.into_iter().collect()
@@ -968,7 +973,10 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
     loads.sort_unstable();
     let mut reads = references.reads;
     reads.sort_unstable();
-    let members = references.members.into_iter().collect();
+    let mut members: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (offset, member) in references.members {
+        members.entry(offset).or_default().push(member);
+    }
     let value_imports = value_imports(program);
     let masker = masker(program, source);
     let mut skeleton = Xxh3::new();
