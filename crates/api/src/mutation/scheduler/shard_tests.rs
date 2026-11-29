@@ -153,7 +153,11 @@ fn a_job_over_two_shares_gets_a_companion_for_the_files_of_the_jobs() {
 
     assert_eq!(status(&outcome, "m3"), MutantStatus::Killed);
     let dry = dry_runs(&spawner);
-    let later: Vec<Vec<String>> = dry.iter().skip(2).map(|(_, files)| files.clone()).collect();
+    let later: Vec<Vec<String>> = dry
+        .iter()
+        .filter(|(index, _)| *index >= 2)
+        .map(|(_, files)| files.clone())
+        .collect();
     assert_eq!(
         later,
         vec![vec![
@@ -348,4 +352,79 @@ fn a_run_result_that_the_scheduler_rejects_still_counts_its_worker_mode() {
     assert!(mutant_runs > 0);
     let counts = outcome.worker_modes.expect("the runs stated a mode");
     assert_eq!(counts.shared.runs, mutant_runs);
+}
+
+/// Eight test files where the dry run of `test/f0.test.ts` ends only after
+/// the 6 files outside its batch (`f0` and `f4`) dry-ran, so the companion
+/// of `f0` stays busy while the queue empties, on a fast and on a loaded
+/// host. With fixed shares, the wait ends at its 10 s limit.
+fn queue_spawner() -> (FakeSpawner, Vec<String>) {
+    let files: Vec<String> = (0..8)
+        .map(|index| format!("test/f{index}.test.ts"))
+        .collect();
+    let listed = files.clone();
+    let others = files.len() - 1;
+    let done = Arc::new((Mutex::new(0_usize), std::sync::Condvar::new()));
+    let spawner = FakeSpawner::new(move |_, request| match request {
+        Request::Init(_) => {
+            let Response::Ready(mut ready) = ready(VITEST_CAPS, "5.0.4") else {
+                unreachable!("ready gives a ready response");
+            };
+            ready.test_files.clone_from(&listed);
+            Ok(Response::Ready(ready))
+        }
+        Request::DryRun { test_files } => {
+            let (count, changed) = &*done;
+            let mut count = count.lock().expect("count");
+            if test_files.iter().any(|file| file == "test/f0.test.ts") {
+                let deadline = Duration::from_secs(10);
+                count = changed
+                    .wait_timeout_while(count, deadline, |count| *count < others - 1)
+                    .expect("count")
+                    .0;
+            }
+            *count += test_files.len();
+            changed.notify_all();
+            drop(count);
+            Ok(Response::DryRun(dry_of(test_files, None)))
+        }
+        _ => Err(LinkFault::Protocol("no response".to_owned())),
+    });
+    (spawner, files)
+}
+
+#[test]
+fn a_free_companion_takes_the_files_that_a_slow_companion_did_not_start() {
+    let (spawner, files) = queue_spawner();
+    let plan = SchedulePlan {
+        test_files: files.clone(),
+        file_test_files: BTreeMap::from([("src/a.ts".to_owned(), files.clone())]),
+        ..plan(&["m1"])
+    };
+    let outcome = run_schedule(&spawner, &plan, &config(2)).expect("run");
+
+    let dry = dry_runs(&spawner);
+    let slow: Vec<String> = dry
+        .iter()
+        .filter(|(index, _)| {
+            dry.iter().any(|(slow, files)| {
+                slow == index && files.iter().any(|file| file == "test/f0.test.ts")
+            })
+        })
+        .flat_map(|(_, files)| files.clone())
+        .collect();
+    assert_eq!(
+        slow,
+        vec!["test/f0.test.ts".to_owned(), "test/f4.test.ts".to_owned()],
+        "the slow companion dry-runs only its first batch, whose files are far apart in the sorted list: {dry:?}"
+    );
+    let mut each: Vec<String> = dry.iter().flat_map(|(_, files)| files.clone()).collect();
+    each.sort();
+    assert_eq!(each, files, "each file dry-runs once");
+    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        outcome.test_files.len(),
+        files.len(),
+        "the merged dry run holds each file"
+    );
 }

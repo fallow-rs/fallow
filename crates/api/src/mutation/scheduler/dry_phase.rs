@@ -1,9 +1,11 @@
 //! The dry run and the self-check before the mutant runs.
 //!
-//! The dry run divides the test files over up to `concurrency` companions,
-//! and each companion dry-runs its share at the same time. Each companion
-//! then starts the mutant phase with the tests of its share, so no companion
-//! dry-runs a file again for a job that its share holds.
+//! The dry run gives the test files to up to `concurrency` companions at the
+//! same time. Each companion takes the files in batches from one queue, so a
+//! companion with slow files does not decide the wall time while another
+//! companion waits. The share of a companion is each file of its batches.
+//! Each companion then starts the mutant phase with the tests of its share,
+//! so no companion dry-runs a file again for a job that its share holds.
 
 use super::reach_select::take_probes;
 use super::*;
@@ -45,17 +47,67 @@ pub(super) fn phase_files(jobs: &[Job]) -> Vec<String> {
     files
 }
 
-/// Divides `files` round robin into at most `count` shares, each sorted.
-pub(super) fn share_files(files: &[String], count: usize) -> Vec<Vec<String>> {
-    let count = count.clamp(1, files.len().max(1));
-    let mut shares = vec![Vec::new(); count];
-    for (index, file) in files.iter().enumerate() {
-        shares[index % count].push(file.clone());
+/// The size of the next batch: a part of the `remaining` files that shrinks
+/// with the queue, so the first batches have little overhead and the last
+/// batches leave little wait at the end.
+fn batch_len(remaining: usize, companions: usize) -> usize {
+    remaining.div_ceil(2 * companions).max(1)
+}
+
+/// The test files of the dry run, in batches for `companions` companions.
+/// The first batch of each companion is fixed, so each companion has at
+/// least one file. The other batches go to the first free companion.
+///
+/// A batch takes files that are far apart in the sorted list: the files of
+/// one folder often have similar durations, so a batch of neighbors can hold
+/// each slow file of a folder.
+struct FileQueue {
+    order: Vec<String>,
+    companions: usize,
+    /// The start of the first file that no batch holds yet.
+    next: Mutex<usize>,
+    /// True when a batch failed: then no companion takes a new batch.
+    stop: AtomicBool,
+}
+
+impl FileQueue {
+    fn new(files: &[String], companions: usize) -> Self {
+        let stride = 2 * companions;
+        let order = (0..stride)
+            .flat_map(|first| files.iter().skip(first).step_by(stride).cloned())
+            .collect();
+        Self {
+            order,
+            companions,
+            next: Mutex::new(0),
+            stop: AtomicBool::new(false),
+        }
     }
-    for share in &mut shares {
-        share.sort_unstable();
+
+    /// The fixed first batch of each companion. The queue holds at least
+    /// one file for each companion.
+    fn first_batches(&self) -> Vec<&[String]> {
+        std::iter::from_fn(|| self.take())
+            .take(self.companions)
+            .collect()
     }
-    shares
+
+    /// The next batch, or `None` when the queue is empty or stopped.
+    fn take(&self) -> Option<&[String]> {
+        if self.stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        let range = {
+            let mut next = self.next.lock().ok()?;
+            let start = *next;
+            if start >= self.order.len() {
+                return None;
+            }
+            *next = start + batch_len(self.order.len() - start, self.companions);
+            start..*next
+        };
+        Some(&self.order[range])
+    }
 }
 
 /// The test files of one dry-run share, with the facts that the runner gives
@@ -125,10 +177,51 @@ fn run_share(
     ))
 }
 
+/// The dry run of the batches of one companion: its first batch, then each
+/// batch that it takes from `queue`. Gives the companion, its sorted files,
+/// the merged dry run of its batches, its busy time and its probes. A fault
+/// stops the queue for each companion.
+fn run_companion(
+    spawner: &dyn CompanionSpawner,
+    link: Option<Box<dyn CompanionLink>>,
+    first: &[String],
+    (queue, dry_files): (&FileQueue, &[String]),
+    config: &ScheduleConfig,
+) -> Result<(Box<dyn CompanionLink>, ShareFacts, DryRunResult), ScheduleError> {
+    let stopped = |error: ScheduleError| {
+        queue.stop.store(true, Ordering::SeqCst);
+        error
+    };
+    let (mut link, dry, mut took, probes) =
+        run_share(spawner, link, first, config).map_err(stopped)?;
+    let mut files = first.to_vec();
+    let mut results = vec![dry];
+    let mut batch_probes = vec![probes];
+    while let Some(batch) = queue.take() {
+        let (next, dry, batch_took, probes) =
+            run_share(spawner, Some(link), batch, config).map_err(stopped)?;
+        link = next;
+        files.extend_from_slice(batch);
+        results.push(dry);
+        batch_probes.push(probes);
+        took += batch_took;
+    }
+    files.sort_unstable();
+    let dry = merge_dry_runs(results, dry_files);
+    let probes = if config.reach.is_some() {
+        ShareProbes::joined(batch_probes, None)
+    } else {
+        ShareProbes::default()
+    };
+    let facts = ShareFacts::of(&files, &dry, took, probes);
+    Ok((link, facts, dry))
+}
+
 /// Dry-runs `dry_files` on `primary` and on up to `concurrency - 1` more
-/// companions. A fault of any share stops the run, as a fault of the first
-/// companion does. With `partial`, `dry_files` are not each test file of the
-/// run, so a single share records its files as its loaded files.
+/// companions, which take the files in batches from one queue. A fault of
+/// any batch stops the run, as a fault of the first companion does. With
+/// `partial`, `dry_files` are not each test file of the run, so a single
+/// companion records its files as its loaded files.
 pub(super) fn dry_phase(
     spawner: &dyn CompanionSpawner,
     primary: Box<dyn CompanionLink>,
@@ -136,8 +229,8 @@ pub(super) fn dry_phase(
     config: &ScheduleConfig,
     partial: bool,
 ) -> Result<DryPhase, ScheduleError> {
-    let shares = share_files(dry_files, config.concurrency);
-    if shares.len() == 1 {
+    let companions = config.concurrency.clamp(1, dry_files.len().max(1));
+    if companions == 1 {
         let (link, result, serial, probes) = run_share(spawner, Some(primary), dry_files, config)?;
         let mut loaded = partial.then(|| dry_files.to_vec());
         if let Some(loaded) = &mut loaded {
@@ -157,44 +250,48 @@ pub(super) fn dry_phase(
             shares,
         });
     }
+    let queue = FileQueue::new(dry_files, companions);
+    let first = queue.first_batches();
     let mut primary = Some(primary);
-    let runs: Vec<ShareRun> = std::thread::scope(|scope| {
-        let handles: Vec<_> = shares
+    let runs = std::thread::scope(|scope| {
+        let queue = &queue;
+        let handles: Vec<_> = first
             .iter()
-            .map(|files| {
+            .map(|batch| {
                 let link = primary.take();
-                scope.spawn(move || run_share(spawner, link, files, config))
+                scope.spawn(move || run_companion(spawner, link, batch, (queue, dry_files), config))
             })
             .collect();
         handles
             .into_iter()
             .map(|handle| {
                 handle.join().unwrap_or_else(|_| {
+                    queue.stop.store(true, Ordering::SeqCst);
                     Err(setup_error(
                         "dry_run",
                         &LinkFault::Protocol("the dry-run thread stopped".to_owned()),
                     ))
                 })
             })
-            .collect()
+            .collect::<Vec<_>>()
     });
     let mut links = Vec::new();
     let mut results = Vec::new();
     let mut facts = Vec::new();
     let mut serial = Duration::ZERO;
     let mut error = None;
-    for (run, files) in runs.into_iter().zip(shares) {
+    for run in runs {
         match run {
-            Ok((link, dry, took, probes)) => {
-                facts.push(ShareFacts::of(&files, &dry, took, probes));
+            Ok((link, share, dry)) => {
+                serial += share.took;
                 links.push(WarmLink {
                     link,
                     known: FxHashSet::default(),
-                    loaded: Some(files),
+                    loaded: Some(share.files.clone()),
                     unproven: FxHashMap::default(),
                 });
+                facts.push(share);
                 results.push(dry);
-                serial += took;
             }
             Err(fault) => {
                 error.get_or_insert(fault);
