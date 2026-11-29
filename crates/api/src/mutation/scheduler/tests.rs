@@ -14,6 +14,21 @@ fn passing_control(run: &RunRequest) -> Response {
     run_result(run, RunStatus::Survived, None)
 }
 
+/// The default answer of a control run. The load check of a timeout (the
+/// only control run with bail) passes in the full timeout, as on a loaded
+/// host, so a timeout keeps its doubled retry unless a test asks for a fast
+/// check.
+fn default_control(run: &RunRequest) -> Response {
+    let Response::Run(result) = passing_control(run) else {
+        unreachable!("passing_control gives a run response")
+    };
+    let duration_ms = run.bail.then_some(run.timeout_ms as f64);
+    Response::Run(RunResult {
+        duration_ms: duration_ms.or(result.duration_ms),
+        ..result
+    })
+}
+
 struct FakeLink {
     index: usize,
     script: Arc<Script>,
@@ -80,7 +95,7 @@ impl FakeSpawner {
             waits: Arc::new(Mutex::new(Vec::new())),
             integrity: None,
             respawn_dry_run: None,
-            control: Arc::new(|_, run| Ok(passing_control(run))),
+            control: Arc::new(|_, run| Ok(default_control(run))),
             controls: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -3580,3 +3595,5 @@ mod reach_select_tests;
 mod retry_order_tests;
 #[path = "time_cap_tests.rs"]
 mod time_cap_tests;
+#[path = "timeout_check_tests.rs"]
+mod timeout_check_tests;

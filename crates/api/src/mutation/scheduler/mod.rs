@@ -38,6 +38,7 @@ mod dry_store;
 mod issues;
 mod kill_order;
 mod time_cap;
+mod timeout_check;
 pub use time_cap::CappedMutant;
 use time_cap::JobStart;
 mod reach_select;
@@ -1291,7 +1292,7 @@ struct Phase<'a> {
     report: &'a (dyn Fn(usize) + Sync),
     /// Receives each finished job before the phase records it.
     finished: Finished<'a>,
-    /// The kill order and the cap of a first-pass job. `None` keeps a job.
+    /// The kill order and the cap of the first pass. `None` in the retry phase.
     start: Option<&'a JobStart>,
 }
 
@@ -1409,7 +1410,7 @@ impl Phase<'_> {
                 continue;
             }
             match PhaseDeadline::timed(self.deadline.as_ref(), &job, || {
-                worker.run_with_retry(&job, self.caps)
+                self.run_job(&mut worker, &job)
             }) {
                 Ok(attempt) => {
                     self.note_kill(&job, &attempt);
