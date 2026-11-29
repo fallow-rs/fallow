@@ -861,14 +861,14 @@ fn append_missing(mut resolved: PathBuf, missing: &[Component<'_>]) -> PathBuf {
 mod tests {
     use std::path::Path;
 
-    use super::{
-        WriteScope, WriteTarget, create_checked, names_windows_null_device, replace_file, resolve,
-    };
+    use super::{WriteScope, create_checked, names_windows_null_device, resolve};
 
     #[cfg(unix)]
     #[test]
     fn replace_file_keeps_the_mode_and_writes_through_a_resolved_symlink() {
         use std::os::unix::fs::PermissionsExt as _;
+
+        use super::{WriteTarget, replace_file};
 
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("baseline.json");

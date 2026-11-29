@@ -789,6 +789,7 @@ mod tests {
 
     /// A file system limits a name to 255 bytes. The temp name must not
     /// grow with the name of the target.
+    #[cfg(unix)]
     #[test]
     fn commit_writes_a_target_with_a_name_at_the_length_limit() {
         let dir = tempfile::tempdir().unwrap();
