@@ -49,8 +49,8 @@ use crate::mutation::runner_version::{plan_runner, runner_version_help};
 use crate::mutation::scheduler::clock::SystemClock;
 use crate::mutation::scheduler::modes::ModeUse;
 use crate::mutation::scheduler::{
-    DryRunLookup, OutcomeJournal, ResultLookup, ScheduleConfig, ScheduleError, ScheduleIssue,
-    ScheduleOutcome, SchedulePlan, ScheduledMutant, run_schedule_with_progress,
+    OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome, SchedulePlan,
+    ScheduledMutant, run_schedule_with_progress,
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
 use crate::mutation::transport::ProcessSpawner;
@@ -1265,15 +1265,12 @@ fn execute(
         runner_timeout: options.runner_timeout.unwrap_or(DEFAULT_RUNNER_TIMEOUT),
         deadline,
         clock: Arc::new(SystemClock),
-        cache: result_cache
-            .clone()
-            .map(|cache| cache as Arc<dyn ResultLookup>),
-        dry_runs: dry_cache
-            .clone()
-            .map(|cache| cache as Arc<dyn DryRunLookup>),
+        cache: result_cache.clone().map(|cache| cache as _),
+        dry_runs: dry_cache.clone().map(|cache| cache as _),
         journal: Some(Arc::clone(&run_journal.journal) as Arc<dyn OutcomeJournal>),
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
+        mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),

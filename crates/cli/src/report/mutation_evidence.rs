@@ -53,11 +53,12 @@ const VALUE_MAX_CHARS: usize = 80;
 const REASON_MAX_CHARS: usize = 500;
 
 /// Each reason of a partial run, to map a wire name to its value.
-const INCOMPLETE_REASONS: [MutationIncompleteReason; 11] = [
+const INCOMPLETE_REASONS: [MutationIncompleteReason; 12] = [
     MutationIncompleteReason::RuntimeError,
     MutationIncompleteReason::MutantLimit,
     MutationIncompleteReason::SampledOut,
     MutationIncompleteReason::TimeBudget,
+    MutationIncompleteReason::MutantTimeCap,
     MutationIncompleteReason::SkippedFiles,
     MutationIncompleteReason::UnloadedFiles,
     MutationIncompleteReason::TestFilesNotDiscovered,
@@ -1045,6 +1046,7 @@ mod tests {
                 | MutationIncompleteReason::MutantLimit
                 | MutationIncompleteReason::SampledOut
                 | MutationIncompleteReason::TimeBudget
+                | MutationIncompleteReason::MutantTimeCap
                 | MutationIncompleteReason::SkippedFiles
                 | MutationIncompleteReason::UnloadedFiles
                 | MutationIncompleteReason::TestFilesNotDiscovered
@@ -1054,7 +1056,7 @@ mod tests {
                 | MutationIncompleteReason::WorktreeUnchecked => reason,
             }
         }
-        assert_eq!(INCOMPLETE_REASONS.len(), 11);
+        assert_eq!(INCOMPLETE_REASONS.len(), 12);
         for reason in INCOMPLETE_REASONS {
             assert_eq!(listed(reason), reason);
         }

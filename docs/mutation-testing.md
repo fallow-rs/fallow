@@ -45,7 +45,7 @@ read-only next steps. It never writes a test and never proposes a code change.
   because the plan cannot narrow to a workspace yet. Pass the workspace
   directory as a path.
 - The run flags are `--max-mutants`, `--mutants-per-line`, `--function-scope`,
-  `--time-budget` (`90s`, `10m`, `1h`),
+  `--time-budget` (`90s`, `10m`, `1h`), `--mutant-time-cap` (default `3m`),
   `--setup-timeout` (default `2m`), `--runner-config`, `--runner-project`, `--kill-matrix`,
   `--kill-matrix-for`, `--concurrency`, `--runtime`, `--allow-dirty`, `--allow-side-effects`,
   `--min-score`, `--operators`, `--verdicts`, `--typecheck`, `--record-args`, `--resume` and
@@ -605,7 +605,7 @@ so the run measured nothing.
   `flaky` or `not_killed_by_target`. A run with only `runtime_error`, `compile_error` and
   `no_coverage` mutants and a baseline failure exits `2`.
 - A `pending` mutant keeps the exit code at `0`. The time budget,
-  `--max-mutants` or `--mutants-per-line` stopped that run, so the baseline
+  `--mutant-time-cap`, `--max-mutants` or `--mutants-per-line` stopped that run, so the baseline
   failure is not the cause. The completion is `partial`.
 - The error names the first baseline failure and the first line of its
   message.
@@ -1137,11 +1137,11 @@ exception (see [Timeouts](#timeouts)).
 - A retry starts only before the `--time-budget` deadline. A mutant that
   gets no retry keeps its first status, and the completion is `partial`
   (`time-budget`).
-- With `--time-budget`, the first pass starts the mutants with the lowest
-  estimated test time first. The estimate is the sum of the dry-run times of
-  the tests that cover the mutant. Thus the budget settles more mutants.
-  Static mutants stay last. Without `--time-budget`, the jobs keep the plan
-  order. A worker whose companion dry-ran a share of the test files first
+- The first pass starts the mutants with the lowest estimated test time
+  first, also without `--time-budget`. The estimate is the sum of the
+  dry-run times of the tests that cover the mutant. Thus a budget settles
+  more mutants, and the widest mutants run last, when the run knows the most
+  kills. Static mutants stay last. A worker whose companion dry-ran a share of the test files first
   takes the jobs of that share (see Baseline failures), so with more than
   one worker the start order follows this order only inside each share.
 - With `--time-budget`, the first pass keeps time free for the retries of
@@ -1240,6 +1240,51 @@ with `covering`.
   can already detect a survivor.
 - `fallow mutation export` writes no scope: the open report format has no
   field for it.
+
+### Mutant time cap
+
+A mutant with thousands of covering tests costs minutes when it survives,
+because a survivor runs each covering test. `--mutant-time-cap` (config key
+`mutation.mutantTimeCap`) caps the estimated test time of one mutant.
+
+- The estimate is 1.5 times the dry-run time of the covering tests and the
+  setup time of their test files. It is not wall time, so host load does
+  not change which mutants the cap cuts.
+- The default is `3m`. A `--kill-matrix` run has no default cap, because a
+  capped mutant gives no complete kill evidence; an explicit value still
+  applies there. A `--kill-matrix-for` run has no cap. `off` turns the cap
+  off. The flag wins over the key.
+- A mutant whose estimate fits in the cap runs as before. A wider mutant runs
+  only the first tests of its run order (the killers of the run first, then
+  the fastest) whose estimate fits in the cap, at least one test.
+- A kill by one of these tests is `killed`. With `--kill-matrix`, its
+  `kill_matrix_complete` is `false`.
+- With no kill, the mutant is `pending` with
+  `pending_reason: "mutant-time-cap"`. It is never `survived`, because the
+  tests after the cap did not run. `tests_run` gives the count of the tests
+  that ran, `covering_tests` lists each covering test, and
+  `estimated_test_ms` gives the estimate. The mutant gets no retry, and the
+  result cache and the resume journal do not store it.
+- `summary.mutant_time_capped` counts these mutants. They are part of the
+  `pending` count. The completion is `partial` with the reason
+  `mutant-time-cap`, and the exit code stays `0`. A CI gate that must see
+  each mutant reads `completion.status`.
+- Each capped mutant costs up to the cap, so a run with `N` capped mutants
+  needs up to `N` times the cap, divided by `--concurrency`, for them. Set a
+  higher cap, or `off`, to give the wide mutants a final status.
+- The prefix of a capped mutant depends on the kills that the run knows when
+  the mutant starts. With more than one worker it can differ between two
+  runs, so a capped mutant can be `killed` in one run and `pending` in the
+  next. A capped kill is a real kill, and the result cache stores it.
+- A runner without a test filter runs whole test files, so the kept tests
+  grow to each test of their files.
+- A capped timeout keeps its status and its retry with the doubled timeout
+  runs the kept tests only. A capped mutant whose kept tests all failed in a
+  control run is `pending` with the cap reason, not `no_coverage`.
+- `--kill-matrix-for` ignores the cap, also an explicit value.
+- The human report adds `(N over the mutant time cap)` to the `pending`
+  count. `fallow mutation export` gives a capped mutant the text `Mutant time
+  cap: R of C covering tests ran with no kill.`
 
 ### Measure the flaky rate
 
@@ -2396,8 +2441,8 @@ outcome journal keeps them.
 - The fingerprint sorts the operators and removes duplicates. It writes the
   paths of a `paths` scope relative to the root, without `.` parts, sorted
   and without duplicates. `./src/a` and `src/a` give one fingerprint.
-- `--max-mutants`, `--mutants-per-line`, `--time-budget` and `--concurrency`
-  are not in the fingerprint. A run that `--max-mutants` or the time budget
+- `--max-mutants`, `--mutants-per-line`, `--time-budget`,
+  `--mutant-time-cap` and `--concurrency` are not in the fingerprint. A run that `--max-mutants` or the time budget
   stopped can continue with other limits. A resumed result takes a place in
   the `--max-mutants` limit, the same as a cached result.
 - `--function-scope` can add mutants. That changes the instrumented text and
@@ -3366,6 +3411,8 @@ reads files only. It runs no test.
   `--runner-project` wins. See [Runner projects](#runner-projects).
 - `retryScope` is `file` (default) or `covering`. `--retry-scope` wins.
   See [Retry scope](#retry-scope).
+- `mutantTimeCap` is a duration such as `90s` or `3m`, or `off`.
+  `--mutant-time-cap` wins. See [Mutant time cap](#mutant-time-cap).
 - `typecheck: true` turns on the survivor type check for each run.
   `--typecheck` turns it on for one run. No flag turns it off.
 - The section has no source globs and no timeout keys. `MutationRunOptions`

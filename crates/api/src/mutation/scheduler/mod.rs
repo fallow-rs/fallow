@@ -23,8 +23,8 @@ use super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::{MutationProgress, MutationProgressSink, RetryScope};
 use reserve::{CompanionStart, PhaseDeadline, Retry};
 use retry_set::{
-    WideTime, confirmation_tests, fastest_first, narrow_key, retried_status, retry_extra_ms,
-    retry_order, whole_files,
+    WideTime, confirmation_tests, fastest_first, narrow_key, retry_extra_ms, retry_order,
+    retry_status, whole_files,
 };
 
 mod adopt;
@@ -37,7 +37,9 @@ mod dry_phase;
 mod dry_store;
 mod issues;
 mod kill_order;
-use kill_order::KillOrder;
+mod time_cap;
+pub use time_cap::CappedMutant;
+use time_cap::JobStart;
 mod reach_select;
 pub use reach_select::{ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes};
 pub mod modes;
@@ -157,6 +159,8 @@ pub struct ScheduleConfig {
     pub journal: Option<Arc<dyn OutcomeJournal>>,
     /// The tests of the retry that confirms a survivor.
     pub retry_scope: RetryScope,
+    /// The cap of the estimated test time of one mutant (issue #5501).
+    pub mutant_time_cap: Option<Duration>,
 }
 
 /// The result of one mutant.
@@ -253,6 +257,8 @@ pub struct ScheduleOutcome {
     /// The survivors and timeouts that kept their first status without a
     /// retry because the time budget ended, sorted.
     pub unretried: Vec<String>,
+    /// The mutants that `--mutant-time-cap` left `pending` (issue #5501).
+    pub capped: BTreeMap<String, CappedMutant>,
     pub timings: ScheduleTimings,
     pub workers: usize,
     /// The cache key of each mutant that ran or that the journal resumed.
@@ -293,6 +299,7 @@ impl ScheduleOutcome {
             undiscovered_test_files: Vec::new(),
             issues: Vec::new(),
             unretried: Vec::new(),
+            capped: BTreeMap::new(),
             timings: ScheduleTimings::default(),
             workers: 0,
             cache_keys: FxHashMap::default(),
@@ -1087,8 +1094,6 @@ struct JobContext<'a> {
     ready: &'a Ready,
     cache: Option<&'a dyn ResultLookup>,
     journal: Option<&'a dyn OutcomeJournal>,
-    /// True when a time budget is set.
-    budgeted: bool,
     retry_scope: RetryScope,
 }
 
@@ -1148,10 +1153,10 @@ enum JobSource {
 /// Builds the job of each covered mutant. A mutant with a cached result gets
 /// that result and no job. The `--max-mutants` limit counts the covered
 /// mutants only: an uncovered planned mutant leaves its place to the next
-/// covered pending mutant in rank order. Under a time budget the regular jobs
-/// run the cheapest first (the lowest dry-run time of their tests), so the
-/// budget settles the most mutants. The sort is stable, so equal costs keep
-/// the rank order. Static mutants stay last.
+/// covered pending mutant in rank order. The regular jobs run the cheapest
+/// first (the lowest dry-run time of their tests), so a time budget settles
+/// the most mutants and the widest mutants run last (issue #5501). The sort
+/// is stable, so equal costs keep the rank order. Static mutants stay last.
 fn build_jobs(
     plan: &SchedulePlan,
     facts: &DryRunFacts,
@@ -1254,9 +1259,7 @@ fn build_jobs(
             regular.push((total, job));
         }
     }
-    if context.budgeted {
-        regular.sort_by(|left, right| left.0.total_cmp(&right.0));
-    }
+    regular.sort_by(|left, right| left.0.total_cmp(&right.0));
     let mut jobs: Vec<Job> = regular.into_iter().map(|(_, job)| job).collect();
     jobs.extend(statics);
     jobs
@@ -1288,18 +1291,18 @@ struct Phase<'a> {
     report: &'a (dyn Fn(usize) + Sync),
     /// Receives each finished job before the phase records it.
     finished: Finished<'a>,
-    /// The kills that order the tests of a job. `None` keeps the order.
-    order: Option<&'a KillOrder>,
+    /// The kill order and the cap of a first-pass job. `None` keeps a job.
+    start: Option<&'a JobStart>,
 }
 
 /// Receives each finished job of a phase, on the worker thread.
 type Finished<'a> = &'a (dyn Fn(&Job, &Attempt) + Sync);
-/// The warm companions, the finish callback, the facts and the kill order.
+/// The warm companions, the finish callback, the facts and the job start.
 type PhaseInputs<'a> = (
     Vec<WarmLink>,
     Finished<'a>,
     &'a DryRunFacts,
-    Option<&'a KillOrder>,
+    Option<&'a JobStart>,
 );
 
 impl Phase<'_> {
@@ -1451,7 +1454,7 @@ fn run_phase(
     dry_files: &[String],
     jobs: Vec<Job>,
     deadline: Option<PhaseDeadline>,
-    (primaries, finished, facts, order): PhaseInputs<'_>,
+    (primaries, finished, facts, start): PhaseInputs<'_>,
     event: fn(usize, usize) -> MutationProgress,
 ) -> Result<(Vec<(Job, Attempt)>, usize), ScheduleError> {
     let workers = runner
@@ -1492,7 +1495,7 @@ fn run_phase(
         facts,
         report: &report,
         finished,
-        order,
+        start,
     };
     let mut primaries = primaries.into_iter();
     std::thread::scope(|scope| {
@@ -1562,20 +1565,6 @@ fn record(
             resumed: false,
         },
     );
-}
-
-/// The final status of a retried job from its first status and the retry.
-/// A kill by a test that the first run did not execute is no disagreement
-/// with the first run. The worker already confirmed it with a control run.
-fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> MutantStatus {
-    if first == MutantStatus::Survived
-        && retry.status == MutantStatus::Killed
-        && job.is_new_killer(retry.killed_by.as_ref())
-    {
-        MutantStatus::Killed
-    } else {
-        retried_status(first, retry.status)
-    }
 }
 
 /// The companion error code for a runner version outside the manifest range.
@@ -1734,11 +1723,13 @@ fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
 fn run_first_pass(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
-    (jobs, phase_files, links, order): (Vec<Job>, &[String], Vec<WarmLink>, Option<&KillOrder>),
+    (jobs, phase_files, links, job_start): (Vec<Job>, &[String], Vec<WarmLink>, &JobStart),
     outcome: &mut ScheduleOutcome,
 ) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
     let config = runner.config;
-    let finished = |job: &Job, attempt: &Attempt| journal_first_run(config, job, attempt);
+    let finished = |job: &Job, attempt: &Attempt| {
+        journal_first_run(config, job, &job_start.journaled(job, attempt));
+    };
     let start = CompanionStart::new(
         outcome.timings.setup,
         runner.first_dry_run,
@@ -1750,15 +1741,17 @@ fn run_first_pass(
         phase_files,
         jobs,
         PhaseDeadline::first_pass(config, start),
-        (links, &finished, facts, order),
+        (links, &finished, facts, Some(job_start)),
         |done, total| MutationProgress::Mutants { done, total },
     )?;
     outcome.workers = workers;
+    let mut attempts = attempts;
+    job_start.settle(&mut attempts, outcome);
     Ok(attempts)
 }
 
 /// Runs each survivor and each timeout again in a new companion (section
-/// 10), see [`retried_status`]. Host load alone can make a test time out,
+/// 10), see `retry_set::retried_status`. Host load alone can make a test time out,
 /// so a single timeout is not proof of detection. The retry stays inside the time budget: a
 /// mutant that gets no retry before the deadline keeps its first status and
 /// is listed in [`ScheduleOutcome::unretried`].
@@ -1949,14 +1942,13 @@ pub fn run_schedule_with_progress(
         ready: &ready,
         cache: config.cache.as_deref(),
         journal: config.journal.as_deref(),
-        budgeted: config.deadline.is_some(),
         retry_scope: config.retry_scope,
     };
     let mutants_started = config.clock.now();
     let (jobs, phase_files, links) =
         checked_jobs(runner, plan, &mut facts, &context, links, &mut outcome)?;
-    let order = KillOrder::for_run(plan, config, &outcome);
-    let first = (jobs, phase_files.as_slice(), links, order.as_ref());
+    let start = JobStart::for_run(plan, config, &outcome);
+    let first = (jobs, phase_files.as_slice(), links, &start);
     let attempts = run_first_pass(runner, &facts, first, &mut outcome)?;
     outcome.timings.mutants = config
         .clock
@@ -1969,6 +1961,7 @@ pub fn run_schedule_with_progress(
         retry_suspects(runner, &facts, suspects, first_runs, &mut outcome)?;
         outcome.timings.retry = config.clock.now().saturating_duration_since(retry_started);
     }
+    start.restore_covering(&mut outcome);
     finish_outcome(&mut outcome, &memo);
     Ok(outcome)
 }

@@ -2054,7 +2054,7 @@ export type MutationSchemaVersion = "2"
 /**
  * Why a run is partial.
  */
-export type MutationIncompleteReason = ("runtime-error" | "mutant-limit" | "sampled-out" | "time-budget" | "skipped-files" | "unloaded-files" | "test-files-not-discovered" | "baseline-failure" | "worktree-changed" | "typecheck-failed" | "worktree-unchecked")
+export type MutationIncompleteReason = ("runtime-error" | "mutant-limit" | "sampled-out" | "time-budget" | "mutant-time-cap" | "skipped-files" | "unloaded-files" | "test-files-not-discovered" | "baseline-failure" | "worktree-changed" | "typecheck-failed" | "worktree-unchecked")
 /**
  * The quality of observed test-to-mutant evidence.
  */
@@ -22841,6 +22841,11 @@ coverage?: (number | null)
  * the plan. They are part of `counts.pending`.
  */
 sampled_out: number
+/**
+ * The `pending` mutants that reached `--mutant-time-cap` with no kill.
+ * They are part of `counts.pending`.
+ */
+mutant_time_capped: number
 }
 /**
  * One mutant of a run.
@@ -22896,12 +22901,27 @@ status: MutantStatus
  */
 prune_reason?: (string | null)
 /**
- * Why a `pending` mutant did not run, kebab-case. Only `sampled-out` has
- * a reason: the `--mutants-per-line` limit left the mutant out of the
- * plan. A mutant that the mutant limit or the time budget left out has
+ * Why a `pending` mutant has no final status, kebab-case.
+ * `sampled-out`: the `--mutants-per-line` limit left the mutant out of
+ * the plan. `mutant-time-cap`: the covering tests need more test time
+ * than `--mutant-time-cap`, and the tests that ran inside the cap did
+ * not kill the mutant; `tests_run` and `estimated_test_ms` give the
+ * cost. A mutant that the mutant limit or the time budget left out has
  * no reason.
  */
 pending_reason?: (string | null)
+/**
+ * The covering tests that ran for a `mutant-time-cap` mutant: the first
+ * tests of its run order that fit in the cap. The length of
+ * `covering_tests` is the count of all covering tests.
+ */
+tests_run?: (number | null)
+/**
+ * The estimated test time of a `mutant-time-cap` mutant in
+ * milliseconds: 1.5 times the dry-run time of each covering test and
+ * the setup time of their test files. The cap compares this value.
+ */
+estimated_test_ms?: (number | null)
 /**
  * The test that killed the mutant in this run. Absent for a kill by an
  * error outside a test.

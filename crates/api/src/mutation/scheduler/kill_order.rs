@@ -166,7 +166,7 @@ impl Phase<'_> {
     /// Counts the kill of a finished run of a whole job or of one part. A
     /// part counts its kill at once, while the other parts still run.
     pub(super) fn note_kill(&self, job: &Job, attempt: &Attempt) {
-        if let Some(order) = self.order {
+        if let Some(order) = self.start.and_then(|start| start.order.as_ref()) {
             order.note_attempt(job, attempt);
         }
     }
@@ -174,7 +174,9 @@ impl Phase<'_> {
     /// Gives `job`, or its first part, with the killers of the run first.
     /// A split job runs the moved tests first as its probe part.
     pub(super) fn lead(&self, jobs: &mut VecDeque<Job>, mut job: Job) -> Job {
-        let promoted = self.order.map_or(0, |order| order.reorder(&mut job));
+        let promoted = self.start.map_or(0, |start| {
+            start.prepare(self.facts, &mut job, !self.caps.test_filter)
+        });
         self.spread(jobs, job, promoted)
     }
 }

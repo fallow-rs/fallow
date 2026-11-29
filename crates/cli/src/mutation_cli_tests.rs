@@ -425,6 +425,8 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         status,
         prune_reason: (status == MutantStatus::Pruned).then(|| "side-effect-sink".to_owned()),
         pending_reason: None,
+        tests_run: None,
+        estimated_test_ms: None,
         killed_by: (status == MutantStatus::Killed).then(|| "test/a.test.ts::adds".to_owned()),
         covering_tests: if matches!(status, MutantStatus::Survived | MutantStatus::Killed) {
             vec![
@@ -2594,3 +2596,6 @@ fn min_score_flag_with_the_target_first_mode_is_an_input_error() {
 
 #[path = "mutation_cli_retry_scope_tests.rs"]
 mod retry_scope;
+
+#[path = "mutation_cli_time_cap_tests.rs"]
+mod time_cap;

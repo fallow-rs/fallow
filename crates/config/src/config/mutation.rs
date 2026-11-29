@@ -281,6 +281,15 @@ pub struct MutationConfig {
     /// weaker evidence. Unset is `file`. `--retry-scope` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_scope: Option<MutationRetryScope>,
+
+    /// The cap of the estimated test time of one mutant: a duration such as
+    /// `90s` or `3m`, or `off`. The estimate is 1.5 times the dry-run time of
+    /// the covering tests and the setup time of their test files. A wider
+    /// mutant runs only the first tests of its run order up to the cap, and
+    /// with no kill it is `pending` with the reason `mutant-time-cap`. Unset
+    /// is `3m`, and no cap with `--kill-matrix`. `--mutant-time-cap` wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutant_time_cap: Option<String>,
 }
 
 impl MutationConfig {

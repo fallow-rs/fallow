@@ -120,6 +120,10 @@ pub struct SavedMutant {
     #[serde(default)]
     pub prune_reason: Option<String>,
     #[serde(default)]
+    pub pending_reason: Option<String>,
+    #[serde(default)]
+    pub tests_run: Option<usize>,
+    #[serde(default)]
     pub static_mutant: bool,
     #[serde(default)]
     pub duration_ms: Option<u64>,
