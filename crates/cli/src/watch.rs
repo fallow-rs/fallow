@@ -330,6 +330,12 @@ fn discover_project_gitignores(
 }
 
 fn filter_event_paths(event: notify::Event, filter: &WatchFilter) -> Vec<PathBuf> {
+    // The watcher sends a rescan event without paths after the kernel queue
+    // overflowed and dropped events. Any file can have changed, so report
+    // the root.
+    if event.need_rescan() {
+        return vec![filter.root.clone()];
+    }
     if let notify::EventKind::Access(access) = event.kind
         && !matches!(
             access,
@@ -395,11 +401,12 @@ fn display_changed_paths(paths: Vec<PathBuf>, root: &Path) -> Vec<String> {
     let mut seen = FxHashSet::default();
     let mut display_paths = Vec::with_capacity(paths.len());
     for path in paths {
-        let display = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .display()
-            .to_string();
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        let display = if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            relative.display().to_string()
+        };
         if seen.insert(display.clone()) {
             display_paths.push(display);
         }
@@ -1153,6 +1160,19 @@ mod tests {
         ]);
         let paths = display_changed_paths(filter_event_paths(event, &filter), &root);
         assert_eq!(paths, vec![".gitignore"]);
+    }
+
+    /// A kernel queue overflow drops events, and the watcher then sends one
+    /// rescan event without paths. The loop must analyze again, or the output
+    /// stays old until the next change.
+    #[test]
+    fn watch_filter_turns_a_rescan_event_into_a_rerun() {
+        let root = PathBuf::from("/project");
+        let config = make_config(&root, OutputFormat::Human, 1, false);
+        let filter = WatchFilter::new(&config);
+        let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let paths = display_changed_paths(filter_event_paths(event, &filter), &root);
+        assert_eq!(paths, vec!["."]);
     }
 
     #[test]
