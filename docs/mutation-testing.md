@@ -1405,8 +1405,11 @@ mutant. Their results decide no mutant status.
   of the result cache and of a resumed run count from the start. When the
   job splits, the moved tests run first as a small probe part. The other
   parts start only when the probe does not kill the mutant, and after a
-  kill they do not run. The kill of each part counts at once. The Vitest companion runs the test files in the order of
-  the request, not in the order of the Vitest sequencer. A kill-matrix run
+  kill they do not run. While a probe runs, an idle worker waits for its
+  other parts, so they still run on more than one worker. The kill of each part counts at once. The Vitest companion runs the test files in the order of
+  the request, not in the order of the Vitest sequencer. It replaces a
+  `sequence.sequencer` of the project config, and `sequence.shuffle` no
+  longer changes the order of the files. A kill-matrix run
   and a `--kill-matrix-for` job keep the fastest-first order, and the retry
   phase keeps the order of the first run. The order changes no verdict: a
   survivor still runs each covering test. When more than one covering test

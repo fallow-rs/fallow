@@ -100,11 +100,14 @@ pub(super) fn dry_runs(spawner: &FakeSpawner) -> Vec<(usize, Vec<String>)> {
         .collect()
 }
 
-pub(super) fn verdicts(outcome: &ScheduleOutcome) -> Vec<(String, MutantStatus, Option<String>)> {
+/// The status of each mutant. With more than one worker, the test order of
+/// a job depends on the kills of the jobs that ended before it (issue
+/// #5500), so `killed_by` can name another killing test in another run.
+pub(super) fn verdicts(outcome: &ScheduleOutcome) -> Vec<(String, MutantStatus)> {
     let mut verdicts: Vec<_> = outcome
         .results
         .iter()
-        .map(|(id, result)| (id.clone(), result.status, result.killed_by.clone()))
+        .map(|(id, result)| (id.clone(), result.status))
         .collect();
     verdicts.sort();
     verdicts

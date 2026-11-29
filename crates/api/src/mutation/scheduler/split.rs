@@ -20,6 +20,8 @@
 //!
 //! The report and the cache key read the whole job, never a part.
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
 
 /// The smallest estimated time of one part, in milliseconds, on the scale of
@@ -27,6 +29,19 @@ use super::*;
 /// one request and the setup of its test files in its companion, so a
 /// shorter part gains less than it costs.
 const MIN_PART_MS: u64 = 1000;
+
+/// The longest wait of an idle worker before it checks the queue again
+/// while a probe part is open. A probe end wakes the workers before that.
+const PROBE_WAIT: Duration = Duration::from_millis(200);
+
+/// The probe parts that still hold back the other parts of their job. An
+/// idle worker waits for them instead of ending, so the held parts still
+/// run on more than one worker.
+#[derive(Debug, Default)]
+pub(super) struct ProbeWait {
+    open: AtomicUsize,
+    ended: std::sync::Condvar,
+}
 
 /// One part of a split job.
 #[derive(Debug, Clone)]
@@ -303,6 +318,25 @@ pub(super) fn capacity(jobs: &[Job], takes_index: bool, caps: Capabilities) -> u
 }
 
 impl Phase<'_> {
+    /// The next job of the worker in `slot`, see [`Self::pick`]. The split
+    /// of a wide job happens under the same lock, so no other worker sees an
+    /// empty queue and ends before the parts are queued. While a probe part
+    /// holds back parts of its job, an idle worker waits.
+    pub(super) fn next_job(&self, slot: usize, worker: &Worker<'_>) -> Option<Job> {
+        let mut jobs = self.jobs.lock().ok()?;
+        loop {
+            if let Some(job) = self.pick(slot, worker, &mut jobs) {
+                let job = self.lead(&mut jobs, job);
+                drop(jobs);
+                return Some(job);
+            }
+            if self.probes.open.load(Ordering::SeqCst) == 0 || self.stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            jobs = self.probes.ended.wait_timeout(jobs, PROBE_WAIT).ok()?.0;
+        }
+    }
+
     /// Gives `job`, or the first part of `job` when the job would outlast
     /// the work of the other workers. The other parts go to the front of
     /// `jobs`, the locked queue, so the next idle workers take them.
@@ -326,7 +360,7 @@ impl Phase<'_> {
             return job;
         }
         let (probe, rest) = job.tests.split_at(promoted);
-        let mut sets = partition(facts, rest, count - usize::from(!probe.is_empty()));
+        let mut sets = partition(facts, rest, count);
         sets.retain(|set| !set.is_empty());
         if !probe.is_empty() && !sets.is_empty() {
             sets.insert(0, probe.to_vec());
@@ -344,6 +378,9 @@ impl Phase<'_> {
         } else {
             Vec::new()
         };
+        if probe.is_some() {
+            self.probes.open.fetch_add(1, Ordering::SeqCst);
+        }
         let group = Arc::new(Split {
             parts: sets.len() + held.len(),
             started: self.config.clock.now(),
@@ -369,8 +406,9 @@ impl Phase<'_> {
         own
     }
 
-    /// Puts the held parts of `group` at the front of the queue, so the next
-    /// idle workers take them.
+    /// Ends the probe of `group`: puts its `held` parts at the front of the
+    /// queue and wakes the waiting workers. The same lock guards the queue
+    /// and the count of open probes, so no worker misses the end.
     fn queue_held(&self, group: &Arc<Split>, held: Vec<Vec<String>>) {
         let Ok(mut jobs) = self.jobs.lock() else {
             return;
@@ -383,6 +421,9 @@ impl Phase<'_> {
             };
             jobs.push_front(part_job(self.facts, &group.job, tests, part));
         }
+        self.probes.open.fetch_sub(1, Ordering::SeqCst);
+        drop(jobs);
+        self.probes.ended.notify_all();
     }
 
     /// Runs one part of a split job. After the last part, the phase records
@@ -409,8 +450,8 @@ impl Phase<'_> {
             .iter()
             .map(|set| set.iter().min().cloned().unwrap_or_default())
             .collect();
-        if !probe_killed && !held.is_empty() {
-            self.queue_held(group, held);
+        if group.probe.as_deref() == Some(part.first.as_str()) {
+            self.queue_held(group, if probe_killed { Vec::new() } else { held });
         }
         let now = self.config.clock.now();
         let mut ended = group.end(&part.first, attempt, now);

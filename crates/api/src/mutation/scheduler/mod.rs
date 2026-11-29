@@ -1269,6 +1269,8 @@ struct Phase<'a> {
     /// The test files of the companion of each worker, while it holds a
     /// share of the dry run. `None` for each other worker.
     held: Mutex<Vec<Option<Vec<String>>>>,
+    /// The probe parts that hold back the other parts of their job.
+    probes: split::ProbeWait,
     attempts: Mutex<Vec<(Job, Attempt)>>,
     fatal: Mutex<Option<ScheduleError>>,
     stop: AtomicBool,
@@ -1313,29 +1315,13 @@ impl Phase<'_> {
         }
     }
 
-    /// The next job of the worker in `slot`, in this order:
-    ///
-    /// 1. the first queued job whose test files its companion dry-ran;
-    /// 2. the first queued job that the share of no other worker holds;
-    /// 3. from the back of the queue, a job of another share that holds more
-    ///    than one queued job.
-    ///
-    /// A job for another companion needs a new dry run, or the index entries
-    /// of its files and a control run before a kill counts, so the worker
-    /// leaves the last queued job of a share to its holder.
-    ///
-    /// The split of a wide job happens under the same lock, so no other
-    /// worker sees an empty queue and ends before the parts are queued.
-    fn next_job(&self, slot: usize, worker: &Worker<'_>) -> Option<Job> {
-        let mut jobs = self.jobs.lock().ok()?;
-        let job = self.pick(slot, worker, &mut jobs)?;
-        let job = self.lead(&mut jobs, job);
-        drop(jobs);
-        Some(job)
-    }
-
     /// Removes the next job of the worker in `slot` from `jobs`, see
-    /// [`Self::next_job`].
+    /// [`Self::next_job`]: first a job whose test files its companion
+    /// dry-ran, then a job that the share of no other worker holds, then
+    /// from the back a job of another share that holds more than one queued
+    /// job. A job for another companion needs a new dry run, or the index
+    /// entries of its files and a control run before a kill counts, so the
+    /// worker leaves the last queued job of a share to its holder.
     fn pick(&self, slot: usize, worker: &Worker<'_>, jobs: &mut VecDeque<Job>) -> Option<Job> {
         let others: Vec<Vec<String>> = {
             let mut held = self.held.lock().ok()?;
@@ -1487,6 +1473,7 @@ fn run_phase(
         workers,
         jobs: Mutex::new(jobs),
         held: Mutex::new(held),
+        probes: split::ProbeWait::default(),
         attempts: Mutex::new(Vec::new()),
         fatal: Mutex::new(None),
         stop: AtomicBool::new(false),

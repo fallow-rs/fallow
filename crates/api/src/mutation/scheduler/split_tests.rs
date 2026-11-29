@@ -531,7 +531,25 @@ fn a_split_mutant_runs_the_killer_of_its_function_first_and_alone() {
 
 #[test]
 fn a_probe_part_with_no_kill_runs_the_other_parts() {
-    let spawner = FakeSpawner::new(move |_, request| {
+    // The other parts wait for the probe. Each idle worker waits with them,
+    // so they still run on more than one worker at the same time.
+    let meeting = Arc::new(Meeting::default());
+    let met = Arc::clone(&meeting);
+    let probe = file_test_id("test/d.test.ts");
+    // The first 3 other runs of m2 are the held parts of the first pass:
+    // a, b and c. The retry phase runs later.
+    let held_runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let spawner = FakeSpawner::new(move |index, request| {
+        if let Request::Run(run) = request
+            && run.mutant_id.as_deref() == Some("m2")
+        {
+            if run.test_ids == [probe.clone()] {
+                // The other workers find an empty queue before the probe ends.
+                std::thread::sleep(Duration::from_millis(300));
+            } else if held_runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+                met.join(index);
+            }
+        }
         if let Request::DryRun { test_files } = request {
             let mut dry = dry_of(test_files);
             for hits in dry.hits.values_mut() {
@@ -571,4 +589,8 @@ fn a_probe_part_with_no_kill_runs_the_other_parts() {
     let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
     assert_eq!(ran, all, "a survivor still runs each covering test");
     assert_eq!(outcome.results["m2"].status, MutantStatus::Survived);
+    assert!(
+        meeting.met(),
+        "two workers run the held parts at the same time"
+    );
 }

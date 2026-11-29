@@ -9,7 +9,7 @@
 //! sees depend on which jobs ended before it starts, so with more than one
 //! worker that name can differ between two runs.
 
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use fallow_output::MutantStatus;
@@ -21,11 +21,12 @@ use super::{Attempt, Job, Phase, ScheduleConfig, ScheduleOutcome, SchedulePlan};
 /// slow killer from much delay of a fast test that also kills.
 pub(super) const PROMOTED_TESTS: usize = 3;
 
-/// The kill count of each test, by function and by file.
+/// The kill count of each test in one source file, for the whole file and
+/// for each function by its first line.
 #[derive(Debug, Default)]
-struct Kills {
-    by_function: FxHashMap<(String, u32), BTreeMap<String, u32>>,
-    by_file: FxHashMap<String, BTreeMap<String, u32>>,
+struct FileKills {
+    tests: FxHashMap<String, u32>,
+    functions: FxHashMap<u32, FxHashMap<String, u32>>,
 }
 
 /// The kills of the run and the source of each mutant.
@@ -33,7 +34,7 @@ struct Kills {
 pub(super) struct KillOrder {
     /// The source file and the enclosing function of each mutant.
     sources: FxHashMap<String, (String, Option<u32>)>,
-    kills: Mutex<Kills>,
+    kills: Mutex<FxHashMap<String, FileKills>>,
 }
 
 impl KillOrder {
@@ -88,20 +89,16 @@ impl KillOrder {
         let Ok(mut kills) = self.kills.lock() else {
             return;
         };
+        let file_kills = kills.entry(file.clone()).or_default();
         if let Some(function) = function {
-            *kills
-                .by_function
-                .entry((file.clone(), *function))
+            *file_kills
+                .functions
+                .entry(*function)
                 .or_default()
                 .entry(test.to_owned())
                 .or_default() += 1;
         }
-        *kills
-            .by_file
-            .entry(file.clone())
-            .or_default()
-            .entry(test.to_owned())
-            .or_default() += 1;
+        *file_kills.tests.entry(test.to_owned()).or_default() += 1;
     }
 
     /// Moves up to [`PROMOTED_TESTS`] of the tests of `job` to the front:
@@ -123,7 +120,8 @@ impl KillOrder {
     }
 
     /// The killers of the function and the file of `mutant` that are in
-    /// `tests`, at most [`PROMOTED_TESTS`].
+    /// `tests`, at most [`PROMOTED_TESTS`]. A job runs under the lock of the
+    /// queue, so a file with no kill costs one lookup.
     fn promoted(&self, mutant: &str, tests: &[String]) -> Vec<String> {
         let Some((file, function)) = self.sources.get(mutant) else {
             return Vec::new();
@@ -131,25 +129,33 @@ impl KillOrder {
         let Ok(kills) = self.kills.lock() else {
             return Vec::new();
         };
-        let function_kills =
-            function.and_then(|function| kills.by_function.get(&(file.clone(), function)));
+        let Some(file_kills) = kills.get(file) else {
+            return Vec::new();
+        };
+        let function_kills = function.and_then(|function| file_kills.functions.get(&function));
         let covering: FxHashSet<&str> = tests.iter().map(String::as_str).collect();
         let mut promoted: Vec<String> = Vec::new();
-        for counts in [function_kills, kills.by_file.get(file)]
+        for counts in [function_kills, Some(&file_kills.tests)]
             .into_iter()
             .flatten()
         {
             let mut ranked: Vec<(&String, u32)> = counts
                 .iter()
-                .filter(|(test, _)| !promoted.contains(test) && covering.contains(test.as_str()))
+                .filter(|(test, _)| covering.contains(test.as_str()) && !promoted.contains(test))
                 .map(|(test, count)| (test, *count))
                 .collect();
-            ranked.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
-            for (test, _) in ranked {
-                if promoted.len() == PROMOTED_TESTS {
-                    return promoted;
-                }
-                promoted.push(test.clone());
+            let order = |left: &(&String, u32), right: &(&String, u32)| {
+                right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0))
+            };
+            let room = PROMOTED_TESTS - promoted.len();
+            if ranked.len() > room {
+                ranked.select_nth_unstable_by(room, order);
+                ranked.truncate(room);
+            }
+            ranked.sort_unstable_by(order);
+            promoted.extend(ranked.into_iter().map(|(test, _)| test.clone()));
+            if promoted.len() == PROMOTED_TESTS {
+                break;
             }
         }
         promoted
@@ -167,7 +173,7 @@ impl Phase<'_> {
 
     /// Gives `job`, or its first part, with the killers of the run first.
     /// A split job runs the moved tests first as its probe part.
-    pub(super) fn lead(&self, jobs: &mut std::collections::VecDeque<Job>, mut job: Job) -> Job {
+    pub(super) fn lead(&self, jobs: &mut VecDeque<Job>, mut job: Job) -> Job {
         let promoted = self.order.map_or(0, |order| order.reorder(&mut job));
         self.spread(jobs, job, promoted)
     }
