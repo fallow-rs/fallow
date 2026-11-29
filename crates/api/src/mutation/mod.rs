@@ -361,8 +361,8 @@ pub struct MutationRunOptions {
     /// `PATH`: `node` for `node:test`, `bun` for `bun test`, and `node`,
     /// then `bun`, for Vitest.
     pub runtime: Option<PathBuf>,
-    /// The number of companion processes. `None` uses half the logical
-    /// cores.
+    /// The number of companion processes. `None` uses one for each usable
+    /// core up to 4 and half the cores above 4, capped by the memory.
     pub concurrency: Option<usize>,
     /// The time budget of the run. Mutants that did not start before it
     /// ends become `pending`.

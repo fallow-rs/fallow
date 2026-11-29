@@ -158,6 +158,7 @@ jobs:
             windows-rust:
               - 'crates/core/src/discover/walk.rs'
               - 'crates/api/src/type_aware/setup_store.rs'
+              - 'crates/api/src/runtime/mutation_workers.rs'
               - 'crates/cli/src/type_aware_setup/archive.rs'
               - 'crates/core/src/plugins/manifest_entries.rs'
               - 'crates/core/src/plugins/mod.rs'

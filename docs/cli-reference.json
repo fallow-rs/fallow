@@ -8868,7 +8868,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "The number of mutation runner processes (default: half the logical cores)",
+          "help": "The number of mutation runner processes (default: one for each core up to 4, then half the cores and at least 4, and fewer when memory is low)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,

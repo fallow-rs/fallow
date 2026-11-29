@@ -55,6 +55,7 @@ const OPTIONS: RunReportOptions<'static> = RunReportOptions {
     min_score: None,
     code: None,
     inspect_flags: Some(""),
+    concurrency_source: None,
 };
 
 fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCliInput<'_> {
@@ -853,6 +854,7 @@ fn human_run_report_groups_survivors_by_file_in_rank_order() {
             min_score: Some(50.0),
             code: Some(&code),
             inspect_flags: Some(""),
+            concurrency_source: None,
         },
     );
     insta::assert_snapshot!(text);
@@ -1102,6 +1104,7 @@ fn the_only_next_step_is_a_read_only_inspect_of_the_saved_report() {
             min_score: None,
             code: None,
             inspect_flags: Some(" --root packages/app"),
+            concurrency_source: None,
         },
     );
     let next = text.split("\nNext\n").nth(1).unwrap_or_default();
@@ -1119,6 +1122,7 @@ fn the_only_next_step_is_a_read_only_inspect_of_the_saved_report() {
             min_score: None,
             code: None,
             inspect_flags: None,
+            concurrency_source: None,
         },
     );
     assert!(
@@ -1273,6 +1277,7 @@ fn a_long_line_keeps_the_changed_token_in_the_excerpt() {
             min_score: None,
             code: Some(&code),
             inspect_flags: None,
+            concurrency_source: None,
         },
     );
     let line = text
@@ -1317,6 +1322,52 @@ fn a_typecheck_note_says_that_type_level_kills_are_not_counted() {
         text.contains(
             "Type check: the project enables the Vitest type-check pass, and this run did not run it. Type-level kills are not counted.\n"
         ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_run_states_its_worker_count() {
+    let mut ran = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    let text = run_text(&ran, &OPTIONS);
+    assert!(
+        !text.contains("Workers:"),
+        "no line without a runner: {text}"
+    );
+    let runner = |concurrency| fallow_output::MutationRunnerOutput {
+        name: "vitest".to_owned(),
+        version: "5.0.4".to_owned(),
+        protocol_version: 1,
+        runtime: fallow_output::MutationRuntimeOutput {
+            name: "node".to_owned(),
+            version: "v24.0.0".to_owned(),
+        },
+        concurrency,
+        notes: Vec::new(),
+        worker_modes: None,
+    };
+    ran.runner = Some(runner(4));
+    let text = run_text(&ran, &OPTIONS);
+    assert!(
+        text.contains("Workers: 4 runner processes. Pass --concurrency to change the limit.\n"),
+        "{text}"
+    );
+    ran.runner = Some(runner(1));
+    let text = run_text(&ran, &OPTIONS);
+    assert!(
+        text.contains("Workers: 1 runner process. Pass --concurrency to change the limit.\n"),
+        "{text}"
+    );
+    let set = RunReportOptions {
+        concurrency_source: Some("mutation.concurrency"),
+        ..OPTIONS
+    };
+    let text = run_text(&ran, &set);
+    assert!(
+        text.contains("Workers: 1 runner process (the limit comes from mutation.concurrency).\n"),
         "{text}"
     );
 }
@@ -1912,6 +1963,7 @@ fn min_score_line(score: Option<f64>, min_score: f64) -> String {
         min_score: Some(min_score),
         code: None,
         inspect_flags: Some(""),
+        concurrency_source: None,
     };
     run_text(&scored, &options)
         .lines()
@@ -2092,6 +2144,7 @@ fn excerpt_sides(code: CodeExcerpt) -> (String, String) {
             min_score: None,
             code: Some(&lookup),
             inspect_flags: None,
+            concurrency_source: None,
         },
     );
     let line = text

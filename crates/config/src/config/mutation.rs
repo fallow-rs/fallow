@@ -207,8 +207,10 @@ pub struct MutationConfig {
     #[schemars(range(min = 0.0, max = 100.0))]
     pub min_score: Option<f64>,
 
-    /// The number of mutation runner processes. Unset uses half the logical cores.
-    /// `--concurrency` wins.
+    /// The number of mutation runner processes. Unset uses one for each usable
+    /// core up to 4 and half the cores above 4 (at least 4), and at most one
+    /// for each GiB of memory above 1 GiB. The CPU set, CPU quota and memory
+    /// limit of a container apply. `--concurrency` wins.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

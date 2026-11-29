@@ -170,7 +170,8 @@ pub struct MutationArgs {
     /// the reason `mutant-time-cap`. Overrides `mutation.mutantTimeCap`.
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
     pub mutant_time_cap: Option<String>,
-    /// The number of mutation runner processes (default: half the logical cores).
+    /// The number of mutation runner processes (default: one for each core up to 4, then half the
+    /// cores and at least 4, and fewer when memory is low).
     #[arg(long, value_name = "N", help_heading = "Run")]
     pub concurrency: Option<usize>,
     /// The JavaScript runtime: a name on PATH such as `node`, or a file path
@@ -919,6 +920,17 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     Ok(ExitCode::from(exit))
 }
 
+/// The flag or config key that set the worker count, `None` for the default.
+const fn concurrency_source(input: &MutationCliInput<'_>) -> Option<&'static str> {
+    if input.args.concurrency.is_some() {
+        Some("--concurrency")
+    } else if input.config.concurrency.is_some() {
+        Some("mutation.concurrency")
+    } else {
+        None
+    }
+}
+
 /// Prints the human run report, then the recheck or compare section.
 fn emit_human(
     input: &MutationCliInput<'_>,
@@ -934,6 +946,7 @@ fn emit_human(
             min_score,
             code: Some(&code),
             inspect_flags: saved.then_some(flags.as_str()),
+            concurrency_source: concurrency_source(input),
         },
     );
     let section_text = report
