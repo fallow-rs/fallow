@@ -1075,7 +1075,27 @@ stays alive, so the next mutant needs no new companion and no new dry run.
   tests take more than 0 ms and at most 200 ms in the dry run, so when
   `loop_budget_ms` is more than 500 ms and at most 800 ms. The budget is
   then at least four times the CPU time that the tests need, and host load
-  does not use it. Each other timeout gets the retry.
+  does not use it. Each other timeout gets the load check.
+
+The load check runs after each other timeout of the first pass that has a
+`run_result` (issue #5527). A test that waits (a promise that never
+settles, a timer, an event that never comes) uses no CPU time, so the loop
+budget cannot end it, and the test ends at `timeout_ms`. Host load alone can
+also make a test pass `timeout_ms`. The check runs the same tests with no
+active mutant on the same companion, at once, with the same `timeout_ms`
+and with bail:
+
+- When this control run passes in at most half of `timeout_ms`, the host
+  runs each of these tests in half the time that the mutant run had. The
+  timeout is then final and gets no retry. The doubled retry gives the
+  same margin of two.
+- A slower control run, a control run that does not pass, and a control
+  run with no result keep the doubled retry.
+- A timeout from the watchdog gets no check, because the watchdog stopped
+  the companion. It keeps the doubled retry.
+- The retry phase runs no check: a retry is the last attempt of a mutant.
+  After the time budget, a timeout gets no check and keeps its first
+  status, as before.
 
 A mutant that makes a test do much more work can also pass
 `loop_budget_ms`. Its status is then `timeout` in place of `killed` or
