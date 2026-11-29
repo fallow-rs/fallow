@@ -434,6 +434,44 @@ struct StagedEntry {
     resolved: PathBuf,
     expected: ExpectedTargetState,
     base: Option<PathBuf>,
+    cleanup: SignalCleanup,
+}
+
+/// The registration of a staged temp file with the signal cleanup. A signal
+/// ends fallow with `exit`, so the `NamedTempFile` destructor does not run,
+/// and the temp file would stay in the project. The registration ends when
+/// the entry drops: after the rename, or after the temp file was removed.
+struct SignalCleanup(u64);
+
+impl Drop for SignalCleanup {
+    fn drop(&mut self) {
+        fallow_process::deregister_cleanup_paths(self.0);
+    }
+}
+
+/// Create a temp file in `dir` for `target`, registered with the signal
+/// cleanup.
+fn create_staging_file(
+    dir: &Path,
+    target: &Path,
+) -> std::io::Result<(NamedTempFile, SignalCleanup)> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let name = target
+        .file_name()
+        .map_or_else(Default::default, |name| name.to_string_lossy());
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!(
+        ".{name}.fallow-fix-{}-{sequence}.tmp",
+        std::process::id()
+    ));
+    let (file, id) = fallow_process::create_cleanup_paths(vec![path.clone()], || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+    })?;
+    let handle = NamedTempFile::from_parts(file, tempfile::TempPath::from_path(path));
+    Ok((handle, SignalCleanup(id)))
 }
 
 fn stage_one(
@@ -453,7 +491,8 @@ fn stage_one(
             ),
         )
     })?;
-    let mut handle = NamedTempFile::new_in(dir).map_err(|error| (target.clone(), error))?;
+    let (mut handle, cleanup) =
+        create_staging_file(dir, &resolved).map_err(|error| (target.clone(), error))?;
     use std::io::Write;
     handle
         .write_all(&entry.content)
@@ -469,6 +508,7 @@ fn stage_one(
         resolved,
         expected: entry.expected,
         base: entry.base,
+        cleanup,
     })
 }
 
@@ -708,6 +748,33 @@ mod tests {
     }
 
     use super::*;
+
+    /// A signal ends fallow without destructors, so each staged temp file
+    /// must be known to the signal cleanup until the rename moves it into
+    /// place. Else Ctrl-C during a fix leaves temp files in the project.
+    #[test]
+    fn a_staged_temp_file_is_registered_for_the_signal_cleanup_until_it_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target = root.join("a.txt");
+        let stage = stage_one(
+            &root,
+            PlannedWrite {
+                path: target,
+                content: b"new".to_vec(),
+                expected: ExpectedTargetState::Missing,
+                base: None,
+            },
+        )
+        .unwrap();
+        let id = stage.cleanup.0;
+        let temp = stage.handle.path().to_path_buf();
+        assert!(temp.is_file());
+        assert!(fallow_process::is_cleanup_registered(id));
+        drop(stage);
+        assert!(!temp.exists());
+        assert!(!fallow_process::is_cleanup_registered(id));
+    }
 
     #[test]
     fn commit_writes_every_staged_entry() {
