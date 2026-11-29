@@ -50,7 +50,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use fallow_engine::mutation::{MutationPlan, Outline, OutlineBody, probe_key};
 use rustc_hash::FxHashMap;
@@ -194,6 +194,8 @@ pub struct ReachFacts {
     /// The runner config modules and the files that they reach.
     config_files: Vec<String>,
     facts: Mutex<FxHashMap<String, Fact>>,
+    /// The outline on disk of each file without probes that a rule read.
+    disk: Mutex<FxHashMap<String, Option<Arc<Outline>>>>,
 }
 
 impl ReachFacts {
@@ -258,6 +260,7 @@ impl ReachFacts {
             mutants,
             config_files: plan.config_support_files.clone(),
             facts: Mutex::new(FxHashMap::default()),
+            disk: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -286,6 +289,7 @@ impl ReachFacts {
             mutants,
             config_files: Vec::new(),
             facts: Mutex::new(FxHashMap::default()),
+            disk: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -329,6 +333,24 @@ impl ReachFacts {
     fn outline_on_disk(&self, path: &str) -> Option<Outline> {
         let source = std::fs::read_to_string(self.root.join(path)).ok()?;
         fallow_engine::mutation::outline_source(&source, path)
+    }
+
+    /// [`Self::outline_on_disk`] with a cache, for the files without probes
+    /// that the export rule reads once for each test file.
+    fn disk_outline(&self, path: &str) -> Option<Arc<Outline>> {
+        if let Some(outline) = self
+            .disk
+            .lock()
+            .ok()
+            .and_then(|disk| disk.get(path).cloned())
+        {
+            return outline;
+        }
+        let outline = self.outline_on_disk(path).map(Arc::new);
+        if let Ok(mut disk) = self.disk.lock() {
+            disk.insert(path.to_owned(), outline.clone());
+        }
+        outline
     }
 }
 
@@ -548,22 +570,21 @@ impl ReachStore {
             files.insert(path);
         }
         let mut loaded: Vec<(&str, Loaded<'_>)> = Vec::new();
-        let mut opaque = false;
+        let mut unprobed = vec![test_file];
         for path in files {
             let probes = groups.get(probe_key(path).as_str());
             match self.check_file(facts, snapshot, path, probes)? {
                 Visit::Loaded(file) => loaded.push((path, *file)),
-                Visit::WithoutProbes => opaque |= readers::may_run_code(path),
-                Visit::NotLoaded => {}
+                Visit::WithoutProbes if readers::may_run_code(path) => unprobed.push(path),
+                Visit::WithoutProbes | Visit::NotLoaded => {}
             }
         }
         let (paths, loaded): (Vec<&str>, Vec<Loaded<'_>>) = loaded.into_iter().unzip();
-        let test = || facts.outline_on_disk(test_file);
+        let outline = |path: &str| facts.disk_outline(path);
         let readers = Readers {
             loaded: &loaded,
-            opaque,
-            test: &test,
-            test_outline: std::cell::OnceCell::new(),
+            unprobed,
+            outline: &outline,
         };
         for (path, file) in paths.into_iter().zip(&loaded) {
             check_loaded(facts, path, file, &readers, unobserved)?;

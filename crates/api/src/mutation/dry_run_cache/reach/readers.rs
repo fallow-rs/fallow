@@ -16,11 +16,12 @@
 //!   or `module` object of a CommonJS wrapper;
 //! - an export named `then`, because a module runner awaits the module
 //!   object;
-//! - each such construct of the test file itself, which is not probed, so
-//!   each part of it counts as run;
-//! - a script file without probes that the test file reaches (a component
-//!   file, a file that does not parse), because the record does not show
-//!   what it runs.
+//! - each such construct of the test file itself, or of a reached script
+//!   file without probes (a file that the runner config also loads). Such
+//!   a file is equal to the record, but the record does not show which of
+//!   its code ran, so each part of it counts as run. A file without an
+//!   outline (a component file, a file that does not parse) reads each
+//!   export.
 //!
 //! Other code cannot get the binding of `N`: a module scope is private, and
 //! a static import or a re-export names each binding. So when none of this
@@ -31,7 +32,7 @@
 //! rule needs no module resolution, and a re-export chain or an `export *`
 //! name clash ends in an import of `N` somewhere.
 
-use std::cell::OnceCell;
+use std::sync::Arc;
 
 use fallow_engine::mutation::{Outline, OutlineBody};
 
@@ -91,8 +92,8 @@ impl Loaded<'_> {
     }
 }
 
-/// True when the test file with the outline `test` reads export `name`.
-/// The test file has no probes, so each part of it counts as run.
+/// True when a file without probes with the outline `test` reads export
+/// `name`. Each part of the file counts as run.
 fn test_reads(test: &Outline, name: &str) -> bool {
     test.skeleton_loads
         || test.bodies.iter().any(|body| body.loads)
@@ -105,11 +106,11 @@ fn test_reads(test: &Outline, name: &str) -> bool {
 /// The code of one test file that can read an export. See the module docs.
 pub(super) struct Readers<'s, 'l> {
     pub loaded: &'l [Loaded<'s>],
-    /// True when the test file reaches a script file without probes.
-    pub opaque: bool,
-    /// Gives the outline of the test file, or `None` when it has none.
-    pub test: &'l dyn Fn() -> Option<Outline>,
-    pub test_outline: OnceCell<Option<Outline>>,
+    /// The test file and each reached script file without probes. The
+    /// record does not show which of their code ran, so each part counts.
+    pub unprobed: Vec<&'l str>,
+    /// Gives the outline of a file on disk, or `None` when it has none.
+    pub outline: &'l dyn Fn(&str) -> Option<Arc<Outline>>,
 }
 
 impl Readers<'_, '_> {
@@ -118,13 +119,13 @@ impl Readers<'_, '_> {
     pub(super) fn reads(&self, name: &str) -> bool {
         // A module runner awaits a module object, so a `then` export makes
         // each import of the module wait for it.
-        if self.opaque || name == "then" {
+        if name == "then" {
             return true;
         }
-        let test = self.test_outline.get_or_init(|| (self.test)());
-        let Some(test) = test else {
-            return true;
-        };
-        test_reads(test, name) || self.loaded.iter().any(|file| file.reads(name))
+        let unprobed_reads = self
+            .unprobed
+            .iter()
+            .any(|path| (self.outline)(path).is_none_or(|outline| test_reads(&outline, name)));
+        unprobed_reads || self.loaded.iter().any(|file| file.reads(name))
     }
 }

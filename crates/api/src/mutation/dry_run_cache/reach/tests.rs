@@ -819,3 +819,33 @@ fn a_new_then_export_keeps_the_file() {
     run.edit(A, &format!("{A_SOURCE}export const then = () => 1;\n"));
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
 }
+
+#[test]
+fn a_reached_script_without_probes_reads_only_the_names_that_it_imports() {
+    let part = "src/part.ts";
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write(
+        part,
+        "import { b } from './b';\nexport const twice = (x: number) => b(b(x));\n",
+    );
+    let store = recorded(&run, &calls_b(), &[part]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &[part]),
+        Ok(()),
+        "the file has no probes, so each part of it counts as run, but it names no new export"
+    );
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write(
+        part,
+        "import { c } from './a';\nexport const later = () => c(1);\n",
+    );
+    let store = recorded(&run, &calls_b(), &[part]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &[part]),
+        Err(KeepReason::ChangedBinding)
+    );
+}
