@@ -350,7 +350,9 @@ fn commit_file(repo: &Path, name: &str, body: &str) -> String {
             name,
         ],
     );
-    git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+    fallow_engine::repo_refs::head_sha(repo)
+        .unwrap()
+        .expect("the commit is HEAD")
 }
 
 /// The audit cache key holds the SHA that the base ref named when the key

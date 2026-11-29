@@ -434,6 +434,10 @@ struct StagedEntry {
     resolved: PathBuf,
     expected: ExpectedTargetState,
     base: Option<PathBuf>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held for its Drop; only tests read the id")
+    )]
     cleanup: SignalCleanup,
 }
 
@@ -468,7 +472,7 @@ fn create_staging_file(dir: &Path) -> std::io::Result<(NamedTempFile, SignalClea
         }
         options.open(&path)
     })?;
-    let handle = NamedTempFile::from_parts(file, tempfile::TempPath::from_path(path));
+    let handle = NamedTempFile::from_parts(file, tempfile::TempPath::try_from_path(path)?);
     Ok((handle, SignalCleanup(id)))
 }
 
