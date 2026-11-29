@@ -989,3 +989,143 @@ fn a_type_use_of_a_namespace_counts_in_a_decorated_file() {
     run.edit(A, A_WITH_C);
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
 }
+
+#[test]
+fn an_entered_function_that_reads_this_can_read_a_new_export() {
+    // `all.b(2)` gives the namespace of the barrel to `b` as `this`, so
+    // `this.c` reads the new export of `a.ts`.
+    for (b_source, expected) in [
+        (
+            "export function b(x: number): number { return this?.c ? x : x * 2; }\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "export function b(x: number): number { return Object.keys(this).length + x; }\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "export function b(x: number): number { return this?.d ? x : x * 2; }\n",
+            Ok(()),
+        ),
+    ] {
+        let mut run = Run::new();
+        run.edit(B, b_source);
+        run.write(
+            TEST,
+            "import * as all from './index';\ntest('b', () => { expect(all.b(2)).toBe(4); });\n",
+        );
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{b_source}");
+    }
+}
+
+#[test]
+fn this_reads_a_new_export_only_in_a_function_that_a_module_member_call_can_reach() {
+    let tail = "import { b } from './index';\n";
+    for (text, expected) in [
+        // The function of the called name reads `this`.
+        (
+            "import * as all from './index';\nfunction b() { return this.c; }\ntest('b', () => all.b(1));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "import * as all from './index';\nconst b = function () { return Object.keys(this); };\ntest('b', () => all.b(1));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        // Module code can export any function under the called name.
+        (
+            "import * as all from './index';\nexport { reader as b };\nfunction reader() { return this.c; }\ntest('b', () => all.b(1));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        (
+            "import * as all from './index';\nclass K { static b() { return this.c; } }\nexport const b = K.b;\ntest('b', () => all.b(1));\n",
+            Err(KeepReason::ChangedBinding),
+        ),
+        // No code calls a member of a module object.
+        ("function reader() { return this.c; }\n", Ok(())),
+        // No module object can hold the function under the called name.
+        (
+            "import * as all from './index';\nfunction reader() { return this.c; }\ntest('b', () => all.b(1));\n",
+            Ok(()),
+        ),
+        // A constructor gets an instance as `this`, never a module object.
+        (
+            "import * as all from './index';\nclass K { constructor() { this.c = Object.keys(this); } }\ntest('b', () => all.b(1));\n",
+            Ok(()),
+        ),
+        // A namespace of a Node built-in module holds no project export.
+        (
+            "import * as path from 'node:path';\nfunction join() { return this.c; }\ntest('b', () => path.join('a'));\n",
+            Ok(()),
+        ),
+    ] {
+        let text = format!("{text}{tail}");
+        let mut run = Run::new();
+        run.write(TEST, &text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), expected, "{text}");
+    }
+}
+
+#[test]
+fn each_form_of_a_member_call_and_of_a_function_export_counts_for_this() {
+    let keep = Err(KeepReason::ChangedBinding);
+    let reads_this = "export function b(x: number): number { return this?.c ? x : x * 2; }\n";
+    let calls = [
+        "test('b', () => { expect((all.b as any)(2)).toBe(4); });\n",
+        "test('b', () => { expect(all.b!(2)).toBe(4); });\n",
+        "test('b', () => { expect((all?.b)(2)).toBe(4); });\n",
+        "test('b', () => { expect((<any>all.b)(2)).toBe(4); });\n",
+    ];
+    let mut cases: Vec<(String, String)> = calls
+        .iter()
+        .map(|call| (reads_this.to_owned(), (*call).to_owned()))
+        .collect();
+    // A function that a variable holds, or that code can assign, is the
+    // value of the export too.
+    for b_source in [
+        "export let b = function (x: number): number { return this?.c ? x : x * 2; };\n",
+        "export var b = function (x: number): number { return this?.c ? x : x * 2; };\n",
+        "export const b = function (x: number): number { return this?.c ? x : x * 2; } as (x: number) => number;\n",
+    ] {
+        cases.push((b_source.to_owned(), calls[0].to_owned()));
+    }
+    // The test file assigns its own `b`, which any function can then be.
+    cases.push((
+        B_SOURCE.to_owned(),
+        format!(
+            "export function b() {{ return 1; }}\nclass K {{ static m() {{ return this.c; }} }}\nexport function swap() {{ b = K.m; }}\n{}",
+            calls[0]
+        ),
+    ));
+    for (b_source, call) in cases {
+        let mut run = Run::new();
+        run.edit(B, &b_source);
+        run.write(TEST, &format!("import * as all from './index';\n{call}"));
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(decide(&store, &run, &[]), keep, "{b_source}{call}");
+    }
+}
+
+#[test]
+fn module_level_this_and_an_alias_of_a_load_function_read_each_export() {
+    for text in [
+        // `this` outside each function is `exports` in a CommonJS output.
+        "export * from './index';\nconst own = this;\n",
+        "import { createRequire as cr } from 'node:module';\nconst all = cr(import.meta.url)('./index');\n",
+    ] {
+        let text = format!("{text}import {{ b }} from './index';\n");
+        let mut run = Run::new();
+        run.write(TEST, &text);
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, A_WITH_C);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{text}"
+        );
+    }
+}

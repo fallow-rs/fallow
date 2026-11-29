@@ -32,6 +32,56 @@ pub struct References {
     /// True when the text has a decorator. Decorator metadata can emit a
     /// type reference as a value.
     pub decorated: bool,
+    /// The offset of each `this`, with the static member that it reads, or
+    /// `*` for another use.
+    pub this_reads: Vec<(u32, String)>,
+    /// The offsets of the `this` expressions that are the object of a
+    /// static member.
+    this_members: rustc_hash::FxHashSet<u32>,
+    /// The offset of each name whose static member a call or a tagged
+    /// template calls (`ns.run()`). The call gives the object of the name to
+    /// the function as `this`.
+    pub member_calls: rustc_hash::FxHashMap<u32, String>,
+    /// For each function or class part around the current node: true when
+    /// its `this` can be a module object. A call of a member of a module
+    /// object can give it to a function or a method. A constructor, a
+    /// field initializer and a static block get an instance or the class,
+    /// and module code gets `undefined`. An arrow keeps the `this` around it.
+    this_scopes: Vec<bool>,
+    /// The start of the function of each constructor.
+    constructors: rustc_hash::FxHashSet<u32>,
+    /// The references of each import whose imported name is in
+    /// [`LOAD_NAMES`], also under another local name
+    /// (`import { createRequire as load } from 'node:module'`).
+    pub load_imports: rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId>,
+}
+
+/// The offset of the object name and the member name of the callee
+/// `callee` when the callee is a static member of a name.
+fn member_object(callee: &Expression<'_>) -> Option<(u32, String)> {
+    let mut callee = callee;
+    // `(ns?.run)()`, `(ns.run as Run)()` and `ns.run!()` give `ns` as `this`
+    // too.
+    let member = loop {
+        callee = match callee {
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSTypeAssertion(inner) => &inner.expression,
+            Expression::TSInstantiationExpression(inner) => &inner.expression,
+            Expression::ChainExpression(chain) => match &chain.expression {
+                oxc_ast::ast::ChainElement::StaticMemberExpression(member) => break member,
+                _ => return None,
+            },
+            Expression::StaticMemberExpression(member) => break member,
+            _ => return None,
+        };
+    };
+    let Expression::Identifier(object) = &member.object else {
+        return None;
+    };
+    Some((object.span.start, member.property.name.to_string()))
 }
 
 /// True when the first argument of `call` is a `node:` specifier.
@@ -127,7 +177,7 @@ fn mock_gets_original(call: &oxc_ast::ast::CallExpression<'_>) -> bool {
 /// of `vi` or `jest`, the `exports` and `module` objects of a CommonJS
 /// wrapper, and `eval`. A reference counts, not only a call, because code
 /// can call the function under another name.
-const LOAD_NAMES: [&str; 10] = [
+pub const LOAD_NAMES: [&str; 10] = [
     "require",
     "importOriginal",
     "createRequire",
@@ -164,7 +214,14 @@ impl<'a> Visit<'a> for References {
         // `Function` runs text as code under any name, except as the object
         // of `Function.prototype`.
         let function = it.name == "Function" && self.function_prototype != Some(it.span.start);
-        if self.types == 0 && !original && (function || LOAD_NAMES.contains(&it.name.as_str())) {
+        let load_import = it
+            .reference_id
+            .get()
+            .is_some_and(|id| self.load_imports.contains(&id));
+        if self.types == 0
+            && !original
+            && (function || load_import || LOAD_NAMES.contains(&it.name.as_str()))
+        {
             self.loads.push(it.span.start);
         }
         self.names
@@ -212,6 +269,7 @@ impl<'a> Visit<'a> for References {
     }
 
     fn visit_call_expression(&mut self, it: &oxc_ast::ast::CallExpression<'a>) {
+        self.member_calls.extend(member_object(&it.callee));
         if let Some((import, names)) = then_import(it) {
             // The callback reads only the named exports of the module.
             self.reads
@@ -247,6 +305,14 @@ impl<'a> Visit<'a> for References {
         oxc_ast_visit::walk::walk_call_expression(self, it);
     }
 
+    fn visit_tagged_template_expression(
+        &mut self,
+        it: &oxc_ast::ast::TaggedTemplateExpression<'a>,
+    ) {
+        self.member_calls.extend(member_object(&it.tag));
+        oxc_ast_visit::walk::walk_tagged_template_expression(self, it);
+    }
+
     fn visit_new_expression(&mut self, it: &oxc_ast::ast::NewExpression<'a>) {
         // `new Function(text)` runs text as code. A member of `Function`,
         // such as `Function.prototype`, does not.
@@ -266,7 +332,76 @@ impl<'a> Visit<'a> for References {
         oxc_ast_visit::walk::walk_ts_external_module_reference(self, it);
     }
 
+    fn visit_function(
+        &mut self,
+        it: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        let module_this = !self.constructors.contains(&it.span.start);
+        self.this_scopes.push(module_this);
+        oxc_ast_visit::walk::walk_function(self, it, flags);
+        self.this_scopes.pop();
+    }
+
+    fn visit_method_definition(&mut self, it: &oxc_ast::ast::MethodDefinition<'a>) {
+        if it.kind == oxc_ast::ast::MethodDefinitionKind::Constructor {
+            self.constructors.insert(it.value.span.start);
+        }
+        oxc_ast_visit::walk::walk_method_definition(self, it);
+    }
+
+    fn visit_property_definition(&mut self, it: &oxc_ast::ast::PropertyDefinition<'a>) {
+        self.visit_decorators(&it.decorators);
+        self.visit_property_key(&it.key);
+        if let Some(annotation) = &it.type_annotation {
+            self.visit_ts_type_annotation(annotation);
+        }
+        if let Some(value) = &it.value {
+            self.this_scopes.push(false);
+            self.visit_expression(value);
+            self.this_scopes.pop();
+        }
+    }
+
+    fn visit_accessor_property(&mut self, it: &oxc_ast::ast::AccessorProperty<'a>) {
+        self.visit_decorators(&it.decorators);
+        self.visit_property_key(&it.key);
+        if let Some(annotation) = &it.type_annotation {
+            self.visit_ts_type_annotation(annotation);
+        }
+        if let Some(value) = &it.value {
+            self.this_scopes.push(false);
+            self.visit_expression(value);
+            self.this_scopes.pop();
+        }
+    }
+
+    fn visit_static_block(&mut self, it: &oxc_ast::ast::StaticBlock<'a>) {
+        self.this_scopes.push(false);
+        oxc_ast_visit::walk::walk_static_block(self, it);
+        self.this_scopes.pop();
+    }
+
+    fn visit_this_expression(&mut self, it: &oxc_ast::ast::ThisExpression) {
+        // `this` outside each function is `exports` in a CommonJS output of
+        // the TypeScript compiler, so it can read each export.
+        if self.this_scopes.is_empty() {
+            self.loads.push(it.span.start);
+        }
+        let module_this = self.this_scopes.last() == Some(&true);
+        if module_this && !self.this_members.contains(&it.span.start) {
+            self.this_reads.push((it.span.start, "*".to_owned()));
+        }
+    }
+
     fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
+        if let Expression::ThisExpression(this) = &it.object {
+            self.this_members.insert(this.span.start);
+            if self.this_scopes.last() == Some(&true) {
+                self.this_reads
+                    .push((this.span.start, it.property.name.to_string()));
+            }
+        }
         if let Expression::Identifier(object) = &it.object {
             if object.name == "Function" && it.property.name == "prototype" {
                 self.function_prototype = Some(object.span.start);

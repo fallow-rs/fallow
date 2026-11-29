@@ -2317,7 +2317,9 @@ takes from a dynamic import (`const { a } = await import('./m')`,
 export of a module: another dynamic import, a `require` call,
 `import m = require()`, `import.meta.glob`, `importActual`, a mock factory
 with a parameter, the `exports` and `module` objects, `eval`, a call of
-`Function`, and `export * as ns`. Such code for a `node:` module does not
+`Function`, and `export * as ns`. An import of such a name under another
+local name (`import { createRequire as load } from 'node:module'`)
+counts too. Such code for a `node:` module does not
 count.
 
 Comments do not count. Each outer function gets a key that stays the same
@@ -2395,7 +2397,23 @@ Code that T runs can read export `N` of a module only through one of these:
   (a file that the runner config also loads). Such a file has no record of
   what ran, so each part of it counts. A file without an outline, such as a
   component file, reads each export;
-- an export named `then`, because a module runner awaits a module object.
+- an export named `then`, because a module runner awaits a module object;
+- `this` in a function that T ran, when code that T runs calls a member of
+  a module object (`ns.run()`) and that function can be the called member.
+  The call gives the module object to the function as `this`, so `this.N`
+  or another use of `this` can read `N`. The call can have parentheses, an
+  optional member or a TypeScript expression around the member
+  (`(ns?.run as Run)()`). The function of a top-level function declaration
+  or variable named `run`, when no code assigns `run`, can be the member
+  `run`, or a member that a re-export forwards from `run`. Another function,
+  such as a method, can be a member only when module code exports it
+  (`export default`, an export list, a class, a `const` that runs code) or
+  when code assigns a top-level binding of the called name, so it counts
+  when code calls such a name. A call of a named import (`run()`) gives no
+  `this`: Vite and Babel call it as `(0, m.run)()`. A constructor, a field
+  initializer and a static block never get a module object as `this`.
+  `this` outside each function is `exports` in a CommonJS output of the
+  TypeScript compiler, so it reads each export.
 
 The rule does not resolve the source of an import, so an import of `N` from
 each module counts. A module scope is private, and each other way to get a
