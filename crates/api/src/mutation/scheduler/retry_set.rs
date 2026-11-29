@@ -59,6 +59,19 @@ pub(super) fn confirmation_tests(
     })
 }
 
+/// The result cache key of a job whose survivor retry runs only the tests of
+/// its first run although its files hold more tests. A survivor of that
+/// narrow retry is weaker evidence than a survivor of the wide retry, so it
+/// must never answer a run with the wide retry. A job whose files hold no
+/// other test runs the same retry in each scope and keeps its key.
+pub(super) fn narrow_key(key: String, narrowed: bool) -> String {
+    if narrowed {
+        format!("retry-covering:{key}")
+    } else {
+        key
+    }
+}
+
 /// The dry-run time that the retry tests add to the first-run tests, in
 /// whole milliseconds, rounded up. The fixed cost of a run is in the
 /// measured first run already, so only the difference counts.

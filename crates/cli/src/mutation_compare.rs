@@ -29,6 +29,8 @@ const INCOMPLETE_CODE: &str = "FALLOW_MUTATION_COMPARE_INCOMPLETE";
 pub struct Baseline {
     report_sha256: String,
     mutants: Vec<SavedMutant>,
+    /// True when the saved run confirmed its survivors with the narrow retry.
+    narrow: bool,
 }
 
 fn incomplete_error(message: impl Into<String>) -> ProgrammaticError {
@@ -56,6 +58,7 @@ pub fn load(path: &Path) -> Result<Baseline, ProgrammaticError> {
     guard_complete(&report)?;
     Ok(Baseline {
         report_sha256: sha256_hex(&bytes),
+        narrow: report.retry_scope.is_some(),
         mutants: report.mutants,
     })
 }
@@ -83,6 +86,35 @@ pub fn guard_run_complete(report: &MutationReport) -> Option<ProgrammaticError> 
         )
         .with_help("see `completion.reasons` of the report, fix the cause, and run the compare again")
     })
+}
+
+/// The error code of a narrow run against a report of the wide retry.
+const RETRY_SCOPE_CODE: &str = "FALLOW_MUTATION_COMPARE_RETRY_SCOPE";
+
+impl Baseline {
+    /// Refuses a run with the narrow retry against a report of the wide
+    /// retry. A mutant that only a test outside its first-run tests detects
+    /// is killed in the saved report and can survive the narrow retry, so
+    /// the compare would report a regression that no test edit caused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an exit-2 error for that pair of scopes.
+    pub fn guard_retry_scope(
+        &self,
+        run: fallow_api::mutation::RetryScope,
+    ) -> Result<(), ProgrammaticError> {
+        if self.narrow || run == fallow_api::mutation::RetryScope::File {
+            return Ok(());
+        }
+        Err(ProgrammaticError::new(
+            "the saved report confirmed each survivor with each test of its files, and this run uses --retry-scope covering, so a mutant that only a wider test detects would show as regressed",
+            INPUT_EXIT_CODE,
+        )
+        .with_code(RETRY_SCOPE_CODE)
+        .with_context("mutation.compare")
+        .with_help("pass --retry-scope file (or set mutation.retryScope to file), or compare with the report of a run with --retry-scope covering"))
+    }
 }
 
 const fn is_detected(status: MutantStatus) -> bool {

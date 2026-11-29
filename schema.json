@@ -1325,6 +1325,17 @@
               "type": "null"
             }
           ]
+        },
+        "retryScope": {
+          "description": "The tests of the retry that confirms a survivor: `file` or\n`covering`. `file` runs each test of the test files of the covering\ntests, so it also finds a test that reads a value that an earlier test\nof its file cached. `covering` runs only the tests of the first run\nagain, in a fresh companion. It is faster, but a survivor of it is\nweaker evidence. Unset is `file`. `--retry-scope` wins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MutationRetryScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -1491,6 +1502,21 @@
           "description": "Record as `on`, dry-run each test file, and report each dropped test\nfile that covers a mutant.",
           "type": "string",
           "const": "check"
+        }
+      ]
+    },
+    "MutationRetryScope": {
+      "description": "The tests of the retry that confirms a survivor.",
+      "oneOf": [
+        {
+          "description": "Each test of the test files of the covering tests. This finds a test\nthat reads a value that an earlier test of its file cached.",
+          "type": "string",
+          "const": "file"
+        },
+        {
+          "description": "Only the tests of the first run, in a fresh companion. Faster, but a\nsurvivor is weaker evidence.",
+          "type": "string",
+          "const": "covering"
         }
       ]
     },

@@ -1046,6 +1046,7 @@ fn open_stores(
         kill_matrix: options.kill_matrix,
         kill_matrix_targets: sorted_targets(&options.kill_matrix_targets),
         kill_matrix_full: options.kill_matrix_full,
+        retry_scope: options.retry_scope,
         run_id: String::new(),
     };
     let run_journal = start_journal(options, planned, mutation_cache, &header, keys)?;
@@ -1271,6 +1272,7 @@ fn execute(
             .map(|cache| cache as Arc<dyn DryRunLookup>),
         journal: Some(Arc::clone(&run_journal.journal) as Arc<dyn OutcomeJournal>),
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
+        retry_scope: options.retry_scope,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),
@@ -1340,8 +1342,9 @@ fn run_timings(
     outcome: Option<&ScheduleOutcome>,
     setup_ms: u64,
     plan_ms: u64,
-    typecheck_ms: u64,
+    typecheck: Duration,
 ) -> MutationTimings {
+    let typecheck_ms = millis(typecheck);
     outcome.map_or_else(
         || MutationTimings {
             plan_ms,
@@ -1405,6 +1408,14 @@ fn worktree_check(
     }
 }
 
+/// The report field of the retry scope: present only for the narrow scope.
+fn retry_scope_output(
+    scope: crate::mutation::RetryScope,
+) -> Option<fallow_output::MutationRetryScopeOutput> {
+    (scope == crate::mutation::RetryScope::Covering)
+        .then_some(fallow_output::MutationRetryScopeOutput::Covering)
+}
+
 /// [`run_mutation`] that sends a [`MutationProgress`] event at the start of
 /// each run phase and after each finished mutant.
 ///
@@ -1455,7 +1466,6 @@ pub fn run_mutation_with_progress(
         plan,
         &mut results,
     );
-    let typecheck_ms = millis(typecheck.elapsed);
     let recording = recording_and_witnesses(options, &planned, &execution, &mut results);
     // The end snapshot comes after the witness replays, because they run
     // project code too.
@@ -1479,7 +1489,7 @@ pub fn run_mutation_with_progress(
     });
     let mut errors = run_issues(plan, outcome, &changed_paths, check_error);
     errors.extend(typecheck.issue);
-    let timings = run_timings(outcome, execution.setup_ms, plan_ms, typecheck_ms);
+    let timings = run_timings(outcome, execution.setup_ms, plan_ms, typecheck.elapsed);
     let mut report = MutationReport {
         schema_version: MutationSchemaVersion::V2,
         version: tool_version(),
@@ -1497,6 +1507,7 @@ pub fn run_mutation_with_progress(
         runner: execution.runner,
         cache: execution.cache,
         resume: execution.resume,
+        retry_scope: retry_scope_output(options.retry_scope),
         summary: fallow_output::MutationSummary::from_results(&results),
         functions: function_results(plan, &results),
         mutants: results,

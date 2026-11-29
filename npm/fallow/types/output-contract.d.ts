@@ -2076,6 +2076,10 @@ export type MutationScopeKind = ("changed" | "all" | "paths")
  */
 export type MutationReachSelectionMode = ("on" | "check")
 /**
+ * The retry scope of a run that confirmed survivors with a narrow set.
+ */
+export type MutationRetryScopeOutput = "covering"
+/**
  * The result of one mutant.
  */
 export type MutantStatus = ("killed" | "timeout" | "survived" | "no_coverage" | "runtime_error" | "flaky" | "pruned" | "pending" | "equivalent" | "compile_error" | "not_killed_by_target")
@@ -22366,6 +22370,14 @@ cache?: (MutationCacheOutput | null)
  * The resume facts. Absent without `--resume`.
  */
 resume?: (MutationResumeOutput | null)
+/**
+ * The tests of the retry that confirmed each survivor. Present only for
+ * `covering`: each survivor ran again with the tests of its first run
+ * only, which is weaker evidence than the default retry with each test
+ * of its files. Absent means `file`, also in a report of an older
+ * version.
+ */
+retry_scope?: (MutationRetryScopeOutput | null)
 summary: MutationSummary
 /**
  * Each mutant, ranked mutants first.
@@ -23994,6 +24006,12 @@ report_completion?: (MutationCompletionStatus | null)
  * scope of a kind that this version knows.
  */
 scope?: (MutationTasksScope | null)
+/**
+ * Present when the run of the report confirmed its survivors with the
+ * tests of their first run only. A test of the same file can then
+ * already detect a survivor.
+ */
+retry_scope?: (MutationRetryScopeOutput | null)
 summary: MutationTasksSummary
 /**
  * The tasks, sorted by file, line, column and mutant id.

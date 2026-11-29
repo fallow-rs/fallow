@@ -9016,6 +9016,46 @@
           "negated_by": null
         },
         {
+          "id": "retry_scope",
+          "long": "--retry-scope",
+          "short": null,
+          "aliases": [],
+          "value_name": "SCOPE",
+          "value_names": [
+            "SCOPE"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [
+            {
+              "name": "file",
+              "aliases": [],
+              "help": "Each test of the test files of the covering tests",
+              "hidden": false
+            },
+            {
+              "name": "covering",
+              "aliases": [],
+              "help": "Only the tests of the first run",
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "The tests of the retry that confirms a survivor (default: `file`). `file` runs each test of the test files of the covering tests, so it also finds a test that reads a value that an earlier test of its file cached. `covering` runs only the tests of the first run again: faster, but a survivor is weaker evidence. Overrides `mutation.retryScope`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Run",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "min_score",
           "long": "--min-score",
           "short": null,

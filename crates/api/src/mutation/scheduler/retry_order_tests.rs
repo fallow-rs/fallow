@@ -154,3 +154,122 @@ fn under_a_time_budget_the_cheapest_retries_run_first() {
         "without a budget the order stays"
     );
 }
+
+/// A config of one worker with the narrow retry scope: a survivor runs
+/// again with the tests of its first run only.
+fn covering_config() -> ScheduleConfig {
+    ScheduleConfig {
+        retry_scope: RetryScope::Covering,
+        ..config(1)
+    }
+}
+
+#[test]
+fn the_covering_scope_retries_a_survivor_with_its_first_run_tests_only() {
+    let spawner = FakeSpawner::new(script(
+        |_| shared_dry(),
+        |index, run| Ok(only_m2_reads_the_cache(index, run)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &covering_config()).expect("run");
+    assert_eq!(retry_tests(&spawner, "m1"), vec![vec![tid("t1")]]);
+    assert_eq!(retry_tests(&spawner, "m2"), vec![vec![tid("t1")]]);
+    assert!(outcome.results["m1"].retried);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert_eq!(
+        status(&outcome, "m2"),
+        MutantStatus::Survived,
+        "the narrow retry does not run the test that reads the cached value"
+    );
+    assert_eq!(outcome.timings.retry_wide_worker, Duration::ZERO);
+}
+
+#[test]
+fn the_file_scope_is_the_default() {
+    assert_eq!(RetryScope::default(), RetryScope::File);
+    assert_eq!(config(1).retry_scope, RetryScope::File);
+}
+
+/// The cache key of `id` after a run with `config`, on the dry run `dry`.
+fn key_of(dry: fn() -> DryRunResult, config: &ScheduleConfig, id: &str) -> String {
+    let spawner = FakeSpawner::new(script(
+        move |_| dry(),
+        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
+    ));
+    let mut config = config.clone();
+    config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
+    let outcome = run_schedule(&spawner, &plan(&[id]), &config).expect("run");
+    outcome.cache_keys[id].clone()
+}
+
+#[test]
+fn a_narrow_survivor_has_another_cache_key_than_a_wide_one() {
+    let wide = key_of(shared_dry, &config(1), "m2");
+    let narrow = key_of(shared_dry, &covering_config(), "m2");
+    assert_eq!(wide, "key-m2", "the default key does not change");
+    assert_ne!(
+        narrow, wide,
+        "a survivor of the narrow retry never answers a wide run"
+    );
+}
+
+#[test]
+fn a_mutant_without_a_wider_retry_set_keeps_its_key_in_each_scope() {
+    // Each test of the file covers m2, so both scopes run the same retry.
+    let wide = key_of(standard_dry, &config(1), "m2");
+    let narrow = key_of(standard_dry, &covering_config(), "m2");
+    assert_eq!(narrow, wide);
+}
+
+#[test]
+fn a_cached_wide_survivor_answers_neither_scope_wrongly() {
+    // The fake cache holds a result for the default key of m1 only: a
+    // narrow run asks with another key and runs m1.
+    let spawner = FakeSpawner::new(script(
+        |_| shared_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
+    ));
+    let mut config = covering_config();
+    config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
+    assert!(!outcome.results["m1"].cached);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+}
+
+/// The pending mutants of a budgeted run of 20 survivors with `scope`. Each
+/// run takes 100 ms, and the wide retry adds 200 ms of dry-run time.
+fn pending_under_budget(scope: RetryScope) -> usize {
+    let ids: Vec<String> = (1..=20).map(|index| format!("m{index}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let clock = FakeClock::new();
+    let run_clock = Arc::clone(&clock);
+    let hit_ids = ids.clone();
+    let spawner = FakeSpawner::new(script(
+        move |_| DryRunResult {
+            hits: BTreeMap::from([(tid("t1"), hit_ids.clone())]),
+            ..shared_dry()
+        },
+        move |_, run| {
+            run_clock.advance(Duration::from_millis(100));
+            Ok(run_result(run, RunStatus::Survived, None))
+        },
+    ));
+    let config = ScheduleConfig {
+        retry_scope: scope,
+        ..budgeted_config(&clock, Duration::from_secs(4))
+    };
+    let outcome = run_schedule(&spawner, &plan(&refs), &config).expect("run");
+    assert!(outcome.unretried.is_empty(), "{:?}", outcome.unretried);
+    ids.iter()
+        .filter(|id| outcome.results[*id].status == MutantStatus::Pending)
+        .count()
+}
+
+#[test]
+fn the_time_reserve_uses_the_cost_of_the_chosen_retry_scope() {
+    let wide = pending_under_budget(RetryScope::File);
+    let narrow = pending_under_budget(RetryScope::Covering);
+    assert!(
+        narrow < wide,
+        "the narrow retry reserves less time, so more first runs fit: {narrow} against {wide}"
+    );
+}

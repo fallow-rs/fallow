@@ -132,3 +132,34 @@ fn the_summary_names_the_next_step() {
     recheck.tests_fail_on_original = 1;
     assert!(render(&recheck).contains("fails on the original code"));
 }
+
+#[test]
+fn a_carried_narrow_survivor_keeps_the_merged_report_narrow() {
+    use fallow_output::MutationRetryScopeOutput::Covering;
+    let carried = |status: &str| -> fallow_output::MutantResult {
+        let mut value = mutant("m1", 1, status);
+        value["covering_tests"] = serde_json::json!([]);
+        value["killing_tests"] = serde_json::json!([]);
+        value["kill_matrix_complete"] = serde_json::json!(false);
+        value["carried"] = serde_json::json!(true);
+        serde_json::from_value(value).unwrap()
+    };
+    let wide = merge::Previous::parse(br#"{"mutants": []}"#);
+    let narrow = merge::Previous::parse(br#"{"mutants": [], "retry_scope": "covering"}"#);
+    let survivor = [carried("survived")];
+    let kill = [carried("killed")];
+    assert_eq!(merge::merged_retry_scope(None, &wide, &survivor), None);
+    assert_eq!(
+        merge::merged_retry_scope(None, &narrow, &survivor),
+        Some(Covering)
+    );
+    assert_eq!(
+        merge::merged_retry_scope(None, &narrow, &kill),
+        None,
+        "a recheck that ran each survivor again clears the mark"
+    );
+    assert_eq!(
+        merge::merged_retry_scope(Some(Covering), &wide, &kill),
+        Some(Covering)
+    );
+}

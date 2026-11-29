@@ -308,6 +308,7 @@ mod tests {
             runner: None,
             cache: None,
             resume: None,
+            retry_scope: None,
             summary: MutationSummary::from_results(&mutants),
             functions: vec![MutationFunctionResult {
                 file: "src/a.ts".to_owned(),

@@ -1084,6 +1084,15 @@ impl Default for MutationKillMatrix {
     }
 }
 
+/// The retry scope of a run that confirmed survivors with a narrow set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MutationRetryScopeOutput {
+    /// Each survivor ran again with the tests of its first run only.
+    Covering,
+}
+
 /// The envelope of `fallow mutation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1111,6 +1120,13 @@ pub struct MutationReport {
     /// The resume facts. Absent without `--resume`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<MutationResumeOutput>,
+    /// The tests of the retry that confirmed each survivor. Present only for
+    /// `covering`: each survivor ran again with the tests of its first run
+    /// only, which is weaker evidence than the default retry with each test
+    /// of its files. Absent means `file`, also in a report of an older
+    /// version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_scope: Option<MutationRetryScopeOutput>,
     /// The totals.
     pub summary: MutationSummary,
     /// Each mutant, ranked mutants first.

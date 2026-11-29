@@ -310,6 +310,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         dry_runs: None,
         reach: None,
         journal: None,
+        retry_scope: RetryScope::File,
     }
 }
 

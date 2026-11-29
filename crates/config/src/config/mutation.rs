@@ -16,6 +16,19 @@ pub enum MutationReachSelection {
     Check,
 }
 
+/// The tests of the retry that confirms a survivor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MutationRetryScope {
+    /// Each test of the test files of the covering tests. This finds a test
+    /// that reads a value that an earlier test of its file cached.
+    #[default]
+    File,
+    /// Only the tests of the first run, in a fresh companion. Faster, but a
+    /// survivor is weaker evidence.
+    Covering,
+}
+
 /// The test runner of `fallow mutation`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -259,6 +272,15 @@ pub struct MutationConfig {
     /// Unset is `off`. `--reach-selection` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_selection: Option<MutationReachSelection>,
+
+    /// The tests of the retry that confirms a survivor: `file` or
+    /// `covering`. `file` runs each test of the test files of the covering
+    /// tests, so it also finds a test that reads a value that an earlier test
+    /// of its file cached. `covering` runs only the tests of the first run
+    /// again, in a fresh companion. It is faster, but a survivor of it is
+    /// weaker evidence. Unset is `file`. `--retry-scope` wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_scope: Option<MutationRetryScope>,
 }
 
 impl MutationConfig {

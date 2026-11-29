@@ -116,6 +116,11 @@ pub struct MutationTasksOutput {
     /// scope of a kind that this version knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<MutationTasksScope>,
+    /// Present when the run of the report confirmed its survivors with the
+    /// tests of their first run only. A test of the same file can then
+    /// already detect a survivor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_scope: Option<crate::mutation::MutationRetryScopeOutput>,
     /// The counts of the tasks.
     pub summary: MutationTasksSummary,
     /// The tasks, sorted by file, line, column and mutant id.

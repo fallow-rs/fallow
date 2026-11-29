@@ -34216,6 +34216,17 @@
           ],
           "description": "The resume facts. Absent without `--resume`."
         },
+        "retry_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationRetryScopeOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tests of the retry that confirmed each survivor. Present only for\n`covering`: each survivor ran again with the tests of its first run\nonly, which is weaker evidence than the default retry with each test\nof its files. Absent means `file`, also in a report of an older\nversion."
+        },
         "summary": {
           "description": "The totals.",
           "$ref": "#/definitions/MutationSummary"
@@ -37738,6 +37749,17 @@
           ],
           "description": "The scope of the run of the report. Absent when the report has no\nscope of a kind that this version knows."
         },
+        "retry_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationRetryScopeOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the run of the report confirmed its survivors with the\ntests of their first run only. A test of the same file can then\nalready detect a survivor."
+        },
         "summary": {
           "description": "The counts of the tasks.",
           "$ref": "#/definitions/MutationTasksSummary"
@@ -41165,6 +41187,16 @@
         "mutant_id"
       ],
       "description": "A mutant that a test file covers although the reach record drops the file."
+    },
+    "MutationRetryScopeOutput": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "covering",
+          "description": "Each survivor ran again with the tests of its first run only."
+        }
+      ],
+      "description": "The retry scope of a run that confirmed survivors with a narrow set."
     }
   }
 }

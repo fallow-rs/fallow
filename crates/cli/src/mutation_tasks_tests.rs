@@ -405,3 +405,29 @@ fn the_scope_lists_only_files_with_a_run_result() {
     );
     assert_eq!(json["tasks"][0]["file"], "src/changed-during-run.ts");
 }
+
+#[test]
+fn tasks_of_a_narrow_report_say_that_a_test_can_already_detect_a_survivor() {
+    let plus = find(SOURCE, "+", "-");
+    let survivor = entry(&plus, "add", "survived", &["test/math.test.ts::adds"]);
+    let dir = project(SOURCE);
+    let wide = report(std::slice::from_ref(&survivor), "complete");
+    let wide = tasks(&wide, dir.path(), &|_, _| None).unwrap();
+    assert_eq!(wide.retry_scope, None);
+    assert!(!render_text(&wide).contains("--retry-scope"));
+
+    let mut narrow = report(&[survivor], "complete");
+    narrow.retry_scope = Some(fallow_output::MutationRetryScopeOutput::Covering);
+    let narrow = tasks(&narrow, dir.path(), &|_, _| None).unwrap();
+    assert_eq!(
+        narrow.retry_scope,
+        Some(fallow_output::MutationRetryScopeOutput::Covering)
+    );
+    let note = "\nRetry scope: covering. Each survivor ran again with its first-run tests only, so a test that reads a value that an earlier test cached can still detect it. Run fallow mutation --recheck --retry-scope file before you write a test.\n";
+    assert!(
+        render_text(&narrow).contains(note),
+        "{}",
+        render_text(&narrow)
+    );
+    assert!(render_markdown(&narrow).contains(note));
+}

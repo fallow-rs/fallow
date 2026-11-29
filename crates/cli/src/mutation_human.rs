@@ -726,6 +726,11 @@ fn render_status_lines(out: &mut String, report: &MutationReport, min_score: Opt
     if let Some(typecheck) = &report.typecheck {
         let _ = writeln!(out, "{}", typecheck_line(typecheck));
     }
+    render_run_facts(out, report);
+}
+
+/// The lines about the cache, the resume and the retry scope of a run.
+fn render_run_facts(out: &mut String, report: &MutationReport) {
     if let Some(cache) = report.cache.as_ref() {
         let _ = cache_line(out, cache);
         if let Some(reach) = &cache.reach_selection {
@@ -735,7 +740,14 @@ fn render_status_lines(out: &mut String, report: &MutationReport, min_score: Opt
     if let Some(resume) = &report.resume {
         let _ = writeln!(out, "{}", resume_line(resume));
     }
+    if report.retry_scope.is_some() {
+        out.push_str(NARROW_RETRY_NOTE);
+    }
 }
+
+/// The note of a run that confirmed each survivor with the tests of its
+/// first run only (`--retry-scope covering`).
+const NARROW_RETRY_NOTE: &str = "Retry scope: covering. Each survivor ran again with its first-run tests only, so a test that reads a value that an earlier test cached can still detect it. Pass --retry-scope file to confirm.\n";
 
 /// The line of a run that used the cache: the results and the dry-run test
 /// files that came from an earlier run. No line when nothing came from it.
