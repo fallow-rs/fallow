@@ -76,6 +76,18 @@ pub struct OutlineBody {
     /// and the static member that it reads, or `*` for another use, sorted.
     #[serde(default)]
     pub namespaces: Vec<(String, String)>,
+    /// The static members that the function text reads from `this`, or `*`
+    /// for another use of `this`, sorted. A call of a member of a module
+    /// object (`ns.run()`) gives the module object to the function as
+    /// `this`, so such a use can read an export.
+    #[serde(default)]
+    pub this_reads: Vec<String>,
+    /// The name of the top-level function declaration, or of the top-level
+    /// `const` with a function expression, whose function this is, when no
+    /// code assigns the name. Only then is the function the value of an
+    /// export of that name.
+    #[serde(default)]
+    pub binding: Option<String>,
 }
 
 /// The source and the imported name of one import binding.
@@ -86,6 +98,11 @@ pub struct OutlineImport {
     /// The imported name: a name, `default`, or `*` for a namespace.
     pub name: String,
 }
+
+/// The prefix of the member name that marks a call of a member of a module
+/// object in [`OutlineBody::reads`], [`OutlineBody::namespaces`] and their
+/// skeleton forms: `()run` for `ns.run()`. No export has such a name.
+pub const MEMBER_CALL: &str = "()";
 
 /// The outline of a source text. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +157,12 @@ pub struct Outline {
     /// [`OutlineBody::namespaces`].
     #[serde(default)]
     pub skeleton_namespaces: Vec<(String, String)>,
+    /// The export names whose value module code gives (`export default`, an
+    /// export list, a class, a `const` that runs code), and the top-level
+    /// bindings that code assigns, sorted. Such a value can be any function,
+    /// also a method.
+    #[serde(default)]
+    pub opaque_exports: Vec<String>,
 }
 
 impl Outline {
@@ -620,6 +643,14 @@ struct Builder<'s, 'b> {
     loads: Vec<u32>,
     /// The dynamic imports that code takes apart, sorted by offset.
     reads: Vec<(u32, String)>,
+    /// The uses of `this`, sorted by offset.
+    this_reads: Vec<(u32, String)>,
+    /// The member that code calls, by the offset of its object name.
+    member_calls: rustc_hash::FxHashMap<u32, String>,
+    /// The top-level bindings that code assigns.
+    assigned: BTreeSet<String>,
+    /// The function binding of each outer function, by its start.
+    function_bindings: BTreeMap<u32, String>,
     /// The static member of each name that is the object of one, by the
     /// offset of the name.
     members: BTreeMap<u32, Vec<String>>,
@@ -649,6 +680,16 @@ impl Builder<'_, '_> {
             self.skeleton.update(name.as_bytes());
         }
         self.bindings.insert(name, digest);
+    }
+
+    /// The names of the entries of `list`, sorted by offset, in `from..to`.
+    fn in_range(list: &[(u32, String)], from: u32, to: u32) -> BTreeSet<String> {
+        let start = list.partition_point(|(offset, _)| *offset < from);
+        list[start..]
+            .iter()
+            .take_while(|(offset, _)| *offset < to)
+            .map(|(_, name)| name.clone())
+            .collect()
     }
 
     /// The export names that dynamic imports in `from..to`, outside the
@@ -688,10 +729,13 @@ impl Builder<'_, '_> {
             // metadata.
             .filter(|(_, _, value)| *value || self.decorated)
             .flat_map(|(offset, name, _)| {
-                let members = self
+                let mut members = self
                     .members
                     .get(offset)
                     .map_or_else(|| vec!["*".to_owned()], Clone::clone);
+                if let Some(called) = self.member_calls.get(offset) {
+                    members.push(format!("{MEMBER_CALL}{called}"));
+                }
                 members.into_iter().map(|member| (name.clone(), member))
             })
             .collect();
@@ -922,6 +966,10 @@ impl Builder<'_, '_> {
                         .into_iter()
                         .collect(),
                     namespaces: self.namespaces_in(body.start, body.span.1, &[]),
+                    this_reads: Self::in_range(&self.this_reads, body.start, body.span.1)
+                        .into_iter()
+                        .collect(),
+                    binding: self.function_bindings.get(&body.start).cloned(),
                 }
             })
             .collect();
@@ -965,14 +1013,125 @@ impl Builder<'_, '_> {
             skeleton_loads: self.skeleton_loads,
             skeleton_reads: self.skeleton_reads.into_iter().collect(),
             skeleton_namespaces,
+            opaque_exports: self
+                .code_exports
+                .into_iter()
+                .chain(self.assigned)
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect(),
         }
     }
 }
 
+/// The references of each import whose imported name is a name of
+/// [`crate::outline_refs::LOAD_NAMES`].
+fn load_imports(
+    program: &Program<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
+) -> rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId> {
+    let scoping = semantic.scoping();
+    program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import) => import.specifiers.as_ref(),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|specifier| match specifier {
+            ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                if crate::outline_refs::LOAD_NAMES
+                    .contains(&specifier.imported.name().as_str()) =>
+            {
+                specifier.local.symbol_id.get()
+            }
+            _ => None,
+        })
+        .flat_map(|symbol| scoping.get_resolved_reference_ids(symbol).iter().copied())
+        .collect()
+}
+
+/// The names of the top-level bindings that code assigns. Such a binding
+/// can hold any function, also a method, when it is an export.
+fn assigned_names(semantic: &oxc_semantic::Semantic<'_>) -> BTreeSet<String> {
+    let scoping = semantic.scoping();
+    scoping
+        .iter_bindings_in(scoping.root_scope_id())
+        .filter(|symbol| {
+            scoping
+                .get_resolved_references(*symbol)
+                .any(oxc_syntax::reference::Reference::is_write)
+        })
+        .map(|symbol| scoping.symbol_name(symbol).to_owned())
+        .collect()
+}
+
+/// The function expression that `expression` gives, past parentheses and
+/// TypeScript expressions.
+fn function_value<'e, 'a>(
+    expression: &'e Expression<'a>,
+) -> Option<&'e oxc_ast::ast::Function<'a>> {
+    match expression {
+        Expression::FunctionExpression(function) => Some(function),
+        Expression::ParenthesizedExpression(inner) => function_value(&inner.expression),
+        Expression::TSAsExpression(inner) => function_value(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => function_value(&inner.expression),
+        Expression::TSNonNullExpression(inner) => function_value(&inner.expression),
+        Expression::TSTypeAssertion(inner) => function_value(&inner.expression),
+        _ => None,
+    }
+}
+
+/// The name of each top-level function declaration and each top-level
+/// variable with a function expression, by the start of the function, when
+/// no code assigns the name.
+fn function_bindings(
+    program: &Program<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
+) -> BTreeMap<u32, String> {
+    let scoping = semantic.scoping();
+    let assigned = |id: &oxc_ast::ast::BindingIdentifier<'_>| {
+        id.symbol_id.get().is_none_or(|symbol| {
+            scoping
+                .get_resolved_references(symbol)
+                .any(oxc_syntax::reference::Reference::is_write)
+        })
+    };
+    let mut bindings = BTreeMap::new();
+    for statement in &program.body {
+        let declaration = match statement {
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            other => other.as_declaration(),
+        };
+        match declaration {
+            Some(Declaration::FunctionDeclaration(function)) => {
+                if let Some(id) = function.id.as_ref().filter(|id| !assigned(id)) {
+                    bindings.insert(function.span.start, id.name.to_string());
+                }
+            }
+            Some(Declaration::VariableDeclaration(variables)) => {
+                for declarator in &variables.declarations {
+                    let (Some(function), Some(id)) = (
+                        declarator.init.as_ref().and_then(function_value),
+                        declarator.id.get_binding_identifier(),
+                    ) else {
+                        continue;
+                    };
+                    if !assigned(id) {
+                        bindings.insert(function.span.start, id.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    bindings
+}
+
 /// The local names of the imports that the program reads as values. A
 /// TypeScript transform removes an import binding with no such read.
-fn value_imports(program: &Program<'_>) -> BTreeSet<String> {
-    let semantic = oxc_semantic::SemanticBuilder::new().build(program).semantic;
+fn value_imports(program: &Program<'_>, semantic: &oxc_semantic::Semantic<'_>) -> BTreeSet<String> {
     let scoping = semantic.scoping();
     program
         .body
@@ -994,7 +1153,9 @@ fn value_imports(program: &Program<'_>) -> BTreeSet<String> {
 /// Gives the outline of `program`, the parsed `source`, with its outer
 /// function `bodies` in source order.
 pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline {
+    let semantic = oxc_semantic::SemanticBuilder::new().build(program).semantic;
     let mut references = References::default();
+    references.load_imports = load_imports(program, &semantic);
     references.visit_program(program);
     let mut refs = references.names;
     refs.sort_unstable();
@@ -1002,11 +1163,13 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
     loads.sort_unstable();
     let mut reads = references.reads;
     reads.sort_unstable();
+    let mut this_reads = references.this_reads;
+    this_reads.sort_unstable();
     let mut members: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for (offset, member) in references.members {
         members.entry(offset).or_default().push(member);
     }
-    let value_imports = value_imports(program);
+    let value_imports = value_imports(program, &semantic);
     let masker = masker(program, source);
     let mut skeleton = Xxh3::new();
     // A directive such as "use strict" changes how each function runs, and
@@ -1039,6 +1202,10 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         declarators: Vec::new(),
         loads,
         reads,
+        this_reads,
+        member_calls: references.member_calls,
+        function_bindings: function_bindings(program, &semantic),
+        assigned: assigned_names(&semantic),
         members,
         decorated: references.decorated,
         skeleton_reads: BTreeSet::new(),

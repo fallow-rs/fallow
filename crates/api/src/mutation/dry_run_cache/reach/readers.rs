@@ -21,6 +21,9 @@
 //!   or `module` object of a CommonJS wrapper;
 //! - an export named `then`, because a module runner awaits the module
 //!   object;
+//! - `this` in a function that ran, when code that ran calls a member of a
+//!   module object and that function can be the called member (see
+//!   [`Readers::this_reads`]);
 //! - each such construct of the test file itself, or of a reached script
 //!   file without probes (a file that the runner config also loads). Such
 //!   a file is equal to the record, but the record does not show which of
@@ -40,7 +43,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use fallow_engine::mutation::{Outline, OutlineBody};
+use fallow_engine::mutation::{MEMBER_CALL, Outline, OutlineBody};
 
 /// The extensions of a reached file without probes that cannot hold code
 /// that imports a module.
@@ -151,6 +154,41 @@ fn test_reads(test: &Outline, name: &str) -> bool {
         })
 }
 
+/// Adds to `called` each member name that the module code of `outline` or
+/// one of `bodies` calls on a module object (see [`MEMBER_CALL`]). Code
+/// that loads a module by a value reads each export already, so only a
+/// namespace import of a project module counts here.
+fn add_calls<'o>(
+    outline: &Outline,
+    bodies: impl Iterator<Item = &'o OutlineBody>,
+    called: &mut BTreeSet<String>,
+) {
+    let project_namespace = |local: &str| {
+        outline
+            .imports
+            .get(local)
+            .is_some_and(|import| import.name == "*" && !is_builtin(&import.source))
+    };
+    let mut add = |reads: &[String], namespaces: &[(String, String)]| {
+        called.extend(
+            reads
+                .iter()
+                .filter_map(|read| read.strip_prefix(MEMBER_CALL))
+                .map(str::to_owned),
+        );
+        called.extend(namespaces.iter().filter_map(|(local, member)| {
+            member
+                .strip_prefix(MEMBER_CALL)
+                .filter(|_| project_namespace(local))
+                .map(str::to_owned)
+        }));
+    };
+    add(&outline.skeleton_reads, &outline.skeleton_namespaces);
+    for body in bodies {
+        add(&body.reads, &body.namespaces);
+    }
+}
+
 /// The code of one test file that can read an export. See the module docs.
 pub(super) struct Readers<'s, 'l> {
     pub loaded: &'l [Loaded<'s>],
@@ -168,6 +206,75 @@ impl Readers<'_, '_> {
         self.reads_from(name, &mut BTreeSet::new())
     }
 
+    /// True when a function that the test file ran can read `name` through
+    /// `this`. A call of a member of a module object (`ns.run()`) gives the
+    /// module object to the function as `this`. A call of a named import (`run()`)
+    /// gives no `this`: Vite and Babel call it as `(0, m.run)()`, and native
+    /// modules give `undefined`.
+    ///
+    /// The function of a top-level declaration of `q` (see
+    /// [`OutlineBody::binding`]) is the value of the export `q`, or of a name
+    /// that a re-export forwards from `q`. Another function, such as a
+    /// method, becomes the value of an export only through module code
+    /// ([`Outline::opaque_exports`]). A mock factory that gets the original
+    /// module reads each export already. So a function that reads `this`
+    /// counts only when code calls the name of its declaration as a member
+    /// of a module object, or when code calls such a name that module code
+    /// gives.
+    fn this_reads(&self, name: &str) -> bool {
+        let reads_name =
+            |body: &OutlineBody| named(&body.this_reads, "*") || named(&body.this_reads, name);
+        let mut users: Vec<&OutlineBody> = Vec::new();
+        let mut called: BTreeSet<String> = BTreeSet::new();
+        let mut forwards: Vec<(String, String)> = Vec::new();
+        let mut opaque: BTreeSet<String> = BTreeSet::new();
+        let mut unprobed = Vec::new();
+        for path in &self.unprobed {
+            let Some(outline) = (self.outline)(path) else {
+                return true;
+            };
+            unprobed.push(outline);
+        }
+        for outline in &unprobed {
+            users.extend(outline.bodies.iter().filter(|body| reads_name(body)));
+            add_calls(outline, outline.bodies.iter(), &mut called);
+            forwards.extend(outline.forwards.iter().cloned());
+            opaque.extend(outline.opaque_exports.iter().cloned());
+        }
+        for file in self.loaded {
+            users.extend(file.entered.iter().copied().filter(|body| reads_name(body)));
+            for outline in [file.recorded, &file.current] {
+                add_calls(outline, file.entered.iter().copied(), &mut called);
+                forwards.extend(outline.forwards.iter().cloned());
+                opaque.extend(outline.opaque_exports.iter().cloned());
+            }
+        }
+        if users.is_empty() || called.is_empty() {
+            return false;
+        }
+        // The names whose value a called name can be: the called names and
+        // the names that re-exports forward as them.
+        loop {
+            let before = called.len();
+            for (imported, exported) in &forwards {
+                if called.contains(exported) {
+                    called.insert(imported.clone());
+                }
+            }
+            if called.len() == before {
+                break;
+            }
+        }
+        if opaque.contains("*") || called.iter().any(|called| opaque.contains(called)) {
+            return true;
+        }
+        users.iter().any(|body| {
+            body.binding
+                .as_ref()
+                .is_some_and(|binding| called.contains(binding))
+        })
+    }
+
     /// [`Self::reads`] for one name of a re-export chain. A re-export that
     /// forwards `name` as `exported` changes only what `exported` gives, so
     /// it reads `name` when code can read `exported`. `seen` stops a cycle.
@@ -179,6 +286,9 @@ impl Readers<'_, '_> {
         }
         if !seen.insert(name.to_owned()) {
             return false;
+        }
+        if self.this_reads(name) {
+            return true;
         }
         let mut forwarded: Vec<String> = Vec::new();
         for path in &self.unprobed {

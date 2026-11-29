@@ -37,8 +37,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub use fallow_mutation::{
-    FunctionRef, Mutant, MutantChange, MutantId, MutationError, MutationOptions, Operator, Outline,
-    OutlineBody, RESERVED_PREFIX, SourceKind, function_probe, module_probe, outline, probe_key,
+    FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
+    Operator, Outline, OutlineBody, RESERVED_PREFIX, SourceKind, function_probe, module_probe,
+    outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
