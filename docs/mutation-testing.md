@@ -3485,6 +3485,23 @@ reads files only. It runs no test.
   [Runners](#runners).
 - `operators`, `minScore`, `concurrency` and `mutantsPerLine` apply to each run.
   A CLI flag wins.
+- Without `concurrency` or `--concurrency`, a run starts one runner process
+  (a companion) for each usable core up to 4 cores, and half the cores above
+  4 (at least 4). A hosted CI runner with 2 or 4 cores thus uses all its
+  cores. The human output and `runner.concurrency` in the JSON report state
+  the number of processes that ran, which is lower when the run has fewer
+  jobs.
+  - The usable cores are the cores in the CPU set and the CPU quota of the
+    container. A pod with a CPU request and no CPU limit sees each core of
+    the node. Set `concurrency` there.
+  - The memory caps the count at one process for each GiB above 1 GiB. The
+    limit is the cgroup memory limit, else the physical memory (not on
+    Windows). The 1 GiB for each process is an estimate. Set
+    `concurrency` by hand when the tests start browsers, databases or other
+    large child processes.
+  - A 2-core machine runs 2 companions at the same time. Tests that share
+    files, a port or a database can then need `concurrency: 1` (see
+    [Baseline failures](#baseline-failures)).
 - `mutantsPerLine` and `functionScope` are config keys of the shared API, so
   the CLI and the MCP tools select the same mutants for one project. The
   `mutation_plan` tool also takes `mutants_per_line` and `function_scope`.

@@ -796,13 +796,6 @@ fn schedule_error(
     }
 }
 
-fn default_concurrency() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .div_ceil(2)
-        .max(1)
-}
-
 pub(super) fn runtime_error(runner: Runner, message: String) -> ProgrammaticError {
     mutation_error("FALLOW_MUTATION_RUNTIME_NOT_FOUND", message)
         .with_help(runner.runtime_help())
@@ -1261,7 +1254,9 @@ fn execute(
         kill_matrix: options.kill_matrix,
         targets: options.kill_matrix_targets.clone(),
         target_full: options.kill_matrix_full,
-        concurrency: options.concurrency.unwrap_or_else(default_concurrency),
+        concurrency: options
+            .concurrency
+            .unwrap_or_else(super::mutation_workers::default_concurrency),
         runner_timeout: options.runner_timeout.unwrap_or(DEFAULT_RUNNER_TIMEOUT),
         deadline,
         clock: Arc::new(SystemClock),

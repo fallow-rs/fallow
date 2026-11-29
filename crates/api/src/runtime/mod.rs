@@ -28,6 +28,7 @@ mod mutation_record;
 mod mutation_replay;
 mod mutation_runner_options;
 mod mutation_witness;
+mod mutation_workers;
 mod similar_code;
 mod trace;
 mod type_aware_config;

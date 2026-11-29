@@ -83,6 +83,9 @@ pub struct RunReportOptions<'a> {
     /// The global flags that `inspect` needs to find the saved report, for
     /// example ` --root packages/app`. `None` when the run saved no report.
     pub inspect_flags: Option<&'a str>,
+    /// The flag or config key that set the worker count. `None` when the
+    /// run used the default count.
+    pub concurrency_source: Option<&'static str>,
 }
 
 /// Picks the noun form for `count`.
@@ -662,7 +665,9 @@ fn render_footer_lines(out: &mut String, report: &MutationReport) {
 
 /// The lines under the score line: the coverage, the empty states, the
 /// minimum score and the runner facts.
-fn render_status_lines(out: &mut String, report: &MutationReport, min_score: Option<f64>) {
+fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunReportOptions<'_>) {
+    let min_score = options.min_score;
+    let concurrency_source = options.concurrency_source;
     let counts = &report.summary.counts;
     if let Some(coverage) = report.summary.coverage
         && !report.no_test_files
@@ -733,11 +738,27 @@ fn render_status_lines(out: &mut String, report: &MutationReport, min_score: Opt
     if let Some(typecheck) = &report.typecheck {
         let _ = writeln!(out, "{}", typecheck_line(typecheck));
     }
-    render_run_facts(out, report);
+    render_run_facts(out, report, concurrency_source);
 }
 
-/// The lines about the cache, the resume and the retry scope of a run.
-fn render_run_facts(out: &mut String, report: &MutationReport) {
+/// The lines about the workers, the cache, the resume and the retry scope of
+/// a run.
+fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_source: Option<&str>) {
+    if let Some(runner) = &report.runner {
+        let workers = plural(runner.concurrency, "runner process", "runner processes");
+        let _ = match concurrency_source {
+            Some(source) => writeln!(
+                out,
+                "Workers: {} {workers} (the limit comes from {source}).",
+                runner.concurrency
+            ),
+            None => writeln!(
+                out,
+                "Workers: {} {workers}. Pass --concurrency to change the limit.",
+                runner.concurrency
+            ),
+        };
+    }
     if let Some(cache) = report.cache.as_ref() {
         let _ = cache_line(out, cache);
         if let Some(reach) = &cache.reach_selection {
@@ -1150,7 +1171,7 @@ pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> St
     };
     let _ = writeln!(out, "Scope: {}", scope_line(&report.scope));
     let _ = writeln!(out, "{}", summary_line(report));
-    render_status_lines(&mut out, report, options.min_score);
+    render_status_lines(&mut out, report, options);
     render_survivors(&mut out, report, options.code);
     if !report.no_test_files {
         render_no_coverage(&mut out, report);
