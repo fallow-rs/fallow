@@ -15,7 +15,7 @@
 //! `--resume` keeps the valid lines of a matching journal and appends to
 //! them. The journal does not depend on `--no-cache`.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -300,8 +300,13 @@ fn remove_stale_temporaries(dir: &Path) {
 }
 
 /// Writes the header and `entries` to a temporary file, renames it to
-/// `path`, and opens `path` to append. The rename drops a cut last line, so
-/// each appended line starts on a new line.
+/// `path`, and returns the handle of that file to append. The rename drops a
+/// cut last line, so each appended line starts on a new line.
+///
+/// The handle stays on the file that holds the header of this run. A second
+/// run can rename its own file over `path` after this rename, and a new open
+/// of `path` then appends to the journal of that run. The std `File` on
+/// Windows opens with delete sharing, so the rename of an open file works.
 fn write_start(path: &Path, header: &JournalHeader, entries: &[Line]) -> Result<File, String> {
     let fail = |error: &dyn std::fmt::Display| format!("cannot write {}: {error}", path.display());
     if let Some(parent) = path.parent() {
@@ -315,20 +320,23 @@ fn write_start(path: &Path, header: &JournalHeader, entries: &[Line]) -> Result<
         text.push('\n');
     }
     let temporary = path.with_extension(format!("jsonl.{}.tmp", std::process::id()));
-    let written = File::create(&temporary)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_data()
-        })
-        .and_then(|()| std::fs::rename(&temporary, path));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(fail(&error));
+    let written = File::create(&temporary).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_data()?;
+        std::fs::rename(&temporary, path)?;
+        Ok(file)
+    });
+    match written {
+        Ok(file) => {
+            #[cfg(test)]
+            tests::after_rename(path);
+            Ok(file)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(fail(&error))
+        }
     }
-    OpenOptions::new()
-        .append(true)
-        .open(path)
-        .map_err(|error| fail(&error))
 }
 
 /// A new id for the journal header of a run: the process id, the time and a

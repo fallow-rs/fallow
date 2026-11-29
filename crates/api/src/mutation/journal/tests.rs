@@ -1,5 +1,6 @@
 use super::*;
 use crate::mutation::result_cache::KeyFiles;
+use std::fs::OpenOptions;
 
 fn header() -> JournalHeader {
     JournalHeader {
@@ -421,4 +422,37 @@ fn a_resume_keeps_a_mutant_that_no_target_kills() {
         resumed.journal.resumed("m1", "targets-first:k1"),
         Some(not_killed)
     );
+}
+
+thread_local! {
+    static AFTER_RENAME: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs the hook that a test set, at the point where `write_start` has
+/// renamed its temporary file to the journal path.
+pub(super) fn after_rename(path: &Path) {
+    if let Some(hook) = AFTER_RENAME.with(std::cell::Cell::take) {
+        hook(path);
+    }
+}
+
+/// Renames the journal of another run over `path`, as a second run does.
+fn rename_other_run_over(path: &Path) {
+    let other = path.with_extension("other");
+    std::fs::write(&other, format!("{}\n", header_line("other-run"))).unwrap();
+    std::fs::rename(&other, path).unwrap();
+}
+
+#[test]
+fn a_run_appends_to_its_own_journal_when_another_run_replaces_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    AFTER_RENAME.with(|hook| hook.set(Some(rename_other_run_over)));
+    let opened = open(dir.path(), &header(), false).unwrap();
+    opened.journal.append("m1", "k1", &killed("t1"));
+    assert_eq!(
+        lines(dir.path()),
+        vec![header_line("other-run")],
+        "a run must not append to the journal of another run"
+    );
+    assert!(opened.journal.write_error().is_none());
 }
