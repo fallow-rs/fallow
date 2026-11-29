@@ -1086,9 +1086,12 @@ active mutant on the same companion, at once, with the same `timeout_ms`
 and with bail:
 
 - When this control run passes in at most half of `timeout_ms`, the host
-  runs each of these tests in half the time that the mutant run had. The
-  timeout is then final and gets no retry. The doubled retry gives the
-  same margin of two.
+  runs these tests in half the time that the mutant run had, so the load at
+  that moment does not explain the timeout. The timeout is then final and
+  gets no retry.
+- The control run measures the host, not the mutant. A mutant that makes a
+  test slower but finite, by more than `timeout_ms`, is `timeout` where the
+  doubled retry could give `killed`. Both count as detected.
 - A slower control run, a control run that does not pass, and a control
   run with no result keep the doubled retry.
 - A timeout from the watchdog gets no check, because the watchdog stopped

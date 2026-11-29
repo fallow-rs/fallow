@@ -199,3 +199,36 @@ fn an_ended_time_budget_runs_no_control_after_a_timeout() {
     assert!(load_checks(&spawner).is_empty());
     assert_eq!(outcome.unretried, vec!["m1".to_owned()]);
 }
+
+#[test]
+fn a_fast_control_run_that_did_not_run_each_test_gets_the_doubled_retry() {
+    let incomplete: [fn(RunResult) -> RunResult; 3] = [
+        |result| RunResult {
+            tests_executed: 0,
+            tests: Vec::new(),
+            ..result
+        },
+        |result| RunResult {
+            mutant_id: Some("m1".to_owned()),
+            ..result
+        },
+        |result| RunResult {
+            unhandled_errors: vec![UnhandledError {
+                message: "boom".to_owned(),
+                file: None,
+            }],
+            ..result
+        },
+    ];
+    for (case, change) in incomplete.into_iter().enumerate() {
+        let spawner = with_load_check(timeout_then_survived(), move |run| {
+            let Response::Run(result) = passing_control(run) else {
+                unreachable!("passing_control gives a run response")
+            };
+            Ok(Response::Run(change(result)))
+        });
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+        assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky, "case {case}");
+        assert_eq!(spawner.runs().len(), 2, "case {case}");
+    }
+}

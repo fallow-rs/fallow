@@ -1292,7 +1292,7 @@ struct Phase<'a> {
     report: &'a (dyn Fn(usize) + Sync),
     /// Receives each finished job before the phase records it.
     finished: Finished<'a>,
-    /// The kill order and the cap of a first-pass job. `None` keeps a job.
+    /// The kill order and the cap of the first pass. `None` in the retry phase.
     start: Option<&'a JobStart>,
 }
 

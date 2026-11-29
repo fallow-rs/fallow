@@ -7,17 +7,22 @@
 //!
 //! The check repeats the same tests with no active mutant on the same
 //! companion, at once, with the same timeout. When this control run passes
-//! in at most half of `timeout_ms`, the host can run each of these tests in
-//! half the time that the mutant run had, so load alone did not stop the
-//! mutant run. The timeout is then final with no retry. The doubled retry
-//! gives the same margin of two. A slower control run, a control run that
-//! does not pass and a timeout from the watchdog keep the doubled retry.
+//! in at most half of `timeout_ms`, the host runs these tests in half the
+//! time that the mutant run had, so the load at that moment does not
+//! explain the timeout. The timeout is then final with no retry. A slower
+//! control run, a control run that does not pass and a timeout from the
+//! watchdog keep the doubled retry.
+//!
+//! The control run measures the host, not the mutant. A mutant that makes
+//! a test slower but finite, by more than `timeout_ms`, is `timeout` where
+//! the doubled retry could give `killed`. Both count as detected.
 
 use std::time::Duration;
 
 use fallow_output::MutantStatus;
 
 use super::super::protocol::{Request, Response, RunRequest, RunStatus};
+use super::control::control_fault;
 use super::{Attempt, Capabilities, Job, Phase, ScheduleError, Worker, reserve, round_ms};
 
 /// The control run must end within `timeout_ms / FAST_CONTROL_DIVISOR`.
@@ -58,7 +63,8 @@ impl Worker<'_> {
     }
 
     /// The duration of a passing control run of the tests of `job`. `None`
-    /// when the run does not pass or gives no result.
+    /// when the run does not run and pass each test with no error, or gives
+    /// no result.
     fn control_ms(&mut self, job: &Job, caps: Capabilities) -> Option<u64> {
         if !caps.hot_switch {
             self.reload();
@@ -74,7 +80,7 @@ impl Worker<'_> {
         }
         let request = Request::Run(RunRequest {
             mutant_id: None,
-            test_ids: tests,
+            test_ids: tests.clone(),
             timeout_ms: job.timeout_ms,
             loop_budget_ms: None,
             bail: true,
@@ -83,7 +89,11 @@ impl Worker<'_> {
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let link = self.link.as_mut()?;
         match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) if result.status == RunStatus::Survived => {
+            Ok(Response::Run(result))
+                if result.status == RunStatus::Survived
+                    && result.tests_executed == tests.len()
+                    && control_fault(&tests, &result).is_none() =>
+            {
                 round_ms(result.duration_ms)
             }
             Ok(Response::Run(_)) => None,
