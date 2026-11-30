@@ -171,35 +171,46 @@ fallow_mutation_scope_paths() {
   printf '%s\n' "$scope" | tr ',' ' ' | tr -s '[:space:]' '\n' | sed '/^$/d'
 }
 
-# Sets FALLOW_MUTATION_ARGS. Returns 3 when the changed scope has no diff
-# and no base ref, so the run cannot know the changed lines.
-fallow_mutation_build_args() {
-  local report_file=$1
+# Sets FALLOW_MUTATION_SCOPE_ARGS to the flags that select the mutants: the
+# root, the config, the scope and the mutant limit. The mutation run and the
+# test-run wrapper take the same flags, so both plan the same mutants.
+# Returns 3 when the changed scope has no diff and no base ref, so the run
+# cannot know the changed lines.
+fallow_mutation_scope_args() {
   local scope path
   scope=$(fallow_mutation_scope)
-  FALLOW_MUTATION_ARGS=(mutation --root "${FALLOW_MUTATION_ROOT:-.}" --format json --quiet -o "$report_file")
-  [ -n "${FALLOW_MUTATION_CONFIG:-}" ] && FALLOW_MUTATION_ARGS+=(--config "$FALLOW_MUTATION_CONFIG")
+  FALLOW_MUTATION_SCOPE_ARGS=(--root "${FALLOW_MUTATION_ROOT:-.}")
+  [ -n "${FALLOW_MUTATION_CONFIG:-}" ] && FALLOW_MUTATION_SCOPE_ARGS+=(--config "$FALLOW_MUTATION_CONFIG")
   case "$scope" in
     changed)
       if [ -n "${FALLOW_MUTATION_DIFF_FILE:-}" ]; then
-        FALLOW_MUTATION_ARGS+=(--diff-file "$FALLOW_MUTATION_DIFF_FILE")
+        FALLOW_MUTATION_SCOPE_ARGS+=(--diff-file "$FALLOW_MUTATION_DIFF_FILE")
       elif [ -n "${FALLOW_MUTATION_CHANGED_SINCE:-}" ]; then
-        FALLOW_MUTATION_ARGS+=(--changed-since "$FALLOW_MUTATION_CHANGED_SINCE")
+        FALLOW_MUTATION_SCOPE_ARGS+=(--changed-since "$FALLOW_MUTATION_CHANGED_SINCE")
       else
         return 3
       fi
       ;;
     all)
-      FALLOW_MUTATION_ARGS+=(--all)
+      FALLOW_MUTATION_SCOPE_ARGS+=(--all)
       ;;
     *)
       while IFS= read -r path; do
-        FALLOW_MUTATION_ARGS+=("$path")
+        FALLOW_MUTATION_SCOPE_ARGS+=("$path")
       done < <(fallow_mutation_scope_paths)
       ;;
   esac
+  [ -n "${FALLOW_MUTATION_MAX_MUTANTS:-}" ] && FALLOW_MUTATION_SCOPE_ARGS+=(--max-mutants "$FALLOW_MUTATION_MAX_MUTANTS")
+  return 0
+}
+
+# Sets FALLOW_MUTATION_ARGS. Returns 3 when the changed scope has no diff
+# and no base ref, so the run cannot know the changed lines.
+fallow_mutation_build_args() {
+  local report_file=$1
+  fallow_mutation_scope_args || return $?
+  FALLOW_MUTATION_ARGS=(mutation "${FALLOW_MUTATION_SCOPE_ARGS[@]}" --format json --quiet -o "$report_file")
   [ -n "${FALLOW_MUTATION_TIME_BUDGET:-}" ] && FALLOW_MUTATION_ARGS+=(--time-budget "$FALLOW_MUTATION_TIME_BUDGET")
-  [ -n "${FALLOW_MUTATION_MAX_MUTANTS:-}" ] && FALLOW_MUTATION_ARGS+=(--max-mutants "$FALLOW_MUTATION_MAX_MUTANTS")
   [ -n "${FALLOW_MUTATION_MIN_SCORE:-}" ] && FALLOW_MUTATION_ARGS+=(--min-score "$FALLOW_MUTATION_MIN_SCORE")
   return 0
 }

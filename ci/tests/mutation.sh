@@ -102,7 +102,8 @@ RC=$(mut_run_main "$W" \
   MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json")
 LOG=$(cat "$W/mock.log")
 mut_assert_eq "$RC" "0" "mutation: a partial run returns 0"
-assert_contains "$LOG" "fallow mutation --root . --format json --quiet -o " "mutation: run requests JSON with an output file"
+assert_contains "$LOG" "fallow mutation --root . " "mutation: run starts at the root"
+assert_contains "$LOG" " --format json --quiet -o " "mutation: run requests JSON with an output file"
 assert_contains "$LOG" "--diff-file /tmp/pr.diff" "mutation: changed scope passes the diff file"
 assert_contains "$LOG" "--time-budget 10m" "mutation: time budget reaches the command"
 assert_contains "$LOG" "--max-mutants 2" "mutation: mutant limit reaches the command"
