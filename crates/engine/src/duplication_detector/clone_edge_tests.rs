@@ -76,3 +76,39 @@ fn css_clone_does_not_start_on_the_semicolon_of_a_different_declaration() {
         ]
     );
 }
+
+/// The same function after a variable whose type annotation differs.
+fn typed_variable_then_function(annotation: &str) -> String {
+    format!(
+        "let value: {annotation};
+export function total(items: number[]): number {{
+  let sum = 0;
+  for (const item of items) {{
+    if (item > 10) {{
+      sum += item * 2;
+    }} else {{
+      sum -= item;
+    }}
+  }}
+  return sum;
+}}
+"
+    )
+}
+
+#[test]
+fn clone_does_not_start_on_a_variable_with_a_different_type_annotation() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let groups = line_ranges(
+        dir.path(),
+        &[
+            ("a.ts", typed_variable_then_function("Alpha<One>")),
+            ("b.ts", typed_variable_then_function("Beta<Two>")),
+        ],
+    );
+
+    assert_eq!(
+        groups,
+        vec![vec!["a.ts:2-11".to_string(), "b.ts:2-11".to_string()]]
+    );
+}
