@@ -11,6 +11,7 @@ mod health_shallow;
 mod health_status;
 mod health_targets;
 mod health_threshold_overrides;
+mod health_type_coupling;
 mod perf;
 pub(super) mod traces;
 pub(super) mod walkthrough;

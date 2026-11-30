@@ -208,6 +208,9 @@ pub enum SemanticGapReason {
     UnknownSymbol,
     /// A requested package-public entry point could not be resolved.
     UnknownEntryPoint,
+    /// No package-public API entry point resolved to a project source file,
+    /// so the public-signature scope was empty.
+    NoApiEntryPoint,
     /// Evidence was truncated at the configured limit.
     EvidenceLimit,
     /// Dynamic runtime behavior is outside checker-visible semantics.
@@ -689,6 +692,9 @@ pub struct TypeCouplingSummary {
     pub project_size: usize,
     /// Distinct project files included in the denominator.
     pub files_analyzed: usize,
+    /// Package-public API entry points that resolved to a project source
+    /// file. Zero means the public-signature scope was empty.
+    pub api_entry_point_count: usize,
     /// Files participating in at least one project-local type edge.
     pub distinct_coupled_files: usize,
     /// Project-local public-signature edge count before evidence bounding.

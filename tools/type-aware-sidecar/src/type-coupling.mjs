@@ -13,6 +13,7 @@ const couplingCollection = () => ({
   edges: [],
   projectFiles: new Set(),
   resolvedEntryPoints: new Set(),
+  projectsWithoutEntryPoint: 0,
 });
 
 const collectProjectCoupling = (root, query, collected, state, services) => {
@@ -23,6 +24,7 @@ const collectProjectCoupling = (root, query, collected, state, services) => {
   entries.forEach((entryPoint) =>
     collected.resolvedEntryPoints.add(sourceFileIdentity(entryPoint)),
   );
+  if (entries.length === 0) collected.projectsWithoutEntryPoint++;
   collected.edges.push(
     ...services
       .publicApiGraph(root, state.project, entries)
@@ -112,6 +114,14 @@ const couplingEvidence = (edges) =>
     evidence: edge.evidence,
   }));
 
+// The coupling scope is the package-public signature graph. A project with no
+// resolved API entry point adds its files to the denominator, but none of its
+// signatures to the graph, so its empty share is not evidence of no coupling.
+// Requested entry points replace package discovery, and the
+// `unknown-entry-point` omission already reports each one that did not resolve.
+const noApiEntryPointCount = (query, collected) =>
+  query.entryPoints.length > 0 ? 0 : collected.projectsWithoutEntryPoint;
+
 export const analyzeTypeCoupling = ({ root, query, states, evidenceLimit }, services) => {
   const readiness = services.readyProjectStates(query, states);
   if (readiness.error) return readiness.error;
@@ -137,6 +147,7 @@ export const analyzeTypeCoupling = ({ root, query, states, evidenceLimit }, serv
       direction: "directed",
       project_size: projectFiles.size,
       files_analyzed: projectFiles.size,
+      api_entry_point_count: resolvedEntryPoints.size,
       distinct_coupled_files: files.size,
       edge_count: edges.length,
       coupled_file_percentage: percentage(files.size, projectFiles.size),
@@ -166,6 +177,7 @@ export const analyzeTypeCoupling = ({ root, query, states, evidenceLimit }, serv
       },
       ...services.unavailableProjectOmissions(states),
       { reason_code: "unknown-entry-point", count: missingEntryPointCount },
+      { reason_code: "no-api-entry-point", count: noApiEntryPointCount(query, collected) },
     ],
   });
 };

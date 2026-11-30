@@ -25130,6 +25130,11 @@
         },
         {
           "type": "string",
+          "const": "no-api-entry-point",
+          "description": "No package-public API entry point resolved to a project source file,\nso the public-signature scope was empty."
+        },
+        {
+          "type": "string",
           "const": "evidence-limit",
           "description": "Evidence was truncated at the configured limit."
         },
@@ -25679,6 +25684,10 @@
           "type": "integer",
           "description": "Distinct project files included in the denominator."
         },
+        "api_entry_point_count": {
+          "type": "integer",
+          "description": "Package-public API entry points that resolved to a project source\nfile. Zero means the public-signature scope was empty."
+        },
         "distinct_coupled_files": {
           "type": "integer",
           "description": "Files participating in at least one project-local type edge."
@@ -25725,6 +25734,7 @@
         "direction",
         "project_size",
         "files_analyzed",
+        "api_entry_point_count",
         "distinct_coupled_files",
         "edge_count",
         "coupled_file_pct",

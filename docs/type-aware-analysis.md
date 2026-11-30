@@ -379,6 +379,21 @@ limit of 40 items. Above the limit, the report is `partial` with the
 `symbol-use` has a different rule for a `confirmed-used` result, as the next
 paragraph tells.
 
+The coupling scope is the set of public signatures that a package entry point
+reaches. For each selected project, the companion reads the nearest
+`package.json` above its tsconfig. It takes the `exports`, `types`, `typings`,
+`module` and `main` fields, and uses `src/index.ts` when no field is set. It
+also takes each `compilerOptions.paths` target that maps the package name.
+Each target must map to a TypeScript source file of the project. A
+declaration file is not a project source file. A caller that passes entry
+points replaces this discovery, and `unknown-entry-point` reports each one
+that does not resolve. The summary reports the resolved roots in
+`api_entry_point_count`. A project with no resolved root adds its files to
+the denominator but no signatures to the graph. The report is then `partial`
+with one `no-api-entry-point` omission for each such project, and
+`--type-aware-require complete` fails the run. The runtime `entry` setting
+does not select an API root.
+
 A `symbol-use` result keeps one evidence item for each file that references the
 symbol, up to the limit of 40 items. In each file, Fallow keeps a read before a
 re-export. `total_evidence_count` gives the number of exact references, and
