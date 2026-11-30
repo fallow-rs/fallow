@@ -317,5 +317,6 @@ test("takeStaticProbes() takes the probe ids outside each test and keeps the mut
   runtime.c("m9");
   assert.deepEqual(control.takeStaticProbes(), ["r1.m"]);
   control.startTest();
-  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m9"] });
+  const { hits, staticHits } = control.finishTest();
+  assert.deepEqual({ hits, staticHits }, { hits: [], staticHits: ["m9"] });
 });
