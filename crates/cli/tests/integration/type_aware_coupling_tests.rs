@@ -255,8 +255,10 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
     let dir = tempfile::tempdir().expect("temp project");
     let project = dir.path().join("project");
     write_wide_coupling_project(&project);
-    let sidecar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
+    let sidecar = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
     let starts = dir.path().join("starts.log");
     let wrapper = dir.path().join("count-starts.sh");
     std::fs::write(
