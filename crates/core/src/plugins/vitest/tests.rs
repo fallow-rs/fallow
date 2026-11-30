@@ -1418,6 +1418,36 @@ fn inline_projects_replace_the_static_defaults() {
 }
 
 #[test]
+fn a_project_that_the_plugin_cannot_read_in_full_keeps_the_static_defaults() {
+    for config in [
+        r#"export default { test: { projects: [{ test: { include: [...base, "x/**/*.ts"] } }] } };"#,
+        r#"export default { test: { projects: [{ test: { ...shared, name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ ...sharedProject, test: { name: "a" } }] } };"#,
+        "export default { test: { projects: [{ test: sharedTest }] } };",
+        r#"export default { test: { include: INCLUDE, projects: [{ extends: true, test: { name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ extends: "../outside/vitest.base.ts", test: { name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ extends: "./missing.config.ts", test: { name: "a" } }] } };"#,
+    ] {
+        let result = resolve_at("/project/vitest.config.ts", config);
+        assert!(!result.replace_entry_patterns, "{config}");
+    }
+}
+
+#[test]
+fn a_project_include_in_a_const_replaces_with_its_globs() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r#"const include = ["src/**/__tests__/**/*.ts"];
+        export default { test: { projects: [{ test: { name: "a", include } }] } };"#,
+    );
+    assert!(result.replace_entry_patterns);
+    assert_eq!(
+        entry_globs(&result),
+        vec![VITEST_DEFAULT_BENCH_INCLUDE, "src/**/__tests__/**/*.ts"]
+    );
+}
+
+#[test]
 fn a_project_entry_that_is_not_inline_keeps_the_static_defaults() {
     for projects in [
         r#"[{ test: { include: ["src/**/*.test.ts"] } }, "packages/*"]"#,

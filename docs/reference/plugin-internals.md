@@ -484,7 +484,10 @@ globs of every project, with the default include for a project that sets no
 include. So the static `**/__tests__/**` pattern does not make a helper
 module an entry point. A string entry, a spread or a call in
 `test.projects` can name projects that the plugin does not read, so such a
-config keeps the defaults.
+config keeps the defaults. A config also keeps them when the plugin cannot
+read the include values of a project or of its base in full: a spread in
+the project or in its `test` object, a `test`, `include`, `root` or `dir`
+value that is not a literal, or an `extends` file that it cannot read.
 
 A package script that passes a config below the package root with `--config`
 runs Vitest in the package root. The normal plugin run reads such a config

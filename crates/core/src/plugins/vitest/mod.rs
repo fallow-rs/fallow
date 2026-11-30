@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use fallow_config::JsxImportSourceRule;
-use oxc_ast::ast::{Expression, ObjectExpression};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
 use super::config_parser;
 use super::test_alias;
@@ -441,8 +441,9 @@ fn prefixed_glob(prefix: &str, glob: &str) -> String {
 /// config, `dirs.root`.
 ///
 /// Returns whether these globs give every test file of the run: each entry
-/// of `test.projects` is an inline object and each project registers its
-/// globs. A string entry, a spread or a call can add projects that the
+/// of `test.projects` is an inline object, the plugin read the include
+/// values of each project and its base in full, and each project registers
+/// its globs. A string entry, a spread or a call can add projects that the
 /// plugin does not read here, so the static defaults then stay.
 fn add_inline_project_includes(
     result: &mut PluginResult,
@@ -473,6 +474,7 @@ fn add_inline_project_includes(
     };
     let mut covers_run = all_inline;
     for scope in scopes {
+        covers_run &= scope.complete;
         let base = if scope.root == base_root {
             run_dir
         } else {
@@ -782,11 +784,15 @@ struct ProjectScope {
     root: Option<String>,
     /// `test.dir`, relative to the root.
     dir: Option<String>,
+    /// Whether the plugin read every value above that decides the test files
+    /// of the project. A spread, or a value held in a variable, gives `false`.
+    complete: bool,
 }
 
 impl ProjectScope {
     fn read(config: &ObjectExpression<'_>) -> Self {
         let test = config_parser::property_object(config, "test");
+        let complete = scope_values_are_literal(config, test);
         let patterns = |key: &str| {
             test.and_then(|test| config_parser::property_expr(test, key))
                 .map(config_parser::expression_to_string_or_array)
@@ -800,6 +806,7 @@ impl ProjectScope {
                 .and_then(|test| config_parser::property_string(test, "root"))
                 .or_else(|| config_parser::property_string(config, "root")),
             dir: test.and_then(|test| config_parser::property_string(test, "dir")),
+            complete,
         }
     }
 
@@ -818,6 +825,7 @@ impl ProjectScope {
             exclude: concat(&base.exclude, self.exclude),
             root: self.root.or_else(|| base.root.clone()),
             dir: self.dir.or_else(|| base.dir.clone()),
+            complete: self.complete && base.complete,
         }
     }
 
@@ -905,6 +913,49 @@ impl ProjectScope {
         }
         Some((include, exclude))
     }
+}
+
+/// Whether the plugin can read the values of `config` that decide the test
+/// files: no spread in `config` or in its `test` object, a `test` object
+/// literal, and a literal `include`, `root` and `dir`.
+fn scope_values_are_literal(
+    config: &ObjectExpression<'_>,
+    test: Option<&ObjectExpression<'_>>,
+) -> bool {
+    let has_spread = |object: &ObjectExpression<'_>| {
+        object
+            .properties
+            .iter()
+            .any(|property| matches!(property, ObjectPropertyKind::SpreadProperty(_)))
+    };
+    let string_is_literal = |object: &ObjectExpression<'_>, key: &str| {
+        config_parser::property_expr(object, key)
+            .is_none_or(|value| config_parser::expression_to_string(value).is_some())
+    };
+    if has_spread(config) || !string_is_literal(config, "root") {
+        return false;
+    }
+    let Some(test) = test else {
+        return config_parser::property_expr(config, "test").is_none();
+    };
+    // An include in a variable can resolve in part, so only a literal string
+    // or a literal array whose every entry the plugin read counts.
+    let include_is_literal = config_parser::property_expr(test, "include").is_none_or(|value| {
+        let read = config_parser::expression_to_string_or_array(value).len();
+        match config_parser::array_expression(value) {
+            Some(array) => array.elements.len() == read,
+            None => {
+                matches!(
+                    value,
+                    Expression::StringLiteral(_) | Expression::TemplateLiteral(_)
+                ) && read == 1
+            }
+        }
+    });
+    !has_spread(test)
+        && include_is_literal
+        && string_is_literal(test, "root")
+        && string_is_literal(test, "dir")
 }
 
 /// A Vitest include or exclude pattern as a glob relative to `config_dir`, with
@@ -1020,13 +1071,21 @@ fn collect_project_scopes(
         let scope = match project_base(project, config_path, jsx) {
             ProjectBase::DeclaringConfig => own.over(&root_scope),
             ProjectBase::None => own,
-            ProjectBase::File(path) if !config_parser::is_inside_root(&path, project_root) => own,
+            ProjectBase::File(path) if !config_parser::is_inside_root(&path, project_root) => {
+                ProjectScope {
+                    complete: false,
+                    ..own
+                }
+            }
             ProjectBase::File(path) => match read_config_scope(project_root, &path) {
                 Some(base) => {
                     extended_files.push(path);
                     own.over(&base)
                 }
-                None => own,
+                None => ProjectScope {
+                    complete: false,
+                    ..own
+                },
             },
         };
         scopes.push(scope);
