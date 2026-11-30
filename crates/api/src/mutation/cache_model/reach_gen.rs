@@ -4,8 +4,9 @@
 //! Each project has a changed module `src/core.ts`, a second module
 //! `src/other.ts`, a barrel, and test files that each read one export of
 //! `core.ts` in one way (a shape). Each change keeps the value that each
-//! test asserts, so each test passes before and after the change, and no
-//! test file changes. Each export holds code that a mutant can change, and
+//! test asserts, so each test passes before and after the change. No test
+//! file changes. The setup file changes only for a change of its mock
+//! factory. Each export holds code that a mutant can change, and
 //! the mutant changes the value that a reader of the export asserts. So a
 //! test file that the reach record drops in error is the only killer of a
 //! mutant, or covers it.
@@ -27,8 +28,8 @@ pub enum Kind {
     Func(i32),
     /// `export const NAME = (x) => x + K;`, a binding with a function value.
     Arrow(i32),
-    /// An exported function that reads the flag `NAME` of the module object
-    /// that it gets as `this`.
+    /// An exported function that reads the flag of the payload from the
+    /// module object that it gets as `this`.
     ThisFunc(&'static str),
     /// `export const NAME = { get value() { ... } }`, module code with a
     /// getter that reads a local flag.
@@ -179,8 +180,7 @@ pub struct Reader {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub core: Vec<Item>,
-    /// The exports of `other.ts`. They do not change, except through
-    /// [`Self::other_body`].
+    /// The exports of `other.ts`. They do not change.
     pub other: Vec<Item>,
     pub barrel: Barrel,
     pub readers: Vec<Reader>,
@@ -986,8 +986,6 @@ fn apply_change(spec: &mut Spec, change: Change, rng: &mut SeqRng) {
             }
         }
         Change::NewExport | Change::RemovedExport | Change::RenamedExport => {
-            // A removed export exists only before the change (version 0), a new
-            // or renamed one only after it (version 1).
             let version = usize::from(change != Change::RemovedExport);
             let name = if let Some(&free) = absent.first() {
                 spec.core.push(Item {
