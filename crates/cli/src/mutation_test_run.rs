@@ -122,7 +122,7 @@ pub fn human_line(test_run: &MutationTestRunFactsOutput) -> String {
         }
         return line;
     }
-    let files = test_run.used + test_run.fell_back;
+    let files = test_run.used.saturating_add(test_run.fell_back);
     let mut line = format!(
         "Test run: {} of {files} test {} took their dry-run facts from the test step.",
         test_run.used,
@@ -175,6 +175,13 @@ mod tests {
             )),
             "Test run: 3 of 6 test files took their dry-run facts from the test step. Most common fallback: not-in-test-run (2)."
         );
+    }
+
+    #[test]
+    fn counts_of_a_hostile_report_do_not_overflow() {
+        let mut test_run = output(usize::MAX, &[], None);
+        test_run.fell_back = 1;
+        assert!(human_line(&test_run).contains(&format!("of {} test files", usize::MAX)));
     }
 
     #[test]

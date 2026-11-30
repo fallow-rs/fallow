@@ -672,7 +672,7 @@ fn test_run_line(test_run: &MutationTestRunFactsOutput) -> String {
         }
         return line;
     }
-    let files = test_run.used + test_run.fell_back;
+    let files = test_run.used.saturating_add(test_run.fell_back);
     let mut line = format!(
         "Test run: {} of {} took their dry-run facts from the test step.",
         test_run.used,

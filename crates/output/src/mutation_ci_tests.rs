@@ -714,6 +714,21 @@ fn the_summary_names_the_reason_of_a_refused_test_run() {
 }
 
 #[test]
+fn the_test_run_counts_of_a_hostile_report_do_not_overflow() {
+    let mut facts = test_run(usize::MAX, &[], None);
+    facts.fell_back = 1;
+    let view = MutationCiView {
+        test_run: Some(facts),
+        ..clean()
+    };
+    let summary = render_mutation_section(&view, MutationHeading::Summary);
+    assert!(
+        summary.contains(&format!("of {} test files", usize::MAX)),
+        "{summary}"
+    );
+}
+
+#[test]
 fn an_unknown_test_run_reason_stays_one_code_span() {
     let view = MutationCiView {
         test_run: Some(test_run(1, &[("x`\n# y", 1)], Some("a`\n::error::b"))),

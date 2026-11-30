@@ -37,6 +37,9 @@ if [ "${1:-}" = "mutation" ]; then
     if [ "${3:-}" = "--help" ]; then
       [ -n "${MOCK_NO_TEST_RUN:-}" ] && exit 2
       printf 'Usage: fallow mutation test-run [OPTIONS] -- <COMMAND>...\n'
+      # A long help text keeps writing after the usage line. The writer is
+      # this process, so a closed pipe ends it with SIGPIPE, as it ends fallow.
+      [ -n "${MOCK_LONG_HELP:-}" ] && exec head -n 200000 < <(yes 'help line')
       exit 0
     fi
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
@@ -702,6 +705,8 @@ mut_run_test_command() {
   mkdir -p "$work/pkg"
   (
     cd "$work" || exit 99
+    # The Action and the GitLab scripts run with pipefail.
+    set -o pipefail
     export FALLOW_MUTATION_TEST_COMMAND="$MUT_TEST_COMMAND" FALLOW_MUTATION_ROOT=pkg GH_TOKEN=secret
     for pair in "$@"; do export "${pair?}"; done
     export PATH="$MUT_BIN:$PATH" MOCK_LOG="$work/mock.log" TMPDIR="$MUT_TMP"
@@ -729,6 +734,11 @@ assert_contains "$LOG" "test-command cwd=pkg plan=/plan/plan.json token=none" \
   "mutation test command: the command runs in the root, with the plan and with no token"
 mut_assert_eq "$(grep -c '^test-command' "$W/mock.log")" "1" "mutation test command: the command runs one time"
 assert_not_contains "$LOG" "<leaked>" "mutation test command: the wrapper gets no token"
+
+W="$MUT_TMP/test-command-long-help"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_LONG_HELP=1)
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=/plan/plan.json" \
+  "mutation test command: a long help text of the wrapper still arms the plan"
 
 W="$MUT_TMP/test-command-fail"
 RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_TEST_EXIT=3)
@@ -784,13 +794,17 @@ mut_assert_eq "$(cat "$W/mock.log")" "" "mutation test command: no command start
   jq '.cache = {"hits":0,"stored":0,"dry_run_hits":0,"dry_run_misses":0,"dry_run_stored":0,"not_keyed":[],
     "test_run":{"used":0,"fell_back":3,"fallback_reasons":{"coverage-enabled":3},"refused":"coverage-enabled"}}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-refused.json"
   jq '.cache.test_run = {"used":0,"fell_back":1,"refused":"x\n::error::y"}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-hostile.json"
+  jq '.cache.test_run = {"used":"\n::error::pwn","fell_back":""}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-hostile-count.json"
+  jq '.cache.test_run = {"used":1.5,"fell_back":-1}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-bad-count.json"
   printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-used.json")"
   printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-refused.json")"
   printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-hostile.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-hostile-count.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-bad-count.json")"
   printf '%s' "$(fallow_mutation_test_run_line "$FIXTURES/mutation-clean.json")"
 ) > "$MUT_TMP/tr-lines.txt"
 mut_assert_eq "$(cat "$MUT_TMP/tr-lines.txt")" \
-  "Test run: 5 of 7 test files took their dry-run facts from the test step.|Test run: the facts of the test step were not used (coverage-enabled), so the run did its own dry run.|Test run: the facts of the test step were not used (unknown reason), so the run did its own dry run.|" \
+  "Test run: 5 of 7 test files took their dry-run facts from the test step.|Test run: the facts of the test step were not used (coverage-enabled), so the run did its own dry run.|Test run: the facts of the test step were not used (unknown reason), so the run did its own dry run.|||" \
   "mutation test command: the job log line states the use of the test-run facts"
 
 # Artifact cleanup must not follow a checkout link before input validation.

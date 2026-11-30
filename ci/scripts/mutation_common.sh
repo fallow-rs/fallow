@@ -305,12 +305,16 @@ fallow_mutation_render_args() {
 
 # Prints the `Test run:` line of a mutation report for the job log: how many
 # dry-run test files took their facts from the test command, or why the run
-# used none. Prints nothing when the report has no `cache.test_run`. A reason
-# that is not a kebab-case value prints as "unknown reason".
+# used none. Prints nothing when the report has no `cache.test_run`, or when
+# a count is not a whole number. A reason that is not a kebab-case value
+# prints as "unknown reason". Project tests ran before the report was written,
+# so each value is checked before it reaches the job log.
 fallow_mutation_test_run_line() {
   jq -r '
+    def count: type == "number" and . >= 0 and . == floor;
     (.cache.test_run // null) as $t
     | if .kind != "mutation" or ($t | type) != "object" then empty
+      elif (($t.used // 0) | count | not) or (($t.fell_back // 0) | count | not) then empty
       elif ($t.refused // null) != null then
         (($t.refused | tostring) as $r
           | if ($r | test("^[a-z0-9]+(-[a-z0-9]+)*$")) then $r else "unknown reason" end) as $reason
@@ -356,8 +360,12 @@ fallow_mutation_test_command() {
   local shell=(bash -eo pipefail -c 'cd -- "$1" || exit 2; eval "$2"' fallow-test-command "$root" "$command")
 
   # An older CLI reads `test-run` as a scope path and prints the help of
-  # `fallow mutation`, so the probe checks the usage line.
-  if ! env "${unset_args[@]}" fallow mutation test-run --help 2> /dev/null | grep -q 'fallow mutation test-run'; then
+  # `fallow mutation`, so the probe checks the usage line. The help is
+  # captured first: `grep -q` in a pipe can end the writer with SIGPIPE, and
+  # pipefail then reads that as a missing command.
+  local help
+  help=$(env "${unset_args[@]}" fallow mutation test-run --help 2> /dev/null || true)
+  if ! grep -q 'fallow mutation test-run' <<< "$help"; then
     plain="this fallow version has no mutation test-run command"
   elif fallow_mutation_validate_inputs > /dev/null; then
     local build_status=0
