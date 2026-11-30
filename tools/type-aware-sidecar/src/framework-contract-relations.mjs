@@ -64,6 +64,33 @@ const declarationRelations = (root, heritageDeclaration, contracts, relation) =>
   };
 };
 
+const hasProperty = (checker, typeOf, memberName) => {
+  try {
+    return checker.getPropertiesOfType(typeOf()).some((property) => property.name === memberName);
+  } catch {
+    return false;
+  }
+};
+
+// The instance side holds inherited members. The constructor side of a class
+// holds static members, such as the static hooks of `LitElement`.
+const heritageTypeDeclaresMember = (project, heritageType, symbol, memberName) => {
+  const { checker } = project;
+  const sides = [() => checker.getTypeAtLocation(heritageType)];
+  if (symbol) sides.push(() => checker.getTypeOfSymbolAtLocation(symbol, heritageType));
+  return sides.some((side) => hasProperty(checker, side, memberName));
+};
+
+// A contract lists every hook of a framework, so a class that implements
+// two lifecycle interfaces matches both contracts for each hook. When the
+// checker proves that some heritage types have the member, only those
+// relate to it. Without that proof, for example when a base type of the
+// package does not resolve, every matching heritage type stays related.
+const preferDeclaringTypes = (candidates) => {
+  const declaring = candidates.filter((candidate) => candidate.declaresMember);
+  return (declaring.length > 0 ? declaring : candidates).map((candidate) => candidate.relation);
+};
+
 /**
  * The framework contract relations of a class member: the heritage types of
  * its class that a requested framework contract names, from the exact package.
@@ -80,7 +107,7 @@ export const frameworkContractRelationsFor = (
     return { relations: [], provenanceUnknown: false };
   }
   const matchingContracts = contracts.filter((contract) => contract.members.includes(memberName));
-  const relations = [];
+  const candidates = [];
   let provenanceUnknown = false;
   for (const { relation, heritageType } of heritageTypesOf(owner)) {
     const symbol = heritageSymbolOf(project, heritageType);
@@ -88,11 +115,12 @@ export const frameworkContractRelationsFor = (
       contracts: matchingContracts,
       relation,
     });
+    const declaresMember = heritageTypeDeclaresMember(project, heritageType, symbol, memberName);
     for (const heritageDeclaration of declarationsForSymbol(project, symbol)) {
       const found = declarationRelations(root, heritageDeclaration, matchingContracts, relation);
       provenanceUnknown ||= found.provenanceUnknown;
-      relations.push(...found.relations);
+      for (const value of found.relations) candidates.push({ declaresMember, relation: value });
     }
   }
-  return { relations, provenanceUnknown };
+  return { relations: preferDeclaringTypes(candidates), provenanceUnknown };
 };

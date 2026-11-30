@@ -508,7 +508,9 @@ Every candidate has one of five outcomes:
   declaration, an override changes inherited behavior, the declaration
   implements an optional hook that a dependency or the platform declares
   (relation `dependency-hook`), or a detected framework contract resolves
-  to the exact package declaration, so Fallow removes the syntactic finding
+  to the exact package declaration, so Fallow removes the syntactic finding.
+  When the checker shows that only some matching heritage types have the
+  member, only those types relate to it
 - `confirmed-no-static-references`: every owning project was checked and no
   static references were found, so Fallow keeps the finding
 - `retained-unresolved`: the exact declaration or owning project could not be

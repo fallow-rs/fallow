@@ -4182,6 +4182,182 @@ test("framework contract requires the exact package declaration", () => {
   }
 });
 
+test("framework contract relates a member only to the heritage types that declare it", () => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "nodenext", moduleResolution: "nodenext" },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    write(
+      root,
+      "node_modules/@nestjs/common/package.json",
+      JSON.stringify({ name: "@nestjs/common", version: "1.0.0", types: "index.d.ts" }),
+    );
+    write(
+      root,
+      "node_modules/@nestjs/common/index.d.ts",
+      [
+        "export interface OnModuleInit { onModuleInit(): any; }",
+        "export interface OnModuleDestroy { onModuleDestroy(): any; }",
+        "",
+      ].join("\n"),
+    );
+    const source = [
+      'import { OnModuleDestroy, OnModuleInit } from "@nestjs/common";',
+      "export class Worker implements OnModuleInit, OnModuleDestroy {",
+      "  onModuleInit(): void {}",
+      "  onModuleDestroy(): void {}",
+      "}",
+      "",
+    ].join("\n");
+    write(root, "src/worker.ts", source);
+    const lifecycleMembers = ["onModuleInit", "onModuleDestroy"];
+    const contracts = ["OnModuleInit", "OnModuleDestroy"].map((heritageSymbol) => ({
+      framework: "nestjs",
+      package: "@nestjs/common",
+      heritage_symbol: heritageSymbol,
+      heritage_names: [heritageSymbol],
+      relation: "implements",
+      members: lifecycleMembers,
+    }));
+    for (const [memberName, heritageSymbol] of [
+      ["onModuleInit", "OnModuleInit"],
+      ["onModuleDestroy", "OnModuleDestroy"],
+    ]) {
+      const member = symbolIdentity({
+        source,
+        marker: memberName,
+        file: "src/worker.ts",
+        namespace: "value",
+        declarationKind: "class_method",
+        exportedName: memberName,
+        localName: memberName,
+        owner: "Worker",
+      });
+      const response = analyzeSemanticQueries(
+        parseRequest(
+          semanticRequest(root, [
+            { id: 0, operation: "symbol-use", symbol: member, framework_contracts: contracts },
+          ]),
+        ),
+      );
+      const relations = response.results[0].data.framework_contract_relations;
+      assert.equal(relations.length, 1, JSON.stringify(response.results[0]));
+      assert.equal(relations[0].declaration.exported_name, heritageSymbol);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const litContractQuery = (litDeclarations, classMembers, memberName) => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "nodenext", moduleResolution: "nodenext" },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    write(
+      root,
+      "node_modules/lit/package.json",
+      JSON.stringify({ name: "lit", version: "1.0.0", types: "index.d.ts" }),
+    );
+    write(root, "node_modules/lit/index.d.ts", [...litDeclarations, ""].join("\n"));
+    const source = [
+      'import { LitElement } from "lit";',
+      "export class UserCard extends LitElement {",
+      ...classMembers,
+      "}",
+      "",
+    ].join("\n");
+    write(root, "src/card.ts", source);
+    const member = symbolIdentity({
+      source,
+      marker: memberName,
+      file: "src/card.ts",
+      namespace: "value",
+      declarationKind: "class_method",
+      exportedName: memberName,
+      localName: memberName,
+      owner: "UserCard",
+    });
+    const response = analyzeSemanticQueries(
+      parseRequest(
+        semanticRequest(root, [
+          {
+            id: 0,
+            operation: "symbol-use",
+            symbol: member,
+            framework_contracts: [
+              {
+                framework: "lit",
+                package: "lit",
+                heritage_symbol: "LitElement",
+                heritage_names: ["LitElement"],
+                relation: "extends",
+                members: ["render", "updated", "finalize"],
+              },
+            ],
+          },
+        ]),
+      ),
+    );
+    return response.results[0];
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+const assertOneLitRelation = (result) => {
+  assert.equal(result.assertion, "contract-preserved", JSON.stringify(result));
+  assert.equal(result.data.framework_contract_relations.length, 1);
+};
+
+test("framework contract keeps a member that the heritage type inherits", () => {
+  assertOneLitRelation(
+    litContractQuery(
+      [
+        "export declare class ReactiveElement { protected updated(): void; }",
+        "export declare class LitElement extends ReactiveElement { protected render(): unknown; }",
+      ],
+      ["  protected updated(): void {}"],
+      "updated",
+    ),
+  );
+});
+
+test("framework contract keeps a static member of the heritage class", () => {
+  assertOneLitRelation(
+    litContractQuery(
+      ["export declare class LitElement { static finalize(): void; }"],
+      ["  static finalize(): void {}"],
+      "finalize",
+    ),
+  );
+});
+
+test("framework contract keeps a member when a base type of the package does not resolve", () => {
+  assertOneLitRelation(
+    litContractQuery(
+      [
+        'import { ReactiveElement } from "@lit/missing";',
+        "export declare class LitElement extends ReactiveElement {}",
+      ],
+      ["  protected updated(): void {}"],
+      "updated",
+    ),
+  );
+});
+
 test("unknown external framework package provenance abstains", () => {
   const monorepo = makeProject();
   const root = path.join(monorepo, "packages", "app");
