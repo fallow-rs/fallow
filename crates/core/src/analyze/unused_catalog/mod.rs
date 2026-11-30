@@ -1240,6 +1240,39 @@ mod tests {
     }
 
     #[test]
+    fn scan_dep_lines_keeps_the_first_line_of_a_duplicate_key() {
+        let source = r#"{
+  "optionalDependencies": {
+    "fsevents": "catalog:",
+    "fsevents": "catalog:other"
+  }
+}
+"#;
+        let map = scan_dep_lines(source);
+        assert_eq!(
+            map.line_for(DepSection::OptionalDependencies, "fsevents"),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn scan_dep_lines_skips_comments_and_string_values() {
+        let source = r#"{
+  "description": "\"dependencies\": { \"react\": 1 }",
+  // "dependencies": { "react": "catalog:" },
+  "dependencies": {
+    /* "react": "catalog:" */
+    "vue": "{",
+    "react": "catalog:"
+  }
+}
+"#;
+        let map = scan_dep_lines(source);
+        assert_eq!(map.line_for(DepSection::Dependencies, "react"), Some(7));
+        assert_eq!(map.line_for(DepSection::Dependencies, "vue"), Some(6));
+    }
+
+    #[test]
     fn scan_dep_lines_reads_sections_that_share_a_line() {
         let source = "{\"name\":\"demo\",\"devDependencies\":{\"vitest\":\"catalog:\"},\n\"dependencies\":{\"react\":\"catalog:\"}}";
         let map = scan_dep_lines(source);

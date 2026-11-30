@@ -485,6 +485,55 @@ mod tests {
     }
 
     #[test]
+    fn visit_section_keys_reports_each_key_of_each_top_level_object() {
+        let content = r#"{
+  "name": "demo",
+  "scripts": { "build": "tsc" },
+  "dependencies": {
+    "react": "^19.0.0",
+    "nested": { "inner": "1" }
+  }
+}"#;
+        let mut keys = Vec::new();
+        let result = visit_section_keys::<()>(content, |section, key, line| {
+            keys.push((section, key, line));
+            ControlFlow::Continue(())
+        });
+        assert_eq!(result, None);
+        assert_eq!(
+            keys,
+            [
+                ("scripts", "build", 3),
+                ("dependencies", "react", 5),
+                ("dependencies", "nested", 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn visit_section_keys_returns_the_break_value_and_stops() {
+        let content = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b\": \"1\"\n  }\n}";
+        let mut seen = 0;
+        let result = visit_section_keys(content, |_, key, line| {
+            seen += 1;
+            if key == "a" {
+                ControlFlow::Break(line)
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert_eq!(result, Some(3));
+        assert_eq!(seen, 1);
+    }
+
+    #[test]
+    fn visit_section_keys_returns_none_for_an_unterminated_string() {
+        let content = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b";
+        let result = visit_section_keys::<()>(content, |_, _, _| ControlFlow::Continue(()));
+        assert_eq!(result, None);
+    }
+
+    #[test]
     fn find_dep_line_in_section_skips_peer_dependencies_before_dev_dependencies() {
         let content = r#"{
   "peerDependencies": {
