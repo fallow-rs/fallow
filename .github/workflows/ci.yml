@@ -1044,7 +1044,9 @@ jobs:
   js-lint:
     name: JS Lint and Format
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # The job also runs the type-aware sidecar and mutation runner tests. On
+    # main it takes 3.5 to 5 minutes, so a 5-minute limit cancels a passing run.
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
