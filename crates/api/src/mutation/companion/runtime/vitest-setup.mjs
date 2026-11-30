@@ -210,8 +210,10 @@ afterEach(({ task }) => {
   task.meta.fallowSeen = seen;
   // A second `afterEach` of a setup file that runs twice stores empty hits.
   // This flag never goes back to false, so the loss of the hits of this test
-  // shows.
-  task.meta.fallowSeenTest = task.meta.fallowSeenTest === true || hits.length > 0;
+  // shows. A reach probe does not count, as for `seen`.
+  task.meta.fallowSeenTest =
+    task.meta.fallowSeenTest === true ||
+    hits.some((id) => typeof id !== "string" || !id.startsWith("r"));
   task.meta.fallowLoaded = merged("fallowLoaded", [...requireHook.loaded, ...children.loaded]);
   if (recordArgs) task.meta.fallowArgs = mutation.takeRecords();
   if (freshModules) task.meta.fallowPolluted = pollutedAtStart || workerPolluted();

@@ -164,7 +164,6 @@ fn a_test_run_that_runs_its_setup_files_in_parallel_gives_no_record() {
 
 #[test]
 fn a_test_run_with_hooks_in_list_order_gives_no_record() {
-    // The `afterAll` hooks of a test file can then run after the hook of
-    // fallow.
+    // Only the stack order of hooks gives a record.
     gives_no_record("hooks: \"list\"");
 }

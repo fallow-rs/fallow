@@ -117,6 +117,15 @@ const vitest = await startVitest("test", [], { config, run: true, watch: false, 
 await vitest?.close();
 process.exit(0);
 `,
+  "vitest.test-run-parallel-projects.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
+export default {
+  plugins: [fallowMutation()],
+  test: {
+    sequence: { setupFiles: "parallel" },
+    projects: [{ test: { name: "a", include: ["test/math.test.ts"] } }],
+  },
+};
+`,
   "vitest.test-run-projects.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
 export default {
   plugins: [fallowMutation()],
@@ -265,6 +274,21 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const nohit = facts.files["extra/nohit.test.ts"];
       assert.deepEqual(nohit.unusable, []);
       assert.ok(nohit.tests[0].test_id.startsWith("a::"), nohit.tests[0].test_id);
+    });
+
+    test("a file of a plain run owns its probes", () => {
+      const { facts, output } = run([MATH]);
+      assert.ok(facts, output);
+      assert.equal(facts.files[MATH].own_probes, true, output);
+    });
+
+    test("a root setting for parallel setup files takes the probes of an inline project", () => {
+      // Vitest 4.1 runs the setup files of each project in the order of the
+      // root config, so a project that does not set the order itself still
+      // runs its setup files in parallel.
+      const { facts, output } = run([], { config: "vitest.test-run-parallel-projects.config.mjs" });
+      assert.ok(facts, output);
+      assert.equal(facts.files[MATH].own_probes, false, output);
     });
 
     test("a run with coverage serves the original code and gives no facts", () => {

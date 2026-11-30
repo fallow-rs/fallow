@@ -227,21 +227,26 @@ fn identity_refusal(facts: &Facts, plan: &TestRunPlan) -> Option<&'static str> {
 /// True when a test or a file recorded a hit of instrumented code, but its
 /// facts have no hit. Such facts cannot be true. A test or a file that runs
 /// no mutated code recorded no hit, so a project with no covering test
-/// passes. The check reads the facts before the reach probe ids leave them:
-/// `seen` is also true for a test that hit only probes.
+/// passes. `seen` counts mutant hits only, so the check ignores the reach
+/// probe ids: a test that lost its mutant hits can keep its probes.
 fn hits_not_recorded(facts: &Facts) -> bool {
+    let no_mutant = |ids: &[String]| ids.iter().all(|id| is_probe(id));
     facts
         .files
         .values()
         .filter(|file| file.unusable.is_empty())
         .any(|file| {
-            let file_lost =
-                file.seen && file.static_hits.is_empty() && file.hits.values().all(Vec::is_empty);
+            let file_lost = file.seen
+                && no_mutant(&file.static_hits)
+                && file.hits.values().all(|ids| no_mutant(ids));
             file_lost
-                || file
-                    .tests
-                    .iter()
-                    .any(|test| test.seen && file.hits.get(&test.test_id).is_none_or(Vec::is_empty))
+                || file.tests.iter().any(|test| {
+                    test.seen
+                        && file
+                            .hits
+                            .get(&test.test_id)
+                            .is_none_or(|ids| no_mutant(ids))
+                })
         })
 }
 

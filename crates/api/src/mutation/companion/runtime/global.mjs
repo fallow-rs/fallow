@@ -16,6 +16,13 @@ export const LOOP_TIMEOUT_NAME = "FallowMutationLoopTimeout";
  */
 export const WALL_LOOP_TIMEOUT_NAME = "FallowMutationWallLoopTimeout";
 
+// True when `ids` holds a mutant id. A reach probe id starts with `r`; a
+// mutant id has only hex digits.
+const hasMutantHit = (ids) => {
+  for (const id of ids) if (typeof id !== "string" || !id.startsWith("r")) return true;
+  return false;
+};
+
 // The longest JSON text of one recorded input. A longer input is not kept.
 const MAX_RECORD_TEXT = 16_384;
 
@@ -278,11 +285,12 @@ const createRuntime = () => {
       for (const id of probes) state.staticHits.delete(id);
       return probes;
     },
-    // `seen` stays true after the first test of the file with a hit. A test
-    // run of the project reports it next to the hits, so a hit that the
-    // attribution lost shows as facts that cannot be true.
+    // `seen` stays true after the first test of the file with a mutant hit.
+    // A test run of the project reports it next to the hits, so a hit that
+    // the attribution lost shows as facts that cannot be true. A reach probe
+    // does not count: a test that lost its mutant hits can keep its probes.
     finishTest: () => {
-      state.seen ||= state.hits.size > 0 || state.staticHits.size > 0;
+      state.seen ||= hasMutantHit(state.hits) || hasMutantHit(state.staticHits);
       const result = {
         hits: [...state.hits],
         staticHits: [...state.staticHits],
