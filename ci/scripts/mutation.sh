@@ -11,7 +11,10 @@ set -euo pipefail
 # Result: the files of fallow_mutation_main in the project directory. The
 #   script exits 0, so the analysis and the MR comment still run; the template
 #   reads fallow-mutation-status.json at the end of the job. Unsafe artifact
-#   paths exit 2 before a stale status can be consumed.
+#   paths exit 2 before a stale status can be consumed. When
+#   FALLOW_MUTATION_TEST_COMMAND is set, the script first runs that test
+#   command through `fallow mutation test-run`. A failed test command ends the
+#   script with the exit code of the command, before the mutation run.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=mutation_common.sh
@@ -75,9 +78,18 @@ if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ]; then
   write_cache_stamp "$DIGEST"
 fi
 
+TEST_RC=0
+fallow_mutation_test_command || TEST_RC=$?
+if [ "$TEST_RC" -ne 0 ]; then
+  echo "ERROR: The test command (FALLOW_MUTATION_TEST_COMMAND) failed with exit code ${TEST_RC}."
+  exit "$TEST_RC"
+fi
+
 RC=0
 fallow_mutation_main || RC=$?
 
 STATUS="${FALLOW_MUTATION_OUT_DIR}/fallow-mutation-status.json"
 echo "Mutation testing: $(jq -r '[.outcome, (.not_run_reason // empty)] | join(", ")' "$STATUS") (exit ${RC})"
+[ ! -s "${FALLOW_MUTATION_OUT_DIR}/fallow-mutation.json" ] \
+  || fallow_mutation_test_run_line "${FALLOW_MUTATION_OUT_DIR}/fallow-mutation.json"
 exit 0

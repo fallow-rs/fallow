@@ -73,6 +73,19 @@
 #     script:
 #       - npm ci
 #       - bash /tmp/fallow-run.sh
+#
+#   # The same job runs the tests one time: the test command gives the
+#   # dry-run facts to the mutation run. The Vitest config loads
+#   # fallowMutation() from fallow/vitest.
+#   fallow:
+#     extends: .fallow
+#     variables:
+#       FALLOW_COMMENT: "true"
+#       FALLOW_MUTATION: "true"
+#       FALLOW_MUTATION_TEST_COMMAND: "npx vitest run"
+#     script:
+#       - npm ci
+#       - bash /tmp/fallow-run.sh
 
 # ---------------------------------------------------------------------------
 # Configuration variables
@@ -221,6 +234,7 @@ variables:
   FALLOW_MUTATION_TIME_BUDGET: "10m"  # Time budget, for example 90s, 10m or 1h; a stopped run is partial and the next run continues from the result cache; empty means no budget
   FALLOW_MUTATION_MAX_MUTANTS: ""     # Maximum number of covered mutants that the run executes
   FALLOW_MUTATION_MIN_SCORE: ""       # Minimum mutation score in percent; a lower score fails the job
+  FALLOW_MUTATION_TEST_COMMAND: ""    # Test command of the project, for example "npx vitest run". The template runs it through fallow mutation test-run before the mutation run, with the scope of the run, in FALLOW_ROOT, so the run takes the dry-run facts of this test run and does not run those tests again. The Vitest config must load fallowMutation() from fallow/vitest. A failed command fails the job with its exit code, before the mutation run. The command must leave the git worktree clean
 
   # Advanced: pin remote MR-integration scripts to a specific tag or commit.
   # Leave empty to use vendored local ci/scripts when present, else the

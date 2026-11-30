@@ -303,6 +303,80 @@ fallow_mutation_render_args() {
   return 0
 }
 
+# Prints the `Test run:` line of a mutation report for the job log: how many
+# dry-run test files took their facts from the test command, or why the run
+# used none. Prints nothing when the report has no `cache.test_run`. A reason
+# that is not a kebab-case value prints as "unknown reason".
+fallow_mutation_test_run_line() {
+  jq -r '
+    (.cache.test_run // null) as $t
+    | if .kind != "mutation" or ($t | type) != "object" then empty
+      elif ($t.refused // null) != null then
+        (($t.refused | tostring) as $r
+          | if ($r | test("^[a-z0-9]+(-[a-z0-9]+)*$")) then $r else "unknown reason" end) as $reason
+        | "Test run: the facts of the test step were not used (\($reason)), so the run did its own dry run."
+      else
+        (($t.used // 0) + ($t.fell_back // 0)) as $files
+        | "Test run: \($t.used // 0) of \($files) test \(if $files == 1 then "file" else "files" end) took their dry-run facts from the test step."
+      end' "$1" 2> /dev/null || true
+}
+
+# Runs the test command of the job (FALLOW_MUTATION_TEST_COMMAND) through
+# `fallow mutation test-run`, with the scope flags of the mutation run, so the
+# mutation run takes the dry-run facts of that test run and does not run the
+# tests again. The command runs with `bash -eo pipefail -c` in the project
+# root, because the facts are valid only for a Vitest process that starts in
+# the root of the mutation run. It gets the environment of the mutation run
+# (see FALLOW_MUTATION_UNSET_ENV).
+#
+# The command runs without the plan, and the function prints why, when the
+# changed scope has no diff, a scope path is invalid, or the CLI has no
+# `fallow mutation test-run`. The mutation run reports these cases itself.
+# A refused job (FALLOW_MUTATION_REFUSE_REASON) does not run the command: the
+# mutation result of the job then fails the job.
+#
+# Returns the exit code of the command, or 0 when no command ran.
+fallow_mutation_test_command() {
+  local command=${FALLOW_MUTATION_TEST_COMMAND:-}
+  [ -n "$command" ] || return 0
+  if [ -n "${FALLOW_MUTATION_REFUSE_REASON:-}" ]; then
+    printf 'The test command did not run (%s): it runs only where mutation testing may run the code of the change.\n' \
+      "$FALLOW_MUTATION_REFUSE_REASON"
+    return 0
+  fi
+  local root=${FALLOW_MUTATION_ROOT:-.}
+  local plain="" var
+  local unset_args=()
+  for var in "${FALLOW_MUTATION_UNSET_ENV[@]}"; do
+    unset_args+=(-u "$var")
+  done
+  # The wrapper starts the command in the working directory of fallow, and
+  # fallow resolves the scope paths from this directory, so the inner shell
+  # changes to the root.
+  local shell=(bash -eo pipefail -c 'cd -- "$1" || exit 2; eval "$2"' fallow-test-command "$root" "$command")
+
+  # An older CLI reads `test-run` as a scope path and prints the help of
+  # `fallow mutation`, so the probe checks the usage line.
+  if ! env "${unset_args[@]}" fallow mutation test-run --help 2> /dev/null | grep -q 'fallow mutation test-run'; then
+    plain="this fallow version has no mutation test-run command"
+  elif fallow_mutation_validate_inputs > /dev/null; then
+    local build_status=0
+    fallow_mutation_scope_args || build_status=$?
+    [ "$build_status" -eq 0 ] || plain="no change scope: the job has no diff and no base ref"
+  else
+    plain="a mutation scope path is invalid"
+  fi
+
+  local rc=0
+  if [ -n "$plain" ]; then
+    printf 'The test command runs without mutation facts: %s.\n' "$plain"
+    env "${unset_args[@]}" "${shell[@]}" || rc=$?
+  else
+    env "${unset_args[@]}" fallow mutation test-run "${FALLOW_MUTATION_SCOPE_ARGS[@]}" -- "${shell[@]}" || rc=$?
+  fi
+  return "$rc"
+}
+
 # Runs `fallow mutation` and writes the result files. Returns 0 when the run
 # finished or was skipped, 1 when the --min-score gate failed, and 2 for a
 # refusal, a tool failure or a signal. The caller decides when to apply the

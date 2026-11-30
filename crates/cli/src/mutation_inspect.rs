@@ -82,6 +82,10 @@ pub struct SavedScope {
 pub struct SavedCache {
     /// The mutants whose status came from the cache.
     pub hits: usize,
+    /// The use of the dry-run facts of a test step. Absent when no test step
+    /// wrote facts for the plan of the run.
+    #[serde(default)]
+    pub test_run: Option<fallow_output::MutationTestRunFactsOutput>,
 }
 
 #[derive(Debug, Deserialize)]
