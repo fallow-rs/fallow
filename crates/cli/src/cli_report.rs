@@ -1557,6 +1557,29 @@ mod tests {
         );
     }
 
+    /// A bare run with `--only health` writes its type-aware data only at
+    /// `_meta.health.type_aware`. A saved copy of it must keep the gate.
+    #[test]
+    fn saved_combined_health_only_type_aware_result_keeps_the_gate() {
+        let meta = fallow_types::envelope::TypeAwareMeta {
+            required_completeness: Some(
+                fallow_types::semantic::SemanticCompletenessRequirement::Complete,
+            ),
+            ..fallow_types::envelope::TypeAwareMeta::default()
+        };
+        let envelope = serde_json::json!({
+            "kind": "combined",
+            "_meta": { "health": { "type_aware": meta } }
+        });
+        let (conclusion, status) =
+            saved_ci_conclusion(EnvelopeKind::Combined, &envelope).expect("health type-aware gate");
+        assert_eq!(conclusion, Some(PrDecisionConclusion::Failure));
+        assert_eq!(
+            status,
+            Some(crate::report::ci::TYPE_AWARE_INCOMPLETE_MESSAGE)
+        );
+    }
+
     #[test]
     fn malformed_saved_type_aware_metadata_is_rejected() {
         let mut meta = serde_json::to_value(fallow_types::envelope::TypeAwareMeta::default())
