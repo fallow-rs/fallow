@@ -158,8 +158,10 @@ pub struct Outline {
     #[serde(default)]
     pub skeleton_namespaces: Vec<(String, String)>,
     /// The export names whose value module code gives (`export default`, an
-    /// export list, a class, a `const` that runs code), and the top-level
-    /// bindings that code assigns, sorted. Such a value can be any function,
+    /// export list, a class, a `const` that runs code), the top-level
+    /// bindings that code assigns, and the property names of a mock that the
+    /// file gives with a value other than a copy of the original module,
+    /// sorted. `*` stands for each name. Such a value can be any function,
     /// also a method.
     #[serde(default)]
     pub opaque_exports: Vec<String>,
@@ -651,6 +653,8 @@ struct Builder<'s, 'b> {
     assigned: BTreeSet<String>,
     /// The function binding of each outer function, by its start.
     function_bindings: BTreeMap<u32, String>,
+    /// The mock properties with a value other than a copy.
+    opaque_props: BTreeSet<String>,
     /// The static member of each name that is the object of one, by the
     /// offset of the name.
     members: BTreeMap<u32, Vec<String>>,
@@ -1017,6 +1021,7 @@ impl Builder<'_, '_> {
                 .code_exports
                 .into_iter()
                 .chain(self.assigned)
+                .chain(self.opaque_props)
                 .collect::<BTreeSet<String>>()
                 .into_iter()
                 .collect(),
@@ -1081,6 +1086,23 @@ fn function_value<'e, 'a>(
         Expression::TSTypeAssertion(inner) => function_value(&inner.expression),
         _ => None,
     }
+}
+
+/// The references of each local binding that is not an import and that has
+/// a name of [`crate::outline_refs::WRAPPER_NAMES`].
+fn wrapper_locals(
+    semantic: &oxc_semantic::Semantic<'_>,
+) -> rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId> {
+    let scoping = semantic.scoping();
+    scoping
+        .symbol_ids()
+        .filter(|symbol| {
+            crate::outline_refs::WRAPPER_NAMES.contains(&scoping.symbol_name(*symbol))
+                && !scoping.symbol_flags(*symbol).is_import()
+                && !scoping.symbol_flags(*symbol).is_ambient()
+        })
+        .flat_map(|symbol| scoping.get_resolved_reference_ids(symbol).iter().copied())
+        .collect()
 }
 
 /// The name of each top-level function declaration and each top-level
@@ -1153,15 +1175,23 @@ fn value_imports(program: &Program<'_>, semantic: &oxc_semantic::Semantic<'_>) -
 /// Gives the outline of `program`, the parsed `source`, with its outer
 /// function `bodies` in source order.
 pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline {
-    let semantic = oxc_semantic::SemanticBuilder::new().build(program).semantic;
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(crate::outline_held::may_hold_modules(source))
+        .build(program)
+        .semantic;
+    let held = crate::outline_held::held_modules(&semantic);
     let mut references = References::default();
     references.load_imports = load_imports(program, &semantic);
+    references.bounded = held.bounded;
+    references.wrapper_locals = wrapper_locals(&semantic);
     references.visit_program(program);
     let mut refs = references.names;
     refs.sort_unstable();
     let mut loads = references.loads;
+    loads.extend(held.loads);
     loads.sort_unstable();
     let mut reads = references.reads;
+    reads.extend(held.reads);
     reads.sort_unstable();
     let mut this_reads = references.this_reads;
     this_reads.sort_unstable();
@@ -1206,6 +1236,7 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         member_calls: references.member_calls,
         function_bindings: function_bindings(program, &semantic),
         assigned: assigned_names(&semantic),
+        opaque_props: held.opaque,
         members,
         decorated: references.decorated,
         skeleton_reads: BTreeSet::new(),

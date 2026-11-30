@@ -21,9 +21,6 @@
 //!   or `module` object of a CommonJS wrapper;
 //! - an export named `then`, because a module runner awaits the module
 //!   object;
-//! - `this` in a function that ran, when code that ran calls a member of a
-//!   module object and that function can be the called member (see
-//!   [`Readers::this_reads`]);
 //! - each such construct of the test file itself, or of a reached script
 //!   file without probes (a file that the runner config also loads). Such
 //!   a file is equal to the record, but the record does not show which of
@@ -155,9 +152,8 @@ fn test_reads(test: &Outline, name: &str) -> bool {
 }
 
 /// Adds to `called` each member name that the module code of `outline` or
-/// one of `bodies` calls on a module object (see [`MEMBER_CALL`]). Code
-/// that loads a module by a value reads each export already, so only a
-/// namespace import of a project module counts here.
+/// one of `bodies` calls on a module object: a namespace import of a
+/// project module, or a held module object (see [`MEMBER_CALL`]).
 fn add_calls<'o>(
     outline: &Outline,
     bodies: impl Iterator<Item = &'o OutlineBody>,
@@ -207,20 +203,20 @@ impl Readers<'_, '_> {
     }
 
     /// True when a function that the test file ran can read `name` through
-    /// `this`. A call of a member of a module object (`ns.run()`) gives the
-    /// module object to the function as `this`. A call of a named import (`run()`)
+    /// `this`. A call of a member of a module object (`ns.run()`,
+    /// `actual.run()`, `(await import('./m')).run()`) gives the module
+    /// object to the function as `this`. A call of a named import (`run()`)
     /// gives no `this`: Vite and Babel call it as `(0, m.run)()`, and native
     /// modules give `undefined`.
     ///
     /// The function of a top-level declaration of `q` (see
     /// [`OutlineBody::binding`]) is the value of the export `q`, or of a name
     /// that a re-export forwards from `q`. Another function, such as a
-    /// method, becomes the value of an export only through module code
-    /// ([`Outline::opaque_exports`]). A mock factory that gets the original
-    /// module reads each export already. So a function that reads `this`
-    /// counts only when code calls the name of its declaration as a member
-    /// of a module object, or when code calls such a name that module code
-    /// gives.
+    /// method, becomes the value of an export only through module code or
+    /// through a mock property ([`Outline::opaque_exports`]). So a function
+    /// that reads `this` counts only when code calls the name of its
+    /// declaration as a member of a module object, or when code calls such a
+    /// name that module code or a mock gives.
     fn this_reads(&self, name: &str) -> bool {
         let reads_name =
             |body: &OutlineBody| named(&body.this_reads, "*") || named(&body.this_reads, name);

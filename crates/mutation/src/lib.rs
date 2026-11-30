@@ -25,6 +25,7 @@ mod id;
 mod logging_only;
 mod operator;
 mod outline;
+mod outline_held;
 mod outline_refs;
 mod reach;
 mod record;

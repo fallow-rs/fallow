@@ -183,6 +183,9 @@ pub enum Step {
     ToggleConfigType,
     /// The source file gets a new export that no test imports, or loses it.
     ToggleExtraExport,
+    /// The test helper mocks the source file with a factory that spreads
+    /// the original module into the mock, or stops to mock it.
+    ToggleHelperSpread,
     /// An edit of the other test file makes its test fail, or pass again.
     ToggleOtherFails,
     /// An edit of the other test file and a new [`FLAKY_MARKER`] make its
@@ -276,6 +279,12 @@ pub fn apply(root: &Path, step: Step) {
             "src/math.ts",
             "number => a + b;\n",
             "number => a + b; export const sub = (a: number, b: number): number => a - b;\n",
+        ),
+        Step::ToggleHelperSpread => swap(
+            root,
+            "test/helper.ts",
+            "export const exact = true;\n",
+            "import { vi } from \"vitest\";\nvi.mock(\"../src/math\", async (importOriginal) => ({ ...(await importOriginal()) }));\nexport const exact = true;\n",
         ),
         Step::ToggleBunTypes => swap(
             root,
