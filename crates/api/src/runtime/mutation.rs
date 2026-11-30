@@ -1184,6 +1184,7 @@ fn runner_output(
             checks: MutationWorkerChecks {
                 requests: counts.checks.runs,
                 duration_ms: counts.checks.duration_ms,
+                timeouts: counts.check_timeouts,
             },
         }),
     })

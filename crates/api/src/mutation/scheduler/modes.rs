@@ -24,6 +24,9 @@ pub struct WorkerModeCounts {
     pub reused: ModeUse,
     /// The `check_workers` requests (`runs`) and their time.
     pub checks: ModeUse,
+    /// The `check_workers` requests that gave no answer before their
+    /// watchdog or the time budget ended.
+    pub check_timeouts: usize,
 }
 
 #[derive(Debug, Default)]
@@ -48,13 +51,18 @@ pub(super) struct WorkerModeTally {
     shared: ModeTally,
     reused: ModeTally,
     checks: ModeTally,
+    check_timeouts: AtomicUsize,
 }
 
 impl WorkerModeTally {
     /// Counts one `check_workers` request with its time, also a request
-    /// with no answer.
-    pub(super) fn record_check(&self, duration: std::time::Duration) {
+    /// with no answer. `timed_out` marks a request that the watchdog or the
+    /// time budget stopped.
+    pub(super) fn record_check(&self, duration: std::time::Duration, timed_out: bool) {
         self.checks.runs.fetch_add(1, Ordering::Relaxed);
+        if timed_out {
+            self.check_timeouts.fetch_add(1, Ordering::Relaxed);
+        }
         let ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
         self.checks.duration_ms.fetch_add(ms, Ordering::Relaxed);
     }
@@ -94,6 +102,7 @@ impl WorkerModeTally {
             shared: self.shared.read(),
             reused: self.reused.read(),
             checks: self.checks.read(),
+            check_timeouts: self.check_timeouts.load(Ordering::Relaxed),
         };
         let runs = counts.isolated.runs + counts.shared.runs + counts.reused.runs;
         (runs + counts.checks.runs > 0).then_some(counts)
@@ -137,6 +146,7 @@ mod tests {
                     duration_ms: 10,
                 },
                 checks: ModeUse::default(),
+                check_timeouts: 0,
             })
         );
     }
@@ -144,8 +154,8 @@ mod tests {
     #[test]
     fn counts_the_checks_and_their_time() {
         let tally = WorkerModeTally::default();
-        tally.record_check(std::time::Duration::from_millis(1_500));
-        tally.record_check(std::time::Duration::from_millis(500));
+        tally.record_check(std::time::Duration::from_millis(1_500), false);
+        tally.record_check(std::time::Duration::from_millis(500), true);
         let counts = tally.counts().expect("a check counts");
         assert_eq!(
             counts.checks,
@@ -154,6 +164,7 @@ mod tests {
                 duration_ms: 2_000,
             }
         );
+        assert_eq!(counts.check_timeouts, 1);
         assert_eq!(counts.isolated, ModeUse::default());
     }
 }

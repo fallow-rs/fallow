@@ -611,6 +611,43 @@ const forceRunnerOptions = (vitest) => {
   }
 };
 
+/** Compares two strings in code-unit order. */
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Gives the test files of a shared run a fixed order, and returns the switch
+ * of that order. The default sequencer of Vitest runs the files that failed
+ * in the last run first, then the slowest. In a shared worker, an earlier
+ * file can change the global state that a later file reads. A check round
+ * that failed would then make the next round run in another order, and a
+ * check could prove an order that a later shared run does not use. The fixed
+ * order keeps the rules of the default sequencer for `sequence.groupOrder`,
+ * projects and isolation, then sorts by module id. A run with a new worker
+ * for each file keeps the default order: there the order changes no result,
+ * and a kill in the file that failed last ends the run early. A config with
+ * its own sequencer or `sequence.shuffle` keeps it for each run.
+ */
+const fileOrderSwitch = (vitest) => {
+  const order = { fixed: false };
+  const sequence = vitest.config.sequence;
+  const Sequencer = sequence?.sequencer;
+  if (!Sequencer || Sequencer.name !== "BaseSequencer" || sequence.shuffle) return order;
+  const defaultSort = Sequencer.prototype.sort;
+  sequence.sequencer = class FixedOrderSequencer extends Sequencer {
+    async sort(files) {
+      if (!order.fixed) return defaultSort.call(this, files);
+      return files.toSorted(
+        (a, b) =>
+          a.project.config.sequence.groupOrder - b.project.config.sequence.groupOrder ||
+          compareText(a.project.name, b.project.name) ||
+          Number(b.project.config.isolate === true) - Number(a.project.config.isolate === true) ||
+          compareText(a.moduleId, b.moduleId),
+      );
+    }
+  };
+  return order;
+};
+
 /** Gives the hook timeout of a run: never shorter than `timeout_ms`, and no limit stays no limit. */
 const runHookTimeout = (projectHook, timeoutMs) =>
   hasTimeoutLimit(projectHook) ? Math.max(projectHook, timeoutMs ?? 0) : projectHook;
@@ -775,11 +812,28 @@ const selectSpecifications = (specifications, root, files) => {
     });
 };
 
+/** The smallest epoch time in milliseconds that a start time can have. */
+const EPOCH_FLOOR_MS = Date.UTC(2020, 0, 1);
+
 /**
- * Keeps the test modules of one run in the order of its specifications. The
- * Vitest state also keeps the test modules of earlier runs.
+ * True when `testModule` started at or after `at` (epoch milliseconds), or
+ * has no epoch start time. Vitest keeps the module of a file from its last
+ * run. A file that bail cancels before it starts keeps the results of that
+ * earlier run, for example a test timeout of a worker check, so these
+ * results are not evidence of this run. A start time that is not an epoch
+ * time cannot be compared with `at`, so the module counts.
  */
-const modulesOfRun = (testModules, specifications) => {
+const startedSince = (testModule, at) => {
+  const begun = testModule.task?.result?.startTime;
+  return typeof begun !== "number" || begun < EPOCH_FLOOR_MS || begun >= at;
+};
+
+/**
+ * Keeps the test modules of one run that started at or after `at`, in the
+ * order of its specifications. The Vitest state also keeps the test modules
+ * of earlier runs.
+ */
+const modulesOfRun = (testModules, specifications, at) => {
   const order = new Map(
     specifications.map((specification, index) => [
       moduleKey(specification.project, specification.moduleId),
@@ -788,7 +842,7 @@ const modulesOfRun = (testModules, specifications) => {
   );
   const position = (testModule) => order.get(moduleKey(testModule.project, testModule.moduleId));
   return testModules
-    .filter((testModule) => position(testModule) !== undefined)
+    .filter((testModule) => position(testModule) !== undefined && startedSince(testModule, at))
     .toSorted((left, right) => position(left) - position(right));
 };
 
@@ -964,6 +1018,7 @@ export const createAdapter = async (init) => {
   });
   await assertOverlayInEachProject(vitest);
   forceRunnerOptions(vitest);
+  const fileOrder = fileOrderSwitch(vitest);
   provideOverlay(vitest, overlay);
   const workDir = createWorkDir("fallow-mutation-vitest-", overlay);
   provideSubprocessPreload(vitest, workDir.overlayPath);
@@ -1013,15 +1068,17 @@ export const createAdapter = async (init) => {
     setTimeouts(reused ? reusedTimeout(timeoutMs) : timeoutMs);
     setBail(vitest, bail);
     setShared(shared);
+    fileOrder.fixed = shared;
     await reuse.select(reused);
     // Vitest copies the pool of the project into a specification when it
     // creates it, so a caller can create them only after the pool is set.
     const specs = typeof specifications === "function" ? specifications() : specifications;
+    const at = Date.now();
     const result = await withOverlayCheck(workDir.overlayPath, () =>
       vitest.runTestSpecifications(specs),
     );
     return {
-      testModules: modulesOfRun(result.testModules, specs),
+      testModules: modulesOfRun(result.testModules, specs, at),
       unhandledErrors: result.unhandledErrors ?? [],
     };
   };
@@ -1256,7 +1313,8 @@ export const createAdapter = async (init) => {
   /**
    * Runs the requested tests with no active mutant in one shared worker and
    * gives true when each test passes. With `reuseProcess`, the run uses the
-   * reused worker process.
+   * reused worker process. The first failure decides the round, so bail stops
+   * it: a second test that waits forever then does not add a test timeout.
    */
   const passesShared = async (requested, timeoutMs, reuseProcess) => {
     try {
@@ -1267,7 +1325,7 @@ export const createAdapter = async (init) => {
           testIdByTask = selected.testIdByTask;
           return selected.specifications;
         },
-        { mutantId: null, bail: false, timeoutMs, shared: true, reuseProcess },
+        { mutantId: null, bail: true, timeoutMs, shared: true, reuseProcess },
       );
       return eachPassed(result, requested, testIdByTask);
     } catch {

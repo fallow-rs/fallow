@@ -379,3 +379,121 @@ fn a_first_check_that_cannot_pay_back_does_not_start() {
             .all(|(_, run)| run.worker_mode.is_none())
     );
 }
+
+/// A setup timeout far above the dry-run time of the tests, as with
+/// `--setup-timeout 2m`.
+const LONG_SETUP: Duration = Duration::from_secs(120);
+
+/// The `timeout_ms` of each `check_workers` request.
+fn check_timeouts(spawner: &FakeSpawner) -> Vec<u64> {
+    spawner
+        .log
+        .lock()
+        .expect("log")
+        .iter()
+        .filter_map(|(_, request)| match request {
+            Request::CheckWorkers(body) => Some(body.timeout_ms),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_check_takes_its_timeout_from_the_dry_run_not_from_the_setup_timeout() {
+    let spawner = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    let config = ScheduleConfig {
+        runner_timeout: LONG_SETUP,
+        ..config(1)
+    };
+    run_schedule(&spawner, &checking_plan(), &config).expect("run");
+
+    // Two tests of 5 ms: 1.5 x 10 ms + 5,000 ms.
+    assert_eq!(check_timeouts(&spawner), vec![5_015]);
+    let waits = spawner.check_waits.lock().expect("waits").clone();
+    assert_eq!(waits.len(), 1);
+    assert!(
+        waits[0] < Duration::from_secs(30),
+        "the wait comes from the test time and the setup time of the set: {waits:?}"
+    );
+}
+
+#[test]
+fn a_check_that_hangs_ends_at_the_time_budget_and_keeps_its_sets_isolated() {
+    let clock = FakeClock::new();
+    let start = clock.now();
+    let mut spawner = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    spawner.hang_checks = Some(Arc::clone(&clock));
+    // One round of the check fits in this budget, two rounds do not.
+    let budgeted = ScheduleConfig {
+        runner_timeout: LONG_SETUP,
+        ..budgeted_config(&clock, Duration::from_secs(15))
+    };
+    let outcome = run_schedule(&spawner, &checking_plan(), &budgeted).expect("run");
+
+    let elapsed = clock.now().saturating_duration_since(start);
+    assert_eq!(
+        elapsed,
+        Duration::from_secs(15),
+        "the check stops at the deadline"
+    );
+    assert_eq!(
+        checks(&spawner).len(),
+        1,
+        "no check starts after the deadline"
+    );
+    assert!(
+        spawner
+            .runs()
+            .iter()
+            .all(|(_, run)| run.worker_mode.is_none()),
+        "a set whose check did not end runs isolated"
+    );
+    assert!(
+        spawner.spawns.load(Ordering::SeqCst) > 1,
+        "the companion restarted"
+    );
+    let counts = outcome.worker_modes.expect("a check ran");
+    assert_eq!(counts.checks.runs, 1);
+    assert_eq!(counts.check_timeouts, 1);
+
+    let isolated = checking_spawner(|_| Ok(checked(RunWorkerMode::Isolated)));
+    let expected = run_schedule(&isolated, &checking_plan(), &config(1)).expect("run");
+    let expected: FxHashMap<String, MutantStatus> = verdicts(&expected).into_iter().collect();
+    for (id, status) in verdicts(&outcome) {
+        if status != MutantStatus::Pending {
+            assert_eq!(Some(&status), expected.get(&id), "{id}");
+        }
+    }
+}
+
+#[test]
+fn no_check_starts_when_one_round_cannot_end_before_the_time_budget() {
+    let clock = FakeClock::new();
+    let start = clock.now();
+    let mut spawner = checking_spawner(|_| Ok(checked(RunWorkerMode::Reused)));
+    spawner.hang_checks = Some(Arc::clone(&clock));
+    // One round waits about 10.6 s: two test timeouts and the setup.
+    let budgeted = ScheduleConfig {
+        runner_timeout: LONG_SETUP,
+        ..budgeted_config(&clock, Duration::from_secs(8))
+    };
+    let outcome = run_schedule(&spawner, &checking_plan(), &budgeted).expect("run");
+
+    assert!(checks(&spawner).is_empty(), "{:?}", checks(&spawner));
+    assert_eq!(clock.now(), start, "no run moved the clock");
+    assert!(
+        spawner
+            .runs()
+            .iter()
+            .all(|(_, run)| run.worker_mode.is_none()),
+        "each run is isolated"
+    );
+    let isolated = checking_spawner(|_| Ok(checked(RunWorkerMode::Isolated)));
+    let expected = run_schedule(&isolated, &checking_plan(), &config(1)).expect("run");
+    assert_eq!(verdicts(&outcome), verdicts(&expected));
+    assert_eq!(
+        spawner.spawns.load(Ordering::SeqCst),
+        isolated.spawns.load(Ordering::SeqCst),
+        "no companion restarts for a check"
+    );
+}

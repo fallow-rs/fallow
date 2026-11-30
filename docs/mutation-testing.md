@@ -1189,9 +1189,11 @@ exception (see [Timeouts](#timeouts)).
   fires, so the command can end after the deadline. For a mutant run, the
   overrun is at most `timeout_ms` plus the setup time plus 2 seconds. For
   a timeout retry, it is at most twice `timeout_ms` and the setup time,
-  plus 2 seconds.
+  plus 2 seconds. A worker check stops at the deadline: its sets run with
+  a new worker for each test file.
 - `retried: true` on a mutant result marks a status from a first run and
-  a retry. A `survived` or `timeout` mutant without the field got no retry.
+  a retry. `unretried: true` marks a `survived` or `timeout` mutant that got
+  no retry, because the time budget ended first.
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
   alone. A `killed` entry has `killed_by` and a `failure_kind`
@@ -1854,6 +1856,32 @@ for the rest of the run, also when a later phase adds tests to it.
 - The dry run runs each test file one time. The check costs about two runs
   of the checked tests of each set, in the time of the mutant runs.
 
+The companion runs the test files of each check round and each shared or
+reused run in a fixed order: the order rules of the default Vitest sequencer
+for `sequence.groupOrder`, projects and isolation, then the module id. The
+default sequencer runs the files that failed in the last run first, so a
+failed check round would make the next round run in another order, and a
+check could pass for an order that later shared runs do not use. A run with
+a new worker for each file keeps the default order. A config with its own
+sequencer or with `sequence.shuffle` keeps its order. A test file that bail stops before it
+starts gives no result in the run, so a result of an earlier run of the file
+never counts.
+
+A check sends a test timeout from the dry-run time of its tests, with the
+margin of a mutant run (1.5 times the time, plus 5 seconds), not the setup
+timeout. A test that waits forever in the shared worker, for example
+because another file of the worker set a global, then fails at that
+timeout, and the check fails. The scheduler waits for the answer at most
+two test timeouts and three times the dry-run setup of the files for each
+round of the check, and never past the time budget. A check whose first
+round cannot end before the time budget does not start: its sets run with a
+new worker for each test file. A check with no answer counts as a failed
+check: the scheduler starts a new companion. A set of a failed check of one
+set runs with a new worker for each test file. The sets of a failed check of
+more than one set each get a check of their own, as after any failed check.
+Each round stops at the first failing test, so a second test that waits
+forever does not add a second test timeout.
+
 ### Vitest reused workers
 
 When the check of a set passes in a reused process, the companion also
@@ -2081,8 +2109,9 @@ no test files.
 for the mutant runs. It has one object for each mode, with `runs` (the number
 of mutant runs) and `duration_ms` (the sum of their run times). The
 object `checks` gives `requests` (the number of `check_workers` requests,
-also a request with no answer) and `duration_ms` (their time, measured by
-the scheduler).
+also a request with no answer), `duration_ms` (their time, measured by
+the scheduler) and `timeouts` (the requests that gave no answer before
+their wait or the time budget ended).
 
 - `isolated`: each covering test file of the run had a new worker process.
 - `shared`: the test files of the run shared one new worker process (see

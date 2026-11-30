@@ -42,6 +42,10 @@ const MIN_JOBS_FOR_CHECK: usize = 3;
 /// shared check.
 const CHECK_ROUNDS: u64 = 2;
 
+/// The factor on the scaled dry-run setup time in the wait of a check round:
+/// with the scale of 1.5, three times the dry-run setup.
+const SETUP_MARGIN: u64 = 2;
+
 /// The jobs of one set of test files.
 #[derive(Debug, Default)]
 struct FileSet {
@@ -56,6 +60,8 @@ struct FileSet {
     /// The dry-run cost of `tests`. `None` when the dry run gave no setup
     /// time for a file of the set: then only the count of jobs decides.
     cost: Option<CheckCost>,
+    /// The dry-run time of `tests`, also when `cost` is `None`.
+    tests_ms: f64,
     state: Option<CheckState>,
 }
 
@@ -74,11 +80,10 @@ impl CheckCost {
             .iter()
             .map(|file| facts.file_setup.get(file).copied())
             .sum::<Option<f64>>()?;
-        let tests_ms = tests
-            .iter()
-            .filter_map(|test| facts.passing.get(test).map(|(_, ms)| *ms))
-            .sum();
-        Some(Self { tests_ms, setup_ms })
+        Some(Self {
+            tests_ms: tests_ms_of(facts, tests),
+            setup_ms,
+        })
     }
 
     /// True when `runs` runs in a shared or reused worker can save more than
@@ -91,6 +96,50 @@ impl CheckCost {
         let rounds = CHECK_ROUNDS as f64;
         runs as f64 * self.setup_ms >= rounds * (self.tests_ms + self.setup_ms)
     }
+}
+
+/// The sum of the dry-run times of `tests`. A test with no time adds 0.
+fn tests_ms_of(facts: &DryRunFacts, tests: &BTreeSet<String>) -> f64 {
+    tests
+        .iter()
+        .filter_map(|test| facts.passing.get(test).map(|(_, ms)| *ms))
+        .sum()
+}
+
+/// The test timeout of a check and the wait for one round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CheckWait {
+    timeout_ms: u64,
+    round_ms: u64,
+}
+
+impl CheckWait {
+    /// The test timeout comes from the dry-run time of the checked tests,
+    /// with the margin of a mutant run, so a test that waits forever in the
+    /// shared worker ends the round early. The first failure ends a round,
+    /// so a round runs each test and at most one test that waits until its
+    /// timeout: the wait is two test timeouts and the setup. The setup gets
+    /// [`SETUP_MARGIN`] on the scaled dry-run time, so a host three times
+    /// slower than in the dry run still ends a healthy round in time.
+    fn of(job: &Job, dry: CheckWindow) -> Self {
+        let timeout_ms = window::timeout_ms(dry.tests_ms).max(job.timeout_ms);
+        let setup_ms = dry
+            .setup_ms
+            .map_or(job.setup_ms, window::scaled_ms)
+            .saturating_mul(SETUP_MARGIN);
+        Self {
+            timeout_ms,
+            round_ms: timeout_ms.saturating_mul(2).saturating_add(setup_ms),
+        }
+    }
+}
+
+/// The dry-run time of the tests of a check and of the setup of their files.
+/// `setup_ms` is `None` when a set of the check has no setup time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CheckWindow {
+    pub(super) tests_ms: f64,
+    pub(super) setup_ms: Option<f64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -184,6 +233,7 @@ impl WorkerChecks {
         }
         for (files, set) in sets.iter_mut().filter(|(_, set)| set.waiting > 0) {
             set.cost = CheckCost::of(facts, files, &set.tests);
+            set.tests_ms = tests_ms_of(facts, &set.tests);
         }
     }
 
@@ -234,6 +284,32 @@ impl WorkerChecks {
             .collect();
         batch.sort_unstable();
         Claim::Check(batch)
+    }
+
+    /// The dry-run time of the tests and the setup of the sets of `batch`.
+    pub(super) fn window(&self, batch: &[CheckedSet]) -> CheckWindow {
+        let Ok(sets) = self.sets.lock() else {
+            return CheckWindow {
+                tests_ms: 0.0,
+                setup_ms: None,
+            };
+        };
+        let found: Vec<&FileSet> = batch
+            .iter()
+            .filter_map(|(files, _)| sets.get(files))
+            .collect();
+        let setup_ms = (found.len() == batch.len())
+            .then(|| {
+                found
+                    .iter()
+                    .map(|set| set.cost.map(|cost| cost.setup_ms))
+                    .sum::<Option<f64>>()
+            })
+            .flatten();
+        CheckWindow {
+            tests_ms: found.iter().map(|set| set.tests_ms).sum(),
+            setup_ms,
+        }
     }
 
     /// Keeps the mode that a check gave for each set of `batch`. `runnable`
@@ -348,7 +424,12 @@ impl Worker<'_> {
         let answer = if checked.is_empty() {
             Some(RunWorkerMode::Isolated)
         } else {
-            self.check_workers(job, &checked)
+            let wait = CheckWait::of(job, self.memo.checks.window(&batch));
+            if !self.fits_before_deadline(wait) {
+                self.memo.checks.release(&batch);
+                return ModeStep::Mode(None);
+            }
+            self.check_workers(&checked, wait)
         };
         let passed = matches!(answer, Some(RunWorkerMode::Shared | RunWorkerMode::Reused));
         if batch.len() > 1 && !passed {
@@ -372,28 +453,39 @@ impl Worker<'_> {
         }
     }
 
+    /// True when one round of a check ends before the time budget. A check
+    /// that the deadline would stop in its first round costs a new companion
+    /// and proves nothing, so the set runs isolated and stays open.
+    fn fits_before_deadline(&self, wait: CheckWait) -> bool {
+        self.config.deadline.is_none_or(|at| {
+            at.saturating_duration_since(self.config.clock.now())
+                >= Duration::from_millis(wait.round_ms)
+        })
+    }
+
     /// Asks the companion for the worker mode of `tests`. `None` when the
-    /// check gave no answer: the companion is then reset. One round runs
-    /// fewer tests than a dry run of their files, so the setup timeout,
-    /// which bounds a dry run, also bounds a round.
-    fn check_workers(&mut self, job: &Job, tests: &[String]) -> Option<RunWorkerMode> {
-        let setup_ms = u64::try_from(self.config.runner_timeout.as_millis()).unwrap_or(u64::MAX);
-        let timeout_ms = job.timeout_ms.max(setup_ms);
+    /// check gave no answer: the companion is then reset. The wait ends at
+    /// the time budget, so a check with no answer cannot keep the run past
+    /// its deadline.
+    fn check_workers(&mut self, tests: &[String], wait: CheckWait) -> Option<RunWorkerMode> {
         let request = Request::CheckWorkers(CheckWorkersRequest {
             test_ids: tests.to_vec(),
-            timeout_ms,
+            timeout_ms: wait.timeout_ms,
         });
-        let round_ms = timeout_ms.saturating_add(job.setup_ms);
-        let watchdog = Duration::from_millis(
-            round_ms
+        let mut watchdog = Duration::from_millis(
+            wait.round_ms
                 .saturating_mul(CHECK_ROUNDS)
                 .saturating_add(WATCHDOG_GRACE_MS),
         );
-        let link = self.link.as_mut()?;
         let started = self.config.clock.now();
+        if let Some(deadline) = self.config.deadline {
+            watchdog = watchdog.min(deadline.saturating_duration_since(started));
+        }
+        let link = self.link.as_mut()?;
         let answer = link.request(&request, watchdog);
         let took = self.config.clock.now().saturating_duration_since(started);
-        self.memo.modes.record_check(took);
+        let timed_out = matches!(answer, Err(LinkFault::Timeout));
+        self.memo.modes.record_check(took, timed_out);
         if let Ok(Response::WorkersChecked(checked)) = answer {
             return Some(checked.worker_mode);
         }
@@ -416,6 +508,7 @@ mod tests {
             waiting: jobs,
             tests: ids(tests).into_iter().collect(),
             cost: None,
+            tests_ms: 0.0,
             state: None,
         }
     }
@@ -431,6 +524,7 @@ mod tests {
                     waiting: set.waiting,
                     tests: set.tests.clone(),
                     cost: set.cost,
+                    tests_ms: set.tests_ms,
                     state: None,
                 },
             );
