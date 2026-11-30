@@ -40,9 +40,20 @@ const MEMBER_KINDS: [IssueKind; 5] = [
     IssueKind::UnusedProtectedClassMember,
 ];
 
+/// Append the stale suppressions of this run to the results, without a
+/// suppression that only production mode needs. A `stale-suppression`
+/// comment then hides the stale findings that it covers (issue #5580).
+pub(super) fn append_stale(input: &mut PostDetectionInput<'_, '_>) {
+    let stale = find_stale(input);
+    input.results.stale_suppressions.extend(stale);
+    input
+        .suppressions
+        .hide_stale_findings(input.graph, &mut input.results.stale_suppressions);
+}
+
 /// Collect the stale suppressions of this run, without a suppression that
 /// only production mode needs.
-pub(super) fn find_stale(input: &PostDetectionInput<'_, '_>) -> Vec<StaleSuppression> {
+fn find_stale(input: &PostDetectionInput<'_, '_>) -> Vec<StaleSuppression> {
     let (graph, config) = (input.graph, input.config);
     let production_members: OnceCell<ProductionMemberView> = OnceCell::new();
     input

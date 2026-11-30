@@ -255,7 +255,7 @@ fn detect_and_postprocess(
     } = corpus;
     // Before the range mask and the drop of the files that a file marker hides.
     let stale_check =
-        stale_markers::StaleMarkerCheck::prepare(&file_data, small_files, focus_files, config);
+        stale_markers::StaleMarkerCheck::prepare(&file_data, &small_files, focus_files, config);
     file_data.retain(|file| !file.file_suppressed);
     let suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>> = file_data
         .iter()
@@ -491,7 +491,7 @@ fn tokenize_duplication_file(
     let (mut entry, suppressions) = duplication_token_cache_entry(file, ctx, cached_entry)?;
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
-        let markers = stale_markers::duplication_markers(&suppressions);
+        let markers = stale_markers::stale_check_markers(&suppressions);
         return (!markers.is_empty())
             .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
     }

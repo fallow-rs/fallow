@@ -356,6 +356,49 @@ impl<'a> SuppressionContext<'a> {
         stale
     }
 
+    /// Remove each stale finding that a `stale-suppression` comment in its
+    /// file hides, and mark that comment as used (issue #5580).
+    ///
+    /// A missing-reason finding stays: the `require-suppression-reason` rule
+    /// reports it, and its fix is a reason, not a comment.
+    pub(crate) fn hide_stale_findings(
+        &self,
+        graph: &ModuleGraph,
+        stale: &mut Vec<StaleSuppression>,
+    ) {
+        let hiders: FxHashMap<&std::path::Path, FileId> = self
+            .by_file
+            .iter()
+            .filter(|(_, supps)| {
+                supps
+                    .iter()
+                    .any(|s| s.issue_kind_target() == Some(IssueKind::StaleSuppression))
+            })
+            .map(|(&file_id, _)| (graph.modules()[file_id.0 as usize].path.as_path(), file_id))
+            .collect();
+        if hiders.is_empty() {
+            return;
+        }
+        stale.retain(|entry| {
+            if entry.missing_reason {
+                return true;
+            }
+            let Some(&file_id) = hiders.get(entry.path.as_path()) else {
+                return true;
+            };
+            let supps = self.by_file[&file_id];
+            let used = &self.used[&file_id];
+            let mut hidden = false;
+            for (i, s) in supps.iter().enumerate() {
+                if s.hides_stale_finding_on(entry.line) {
+                    used[i].store(true, Ordering::Relaxed);
+                    hidden = true;
+                }
+            }
+            !hidden
+        });
+    }
+
     /// Collect suppression comments that are missing `-- <reason>`.
     #[must_use]
     pub(crate) fn find_missing_reasons(&self, graph: &ModuleGraph) -> Vec<StaleSuppression> {

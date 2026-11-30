@@ -214,3 +214,35 @@ fn turned_off_check_reports_no_marker() {
 
     assert!(report.stale_suppressions.is_empty());
 }
+
+/// Issue #5580: a `stale-suppression` comment hides the stale finding of the
+/// `code-duplication` marker below it, in a small file and in a file with a
+/// clone. A file-level comment hides each stale marker of its file.
+#[test]
+fn stale_suppression_comment_hides_a_stale_marker() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let hide = "// fallow-ignore-next-line stale-suppression";
+    let stale_marker = "// fallow-ignore-next-line code-duplication";
+    let body = function("shared", 1);
+    let small = format!("{hide}\n{stale_marker}\nexport const one = 1;\n");
+    let with_clone = format!("{body}{hide}\n{stale_marker}\nexport const two = 2;\n");
+    let file_level = format!(
+        "// fallow-ignore-file stale-suppression\n{stale_marker}\nexport const three = 3;\n"
+    );
+    let plain = format!("{stale_marker}\nexport const four = 4;\n");
+    let files = write_files(
+        dir.path(),
+        &[
+            ("a.ts", &small),
+            ("b.ts", &with_clone),
+            ("c.ts", &body),
+            ("d.ts", &file_level),
+            ("e.ts", &plain),
+        ],
+    );
+
+    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+
+    assert_eq!(report.clone_groups.len(), 1);
+    assert_eq!(stale(dir.path(), &report), vec!["e.ts:1"]);
+}

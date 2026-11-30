@@ -796,6 +796,18 @@ impl Suppression {
             }
     }
 
+    /// Whether this suppression hides a stale-suppression finding for the
+    /// suppression comment on `comment_line`.
+    ///
+    /// Only an explicit `stale-suppression` comment hides such a finding. A
+    /// marker with no kind does not, so a chain of markers cannot hide each
+    /// other. A `stale-suppression` comment is never stale itself.
+    #[must_use]
+    pub fn hides_stale_finding_on(&self, comment_line: u32) -> bool {
+        matches!(self.issue_kind_target(), Some(IssueKind::StaleSuppression))
+            && self.applies_to_line(comment_line)
+    }
+
     /// Whether this suppression covers a policy finding on a line.
     #[must_use]
     pub fn matches_policy_rule(&self, line: u32, pack: &str, rule_id: &str) -> bool {

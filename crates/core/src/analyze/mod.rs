@@ -956,8 +956,7 @@ fn populate_package_and_framework_findings(input: &mut PostDetectionInput<'_, '_
 /// suppression accounting metadata onto the results.
 fn populate_stale_suppression_findings(input: &mut PostDetectionInput<'_, '_>) {
     if input.config.rules.stale_suppressions != Severity::Off {
-        let stale = production_only_suppressions::find_stale(input);
-        input.results.stale_suppressions.extend(stale);
+        production_only_suppressions::append_stale(input);
     }
     if input.config.rules.require_suppression_reason != Severity::Off {
         input
