@@ -35,6 +35,16 @@ test("passes on the second attempt", { retry: 1 }, () => {
   expect(add(attempts, 0)).toBe(2);
 });
 `,
+  "extra/repeat.test.ts": `import { expect, test } from "vitest";
+import { add } from "../src/math";
+let first = true;
+test("adds in the first repetition only", { repeats: 1 }, () => {
+  if (first) {
+    first = false;
+    expect(add(1, 1)).toBe(2);
+  }
+});
+`,
   "extra/nohit.test.ts": `import { expect, test } from "vitest";
 import { unused } from "../src/unused";
 test("imports and calls nothing", () => { expect(typeof unused).toBe("function"); });
@@ -324,6 +334,19 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       assert.equal(seen[`${MATH}::add > adds numbers`], true);
       assert.equal(seen[`${MATH}::noise`], false);
+    });
+
+    test("a repeated test keeps the hits of each repetition", () => {
+      // The hit of the first repetition is the only one. When a later
+      // repetition replaced the hits of the task, a test that saw a hit
+      // reported none, and the reader refused each fact of the run.
+      const file = "extra/repeat.test.ts";
+      const { facts, output } = run([file]);
+      assert.ok(facts, output);
+      assert.deepEqual(facts.files[file].unusable, []);
+      const id = `${file}::adds in the first repetition only`;
+      assert.deepEqual(facts.files[file].hits[id], ["m1"]);
+      assert.equal(facts.files[file].tests.find((entry) => entry.test_id === id)?.seen, true);
     });
 
     test("a run that a tool starts through the API takes the same allow list", () => {

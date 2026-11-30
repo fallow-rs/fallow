@@ -298,3 +298,25 @@ test("a second install keeps one runtime object", () => {
   second.setActive(null);
   assert.equal(globalThis.__fallowMutation.a("m7"), false);
 });
+
+test("filesSeen() counts each test file that one runtime state starts", () => {
+  const control = installFallowMutation();
+  const before = control.filesSeen();
+  control.startFile();
+  assert.equal(control.filesSeen(), before + 1);
+  control.startFile();
+  assert.equal(control.filesSeen(), before + 2, "a second file in one state is visible");
+  assert.equal(installFallowMutation().filesSeen(), before + 2, "a new install keeps the state");
+});
+
+test("takeStaticProbes() takes the probe ids outside each test and keeps the mutant ids", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.finishTest();
+  runtime.c("r1.m");
+  runtime.c("m9");
+  assert.deepEqual(control.takeStaticProbes(), ["r1.m"]);
+  control.startTest();
+  const { hits, staticHits } = control.finishTest();
+  assert.deepEqual({ hits, staticHits }, { hits: [], staticHits: ["m9"] });
+});

@@ -79,6 +79,7 @@ const createRuntime = () => {
     running: 0,
     hits: new Set(),
     staticHits: new Set(),
+    files: 0,
     loopBudget: null,
     loopSpent: 0,
     testStarted: 0,
@@ -252,7 +253,12 @@ const createRuntime = () => {
       state.running = 0;
       state.loopSpent = 0;
       state.seen = false;
+      state.files += 1;
     },
+    // The count of test files that this runtime state saw. Each recorded
+    // dry run starts a fresh worker for each file, so a count above 1 shows
+    // a pool that keeps one runtime, and maybe its modules, across files.
+    filesSeen: () => state.files,
     // A start does not clear `hits`: a concurrent test can still own them.
     // Each finish takes the hits so far, so no hit is lost.
     startTest: () => {
@@ -261,6 +267,15 @@ const createRuntime = () => {
         state.evaluations = 0;
       }
       state.running += 1;
+    },
+    // Takes the reach probe ids that fired outside each test since the last
+    // finished test, for example in the last `afterAll` hook of a file. A
+    // probe id starts with `r`; a mutant id has only hex digits, and the
+    // mutant ids stay for the next test as before.
+    takeStaticProbes: () => {
+      const probes = [...state.staticHits].filter((id) => id.startsWith("r"));
+      for (const id of probes) state.staticHits.delete(id);
+      return probes;
     },
     // `seen` stays true after the first test of the file with a hit. A test
     // run of the project reports it next to the hits, so a hit that the
