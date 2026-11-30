@@ -293,6 +293,7 @@ fn duplication_compact_lines_include_stable_group_context() {
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
 
@@ -330,6 +331,7 @@ fn duplication_compact_lines_mark_symlinked_instances() {
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
 

@@ -198,6 +198,7 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats,
     }
 }

@@ -1,0 +1,216 @@
+//! Behavior tests for stale `code-duplication` markers (issue #5406).
+
+use std::path::Path;
+
+use super::range_tests::{function, write_files};
+use super::*;
+
+const START: &str = "// fallow-ignore-start code-duplication -- kept";
+const END: &str = "// fallow-ignore-end code-duplication";
+const FILE_MARKER: &str = "// fallow-ignore-file code-duplication -- kept";
+
+/// `file:line` of each stale marker.
+fn stale(root: &Path, report: &DuplicationReport) -> Vec<String> {
+    report
+        .stale_suppressions
+        .iter()
+        .map(|finding| {
+            let file = finding.path.strip_prefix(root).unwrap_or(&finding.path);
+            format!(
+                "{}:{}",
+                file.to_string_lossy().replace('\\', "/"),
+                finding.line
+            )
+        })
+        .collect()
+}
+
+/// Two functions that are a near clone and no exact clone.
+fn near_pair() -> (String, String) {
+    let prefix = "export function calculate(input: number): number {\n  const doubled = input * 2;\n  const normalized = doubled + input;\n";
+    let suffix = "\n  const bounded = Math.max(adjusted, 0);\n  const rounded = Math.round(bounded);\n  const weighted = rounded * normalized;\n  const clamped = Math.min(weighted, 1000);\n  const staged = clamped + doubled;\n  const balanced = staged - input;\n  const projected = balanced * 2;\n  const limited = Math.min(projected, 2000);\n  const restored = limited + normalized;\n  const checked = Math.max(restored, doubled);\n  const combined = checked + bounded;\n  const smoothed = Math.round(combined / 2);\n  const finalized = smoothed + staged;\n  return finalized + normalized;\n}\n";
+    (
+        format!("{prefix}  const adjusted = normalized + 2;{suffix}"),
+        format!(
+            "{prefix}  const offset = normalized > 10 ? 3 : 2;\n  const adjusted = normalized + offset;{suffix}"
+        ),
+    )
+}
+
+/// `min_tokens` is above the longest exact run of [`near_pair`], so only
+/// near detection finds the pair.
+fn near_config() -> DuplicatesConfig {
+    DuplicatesConfig {
+        near: true,
+        min_tokens: 130,
+        min_lines: 3,
+        ..DuplicatesConfig::default()
+    }
+}
+
+#[test]
+fn markers_on_a_near_clone_are_not_stale() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (first, second) = near_pair();
+    let ranged = format!("{START}\n{second}{END}\n");
+    let file_marked = format!("{FILE_MARKER}\n{second}");
+
+    // One marker file at a time: two copies of `second` are an exact clone.
+    for marked in [&ranged, &file_marked] {
+        let files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", marked)]);
+
+        let report = find_duplicates(dir.path(), &files, &near_config());
+
+        assert!(
+            stale(dir.path(), &report).is_empty(),
+            "{marked}: {:?}",
+            stale(dir.path(), &report)
+        );
+    }
+}
+
+#[test]
+fn near_clone_markers_are_stale_without_near_detection() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (first, second) = near_pair();
+    let ranged = format!("{START}\n{second}{END}\n");
+    let files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", &ranged)]);
+    let config = DuplicatesConfig {
+        near: false,
+        ..near_config()
+    };
+
+    let report = find_duplicates(dir.path(), &files, &config);
+
+    assert_eq!(stale(dir.path(), &report), vec!["b.ts:1"]);
+}
+
+/// A next-line marker whose clone partner a file marker hides is used: the
+/// clone exists without the markers.
+#[test]
+fn next_line_marker_counts_a_partner_that_a_file_marker_hides() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let body = function("shared", 1);
+    let next_line = format!("// fallow-ignore-next-line code-duplication -- kept\n{body}");
+    let file_marked = format!("{FILE_MARKER}\n{body}");
+    let files = write_files(dir.path(), &[("a.ts", &next_line), ("b.ts", &file_marked)]);
+
+    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+
+    assert!(report.clone_groups.is_empty());
+    assert!(
+        stale(dir.path(), &report).is_empty(),
+        "{:?}",
+        stale(dir.path(), &report)
+    );
+}
+
+/// A file marker hides the file from the statistics, as before.
+#[test]
+fn file_marked_file_stays_out_of_the_statistics() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let body = function("shared", 1);
+    let file_marked = format!("{FILE_MARKER}\n{body}");
+    let files = write_files(
+        dir.path(),
+        &[("a.ts", &body), ("b.ts", &body), ("c.ts", &file_marked)],
+    );
+
+    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+
+    assert_eq!(report.stats.total_files, 2);
+    assert_eq!(report.clone_groups.len(), 1);
+    assert_eq!(report.clone_groups[0].instances.len(), 2);
+    assert!(stale(dir.path(), &report).is_empty());
+}
+
+/// The shingle prefilter of a large corpus keeps the partner of a marker
+/// file, and drops the marker files that share no shingle.
+#[test]
+fn shingle_prefilter_keeps_the_marker_partners() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let body = function("shared", 1);
+    let file_marked = format!("{FILE_MARKER}\n{body}");
+    let lonely = format!(
+        "{FILE_MARKER}\nexport const lonely = [{}];\n",
+        (0..40)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let files = write_files(
+        dir.path(),
+        &[("a.ts", &body), ("b.ts", &file_marked), ("c.ts", &lonely)],
+    );
+    let config = DuplicatesConfig {
+        min_corpus_size_for_shingle_filter: 0,
+        min_tokens: 30,
+        ..DuplicatesConfig::default()
+    };
+
+    let report = find_duplicates(dir.path(), &files, &config);
+
+    assert_eq!(stale(dir.path(), &report), vec!["c.ts:1"]);
+}
+
+#[test]
+fn warm_token_cache_keeps_the_file_marker_usage() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let cache = tempfile::tempdir().expect("cache dir");
+    let body = function("shared", 1);
+    let used = format!("{FILE_MARKER}\n{body}");
+    let unused = format!(
+        "{FILE_MARKER}\n{}",
+        function("other", 7).replace("factor", "scale")
+    );
+    let files = write_files(
+        dir.path(),
+        &[("a.ts", &body), ("b.ts", &used), ("c.ts", &unused)],
+    );
+    let config = DuplicatesConfig {
+        min_corpus_size_for_token_cache: 0,
+        ..DuplicatesConfig::default()
+    };
+
+    let cold = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
+    let warm = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
+
+    for report in [&cold, &warm] {
+        assert_eq!(stale(dir.path(), report), vec!["c.ts:1"]);
+        assert_eq!(report.stats.total_files, 1);
+    }
+}
+
+#[test]
+fn focus_run_reports_only_the_markers_of_focus_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let marker = "// fallow-ignore-next-line code-duplication\nexport const one = 1;\n";
+    let files = write_files(dir.path(), &[("a.ts", marker), ("b.ts", marker)]);
+    let focus: FxHashSet<PathBuf> = std::iter::once(dir.path().join("a.ts")).collect();
+
+    let report = detect_duplicates(
+        dir.path(),
+        &files,
+        &DuplicatesConfig::default(),
+        Some(&focus),
+        None,
+    )
+    .report;
+
+    assert_eq!(stale(dir.path(), &report), vec!["a.ts:1"]);
+}
+
+#[test]
+fn turned_off_check_reports_no_marker() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let marker = "// fallow-ignore-file code-duplication\nexport const one = 1;\n";
+    let files = write_files(dir.path(), &[("a.ts", marker)]);
+    let config = DuplicatesConfig {
+        check_stale_markers: false,
+        ..DuplicatesConfig::default()
+    };
+
+    let report = find_duplicates(dir.path(), &files, &config);
+
+    assert!(report.stale_suppressions.is_empty());
+}

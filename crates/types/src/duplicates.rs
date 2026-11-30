@@ -576,6 +576,11 @@ pub struct DuplicationReport {
     /// A marker with a problem has no effect on clone detection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub range_marker_problems: Vec<RangeMarkerFinding>,
+    /// `code-duplication` suppression markers that hide no clone. Clone
+    /// detection fills this list. The command removes it when the
+    /// `stale-suppressions` rule is `off`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_suppressions: Vec<crate::results::StaleSuppression>,
     /// Aggregate statistics.
     pub stats: DuplicationStats,
 }

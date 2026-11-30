@@ -160,12 +160,18 @@ impl AnalysisSession {
     ) -> DuplicationAnalysis {
         #[cfg(any(test, feature = "testing"))]
         crate::resolved_run::testing::duplication_runs::record(&self.config.root);
-        duplicates::find_duplicates_with_defaults(
+        let mut analysis = duplicates::find_duplicates_with_defaults(
             &self.config.root,
             self.duplication_files(),
-            config,
+            &duplicates::with_stale_marker_check(config, &self.config),
             cache_dir,
-        )
+        );
+        duplicates::apply_duplication_stale_severities(
+            &mut analysis.report.stale_suppressions,
+            &self.config,
+            false,
+        );
+        analysis
     }
 
     /// Run focused duplication detection for a changed-file set.
@@ -178,12 +184,18 @@ impl AnalysisSession {
     ) -> DuplicationAnalysis {
         #[cfg(any(test, feature = "testing"))]
         crate::resolved_run::testing::duplication_runs::record(&self.config.root);
-        duplicates::find_duplicates_touching_files_with_defaults(
+        let mut analysis = duplicates::find_duplicates_touching_files_with_defaults(
             &self.config.root,
             self.duplication_files(),
-            config,
+            &duplicates::with_stale_marker_check(config, &self.config),
             changed_files,
             cache_dir,
-        )
+        );
+        duplicates::apply_duplication_stale_severities(
+            &mut analysis.report.stale_suppressions,
+            &self.config,
+            false,
+        );
+        analysis
     }
 }

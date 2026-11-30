@@ -719,6 +719,7 @@ mod tests {
             cache_hit: false,
             suppressions: Vec::new(),
             range_problems: Vec::new(),
+            file_suppressed: false,
         }
     }
 

@@ -11,7 +11,7 @@ const END: &str = "// fallow-ignore-end code-duplication";
 
 /// The function body that every repro function shares. `limit` is the
 /// literal in the `if`, so the functions of one file are not one clone.
-fn function(name: &str, limit: u32) -> String {
+pub(super) fn function(name: &str, limit: u32) -> String {
     format!(
         "export function {name}(items: number[], factor: number): number {{\n  let total = 0;\n  for (const item of items) {{\n    if (item > {limit}) {{\n      total += item * factor;\n    }} else {{\n      total -= item;\n    }}\n  }}\n  const scaled = total / items.length;\n  console.log(\"result\", scaled, factor);\n  return Math.round(scaled * 100) / 100;\n}}\n"
     )
@@ -28,7 +28,7 @@ fn repro_b() -> String {
     )
 }
 
-fn write_files(root: &Path, files: &[(&str, &str)]) -> Vec<DiscoveredFile> {
+pub(super) fn write_files(root: &Path, files: &[(&str, &str)]) -> Vec<DiscoveredFile> {
     files
         .iter()
         .enumerate()

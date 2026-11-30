@@ -461,6 +461,7 @@ pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationRep
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 10,
             files_with_clones: 2,
@@ -1073,6 +1074,7 @@ fn recompute_stats_zero_total_lines() {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 0,
             files_with_clones: 0,

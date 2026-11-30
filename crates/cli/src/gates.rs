@@ -305,6 +305,17 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
 ///
 /// `observed` is `error_findings`, the number of findings at `error`
 /// severity, and `threshold_label` is `error`.
+/// The number of stale `code-duplication` markers at `error` severity.
+pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppression]) -> usize {
+    stale_markers
+        .iter()
+        .filter(|finding| {
+            finding.effective_severity
+                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+        })
+        .count()
+}
+
 pub fn error_severity_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
     error_count_outcome(error_findings, enforced)
 }
@@ -467,21 +478,43 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
     gates.into_option()
 }
 
+/// The inputs of [`dupes_gate_outcomes`].
+#[derive(Clone, Copy)]
+pub struct DupesGateInputs<'a> {
+    pub threshold: f64,
+    pub duplication_percentage: f64,
+    pub clone_groups: usize,
+    pub fail_on_issues: bool,
+    pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
+    pub fail_on_stale_baseline: bool,
+    /// The stale `code-duplication` markers, with their gate severity.
+    pub stale_markers: &'a [fallow_types::results::StaleSuppression],
+}
+
 /// The gates a duplication run evaluated.
 ///
 /// The threshold verdict is the same [`crate::dupes::exceeds_threshold`] call
 /// that the exit path makes, so the published status and the process status
 /// cannot disagree. `dupes` has no default rule: a run that arms no gate
 /// publishes no object.
-pub fn dupes_gate_outcomes(
-    threshold: f64,
-    duplication_percentage: f64,
-    clone_groups: usize,
-    fail_on_issues: bool,
-    baseline_staleness: Option<&fallow_output::BaselineStaleness>,
-    fail_on_stale_baseline: bool,
-) -> Option<GateOutcomes> {
+pub fn dupes_gate_outcomes(input: &DupesGateInputs<'_>) -> Option<GateOutcomes> {
+    let DupesGateInputs {
+        threshold,
+        duplication_percentage,
+        clone_groups,
+        fail_on_issues,
+        baseline_staleness,
+        fail_on_stale_baseline,
+        stale_markers,
+    } = *input;
     let mut gates = GateOutcomes::new();
+    // Armed only by a stale marker at `error`: a run with `warn` markers arms
+    // no gate.
+    let stale_errors = error_severity_count(stale_markers);
+    gates.insert_if(
+        GateName::ErrorSeverityFindings,
+        (stale_errors > 0).then(|| error_severity_outcome(stale_errors, true)),
+    );
     gates.insert_if(
         GateName::DuplicationThreshold,
         // Armed, not the verdict: the standalone command exits on this gate,

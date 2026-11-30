@@ -222,6 +222,7 @@ impl CloneDetector {
             clone_families: vec![], // Populated by the caller after suppression filtering
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats,
         }
     }
@@ -474,6 +475,7 @@ const fn empty_report(totals: CorpusTotals) -> DuplicationReport {
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: totals.files,
             files_with_clones: 0,

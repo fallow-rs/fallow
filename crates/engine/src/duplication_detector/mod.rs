@@ -19,6 +19,9 @@ mod range_mask;
 #[cfg(test)]
 mod range_tests;
 mod shingle_filter;
+#[cfg(test)]
+mod stale_marker_tests;
+mod stale_markers;
 pub mod token_types;
 mod token_visitor;
 /// AST-based tokenization of source files into normalized token streams.
@@ -81,6 +84,24 @@ pub(super) struct TokenizedFile {
     cache_hit: bool,
     suppressions: Vec<Suppression>,
     range_problems: Vec<fallow_types::suppress::RangeMarkerProblem>,
+    /// A `fallow-ignore-file` marker hides the file from clone detection.
+    /// The file stays in the token data for the stale-marker check.
+    file_suppressed: bool,
+}
+
+/// The result of tokenizing one file for clone detection.
+enum TokenizeOutcome {
+    Tokenized(Box<TokenizedFile>),
+    /// A file too small to hold a clone, with its `code-duplication`
+    /// markers. Each of those markers is stale.
+    TooSmall(PathBuf, Vec<Suppression>),
+}
+
+/// The tokenized corpus of one run.
+struct TokenizedCorpus {
+    files: Vec<TokenizedFile>,
+    small_files: Vec<(PathBuf, Vec<Suppression>)>,
+    totals: crate::duplicates::CorpusTotals,
 }
 
 struct IgnoreSet {
@@ -146,9 +167,9 @@ pub fn find_duplicates(
 /// Tokenize the corpus for duplication detection: resolves normalization and
 /// cache config, tokenizes files (writing the token cache when enabled), and
 /// returns the per-file token data alongside the corpus totals.
-fn tokenize_corpus_for_duplicates(
-    input: TokenizeCorpusInput<'_>,
-) -> (Vec<TokenizedFile>, crate::duplicates::CorpusTotals) {
+///
+/// The totals leave out the files that a `fallow-ignore-file` marker hides.
+fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCorpus {
     let (files, config) = (input.files, input.config);
     let normalization =
         fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
@@ -172,7 +193,7 @@ fn tokenize_corpus_for_duplicates(
     });
 
     let read_started_ns = fallow_types::source_fingerprint::now_ns();
-    let file_data = tokenize_duplication_files(
+    let (file_data, small_files) = tokenize_duplication_files(
         files,
         &DuplicationTokenizeContext {
             root: input.root,
@@ -205,15 +226,17 @@ fn tokenize_corpus_for_duplicates(
         "tokenized files for duplication analysis"
     );
 
-    let corpus_totals = crate::duplicates::CorpusTotals {
-        files: file_data.len(),
-        lines: file_data
-            .iter()
-            .map(|file| file.file_tokens.line_count)
-            .sum(),
-        tokens: file_data.iter().map(|file| file.hashed_tokens.len()).sum(),
+    let detected = || file_data.iter().filter(|file| !file.file_suppressed);
+    let totals = crate::duplicates::CorpusTotals {
+        files: detected().count(),
+        lines: detected().map(|file| file.file_tokens.line_count).sum(),
+        tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
     };
-    (file_data, corpus_totals)
+    TokenizedCorpus {
+        files: file_data,
+        small_files,
+        totals,
+    }
 }
 
 /// Run clone detection over tokenized files, then apply suppression and
@@ -222,10 +245,18 @@ fn tokenize_corpus_for_duplicates(
 fn detect_and_postprocess(
     root: &Path,
     config: &DuplicatesConfig,
-    mut file_data: Vec<TokenizedFile>,
-    corpus_totals: crate::duplicates::CorpusTotals,
+    corpus: TokenizedCorpus,
     focus_files: Option<&FxHashSet<PathBuf>>,
 ) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
+    let TokenizedCorpus {
+        files: mut file_data,
+        small_files,
+        totals: corpus_totals,
+    } = corpus;
+    // Before the range mask and the drop of the files that a file marker hides.
+    let stale_check =
+        stale_markers::StaleMarkerCheck::prepare(&file_data, small_files, focus_files, config);
+    file_data.retain(|file| !file.file_suppressed);
     let suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>> = file_data
         .iter()
         .filter(|file| !file.suppressions.is_empty())
@@ -289,6 +320,8 @@ fn detect_and_postprocess(
         report.stats.near_candidates_skipped = result.skipped_candidates;
         report.stats = crate::duplicates::recompute_stats(&report);
     }
+
+    report.stale_suppressions = stale_check.finish(&report.clone_groups, &detector, config);
 
     if !ranges_by_file.is_empty() {
         range_mask::drop_instances_in_ranges(&mut report, &ranges_by_file);
@@ -400,7 +433,7 @@ pub fn detect_duplicates(
         })
         .unwrap_or_default();
 
-    let (file_data, corpus_totals) = tokenize_corpus_for_duplicates(TokenizeCorpusInput {
+    let corpus = tokenize_corpus_for_duplicates(TokenizeCorpusInput {
         root,
         files,
         config,
@@ -409,8 +442,7 @@ pub fn detect_duplicates(
         cache_root,
     });
 
-    let (report, ignored_clone_groups) =
-        detect_and_postprocess(root, config, file_data, corpus_totals, focus_files);
+    let (report, ignored_clone_groups) = detect_and_postprocess(root, config, corpus, focus_files);
 
     let default_ignore_skips =
         build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
@@ -422,20 +454,31 @@ pub fn detect_duplicates(
     }
 }
 
+/// Tokenize the files, and keep the `code-duplication` markers of the files
+/// too small to hold a clone.
 fn tokenize_duplication_files(
     files: &[DiscoveredFile],
     ctx: &DuplicationTokenizeContext<'_>,
-) -> Vec<TokenizedFile> {
-    files
+) -> (Vec<TokenizedFile>, Vec<(PathBuf, Vec<Suppression>)>) {
+    let outcomes: Vec<TokenizeOutcome> = files
         .par_iter()
         .filter_map(|file| tokenize_duplication_file(file, ctx))
-        .collect()
+        .collect();
+    let mut tokenized = Vec::with_capacity(outcomes.len());
+    let mut small = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            TokenizeOutcome::Tokenized(file) => tokenized.push(*file),
+            TokenizeOutcome::TooSmall(path, markers) => small.push((path, markers)),
+        }
+    }
+    (tokenized, small)
 }
 
 fn tokenize_duplication_file(
     file: &DiscoveredFile,
     ctx: &DuplicationTokenizeContext<'_>,
-) -> Option<TokenizedFile> {
+) -> Option<TokenizeOutcome> {
     if should_skip_duplicate_file(file, ctx) {
         return None;
     }
@@ -448,10 +491,13 @@ fn tokenize_duplication_file(
     let (mut entry, suppressions) = duplication_token_cache_entry(file, ctx, cached_entry)?;
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
-        return None;
+        let markers = stale_markers::duplication_markers(&suppressions);
+        return (!markers.is_empty())
+            .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
     }
 
-    Some(TokenizedFile {
+    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
+    Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
         path: file.path.clone(),
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
         file_tokens: entry.file_tokens,
@@ -459,7 +505,8 @@ fn tokenize_duplication_file(
         cache_hit,
         suppressions,
         range_problems,
-    })
+        file_suppressed,
+    })))
 }
 
 fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeContext<'_>) -> bool {
@@ -488,9 +535,6 @@ fn duplication_token_cache_entry(
 ) -> Option<(TokenCacheEntry, Vec<Suppression>)> {
     if let Some(entry) = cached_entry {
         let suppressions = entry.suppressions.clone();
-        if suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication) {
-            return None;
-        }
         return Some((entry, suppressions));
     }
 
@@ -498,13 +542,7 @@ fn duplication_token_cache_entry(
     let source = without_byte_order_mark(&raw);
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(source);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
-    if file_tokens.tokens.is_empty() {
-        return None;
-    }
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
-    if suppress::is_file_suppressed(&parsed.suppressions, IssueKind::CodeDuplication) {
-        return None;
-    }
     let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, ctx.normalization);
     Some((
         TokenCacheEntry {

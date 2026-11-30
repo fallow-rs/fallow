@@ -86,6 +86,7 @@ mod tests {
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats {
                 total_files: 10,
                 total_lines: 1000,

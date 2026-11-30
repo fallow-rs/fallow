@@ -105,6 +105,7 @@ mod deprecated_option_tests;
 mod diff_filter_warning_tests;
 mod doctor_tests;
 mod dupes_range_suppression_tests;
+mod dupes_stale_suppression_tests;
 mod dupes_tests;
 mod dupes_trace_forms_tests;
 mod dupes_workspace_tests;

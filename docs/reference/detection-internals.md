@@ -1819,12 +1819,41 @@ code-duplication` suppress clones in a range of lines (issue #4706).
 - `fallow dupes` (and so `fallow audit`) reports the problems in
   `range_marker_problems`. `fallow suppressions` lists a range with
   `level: "range"` and `end_line`, and a marker with a problem with its
-  `problem`. A range is never a stale suppression, the same as a next-line
-  `code-duplication` marker. `require-suppression-reason` reads the reason
-  of the start marker.
+  `problem`. `require-suppression-reason` reads the reason of the start
+  marker.
 - The token cache stores the range scope and the problems, so a change of
   the marker semantics needs a `DUPES_CACHE_VERSION` bump. `ModuleInfo`
   carries the problems for the inventory, which `CACHE_VERSION` covers.
+
+## Stale clone suppressions
+
+`fallow dupes` reports a `code-duplication` marker that hides no clone in
+`stale_suppressions` (issue #5406). The dead-code run never checks these
+markers: `CodeDuplication` is in `NON_CORE_KINDS`.
+
+- `duplication_detector::stale_markers` holds the markers of each file with a
+  usage flag. A marker is used when a clone instance would be reported at its
+  place without the markers. A next-line marker needs an instance on its
+  target line. A range needs an instance that overlaps the range. A file
+  marker needs an instance in the file.
+- The main detection records usage before the range drop, the line filter,
+  `ignoredClones` and `minOccurrences`. A change of these settings does not
+  make a marker stale.
+- A file marker and a range hide their clone from the main detection. When
+  the corpus has one of them, `detect_and_postprocess` copies the unmasked
+  token data before the mask, and keeps the files that a file marker hides.
+  A check pass then runs the exact detector, and the near detector when
+  `near` is on, over that copy. The pass is focused on the files with a
+  marker that is not proven yet. A large corpus copies only the files that
+  share a shingle with those files. A corpus without a marker pays nothing.
+- A file too small to hold a clone gives its markers as stale without a pass.
+- The session writes the severity of the `stale-suppressions` rule onto each
+  entry, and removes the list when the rule is `off`. When the rule is `off`
+  and no override applies, `with_stale_marker_check` sets
+  `DuplicatesConfig::check_stale_markers` to `false`, and the detector skips
+  the check. This field is not a config key. The CLI raises `warn` to `error`
+  under `--fail-on-issues`. An entry at `error` fails the
+  `error-severity-findings` gate of `fallow dupes` and the bare run.
 
 ## Adding or changing an analyzer
 

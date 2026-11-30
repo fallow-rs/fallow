@@ -21,6 +21,31 @@ impl DupesResult {
     }
 }
 
+/// The exit code of the findings gates of a duplication run.
+///
+/// `--fail-on-issues` and `--ci` fail on any clone group the report shows.
+/// The same builder gives the `gate_outcomes` entry, so the two agree. A
+/// stale `code-duplication` marker at `error` fails the
+/// `error-severity-findings` gate. The report lists each group and each
+/// marker, so no extra line is printed.
+pub(super) fn dupes_findings_exit_code(result: &DupesResult) -> u8 {
+    let clone_groups_failed = crate::gates::duplication_findings_outcome(
+        result.report.stats.clone_groups,
+        result.fail_on_issues,
+    )
+    .is_some_and(|outcome| outcome.fails_run());
+    let stale_markers_failed =
+        crate::gates::error_severity_count(&result.report.stale_suppressions) > 0;
+    crate::exit_codes::gate_failed_exit_code(
+        fallow_output::GateName::ErrorSeverityFindings,
+        stale_markers_failed,
+    )
+    .max(crate::exit_codes::gate_failed_exit_code(
+        fallow_output::GateName::DuplicationFindings,
+        clone_groups_failed,
+    ))
+}
+
 pub(super) fn run_duplication_analysis(
     opts: &DupesOptions<'_>,
     config: &ResolvedConfig,
@@ -29,6 +54,7 @@ pub(super) fn run_duplication_analysis(
     changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> DuplicationAnalysis {
     let cache_dir = (!opts.no_cache).then_some(config.cache_dir.as_path());
+    let dupes_config = &fallow_engine::duplicates::with_stale_marker_check(dupes_config, config);
     if let Some(changed_files) = changed_files {
         let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
         fallow_engine::duplicates::find_duplicates_touching_files_with_defaults(
