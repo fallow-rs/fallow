@@ -761,8 +761,8 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
     }
     if let Some(cache) = report.cache.as_ref() {
         let _ = cache_line(out, cache);
-        if let Some(reach) = &cache.reach_selection {
-            let _ = writeln!(out, "{}", reach_line(reach));
+        if let Some(line) = cache.reach_selection.as_ref().and_then(reach_line) {
+            let _ = writeln!(out, "{line}");
         }
     }
     if let Some(resume) = &report.resume {
@@ -806,8 +806,110 @@ fn cache_line(out: &mut String, cache: &MutationCacheOutput) -> std::fmt::Result
     )
 }
 
-/// The line of a run with `--reach-selection`.
-fn reach_line(reach: &MutationReachSelectionOutput) -> String {
+/// The plain words of each reason that keeps a test file in the dry run. The
+/// order breaks a tie of the largest reason in the report line.
+const KEPT_REASON_TEXTS: [(&str, &str); 13] = [
+    ("no-record", "no record yet"),
+    ("environment", "changed environment"),
+    ("runner-config-changed", "changed runner config"),
+    ("new-reach-file", "test now loads a new file"),
+    ("unknown-loaded-file", "loaded file not in the record"),
+    (
+        "changed-file-without-probes",
+        "changed JSON, component or unparsed file",
+    ),
+    ("changed-skeleton", "changed top-level code or imports"),
+    (
+        "changed-entered-function",
+        "changed function that the file ran",
+    ),
+    (
+        "changed-binding",
+        "changed export or name that the test reads",
+    ),
+    ("mutant-in-loaded-code", "mutant in top-level module code"),
+    (
+        "loads-mutated-declarator",
+        "kept as the covering test of a mutated variable",
+    ),
+    (
+        "mutant-in-entered-function",
+        "mutant in a function that the file ran",
+    ),
+    (
+        "mutant-in-file-without-probes",
+        "mutant in a JSON, component or unparsed file",
+    ),
+];
+
+/// The position of a kept reason in `KEPT_REASON_TEXTS`. An unknown reason
+/// comes after each known one.
+fn kept_reason_rank(reason: &str) -> usize {
+    KEPT_REASON_TEXTS
+        .iter()
+        .position(|(code, _)| *code == reason)
+        .unwrap_or(KEPT_REASON_TEXTS.len())
+}
+
+/// The plain words of a kept reason. An unknown reason prints its code.
+fn kept_reason_text(reason: &str) -> &str {
+    KEPT_REASON_TEXTS
+        .iter()
+        .find(|(code, _)| *code == reason)
+        .map_or(reason, |(_, text)| text)
+}
+
+/// The line of a run with reach selection. No line for an `on` run whose
+/// dry run had no test file to select from, because nothing happened.
+fn reach_line(reach: &MutationReachSelectionOutput) -> Option<String> {
+    let selected_from_none = reach.disabled.is_none()
+        && reach.mode == MutationReachSelectionMode::On
+        && reach.dropped == 0
+        && reach.kept.is_empty();
+    (!selected_from_none).then(|| reach_text(reach))
+}
+
+/// The line of an `on` run that left out no test file: why it kept each one.
+fn kept_all_text(reach: &MutationReachSelectionOutput, total: usize) -> String {
+    let files = plural(total, "test file", "test files");
+    if reach.kept.keys().all(|reason| reason == "no-record") {
+        return if reach.recorded > 0 {
+            format!(
+                "Reach selection: no record yet. This run wrote the record of {} {} for the next run.",
+                reach.recorded,
+                plural(reach.recorded, "test file", "test files")
+            )
+        } else {
+            format!("Reach selection: no record yet for {total} {files}.")
+        };
+    }
+    let Some((reason, count)) = reach.kept.iter().min_by(|left, right| {
+        right
+            .1
+            .cmp(left.1)
+            .then_with(|| kept_reason_rank(left.0).cmp(&kept_reason_rank(right.0)))
+            .then_with(|| left.0.cmp(right.0))
+    }) else {
+        return format!("Reach selection: kept all {total} {files}.");
+    };
+    let scope = if total == 1 {
+        "the 1 test file".to_owned()
+    } else {
+        format!("all {total} {files}")
+    };
+    let other = total - count;
+    let rest = if other > 0 {
+        format!(", and {other} for other reasons")
+    } else {
+        String::new()
+    };
+    format!(
+        "Reach selection: kept {scope} ({}: {count}{rest}).",
+        kept_reason_text(reason)
+    )
+}
+
+fn reach_text(reach: &MutationReachSelectionOutput) -> String {
     if let Some(reason) = &reach.disabled {
         let why = match reason.as_str() {
             "kill-matrix-targets" => "a kill matrix target needs the dry run of its file",
@@ -821,8 +923,9 @@ fn reach_line(reach: &MutationReachSelectionOutput) -> String {
     let total = reach.dropped + reach.kept.values().sum::<usize>();
     let files = plural(total, "test file", "test files");
     match reach.mode {
+        MutationReachSelectionMode::On if reach.dropped == 0 => kept_all_text(reach, total),
         MutationReachSelectionMode::On => format!(
-            "Reach selection: left out the dry run of {} of {total} {files}. Pass --reach-selection off to dry-run each test file.",
+            "Reach selection: left out the dry run of {} of {total} {files}. Pass --reach-selection check to verify, or off to dry-run each test file.",
             reach.dropped
         ),
         MutationReachSelectionMode::Check => match reach.violations.first() {
