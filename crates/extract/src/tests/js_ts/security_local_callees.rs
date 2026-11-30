@@ -154,3 +154,21 @@ fn a_method_of_an_object_passed_to_a_call_stays_a_sink() {
         1,
     );
 }
+
+/// Issue #5317: an inert function in a module-scope static block or switch
+/// case is local to that scope. A later call of the import with the same
+/// name stays a sink.
+#[test]
+fn an_inert_function_in_a_module_scope_nested_form_does_not_hide_a_sink() {
+    for form in [
+        "class C { static { function exec(n: number) { return n; } void exec; } }\nvoid C;",
+        "declare const k: number;\nswitch (k) { case 1: function exec(n: number) { return n; } void exec; }",
+    ] {
+        assert_sink(
+            &format!(
+                "import {{ exec }} from 'node:child_process';\n{form}\nexport const run = (cmd: string) => exec(cmd);\n"
+            ),
+            "node:child_process.exec",
+        );
+    }
+}

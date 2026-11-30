@@ -891,6 +891,8 @@ mod issue_5297_mobx_annotation_members;
 mod issue_5298_proven_receiver_forms;
 #[path = "integration_test/issue_5299_inherited_interface_contract.rs"]
 mod issue_5299_inherited_interface_contract;
+#[path = "integration_test/issue_5317_nested_scope_shadow.rs"]
+mod issue_5317_nested_scope_shadow;
 #[path = "integration_test/issue_5335_public_package_candidate.rs"]
 mod issue_5335_public_package_candidate;
 #[path = "integration_test/issue_5366_setup_wrapper_receiver.rs"]
