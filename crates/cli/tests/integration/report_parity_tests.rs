@@ -1721,15 +1721,21 @@ fn saved_audit_markdown_is_refused() {
 fn saved_type_aware_markdown_matches_or_is_refused() {
     let root = workspace_fixture("tests/fixtures/type-aware-unused-export-refinement");
     let saved_dir = tempfile::tempdir().expect("saved type-aware tempdir");
-    for (command, extra) in [
+    for (label, command, extra) in [
         (
+            "check",
             Some("check"),
             &["--type-aware", "--unused-exports", "--unused-types"][..],
         ),
-        (Some("health"), &["--type-aware"][..]),
-        (None, &["--type-aware"][..]),
+        ("health", Some("health"), &["--type-aware"][..]),
+        ("combined", None, &["--type-aware"][..]),
+        // A health-only bare run keeps its evidence at `_meta.health`.
+        (
+            "combined-health",
+            None,
+            &["--type-aware", "--only", "health"][..],
+        ),
     ] {
-        let label = command.unwrap_or("combined");
         let json =
             run_with_type_aware_sidecar(&root, &analysis_args(command, &root, "json", extra));
         assert!(matches!(json.status.code(), Some(0 | 1)), "{label}");

@@ -240,9 +240,9 @@ impl SavedDeadCode {
 }
 
 /// The bare combined run. Its envelope keeps the type-aware evidence of the
-/// dead-code section only, while the live markdown also prints the evidence
-/// of the health section. An envelope with type-aware evidence is therefore
-/// refused.
+/// dead-code section at `_meta.check` and of the health section at
+/// `_meta.health`, but this render has no place for either. An envelope with
+/// type-aware evidence of any section is therefore refused.
 fn parse_saved_combined(
     envelope: &serde_json::Value,
     root: &Path,
