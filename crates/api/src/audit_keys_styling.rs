@@ -7,10 +7,24 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::relative_key_path;
 
 /// Attribution key set for every styling finding in a health report.
+///
+/// A Tailwind arbitrary value finding reports one use of a value that many
+/// files can use, and the changed-file scope picks which one (issue #5537).
+/// The set also holds the key of the finding at each other file that uses
+/// the value, so a head finding in any of those files matches.
 pub fn styling_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHashSet<String> {
-    styling_ledger_keys(&report.styling_findings, root)
+    let mut keys: FxHashSet<String> = styling_ledger_keys(&report.styling_findings, root)
         .into_iter()
-        .collect()
+        .collect();
+    for finding in &report.styling_findings {
+        for path in &finding.internal.use_paths {
+            keys.insert(styling_key_at(
+                finding,
+                &relative_key_path(Path::new(path), root),
+            ));
+        }
+    }
+    keys
 }
 
 /// Identity key for one styling finding:
@@ -40,6 +54,11 @@ pub fn styling_finding_key(finding: &fallow_output::StylingFinding, root: &Path)
             .collect::<Vec<_>>()
             .join("|")
     };
+    styling_key_at(finding, &path)
+}
+
+/// The identity key of `finding` with `path` as its key path.
+fn styling_key_at(finding: &fallow_output::StylingFinding, path: &str) -> String {
     let base = format!(
         "styling:{}:{}:{path}:{}",
         finding.code, finding.sub_kind, finding.value
@@ -132,7 +151,9 @@ pub(super) fn annotate_styling_json(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{styling_finding_key, styling_ledger_keys, styling_ledger_keys_with_diff};
+    use super::{
+        styling_finding_key, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,
+    };
 
     fn styling_finding(path: &str, line: u32, value: &str) -> fallow_output::StylingFinding {
         fallow_output::StylingFinding {
@@ -204,6 +225,38 @@ mod tests {
 
         assert_eq!(head_keys[1], base_keys[0]);
         assert_eq!(head_keys[0], format!("{}#2", base_keys[0]));
+    }
+
+    /// Issue #5537: the base reports a Tailwind arbitrary value at its first
+    /// use, but the head reports it in a changed file. The base key set holds
+    /// a key for each file that uses the value, so the head key matches.
+    #[test]
+    fn styling_keys_hold_a_key_for_each_use_of_an_arbitrary_value() {
+        let root = PathBuf::from("/project");
+        let arbitrary = |named: &str| {
+            let mut finding = styling_finding(named, 3, "w-[13px]");
+            finding.code = "css-token-drift".to_string();
+            finding.sub_kind = "tailwind-arbitrary-value".to_string();
+            finding.internal.use_paths =
+                vec!["src/App.tsx".to_string(), "src/Table.tsx".to_string()];
+            finding
+        };
+        let base = fallow_output::HealthReport {
+            styling_findings: vec![arbitrary("src/App.tsx")],
+            ..fallow_output::HealthReport::default()
+        };
+        let head = [arbitrary("src/Table.tsx")];
+
+        let base_keys = styling_keys(&base, &root);
+        let head_keys = styling_ledger_keys(&head, &root);
+
+        assert!(base_keys.contains(&head_keys[0]), "{base_keys:?}");
+        assert!(
+            !base_keys.contains(
+                "styling:css-token-drift:tailwind-arbitrary-value:src/Other.tsx:w-[13px]"
+            ),
+            "{base_keys:?}"
+        );
     }
 
     /// Issue #4344: the changed-file scope decides which occurrence a

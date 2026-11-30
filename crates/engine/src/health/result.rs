@@ -298,7 +298,10 @@ fn append_tailwind_arbitrary_value_findings(
             continue;
         }
         findings.push(fallow_output::StylingFinding {
-            internal: fallow_output::StylingFindingInternal::default(),
+            internal: fallow_output::StylingFindingInternal {
+                use_paths: candidate.use_paths.clone(),
+                ..fallow_output::StylingFindingInternal::default()
+            },
             code: "css-token-drift".to_string(),
             sub_kind: "tailwind-arbitrary-value".to_string(),
             path: candidate.path.clone(),
@@ -629,8 +632,7 @@ fn append_selector_complexity_finding(
     findings.push(fallow_output::StylingFinding {
         internal: fallow_output::StylingFindingInternal {
             rule_selector: Some(rule.selector.clone()).filter(|selector| !selector.is_empty()),
-            group_paths: Vec::new(),
-            introduced: None,
+            ..fallow_output::StylingFindingInternal::default()
         },
         code: "css-selector-complexity".to_string(),
         sub_kind: sub_kind.to_string(),
