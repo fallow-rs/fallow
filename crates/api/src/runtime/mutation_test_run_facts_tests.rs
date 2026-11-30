@@ -299,6 +299,21 @@ fn a_file_that_saw_hits_and_reports_none_refuses_the_run() {
 }
 
 #[test]
+fn a_test_that_saw_a_mutant_and_reports_only_probes_refuses_the_run() {
+    let fixture = fixture();
+    write(
+        &fixture,
+        &facts(
+            &fixture,
+            &json!({ A: file(A, &["r1"], true), B: file(B, &["m1"], true) }),
+        ),
+    );
+    let facts = open(&fixture);
+    assert!(lookup(&facts, B).is_none());
+    assert_eq!(facts.output().refused.as_deref(), Some("hits-not-recorded"));
+}
+
+#[test]
 fn a_file_with_no_covering_test_keeps_its_facts() {
     let fixture = fixture();
     write(
@@ -791,6 +806,20 @@ fn a_file_with_no_test_that_passed_gets_no_record() {
     let mut skipped = probed_file(A, &[], &["r2"], true);
     skipped["tests"][0]["status"] = json!("skip");
     write(&fixture, &facts(&fixture, &json!({ A: skipped })));
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some());
+    let share = facts.share_probes().expect("a share");
+    assert!(share.failed.contains(A), "{share:?}");
+}
+
+#[test]
+fn a_file_with_no_test_gets_no_record() {
+    let fixture = fixture();
+    let mut empty = probed_file(A, &[], &["r2"], true);
+    empty["tests"] = json!([]);
+    empty["hits"] = json!({});
+    empty["seen"] = json!(false);
+    write(&fixture, &facts(&fixture, &json!({ A: empty })));
     let facts = open(&fixture);
     assert!(lookup(&facts, A).is_some());
     let share = facts.share_probes().expect("a share");

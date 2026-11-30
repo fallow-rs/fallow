@@ -2621,24 +2621,37 @@ Reasons (`crates/output/src/mutation_test_run.rs` holds the same list):
 
 With `--reach-selection on` or `check` (or `mutation.reachSelection`), the
 plan step serves the probed copies of the reached files to the test run, so
-the test step also gives the reach probes of each test file. Give the test
-step and the mutation step the same reach mode: the probes change the plan,
-so another mode gives `other-scope`.
+the test step also gives the reach probes of each test file. `on` and
+`check` give the same plan. A plan step with reach selection and a mutation
+run without it (or the reverse) have different plans, so the run reports
+`other-scope`.
 
 The mutation run takes the probe ids out of the facts before it checks the
-mutant ids, and writes the reach record of each test file whose facts it
+mutant ids. Then it writes the reach record of each test file whose facts it
 used. The record has the same format and the same rule as the record of a
 dry run. With module isolation, each test file of the test run has its own
-module state, so its probes belong to that file only. A test file gets no
-record, and keeps the `no-record` reason in the next run, when it cannot
-prove that it has each probe of its own run (the same conditions as for a
-dry run: no `aroundAll` mark, `sequence.hooks` not `"stack"`,
-`sequence.setupFiles` `"parallel"`, or a runtime that saw an earlier test
-file), when no test of it passed, or when a test of it was skipped. The
-test command can run with another environment than a later dry run, so a
-test that the test step skipped can run there.
+module state, so its probes belong to that file only.
 
-The cost of the probes in the test step is not measured yet.
+A test file gets no record in these cases, and the next run keeps it with
+the reason `no-record`:
+
+- The file cannot prove that it has each probe of its own run. The
+  conditions are the same as for a dry run: no `aroundAll` mark,
+  `sequence.hooks` not `"stack"`, `sequence.setupFiles` `"parallel"` in the
+  project config or in the root config, or a runtime that saw an earlier
+  test file.
+- No test of the file passed.
+- A test of the file was skipped or is a `todo` test. The test command can
+  run with another environment than a later dry run, so such a test can run
+  there.
+
+The record does not hold the environment variables of the test command. A
+function that runs only when a variable of the test command is set is in
+the record, and a function that runs only without it is not. When the test
+step sets variables that change which code runs, give the mutation step the
+same variables.
+
+The cost of the probes in the test step is not measured yet (#5595).
 
 ## Reach selection
 
@@ -2728,8 +2741,9 @@ the cleanups that `beforeAll` hooks return and the cleanup of file fixtures,
 and marks the file. The probes of a module load or a hook then go to the
 file that ran it. The share keeps the probes outside each test of a file
 when the Vitest version has no `aroundAll` hook, when `sequence.hooks` is not
-`"stack"`, when `sequence.setupFiles` is `"parallel"` (a project setup file can
-then run after the hook of the companion), and when the runtime of the file
+`"stack"`, when `sequence.setupFiles` is `"parallel"` in the project config
+or in the root config (a project setup file can then run after the hook of
+the companion; Vitest 4.1 reads the order from the root config), and when the runtime of the file
 saw an earlier test file (a pool that keeps its runtime across files can
 keep the modules too). A repeated test (`repeats`) keeps the hits of each
 repetition. A test file with no test that passed gets no record, because a

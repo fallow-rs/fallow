@@ -83,6 +83,19 @@ test("a file keeps its seen flag after the hits of a test are taken", () => {
   assert.equal(control.finishTest().seen, false, "a new file starts unseen");
 });
 
+test("a reach probe alone does not make a test seen", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.startFile();
+  runtime.c("r1");
+  control.startTest();
+  runtime.c("r2");
+  assert.deepEqual(control.finishTest(), { hits: ["r2"], staticHits: ["r1"], seen: false });
+  control.startTest();
+  runtime.c("m1");
+  assert.equal(control.finishTest().seen, true);
+});
+
 const spin = (runtime, id, until) => {
   while (performance.now() < until) runtime.a(id);
 };

@@ -917,14 +917,17 @@ const isProbe = (id) => id.startsWith("r");
  * module, so that the module has each probe of its own run: the `aroundAll`
  * hook of the setup file marked it, the hooks run in stack order, and the
  * setup files run one after the other, so the hook of the setup file is the
- * outer one.
+ * outer one. Vitest 4.1 gives the worker the order of the root config, and
+ * Vitest 5 the order of the project config, so both configs must agree.
  */
 const ownsProbes = (testModule) => {
-  const sequence = testModule.project.config.sequence ?? {};
+  const configs = [testModule.project.config, testModule.project.vitest?.config];
   return (
     testModule.meta().fallowOwnProbes === true &&
-    sequence.hooks === "stack" &&
-    sequence.setupFiles !== "parallel"
+    configs.every((config) => {
+      const sequence = config?.sequence ?? {};
+      return sequence.hooks === "stack" && sequence.setupFiles !== "parallel";
+    })
   );
 };
 
