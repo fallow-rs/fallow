@@ -11,7 +11,8 @@
 //! time that the mutant run had, so the load at that moment does not
 //! explain the timeout. The timeout is then final with no retry. A slower
 //! control run, a control run that does not pass and a timeout from the
-//! watchdog keep the doubled retry.
+//! watchdog keep the doubled retry. A watchdog timeout gets no check, also
+//! when a new companion is ready after it.
 //!
 //! The control run measures the host, not the mutant. A mutant that makes
 //! a test slower but finite, by more than `timeout_ms`, is `timeout` where
@@ -99,11 +100,7 @@ impl Worker<'_> {
         caps: Capabilities,
         attempt: Attempt,
     ) -> Result<Attempt, ScheduleError> {
-        if attempt.status != MutantStatus::Timeout
-            || attempt.settled
-            || self.link.is_none()
-            || reserve::expired(self.config)
-        {
+        if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
             return Ok(attempt);
         }
         let Some(measured_ms) = self.control_ms(job, caps) else {
@@ -115,7 +112,7 @@ impl Worker<'_> {
             return Ok(Attempt { settled, ..attempt });
         }
         let second = self.run_with_retry(&measured, caps)?;
-        if second.status != MutantStatus::Timeout || second.settled {
+        if !second.can_load_check() {
             return Ok(second);
         }
         let settled = measured_ms <= measured.timeout_ms / FAST_CONTROL_DIVISOR;
@@ -125,11 +122,7 @@ impl Worker<'_> {
     /// Marks a timeout as settled when a control run of the same tests is
     /// fast. Each other attempt stays as it is.
     fn check_timeout_load(&mut self, job: &Job, caps: Capabilities, attempt: Attempt) -> Attempt {
-        if attempt.status != MutantStatus::Timeout
-            || attempt.settled
-            || self.link.is_none()
-            || reserve::expired(self.config)
-        {
+        if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
             return attempt;
         }
         let settled = self
@@ -178,5 +171,14 @@ impl Worker<'_> {
                 None
             }
         }
+    }
+}
+
+impl Attempt {
+    /// True for a timeout that a control run may settle: it has a run
+    /// result and is not settled yet. A watchdog timeout keeps the doubled
+    /// retry, also when a new companion is ready after it (issue #5528).
+    const fn can_load_check(&self) -> bool {
+        matches!(self.status, MutantStatus::Timeout) && !self.settled && !self.no_result
     }
 }
