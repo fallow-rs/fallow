@@ -344,7 +344,7 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile }) => {
     };
   };
 
-  // A run starts one process for each file, in file order. With `bail`, a
+  // A run starts one process for each file, in request order. With `bail`, a
   // failure stops the run before the next file.
   const run = async (request) => {
     validateRun(request);

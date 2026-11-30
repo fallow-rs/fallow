@@ -415,8 +415,11 @@ export const runResult = ({
 
 /**
  * Reads the requested test ids of a run against the test index of the dry
- * run, and groups them by test file in file order. Each group is
- * `{ file, entries }`, and each entry is the index value.
+ * run, and groups them by test file. Each group is `{ file, entries }`, and
+ * each entry is the index value. The groups keep the order of the first
+ * request of each file. The scheduler sends the tests fastest first, so with
+ * `bail` the fastest file that kills a mutant runs before a slow file
+ * (issue #5315).
  */
 export const groupRequestedTests = (requested, testIndex) => {
   const groups = new Map();
@@ -425,9 +428,7 @@ export const groupRequestedTests = (requested, testIndex) => {
     expectRequest(entry !== undefined, `unknown test id (send dry_run first): ${testId}`);
     groups.set(entry.file, [...(groups.get(entry.file) ?? []), { ...entry, testId }]);
   }
-  return [...groups.keys()]
-    .toSorted(byCodeUnit)
-    .map((file) => ({ file, entries: groups.get(file) }));
+  return [...groups].map(([file, entries]) => ({ file, entries }));
 };
 
 /**
