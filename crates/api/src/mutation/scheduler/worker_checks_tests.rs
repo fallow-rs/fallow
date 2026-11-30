@@ -26,7 +26,15 @@ fn test_of(file: &str, id: &str) -> DryTest {
     }
 }
 
-fn dry_of(files: &[String]) -> DryRunResult {
+/// The setup time of each test file in the dry run. A run in a shared or
+/// reused worker saves at most this time, so a first check of a set with a
+/// few jobs pays back.
+const SLOW_SETUP_MS: f64 = 100.0;
+
+/// The dry run of `files` with `setup_ms` for each file. With `idle_test`,
+/// `a` has a second test that no mutant reaches, so the survivor retry of a
+/// mutant of `a` runs more tests than its first run.
+fn dry_with(files: &[String], setup_ms: f64, idle_test: bool) -> DryRunResult {
     let mut dry = DryRunResult {
         tests: Vec::new(),
         hits: BTreeMap::new(),
@@ -48,15 +56,30 @@ fn dry_of(files: &[String]) -> DryRunResult {
             test.test_id.clone(),
             hits.iter().map(|hit| (*hit).to_owned()).collect(),
         );
-        dry.file_setup_ms.insert(file.clone(), 1.0);
+        dry.file_setup_ms.insert(file.clone(), setup_ms);
         dry.tests.push(test);
+        if idle_test && file == "test/a.test.ts" {
+            dry.tests.push(test_of(file, "t2"));
+        }
     }
     dry
+}
+
+fn dry_of(files: &[String]) -> DryRunResult {
+    dry_with(files, SLOW_SETUP_MS, false)
 }
 
 /// A companion with the `worker_check` capability. `check` answers each
 /// `check_workers` request.
 fn checking_spawner(
+    check: impl Fn(&[String]) -> Result<Response, LinkFault> + Send + Sync + 'static,
+) -> FakeSpawner {
+    checking_spawner_with(dry_of, check)
+}
+
+/// [`checking_spawner`] with the dry run that `dry` gives.
+fn checking_spawner_with(
+    dry: fn(&[String]) -> DryRunResult,
     check: impl Fn(&[String]) -> Result<Response, LinkFault> + Send + Sync + 'static,
 ) -> FakeSpawner {
     FakeSpawner::new(move |_, request| match request {
@@ -67,7 +90,7 @@ fn checking_spawner(
             ready.test_files = FILES.map(str::to_owned).to_vec();
             Ok(Response::Ready(ready))
         }
-        Request::DryRun { test_files } => Ok(Response::DryRun(dry_of(test_files))),
+        Request::DryRun { test_files } => Ok(Response::DryRun(dry(test_files))),
         Request::CheckWorkers(body) => check(&body.test_ids),
         Request::Run(run) => Ok(run_result(run, RunStatus::Survived, None)),
         Request::Reload => Ok(Response::Reloaded(Reloaded {
@@ -284,4 +307,75 @@ fn a_failed_check_of_two_sets_gives_each_set_its_own_check() {
     let plain = checking_spawner(|_| Ok(checked(RunWorkerMode::Isolated)));
     let expected = run_schedule(&plain, &checking_plan(), &config(1)).expect("run");
     assert_eq!(verdicts(&outcome), verdicts(&expected));
+}
+
+#[test]
+fn the_retry_phase_checks_no_set_whose_check_failed() {
+    // The survivor retry of a mutant of `a` also runs `a::t2`, so the set of
+    // `a` has a test that its failed check did not run.
+    let spawner = checking_spawner_with(
+        |files| dry_with(files, SLOW_SETUP_MS, true),
+        |_| Ok(checked(RunWorkerMode::Isolated)),
+    );
+    run_schedule(&spawner, &checking_plan(), &config(1)).expect("run");
+
+    let seen = checks(&spawner);
+    assert_eq!(
+        seen.len(),
+        3,
+        "the check of both sets, then one check of each set: {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .flatten()
+            .all(|test| test != "test/a.test.ts::t2"),
+        "no check for the retry tests: {seen:?}"
+    );
+    for mutant in SHARED_SET {
+        assert!(modes_of(&spawner, mutant).iter().all(Option::is_none));
+    }
+}
+
+#[test]
+fn the_retry_phase_checks_a_passed_set_again_only_when_a_retry_adds_tests() {
+    let spawner = checking_spawner_with(
+        |files| dry_with(files, SLOW_SETUP_MS, true),
+        |_| Ok(checked(RunWorkerMode::Reused)),
+    );
+    run_schedule(&spawner, &checking_plan(), &config(1)).expect("run");
+
+    let seen = checks(&spawner);
+    assert_eq!(
+        seen,
+        vec![
+            vec![
+                "test/a.test.ts::t1".to_owned(),
+                "test/c.test.ts::v1".to_owned()
+            ],
+            vec![
+                "test/a.test.ts::t1".to_owned(),
+                "test/a.test.ts::t2".to_owned()
+            ],
+        ],
+        "the retry phase checks only the set whose retry adds a test"
+    );
+}
+
+#[test]
+fn a_first_check_that_cannot_pay_back_does_not_start() {
+    // The tests take 5 ms and each file 1 ms outside its tests: two check
+    // rounds cost more than the few runs of a set can save.
+    let spawner = checking_spawner_with(
+        |files| dry_with(files, 1.0, false),
+        |_| Ok(checked(RunWorkerMode::Reused)),
+    );
+    run_schedule(&spawner, &checking_plan(), &config(1)).expect("run");
+
+    assert!(checks(&spawner).is_empty(), "{:?}", checks(&spawner));
+    assert!(
+        spawner
+            .runs()
+            .iter()
+            .all(|(_, run)| run.worker_mode.is_none())
+    );
 }

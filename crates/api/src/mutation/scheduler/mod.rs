@@ -1465,7 +1465,7 @@ fn run_phase(
         .min(split::capacity(&jobs, runner.index.is_some(), runner.caps).max(1));
     let total = jobs.len();
     let jobs: VecDeque<Job> = jobs.into();
-    runner.memo.checks.count_jobs(&jobs);
+    runner.memo.checks.count_jobs(&jobs, facts);
     let mut primaries = primaries;
     shutdown_all(primaries.split_off(workers.min(primaries.len())));
     let mut held: Vec<Option<Vec<String>>> =

@@ -1,4 +1,5 @@
-//! The mutant runs and their time in each worker mode of the companion.
+//! The mutant runs and their time in each worker mode of the companion, and
+//! the worker checks that decided the modes.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -21,6 +22,8 @@ pub struct WorkerModeCounts {
     pub isolated: ModeUse,
     pub shared: ModeUse,
     pub reused: ModeUse,
+    /// The `check_workers` requests (`runs`) and their time.
+    pub checks: ModeUse,
 }
 
 #[derive(Debug, Default)]
@@ -44,9 +47,18 @@ pub(super) struct WorkerModeTally {
     isolated: ModeTally,
     shared: ModeTally,
     reused: ModeTally,
+    checks: ModeTally,
 }
 
 impl WorkerModeTally {
+    /// Counts one `check_workers` request with its time, also a request
+    /// with no answer.
+    pub(super) fn record_check(&self, duration: std::time::Duration) {
+        self.checks.runs.fetch_add(1, Ordering::Relaxed);
+        let ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        self.checks.duration_ms.fetch_add(ms, Ordering::Relaxed);
+    }
+
     /// Counts one mutant run with its run time. A run with no mode adds
     /// nothing.
     pub(super) fn record(&self, mode: Option<RunWorkerMode>, duration_ms: Option<f64>) {
@@ -74,15 +86,17 @@ impl WorkerModeTally {
         classify(job, tests, result)
     }
 
-    /// The use of each mode, or `None` when no mutant run stated a mode.
+    /// The use of each mode, or `None` when no mutant run stated a mode and
+    /// no check ran.
     pub(super) fn counts(&self) -> Option<WorkerModeCounts> {
         let counts = WorkerModeCounts {
             isolated: self.isolated.read(),
             shared: self.shared.read(),
             reused: self.reused.read(),
+            checks: self.checks.read(),
         };
         let runs = counts.isolated.runs + counts.shared.runs + counts.reused.runs;
-        (runs > 0).then_some(counts)
+        (runs + counts.checks.runs > 0).then_some(counts)
     }
 }
 
@@ -122,7 +136,24 @@ mod tests {
                     runs: 2,
                     duration_ms: 10,
                 },
+                checks: ModeUse::default(),
             })
         );
+    }
+
+    #[test]
+    fn counts_the_checks_and_their_time() {
+        let tally = WorkerModeTally::default();
+        tally.record_check(std::time::Duration::from_millis(1_500));
+        tally.record_check(std::time::Duration::from_millis(500));
+        let counts = tally.counts().expect("a check counts");
+        assert_eq!(
+            counts.checks,
+            ModeUse {
+                runs: 2,
+                duration_ms: 2_000,
+            }
+        );
+        assert_eq!(counts.isolated, ModeUse::default());
     }
 }
