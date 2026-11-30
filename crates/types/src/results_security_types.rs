@@ -161,7 +161,10 @@ pub struct SecurityCandidateSink {
     pub cwe: Option<u32>,
     /// The sink callee (the dangerous function or member path, e.g.
     /// `"el.innerHTML"`, `"child_process.exec"`) captured by the catalogue match.
-    /// `None` for `client-server-leak` and matches that name no callee.
+    /// For `server-only-import` this is the imported server-only module
+    /// specifier (e.g. `"node:fs"`, `"next/headers"`). `None` for the secret
+    /// leak, for a React Router `.server` sink, and for matches that name no
+    /// callee.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callee: Option<String>,
     /// URL construction shape for SSRF and open-redirect style candidates when

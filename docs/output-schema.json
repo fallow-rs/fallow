@@ -16530,7 +16530,7 @@
             "string",
             "null"
           ],
-          "description": "The sink callee (the dangerous function or member path, e.g.\n`\"el.innerHTML\"`, `\"child_process.exec\"`) captured by the catalogue match.\n`None` for `client-server-leak` and matches that name no callee."
+          "description": "The sink callee (the dangerous function or member path, e.g.\n`\"el.innerHTML\"`, `\"child_process.exec\"`) captured by the catalogue match.\nFor `server-only-import` this is the imported server-only module\nspecifier (e.g. `\"node:fs\"`, `\"next/headers\"`). `None` for the secret\nleak, for a React Router `.server` sink, and for matches that name no\ncallee."
         },
         "url_shape": {
           "anyOf": [
