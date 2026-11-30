@@ -30,7 +30,7 @@ const warn = (message) => {
   process.stderr.write(`fallow: ${message}; the test run writes no mutation facts\n`);
 };
 
-const load = async (planPath) => {
+const load = async (planPath, options) => {
   try {
     const plan = JSON.parse(await readFile(planPath, "utf8"));
     if (plan?.format !== PLAN_FORMAT) {
@@ -40,7 +40,7 @@ const load = async (planPath) => {
       return [];
     }
     const plugin = await import(pathToFileURL(plan.plugin).href);
-    return plugin.testRunPlugins(plan);
+    return plugin.testRunPlugins(plan, options);
   } catch (error) {
     warn(`cannot load the plan ${planPath}: ${error instanceof Error ? error.message : error}`);
     return [];
@@ -51,11 +51,17 @@ const load = async (planPath) => {
  * The plugins of a test run that `fallow mutation test-run` starts. An empty
  * list in each other run.
  *
+ * `options.coverage: true` accepts a test run with the V8 or the Istanbul
+ * coverage provider. Without it, a run with coverage is a plain run of the
+ * project and gives no facts, because its coverage report would count the
+ * instrumented copies of the planned files.
+ *
+ * @param {{ coverage?: boolean }} [options]
  * @returns {Array<unknown> | Promise<Array<unknown>>}
  */
-export const fallowMutation = () => {
+export const fallowMutation = (options = {}) => {
   const planPath = process.env[PLAN_ENV];
   if (planPath === undefined || planPath === "") return [];
-  globalThis[PLUGINS_KEY] ??= load(planPath);
+  globalThis[PLUGINS_KEY] ??= load(planPath, options);
   return globalThis[PLUGINS_KEY];
 };

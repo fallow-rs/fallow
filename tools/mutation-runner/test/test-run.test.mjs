@@ -59,6 +59,47 @@ export default {
   test: { include: ["slow/**/*.test.ts"], testTimeout: 100 },
 };
 `,
+  "extra/plain-source.test.ts": `import { expect, test } from "vitest";
+import { add } from "../src/math";
+test("the original source loads", () => { expect(add.toString()).not.toContain("__fallow"); });
+`,
+  "noop-coverage.mjs": `export default {
+  getProvider: () => {
+    let context;
+    return {
+      name: "noop",
+      initialize: (vitest) => { context = vitest; },
+      resolveOptions: () => context.config.coverage,
+      clean: () => {},
+      onAfterSuiteRun: () => {},
+      generateCoverage: () => ({}),
+      reportCoverage: () => {},
+    };
+  },
+};
+`,
+  "vitest.coverage.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
+import base from "./vitest.config.mjs";
+export default {
+  plugins: [fallowMutation()],
+  test: {
+    ...base.test,
+    include: ["test/**/*.test.ts", "extra/**/*.test.ts"],
+    coverage: { enabled: true, provider: "custom", customProviderModule: "./noop-coverage.mjs" },
+  },
+};
+`,
+  "vitest.coverage-opt-in.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
+import base from "./vitest.config.mjs";
+export default {
+  plugins: [fallowMutation({ coverage: true })],
+  test: {
+    ...base.test,
+    include: ["test/**/*.test.ts", "extra/**/*.test.ts"],
+    coverage: { enabled: true, provider: "custom", customProviderModule: "./noop-coverage.mjs" },
+  },
+};
+`,
   "start-api.mjs": `import { startVitest } from "vitest/node";
 const [config, ...rest] = process.argv.slice(2);
 const options = Object.fromEntries(rest.map((pair) => pair.split("=")).map(([key, value]) => [key, Number(value)]));
@@ -214,6 +255,28 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const nohit = facts.files["extra/nohit.test.ts"];
       assert.deepEqual(nohit.unusable, []);
       assert.ok(nohit.tests[0].test_id.startsWith("a::"), nohit.tests[0].test_id);
+    });
+
+    test("a run with coverage serves the original code and gives no facts", () => {
+      const { status, output, facts } = run(["extra/plain-source.test.ts", MATH], {
+        config: "vitest.coverage.config.mjs",
+      });
+      assert.equal(status, 0, output);
+      assert.ok(facts, output);
+      assert.deepEqual(facts.unusable, ["coverage-enabled"]);
+      assert.deepEqual(facts.files, {});
+      assert.match(output, /fallow: wrote no usable mutation facts \(coverage-enabled\)/u);
+    });
+
+    test("a run with coverage and the opt-in serves the instrumented code", () => {
+      const { status, output, facts } = run(["extra/plain-source.test.ts", MATH], {
+        config: "vitest.coverage-opt-in.config.mjs",
+      });
+      assert.notEqual(status, 0, "the plain-source test sees the instrumented copy");
+      assert.ok(facts, output);
+      assert.ok(facts.unusable.includes("coverage-custom"), JSON.stringify(facts.unusable));
+      assert.ok(!facts.unusable.includes("coverage-enabled"), JSON.stringify(facts.unusable));
+      assert.equal(facts.files[MATH].seen, true);
     });
 
     test("a facts directory that cannot be written keeps a green run green", () => {

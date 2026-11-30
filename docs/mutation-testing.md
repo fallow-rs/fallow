@@ -2354,7 +2354,7 @@ that says why, when:
 - the run selects by reach (`--reach-selection`); the default is off;
 - the dry-run cache already holds the facts of each test file of the plan.
 
-A fault of fallow never fails the tests. At the end of the test run, the
+A fault of fallow never fails the tests or changes their result. At the end of the test run, the
 plugin prints one line: the count of test files with facts, or the reason why
 the run gave none.
 
@@ -2447,7 +2447,7 @@ For each test file of the dry run:
 
 The facts of a process are not used when the run used `isolate: false`, a vm
 pool, a test name filter, `--shard`, watch mode, a `--bail` that stopped the
-run, a custom coverage provider, or a Vitest option on the command line that
+run, coverage on without the opt-in, a custom coverage provider, or a Vitest option on the command line that
 is not on the allow list of the plugin. The allow list holds the options that
 cannot change which tests run, their result or their hits: the output options
 (`--reporter`, `--outputFile`, `--silent`, `--color`), the worker options
@@ -2487,13 +2487,22 @@ changes the window differed by at most 8 ms in the wider direction.
 
 ### Coverage reports
 
-The wrapped test run serves the instrumented copy of each file of the plan,
-with no active mutant. The tests see the same behavior as the original code.
-A coverage report of the wrapped run counts the instrumented copies of those
-files: on a small project, the V8 and the Istanbul providers reported 1,504
-branches in place of 60 for the one planned file. Do not upload coverage from
-the wrapped step, or run coverage in a plain step. Both providers give the
-same facts and verdicts as a dry run.
+A test step with coverage on (in the config or with `--coverage`, any
+provider) stays a plain run by default. The plugin serves no instrumented
+copy, adds no setup file and writes no facts. The run reason is
+`coverage-enabled`, and the mutation step does its own dry run. So a wrapped
+step never changes a coverage report or a coverage threshold. The plugin
+decides in `configureVitest`, the first hook that sees the resolved coverage
+setting, before Vite serves a module.
+
+To get facts from a run with coverage, opt in with
+`fallowMutation({ coverage: true })`. The V8 and the Istanbul providers then
+give the same facts and verdicts as a dry run; a custom provider stays refused
+(`coverage-custom`). With the opt-in, the coverage report counts the
+instrumented copies of the planned files, so their coverage numbers are not
+valid: on a small project, both providers reported 1,504 branches in place of
+60 for the one planned file. Do not upload or gate on the coverage of such a
+step.
 
 ### Report
 
@@ -2523,6 +2532,7 @@ Reasons (`crates/output/src/mutation_test_run.rs` holds the same list):
 | `shard` | run | The test run used --shard. | Run one test step without --shard, or do not wrap a sharded step. |
 | `isolate-false` | run | The config sets isolate: false, so module state crosses test files. | No fix; do not wrap such a test step. |
 | `vm-pool` | run | The test run used a vmThreads or vmForks pool. | Use another pool, or do not wrap such a test step. |
+| `coverage-enabled` | run | The test run had coverage on, so it ran the original code and gave no facts. | Run coverage in a plain step, or opt in with fallowMutation({ coverage: true }) and do not use the coverage report of that step. |
 | `coverage-custom` | run | The test run used a custom coverage provider. | Use the v8 or the istanbul provider in the test step. |
 | `cli-option` | run | The test command gave a Vitest option that can change the tests, their results or their hits. | Move the option to the Vitest config, or remove it from the test command; the plugin line names the option. |
 | `unknown-options` | run | Vitest gave the plugin no start options. | Start the tests with the Vitest command line or its API. |

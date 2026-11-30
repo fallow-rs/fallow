@@ -124,6 +124,12 @@ pub const TEST_RUN_REASONS: &[TestRunReason] = &[
         "use another pool, or do not wrap such a test step",
     ),
     reason(
+        "coverage-enabled",
+        true,
+        "the test run had coverage on, so it ran the original code and gave no facts",
+        "run coverage in a plain step, or opt in with fallowMutation({ coverage: true }) and do not use the coverage report of that step",
+    ),
+    reason(
         "coverage-custom",
         true,
         "the test run used a custom coverage provider",

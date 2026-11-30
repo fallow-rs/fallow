@@ -50,6 +50,7 @@ const REASONS = Object.freeze({
   isolateFalse: "isolate-false",
   vmPool: "vm-pool",
   coverageCustom: "coverage-custom",
+  coverageEnabled: "coverage-enabled",
   cliOption: "cli-option",
   unknownOptions: "unknown-options",
   runInterrupted: "run-interrupted",
@@ -377,13 +378,30 @@ const refusalReporter = (plan, reason) => ({
     }),
 });
 
+/**
+ * The reason why the run must serve no instrumented file, or null. A vm pool
+ * cannot run the setup file. A coverage report of the run would count the
+ * instrumented copies of the planned files, so coverage needs the opt-in
+ * `fallowMutation({ coverage: true })`. `configureVitest` is the first hook
+ * that sees the resolved coverage setting of the config and the command
+ * line, and it runs before Vite serves a module.
+ */
+const plainRunReason = (vitest, options) => {
+  if (vitest.projects.some(isVmPool)) return REASONS.vmPool;
+  if (vitest.config.coverage?.enabled === true && options.coverage !== true) {
+    return REASONS.coverageEnabled;
+  }
+  return null;
+};
+
 /** Sets up each project of `vitest` for the facts, and adds the reporter. */
-const configure = (vitest, { plan, root, overlay, served }) => {
-  if (vitest.projects.some(isVmPool)) {
-    // The setup file cannot run in a vm pool, so the run serves no
-    // instrumented file and writes only the refusal.
+const configure = (vitest, { plan, root, overlay, served, options }) => {
+  const plain = plainRunReason(vitest, options);
+  if (plain !== null) {
+    // The run serves no instrumented file and adds no setup file, so it is a
+    // plain run of the project. It writes only the refusal.
     overlay.clear();
-    vitest.config.reporters.push(refusalReporter(plan, REASONS.vmPool));
+    vitest.config.reporters.push(refusalReporter(plan, plain));
     return;
   }
   const workDir = createWorkDir("fallow-mutation-test-run-", overlay);
@@ -417,10 +435,12 @@ const configure = (vitest, { plan, root, overlay, served }) => {
 
 /**
  * The plugins of a test run of `plan`, the parsed `plan.json` that
- * `fallow mutation test-run` wrote.
+ * `fallow mutation test-run` wrote. `options.coverage` accepts a run with
+ * the V8 or the Istanbul coverage provider; its coverage report of the
+ * planned files is then not valid.
  */
 // fallow-ignore-next-line unused-export -- the `fallow/vitest` entry imports this module by its installed path
-export const testRunPlugins = (plan) => {
+export const testRunPlugins = (plan, options = {}) => {
   if (plan?.format !== PLAN_FORMAT) {
     throw new Error(`fallow: the test run plan has format ${plan?.format}, not ${PLAN_FORMAT}`);
   }
@@ -448,7 +468,7 @@ export const testRunPlugins = (plan) => {
       if (configured.has(vitest)) return;
       configured.add(vitest);
       guarded("the mutation plugin setup", () =>
-        configure(vitest, { plan, root, overlay, served }),
+        configure(vitest, { plan, root, overlay, served, options }),
       );
     },
   };
