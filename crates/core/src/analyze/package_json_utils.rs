@@ -1,15 +1,18 @@
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use fallow_config::{PackageJson, ResolvedConfig};
 use fallow_types::results::DependencyLocation;
 use rustc_hash::FxHashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SectionScanState {
+/// The position of a scan relative to the top-level object of a
+/// `package.json`. Each variant except `Idle` holds the top-level key.
+#[derive(Clone, Copy)]
+enum SectionScanState<'a> {
     Idle,
-    AwaitColon,
-    AwaitOpenBrace,
-    Inside,
+    AwaitColon(&'a str),
+    AwaitOpenBrace(&'a str),
+    Inside(&'a str),
 }
 
 fn skip_block_comment(bytes: &[u8], i: &mut usize, line: &mut u32) {
@@ -84,34 +87,39 @@ fn read_jsonc_string<'a>(
     None
 }
 
-struct SectionTracker {
+struct SectionTracker<'a> {
     brace_depth: usize,
-    state: SectionScanState,
+    state: SectionScanState<'a>,
 }
 
-impl SectionTracker {
+impl<'a> SectionTracker<'a> {
     fn step_byte(&mut self, b: u8) {
         match b {
             b'{' => {
                 self.brace_depth += 1;
-                let enter = self.state == SectionScanState::AwaitOpenBrace && self.brace_depth == 2;
-                self.state = if enter || self.state == SectionScanState::Inside {
-                    SectionScanState::Inside
-                } else {
-                    SectionScanState::Idle
+                self.state = match self.state {
+                    SectionScanState::AwaitOpenBrace(section) if self.brace_depth == 2 => {
+                        SectionScanState::Inside(section)
+                    }
+                    SectionScanState::Inside(section) => SectionScanState::Inside(section),
+                    _ => SectionScanState::Idle,
                 };
             }
             b'}' => {
                 self.brace_depth = self.brace_depth.saturating_sub(1);
-                if self.brace_depth < 2 || self.state != SectionScanState::Inside {
+                if self.brace_depth < 2 {
                     self.state = SectionScanState::Idle;
+                } else {
+                    self.reset_if_pending();
                 }
             }
             b':' => {
                 self.state = match self.state {
-                    SectionScanState::AwaitColon => SectionScanState::AwaitOpenBrace,
-                    SectionScanState::Inside => SectionScanState::Inside,
-                    SectionScanState::Idle | SectionScanState::AwaitOpenBrace => {
+                    SectionScanState::AwaitColon(section) => {
+                        SectionScanState::AwaitOpenBrace(section)
+                    }
+                    SectionScanState::Inside(section) => SectionScanState::Inside(section),
+                    SectionScanState::Idle | SectionScanState::AwaitOpenBrace(_) => {
                         SectionScanState::Idle
                     }
                 };
@@ -121,42 +129,40 @@ impl SectionTracker {
     }
 
     fn reset_if_pending(&mut self) {
-        if self.state != SectionScanState::Inside {
+        if !matches!(self.state, SectionScanState::Inside(_)) {
             self.state = SectionScanState::Idle;
         }
     }
 
-    fn step_key(
-        &mut self,
-        raw_key: &str,
-        start_line: u32,
-        package_name: &str,
-        section: &str,
-    ) -> Option<u32> {
-        if self.brace_depth == 1 && raw_key == section {
-            self.state = SectionScanState::AwaitColon;
+    /// Return the section of `key` when the key sits directly in the object
+    /// of a top-level key.
+    fn step_key(&mut self, key: &'a str) -> Option<&'a str> {
+        if self.brace_depth == 1 {
+            self.state = SectionScanState::AwaitColon(key);
             return None;
         }
-        if self.state == SectionScanState::Inside
+        if let SectionScanState::Inside(section) = self.state
             && self.brace_depth == 2
-            && raw_key == package_name
         {
-            return Some(start_line);
+            return Some(section);
         }
         self.reset_if_pending();
         None
     }
 }
 
-/// Find the 1-based line number of a dependency key inside a top-level
-/// `package.json` section (`dependencies`, `devDependencies`,
-/// `optionalDependencies`). The scan skips JSONC comments and string values,
-/// so a key with the same name in `peerDependencies`, `overrides` or
-/// `pnpm.overrides` does not match. Keys are compared without escape
-/// decoding, so a key written with an escape sequence does not match.
+/// Call `visit` with the top-level section, the key and the 1-based line of
+/// each key that sits directly in the object of a top-level `package.json`
+/// key. The scan reads JSON and JSONC, and skips comments and string values.
+/// Keys are not escape-decoded, so a key with an escape sequence keeps its
+/// raw text.
 ///
-/// Returns `1` if the section or key is missing (safe fallback).
-fn find_dep_line_in_section(content: &str, package_name: &str, section: &str) -> u32 {
+/// The scan stops at the first [`ControlFlow::Break`] and returns its value.
+/// It returns `None` at the end of the text and for an unterminated string.
+pub(super) fn visit_section_keys<'a, B>(
+    content: &'a str,
+    mut visit: impl FnMut(&'a str, &'a str, u32) -> ControlFlow<B>,
+) -> Option<B> {
     let bytes = content.as_bytes();
     let mut i = 0;
     let mut line: u32 = 1;
@@ -168,33 +174,51 @@ fn find_dep_line_in_section(content: &str, package_name: &str, section: &str) ->
     loop {
         skip_ws_and_comments(bytes, &mut i, &mut line);
         if i >= bytes.len() {
-            return 1;
+            return None;
         }
         if bytes[i] != b'"' {
             tracker.step_byte(bytes[i]);
             i += 1;
             continue;
         }
-        let Some((raw_key, start_line, is_key)) =
-            read_jsonc_string(content, bytes, &mut i, &mut line)
-        else {
-            return 1;
-        };
+        let (key, start_line, is_key) = read_jsonc_string(content, bytes, &mut i, &mut line)?;
         if !is_key {
             tracker.reset_if_pending();
             continue;
         }
-        if let Some(found) = tracker.step_key(raw_key, start_line, package_name, section) {
-            return found;
+        if let Some(section) = tracker.step_key(key)
+            && let ControlFlow::Break(found) = visit(section, key, start_line)
+        {
+            return Some(found);
         }
     }
+}
+
+/// Find the 1-based line number of a dependency key inside a top-level
+/// `package.json` section (`dependencies`, `devDependencies`,
+/// `optionalDependencies`). A key with the same name in `peerDependencies`,
+/// `overrides` or `pnpm.overrides` does not match.
+///
+/// Returns `1` if the section or key is missing (safe fallback).
+fn find_dep_line_in_section(content: &str, package_name: &str, section: &str) -> u32 {
+    visit_section_keys(content, |key_section, key, line| {
+        if key_section == section && key == package_name {
+            ControlFlow::Break(line)
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .unwrap_or(1)
 }
 
 /// The top-level `package.json` section of production dependencies.
 pub(super) const DEPENDENCIES: &str = "dependencies";
 /// The top-level `package.json` section of dev dependencies.
 pub(super) const DEV_DEPENDENCIES: &str = "devDependencies";
-const OPTIONAL_DEPENDENCIES: &str = "optionalDependencies";
+/// The top-level `package.json` section of peer dependencies.
+pub(super) const PEER_DEPENDENCIES: &str = "peerDependencies";
+/// The top-level `package.json` section of optional dependencies.
+pub(super) const OPTIONAL_DEPENDENCIES: &str = "optionalDependencies";
 
 /// Map a [`DependencyLocation`] to its top-level `package.json` section key.
 pub(super) const fn section_name(location: &DependencyLocation) -> &'static str {
@@ -458,6 +482,55 @@ mod tests {
             find_dep_line_in_section(content, "react", "devDependencies"),
             5
         );
+    }
+
+    #[test]
+    fn visit_section_keys_reports_each_key_of_each_top_level_object() {
+        let content = r#"{
+  "name": "demo",
+  "scripts": { "build": "tsc" },
+  "dependencies": {
+    "react": "^19.0.0",
+    "nested": { "inner": "1" }
+  }
+}"#;
+        let mut keys = Vec::new();
+        let result = visit_section_keys::<()>(content, |section, key, line| {
+            keys.push((section, key, line));
+            ControlFlow::Continue(())
+        });
+        assert_eq!(result, None);
+        assert_eq!(
+            keys,
+            [
+                ("scripts", "build", 3),
+                ("dependencies", "react", 5),
+                ("dependencies", "nested", 6),
+            ]
+        );
+    }
+
+    #[test]
+    fn visit_section_keys_returns_the_break_value_and_stops() {
+        let content = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b\": \"1\"\n  }\n}";
+        let mut seen = 0;
+        let result = visit_section_keys(content, |_, key, line| {
+            seen += 1;
+            if key == "a" {
+                ControlFlow::Break(line)
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert_eq!(result, Some(3));
+        assert_eq!(seen, 1);
+    }
+
+    #[test]
+    fn visit_section_keys_returns_none_for_an_unterminated_string() {
+        let content = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b";
+        let result = visit_section_keys::<()>(content, |_, _, _| ControlFlow::Continue(()));
+        assert_eq!(result, None);
     }
 
     #[test]
