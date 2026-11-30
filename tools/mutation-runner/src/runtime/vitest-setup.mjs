@@ -224,8 +224,10 @@ afterEach(({ task }) => {
 // task (`fallowOwnProbes`); else the probes outside each test stay with the
 // dry-run share. A Vitest version without `aroundAll` gives no mark. The hook
 // declares no parameter, so Vitest reads no fixtures from it; `runSuite` is
-// the first argument and the file task the last one.
-if (typeof vitest.aroundAll === "function") {
+// the first argument and the file task the last one. Only a run with no
+// active mutant (a dry run or a control run) registers it: the record reads
+// the probes of a dry run only.
+if (typeof vitest.aroundAll === "function" && activeMutant() === null) {
   vitest.aroundAll(async function () {
     const runSuite = arguments[0];
     const suite = arguments[arguments.length - 1];
