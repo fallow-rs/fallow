@@ -3,16 +3,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
-import { ast, createApi as createBackendApi, heritageTypeName, sync } from "./backend.mjs";
-import {
-  declarationIsProjectLocal,
-  isUnresolvedContractHeritage,
-  optionalContractDeclaration,
-  optionalContractRelation,
-  packageNameForDeclaration,
-} from "./heritage-provenance.mjs";
+import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
+import { optionalContractDeclaration, optionalContractRelation } from "./heritage-provenance.mjs";
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
+import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
 import { packagePathTargets, projectPackage, wildcardPattern } from "./project-package.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
 import {
@@ -901,60 +896,6 @@ const contractRelationsFor = (root, project, declaration, memberName) => {
     }
   }
   return uniqueSorted(relations);
-};
-
-const frameworkContractRelationsFor = (root, project, declaration, contracts, memberName) => {
-  const owner = ownerDeclaration(declaration);
-  if (!owner || (!isClassDeclaration(owner) && !isClassExpression(owner))) {
-    return { relations: [], provenanceUnknown: false };
-  }
-  const matchingContracts = contracts.filter((contract) => contract.members.includes(memberName));
-  const relations = [];
-  let provenanceUnknown = false;
-  for (const clause of owner.heritageClauses ?? []) {
-    const clauseRelation = clause.getText(clause.getSourceFile()).startsWith("implements")
-      ? "implements"
-      : "extends";
-    for (const heritageType of clause.types ?? []) {
-      const rawSymbol =
-        project.checker.getSymbolAtLocation(heritageTypeName(heritageType)) ??
-        project.checker.getTypeAtLocation(heritageType).aliasSymbol ??
-        project.checker.getTypeAtLocation(heritageType).symbol;
-      const symbol = resolveAlias(project.checker, rawSymbol);
-      provenanceUnknown ||= isUnresolvedContractHeritage(heritageType, project, symbol, {
-        contracts: matchingContracts,
-        relation: clauseRelation,
-      });
-      for (const heritageDeclaration of declarationsForSymbol(project, symbol)) {
-        const declarationPackage = packageNameForDeclaration(heritageDeclaration);
-        for (const contract of matchingContracts) {
-          if (
-            contract.relation !== clauseRelation ||
-            contract.heritageSymbol !== declarationName(heritageDeclaration)
-          ) {
-            continue;
-          }
-          if (!declarationPackage) {
-            provenanceUnknown ||= !declarationIsProjectLocal(root, heritageDeclaration);
-            continue;
-          }
-          if (contract.package !== declarationPackage) continue;
-          relations.push({
-            framework: contract.framework,
-            package: contract.package,
-            relation: contract.relation,
-            declaration: stableSymbolIdentity(
-              root,
-              heritageDeclaration,
-              "value",
-              contract.heritageSymbol,
-            ),
-          });
-        }
-      }
-    }
-  }
-  return { relations: uniqueSorted(relations), provenanceUnknown };
 };
 
 const declarationEditGuard = (declaration) => {
