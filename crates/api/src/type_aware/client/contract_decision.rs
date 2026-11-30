@@ -8,9 +8,15 @@ use fallow_types::semantic::{SemanticContractEvidence, SemanticContractRelation}
 pub(super) fn deciding_contract(
     relations: &[SemanticContractEvidence],
 ) -> Option<&SemanticContractEvidence> {
-    relations.iter().find(|contract| {
-        !contract.optional || contract.relation == SemanticContractRelation::DependencyHook
-    })
+    relations
+        .iter()
+        .find(|contract| is_deciding_contract(contract))
+}
+
+/// Whether this contract keeps the declaration on its own, as
+/// [`deciding_contract`] defines it.
+pub(super) fn is_deciding_contract(contract: &SemanticContractEvidence) -> bool {
+    !contract.optional || contract.relation == SemanticContractRelation::DependencyHook
 }
 
 pub(super) const fn contract_relation_phrase(relation: SemanticContractRelation) -> &'static str {

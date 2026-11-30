@@ -407,7 +407,12 @@ Fallow credits a use only when a returned evidence item is a read in a reachable
 file. When every returned item is in an unreachable file or is a re-export, the
 candidate is `retained-abstained` and `partial`. When the evidence limit also
 dropped references, the result has the `evidence-limit` reason, because a
-dropped reference can be a reachable read.
+dropped reference can be a reachable read. A class member with a deciding
+contract is the exception: the contract decides, as for a member with no
+reference, and the candidate is `contract-preserved`. A deciding contract is
+a required contract, an optional hook of a dependency, or a framework
+contract. For example, `--production` does not count a test file, and a
+library calls `process` of a `WorkerHost` subclass at runtime.
 
 Preview and apply class-member cleanup only when Fallow has complete
 closed-world evidence and an exact declaration guard:
@@ -524,6 +529,7 @@ Every candidate has one of five outcomes:
   implements an optional hook that a dependency or the platform declares
   (relation `dependency-hook`), or a detected framework contract resolves
   to the exact package declaration, so Fallow removes the syntactic finding.
+  This is also true when the only references are outside the reachable scope.
   When the checker shows that only some matching heritage types have the
   member, only those types relate to it
 - `confirmed-no-static-references`: every owning project was checked and no

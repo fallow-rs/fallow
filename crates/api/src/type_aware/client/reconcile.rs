@@ -455,6 +455,18 @@ fn retain_non_crediting_evidence(
     if !all_non_crediting {
         return decision;
     }
+    if decision.framework_contract.is_some()
+        || decision
+            .contract
+            .as_ref()
+            .is_some_and(contract_decision::is_deciding_contract)
+    {
+        // Without a crediting reference the contract decides, exactly as for a
+        // member with no reference at all. A library that calls the member at
+        // runtime (#5567) has no reference in the program, so a test-only
+        // reference must not hide the contract.
+        return preserve_by_contract(decision, summary);
+    }
     let (action, assertion, explanation) = if only_unreachable {
         (
             "Review the consumer evidence against the reachable analysis scope before removing this declaration.",
@@ -495,6 +507,34 @@ fn retain_non_crediting_evidence(
     decision
 }
 
+/// Turns a `confirmed-used` decision whose evidence credits nothing into the
+/// `contract-preserved` decision that the companion returns for a member with
+/// no reference. The companion derives the status, reason, actions and
+/// omissions from the same declaration gaps for both results, so they stay.
+/// The evidence stays too: it shows the references that did not count.
+fn preserve_by_contract(
+    mut decision: SemanticCandidateDecision,
+    summary: &mut SemanticQuerySummary,
+) -> SemanticCandidateDecision {
+    decision.decision = SemanticCandidateDecisionKind::ContractPreserved;
+    decision.closed_world_eligible = false;
+    decision.edit_guard = None;
+    decision.explanation = candidate_explanation(CandidateExplanationInput {
+        subject: &decision.subject,
+        decision: decision.decision,
+        fix_eligible: false,
+        owning_projects: &decision.owning_projects,
+        evidence: &decision.evidence,
+        contract: decision.contract.as_ref(),
+        framework_contract: decision.framework_contract.as_ref(),
+        reason_code: decision.reason_code,
+        total_evidence_count: decision.total_evidence_count,
+        truncated: decision.truncated,
+    });
+    summary.assertion = "contract-preserved".to_string();
+    decision
+}
+
 fn record_evidence_limit_gap(
     decision: &mut SemanticCandidateDecision,
     summary: &mut SemanticQuerySummary,
@@ -531,6 +571,7 @@ pub(super) const fn semantic_only_candidate_stays_hidden(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_types::semantic::SemanticContractRelation;
 
     fn confirmed_used(path: &str) -> SemanticCandidateDecision {
         SemanticCandidateDecision {
@@ -742,5 +783,160 @@ mod tests {
             SemanticCandidateDecisionKind::RetainedAbstained
         );
         assert_eq!(query_summary.status, SemanticCompleteness::Partial);
+    }
+
+    fn dependency_contract(
+        relation: SemanticContractRelation,
+        optional: bool,
+    ) -> SemanticContractEvidence {
+        let mut declaration = confirmed_used("src/source.ts").subject;
+        declaration.path =
+            PathBuf::from("node_modules/@nestjs/bullmq/dist/hosts/worker-host.class.d.ts");
+        declaration.owner = Some("WorkerHost".to_string());
+        declaration.exported_name = "process".to_string();
+        SemanticContractEvidence {
+            relation,
+            declaration,
+            optional,
+        }
+    }
+
+    #[test]
+    fn required_contract_preserves_member_with_only_unreachable_evidence() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        for relation in [
+            SemanticContractRelation::AbstractImplementation,
+            SemanticContractRelation::InterfaceImplementation,
+        ] {
+            let mut candidate = confirmed_used("test/mail.processor.spec.ts");
+            candidate.contract = Some(dependency_contract(relation, false));
+            candidate.total_evidence_count = 41;
+            candidate.truncated = true;
+            let mut query_summary = summary();
+
+            let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+            assert_eq!(
+                decision.decision,
+                SemanticCandidateDecisionKind::ContractPreserved
+            );
+            assert_eq!(decision.reason_code, None);
+            assert!(decision.omissions.is_empty());
+            assert!(!decision.closed_world_eligible);
+            assert!(decision.explanation.contains("WorkerHost"));
+            assert_eq!(query_summary.assertion, "contract-preserved");
+            assert_eq!(query_summary.status, SemanticCompleteness::Complete);
+        }
+    }
+
+    #[test]
+    fn dependency_hook_and_framework_contract_preserve_member_with_only_unreachable_evidence() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        let mut hook = confirmed_used("test/slug.spec.ts");
+        hook.contract = Some(dependency_contract(
+            SemanticContractRelation::DependencyHook,
+            true,
+        ));
+        let mut framework = confirmed_used("test/app.module.spec.ts");
+        framework.framework_contract = Some(SemanticFrameworkContractEvidence {
+            framework: "nestjs".to_string(),
+            package: "@nestjs/common".to_string(),
+            relation: SemanticFrameworkRelation::Implements,
+            declaration: dependency_contract(
+                SemanticContractRelation::InterfaceImplementation,
+                false,
+            )
+            .declaration,
+        });
+        for candidate in [hook, framework] {
+            let mut query_summary = summary();
+            let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+            assert_eq!(
+                decision.decision,
+                SemanticCandidateDecisionKind::ContractPreserved
+            );
+        }
+    }
+
+    #[test]
+    fn contract_preserved_member_keeps_its_gaps_and_its_evidence() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        let gap = SemanticOmission {
+            reason_code: SemanticGapReason::DynamicMemberAccess,
+            count: 1,
+        };
+        let mut candidate = confirmed_used("test/mail.processor.spec.ts");
+        candidate.contract = Some(dependency_contract(
+            SemanticContractRelation::AbstractImplementation,
+            false,
+        ));
+        candidate.status = SemanticCompleteness::Partial;
+        candidate.reason_code = Some(SemanticGapReason::DynamicMemberAccess);
+        candidate.omissions = vec![gap.clone()];
+        candidate.actions = vec!["Review dynamic member access.".to_string()];
+        let mut query_summary = summary();
+        query_summary.status = SemanticCompleteness::Partial;
+        query_summary.reason_code = Some(SemanticGapReason::DynamicMemberAccess);
+        query_summary.omissions = vec![gap.clone()];
+
+        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::ContractPreserved
+        );
+        assert_eq!(decision.status, SemanticCompleteness::Partial);
+        assert_eq!(
+            decision.reason_code,
+            Some(SemanticGapReason::DynamicMemberAccess)
+        );
+        assert_eq!(decision.omissions, vec![gap.clone()]);
+        assert_eq!(
+            decision.actions,
+            vec!["Review dynamic member access.".to_string()]
+        );
+        assert_eq!(decision.evidence.len(), 1);
+        assert_eq!(query_summary.status, SemanticCompleteness::Partial);
+        assert_eq!(query_summary.omissions, vec![gap]);
+    }
+
+    #[test]
+    fn reachable_reference_keeps_contract_member_confirmed_used() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        let mut candidate = confirmed_used("test/mail.processor.spec.ts");
+        candidate
+            .evidence
+            .push(confirmed_used("src/index.ts").evidence.remove(0));
+        candidate.contract = Some(dependency_contract(
+            SemanticContractRelation::AbstractImplementation,
+            false,
+        ));
+        let mut query_summary = summary();
+
+        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::ConfirmedUsed
+        );
+        assert_eq!(query_summary.assertion, "confirmed-used");
+    }
+
+    #[test]
+    fn project_optional_contract_does_not_preserve_member_with_only_unreachable_evidence() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        let mut candidate = confirmed_used("test/source.spec.ts");
+        candidate.contract = Some(dependency_contract(
+            SemanticContractRelation::OptionalContract,
+            true,
+        ));
+        let mut query_summary = summary();
+
+        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::RetainedAbstained
+        );
     }
 }
