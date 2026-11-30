@@ -878,6 +878,14 @@ fn stale_next_line_marker_explains_the_next_line() {
 /// Write a small project whose entry `a.ts` uses the export of `b.ts`, and
 /// analyze it.
 fn analyze_marked_project(b_source: &str) -> fallow_core::results::AnalysisResults {
+    analyze_marked_project_with(b_source, create_config)
+}
+
+/// Like [`analyze_marked_project`], with a config from `config`.
+fn analyze_marked_project_with(
+    b_source: &str,
+    config: impl FnOnce(std::path::PathBuf) -> fallow_config::ResolvedConfig,
+) -> fallow_core::results::AnalysisResults {
     let dir = tempfile::tempdir().expect("create temp dir");
     let root = dir.path().canonicalize().expect("canonicalize temp dir");
     std::fs::write(root.join("package.json"), r#"{"name":"i","main":"a.ts"}"#)
@@ -888,7 +896,7 @@ fn analyze_marked_project(b_source: &str) -> fallow_core::results::AnalysisResul
     )
     .expect("write a.ts");
     std::fs::write(root.join("b.ts"), b_source).expect("write b.ts");
-    fallow_core::analyze(&create_config(root)).expect("analysis should succeed")
+    fallow_core::analyze(&config(root)).expect("analysis should succeed")
 }
 
 /// The comment token of each stale suppression in `b.ts`, with its line.
@@ -965,5 +973,48 @@ fn blanket_marker_does_not_hide_a_stale_marker() {
     assert_eq!(
         stale_in_b(&results),
         vec![(1, None), (2, Some("unused-export".to_string()))]
+    );
+}
+
+/// Issue #5580: the stale finding of an `@expected-unused` tag is on the
+/// export line. The `suppress-line` action puts its comment above that line,
+/// and the comment hides the finding there.
+#[test]
+fn stale_suppression_comment_hides_a_stale_expected_unused_tag() {
+    let plain = analyze_marked_project("/** @expected-unused */\nexport const x = 1;\n");
+    assert_eq!(stale_in_b(&plain), vec![(2, None)]);
+
+    let hidden = analyze_marked_project(
+        "/** @expected-unused */\n// fallow-ignore-next-line stale-suppression\nexport const x = 1;\n",
+    );
+    assert_eq!(stale_in_b(&hidden), Vec::new());
+}
+
+/// Issue #5580: a `stale-suppression` comment does not hide a missing-reason
+/// finding. The fix of that finding is a reason, not a comment.
+#[test]
+fn stale_suppression_comment_keeps_a_missing_reason_finding() {
+    let results = analyze_marked_project_with(
+        "// fallow-ignore-next-line stale-suppression -- kept\n// fallow-ignore-next-line unused-export\nexport const x = 1;\n",
+        |root| {
+            create_config_with_rules(root, |rules| {
+                rules.require_suppression_reason = Severity::Warn;
+            })
+        },
+    );
+    let missing: Vec<u32> = results
+        .stale_suppressions
+        .iter()
+        .filter(|s| s.path.ends_with("b.ts") && s.missing_reason)
+        .map(|s| s.line)
+        .collect();
+    assert_eq!(missing, vec![2], "{:?}", results.stale_suppressions);
+    assert!(
+        !results
+            .stale_suppressions
+            .iter()
+            .any(|s| s.path.ends_with("b.ts") && !s.missing_reason),
+        "the stale finding must stay hidden: {:?}",
+        results.stale_suppressions
     );
 }
