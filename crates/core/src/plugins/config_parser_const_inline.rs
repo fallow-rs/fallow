@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use oxc_allocator::{Allocator, CloneIn};
+use oxc_allocator::{Allocator, CloneIn, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -35,7 +35,8 @@ const MAX_INLINE_NESTING: usize = 4;
 /// times its parsed size.
 ///
 /// The pass also replaces an array element `defineProject(value)` with
-/// `value`, also when the program has no qualifying constant.
+/// `value`, and a spread of an array literal with its elements, also when
+/// the program has no qualifying constant.
 fn inline_value_constants<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
@@ -361,6 +362,15 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
         self.nesting -= 1;
     }
 
+    fn visit_array_expression(&mut self, array: &mut ArrayExpression<'a>) {
+        for _ in 0..MAX_INLINE_NESTING {
+            if !splice_array_spreads(self.allocator, array) {
+                break;
+            }
+        }
+        walk_mut::walk_array_expression(self, array);
+    }
+
     fn visit_array_expression_element(&mut self, element: &mut ArrayExpressionElement<'a>) {
         unwrap_define_helper_call(element);
         let copy = element.as_expression().and_then(|expr| self.copy_for(expr));
@@ -373,6 +383,85 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
         walk_mut::walk_array_expression_element(self, element);
         self.nesting -= 1;
     }
+}
+
+/// What [`splice_spread`] did with one spread element.
+enum Spliced {
+    /// The argument has no array literal to take.
+    Nothing,
+    /// One branch of a conditional gave its elements. The spread stays, with
+    /// the other branch as its argument.
+    OneBranch,
+    /// Each element of the argument moved out, so the spread can go.
+    All,
+}
+
+/// Replace each array element `...[a, b]` with `a, b`, so that the config
+/// walkers read a project or a path behind a spread. A spread of
+/// `test ? [a] : [b]` gives `a, b`: the walkers cannot know the test, and a
+/// config reaches each branch in some run. A branch that is not an array
+/// literal stays a spread. Returns whether the array changed.
+///
+/// The elements move, so the AST does not grow.
+fn splice_array_spreads<'a>(allocator: &'a Allocator, array: &mut ArrayExpression<'a>) -> bool {
+    if !array
+        .elements
+        .iter()
+        .any(|element| matches!(element, ArrayExpressionElement::SpreadElement(_)))
+    {
+        return false;
+    }
+    let old = std::mem::replace(&mut array.elements, oxc_allocator::Vec::new_in(&allocator));
+    let mut changed = false;
+    for mut element in old {
+        let spliced = match &mut element {
+            ArrayExpressionElement::SpreadElement(spread) => {
+                splice_spread(allocator, spread, &mut array.elements)
+            }
+            _ => Spliced::Nothing,
+        };
+        changed |= !matches!(spliced, Spliced::Nothing);
+        if !matches!(spliced, Spliced::All) {
+            array.elements.push(element);
+        }
+    }
+    changed
+}
+
+/// Move the elements of each array literal that `spread` names into `out`.
+fn splice_spread<'a>(
+    allocator: &'a Allocator,
+    spread: &mut SpreadElement<'a>,
+    out: &mut oxc_allocator::Vec<'a, ArrayExpressionElement<'a>>,
+) -> Spliced {
+    let mut take = |branch: &mut Expression<'a>| {
+        let Expression::ArrayExpression(items) = branch.get_inner_expression_mut() else {
+            return false;
+        };
+        out.extend(std::mem::replace(
+            &mut items.elements,
+            oxc_allocator::Vec::new_in(&allocator),
+        ));
+        true
+    };
+    if take(&mut spread.argument) {
+        return Spliced::All;
+    }
+    let Expression::ConditionalExpression(conditional) = spread.argument.get_inner_expression_mut()
+    else {
+        return Spliced::Nothing;
+    };
+    let rest = match (
+        take(&mut conditional.consequent),
+        take(&mut conditional.alternate),
+    ) {
+        (true, true) => return Spliced::All,
+        (false, false) => return Spliced::Nothing,
+        (true, false) => conditional.alternate.take_in(&allocator),
+        (false, true) => conditional.consequent.take_in(&allocator),
+    };
+    spread.argument = rest;
+    Spliced::OneBranch
 }
 
 /// Replace an array element `defineProject(value)` or `defineConfig(value)`
@@ -767,7 +856,7 @@ mod tests {
     use std::path::Path;
 
     use super::super::{
-        extract_config_array_nested_string_or_array, extract_config_string,
+        extract_config_aliases, extract_config_array_nested_string_or_array, extract_config_string,
         extract_config_string_or_array,
     };
 
@@ -777,6 +866,32 @@ mod tests {
 
     fn js_path() -> &'static Path {
         Path::new("config.js")
+    }
+
+    #[test]
+    fn conditional_spread_keeps_the_branch_that_is_not_a_literal() {
+        let source = r##"
+            const a = [{ find: "@", replacement: "./src" }];
+            export default defineConfig({
+                resolve: {
+                    alias: [
+                        ...(process.env.CI ? a : [{ find: "#", replacement: "./test" }]),
+                        ...(process.env.CI ? [{ find: "~", replacement: "./lib" }] : a),
+                    ],
+                },
+            });
+        "##;
+        let mut got = extract_config_aliases(source, js_path(), &["resolve", "alias"]);
+        got.sort();
+        got.dedup();
+        assert_eq!(
+            got,
+            vec![
+                ("#".to_string(), "./test".to_string()),
+                ("@".to_string(), "./src".to_string()),
+                ("~".to_string(), "./lib".to_string()),
+            ]
+        );
     }
 
     #[test]

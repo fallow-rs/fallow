@@ -1,0 +1,8 @@
+{
+  "name": "issue-5566-vitest-projects-conditional-spread",
+  "version": "0.0.0",
+  "private": true,
+  "devDependencies": {
+    "vitest": "3.2.0"
+  }
+}

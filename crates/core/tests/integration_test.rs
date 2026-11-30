@@ -584,6 +584,8 @@ mod issue_5385_vite_rolldown_options_input;
 mod issue_5386_vite_plus_build_inputs;
 #[path = "integration_test/issue_5565_vite_plus_config_exports.rs"]
 mod issue_5565_vite_plus_config_exports;
+#[path = "integration_test/issue_5566_vitest_projects_conditional_spread.rs"]
+mod issue_5566_vitest_projects_conditional_spread;
 #[path = "integration_test/issue_604_vite_rollup_path_helpers.rs"]
 mod issue_604_vite_rollup_path_helpers;
 #[path = "integration_test/issue_605_new_class_member.rs"]
