@@ -54,15 +54,13 @@ fn read_jsonc_string<'a>(
     bytes: &[u8],
     i: &mut usize,
     line: &mut u32,
-) -> Option<(&'a str, u32, bool, bool)> {
+) -> Option<(&'a str, u32, bool)> {
     let start_line = *line;
     *i += 1;
     let str_start = *i;
-    let mut has_escape = false;
     while *i < bytes.len() {
         let b = bytes[*i];
         if b == b'\\' {
-            has_escape = true;
             *i += 1;
             if *i < bytes.len() && bytes[*i] == b'\n' {
                 *line += 1;
@@ -76,7 +74,7 @@ fn read_jsonc_string<'a>(
             let mut look = *i;
             let mut look_line = *line;
             skip_ws_and_comments(bytes, &mut look, &mut look_line);
-            return Some((raw, start_line, has_escape, bytes.get(look) == Some(&b':')));
+            return Some((raw, start_line, bytes.get(look) == Some(&b':')));
         }
         if b == b'\n' {
             *line += 1;
@@ -133,12 +131,8 @@ impl SectionTracker {
         raw_key: &str,
         start_line: u32,
         package_name: &str,
-        target_section: Option<&str>,
+        section: &str,
     ) -> Option<u32> {
-        let Some(section) = target_section else {
-            self.reset_if_pending();
-            return (raw_key == package_name).then_some(start_line);
-        };
         if self.brace_depth == 1 && raw_key == section {
             self.state = SectionScanState::AwaitColon;
             return None;
@@ -154,10 +148,15 @@ impl SectionTracker {
     }
 }
 
-/// Scan a `package.json` (JSON/JSONC) string for the 1-based line number of
-/// `"<package_name>":`, optionally scoped to a specific top-level `section` object
-/// (`dependencies`, `devDependencies`, `optionalDependencies`).
-fn scan_dep_line_in_json(content: &str, package_name: &str, target_section: Option<&str>) -> u32 {
+/// Find the 1-based line number of a dependency key inside a top-level
+/// `package.json` section (`dependencies`, `devDependencies`,
+/// `optionalDependencies`). The scan skips JSONC comments and string values,
+/// so a key with the same name in `peerDependencies`, `overrides` or
+/// `pnpm.overrides` does not match. Keys are compared without escape
+/// decoding, so a key written with an escape sequence does not match.
+///
+/// Returns `1` if the section or key is missing (safe fallback).
+fn find_dep_line_in_section(content: &str, package_name: &str, section: &str) -> u32 {
     let bytes = content.as_bytes();
     let mut i = 0;
     let mut line: u32 = 1;
@@ -176,41 +175,40 @@ fn scan_dep_line_in_json(content: &str, package_name: &str, target_section: Opti
             i += 1;
             continue;
         }
-        let Some((raw_key, start_line, has_escape, is_key)) =
+        let Some((raw_key, start_line, is_key)) =
             read_jsonc_string(content, bytes, &mut i, &mut line)
         else {
             return 1;
         };
-        if !is_key || has_escape {
+        if !is_key {
             tracker.reset_if_pending();
             continue;
         }
-        if let Some(found) = tracker.step_key(raw_key, start_line, package_name, target_section) {
+        if let Some(found) = tracker.step_key(raw_key, start_line, package_name, section) {
             return found;
         }
     }
 }
 
+/// The top-level `package.json` section of production dependencies.
+pub(super) const DEPENDENCIES: &str = "dependencies";
+/// The top-level `package.json` section of dev dependencies.
+pub(super) const DEV_DEPENDENCIES: &str = "devDependencies";
+const OPTIONAL_DEPENDENCIES: &str = "optionalDependencies";
+
 /// Map a [`DependencyLocation`] to its top-level `package.json` section key.
 pub(super) const fn section_name(location: &DependencyLocation) -> &'static str {
     match location {
-        DependencyLocation::Dependencies => "dependencies",
-        DependencyLocation::DevDependencies => "devDependencies",
-        DependencyLocation::OptionalDependencies => "optionalDependencies",
+        DependencyLocation::Dependencies => DEPENDENCIES,
+        DependencyLocation::DevDependencies => DEV_DEPENDENCIES,
+        DependencyLocation::OptionalDependencies => OPTIONAL_DEPENDENCIES,
     }
 }
 
-/// Find the 1-based line number of a dependency key inside a specific top-level
-/// `package.json` section (`dependencies`, `devDependencies`, `optionalDependencies`).
-///
-/// Returns `1` if the section or key is missing (safe fallback).
-pub fn find_dep_line_in_section(content: &str, package_name: &str, section: &str) -> u32 {
-    scan_dep_line_in_json(content, package_name, Some(section))
-}
-
-#[cfg(test)]
-fn find_dep_line_in_json(content: &str, package_name: &str) -> u32 {
-    scan_dep_line_in_json(content, package_name, None)
+/// Find the 1-based line of `package_name` in the `section` of a
+/// `package.json` text. Returns `1` when there is no text or no entry.
+pub(super) fn dep_line(content: Option<&str>, package_name: &str, section: &str) -> u32 {
+    content.map_or(1, |c| find_dep_line_in_section(c, package_name, section))
 }
 
 /// Read a package.json file's raw text for line-number scanning.
@@ -248,8 +246,12 @@ pub(super) fn collect_declared_dependency_names(
 mod tests {
     use super::*;
 
+    fn dependencies_line(content: &str, package_name: &str) -> u32 {
+        find_dep_line_in_section(content, package_name, "dependencies")
+    }
+
     #[test]
-    fn find_dep_line_finds_dependency_key() {
+    fn finds_dependency_key() {
         let content = r#"{
   "name": "my-app",
   "dependencies": {
@@ -257,135 +259,134 @@ mod tests {
     "lodash": "^4.17.21"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 5);
-        assert_eq!(find_dep_line_in_json(content, "react"), 4);
+        assert_eq!(dependencies_line(content, "lodash"), 5);
+        assert_eq!(dependencies_line(content, "react"), 4);
     }
 
     #[test]
-    fn find_dep_line_returns_1_when_not_found() {
+    fn returns_1_when_not_found() {
         let content = r#"{ "dependencies": {} }"#;
-        assert_eq!(find_dep_line_in_json(content, "missing"), 1);
+        assert_eq!(dependencies_line(content, "missing"), 1);
     }
 
     #[test]
-    fn find_dep_line_handles_scoped_packages() {
+    fn handles_scoped_packages() {
         let content = r#"{
   "devDependencies": {
     "@typescript-eslint/parser": "^6.0.0"
   }
 }"#;
         assert_eq!(
-            find_dep_line_in_json(content, "@typescript-eslint/parser"),
+            find_dep_line_in_section(content, "@typescript-eslint/parser", "devDependencies"),
             3
         );
     }
 
     #[test]
-    fn find_dep_line_skips_line_comments() {
+    fn skips_line_comments() {
         let content = r#"{
-  // "lodash": "old version",
+  // "dependencies": { "lodash": "old version" },
   "dependencies": {
+    // "lodash": "old version",
     "lodash": "^4.17.21"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 4);
+        assert_eq!(dependencies_line(content, "lodash"), 5);
     }
 
     #[test]
-    fn find_dep_line_skips_block_comments() {
+    fn skips_block_comments() {
         let content = r#"{
-  /* "lodash": "old" */
   "dependencies": {
+    /* "lodash": "old" */
     "lodash": "^4.17.21"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 4);
+        assert_eq!(dependencies_line(content, "lodash"), 4);
     }
 
     #[test]
-    fn find_dep_line_skips_multiline_block_comment() {
+    fn skips_multiline_block_comment() {
         let content = r#"{
-  /*
-    "lodash": "commented out",
-    "react": "also commented"
-  */
   "dependencies": {
+    /*
+      "lodash": "commented out",
+      "react": "also commented"
+    */
     "lodash": "^4.17.21"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 7);
+        assert_eq!(dependencies_line(content, "lodash"), 7);
     }
 
     #[test]
-    fn find_dep_line_after_block_comment_end_on_same_line() {
-        let content = r#"{
-  /* comment */ "lodash": "^4.17.21"
-}"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 2);
-    }
-
-    #[test]
-    fn find_dep_line_dep_inside_and_after_block_comment() {
-        let content = "{\n  /* \"lodash\": \"old\" */ \"lodash\": \"^4.17.21\"\n}";
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 2);
-    }
-
-    #[test]
-    fn find_dep_line_minimal_block_comment() {
-        let content = "{\n  /**/ \"lodash\": \"^4.17.21\"\n}";
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 2);
-    }
-
-    #[test]
-    fn find_dep_line_multiline_block_comment_end_with_dep_on_remainder() {
-        let content = "{\n  /* start of comment\n  end */ \"lodash\": \"^4.17.21\"\n}";
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 3);
-    }
-
-    #[test]
-    fn find_dep_line_block_comment_end_without_dep_on_remainder() {
+    fn finds_key_after_block_comment_end_on_same_line() {
         let content =
-            "{\n  /* start\n  end */ \"other\": \"1.0.0\",\n  \"lodash\": \"^4.17.21\"\n}";
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 4);
+            "{\n  \"dependencies\": {\n    /* comment */ \"lodash\": \"^4.17.21\"\n  }\n}";
+        assert_eq!(dependencies_line(content, "lodash"), 3);
     }
 
     #[test]
-    fn find_dep_line_value_not_key_is_not_matched() {
+    fn finds_key_inside_and_after_block_comment() {
+        let content = "{\n  \"dependencies\": {\n    /* \"lodash\": \"old\" */ \"lodash\": \"^4.17.21\"\n  }\n}";
+        assert_eq!(dependencies_line(content, "lodash"), 3);
+    }
+
+    #[test]
+    fn finds_key_after_minimal_block_comment() {
+        let content = "{\n  \"dependencies\": {\n    /**/ \"lodash\": \"^4.17.21\"\n  }\n}";
+        assert_eq!(dependencies_line(content, "lodash"), 3);
+    }
+
+    #[test]
+    fn finds_key_after_multiline_block_comment_end() {
+        let content = "{\n  \"dependencies\": {\n    /* start of comment\n    end */ \"lodash\": \"^4.17.21\"\n  }\n}";
+        assert_eq!(dependencies_line(content, "lodash"), 4);
+    }
+
+    #[test]
+    fn finds_key_after_line_with_block_comment_end() {
+        let content = "{\n  \"dependencies\": {\n    /* start\n    end */ \"other\": \"1.0.0\",\n    \"lodash\": \"^4.17.21\"\n  }\n}";
+        assert_eq!(dependencies_line(content, "lodash"), 5);
+    }
+
+    #[test]
+    fn does_not_match_a_value() {
         let content = r#"{
   "dependencies": {
     "my-lodash-wrapper": "lodash"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 1);
-        assert_eq!(find_dep_line_in_json(content, "my-lodash-wrapper"), 3);
+        assert_eq!(dependencies_line(content, "lodash"), 1);
+        assert_eq!(dependencies_line(content, "my-lodash-wrapper"), 3);
     }
 
     #[test]
-    fn find_dep_line_empty_content() {
-        assert_eq!(find_dep_line_in_json("", "lodash"), 1);
-    }
-
-    #[test]
-    fn find_dep_line_multiple_dep_sections() {
+    fn does_not_match_a_key_inside_a_string_value() {
         let content = r#"{
+  "description": "\"lodash\": {",
   "dependencies": {
-    "react": "^18.0.0"
-  },
-  "devDependencies": {
-    "react": "^18.0.0"
+    "a": "x\"y",
+    "lodash": "^4.17.21"
   }
 }"#;
-        assert_eq!(find_dep_line_in_json(content, "react"), 3);
+        assert_eq!(dependencies_line(content, "lodash"), 5);
     }
 
     #[test]
-    fn find_dep_line_malformed_content() {
+    fn returns_1_for_empty_content() {
+        assert_eq!(dependencies_line("", "lodash"), 1);
+    }
+
+    #[test]
+    fn returns_1_for_malformed_content() {
+        assert_eq!(dependencies_line("this is not json at all", "lodash"), 1);
+        assert_eq!(dependencies_line("{{{", "lodash"), 1);
+        assert_eq!(dependencies_line("null", "lodash"), 1);
         assert_eq!(
-            find_dep_line_in_json("this is not json at all", "lodash"),
+            dependencies_line("{\n  \"dependencies\": {\n    \"lodash", "lodash"),
             1
         );
-        assert_eq!(find_dep_line_in_json("{{{", "lodash"), 1);
-        assert_eq!(find_dep_line_in_json("null", "lodash"), 1);
     }
 
     #[test]
@@ -406,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn find_dep_line_deeply_nested_scoped_package() {
+    fn handles_deeply_nested_scoped_package() {
         let content = r#"{
   "dependencies": {
     "@babel/plugin-transform-runtime": "^7.0.0",
@@ -414,16 +415,49 @@ mod tests {
   }
 }"#;
         assert_eq!(
-            find_dep_line_in_json(content, "@babel/plugin-transform-runtime"),
+            dependencies_line(content, "@babel/plugin-transform-runtime"),
             3
         );
-        assert_eq!(find_dep_line_in_json(content, "@babel/core"), 4);
+        assert_eq!(dependencies_line(content, "@babel/core"), 4);
     }
 
     #[test]
-    fn find_dep_line_with_trailing_comma_jsonc() {
+    fn handles_trailing_comma_jsonc() {
         let content = "{\n  \"dependencies\": {\n    \"lodash\": \"^4.17.21\",\n  }\n}";
-        assert_eq!(find_dep_line_in_json(content, "lodash"), 3);
+        assert_eq!(dependencies_line(content, "lodash"), 3);
+    }
+
+    #[test]
+    fn counts_lines_in_crlf_content() {
+        let content = "{\r\n  \"peerDependencies\": {\r\n    \"react\": \">=18\"\r\n  },\r\n  \"devDependencies\": {\r\n    \"react\": \"^19.0.0\"\r\n  }\r\n}";
+        assert_eq!(
+            find_dep_line_in_section(content, "react", "devDependencies"),
+            6
+        );
+    }
+
+    #[test]
+    fn finds_key_in_sections_that_share_a_line() {
+        let content = "{\"peerDependencies\":{\"react\":\">=18\"},\"dependencies\":{},\n\"devDependencies\":{\"react\":\"^19.0.0\"}}";
+        assert_eq!(
+            find_dep_line_in_section(content, "react", "devDependencies"),
+            2
+        );
+    }
+
+    #[test]
+    fn ignores_a_section_name_below_the_top_level() {
+        let content = r#"{
+  "workspaces": ["packages/*", {"devDependencies": {"react": "1"}}],
+  "overrides": { "foo": { "devDependencies": { "react": "1" } } },
+  "devDependencies": {
+    "react": "^19.0.0"
+  }
+}"#;
+        assert_eq!(
+            find_dep_line_in_section(content, "react", "devDependencies"),
+            5
+        );
     }
 
     #[test]

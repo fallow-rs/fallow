@@ -761,7 +761,7 @@ fn peer_only_owner_credits_the_installing_ancestor() {
 }
 
 #[test]
-fn collect_unused_dev_dep_uses_dev_dependencies_section_line() {
+fn unused_dependency_line_points_at_the_entry_of_its_own_section() {
     let content = r#"{
   "peerDependencies": {
     "react": ">=18"
@@ -769,7 +769,18 @@ fn collect_unused_dev_dep_uses_dev_dependencies_section_line() {
   "overrides": {
     "react": "^18.0.0"
   },
+  "pnpm": {
+    "overrides": {
+      "react": "^18.0.0"
+    }
+  },
+  "dependencies": {
+    "react": "^18.0.0"
+  },
   "devDependencies": {
+    "react": "^19.0.0"
+  },
+  "optionalDependencies": {
     "react": "^19.0.0"
   }
 }"#;
@@ -784,22 +795,28 @@ fn collect_unused_dev_dep_uses_dev_dependencies_section_line() {
         script_used: &su,
         ignore_deps: &id,
     };
-    let category = DepCategoryConfig {
-        location: DependencyLocation::DevDependencies,
-        check_implicit: false,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
-    };
-    let result = collect_unused_for_category(UnusedCategoryInput {
-        dep_names: vec!["react".to_string()],
-        category: &category,
-        shared: &shared,
-        is_used: &|_| false,
-        used_in_workspaces: &|_| Vec::new(),
-        pkg_path: Path::new("/project/package.json"),
-        pkg_content: Some(content),
-    });
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].line, 9);
+    for (location, expected_line) in [
+        (DependencyLocation::Dependencies, 14),
+        (DependencyLocation::DevDependencies, 17),
+        (DependencyLocation::OptionalDependencies, 20),
+    ] {
+        let category = DepCategoryConfig {
+            location: location.clone(),
+            check_implicit: false,
+            check_known_tooling: false,
+            check_plugin_tooling: false,
+            plugin_tooling_needs_evidence: false,
+        };
+        let result = collect_unused_for_category(UnusedCategoryInput {
+            dep_names: vec!["react".to_string()],
+            category: &category,
+            shared: &shared,
+            is_used: &|_| false,
+            used_in_workspaces: &|_| Vec::new(),
+            pkg_path: Path::new("/project/package.json"),
+            pkg_content: Some(content),
+        });
+        assert_eq!(result.len(), 1, "{location:?}");
+        assert_eq!(result[0].line, expected_line, "{location:?}");
+    }
 }
