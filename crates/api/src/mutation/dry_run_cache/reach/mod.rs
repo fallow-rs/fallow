@@ -30,8 +30,9 @@
 //!    `same_run`: equal module code and import sources, each entered
 //!    function unchanged under its key, no changed binding that module code
 //!    or an entered function names, and no changed export that code of T in
-//!    another module can read, see the `readers` module). A file without
-//!    probes must be equal.
+//!    another module can read, see the `readers` module; and no new or
+//!    removed export name when a file that T runs has two or more
+//!    `export * from` statements). A file without probes must be equal.
 //! 4. No mutant of the run is in module code of a file that T loaded, in a
 //!    function that T entered, or in a file without probes that T reaches. A
 //!    mutant in a pure variable declarator counts only when module code or a
@@ -365,7 +366,10 @@ impl ReachFacts {
 ///   take a name that the recorded text already used (a global);
 /// - each export that changed (an exported binding or a re-export, also a
 ///   new or a removed one) is read by no code that the test file runs in
-///   another module (see [`readers`]).
+///   another module (see [`readers`]);
+/// - no export name is new or removed when a file that the test file runs
+///   has two or more `export * from` statements (see
+///   [`Readers::merges_stars`]).
 fn same_run(
     recorded: &Outline,
     current: &Outline,
@@ -374,6 +378,9 @@ fn same_run(
 ) -> Result<(), KeepReason> {
     if recorded.skeleton != current.skeleton {
         return Err(KeepReason::ChangedSkeleton);
+    }
+    if recorded.exports != current.exports && readers.merges_stars() {
+        return Err(KeepReason::ChangedBinding);
     }
     for body in entered {
         let same = current

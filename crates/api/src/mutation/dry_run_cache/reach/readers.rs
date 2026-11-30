@@ -34,8 +34,13 @@
 //! constant, new parameters of an exported function) cannot change the run
 //! of the test file before it enters a changed function. The source of an
 //! import does not count, so an import of `N` from each module counts: the
-//! rule needs no module resolution, and a re-export chain or an `export *`
-//! name clash ends in an import of `N` somewhere.
+//! rule needs no module resolution, and a re-export chain ends in an import
+//! of `N` somewhere.
+//!
+//! A name clash of two `export *` statements needs no reader under Babel
+//! CommonJS: the load of the file with the statements can throw. So a new or a
+//! removed export name keeps the test file when a file that it runs has two
+//! or more such statements (see [`Readers::merges_stars`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -269,6 +274,23 @@ impl Readers<'_, '_> {
                 .as_ref()
                 .is_some_and(|binding| called.contains(binding))
         })
+    }
+
+    /// True when a file that the test file runs has two or more
+    /// `export * from` statements. Under Babel CommonJS each name of such a
+    /// statement is a property that is not configurable, so a name that two
+    /// of them give from two bindings makes the load throw. The rule does not
+    /// resolve names, so it counts for each runner. A new or a removed export of any
+    /// module can start or end such a clash, with no code that reads it.
+    pub(super) fn merges_stars(&self) -> bool {
+        let many = |outline: &Outline| outline.star_exports >= 2;
+        self.unprobed
+            .iter()
+            .any(|path| (self.outline)(path).is_none_or(|outline| many(&outline)))
+            || self
+                .loaded
+                .iter()
+                .any(|file| many(file.recorded) || many(&file.current))
     }
 
     /// [`Self::reads`] for one name of a re-export chain. A re-export that

@@ -2544,10 +2544,21 @@ Code that T runs can read export `N` of a module only through one of these:
 
 The rule does not resolve the source of an import, so an import of `N` from
 each module counts. A module scope is private, and each other way to get a
-binding names it, so a re-export chain or a name clash of two `export *`
-ends in one of these. When none exists, a new export, a new value of an
-exported constant, or new parameters of an exported function cannot change
-the run of T before T enters a changed function.
+binding names it, so a re-export chain ends in one of these. When none
+exists, a new export, a new value of an exported constant, or new parameters
+of an exported function cannot change the run of T before T enters a changed
+function.
+
+A name clash of two `export *` statements is the exception. Babel CommonJS
+(for example `node:test` with `--require @babel/register`) defines each name
+of an `export *` as a property that is not configurable. When two `export *`
+statements of one file give the same name from two different bindings, the
+load of that file throws, and no code has to read the name. The rule does
+not resolve names, so when a file that T runs has two or more `export * from`
+statements, a new or a removed export name of a loaded file keeps T
+(`changed-binding`). This is true for each runner, also for a runner that
+does not throw on such a clash. A new value of an existing name does not
+count. `export * as ns` and `export type *` do not count as such statements.
 
 Each other case keeps T. With an equal environment, equal module code of
 each loaded file, equal entered functions and equal values of each name that
