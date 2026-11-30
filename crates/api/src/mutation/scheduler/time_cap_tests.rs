@@ -39,11 +39,32 @@ fn runs_of(spawner: &FakeSpawner, id: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// A run result of `run` that took `ms` milliseconds.
+fn timed_result(run: &RunRequest, status: RunStatus, ms: f64) -> Response {
+    match run_result(run, status, None) {
+        Response::Run(result) => Response::Run(RunResult {
+            duration_ms: Some(ms),
+            ..result
+        }),
+        other => other,
+    }
+}
+
+/// `wide_dry` with each dry-run duration times `factor`, as a dry run on a
+/// busy host or with more workers measures it.
+fn scaled_dry(factor: f64) -> DryRunResult {
+    let mut dry = wide_dry();
+    for test in &mut dry.tests {
+        test.duration_ms = test.duration_ms.map(|ms| ms * factor);
+    }
+    dry
+}
+
 #[test]
-fn a_mutant_over_the_cap_with_no_kill_is_pending_and_gets_no_retry() {
+fn a_mutant_whose_first_stage_reaches_the_cap_is_pending_and_gets_no_retry() {
     let spawner = FakeSpawner::new(script(
         |_| wide_dry(),
-        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
+        |_, run| Ok(timed_result(run, RunStatus::Survived, 100.0)),
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
     assert_eq!(runs_of(&spawner, "m1"), [vec![tid("t1"), tid("t2")]]);
@@ -55,13 +76,74 @@ fn a_mutant_over_the_cap_with_no_kill_is_pending_and_gets_no_retry() {
             covering_tests: 3,
             tests_run: 2,
             estimated_test_ms: 228,
+            cap_ms: 100,
         })
     );
+    assert_eq!(outcome.results["m1"].duration_ms, Some(100));
     assert_eq!(
         outcome.results["m1"].covering_tests,
         [tid("t1"), tid("t2"), tid("t3")],
         "the report lists each covering test"
     );
+}
+
+#[test]
+fn a_wide_mutant_whose_stages_end_inside_the_cap_survives() {
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        |_, run| Ok(timed_result(run, RunStatus::Survived, 10.0)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+    let runs = runs_of(&spawner, "m1");
+    assert_eq!(
+        runs[..2],
+        [vec![tid("t1"), tid("t2")], vec![tid("t3")]],
+        "the first stage fits the estimate in the cap, the second gets the rest"
+    );
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert!(outcome.capped.is_empty());
+    assert_eq!(
+        runs[2..],
+        [vec![tid("t1"), tid("t2"), tid("t3")]],
+        "the survivor retry runs each covering test"
+    );
+}
+
+#[test]
+fn the_cap_decision_does_not_change_with_the_dry_run_durations() {
+    // A cap of 400 ms. With the dry-run durations times 1.5 the estimate of
+    // m1 is 342 ms, with times 3 it is 684 ms. Each mutant run takes 20 ms.
+    let config = ScheduleConfig {
+        mutant_time_cap: Some(Duration::from_millis(400)),
+        ..config(1)
+    };
+    let decide = |factor: f64| {
+        let spawner = FakeSpawner::new(script(
+            move |_| scaled_dry(factor),
+            |_, run| Ok(timed_result(run, RunStatus::Survived, 20.0)),
+        ));
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
+        (status(&outcome, "m1"), outcome.capped.len())
+    };
+    assert_eq!(decide(1.5), (MutantStatus::Survived, 0));
+    assert_eq!(decide(3.0), (MutantStatus::Survived, 0));
+}
+
+#[test]
+fn a_kill_in_a_later_stage_is_a_kill() {
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        |_, run| {
+            if run.test_ids.contains(&tid("t3")) {
+                Ok(run_result(run, RunStatus::Killed, Some(&tid("t3"))))
+            } else {
+                Ok(timed_result(run, RunStatus::Survived, 10.0))
+            }
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert!(outcome.capped.is_empty());
 }
 
 #[test]

@@ -1268,26 +1268,33 @@ with `covering`.
 
 A mutant with thousands of covering tests costs minutes when it survives,
 because a survivor runs each covering test. `--mutant-time-cap` (config key
-`mutation.mutantTimeCap`) caps the estimated test time of one mutant.
+`mutation.mutantTimeCap`) caps the measured test time of one mutant.
 
-- The estimate is 1.5 times the dry-run time of the covering tests and the
-  setup time of their test files. It is not wall time, so host load does
-  not change which mutants the cap cuts.
+- The estimate of a mutant is 1.5 times the dry-run time of its covering
+  tests and the setup time of their test files. Dry-run times grow with host
+  load and with the worker count, so the cap does not decide on the
+  estimate.
 - The default is `3m`. A `--kill-matrix` run has no default cap, because a
   capped mutant gives no complete kill evidence; an explicit value still
   applies there. A `--kill-matrix-for` run has no cap. `off` turns the cap
   off. The flag wins over the key.
 - A mutant whose estimate fits in the cap runs as before. A wider mutant runs
-  only the first tests of its run order (the killers of the run first, then
-  the fastest) whose estimate fits in the cap, at least one test.
-- A kill by one of these tests is `killed`. With `--kill-matrix`, its
-  `kill_matrix_complete` is `false`.
-- With no kill, the mutant is `pending` with
+  its covering tests in stages on one worker, in its run order (the killers
+  of the run first, then the fastest). The first stage is the tests whose
+  estimate fits in the cap, at least one test. Each next stage gets the cap
+  time that is left, converted with the ratio of measured time to estimate
+  of the stages that ran. A wider mutant does not split into parts.
+- A kill in a stage is `killed`. A mutant that runs each covering test
+  within the cap gets the status of a full run, also `survived`.
+- When the measured time of the stages reaches the cap before each covering
+  test ran, the mutant is `pending` with
   `pending_reason: "mutant-time-cap"`. It is never `survived`, because the
   tests after the cap did not run. `tests_run` gives the count of the tests
-  that ran, `covering_tests` lists each covering test, and
-  `estimated_test_ms` gives the estimate. The mutant gets no retry, and the
-  result cache and the resume journal do not store it.
+  that ran, `covering_tests` lists each covering test, `estimated_test_ms`
+  gives the estimate, `time_cap_ms` gives the cap, and `duration_ms` gives
+  the measured time. The mutant gets no retry, and the result cache and the
+  resume journal do not store it. With `--kill-matrix`, a mutant that did not
+  run each covering test has `kill_matrix_complete: false`.
 - `summary.mutant_time_capped` counts these mutants. They are part of the
   `pending` count. The completion is `partial` with the reason
   `mutant-time-cap`, and the exit code stays `0`. A CI gate that must see
@@ -1299,11 +1306,12 @@ because a survivor runs each covering test. `--mutant-time-cap` (config key
   the mutant starts. With more than one worker it can differ between two
   runs, so a capped mutant can be `killed` in one run and `pending` in the
   next. A capped kill is a real kill, and the result cache stores it.
-- A runner without a test filter runs whole test files, so the kept tests
-  grow to each test of their files.
-- A capped timeout keeps its status and its retry with the doubled timeout
-  runs the kept tests only. A capped mutant whose kept tests all failed in a
-  control run is `pending` with the cap reason, not `no_coverage`.
+- A runner without a test filter runs whole test files, so each stage grows
+  to each test of its files.
+- A timeout in a stage ends the stages. The timeout keeps its status, and its
+  retry with the doubled timeout runs the tests that ran. A capped mutant
+  whose tests that ran all failed in a control run is `pending` with the cap
+  reason, not `no_coverage`.
 - `--kill-matrix-for` ignores the cap, also an explicit value.
 - The human report adds `(N over the mutant time cap)` to the `pending`
   count. `fallow mutation export` gives a capped mutant the text `Mutant time

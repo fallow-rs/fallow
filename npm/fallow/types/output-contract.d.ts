@@ -22903,25 +22903,34 @@ prune_reason?: (string | null)
 /**
  * Why a `pending` mutant has no final status, kebab-case.
  * `sampled-out`: the `--mutants-per-line` limit left the mutant out of
- * the plan. `mutant-time-cap`: the covering tests need more test time
- * than `--mutant-time-cap`, and the tests that ran inside the cap did
- * not kill the mutant; `tests_run` and `estimated_test_ms` give the
- * cost. A mutant that the mutant limit or the time budget left out has
- * no reason.
+ * the plan. `mutant-time-cap`: the measured test time of the mutant
+ * reached `--mutant-time-cap` before each covering test ran, and the
+ * tests that ran did not kill the mutant; `tests_run`,
+ * `estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A
+ * mutant that the mutant limit or the time budget left out has no
+ * reason.
  */
 pending_reason?: (string | null)
 /**
  * The covering tests that ran for a `mutant-time-cap` mutant: the first
- * tests of its run order that fit in the cap. The length of
- * `covering_tests` is the count of all covering tests.
+ * tests of its run order that ran before the measured test time reached
+ * the cap. The length of `covering_tests` is the count of all covering
+ * tests.
  */
 tests_run?: (number | null)
 /**
  * The estimated test time of a `mutant-time-cap` mutant in
  * milliseconds: 1.5 times the dry-run time of each covering test and
- * the setup time of their test files. The cap compares this value.
+ * the setup time of their test files. A mutant whose estimate is over
+ * the cap runs its covering tests in stages. The cap compares the
+ * measured time of the stages (`duration_ms`), not this estimate.
  */
 estimated_test_ms?: (number | null)
+/**
+ * The `--mutant-time-cap` of a `mutant-time-cap` mutant in
+ * milliseconds.
+ */
+time_cap_ms?: (number | null)
 /**
  * The test that killed the mutant in this run. Absent for a kill by an
  * error outside a test.

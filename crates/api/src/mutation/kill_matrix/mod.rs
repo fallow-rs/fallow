@@ -374,6 +374,7 @@ mod tests {
             pending_reason: None,
             tests_run: None,
             estimated_test_ms: None,
+            time_cap_ms: None,
             killed_by: killers.first().map(|s| (*s).to_owned()),
             killing_tests: killers.iter().map(|s| (*s).to_owned()).collect(),
             kill_matrix_complete: true,

@@ -428,6 +428,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         pending_reason: None,
         tests_run: None,
         estimated_test_ms: None,
+        time_cap_ms: None,
         killed_by: (status == MutantStatus::Killed).then(|| "test/a.test.ts::adds".to_owned()),
         covering_tests: if matches!(status, MutantStatus::Survived | MutantStatus::Killed) {
             vec![

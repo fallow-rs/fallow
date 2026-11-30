@@ -185,6 +185,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         pending_reason: pending_reason(mutant),
         tests_run: None,
         estimated_test_ms: None,
+        time_cap_ms: None,
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
         killed_by: None,
@@ -219,6 +220,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             pending_reason: capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned()),
             tests_run: capped.map(|capped| capped.tests_run),
             estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
+            time_cap_ms: capped.map(|capped| capped.cap_ms),
             killing_tests: result.killing_tests.clone(),
             kill_matrix_complete: result.kill_matrix_complete,
             killed_by: result.killed_by.clone(),
@@ -798,6 +800,7 @@ mod tests {
                 covering_tests: 40,
                 tests_run: 12,
                 estimated_test_ms: 600_000,
+                cap_ms: 180_000,
             },
         );
         let results = mutant_results(&plan, Some(&outcome));
@@ -807,6 +810,7 @@ mod tests {
         );
         assert_eq!(results[1].tests_run, Some(12));
         assert_eq!(results[1].estimated_test_ms, Some(600_000));
+        assert_eq!(results[1].time_cap_ms, Some(180_000));
         assert_eq!(results[0].pending_reason, None);
         let summary = fallow_output::MutationSummary::from_results(&results);
         assert_eq!(summary.mutant_time_capped, 1);

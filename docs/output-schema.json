@@ -35177,21 +35177,28 @@
             "string",
             "null"
           ],
-          "description": "Why a `pending` mutant has no final status, kebab-case.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the covering tests need more test time\nthan `--mutant-time-cap`, and the tests that ran inside the cap did\nnot kill the mutant; `tests_run` and `estimated_test_ms` give the\ncost. A mutant that the mutant limit or the time budget left out has\nno reason."
+          "description": "Why a `pending` mutant has no final status, kebab-case.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the measured test time of the mutant\nreached `--mutant-time-cap` before each covering test ran, and the\ntests that ran did not kill the mutant; `tests_run`,\n`estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A\nmutant that the mutant limit or the time budget left out has no\nreason."
         },
         "tests_run": {
           "type": [
             "integer",
             "null"
           ],
-          "description": "The covering tests that ran for a `mutant-time-cap` mutant: the first\ntests of its run order that fit in the cap. The length of\n`covering_tests` is the count of all covering tests."
+          "description": "The covering tests that ran for a `mutant-time-cap` mutant: the first\ntests of its run order that ran before the measured test time reached\nthe cap. The length of `covering_tests` is the count of all covering\ntests."
         },
         "estimated_test_ms": {
           "type": [
             "integer",
             "null"
           ],
-          "description": "The estimated test time of a `mutant-time-cap` mutant in\nmilliseconds: 1.5 times the dry-run time of each covering test and\nthe setup time of their test files. The cap compares this value."
+          "description": "The estimated test time of a `mutant-time-cap` mutant in\nmilliseconds: 1.5 times the dry-run time of each covering test and\nthe setup time of their test files. A mutant whose estimate is over\nthe cap runs its covering tests in stages. The cap compares the\nmeasured time of the stages (`duration_ms`), not this estimate."
+        },
+        "time_cap_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The `--mutant-time-cap` of a `mutant-time-cap` mutant in\nmilliseconds."
         },
         "killed_by": {
           "type": [
