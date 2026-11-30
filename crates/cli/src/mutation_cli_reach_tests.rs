@@ -186,3 +186,21 @@ fn the_disabled_and_check_lines_keep_their_text() {
         "Reach selection check: 1 wrong drop, for example test/d0.test.ts covers mutant m1.",
     );
 }
+
+#[test]
+fn a_check_run_that_dropped_no_file_keeps_the_check_line() {
+    let mut check = reach(0, &[("no-record", 7)], 7);
+    check.mode = MutationReachSelectionMode::Check;
+    assert_line(
+        check,
+        "Reach selection check: no dropped test file covers a mutant (0 of 7 test files dropped).",
+    );
+}
+
+#[test]
+fn a_missing_record_that_is_not_the_largest_reason_is_one_of_the_other_reasons() {
+    assert_line(
+        reach(0, &[("no-record", 2), ("changed-skeleton", 5)], 2),
+        "Reach selection: kept all 7 test files (changed top-level code or imports: 5, and 2 for other reasons).",
+    );
+}

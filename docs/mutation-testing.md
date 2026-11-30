@@ -2319,8 +2319,8 @@ example Vitest with `isolate: false`, gives no record
 ### Status
 
 The setting is off by default. It is a rule with a soundness argument (see
-"Rule"). Code review found and fixed wrong drops in the rule that the
-differential check on real commits did not show. A wrong drop removes a
+"Rule"). The rule is new, and earlier versions of it had wrong drops that
+the differential check on real commits did not show. A wrong drop removes a
 covering test, so the run can report a mutant that a test kills as
 `survived`.
 
@@ -2586,12 +2586,12 @@ A run reads the record from `dry-runs.json` in `<cache dir>/mutation`, so a
 CI job must restore that file to leave out test files. A cold cache gives only
 `no-record` reasons, and the run dry-runs each file, with no error.
 
-- The GitHub Action restores `results.json` and `dry-runs.json`. It takes
-  the newest cache entry with the same lockfiles and runner config files that
-  the run can read, which includes the entries of the default branch. It
-  saves a new entry after each run. It does not save an entry for a pull
-  request from a fork, so each push of a fork pull request reads only the
-  records of other runs, never a record of its own.
+- The GitHub Action restores `results.json` and `dry-runs.json` from the
+  newest cache entry of the same lockfiles and runner config files. A pull
+  request can read its own entries and the entries of the default branch.
+  The action saves a new entry after each run that is not refused or
+  skipped. It does not save an entry for a pull request from a fork, so a
+  fork pull request never reads a record of its own earlier pushes.
 - The GitLab template caches `.fallow/` under the key
   `fallow-${CI_COMMIT_REF_SLUG}-${CI_JOB_NAME_SLUG}`, with no fallback key.
   The key is per ref, so a merge request pipeline gets only the record of
@@ -2646,7 +2646,8 @@ outcome journal keeps them.
   this case.
 - The entry probes of `--reach-selection on` and `check` are part of the run
   files, so a journal of a run with `off` does not match a run with `on` or
-  `check`, and the reverse.
+  `check`, and the reverse. A run of kill matrix targets has no probes, so
+  the mode does not change its journal.
 - A journal result whose key does not match the key of this run is
   rejected, for example after a change to a covering test file. The result
   is not reused from the journal. The mutant runs again, or its status comes
