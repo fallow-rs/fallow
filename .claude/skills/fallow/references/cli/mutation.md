@@ -74,4 +74,9 @@ fallow mutation test-run --base main -- npx vitest run   # the test step, Vitest
 fallow mutation --base main --format json --quiet        # the mutation step, same scope, same workspace
 ```
 
-The Vitest config needs `plugins: [fallowMutation()]` from `fallow/vitest`; the plugin does nothing in each other run. The wrapper exits with the exit code of the test command. When it cannot plan, it prints one line and runs the command without the plan. The mutation step then reads the facts by itself, and `cache.test_run` gives `used`, `fell_back`, `fallback_reasons` and `refused`. Do not add the wrapper to a test step that runs in another job, with `--shard`, `-t`, `--no-isolate` or watch mode: those runs give no facts.
+The project needs `fallow` in `devDependencies` (the version of the CLI) and `plugins: [fallowMutation()]` from `fallow/vitest` in the Vitest config; the plugin does nothing in each other run. The wrapper exits with the exit code of the test command. When it cannot plan, it prints one line and runs the command without the plan. Use it in a CI job in which the next step runs `fallow mutation`, not for a local test run.
+
+- Give both steps the same scope flags; in CI use the same ref string in both steps.
+- `cache.test_run` absent means that no test step planned this scope or another scope of this commit.
+- Read `cache.test_run.refused` first. When it is set, `fallback_reasons` holds that value for each file. `no-facts`: the Vitest config did not load the plugin, or the variable did not reach Vitest. `other-scope`: the scope flags differ.
+- Runs with `--shard`, `-t`, `--no-isolate`, watch mode or a Vitest command-line option that can change the tests give no facts.
