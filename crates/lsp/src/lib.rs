@@ -1146,12 +1146,21 @@ impl FallowLspServer {
     }
 
     /// Clear the published findings and the kept results while
-    /// `requireConfigFile` stops the runs. The first skip logs the reason.
+    /// `requireConfigFile` stops the runs. A client with a summary of the
+    /// cleared results gets an empty `fallow/analysisComplete`. The first
+    /// skip logs the reason.
     async fn withdraw_for_missing_config(&self) {
         let version_snapshot = self.snapshot_document_versions().await;
         self.publish_collected_diagnostics(FxHashMap::default(), &version_snapshot)
             .await;
         if self.analysis.write().await.take().is_some() {
+            let empty = analysis_complete_params(AnalysisCompleteInput::new(
+                &fallow_api::EditorAnalysisResults::default(),
+                &fallow_api::EditorDuplicationReport::default(),
+            ));
+            self.client
+                .send_notification::<AnalysisComplete>(empty)
+                .await;
             self.spawn_code_lens_refresh();
         }
         if !self.logged_missing_config.swap(true, Ordering::SeqCst) {

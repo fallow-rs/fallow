@@ -130,10 +130,12 @@ worktree. To get diagnostics only in projects that use Fallow, set
 
 With this option, the server publishes no diagnostics while the worktree has
 no Fallow config file. It accepts the config file names that the Fallow CLI
-finds (for example `.fallowrc.json` or `fallow.toml`), also in a parent
-directory up to the repository root. A `configPath` initialization option
-also counts. When you add or remove a config file, the server starts or stops
-the diagnostics without a restart. The option is off by default.
+finds (for example `.fallowrc.json` or `fallow.toml`), in the worktree root or
+in a parent directory up to the repository root. A config file in a
+subdirectory, such as one package of a monorepo, does not count. A
+`configPath` initialization option also counts. When you add or remove a
+config file in the worktree, the server starts or stops the diagnostics
+without a restart. The option is off by default.
 
 ### Inline complexity
 

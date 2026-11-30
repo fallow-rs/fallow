@@ -209,8 +209,10 @@ lifecycle behavior.
 - `initializationOptions.requireConfigFile` (off by default) stops each run
   while the workspace root has no `configPath` and
   `find_config_file` of the engine finds no config file. A stopped run
-  clears the published findings and the kept results, and the first one logs
-  the reason. A watched config file event starts a new run, so a created
+  clears the published findings and the kept results, sends an empty
+  `fallow/analysisComplete` when it cleared results, and the first one logs
+  the reason. The check looks only at the root and its parents, as the
+  config load of the run does. A watched config file event starts a new run, so a created
   config file starts the diagnostics. The prewarm also checks the option.
 - `initializationOptions.prewarm` (off by default) parses the project at
   `initialized` into the kept sessions, so the first run parses nothing. It

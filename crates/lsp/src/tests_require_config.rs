@@ -54,6 +54,23 @@ async fn next_signal(socket: &mut tower_lsp_server::ClientSocket, uri: &str) -> 
     }
 }
 
+async fn next_analysis_complete_total(
+    socket: &mut tower_lsp_server::ClientSocket,
+) -> Option<usize> {
+    loop {
+        let Ok(Some(message)) = tokio::time::timeout(Duration::from_secs(20), socket.next()).await
+        else {
+            return None;
+        };
+        if message.method() == "fallow/analysisComplete" {
+            let params: protocol::AnalysisCompleteParams =
+                serde_json::from_value(message.params().cloned().unwrap_or_default())
+                    .expect("analysisComplete params parse");
+            return Some(params.total_issues);
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn require_config_file_publishes_only_while_a_config_file_exists() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -131,6 +148,15 @@ async fn require_config_file_publishes_only_while_a_config_file_exists() {
         next_signal(&mut socket, &source_uri_text).await,
         Signal::NoFinding,
         "a deleted config file must clear the published findings",
+    );
+    assert_eq!(
+        next_analysis_complete_total(&mut socket).await,
+        Some(0),
+        "a client summary of the cleared run must drop to zero",
+    );
+    assert!(
+        backend.analysis.read().await.is_none(),
+        "hover and code lens must not read the results of the cleared run",
     );
 }
 
