@@ -446,6 +446,7 @@ fn make_clone_group_with_fragment(
                 start_col: 0,
                 end_col: 0,
                 fragment: fragment.to_string(),
+                added: None,
             })
             .collect(),
         token_count: 50,

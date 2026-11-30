@@ -138,6 +138,7 @@ fn clone_report(
             end_col: 1,
             fragment: clone_fragment(lines, crlf),
             is_symlink: false,
+            added: None,
         })
         .collect();
     DuplicationReport {

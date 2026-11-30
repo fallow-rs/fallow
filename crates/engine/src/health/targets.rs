@@ -1195,22 +1195,20 @@ mod tests {
             clone_groups: vec![duplicates::CloneGroup {
                 instances: vec![
                     duplicates::CloneInstance {
-                        is_symlink: false,
                         file: "/src/a.ts".into(),
                         start_line: 1,
                         end_line: 5,
-                        start_col: 0,
                         end_col: 1,
                         fragment: "const value = call();".into(),
+                        ..Default::default()
                     },
                     duplicates::CloneInstance {
-                        is_symlink: false,
                         file: "/src/b.ts".into(),
                         start_line: 20,
                         end_line: 24,
-                        start_col: 0,
                         end_col: 1,
                         fragment: "const value = call();".into(),
+                        ..Default::default()
                     },
                 ],
                 token_count: 8,

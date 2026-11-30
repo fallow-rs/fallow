@@ -450,6 +450,7 @@ mod tests {
                         start_col: 0,
                         end_col: 20,
                         fragment: "duplicated code".to_string(),
+                        added: None,
                     },
                     CloneInstance {
                         is_symlink: false,
@@ -459,6 +460,7 @@ mod tests {
                         start_col: 4,
                         end_col: 24,
                         fragment: "duplicated code".to_string(),
+                        added: None,
                     },
                 ],
                 token_count: 50,
@@ -530,6 +532,7 @@ mod tests {
                     start_col: 0,
                     end_col: 10,
                     fragment: "code".to_string(),
+                    added: None,
                 }],
                 token_count: 20,
                 line_count: 5,

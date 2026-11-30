@@ -1333,13 +1333,11 @@ mod tests {
 
     fn instance(file: &str, start: usize, end: usize) -> CloneInstance {
         CloneInstance {
-            is_symlink: false,
             file: PathBuf::from(file),
             start_line: start,
             end_line: end,
-            start_col: 0,
-            end_col: 0,
             fragment: format!("const cloneBody = {file:?};"),
+            ..Default::default()
         }
     }
 

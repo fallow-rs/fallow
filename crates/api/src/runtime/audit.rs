@@ -120,25 +120,11 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
     };
 
     let mut head = analyses.subanalyses;
-    if outcome.base_snapshot.is_some()
-        && let Some(duplication) = head.duplication.as_mut()
-    {
-        for ((group, introduced), demoted) in duplication
-            .output
-            .report
-            .clone_groups
-            .iter_mut()
-            .zip(outcome.comparison.dupes.introduced())
-            .zip(outcome.comparison.dupes.demoted())
-        {
-            group.introduced = Some(AuditIntroduced(introduced));
-            group.demotion_reason = demoted.then_some(crate::CloneDemotionReason::NoAddedLines);
-        }
-        outcome
-            .comparison
-            .dupe_regions
-            .annotate_payload(&mut duplication.output.report);
-    }
+    let base = outcome
+        .base_snapshot
+        .is_some()
+        .then_some(&outcome.comparison);
+    annotate_audit_duplication(head.duplication.as_mut(), base, config);
     let next_steps = audit_next_steps(head.dead_code.as_ref(), head.complexity.as_ref());
     let base_snapshot = crate::audit_run::programmatic_base_snapshot(&outcome);
 
@@ -421,6 +407,37 @@ fn reject_empty_selection(options: &AuditOptions) -> ProgrammaticResult<()> {
         );
     }
     Ok(())
+}
+
+/// Set the audit fields of each clone group: the `introduced-clone-group`
+/// severity, and with a base comparison, the introduced flag, the demotion
+/// reason, the region and the instance `added` marks.
+fn annotate_audit_duplication(
+    duplication: Option<&mut crate::DuplicationProgrammaticOutput>,
+    base: Option<&crate::audit_keys::AuditComparison>,
+    config: &ResolvedConfig,
+) {
+    let Some(duplication) = duplication else {
+        return;
+    };
+    let report = &mut duplication.output.report;
+    for finding in &mut report.clone_groups {
+        finding.effective_severity =
+            crate::audit_run::clone_group_effective_severity(config, &finding.group);
+    }
+    let Some(comparison) = base else {
+        return;
+    };
+    for ((group, introduced), demoted) in report
+        .clone_groups
+        .iter_mut()
+        .zip(comparison.dupes.introduced())
+        .zip(comparison.dupes.demoted())
+    {
+        group.introduced = Some(AuditIntroduced(introduced));
+        group.demotion_reason = demoted.then_some(crate::CloneDemotionReason::NoAddedLines);
+    }
+    comparison.dupe_regions.annotate_payload(report);
 }
 
 /// The typed audit cannot apply the health and duplication baselines of the

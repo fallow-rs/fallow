@@ -1315,6 +1315,7 @@ fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
                 start_col: 0,
                 end_col: 80,
                 fragment: fragment.to_string(),
+                added: None,
             })
             .collect(),
         token_count: 10,

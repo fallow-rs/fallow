@@ -26,6 +26,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "const a = 1;".to_string(),
+                    added: None,
                 }],
                 token_count: 8,
                 line_count: 4,

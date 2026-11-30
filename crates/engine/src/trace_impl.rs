@@ -2931,22 +2931,18 @@ mod tests {
             clone_groups: vec![CloneGroup {
                 instances: vec![
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/a.ts"),
                         start_line: 10,
                         end_line: 20,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "fn foo() {}".to_string(),
+                        ..Default::default()
                     },
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/b.ts"),
                         start_line: 5,
                         end_line: 15,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "fn foo() {}".to_string(),
+                        ..Default::default()
                     },
                 ],
                 token_count: 60,
@@ -2987,22 +2983,18 @@ mod tests {
             clone_groups: vec![CloneGroup {
                 instances: vec![
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/a.ts"),
                         start_line: 10,
                         end_line: 20,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "fn buildInvoice() {}".to_string(),
+                        ..Default::default()
                     },
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/b.ts"),
                         start_line: 5,
                         end_line: 15,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "fn buildInvoice() {}".to_string(),
+                        ..Default::default()
                     },
                 ],
                 token_count: 60,
@@ -3031,13 +3023,11 @@ mod tests {
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
                 instances: vec![CloneInstance {
-                    is_symlink: false,
                     file: PathBuf::from("/project/src/a.ts"),
                     start_line: 10,
                     end_line: 20,
-                    start_col: 0,
-                    end_col: 0,
                     fragment: "fn foo() {}".to_string(),
+                    ..Default::default()
                 }],
                 token_count: 60,
                 line_count: 11,
@@ -3072,22 +3062,18 @@ mod tests {
             clone_groups: vec![CloneGroup {
                 instances: vec![
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/a.ts"),
                         start_line: 10,
                         end_line: 20,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "code".to_string(),
+                        ..Default::default()
                     },
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/b.ts"),
                         start_line: 1,
                         end_line: 11,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "code".to_string(),
+                        ..Default::default()
                     },
                 ],
                 token_count: 50,
@@ -3136,22 +3122,18 @@ mod tests {
             clone_groups: vec![CloneGroup {
                 instances: vec![
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/a.ts"),
                         start_line: 1,
                         end_line: 10,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "code".to_string(),
+                        ..Default::default()
                     },
                     CloneInstance {
-                        is_symlink: false,
                         file: PathBuf::from("/project/src/b.ts"),
                         start_line: 1,
                         end_line: 10,
-                        start_col: 0,
-                        end_col: 0,
                         fragment: "code".to_string(),
+                        ..Default::default()
                     },
                 ],
                 token_count: 50,

@@ -760,6 +760,7 @@ mod tests {
             start_col: 0,
             end_col: 0,
             fragment: String::new(),
+            added: None,
         }
     }
 

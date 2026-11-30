@@ -36,6 +36,7 @@ mod audit_worsened;
 mod baseline_staleness;
 mod check;
 mod ci_output;
+mod clone_sarif_grade;
 mod codeclimate;
 mod coverage_envelopes;
 mod dead_code_sarif;
@@ -184,6 +185,9 @@ pub use ci_output::{
     render_pr_comment_with_verdict, render_review_comment_for_group, render_review_envelope,
     render_review_envelope_with_conclusion, render_scoped_review_envelope,
     render_scoped_review_envelope_with_conclusion, summary_label,
+};
+pub use clone_sarif_grade::{
+    CloneGroupSarifGrade, audit_clone_sarif_grades, audit_gate_is_new_only,
 };
 pub use codeclimate::{
     CodeClimateAnnotationField, CodeClimateIssue, CodeClimateIssueInput, CodeClimateIssueKind,

@@ -7,6 +7,7 @@ use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig, Sever
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::module_graph::relative_key_path;
 use fallow_types::duplicates::CloneGroup;
+use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::FxHashSet;
 
 use super::clone_regions::{
@@ -422,6 +423,20 @@ fn clone_group_severity(config: &ResolvedConfig, group: &CloneGroup) -> Severity
             Severity::Off => 0,
         })
         .unwrap_or(config.rules.introduced_clone_group)
+}
+
+/// The `introduced-clone-group` severity of one clone group as the wire value
+/// of its `effective_severity` field. `None` when the rule is `off`.
+#[must_use]
+pub fn clone_group_effective_severity(
+    config: &ResolvedConfig,
+    group: &CloneGroup,
+) -> Option<EffectiveSeverity> {
+    match clone_group_severity(config, group) {
+        Severity::Error => Some(EffectiveSeverity::Error),
+        Severity::Warn => Some(EffectiveSeverity::Warn),
+        Severity::Off => None,
+    }
 }
 
 /// Attribution counts, verdict and summary of one comparison.

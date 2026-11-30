@@ -6347,6 +6347,13 @@
         "is_symlink": {
           "type": "boolean",
           "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplicates.ignoreSymlinks` (or\n`fallow dupes --ignore-symlinks`) removes these instances."
+        },
+        "added": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Set only by `fallow audit` with a base, on each instance of a clone\ngroup whose key the base does not have: whether the change added a\nline inside the instance. A consumer anchors an introduced clone group\non an instance with `true`, the new copy. An old copy that the change\nedited is also `true`. Omitted everywhere else, and when the path of\nthe instance does not map into the diff."
         }
       },
       "required": [
@@ -11065,6 +11072,13 @@
           "type": "boolean",
           "description": "Whether the file path is a symlink, or lies under a symlinked\ndirectory, inside the project root. Omitted when `false`.\n\nA clone with a symlinked instance can be the same file under two\npaths, not copied code. `duplicates.ignoreSymlinks` (or\n`fallow dupes --ignore-symlinks`) removes these instances."
         },
+        "added": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Set only by `fallow audit` with a base, on each instance of a clone\ngroup whose key the base does not have: whether the change added a\nline inside the instance. A consumer anchors an introduced clone group\non an instance with `true`, the new copy. An old copy that the change\nedited is also `true`. Omitted everywhere else, and when the path of\nthe instance does not map into the diff."
+        },
         "owner": {
           "type": "string",
           "description": "Resolver key for this specific instance (per-instance, not the\ngroup-level largest-owner)."
@@ -13415,6 +13429,17 @@
             "null"
           ],
           "description": "Set only by `fallow audit` with a base: the index of the region of\nthis group in `clone_regions[]`."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set only by `fallow audit`: the `introduced-clone-group` severity that\napplies to this group. With `overrides`, the rule resolves for the\nfile of each instance, and the most severe result applies. A group\nthat counts for the verdict fails the audit when it is `error`.\nOmitted when the rule is `off`."
         }
       },
       "required": [
@@ -40635,6 +40660,13 @@
         "end_line": {
           "type": "integer",
           "description": "1-based last line, inclusive."
+        },
+        "added": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the change added a line inside a member instance of the\nspan: the `added` mark of those instances in `clone_groups[]`.\nOmitted when no member instance in the span has the mark."
         }
       },
       "required": [

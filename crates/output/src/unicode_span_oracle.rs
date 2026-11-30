@@ -153,6 +153,7 @@ proptest! {
             end_col: line.len(),
             fragment: String::new(),
             is_symlink: false,
+            added: None,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {

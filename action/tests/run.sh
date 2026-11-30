@@ -1908,6 +1908,18 @@ assert_contains "$OUT_AUDIT" "css-selector-complexity" "audit: lists styling rul
 assert_contains "$OUT_AUDIT" "src/styles.css:4" "audit: lists styling location"
 assert_contains "$OUT_AUDIT" "1 introduced clone region demoted to inherited" "audit: shows demotion footnote"
 
+OUT_AUDIT_NEW_COPY=$(jq -n '{
+  command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
+  summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 1},
+  attribution: {gate: "new-only", dead_code_introduced: 0, dead_code_inherited: 0, complexity_introduced: 0, complexity_inherited: 0, duplication_introduced: 1, duplication_inherited: 0},
+  duplication: {clone_groups: [{line_count: 9, token_count: 80, introduced: true, instances: [
+    {file: "src/a.ts", start_line: 1, end_line: 9, added: false},
+    {file: "src/b.ts", start_line: 3, end_line: 11, added: true}
+  ]}]}
+}' | jq -r -f "$JQ_DIR/summary-audit.jq" 2>&1)
+assert_contains "$OUT_AUDIT_NEW_COPY" "src/b.ts:3" "audit: a clone row points at the instance with an added line"
+assert_not_contains "$OUT_AUDIT_NEW_COPY" "src/a.ts:1\`" "audit: a clone row does not point at the old copy"
+
 OUT_AUDIT_STYLE_NEW=$(jq -n '{
   command: "audit", verdict: "fail", changed_files_count: 1, elapsed_ms: 4,
   summary: {dead_code_issues: 0, complexity_findings: 0, duplication_clone_groups: 0},

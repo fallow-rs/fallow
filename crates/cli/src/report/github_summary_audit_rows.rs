@@ -151,3 +151,13 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
         ));
     }
 }
+
+/// The instance that a clone row of the audit points at: the first instance
+/// that holds an added line, the new copy, or else the first instance.
+pub(super) fn clone_row_anchor<'a>(instances: &[&'a Value]) -> Option<&'a Value> {
+    instances
+        .iter()
+        .find(|instance| instance.get("added").and_then(Value::as_bool) == Some(true))
+        .or_else(|| instances.first())
+        .copied()
+}

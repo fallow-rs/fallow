@@ -236,6 +236,7 @@ impl CloneRange<'_> {
             end_col: self.end.column,
             fragment: self.file.file_tokens.source[self.start.offset..self.end.offset].to_owned(),
             is_symlink: false,
+            added: None,
         }
     }
 }
@@ -820,6 +821,7 @@ mod tests {
                     start_col: 0,
                     end_col: 0,
                     fragment: String::new(),
+                    added: None,
                 })
                 .collect(),
             token_count,

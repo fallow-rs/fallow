@@ -1391,7 +1391,11 @@ fn build_audit_duplication_json(
     result: &AuditResult,
     dupes: &crate::dupes::DupesResult,
 ) -> Result<serde_json::Value, ExitCode> {
-    let payload = DupesReportPayload::from_report(&dupes.report);
+    let mut payload = DupesReportPayload::from_report(&dupes.report);
+    for finding in &mut payload.clone_groups {
+        finding.effective_severity =
+            fallow_api::audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
+    }
     match serde_json::to_value(&payload) {
         Ok(mut json) => {
             let root_prefix = format!("{}/", dupes.config.root.display());
@@ -1498,6 +1502,22 @@ fn audit_next_steps(result: &AuditResult) -> Vec<fallow_types::output::NextStep>
     fallow_output::build_audit_next_steps(&input)
 }
 
+/// The SARIF grade of each audit clone group. The grade reads the same JSON
+/// fields that `fallow report --from` reads from a saved audit, so both give
+/// the same levels.
+fn audit_clone_sarif_grades(
+    result: &AuditResult,
+    dupes: &crate::dupes::DupesResult,
+) -> Vec<fallow_output::CloneGroupSarifGrade> {
+    let Ok(duplication) = build_audit_duplication_json(result, dupes) else {
+        return Vec::new();
+    };
+    fallow_output::audit_clone_sarif_grades(
+        &duplication,
+        matches!(result.attribution.gate, AuditGate::NewOnly),
+    )
+}
+
 fn print_audit_sarif(result: &AuditResult) -> ExitCode {
     let check_sarif = result.check.as_ref().map(|check| {
         let mut sarif =
@@ -1510,12 +1530,20 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .health
         .as_ref()
         .map(|health| report::api_health_sarif_document(&health.report, &health.config.root));
+    let clone_grades = result
+        .dupes
+        .as_ref()
+        .map(|dupes| audit_clone_sarif_grades(result, dupes))
+        .unwrap_or_default();
     let combined = fallow_api::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
         duplication: result
             .dupes
             .as_ref()
-            .map(|dupes| report::api_duplication_sarif_input(&dupes.report, &dupes.config.root)),
+            .map(|dupes| fallow_output::DuplicationSarifInput {
+                audit: Some(&clone_grades),
+                ..report::api_duplication_sarif_input(&dupes.report, &dupes.config.root)
+            }),
         health: health_sarif.as_ref(),
         diff_risk: Some(&result.diff_risk),
     });
