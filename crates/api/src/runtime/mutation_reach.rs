@@ -6,14 +6,20 @@ use std::sync::Arc;
 
 use fallow_engine::mutation::MutationPlan;
 use fallow_output::{
-    MutationReachSelectionMode, MutationReachSelectionOutput, MutationReachViolation,
+    MutationKeptByOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
+    MutationReachViolation,
 };
 use rustc_hash::FxHashSet;
 
 use crate::mutation::ReachSelectionMode;
 use crate::mutation::dry_run_cache::{DryRunCache, ReachFacts};
 use crate::mutation::run_dir::RunFile;
-use crate::mutation::scheduler::{ReachConfig, ReachLookup, ScheduleIssue, ScheduleOutcome};
+use crate::mutation::scheduler::{
+    KeptBy, ReachConfig, ReachLookup, ScheduleIssue, ScheduleOutcome,
+};
+
+/// The most entries of `kept_by` in the report.
+const MAX_KEPT_BY: usize = 50;
 
 /// The instrumented files of `plan` as the run directory takes them. A plan
 /// with probes gives the probed code of each file with a mutant, and a
@@ -120,6 +126,8 @@ pub(super) fn finish(
             dropped: 0,
             dropped_files: Vec::new(),
             kept: std::collections::BTreeMap::new(),
+            kept_by: Vec::new(),
+            kept_by_omitted: 0,
             recorded: 0,
             violations: Vec::new(),
         });
@@ -133,12 +141,15 @@ pub(super) fn finish(
     } else {
         Vec::new()
     };
+    let (kept_by, kept_by_omitted) = kept_by_output(&reach.selection.kept_by);
     let output = MutationReachSelectionOutput {
         mode,
         disabled: reach.selection.disabled.map(str::to_owned),
         dropped: reach.selection.dropped.len(),
         dropped_files: reach.selection.dropped.clone(),
         kept: reach.selection.kept.clone(),
+        kept_by,
+        kept_by_omitted,
         recorded,
         violations,
     };
@@ -156,6 +167,30 @@ pub(super) fn finish(
         });
     }
     Some(output)
+}
+
+/// The first [`MAX_KEPT_BY`] causes of the sorted `kept_by`, and the count
+/// of test files of the other causes.
+fn kept_by_output(kept_by: &[(KeptBy, usize)]) -> (Vec<MutationKeptByOutput>, usize) {
+    let omitted = kept_by
+        .iter()
+        .skip(MAX_KEPT_BY)
+        .map(|(_, count)| count)
+        .sum();
+    let listed = kept_by
+        .iter()
+        .take(MAX_KEPT_BY)
+        .map(|(item, count)| MutationKeptByOutput {
+            reason: item.reason.to_owned(),
+            file: item.file.clone(),
+            name: item.name.clone(),
+            via: item.via.clone(),
+            rule: item.rule.map(str::to_owned),
+            mutant_id: item.mutant_id.clone(),
+            count: *count,
+        })
+        .collect();
+    (listed, omitted)
 }
 
 /// Each mutant that a test of a `dropped` file covers, sorted. For a static
@@ -194,4 +229,33 @@ fn violations(dropped: &[String], outcome: &ScheduleOutcome) -> Vec<MutationReac
     });
     violations.dedup();
     violations
+}
+
+#[cfg(test)]
+mod kept_by_tests {
+    use super::*;
+
+    #[test]
+    fn the_report_lists_the_first_causes_and_counts_the_files_of_the_rest() {
+        let kept_by: Vec<(KeptBy, usize)> = (0..MAX_KEPT_BY + 2)
+            .map(|index| {
+                let item = KeptBy {
+                    reason: "changed-skeleton",
+                    file: format!("src/f{index:03}.ts"),
+                    ..KeptBy::default()
+                };
+                (item, if index < MAX_KEPT_BY { 3 } else { 2 })
+            })
+            .collect();
+        let (listed, omitted) = kept_by_output(&kept_by);
+        assert_eq!(listed.len(), MAX_KEPT_BY);
+        assert_eq!(listed[0].file, "src/f000.ts");
+        assert_eq!(omitted, 4);
+        let total: usize = kept_by.iter().map(|(_, count)| count).sum();
+        assert_eq!(
+            listed.iter().map(|entry| entry.count).sum::<usize>() + omitted,
+            total
+        );
+        assert_eq!(kept_by_output(&kept_by[..3]).1, 0);
+    }
 }

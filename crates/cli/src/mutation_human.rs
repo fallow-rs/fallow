@@ -845,13 +845,13 @@ const KEPT_REASON_TEXTS: [(&str, &str); 13] = [
     ),
 ];
 
-/// The position of a kept reason in `KEPT_REASON_TEXTS`. An unknown reason
-/// comes after each known one.
+/// The position of a kept reason in the order of the report. An unknown
+/// reason comes after each known one.
 fn kept_reason_rank(reason: &str) -> usize {
-    KEPT_REASON_TEXTS
+    fallow_output::MUTATION_KEEP_REASONS
         .iter()
-        .position(|(code, _)| *code == reason)
-        .unwrap_or(KEPT_REASON_TEXTS.len())
+        .position(|code| *code == reason)
+        .unwrap_or(fallow_output::MUTATION_KEEP_REASONS.len())
 }
 
 /// The plain words of a kept reason. An unknown reason prints its code.
@@ -907,9 +907,39 @@ fn kept_all_text(reach: &MutationReachSelectionOutput, total: usize) -> String {
         String::new()
     };
     format!(
-        "Reach selection: kept {scope} ({}: {count}{rest}).",
-        kept_reason_text(reason)
+        "Reach selection: kept {scope} ({}: {count}{rest}).{}",
+        kept_reason_text(reason),
+        top_cause_text(reach)
     )
+}
+
+/// The first entry of `kept_by`, after a space, or nothing when the report
+/// has no entry. For example `Top cause: changed-binding: src/m.ts x via
+/// src/lazy.ts (249 test files).`
+fn top_cause_text(reach: &MutationReachSelectionOutput) -> String {
+    let Some(top) = reach.kept_by.first() else {
+        return String::new();
+    };
+    let mut text = format!(" Top cause: {}: {}", top.reason, top.file);
+    if let Some(name) = &top.name {
+        let _ = write!(text, " {name}");
+    }
+    if let Some(mutant_id) = &top.mutant_id {
+        let _ = write!(text, " mutant {mutant_id}");
+    }
+    if let Some(via) = &top.via {
+        let _ = write!(text, " via {via}");
+    }
+    if let Some(rule) = &top.rule {
+        let _ = write!(text, " by rule {rule}");
+    }
+    let _ = write!(
+        text,
+        " ({} {}). Pass --format json to see each cause in kept_by.",
+        top.count,
+        plural(top.count, "test file", "test files")
+    );
+    text
 }
 
 fn reach_text(reach: &MutationReachSelectionOutput) -> String {
@@ -1641,4 +1671,16 @@ fn write_replay(out: &mut String, replay: &MutationReplayOutput) {
         "Replay contract {}: the clock starts at {} ms and moves 1 ms at each read, Math.random seed {}, a new worker for each call, {} ms call limit.",
         replay.contract_version, replay.clock_ms, replay.seed, replay.call_timeout_ms
     );
+}
+
+#[cfg(test)]
+mod reason_order_tests {
+    #[test]
+    fn the_reason_texts_follow_the_order_of_the_report() {
+        let codes: Vec<&str> = super::KEPT_REASON_TEXTS
+            .iter()
+            .map(|(code, _)| *code)
+            .collect();
+        assert_eq!(codes, fallow_output::MUTATION_KEEP_REASONS);
+    }
 }

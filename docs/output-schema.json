@@ -41194,6 +41194,17 @@
           },
           "description": "The count of test files that stayed in the dry run, for each reason:\n`no-record`, `environment`, `runner-config-changed`, `new-reach-file`,\n`unknown-loaded-file`,\n`changed-file-without-probes`, `changed-skeleton`,\n`changed-entered-function`, `changed-binding`, `mutant-in-loaded-code`,\n`loads-mutated-declarator`,\n`mutant-in-entered-function` and `mutant-in-file-without-probes`."
         },
+        "kept_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationKeptByOutput"
+          },
+          "description": "The changed item that kept test files, for each first cause. The\nselection stops at the first check that fails for a test file, so a\ntest file that two changes keep counts only under the first. The list\nis sorted by `count` from high to low, then by the order of the\nreasons of `kept` above (not by name), then by `file` and `name`. It\nholds at most 50 entries. A reason without a changed item\n(`no-record`, `environment`, `runner-config-changed`,\n`unknown-loaded-file`) has no entry, so an empty or a short list next\nto a large `kept` count means such a reason. Absent when no entry\nexists."
+        },
+        "kept_by_omitted": {
+          "type": "integer",
+          "description": "The count of test files (not of entries) of the causes after the\nfirst 50 of `kept_by`. The `count` values of `kept_by` plus this\ncount equal the sum of `kept` over the reasons with a changed item.\nAbsent when `kept_by` holds each cause."
+        },
         "recorded": {
           "type": "integer",
           "description": "The test files whose reach record this run wrote."
@@ -41313,6 +41324,57 @@
         "fell_back"
       ],
       "description": "The use of the dry-run facts of a test run of the project."
+    },
+    "MutationKeptByOutput": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "The keep reason, a key of `kept`. Read `name` together with it: the\nmeaning of `name` depends on the reason."
+        },
+        "file": {
+          "type": "string",
+          "description": "The changed file, or the file of the mutant, relative to the project\nroot."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The changed name: a binding or an export for `changed-binding`, the\nfunction key for `changed-entered-function` and\n`mutant-in-entered-function`, the variable for\n`mutant-in-loaded-code`. Absent for a cause of the whole file, such as\n`changed-skeleton`."
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For `changed-binding`: the file whose code reads `name`. For the\nrule `export-star-clash`: the file with two or more `export * from`\nstatements. A file without an outline (a component file, a file that\ndoes not parse) counts as a reader of each name and as a file with\nsuch statements."
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The rule that keeps the test files when no code reads `name`:\n`then-export` (a module runner awaits each module object, so it reads\nan export named `then`) or `export-star-clash` (a new or a removed\nexport can clash through two `export *` statements). A new value can\ncome in a minor release."
+        },
+        "mutant_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For `loads-mutated-declarator`: the mutant in the variable declarator.\nWhen more than one mutant has the same span, the first mutant of the\nplan."
+        },
+        "count": {
+          "type": "integer",
+          "description": "The test files with this first cause."
+        }
+      },
+      "required": [
+        "reason",
+        "file",
+        "count"
+      ],
+      "description": "The changed item that kept test files in the dry run."
     }
   }
 }

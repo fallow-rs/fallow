@@ -22794,6 +22794,26 @@ kept: {
 [k: string]: number
 }
 /**
+ * The changed item that kept test files, for each first cause. The
+ * selection stops at the first check that fails for a test file, so a
+ * test file that two changes keep counts only under the first. The list
+ * is sorted by `count` from high to low, then by the order of the
+ * reasons of `kept` above (not by name), then by `file` and `name`. It
+ * holds at most 50 entries. A reason without a changed item
+ * (`no-record`, `environment`, `runner-config-changed`,
+ * `unknown-loaded-file`) has no entry, so an empty or a short list next
+ * to a large `kept` count means such a reason. Absent when no entry
+ * exists.
+ */
+kept_by?: MutationKeptByOutput[]
+/**
+ * The count of test files (not of entries) of the causes after the
+ * first 50 of `kept_by`. The `count` values of `kept_by` plus this
+ * count equal the sum of `kept` over the reasons with a changed item.
+ * Absent when `kept_by` holds each cause.
+ */
+kept_by_omitted?: number
+/**
  * The test files whose reach record this run wrote.
  */
 recorded: number
@@ -22802,6 +22822,55 @@ recorded: number
  * non-empty list is a defect of the selection.
  */
 violations: MutationReachViolation[]
+}
+/**
+ * The changed item that kept test files in the dry run.
+ */
+export interface MutationKeptByOutput {
+/**
+ * The keep reason, a key of `kept`. Read `name` together with it: the
+ * meaning of `name` depends on the reason.
+ */
+reason: string
+/**
+ * The changed file, or the file of the mutant, relative to the project
+ * root.
+ */
+file: string
+/**
+ * The changed name: a binding or an export for `changed-binding`, the
+ * function key for `changed-entered-function` and
+ * `mutant-in-entered-function`, the variable for
+ * `mutant-in-loaded-code`. Absent for a cause of the whole file, such as
+ * `changed-skeleton`.
+ */
+name?: (string | null)
+/**
+ * For `changed-binding`: the file whose code reads `name`. For the
+ * rule `export-star-clash`: the file with two or more `export * from`
+ * statements. A file without an outline (a component file, a file that
+ * does not parse) counts as a reader of each name and as a file with
+ * such statements.
+ */
+via?: (string | null)
+/**
+ * The rule that keeps the test files when no code reads `name`:
+ * `then-export` (a module runner awaits each module object, so it reads
+ * an export named `then`) or `export-star-clash` (a new or a removed
+ * export can clash through two `export *` statements). A new value can
+ * come in a minor release.
+ */
+rule?: (string | null)
+/**
+ * For `loads-mutated-declarator`: the mutant in the variable declarator.
+ * When more than one mutant has the same span, the first mutant of the
+ * plan.
+ */
+mutant_id?: (string | null)
+/**
+ * The test files with this first cause.
+ */
+count: number
 }
 /**
  * A mutant that a test file covers although the reach record drops the file.

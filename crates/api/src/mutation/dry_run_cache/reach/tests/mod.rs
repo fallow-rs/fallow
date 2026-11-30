@@ -518,6 +518,19 @@ fn one_loader_stays_for_a_mutant_in_a_constant_that_no_dropped_file_reads() {
     let selection = store.select(&facts(&run), &dry_files, (|_: &str| ENV.to_owned(), CONFIG));
     assert_eq!(selection.dropped, vec![other.to_owned()]);
     assert_eq!(selection.kept.get("loads-mutated-declarator"), Some(&1));
+    let start = B_WITH_KINDS.find("'bar'").unwrap();
+    assert_eq!(
+        selection.kept_by,
+        vec![(
+            crate::mutation::scheduler::KeptBy {
+                reason: "loads-mutated-declarator",
+                file: B.to_owned(),
+                mutant_id: Some(format!("{B}@{start}")),
+                ..Default::default()
+            },
+            1
+        )]
+    );
 }
 
 /// The test file text that imports `names` from the barrel.
@@ -1359,3 +1372,5 @@ fn an_outline_without_a_star_export_keeps_its_stored_form() {
             .contains("\"star_exports\":2")
     );
 }
+
+mod kept_by;

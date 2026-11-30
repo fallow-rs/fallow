@@ -134,6 +134,30 @@ pub struct ReachSelection {
     pub dropped: Vec<String>,
     /// The count of kept test files for each reason.
     pub kept: BTreeMap<String, usize>,
+    /// The count of kept test files for each first cause with a changed
+    /// item, by count from high to low, then in the order of the keep
+    /// reasons. A reason without an item (`no-record`, `environment`,
+    /// `runner-config-changed`, `unknown-loaded-file`) has no entry.
+    pub kept_by: Vec<(KeptBy, usize)>,
+}
+
+/// The changed item that kept a test file in the dry run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeptBy {
+    /// The name of the keep reason.
+    pub reason: &'static str,
+    /// The changed file, or the file of the mutant.
+    pub file: String,
+    /// The changed name: a binding, an export, a function key, or a
+    /// mutated variable.
+    pub name: Option<String>,
+    /// The file whose code reads the changed name.
+    pub via: Option<String>,
+    /// The rule that keeps the file without a reader of the name:
+    /// `then-export` or `export-star-clash`.
+    pub rule: Option<&'static str>,
+    /// The mutant of a `loads-mutated-declarator` cause.
+    pub mutant_id: Option<String>,
 }
 
 /// The reach records of the test files of a run.
