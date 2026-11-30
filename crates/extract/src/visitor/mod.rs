@@ -124,6 +124,17 @@ struct TypePropertyTarget {
     owner_span: Option<Span>,
 }
 
+/// Same-origin guard facts of one function body (issue #5541).
+#[derive(Debug, Default)]
+struct SameOriginFrame {
+    /// `nested_declaration_stack` length when the body opened.
+    depth: usize,
+    /// `const` bindings of a trusted origin.
+    origins: FxHashSet<String>,
+    /// Validated URL bindings, with the end offset of their guard.
+    urls: FxHashMap<String, u32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum DirectBindingOwner {
     Module,
@@ -1239,6 +1250,11 @@ pub(crate) struct ModuleInfoExtractor {
     module_path_relative_bindings: FxHashMap<String, Option<String>>,
     /// Nested lexical `path.relative(base, resolved)` aliases.
     path_relative_binding_stack: Vec<FxHashMap<String, Option<String>>>,
+    /// Function bodies with a same-origin path guard or a trusted origin.
+    same_origin_frames: Vec<SameOriginFrame>,
+    /// Module-scope helpers that return only a same-origin path or a literal,
+    /// with the index of the origin argument that the call must trust.
+    module_same_origin_path_helpers: FxHashMap<String, Option<u32>>,
     /// Harvested Pinia store members keyed by the store binding's local name
     /// (`state` / `getters` / `actions` keys, or setup-store returned keys).
     /// `enrich_store_exports` copies them onto the matching `ExportInfo`, the same

@@ -97,3 +97,69 @@ fn row_does_not_fire_without_a_react_router_dependency() {
         results.security_findings
     );
 }
+
+#[test]
+fn same_origin_path_guard_does_not_fire() {
+    let results = analyze_fixture("security-react-router-same-origin-guard");
+    for suffix in [
+        "app/routes/safe-helper.tsx",
+        "app/routes/safe-arrow-helper.tsx",
+        "app/routes/safe-helper-origin-binding.tsx",
+        "app/routes/safe-inline.tsx",
+        "app/routes/safe-inline-binding.tsx",
+        "app/routes/safe-throw-and-search-params.tsx",
+    ] {
+        let findings = findings_on(&results, suffix);
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.category.as_deref() != Some(CATEGORY)),
+            "{suffix}: {findings:#?}"
+        );
+    }
+}
+
+#[test]
+fn look_alike_same_origin_guards_still_fire() {
+    // Each of these files checks the target in a way that does not prove a
+    // same-origin path, so the redirect stays a candidate.
+    let results = analyze_fixture("security-react-router-same-origin-guard");
+    for suffix in [
+        "app/routes/unsafe-origin-only.tsx",
+        "app/routes/unsafe-href.tsx",
+        "app/routes/unsafe-to-string.tsx",
+        "app/routes/unsafe-other-origin.tsx",
+        "app/routes/unsafe-and-guard.tsx",
+        "app/routes/unsafe-no-exit.tsx",
+        "app/routes/unsafe-mutated.tsx",
+        "app/routes/unsafe-let-url.tsx",
+        "app/routes/unsafe-before-guard.tsx",
+        "app/routes/unsafe-protocol-prefix.tsx",
+        "app/routes/unsafe-helper-raw-return.tsx",
+        "app/routes/unsafe-helper-origin-only.tsx",
+        "app/routes/unsafe-helper-mutated.tsx",
+        "app/routes/unsafe-helper-untrusted-origin.tsx",
+        "app/routes/unsafe-helper-var-origin.tsx",
+        "app/routes/unsafe-switch-shadow.tsx",
+        "app/routes/unsafe-catch-shadow.tsx",
+        "app/routes/unsafe-let-target.tsx",
+        "app/routes/unsafe-hoisted-function.tsx",
+        "app/routes/unsafe-helper-spread.tsx",
+        "app/routes/unsafe-local-url-class.tsx",
+    ] {
+        assert_one_candidate(&results, suffix, "redirect");
+    }
+}
+
+#[test]
+fn shadowed_url_binding_still_fires() {
+    // A second binding of `url` in the body disables the guard for the whole
+    // body, so both redirects stay candidates.
+    let results = analyze_fixture("security-react-router-same-origin-guard");
+    let mut lines: Vec<u32> = findings_on(&results, "app/routes/unsafe-shadowed.tsx")
+        .iter()
+        .map(|finding| finding.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [10, 12]);
+}

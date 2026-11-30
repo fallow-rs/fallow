@@ -1,0 +1,5 @@
+### Fixed
+
+- **A redirect to a path that a same-origin check validated is no longer an open-redirect candidate.** The check parses the value with `new URL(value, origin)`. It then returns or throws when `url.origin !== origin || url.pathname.startsWith("//")`, and the target is `url.pathname`, optionally followed by `url.search` and `url.hash`. Fallow accepts this check inline in a `loader` or an `action`, and in a local helper. The origin must be trusted: `new URL(request.url).origin`, `request.nextUrl.origin`, `location.origin`, or a `const` bound to one of them. For a helper, the call passes the trusted origin as the argument. The rule applies to `react-router-open-redirect`, `open-redirect`, `nextjs-open-redirect` and `ssrf`. A check without the `//` test, a target with `url.href` or `url.toString()`, a `let` URL, and a URL that the code changes after the check stay candidates. The extraction cache is rebuilt once.
+  (Closes [#5541](https://github.com/fallow-rs/fallow/issues/5541))
+  Thanks [@cr101](https://github.com/cr101) for the report.

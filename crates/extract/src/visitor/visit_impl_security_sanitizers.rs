@@ -14,6 +14,9 @@ use crate::js_text::JsText;
 #[path = "visit_impl_trusted_paths.rs"]
 mod trusted_paths;
 
+#[path = "visit_impl_same_origin_paths.rs"]
+mod same_origin_paths;
+
 fn statement_exits_current_flow(stmt: &Statement<'_>) -> bool {
     match stmt {
         Statement::ReturnStatement(_) | Statement::ThrowStatement(_) => true,
@@ -233,10 +236,35 @@ impl ModuleInfoExtractor {
         }
     }
 
+    fn record_same_origin_path_helper(
+        &mut self,
+        name: &str,
+        params: &FormalParameters<'_>,
+        body: Option<&FunctionBody<'_>>,
+    ) {
+        if !self.is_module_scope() {
+            return;
+        }
+        match body.and_then(|body| same_origin_paths::same_origin_path_helper(params, body)) {
+            Some(origin) => {
+                let origin_arg = match origin {
+                    same_origin_paths::HelperOrigin::Trusted => None,
+                    same_origin_paths::HelperOrigin::Argument(index) => Some(index),
+                };
+                self.module_same_origin_path_helpers
+                    .insert(name.to_string(), origin_arg);
+            }
+            None => {
+                self.module_same_origin_path_helpers.remove(name);
+            }
+        }
+    }
+
     pub(super) fn record_sanitizer_function_declaration(&mut self, function: &Function<'_>) {
         let (Some(id), Some(body)) = (function.id.as_ref(), function.body.as_deref()) else {
             return;
         };
+        self.record_same_origin_path_helper(id.name.as_str(), &function.params, Some(body));
         let Some(expr) = extract_function_body_final_return_expr(body) else {
             self.module_sanitizer_helpers.remove(id.name.as_str());
             return;
@@ -258,7 +286,29 @@ impl ModuleInfoExtractor {
         };
         if decl.kind != VariableDeclarationKind::Const {
             self.module_sanitizer_helpers.remove(id.name.as_str());
+            self.module_same_origin_path_helpers
+                .remove(id.name.as_str());
             return;
+        }
+        let helper_body = match init {
+            Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
+                ArrowFunctionBody::FunctionBody(body) => Some((&arrow.params, &**body)),
+                _ => None,
+            },
+            Expression::FunctionExpression(function) => function
+                .body
+                .as_deref()
+                .map(|body| (&function.params, body)),
+            _ => None,
+        };
+        match helper_body {
+            Some((params, body)) => {
+                self.record_same_origin_path_helper(id.name.as_str(), params, Some(body));
+            }
+            None => {
+                self.module_same_origin_path_helpers
+                    .remove(id.name.as_str());
+            }
         }
         let helper = match init {
             Expression::ArrowFunctionExpression(arrow) => {
@@ -303,6 +353,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn sanitizer_scope_for_expr(&self, expr: &Expression<'_>) -> Option<SanitizerScope> {
+        if self.is_same_origin_path_expr(expr) {
+            return Some(SanitizerScope::Url);
+        }
         match unwrap_parens(expr) {
             Expression::Identifier(ident) => self.sanitizer_scope_for_identifier(&ident.name),
             Expression::AwaitExpression(await_expr) => {
@@ -355,6 +408,24 @@ impl ModuleInfoExtractor {
         };
         if self.nested_scope_shadows(&callee.name) || call.arguments.is_empty() {
             return None;
+        }
+        if let Some(origin_arg) = self
+            .module_same_origin_path_helpers
+            .get(callee.name.as_str())
+        {
+            let trusted = origin_arg.is_none_or(|index| {
+                let index = index as usize;
+                // A spread before the origin moves the argument positions.
+                call.arguments
+                    .iter()
+                    .take(index)
+                    .all(|arg| !matches!(arg, Argument::SpreadElement(_)))
+                    && call
+                        .arguments
+                        .get(index)
+                        .is_some_and(|arg| self.is_trusted_origin_arg(arg))
+            });
+            return trusted.then_some(SanitizerScope::Url);
         }
         self.module_sanitizer_helpers
             .get(callee.name.as_str())
