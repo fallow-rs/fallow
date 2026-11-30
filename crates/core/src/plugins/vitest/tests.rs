@@ -2230,3 +2230,135 @@ fn array_binding_that_names_itself_does_not_recurse() {
         );
     }
 }
+
+/// Issue #5566: projects behind a spread in `test.projects`.
+const SPREAD_PROJECTS_CONFIG: &str = r#"
+import { defineConfig, defineProject } from "vitest/config";
+
+const unitTestProject = { test: { name: "unit", include: ["src/**/*.unit.ts"] } };
+const browserTestProject = {
+  test: {
+    name: "browser",
+    include: ["src/**/*.browser.ts"],
+    setupFiles: ["./test/browserSetup.ts"],
+    globalSetup: "./test/browserGlobal.ts",
+  },
+};
+const namesUnitTest: boolean | undefined = undefined;
+const namesBrowserTest: boolean | undefined = undefined;
+
+export default defineConfig({
+  test: {
+    projects: [
+      ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
+      ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
+      ...[{ test: { include: ["src/**/*.plain.ts"], setupFiles: ["./test/plainSetup.ts"] } }],
+      ...(process.env.CI
+        ? [{ test: { include: ["src/**/*.ci.ts"] } }]
+        : [{ test: { include: ["src/**/*.local.ts"] } }]),
+    ],
+  },
+});
+"#;
+
+#[test]
+fn projects_behind_a_spread_register_includes_and_setup_files() {
+    let result = resolve(SPREAD_PROJECTS_CONFIG);
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    for path in [
+        "src/a.unit.ts",
+        "src/a.browser.ts",
+        "src/a.plain.ts",
+        "src/a.ci.ts",
+        "src/a.local.ts",
+    ] {
+        assert!(matches(path), "{path}: {:?}", entry_globs(&result));
+    }
+    for setup in [
+        "test/browserSetup.ts",
+        "test/browserGlobal.ts",
+        "test/plainSetup.ts",
+    ] {
+        assert!(
+            result
+                .setup_files
+                .contains(&std::path::Path::new("/project").join(setup)),
+            "{setup} is a setup file: {:?}",
+            result.setup_files
+        );
+    }
+}
+
+#[test]
+fn string_lists_behind_a_conditional_spread_register_both_branches() {
+    let result = resolve(
+        r#"
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["src/**/*.unit.ts", ...(process.env.CI ? ["src/**/*.ci.ts"] : [])],
+    setupFiles: [...(process.env.CI ? ["./test/ci.ts"] : ["./test/local.ts"])],
+    globalSetup: [...(process.env.CI ? [] : ["./test/global.ts"])],
+  },
+});
+"#,
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("src/a.unit.ts"), "{:?}", entry_globs(&result));
+    assert!(matches("src/a.ci.ts"), "{:?}", entry_globs(&result));
+    for setup in ["test/ci.ts", "test/local.ts", "test/global.ts"] {
+        assert!(
+            result
+                .setup_files
+                .contains(&std::path::Path::new("/project").join(setup)),
+            "{setup} is a setup file: {:?}",
+            result.setup_files
+        );
+    }
+}
+
+#[test]
+fn a_spread_of_an_unknown_value_keeps_the_other_projects() {
+    let result = resolve(
+        r#"
+import { defineConfig } from "vitest/config";
+import { extraProjects } from "./projects.ts";
+
+export default defineConfig({
+  test: {
+    projects: [
+      ...extraProjects,
+      ...(process.env.CI ? extraProjects : [{ test: { include: ["src/**/*.ci.ts"] } }]),
+      { test: { include: ["src/**/*.unit.ts"] } },
+    ],
+  },
+});
+"#,
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("src/a.unit.ts"), "{:?}", entry_globs(&result));
+    assert!(matches("src/a.ci.ts"), "{:?}", entry_globs(&result));
+}
+
+#[test]
+fn nested_spreads_in_projects_register_each_project() {
+    let result = resolve(
+        r#"
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    projects: [
+      ...(process.env.CI
+        ? [{ test: { include: ["src/**/*.ci.ts"] } }]
+        : [...(process.env.E2E ? [{ test: { include: ["src/**/*.e2e.ts"] } }] : [])]),
+    ] as const,
+  },
+});
+"#,
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("src/a.ci.ts"), "{:?}", entry_globs(&result));
+    assert!(matches("src/a.e2e.ts"), "{:?}", entry_globs(&result));
+}

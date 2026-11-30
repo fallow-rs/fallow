@@ -696,6 +696,13 @@ Before a reader runs, the constant inline pass replaces a list element
 `test.projects` list of such calls then gives its project objects, also when
 `value` names a local constant.
 
+The same pass replaces a list element `...[a, b]` with `a, b`. A spread of
+`test ? [a] : [b]` gives `a, b`, because the reader cannot know the test. A
+branch that is not an array literal stays a spread. A `test.projects` list
+of `...(flag === false ? [] : [defineProject(value)])` then gives each
+project object. The rule applies to each list in a config, not only to
+`test.projects`.
+
 The options object of another call, such as a plugin call, is not a config.
 An imported argument gives no object, because the parser does not follow
 imports. Code that calls `find_config_object` directly still reads one
