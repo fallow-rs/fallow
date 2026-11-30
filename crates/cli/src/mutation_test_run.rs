@@ -86,13 +86,29 @@ pub fn run(input: &MutationCliInput<'_>, command: &[String]) -> ExitCode {
             );
         }
     }
-    match process.status() {
+    match start(process) {
         Ok(status) => exit_code(status),
         Err(error) => {
             eprintln!("fallow mutation {TEST_RUN_COMMAND}: cannot start `{program}`: {error}");
             ExitCode::from(NOT_STARTED_EXIT_CODE)
         }
     }
+}
+
+/// Replaces this process with the command on Unix, so the memory of the
+/// plan step (several hundred MB on a large project) is not held during the
+/// test run, and the exit status and the signals are the ones of the
+/// command. Returns only when the command does not start.
+#[cfg(unix)]
+fn start(mut process: Command) -> std::io::Result<ExitStatus> {
+    use std::os::unix::process::CommandExt as _;
+    Err(process.exec())
+}
+
+/// Runs the command as a child and waits for it.
+#[cfg(not(unix))]
+fn start(mut process: Command) -> std::io::Result<ExitStatus> {
+    process.status()
 }
 
 /// The human line of a run that found the facts of a test run.
