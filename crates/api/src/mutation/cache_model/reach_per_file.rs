@@ -10,15 +10,15 @@ use super::project::vitest_package;
 use crate::mutation::{MutationRunOptions, MutationRunScope, ReachSelectionMode};
 use crate::{AnalysisOptions, run_mutation};
 
-const Y_SOURCE: &str = "export const y = (n: number): number => n * 2;\n";
-const Z_SOURCE: &str =
+pub(super) const Y_SOURCE: &str = "export const y = (n: number): number => n * 2;\n";
+pub(super) const Z_SOURCE: &str =
     "export const z = (n: number): number => n * 3;\nexport const cleanup = (): number => 0;\n";
 
 /// Each test file imports the barrel, so each one reaches `a.ts` and runs in
 /// the dry run of a change of `a.ts`, in one share. Only `a.test.ts` enters
 /// `a`. `y.test.ts` alone loads `y.ts`, and `z.test.ts` enters `cleanup` of
 /// `z.ts` only in its last `afterAll` hook.
-fn project(vitest: &Path) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn project(vitest: &Path) -> (tempfile::TempDir, PathBuf) {
     let test = |import: &str, body: &str| {
         format!("import {{ afterAll, expect, test }} from \"vitest\";\n{import}\n{body}\n")
     };
@@ -100,7 +100,7 @@ fn run_scope(root: &Path, scope: &str) -> MutationReachSelectionOutput {
 }
 
 /// A Vitest project with `files` in a temporary directory.
-fn write_project<C: AsRef<str>>(
+pub(super) fn write_project<C: AsRef<str>>(
     vitest: &Path,
     files: &[(&str, C)],
 ) -> (tempfile::TempDir, PathBuf) {
@@ -116,7 +116,7 @@ fn write_project<C: AsRef<str>>(
     (dir, root)
 }
 
-fn names(list: &[&str]) -> Vec<String> {
+pub(super) fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
 }
 

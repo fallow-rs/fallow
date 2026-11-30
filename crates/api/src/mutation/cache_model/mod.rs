@@ -12,6 +12,7 @@
 
 mod project;
 mod reach_per_file;
+mod reach_test_run;
 mod read_set;
 mod sequences;
 mod template;

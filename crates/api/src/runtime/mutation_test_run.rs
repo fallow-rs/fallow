@@ -123,9 +123,6 @@ fn unarmed_reason(planned: &Planned, options: &MutationRunOptions) -> Option<Str
     if planned.resolved.no_cache {
         return Some("--no-cache turns the dry-run facts off".to_owned());
     }
-    if planned.plan.probes.is_some() {
-        return Some("the test run gives no facts for a run with reach selection yet".to_owned());
-    }
     if !options.kill_matrix_targets.is_empty() {
         return Some("a kill matrix target needs its own dry run".to_owned());
     }

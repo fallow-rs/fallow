@@ -9,7 +9,7 @@
 //! own module state, the static hits of a file are its own, and the loaded
 //! files of the run are the union of the loaded files of the used test files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use super::mutation_test_run::{FACTS_PREFIX, PLAN_FORMAT, TestRunPlan, refuse_link};
 use crate::mutation::protocol::{Capabilities, TestStatus};
-use crate::mutation::scheduler::{StoredDryRun, StoredTest};
+use crate::mutation::scheduler::{StoredDryRun, StoredTest, is_probe};
 
 /// The version of the facts file shape. The plugin writes it.
 const FACTS_FORMAT: u32 = 2;
@@ -58,6 +58,10 @@ struct FactsFile {
     hits: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     static_hits: Vec<String>,
+    /// True when the file has each reach probe of its own run, also the
+    /// probes of its last hooks. A file without it gets no reach record.
+    #[serde(default)]
+    own_probes: bool,
     #[serde(default)]
     loaded: Vec<String>,
     #[serde(default)]
@@ -116,6 +120,18 @@ struct Facts {
 pub(super) struct FileFacts {
     pub(super) key_inputs: KeyInputs,
     pub(super) stored: StoredDryRun,
+    pub(super) probes: FileProbes,
+}
+
+/// The reach probe ids of one test file of a test run. The facts of the file
+/// hold no probe id: a probe id is no mutant id of the plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct FileProbes {
+    /// The probe ids of the tests, the module loads and the hooks of the file.
+    pub(super) entered: BTreeSet<String>,
+    /// True when the file can get a reach record: it has each probe of its
+    /// own run, a test of it passed, and no test of it was skipped.
+    pub(super) recordable: bool,
 }
 
 /// The runner facts of the process that gave the facts of a file.
@@ -211,7 +227,8 @@ fn identity_refusal(facts: &Facts, plan: &TestRunPlan) -> Option<&'static str> {
 /// True when a test or a file recorded a hit of instrumented code, but its
 /// facts have no hit. Such facts cannot be true. A test or a file that runs
 /// no mutated code recorded no hit, so a project with no covering test
-/// passes.
+/// passes. The check reads the facts before the reach probe ids leave them:
+/// `seen` is also true for a test that hit only probes.
 fn hits_not_recorded(facts: &Facts) -> bool {
     facts
         .files
@@ -264,6 +281,37 @@ fn file_reason(name: &str, file: &FactsFile, error_files: &FxHashSet<&str>) -> O
         .iter()
         .any(|test| test.status == TestStatus::Fail)
         .then(|| FAILED_TEST.to_owned())
+}
+
+/// The probe ids of `file`, taken out of its hits and its static hits. Each
+/// id that starts with `r` is a probe id. An id that is no probe of the plan
+/// matches no function, so it cannot make a record drop a test file.
+///
+/// A file with a skipped or a `todo` test gets no record. The test command
+/// can run with another environment than a later dry run, so a test that
+/// the test run skipped can run there and enter functions that the record
+/// does not hold.
+fn take_probes(file: &mut FactsFile) -> FileProbes {
+    let mut entered: BTreeSet<String> = BTreeSet::new();
+    for hits in file.hits.values_mut() {
+        entered.extend(hits.iter().filter(|id| is_probe(id)).cloned());
+        hits.retain(|id| !is_probe(id));
+    }
+    file.hits.retain(|_, hits| !hits.is_empty());
+    entered.extend(file.static_hits.iter().filter(|id| is_probe(id)).cloned());
+    file.static_hits.retain(|id| !is_probe(id));
+    let passed = file
+        .tests
+        .iter()
+        .any(|test| test.status == TestStatus::Pass);
+    let each_ran = file
+        .tests
+        .iter()
+        .all(|test| matches!(test.status, TestStatus::Pass | TestStatus::Fail));
+    FileProbes {
+        entered,
+        recordable: file.own_probes && passed && each_ran,
+    }
 }
 
 fn stored(file: FactsFile, path_map: &BTreeMap<String, String>) -> StoredDryRun {
@@ -322,7 +370,7 @@ impl Joined {
             runtime_version: facts.runtime_version,
             capabilities: facts.capabilities,
         };
-        for (name, file) in facts.files {
+        for (name, mut file) in facts.files {
             if !seen.insert(name.clone()) {
                 self.files.remove(&name);
                 self.unusable
@@ -334,12 +382,14 @@ impl Joined {
             } else if !plan.key_parts.contains_key(&name) {
                 self.refuse(&name, NOT_IN_PLAN);
             } else {
+                let probes = take_probes(&mut file);
                 let stored = stored(file, &plan.path_map);
                 self.files.insert(
                     name,
                     FileFacts {
                         key_inputs: inputs.clone(),
                         stored,
+                        probes,
                     },
                 );
             }

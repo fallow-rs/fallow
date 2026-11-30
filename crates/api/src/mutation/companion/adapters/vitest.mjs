@@ -1592,6 +1592,8 @@ export const createAdapter = async (init) => {
 export const testRunParts = {
   overlayPlugin,
   readDryRunTests,
+  ownsProbes,
+  metaList,
   moduleSetupMs,
   moduleErrors,
   relativeTestFile,

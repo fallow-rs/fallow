@@ -2616,7 +2616,29 @@ Reasons (`crates/output/src/mutation_test_run.rs` holds the same list):
 - One CI job: facts that travel between jobs are not supported.
 - `--shard` is refused. The join by test file would make shards in one
   workspace safe, but version 1 keeps the refusal.
-- A plan with reach selection gives no facts.
+
+### Reach selection in the test step
+
+With `--reach-selection on` or `check` (or `mutation.reachSelection`), the
+plan step serves the probed copies of the reached files to the test run, so
+the test step also gives the reach probes of each test file. Give the test
+step and the mutation step the same reach mode: the probes change the plan,
+so another mode gives `other-scope`.
+
+The mutation run takes the probe ids out of the facts before it checks the
+mutant ids, and writes the reach record of each test file whose facts it
+used. The record has the same format and the same rule as the record of a
+dry run. With module isolation, each test file of the test run has its own
+module state, so its probes belong to that file only. A test file gets no
+record, and keeps the `no-record` reason in the next run, when it cannot
+prove that it has each probe of its own run (the same conditions as for a
+dry run: no `aroundAll` mark, `sequence.hooks` not `"stack"`,
+`sequence.setupFiles` `"parallel"`, or a runtime that saw an earlier test
+file), when no test of it passed, or when a test of it was skipped. The
+test command can run with another environment than a later dry run, so a
+test that the test step skipped can run there.
+
+The cost of the probes in the test step is not measured yet.
 
 ## Reach selection
 

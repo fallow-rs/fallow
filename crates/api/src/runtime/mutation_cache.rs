@@ -65,6 +65,12 @@ pub(super) fn store_results(
         options.reach_selection,
         !options.kill_matrix_targets.is_empty(),
     );
+    if let (Some(reach), Some(share)) = (
+        outcome.reach.as_mut(),
+        test_run.and_then(TestRunFacts::share_probes),
+    ) {
+        reach.shares.push(share);
+    }
     let reach_selection = super::mutation_reach::finish(reach, dry_cache, outcome);
     let dry_run_stored = dry_cache.map_or(0, |dry_cache| {
         let stored = dry_cache.record(&outcome.dry_run_entries);
