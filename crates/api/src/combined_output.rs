@@ -60,6 +60,10 @@ pub struct CombinedJsonOutputInput<'a> {
     /// Type-aware pass metadata, merged into the check section's meta even
     /// when `explain` is off.
     pub type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
+    /// Type-aware metadata of the health section, emitted as
+    /// `_meta.health.type_aware`. It carries the type-coupling report, also
+    /// when the run has no dead-code section.
+    pub health_type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
     /// Workspace, source-discovery, and analysis-stage diagnostics for the
     /// run: the same list the standalone envelopes carry, emitted on the
     /// combined root and omitted when empty. The root is the only carrier, so
@@ -115,6 +119,17 @@ pub fn serialize_combined_json(
             .check
             .get_or_insert_with(fallow_types::envelope::Meta::default);
         check_meta.type_aware = Some(type_aware);
+    }
+    if let Some(type_aware) = input.health_type_aware {
+        meta.get_or_insert(CombinedMeta {
+            check: None,
+            dupes: None,
+            health: None,
+            telemetry: None,
+        })
+        .health
+        .get_or_insert_with(fallow_types::envelope::Meta::default)
+        .type_aware = Some(type_aware);
     }
     if let (Some(results), Some(check_meta)) = (
         check_results.as_ref(),
@@ -241,6 +256,7 @@ mod tests {
             elapsed: Duration::from_millis(42),
             explain: false,
             type_aware: None,
+            health_type_aware: None,
             workspace_diagnostics: Vec::new(),
             next_steps: Vec::new(),
             telemetry_analysis_run_id: None,
@@ -342,6 +358,7 @@ mod tests {
             elapsed: Duration::ZERO,
             explain: false,
             type_aware: None,
+            health_type_aware: None,
             workspace_diagnostics: Vec::new(),
             next_steps: Vec::new(),
             telemetry_analysis_run_id: None,
@@ -382,6 +399,7 @@ mod tests {
             elapsed: Duration::ZERO,
             explain: false,
             type_aware: None,
+            health_type_aware: None,
             workspace_diagnostics,
             next_steps: Vec::new(),
             telemetry_analysis_run_id: None,

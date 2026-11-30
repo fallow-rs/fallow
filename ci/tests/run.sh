@@ -444,6 +444,10 @@ if [ -n "${MOCK_GATE_ENVELOPE:-}" ]; then
   cat "$MOCK_GATE_ENVELOPE"
   exit "${MOCK_GATE_EXIT:-0}"
 fi
+if [ "${MOCK_TYPE_AWARE_HEALTH_INCOMPLETE:-}" = "1" ]; then
+  printf '%s\n' '{"kind":"combined","schema_version":15,"version":"test","_meta":{"health":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"partial"},"queries":[]}}}}'
+  exit 1
+fi
 if [ "${MOCK_TYPE_AWARE_INCOMPLETE:-}" = "1" ]; then
   printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"test","total_issues":0,"_meta":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"partial"},"queries":[]}}}'
   exit 1
@@ -1317,6 +1321,12 @@ fi
 assert_contains "$OUT" "comment" "run writer: required incomplete analysis renders MR comment before failing"
 assert_contains "$OUT" "review" "run writer: required incomplete analysis renders MR review before failing"
 assert_contains "$OUT" "Type-aware completeness gate failed" "run writer: deferred completeness failure remains explicit"
+
+HEALTH_INCOMPLETE_WORK="$RUNNER_TMP/type-aware-health-incomplete"
+mkdir -p "$HEALTH_INCOMPLETE_WORK"
+OUT=$(run_generated_gitlab_fixture "$HEALTH_INCOMPLETE_WORK" \
+  MOCK_TYPE_AWARE_HEALTH_INCOMPLETE=1)
+assert_contains "$OUT" "Type-aware completeness gate failed" "run writer: an incomplete health-only combined run fails the completeness gate"
 
 CODEQUALITY_WORK="$RUNNER_TMP/codequality-prefix"
 CODEQUALITY_LOG="$CODEQUALITY_WORK/fallow.log"

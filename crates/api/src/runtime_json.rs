@@ -80,6 +80,7 @@ pub fn serialize_combined_programmatic_json(
         elapsed,
         explain,
         type_aware: None,
+        health_type_aware: None,
         workspace_diagnostics,
         next_steps,
         telemetry_analysis_run_id: telemetry_analysis_run_id.as_deref(),
