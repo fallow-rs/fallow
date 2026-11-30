@@ -60,6 +60,30 @@ for (const { packageName, version } of VITEST_MAJORS) {
     });
   });
 
+  test(`vitest ${version}: list_unselected names the test files of an unselected project only`, async () => {
+    await initWith(packageName, ["unit"], async (ready, request) => {
+      assert.equal(ready.type, "ready", JSON.stringify(ready));
+      const listed = await request({
+        type: "list_unselected",
+        test_files: ["test/types.test-d.ts", "projects/shared.test.ts", FILE],
+      });
+      assert.equal(listed.type, "unselected_listed", JSON.stringify(listed));
+      assert.deepEqual(listed.test_files, ["projects/shared.test.ts"]);
+
+      const testId = `${FILE}::add > adds numbers`;
+      const dryRun = await request({ type: "dry_run", test_files: [FILE] });
+      assert.deepEqual(dryRun.hits[testId], ["m1"], "the selected instance still runs");
+      const killed = await request({
+        type: "run",
+        mutant_id: "m1",
+        test_ids: [testId],
+        timeout_ms: 10_000,
+        bail: true,
+      });
+      assert.equal(killed.status, "killed", JSON.stringify(killed));
+    });
+  });
+
   test(`vitest ${version}: without a selection the file-based project still fails closed`, async () => {
     await initWith(packageName, undefined, async (ready) => {
       assertConfigError(ready, /"child" comes from a separate config file/u);

@@ -22,6 +22,7 @@ export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
     "reload",
     "replay",
     "record",
+    "list_unselected",
     "shutdown",
   ],
   response_types: [
@@ -33,6 +34,7 @@ export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
     "reloaded",
     "replay_result",
     "record_result",
+    "unselected_listed",
     "error",
   ],
   test_statuses: ["pass", "fail", "skip", "todo"],

@@ -92,7 +92,8 @@ pub(super) fn adopt_spawner(caps: Capabilities, status: RunStatus, taken: &Taken
         Request::Shutdown
         | Request::Replay(_)
         | Request::Record { .. }
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     })
 }
 

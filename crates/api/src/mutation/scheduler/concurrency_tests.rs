@@ -44,7 +44,8 @@ fn restarted_setup_faults_suggest_serial_runs_only_for_parallel_phases() {
                     | Request::Replay(_)
                     | Request::Record { .. }
                     | Request::Adopt(_)
-                    | Request::CheckWorkers(_) => {
+                    | Request::CheckWorkers(_)
+                    | Request::ListUnselected { .. } => {
                         Err(LinkFault::Protocol("no response".to_owned()))
                     }
                 }
@@ -245,7 +246,8 @@ fn retry_diagnostics_use_the_retry_phase_worker_count() {
                     | Request::Replay(_)
                     | Request::Record { .. }
                     | Request::Adopt(_)
-                    | Request::CheckWorkers(_) => {
+                    | Request::CheckWorkers(_)
+                    | Request::ListUnselected { .. } => {
                         Err(LinkFault::Protocol("no response".to_owned()))
                     }
                 }

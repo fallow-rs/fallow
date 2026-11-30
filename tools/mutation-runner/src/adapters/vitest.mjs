@@ -37,6 +37,7 @@ import {
   validateCheckWorkers,
   validateDryRun,
   validateInit,
+  validateListUnselected,
   validateRecord,
   validateReplay,
   validateRun,
@@ -60,6 +61,8 @@ const REPLAY_TEST_MARGIN_MS = 10_000;
 const COMPANION_DIR = fileURLToPath(new URL("..", import.meta.url));
 const TIMEOUT_MESSAGE = /\b(?:Test|Hook) timed out in \d+ms/u;
 const OVERLAY_PLUGIN = "fallow-mutation-overlay";
+/** The name of the empty plugin of the Vitest instance that only lists test files. */
+const LIST_PLUGIN = "fallow-mutation-list";
 
 /** Keys a test module by its project, because two projects can include one file. */
 const moduleKey = (project, moduleId) => `${project.name}\0${moduleId}`;
@@ -1442,6 +1445,35 @@ export const createAdapter = async (init) => {
     return (await runRequested(request, requested, isolated)).body;
   };
 
+  /**
+   * Gives the files of the request that the selected projects do not list
+   * and that an unselected project lists. A second Vitest instance with no
+   * project filter lists the test files of each project. It runs no test,
+   * and it closes after the listing.
+   */
+  const listUnselected = async (request) => {
+    validateListUnselected(request);
+    const selected = new Set(initFiles.map(([file]) => file));
+    const candidates = [...new Set(request.test_files.map(toPosix))].filter(
+      (file) => !selected.has(file),
+    );
+    if (candidates.length === 0 || (init.options?.projects ?? []).length === 0) {
+      return { test_files: [] };
+    }
+    const unfiltered = await createVitestInstance({
+      createVitest,
+      init: { ...init, root, options: { ...init.options, projects: [] } },
+      plugin: { name: LIST_PLUGIN },
+      cacheOptions,
+    });
+    try {
+      const listed = groupByFile(await unfiltered.globTestSpecifications(), root);
+      return { test_files: candidates.filter((file) => listed.has(file)).toSorted(byCodeUnit) };
+    } finally {
+      await unfiltered.close();
+    }
+  };
+
   /** Runs one replay call as the only test of a run, in a new worker. */
   const replayCall = async (project, request, call) => {
     const testTimeoutMs = request.call_timeout_ms + REPLAY_TEST_MARGIN_MS;
@@ -1499,6 +1531,7 @@ export const createAdapter = async (init) => {
     run,
     replay,
     record,
+    listUnselected,
     reload: async () => ({ method: freshModulesPerRun ? "noop" : "restart_required" }),
     close: async () => {
       try {

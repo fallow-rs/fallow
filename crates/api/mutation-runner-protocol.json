@@ -12,6 +12,7 @@
     "reload",
     "replay",
     "record",
+    "list_unselected",
     "shutdown"
   ],
   "response_types": [
@@ -23,6 +24,7 @@
     "reloaded",
     "replay_result",
     "record_result",
+    "unselected_listed",
     "error"
   ],
   "test_statuses": [

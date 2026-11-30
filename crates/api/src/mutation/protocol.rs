@@ -124,6 +124,12 @@ pub enum Request {
     /// Decides the worker mode of later runs of a set of tests.
     CheckWorkers(CheckWorkersRequest),
     Run(RunRequest),
+    /// Asks which of the test files only an unselected Vitest project lists.
+    /// The scheduler sends it when `init` selects projects and the runner
+    /// does not list some static test files.
+    ListUnselected {
+        test_files: Vec<String>,
+    },
     Reload,
     Replay(ReplayRequest),
     Shutdown,
@@ -137,6 +143,7 @@ impl Request {
             Self::Adopt(_) => "adopt",
             Self::CheckWorkers(_) => "check_workers",
             Self::Run(_) => "run",
+            Self::ListUnselected { .. } => "list_unselected",
             Self::Reload => "reload",
             Self::Replay(_) => "replay",
             Self::Record { .. } => "record",
@@ -152,6 +159,7 @@ impl Request {
             Self::Adopt(_) => Some("adopted"),
             Self::CheckWorkers(_) => Some("workers_checked"),
             Self::Run(_) => Some("run_result"),
+            Self::ListUnselected { .. } => Some("unselected_listed"),
             Self::Reload => Some("reloaded"),
             Self::Replay(_) => Some("replay_result"),
             Self::Record { .. } => Some("record_result"),
@@ -167,7 +175,9 @@ impl Request {
         object.insert("type".to_owned(), self.type_name().into());
         let body = match self {
             Self::Init(body) => serde_json::to_value(body),
-            Self::DryRun { test_files } | Self::Record { test_files } => {
+            Self::DryRun { test_files }
+            | Self::Record { test_files }
+            | Self::ListUnselected { test_files } => {
                 Ok(serde_json::json!({ "test_files": test_files }))
             }
             Self::Adopt(body) => serde_json::to_value(body),
@@ -394,6 +404,13 @@ pub enum ReloadMethod {
     RestartRequired,
 }
 
+/// The body of an `unselected_listed` response.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UnselectedListed {
+    /// The requested test files that only an unselected project lists.
+    pub test_files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Reloaded {
     pub method: ReloadMethod,
@@ -460,6 +477,7 @@ pub enum Response {
     Reloaded(Reloaded),
     Replay(ReplayResult),
     Record(RecordResult),
+    UnselectedListed(UnselectedListed),
 }
 
 /// Why a companion exchange failed.
@@ -570,6 +588,9 @@ pub fn decode_response(
         "reloaded" => Response::Reloaded(serde_json::from_value(value).map_err(body)?),
         "replay_result" => Response::Replay(serde_json::from_value(value).map_err(body)?),
         "record_result" => Response::Record(serde_json::from_value(value).map_err(body)?),
+        "unselected_listed" => {
+            Response::UnselectedListed(serde_json::from_value(value).map_err(body)?)
+        }
         other => {
             return Err(LinkFault::Protocol(format!(
                 "no response type `{other}` exists"
