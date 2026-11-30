@@ -308,6 +308,7 @@ mod tests {
             duration_ms: None,
             test_reach: None,
             retried: false,
+            unretried: false,
             attempts: Vec::new(),
             cached: false,
             resumed: false,

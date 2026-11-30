@@ -22688,6 +22688,11 @@ requests: number
  * milliseconds.
  */
 duration_ms: number
+/**
+ * The checks that gave no answer before their wait or the time budget
+ * ended. Such a check counts as a failed check.
+ */
+timeouts: number
 }
 /**
  * The result cache facts of a run.
@@ -22991,10 +22996,16 @@ duration_ms?: (number | null)
 test_reach?: (MutantTestReach | null)
 /**
  * True when the status comes from a first run and a retry in a new
- * companion. A `survived` or `timeout` mutant without this field got no
- * retry, because the time budget ended first.
+ * companion. A `survived` or `timeout` mutant that got no retry has
+ * `unretried` in place of this field.
  */
 retried?: boolean
+/**
+ * True when the mutant is `survived` or `timeout` and got no retry,
+ * because the time budget ended first. Its status comes from one run,
+ * so a slow or flaky first run can give it.
+ */
+unretried?: boolean
 /**
  * The runs that gave the status of a `retried` mutant: the first run,
  * then the retry. Absent when the mutant got no retry, and absent for a

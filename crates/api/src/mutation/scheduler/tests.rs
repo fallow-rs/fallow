@@ -37,6 +37,8 @@ struct FakeLink {
     respawn_dry_run: Option<Duration>,
     control: Arc<ControlScript>,
     controls: Arc<Mutex<Vec<(usize, RunRequest)>>>,
+    check_waits: Arc<Mutex<Vec<Duration>>>,
+    hang_checks: Option<Arc<FakeClock>>,
 }
 
 impl CompanionLink for FakeLink {
@@ -63,6 +65,15 @@ impl CompanionLink for FakeLink {
         if let (Request::Run(_), Ok(mut waits)) = (request, self.waits.lock()) {
             waits.push(timeout);
         }
+        if let Request::CheckWorkers(_) = request {
+            if let Ok(mut waits) = self.check_waits.lock() {
+                waits.push(timeout);
+            }
+            if let Some(clock) = &self.hang_checks {
+                clock.advance(timeout);
+                return Err(LinkFault::Timeout);
+            }
+        }
         (self.script)(self.index, request)
     }
 
@@ -82,6 +93,11 @@ struct FakeSpawner {
     /// The answer of each control run. The default passes each test.
     control: Arc<ControlScript>,
     controls: Arc<Mutex<Vec<(usize, RunRequest)>>>,
+    /// The watchdog wait of each `check_workers` request.
+    check_waits: Arc<Mutex<Vec<Duration>>>,
+    /// A clock that each `check_workers` request moves by its full watchdog
+    /// wait before it times out, as a check that never answers does.
+    hang_checks: Option<Arc<FakeClock>>,
 }
 
 impl FakeSpawner {
@@ -97,6 +113,8 @@ impl FakeSpawner {
             respawn_dry_run: None,
             control: Arc::new(|_, run| Ok(default_control(run))),
             controls: Arc::new(Mutex::new(Vec::new())),
+            check_waits: Arc::new(Mutex::new(Vec::new())),
+            hang_checks: None,
         }
     }
 
@@ -150,6 +168,8 @@ impl CompanionSpawner for FakeSpawner {
             respawn_dry_run: self.respawn_dry_run,
             control: Arc::clone(&self.control),
             controls: Arc::clone(&self.controls),
+            check_waits: Arc::clone(&self.check_waits),
+            hang_checks: self.hang_checks.clone(),
         }))
     }
 }

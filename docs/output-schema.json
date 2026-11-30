@@ -35249,7 +35249,11 @@
         },
         "retried": {
           "type": "boolean",
-          "description": "True when the status comes from a first run and a retry in a new\ncompanion. A `survived` or `timeout` mutant without this field got no\nretry, because the time budget ended first."
+          "description": "True when the status comes from a first run and a retry in a new\ncompanion. A `survived` or `timeout` mutant that got no retry has\n`unretried` in place of this field."
+        },
+        "unretried": {
+          "type": "boolean",
+          "description": "True when the mutant is `survived` or `timeout` and got no retry,\nbecause the time budget ended first. Its status comes from one run,\nso a slow or flaky first run can give it."
         },
         "attempts": {
           "type": "array",
@@ -41244,11 +41248,16 @@
         "duration_ms": {
           "type": "integer",
           "description": "The sum of the check times that the scheduler measured, in\nmilliseconds."
+        },
+        "timeouts": {
+          "type": "integer",
+          "description": "The checks that gave no answer before their wait or the time budget\nended. Such a check counts as a failed check."
         }
       },
       "required": [
         "requests",
-        "duration_ms"
+        "duration_ms",
+        "timeouts"
       ],
       "description": "The `check_workers` requests of a run. A check runs the tests of a set of\ntest files with no mutant to decide the mode of later runs of the set."
     }

@@ -21,6 +21,9 @@ pub use crate::mutation_tasks::{
     MutationTask, MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope,
     MutationTasksSummary, serialize_mutation_tasks_json_output,
 };
+pub use crate::mutation_workers::{
+    MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes,
+};
 use crate::root_envelopes::serialize_named_json_output;
 
 /// Current mutation report schema version.
@@ -350,43 +353,6 @@ pub struct MutationRunnerOutput {
     pub worker_modes: Option<MutationWorkerModes>,
 }
 
-/// The mutant runs and their time in each worker mode. The values depend on
-/// the host and on the schedule, so a gate must not compare them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationWorkerModes {
-    /// Runs that gave each covering test file a new worker process.
-    pub isolated: MutationWorkerModeUse,
-    /// Runs whose test files shared one new worker process.
-    pub shared: MutationWorkerModeUse,
-    /// Runs whose test files shared the kept worker process of the companion.
-    pub reused: MutationWorkerModeUse,
-    /// The checks that decided the mode of a set of test files.
-    pub checks: MutationWorkerChecks,
-}
-
-/// The `check_workers` requests of a run. A check runs the tests of a set of
-/// test files with no mutant to decide the mode of later runs of the set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationWorkerChecks {
-    /// The number of checks.
-    pub requests: usize,
-    /// The sum of the check times that the scheduler measured, in
-    /// milliseconds.
-    pub duration_ms: u64,
-}
-
-/// The mutant runs of one worker mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationWorkerModeUse {
-    /// The number of mutant runs in this mode.
-    pub runs: usize,
-    /// The sum of the run times that the runner reported, in milliseconds.
-    pub duration_ms: u64,
-}
-
 /// The source position of a mutant. No source text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -508,10 +474,15 @@ pub struct MutantResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<MutantTestReach>,
     /// True when the status comes from a first run and a retry in a new
-    /// companion. A `survived` or `timeout` mutant without this field got no
-    /// retry, because the time budget ended first.
+    /// companion. A `survived` or `timeout` mutant that got no retry has
+    /// `unretried` in place of this field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retried: bool,
+    /// True when the mutant is `survived` or `timeout` and got no retry,
+    /// because the time budget ended first. Its status comes from one run,
+    /// so a slow or flaky first run can give it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unretried: bool,
     /// The runs that gave the status of a `retried` mutant: the first run,
     /// then the retry. Absent when the mutant got no retry, and absent for a
     /// `cached` mutant. Each duration is evidence of one run, so no
@@ -1757,6 +1728,7 @@ mod tests {
             duration_ms: None,
             test_reach: None,
             retried: false,
+            unretried: false,
             attempts: Vec::new(),
             cached: false,
             resumed: false,
@@ -1905,6 +1877,7 @@ mod tests {
             duration_ms: None,
             test_reach: None,
             retried: false,
+            unretried: false,
             attempts: Vec::new(),
             cached: false,
             resumed: false,
@@ -1970,6 +1943,7 @@ mod tests {
             duration_ms: Some(5000),
             test_reach: None,
             retried: true,
+            unretried: false,
             attempts: vec![
                 attempt(
                     MutantStatus::Timeout,

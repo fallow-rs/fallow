@@ -19,6 +19,14 @@ const REGISTRY_A = "registry/a.test.ts::registers once";
 const REGISTRY_B = "registry/b.test.ts::adds";
 const PAIR_A = "pair/a.test.ts::runs before b";
 const PAIR_B = "pair/b.test.ts::runs before a";
+const ORDER_A = "order/a.test.ts::sets a global";
+const ORDER_B = "order/b.test.ts::expects no run of a before it";
+const HANG_A = "hang/a.test.ts::sets a global";
+const HANG_B = ["first", "second", "third", "fourth"].map(
+  (name) => `hang/b.test.ts::waits after a: ${name}`,
+);
+/** The test timeout of a check of the `hang` set. */
+const HANG_TIMEOUT_MS = 1_000;
 const CROSS_A = "crossset/a.test.ts::counts a run";
 const CROSS_B = "crossset/b.test.ts::expects no run of a before it";
 const NOHIT_FIRST = "nohit/first.test.ts::adds";
@@ -69,6 +77,8 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let reuse;
     let registry;
     let pair;
+    let order;
+    let hang;
     let crossSet;
     let noHit;
     let pidDir;
@@ -108,10 +118,23 @@ for (const { packageName, version } of VITEST_MAJORS) {
         FALLOW_PID_LOG: pidLog,
       });
       crossSet = await startProject(packageName, "vitest.crossset.config.mjs");
+      order = await startProject(packageName, "vitest.order.config.mjs");
+      hang = await startProject(packageName, "vitest.hang.config.mjs");
     });
 
     after(() => {
-      for (const project of [shared, leak, storeLeak, reuse, registry, pair, crossSet, noHit]) {
+      for (const project of [
+        shared,
+        leak,
+        storeLeak,
+        reuse,
+        registry,
+        pair,
+        crossSet,
+        noHit,
+        order,
+        hang,
+      ]) {
         project?.companion.stop();
         project?.fixture.cleanup();
       }
@@ -166,6 +189,43 @@ for (const { packageName, version } of VITEST_MAJORS) {
         new Set(pidsOf(pidLog)).size,
         2,
         "the control run does not use the reused process",
+      );
+    });
+
+    test("a failed check round does not change the file order of the next round", async () => {
+      // Vitest by default runs the file that failed in the last run first, so
+      // the shared round after the failed reused round would run b before a
+      // and pass.
+      assert.equal(await order.check([ORDER_A, ORDER_B]), "isolated");
+      // m1 fails each file. The first file that runs kills the mutant and
+      // bail cancels the other file, so that file gives no result: its
+      // result of the check is not evidence of this run.
+      const killed = await order.run("m1", [ORDER_A, ORDER_B], { worker_mode: "isolated" });
+      assert.equal(killed.status, "killed", JSON.stringify(killed));
+      assert.deepEqual(
+        killed.tests.map((entry) => [entry.test_id, entry.status]),
+        [[killed.killed_by, "fail"]],
+        JSON.stringify(killed),
+      );
+      const result = await order.run("m9", [ORDER_A, ORDER_B], { worker_mode: "isolated" });
+      assert.equal(result.status, "survived", JSON.stringify(result));
+    });
+
+    test("the first failure ends a check round", async () => {
+      // Without bail, each of the 4 waiting tests of b waits for the test
+      // timeout, in each of the two rounds.
+      const checked = await hang.companion.request({
+        v: 1,
+        id: 9_001,
+        type: "check_workers",
+        test_ids: [HANG_A, ...HANG_B],
+        timeout_ms: HANG_TIMEOUT_MS,
+      });
+      assert.equal(checked.type, "workers_checked", JSON.stringify(checked));
+      assert.equal(checked.worker_mode, "isolated");
+      assert.ok(
+        checked.duration_ms < 4 * HANG_TIMEOUT_MS,
+        `two rounds of one test timeout each: ${checked.duration_ms} ms`,
       );
     });
 

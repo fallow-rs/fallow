@@ -55,6 +55,7 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
         duration_ms: None,
         test_reach: None,
         retried: false,
+        unretried: false,
         attempts: Vec::new(),
         cached: false,
         resumed: false,

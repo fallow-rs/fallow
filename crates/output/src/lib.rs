@@ -80,6 +80,7 @@ mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;
 mod mutation_tasks;
+mod mutation_workers;
 mod next_steps;
 mod package_baselines;
 mod pr_comment_envelope;

@@ -194,6 +194,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         duration_ms: None,
         test_reach: None,
         retried: false,
+        unretried: false,
         attempts: Vec::new(),
         cached: false,
         resumed: false,
@@ -228,6 +229,12 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             static_mutant: result.static_mutant,
             duration_ms: result.duration_ms,
             retried: result.retried,
+            unretried: outcome.is_some_and(|outcome| {
+                outcome
+                    .unretried
+                    .binary_search_by(|id| id.as_str().cmp(mutant.mutant.id.as_str()))
+                    .is_ok()
+            }),
             attempts: result.attempts.clone(),
             cached: result.cached,
             resumed: result.resumed,
@@ -886,6 +893,27 @@ mod tests {
             .map(|entry| entry.test_reach.as_ref().map(|reach| reach.reach))
             .collect();
         assert_eq!(plan_reach, vec![None, None, mocked, None]);
+    }
+
+    #[test]
+    fn a_survivor_with_no_retry_carries_the_unretried_mark() {
+        let plan = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+            ],
+            1,
+        );
+        let mut budgeted = outcome(&[("m1", MutantStatus::Killed), ("m2", MutantStatus::Survived)]);
+        budgeted.unretried = vec!["m2".to_owned()];
+        if let Some(survivor) = budgeted.results.get_mut("m2") {
+            survivor.retried = false;
+        }
+        let marks: Vec<(bool, bool)> = mutant_results(&plan, Some(&budgeted))
+            .iter()
+            .map(|result| (result.retried, result.unretried))
+            .collect();
+        assert_eq!(marks, vec![(false, false), (false, true)]);
     }
 
     #[test]

@@ -626,6 +626,7 @@ mod end_to_end {
     use std::path::{Path, PathBuf};
 
     use fallow_output::{MutantStatus, MutationCompletionStatus};
+    use std::time::Duration;
 
     use super::{commit_all, options};
     use crate::mutation::MutationRunScope;
@@ -794,6 +795,98 @@ mod end_to_end {
             modes.isolated.runs > 0 && modes.reused.runs > 0,
             "the pair runs isolated, each solo file in the reused worker: {modes:?}"
         );
+    }
+
+    /// The project of issue #5542: `b` waits forever when `a` ran before it
+    /// in the same worker and set a global. Each file passes alone.
+    fn waiting_pair_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
+        let project = tempfile::tempdir().expect("dir");
+        let root = dunce::canonicalize(project.path()).expect("root");
+        let files = [
+            (
+                "package.json",
+                r#"{"name":"waiting-pair","private":true,"type":"module"}"#,
+            ),
+            (
+                "vitest.config.mjs",
+                "export default { test: { include: [\"src/**/*.test.ts\"] } };\n",
+            ),
+            (
+                "src/limit.ts",
+                "export const clamp = (value: number, max: number): number => (value > max ? max : value);\n",
+            ),
+            (
+                "src/a.test.ts",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"a sets a global\", () => {\n  (globalThis as { blocked?: boolean }).blocked = true;\n  expect(clamp(5, 3)).toBe(3);\n  expect(clamp(1, 3)).toBe(1);\n});\n",
+            ),
+            (
+                "src/b.test.ts",
+                "import { expect, test } from \"vitest\";\nimport { clamp } from \"./limit\";\ntest(\"b waits when a shared its worker\", async () => {\n  if ((globalThis as { blocked?: boolean }).blocked) await new Promise(() => {});\n  expect(clamp(3, 3)).toBe(3);\n});\n",
+            ),
+            (".gitignore", "node_modules\n"),
+        ];
+        for (file, contents) in files {
+            let target = root.join(file);
+            fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+            fs::write(&target, contents).expect("write");
+        }
+        fs::create_dir_all(root.join("node_modules")).expect("dir");
+        std::os::unix::fs::symlink(
+            package.join("node_modules/vitest"),
+            root.join("node_modules/vitest"),
+        )
+        .expect("symlink");
+        commit_all(&root);
+        (project, root)
+    }
+
+    #[test]
+    fn a_check_of_a_test_that_waits_in_a_shared_worker_ends_near_the_budget() {
+        let Some(package) = companion_fixture() else {
+            return;
+        };
+        let (_project, root) = waiting_pair_project(&package);
+        let scope = || MutationRunScope::Paths(vec![PathBuf::from("src/limit.ts")]);
+
+        let started = std::time::Instant::now();
+        let report = run_mutation(&crate::mutation::MutationRunOptions {
+            runner_timeout: Some(Duration::from_secs(120)),
+            time_budget: Some(Duration::from_secs(20)),
+            ..options(&root, scope())
+        })
+        .expect("the run completes");
+        let elapsed = started.elapsed();
+
+        assert!(report.errors.is_empty(), "{:#?}", report.errors);
+        assert!(
+            elapsed < Duration::from_secs(60),
+            "the check ends with the test timeout of the dry run, not the setup timeout: {elapsed:?}"
+        );
+        let modes = report
+            .runner
+            .as_ref()
+            .and_then(|runner| runner.worker_modes)
+            .expect("the runs state a worker mode");
+        assert!(modes.checks.requests > 0, "{modes:?}");
+        assert_eq!(
+            modes.shared.runs + modes.reused.runs,
+            0,
+            "the pair runs isolated: {modes:?}"
+        );
+
+        let isolated = run_mutation(&options(&root, scope())).expect("the run completes");
+        let verdict = |report: &fallow_output::MutationReport| -> Vec<(String, MutantStatus)> {
+            report
+                .mutants
+                .iter()
+                .filter(|mutant| mutant.status != MutantStatus::Pending)
+                .map(|mutant| (mutant.location.mutant_id.clone(), mutant.status))
+                .collect()
+        };
+        let expected: std::collections::BTreeMap<_, _> = verdict(&isolated).into_iter().collect();
+        for (id, status) in verdict(&report) {
+            assert_eq!(Some(&status), expected.get(&id), "{id}");
+        }
     }
 
     /// A Vitest project where a test reads a value that an earlier test of
