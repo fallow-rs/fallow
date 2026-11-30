@@ -1,0 +1,6 @@
+{
+  "name": "html-runtime-stylesheet-url",
+  "private": true,
+  "type": "module",
+  "main": "src/index.html"
+}

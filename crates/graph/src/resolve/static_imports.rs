@@ -41,6 +41,21 @@ pub(super) fn resolve_static_imports(
         .collect()
 }
 
+/// Drop the unresolved imports of the root-absolute stylesheet links of an
+/// HTML document (`ModuleInfo::runtime_stylesheet_urls`). The build keeps such
+/// a URL as it is, and the server serves it at runtime, so it is not a module
+/// edge. A link that resolves to a project file keeps its edge, so the file
+/// stays reachable.
+pub(super) fn drop_runtime_stylesheet_urls(imports: &mut Vec<ResolvedImport>, urls: &[String]) {
+    if urls.is_empty() {
+        return;
+    }
+    imports.retain(|import| {
+        !matches!(import.target, ResolveResult::Unresolvable(_))
+            || !urls.contains(&import.info.source)
+    });
+}
+
 /// The synthetic `tailwindcss` import of a stylesheet inside the `tailwindcss`
 /// package resolves to a file of that same package. The stylesheet does not
 /// load that file, so the edge would only invent an import cycle.

@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 511;
+pub(super) const CACHE_VERSION: u32 = 512;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -56,7 +56,7 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 1664);
+assert_cached_type_size!(CachedModule, 1688);
 assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // The call facts blob of `CachedModule` encodes these types. A blob that an
 // older shape wrote does not decode, and the entry then parses again on each
@@ -132,6 +132,8 @@ pub struct CachedModule {
     pub exports: Vec<CachedExport>,
     /// Import specifiers.
     pub imports: Vec<CachedImport>,
+    /// Root-absolute stylesheet link URLs of an HTML document.
+    pub runtime_stylesheet_urls: Vec<String>,
     /// Re-export specifiers.
     pub re_exports: Vec<CachedReExport>,
     /// Dynamic import specifiers.

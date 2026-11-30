@@ -48,6 +48,21 @@ fn cache_roundtrip_preserves_top_level_runtime_statement_facts() {
 }
 
 #[test]
+fn cache_roundtrip_preserves_runtime_stylesheet_urls() {
+    let source = r#"<link rel="stylesheet" href="/custom.css" /><link rel="stylesheet" href="./local.css" />"#;
+    let module = parse_from_content(FileId(0), Path::new("src/app.html"), source);
+    assert_eq!(module.runtime_stylesheet_urls, ["/custom.css"]);
+    let cached = module_to_cached_from_parts(&module, 10, 20);
+    let encoded = bitcode::encode(&cached);
+    let decoded: CachedModule = bitcode::decode(&encoded).expect("decode cached module");
+    let restored = cached_to_module(&decoded, FileId(0));
+    assert_eq!(
+        restored.runtime_stylesheet_urls,
+        module.runtime_stylesheet_urls
+    );
+}
+
+#[test]
 fn cache_roundtrip_preserves_re_export_visibility_tags() {
     let source = "/** @public */\nexport { a } from './a';\n/** @expected-unused -- kept for v2 */\nexport { b } from './b';\nexport { c } from './c';";
     let module = parse_from_content(FileId(0), Path::new("src/module.ts"), source);

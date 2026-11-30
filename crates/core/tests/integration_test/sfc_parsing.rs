@@ -695,15 +695,27 @@ fn a_static_directory_no_framework_serves_is_not_a_document_root() {
     let config = create_config(root);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
 
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| f.file.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert!(
+        unused_files
+            .iter()
+            .any(|path| path.ends_with("static/theme.css")),
+        "no plugin declared static/ as a mount here, so the `/theme.css` link \
+         does not reach static/theme.css: {unused_files:?}"
+    );
+
     let unresolved_specs: Vec<&str> = results
         .unresolved_imports
         .iter()
         .map(|u| u.import.specifier.as_str())
         .collect();
     assert!(
-        unresolved_specs.contains(&"/theme.css"),
-        "no plugin declared static/ as a mount here, so the reference stays \
-         unresolved rather than being attributed to an unrelated directory: \
+        !unresolved_specs.contains(&"/theme.css"),
+        "a root-absolute stylesheet link that no file holds is a runtime URL: \
          {unresolved_specs:?}"
     );
 }

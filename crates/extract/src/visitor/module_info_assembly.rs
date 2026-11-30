@@ -108,6 +108,7 @@ impl ModuleInfoExtractor {
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
+            runtime_stylesheet_urls: Vec::new(),
             re_exports: self.re_exports,
             dynamic_imports: self.dynamic_imports,
             dynamic_import_patterns: self.dynamic_import_patterns,

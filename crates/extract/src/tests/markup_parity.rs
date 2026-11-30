@@ -175,6 +175,8 @@ fn facts(info: &ModuleInfo) -> FactView {
             // A markup snippet has no import declarations, and an HTML page
             // adds its asset references.
             imports,
+            // Only an HTML page has stylesheet links.
+            runtime_stylesheet_urls,
             // Script-only facts (`ModuleInfoExtractor::clear_script_only_facts`).
             exports,
             re_exports,

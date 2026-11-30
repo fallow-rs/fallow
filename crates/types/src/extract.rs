@@ -30,6 +30,13 @@ pub struct ModuleInfo {
     pub exports: Arc<[ExportInfo]>,
     /// All import declarations in this module.
     pub imports: Vec<ImportInfo>,
+    /// The root-absolute `href` values of the `<link rel="stylesheet">` tags
+    /// of an HTML document, sorted. A value that a script `src`, a
+    /// `modulepreload` link or an inline script import also names is not in
+    /// the list. The build keeps such a URL when no file holds it, and the
+    /// server serves it at runtime, so the resolver drops the import when it
+    /// does not resolve. Empty for every other file.
+    pub runtime_stylesheet_urls: Vec<String>,
     /// All re-export declarations (e.g., `export { foo } from './bar'`).
     pub re_exports: Vec<ReExportInfo>,
     /// All dynamic `import()` calls with string literal sources.
@@ -451,6 +458,7 @@ impl ModuleInfo {
             file_id,
             exports: Arc::default(),
             imports: Vec::new(),
+            runtime_stylesheet_urls: Vec::new(),
             re_exports: Vec::new(),
             dynamic_imports: Vec::new(),
             dynamic_import_patterns: Vec::new(),
@@ -1289,7 +1297,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1624);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1648);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]

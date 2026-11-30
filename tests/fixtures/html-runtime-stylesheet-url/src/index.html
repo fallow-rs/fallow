@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <link rel="stylesheet" href="/custom.css" />
+    <link rel="stylesheet" href="/served.css" />
+    <link href="/theme/dark.css?v=2" rel="stylesheet" />
+    <link rel="stylesheet" href="./missing.css" />
+    <link rel="stylesheet" href="/shared.css" />
+    <link rel="modulepreload" href="/preload.js" />
+  </head>
+  <body>
+    <script type="module" src="./main.js"></script>
+    <script type="module" src="/missing-entry.js"></script>
+    <script type="module">
+      import "/shared.css";
+      import "/inline-only.css";
+    </script>
+  </body>
+</html>

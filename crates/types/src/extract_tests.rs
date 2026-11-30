@@ -351,6 +351,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             deprecated_reason: None,
         }]
         .into(),
+        runtime_stylesheet_urls: Vec::new(),
         imports: vec![ImportInfo {
             source: "node:child_process".to_string(),
             imported_name: ImportedName::Default,

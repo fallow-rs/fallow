@@ -353,3 +353,42 @@ fn html_inline_script_body_creates_no_asset_refs() {
         "a string inside an inline script body must not make widget.js reachable, unused files: {unused_paths:?}"
     );
 }
+
+#[test]
+fn root_absolute_stylesheet_link_is_a_runtime_url() {
+    let root = fixture_path("html-runtime-stylesheet-url");
+    let config = create_config(root);
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let mut unresolved: Vec<&str> = results
+        .unresolved_imports
+        .iter()
+        .map(|u| u.import.specifier.as_str())
+        .collect();
+    unresolved.sort_unstable();
+    assert_eq!(
+        unresolved,
+        [
+            "./missing.css",
+            "/inline-only.css",
+            "/missing-entry.js",
+            "/preload.js",
+            "/shared.css",
+        ],
+        "a root-absolute stylesheet link that no file holds is served at \
+         runtime; relative links, module scripts, modulepreload links and \
+         inline imports must still resolve"
+    );
+
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| f.file.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert!(
+        !unused_files
+            .iter()
+            .any(|path| path.ends_with("public/served.css")),
+        "a root-absolute stylesheet link that resolves keeps its edge: {unused_files:?}"
+    );
+}
