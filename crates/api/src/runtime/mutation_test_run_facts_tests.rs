@@ -506,9 +506,8 @@ fn a_plan_of_other_scope_flags_on_the_same_commit_says_so() {
 }
 
 fn git(root: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = fallow_engine::git_fixture::fixture_git_command(root)
         .args(args)
-        .current_dir(root)
         .status()
         .unwrap();
     assert!(status.success(), "git {args:?}");
