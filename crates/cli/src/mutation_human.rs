@@ -845,13 +845,13 @@ const KEPT_REASON_TEXTS: [(&str, &str); 13] = [
     ),
 ];
 
-/// The position of a kept reason in `KEPT_REASON_TEXTS`. An unknown reason
-/// comes after each known one.
+/// The position of a kept reason in the order of the report. An unknown
+/// reason comes after each known one.
 fn kept_reason_rank(reason: &str) -> usize {
-    KEPT_REASON_TEXTS
+    fallow_output::MUTATION_KEEP_REASONS
         .iter()
-        .position(|(code, _)| *code == reason)
-        .unwrap_or(KEPT_REASON_TEXTS.len())
+        .position(|code| *code == reason)
+        .unwrap_or(fallow_output::MUTATION_KEEP_REASONS.len())
 }
 
 /// The plain words of a kept reason. An unknown reason prints its code.
@@ -1671,4 +1671,16 @@ fn write_replay(out: &mut String, replay: &MutationReplayOutput) {
         "Replay contract {}: the clock starts at {} ms and moves 1 ms at each read, Math.random seed {}, a new worker for each call, {} ms call limit.",
         replay.contract_version, replay.clock_ms, replay.seed, replay.call_timeout_ms
     );
+}
+
+#[cfg(test)]
+mod reason_order_tests {
+    #[test]
+    fn the_reason_texts_follow_the_order_of_the_report() {
+        let codes: Vec<&str> = super::KEPT_REASON_TEXTS
+            .iter()
+            .map(|(code, _)| *code)
+            .collect();
+        assert_eq!(codes, fallow_output::MUTATION_KEEP_REASONS);
+    }
 }

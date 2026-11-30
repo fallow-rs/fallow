@@ -103,14 +103,19 @@ pub struct MutationReachSelectionOutput {
     /// The changed item that kept test files, for each first cause. The
     /// selection stops at the first check that fails for a test file, so a
     /// test file that two changes keep counts only under the first. The list
-    /// is sorted by `count` from high to low, then by reason, `file` and
-    /// `name`, and holds at most 50 entries. A reason without a changed item
+    /// is sorted by `count` from high to low, then by the order of the
+    /// reasons of `kept` above (not by name), then by `file` and `name`. It
+    /// holds at most 50 entries. A reason without a changed item
     /// (`no-record`, `environment`, `runner-config-changed`,
-    /// `unknown-loaded-file`) has no entry. Absent when no entry exists.
+    /// `unknown-loaded-file`) has no entry, so an empty or a short list next
+    /// to a large `kept` count means such a reason. Absent when no entry
+    /// exists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_by: Vec<MutationKeptByOutput>,
-    /// The count of test files of the causes after the first 50 of
-    /// `kept_by`. Absent when `kept_by` holds each cause.
+    /// The count of test files (not of entries) of the causes after the
+    /// first 50 of `kept_by`. The `count` values of `kept_by` plus this
+    /// count equal the sum of `kept` over the reasons with a changed item.
+    /// Absent when `kept_by` holds each cause.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub kept_by_omitted: usize,
     /// The test files whose reach record this run wrote.
@@ -128,11 +133,30 @@ const fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// The keys of `kept` in the order of the report: the order that breaks a
+/// tie of `count` in `kept_by`.
+pub const MUTATION_KEEP_REASONS: [&str; 13] = [
+    "no-record",
+    "environment",
+    "runner-config-changed",
+    "new-reach-file",
+    "unknown-loaded-file",
+    "changed-file-without-probes",
+    "changed-skeleton",
+    "changed-entered-function",
+    "changed-binding",
+    "mutant-in-loaded-code",
+    "loads-mutated-declarator",
+    "mutant-in-entered-function",
+    "mutant-in-file-without-probes",
+];
+
 /// The changed item that kept test files in the dry run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationKeptByOutput {
-    /// The keep reason, a key of `kept`.
+    /// The keep reason, a key of `kept`. Read `name` together with it: the
+    /// meaning of `name` depends on the reason.
     pub reason: String,
     /// The changed file, or the file of the mutant, relative to the project
     /// root.
@@ -159,6 +183,8 @@ pub struct MutationKeptByOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
     /// For `loads-mutated-declarator`: the mutant in the variable declarator.
+    /// When more than one mutant has the same span, the first mutant of the
+    /// plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutant_id: Option<String>,
     /// The test files with this first cause.

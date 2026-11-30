@@ -41189,11 +41189,11 @@
           "items": {
             "$ref": "#/definitions/MutationKeptByOutput"
           },
-          "description": "The changed item that kept test files, for each first cause. The\nselection stops at the first check that fails for a test file, so a\ntest file that two changes keep counts only under the first. The list\nis sorted by `count` from high to low, then by reason, `file` and\n`name`, and holds at most 50 entries. A reason without a changed item\n(`no-record`, `environment`, `runner-config-changed`,\n`unknown-loaded-file`) has no entry. Absent when no entry exists."
+          "description": "The changed item that kept test files, for each first cause. The\nselection stops at the first check that fails for a test file, so a\ntest file that two changes keep counts only under the first. The list\nis sorted by `count` from high to low, then by the order of the\nreasons of `kept` above (not by name), then by `file` and `name`. It\nholds at most 50 entries. A reason without a changed item\n(`no-record`, `environment`, `runner-config-changed`,\n`unknown-loaded-file`) has no entry, so an empty or a short list next\nto a large `kept` count means such a reason. Absent when no entry\nexists."
         },
         "kept_by_omitted": {
           "type": "integer",
-          "description": "The count of test files of the causes after the first 50 of\n`kept_by`. Absent when `kept_by` holds each cause."
+          "description": "The count of test files (not of entries) of the causes after the\nfirst 50 of `kept_by`. The `count` values of `kept_by` plus this\ncount equal the sum of `kept` over the reasons with a changed item.\nAbsent when `kept_by` holds each cause."
         },
         "recorded": {
           "type": "integer",
@@ -41320,7 +41320,7 @@
       "properties": {
         "reason": {
           "type": "string",
-          "description": "The keep reason, a key of `kept`."
+          "description": "The keep reason, a key of `kept`. Read `name` together with it: the\nmeaning of `name` depends on the reason."
         },
         "file": {
           "type": "string",
@@ -41352,7 +41352,7 @@
             "string",
             "null"
           ],
-          "description": "For `loads-mutated-declarator`: the mutant in the variable declarator."
+          "description": "For `loads-mutated-declarator`: the mutant in the variable declarator.\nWhen more than one mutant has the same span, the first mutant of the\nplan."
         },
         "count": {
           "type": "integer",

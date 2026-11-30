@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::audit_test_reach::TestReachClass;
 use crate::gate_outcomes::GateOutcomes;
 pub use crate::mutation_cache::{
-    MutationCacheOutput, MutationKeptByOutput, MutationReachSelectionMode,
+    MUTATION_KEEP_REASONS, MutationCacheOutput, MutationKeptByOutput, MutationReachSelectionMode,
     MutationReachSelectionOutput, MutationReachViolation, MutationTestRunFactsOutput,
 };
 pub use crate::mutation_plan_runner::MutationPlanRunner;

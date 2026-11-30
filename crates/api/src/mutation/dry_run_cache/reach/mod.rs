@@ -243,7 +243,7 @@ pub struct ReachFacts {
     reach_files: Vec<String>,
     /// The spans of the mutants of each file.
     mutants: FxHashMap<String, Vec<(u32, u32)>>,
-    /// The id of each mutant by file and span.
+    /// The id of the first mutant of the plan at each file and span.
     mutant_ids: FxHashMap<(String, (u32, u32)), String>,
     /// The runner config modules and the files that they reach.
     config_files: Vec<String>,
@@ -306,10 +306,11 @@ impl ReachFacts {
                 .entry(mutant.file.clone())
                 .or_default()
                 .push(mutant.mutant.span);
-            mutant_ids.insert(
-                (mutant.file.clone(), mutant.mutant.span),
-                mutant.mutant.id.0.clone(),
-            );
+            // Two mutants can share a span (two replacements of one
+            // literal). The first of the plan names the span.
+            mutant_ids
+                .entry((mutant.file.clone(), mutant.mutant.span))
+                .or_insert_with(|| mutant.mutant.id.0.clone());
         }
         Self {
             root: root.to_path_buf(),

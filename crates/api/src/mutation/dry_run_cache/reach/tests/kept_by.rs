@@ -321,3 +321,25 @@ fn the_causes_sort_by_count_then_by_reason_then_by_file() {
         ]
     );
 }
+
+#[test]
+fn the_keep_reasons_sort_in_the_order_of_the_report() {
+    let reasons = [
+        KeepReason::NoRecord,
+        KeepReason::Environment,
+        KeepReason::RunnerConfigChanged,
+        KeepReason::NewReachFile,
+        KeepReason::UnknownLoadedFile,
+        KeepReason::ChangedFileWithoutProbes,
+        KeepReason::ChangedSkeleton,
+        KeepReason::ChangedEnteredFunction,
+        KeepReason::ChangedBinding,
+        KeepReason::MutantInLoadedCode,
+        KeepReason::LoadsMutatedDeclarator,
+        KeepReason::MutantInEnteredFunction,
+        KeepReason::MutantInFileWithoutProbes,
+    ];
+    assert!(reasons.is_sorted());
+    let names: Vec<&str> = reasons.iter().map(|reason| reason.name()).collect();
+    assert_eq!(names, fallow_output::MUTATION_KEEP_REASONS);
+}

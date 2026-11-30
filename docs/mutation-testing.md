@@ -2901,13 +2901,19 @@ of `kept_by` has these fields:
   `export * from` statements. Then `via` is that file, or a file without an
   outline. A new value can come in a minor release.
 - `mutant_id` (optional): the mutant of a `loads-mutated-declarator` cause.
+  When more than one mutant has the same span, it is the first mutant of the
+  plan.
 - `count`: the test files with this first cause.
 
 The list is sorted by `count` from high to low, then by the order of the
 reasons above, then by `file` and `name`. It holds at most 50 entries.
-`kept_by_omitted` gives the count of test files of the other causes. The
-reasons `no-record`, `environment`, `runner-config-changed` and
-`unknown-loaded-file` have no changed item, so they have no entry. A `check`
+`kept_by_omitted` gives the count of test files (not of entries) of the
+other causes. The `count` values plus `kept_by_omitted` equal the sum of
+`kept` over the reasons with a changed item. The reasons `no-record`,
+`environment`, `runner-config-changed` and `unknown-loaded-file` have no
+changed item, so they have no entry. An empty or a short list next to a
+large `kept` count means such a reason. Read `name` together with `reason`,
+because its meaning depends on the reason. A `check`
 run gives the same list. A run with `disabled` has no list.
 
 The human report adds one line:
@@ -2921,7 +2927,9 @@ The human report adds one line:
 - A run that left out no test file for other reasons names the reason that
   kept the most files:
   `Reach selection: kept all 40 test files (changed top-level code or imports: 3, and 37 for other reasons).`
-  When `kept_by` has an entry, the line adds its first entry, for example
+  When `kept_by` has an entry, the line adds its first entry. Its reason
+  can differ from the reason in the parentheses, because a reason such as
+  `no-record` has no entry. For example
   `Top cause: changed-binding: src/m.ts x via src/lazy.ts (24 test files). Pass --format json to see each cause in kept_by.`
 - A run that did not select by reach gives the reason
   (`Reach selection: off for this run, because ...`). A check run gives the
