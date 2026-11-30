@@ -18,7 +18,7 @@ use fallow_output::{
     MutationCacheOutput, MutationPlanOutput, MutationPlanSchemaVersion, MutationReport,
     MutationResumeOutput, MutationRunnerOutput, MutationRuntimeOutput, MutationSchemaVersion,
     MutationScopeKind, MutationScopeOutput, MutationTimings, MutationUnmatchedPath,
-    MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
+    MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
 };
 use fallow_types::envelope::ElapsedMs;
 use rustc_hash::FxHashSet;
@@ -1181,6 +1181,10 @@ fn runner_output(
             isolated: mode_use(counts.isolated),
             shared: mode_use(counts.shared),
             reused: mode_use(counts.reused),
+            checks: MutationWorkerChecks {
+                requests: counts.checks.runs,
+                duration_ms: counts.checks.duration_ms,
+            },
         }),
     })
 }

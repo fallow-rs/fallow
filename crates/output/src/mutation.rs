@@ -343,8 +343,9 @@ pub struct MutationRunnerOutput {
     /// counted. Absent when the runner states no fact.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    /// The mutant runs and their time in each worker mode of the runner.
-    /// Absent when no mutant run stated a mode.
+    /// The mutant runs and their time in each worker mode of the runner, and
+    /// the checks that decided the modes. Absent when no mutant run stated a
+    /// mode and no check ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_modes: Option<MutationWorkerModes>,
 }
@@ -360,6 +361,20 @@ pub struct MutationWorkerModes {
     pub shared: MutationWorkerModeUse,
     /// Runs whose test files shared the kept worker process of the companion.
     pub reused: MutationWorkerModeUse,
+    /// The checks that decided the mode of a set of test files.
+    pub checks: MutationWorkerChecks,
+}
+
+/// The `check_workers` requests of a run. A check runs the tests of a set of
+/// test files with no mutant to decide the mode of later runs of the set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationWorkerChecks {
+    /// The number of checks.
+    pub requests: usize,
+    /// The sum of the check times that the scheduler measured, in
+    /// milliseconds.
+    pub duration_ms: u64,
 }
 
 /// The mutant runs of one worker mode.

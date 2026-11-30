@@ -326,7 +326,13 @@ impl Phase<'_> {
         let mut jobs = self.jobs.lock().ok()?;
         loop {
             if let Some(job) = self.pick(slot, worker, &mut jobs) {
+                let files = job.part.is_none().then(|| job.test_files.clone());
                 let job = self.lead(&mut jobs, job);
+                if let Some(files) = files
+                    && job.part.is_some()
+                {
+                    self.memo.checks.split(&files);
+                }
                 drop(jobs);
                 return Some(job);
             }

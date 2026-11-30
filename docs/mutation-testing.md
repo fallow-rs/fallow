@@ -1803,16 +1803,23 @@ Vitest starts one worker for each test file of a run when module isolation
 is on (the default). The scheduler decides for each set of covering test
 files whether its runs can share one worker. A set of files that 3 or more
 mutants share gets a check: a `check_workers` request with each test that a
-mutant of the set runs. The first check of a phase holds each such set, so
+mutant of the set runs. A check costs about two runs of these tests and of
+the setup of their files (from the dry run), and a run in a shared or
+reused worker saves at most the setup of its files. So the first check of a
+set starts only when the jobs of the set that did not start yet can save
+more than the check costs: a set with slow tests and a fast setup gets no
+check. The first check of a phase holds each such set, so
 it costs about one shared run of the covering tests of the phase. The
 companion runs the tests with no active mutant in one worker with
 `isolate: false`. When each test passes, as in the dry run, and the run has
 no error outside a test, the later mutant runs of that set use
 `isolate: false`. The scheduler keeps the mode for the run and sends it with
 each `run` request of the set, also to the other companions. A run with a
-test that the check did not run keeps a new worker for each file, and a
-later phase with new tests for the set (the retry of a survivor) gets a new
-check.
+test that the check did not run keeps a new worker for each file. A later
+phase with new tests for a set whose check passed (the retry of a survivor)
+gets a new check with no estimate: a wide retry with a new worker for each
+file costs more than that check. A set whose check failed keeps a new worker for each file
+for the rest of the run, also when a later phase adds tests to it.
 
 - Vitest then gives the test files of the run that have the same project,
   environment and `sequence.groupOrder` to one worker. Each run still
@@ -1836,7 +1843,9 @@ check.
   that set. That is enough for a shared worker: it holds the files of one
   run, so two files that no run has together never share it.
 - A set that fewer than 3 mutants share gets no check, and its runs keep a
-  new worker for each file. While one worker checks a set, the other workers
+  new worker for each file. A part of a split wide mutant has its own set
+  of test files, so a mutant that runs as parts does not count for the set
+  of the whole mutant. While one worker checks a set, the other workers
   run that set with a new worker for each file. A check that gives no answer
   restarts the companion, and the set keeps isolated runs for the rest of
   the run. No check starts after the time budget ends.
@@ -2070,7 +2079,10 @@ no test files.
 
 `runner.worker_modes` tells how the Vitest companion used worker processes
 for the mutant runs. It has one object for each mode, with `runs` (the number
-of mutant runs) and `duration_ms` (the sum of their run times).
+of mutant runs) and `duration_ms` (the sum of their run times). The
+object `checks` gives `requests` (the number of `check_workers` requests,
+also a request with no answer) and `duration_ms` (their time, measured by
+the scheduler).
 
 - `isolated`: each covering test file of the run had a new worker process.
 - `shared`: the test files of the run shared one new worker process (see
@@ -2090,9 +2102,9 @@ isolated workers after a kill in a later test file. That request counts one
 time, in the mode of the run that gave its result. Its `duration_ms` includes
 the repeat.
 
-The object is absent when no mutant run stated a mode: the runner is
-`node:test` or `bun test`, the result cache or the journal gave each result,
-or no run gave a result. The values depend on the host load, the schedule and
+The object is absent when no mutant run stated a mode and no check ran: the
+runner is `node:test` or `bun test`, the result cache or the journal gave
+each result, or no run gave a result. The values depend on the host load, the schedule and
 the cache, so do not compare them in a gate. A high `isolated` value explains
 slow mutant runs. The shared-worker check decides the mode (see
 [Vitest shared workers](#vitest-shared-workers)).

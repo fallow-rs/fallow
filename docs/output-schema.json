@@ -35062,7 +35062,7 @@
               "type": "null"
             }
           ],
-          "description": "The mutant runs and their time in each worker mode of the runner.\nAbsent when no mutant run stated a mode."
+          "description": "The mutant runs and their time in each worker mode of the runner, and\nthe checks that decided the modes. Absent when no mutant run stated a\nmode and no check ran."
         }
       },
       "required": [
@@ -41105,12 +41105,17 @@
         "reused": {
           "description": "Runs whose test files shared the kept worker process of the companion.",
           "$ref": "#/definitions/MutationWorkerModeUse"
+        },
+        "checks": {
+          "description": "The checks that decided the mode of a set of test files.",
+          "$ref": "#/definitions/MutationWorkerChecks"
         }
       },
       "required": [
         "isolated",
         "shared",
-        "reused"
+        "reused",
+        "checks"
       ],
       "description": "The mutant runs and their time in each worker mode. The values depend on\nthe host and on the schedule, so a gate must not compare them."
     },
@@ -41228,6 +41233,24 @@
         }
       ],
       "description": "The retry scope of a run that confirmed survivors with a narrow set."
+    },
+    "MutationWorkerChecks": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "description": "The number of checks."
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "The sum of the check times that the scheduler measured, in\nmilliseconds."
+        }
+      },
+      "required": [
+        "requests",
+        "duration_ms"
+      ],
+      "description": "The `check_workers` requests of a run. A check runs the tests of a set of\ntest files with no mutant to decide the mode of later runs of the set."
     }
   }
 }

@@ -22632,8 +22632,9 @@ concurrency: number
  */
 notes?: string[]
 /**
- * The mutant runs and their time in each worker mode of the runner.
- * Absent when no mutant run stated a mode.
+ * The mutant runs and their time in each worker mode of the runner, and
+ * the checks that decided the modes. Absent when no mutant run stated a
+ * mode and no check ran.
  */
 worker_modes?: (MutationWorkerModes | null)
 }
@@ -22658,6 +22659,7 @@ export interface MutationWorkerModes {
 isolated: MutationWorkerModeUse
 shared: MutationWorkerModeUse
 reused: MutationWorkerModeUse
+checks: MutationWorkerChecks
 }
 /**
  * The mutant runs of one worker mode.
@@ -22669,6 +22671,21 @@ export interface MutationWorkerModeUse {
 runs: number
 /**
  * The sum of the run times that the runner reported, in milliseconds.
+ */
+duration_ms: number
+}
+/**
+ * The `check_workers` requests of a run. A check runs the tests of a set of
+ * test files with no mutant to decide the mode of later runs of the set.
+ */
+export interface MutationWorkerChecks {
+/**
+ * The number of checks.
+ */
+requests: number
+/**
+ * The sum of the check times that the scheduler measured, in
+ * milliseconds.
  */
 duration_ms: number
 }

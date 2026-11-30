@@ -8,6 +8,19 @@
 //! only checked tests. The scheduler keeps the mode for the run, and each
 //! worker sends it with each run of the set.
 //!
+//! The first check of a set starts only when the jobs of the set that did
+//! not start yet can save more than the check costs. A check costs about two
+//! runs of the tests of the set, and a run in a shared or reused worker saves
+//! at most the setup time of its files, so a set with slow tests and a fast
+//! setup gets no check. A job that a split makes into parts runs under the
+//! sets of its parts, so it no longer counts for the set of the whole job.
+//!
+//! The scheduler keeps each result for all phases and all companions of the
+//! run. The retry phase checks a set again when the retry of a survivor adds
+//! tests to a set whose check passed, with no estimate: a wide retry in a new
+//! worker for each file costs more than that check. A set whose check failed
+//! stays isolated for the run.
+//!
 //! The check of a set finds the interactions between the test files of the
 //! set. A run of other files in the same shared worker cannot occur, because
 //! a shared worker holds the files of one run. A reused worker process holds
@@ -32,10 +45,52 @@ const CHECK_ROUNDS: u64 = 2;
 /// The jobs of one set of test files.
 #[derive(Debug, Default)]
 struct FileSet {
+    /// The jobs of all phases that run whole. The parts of a split job have
+    /// their own sets.
     jobs: usize,
+    /// The jobs of the current phase that run whole and did not yet ask for
+    /// their mode.
+    waiting: usize,
     /// The tests of the jobs of the set.
     tests: BTreeSet<String>,
+    /// The dry-run cost of `tests`. `None` when the dry run gave no setup
+    /// time for a file of the set: then only the count of jobs decides.
+    cost: Option<CheckCost>,
     state: Option<CheckState>,
+}
+
+/// The dry-run time of the tests of a set and the setup time of its files.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CheckCost {
+    tests_ms: f64,
+    setup_ms: f64,
+}
+
+impl CheckCost {
+    /// The cost of a set from the dry run, or `None` when a file of the set
+    /// has no setup time.
+    fn of(facts: &DryRunFacts, files: &[String], tests: &BTreeSet<String>) -> Option<Self> {
+        let setup_ms = files
+            .iter()
+            .map(|file| facts.file_setup.get(file).copied())
+            .sum::<Option<f64>>()?;
+        let tests_ms = tests
+            .iter()
+            .filter_map(|test| facts.passing.get(test).map(|(_, ms)| *ms))
+            .sum();
+        Some(Self { tests_ms, setup_ms })
+    }
+
+    /// True when `runs` runs in a shared or reused worker can save more than
+    /// the check costs. Each run saves at most the setup time of the files.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a count of jobs is far below 2^52"
+    )]
+    fn pays_back(self, runs: usize) -> bool {
+        let rounds = CHECK_ROUNDS as f64;
+        runs as f64 * self.setup_ms >= rounds * (self.tests_ms + self.setup_ms)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -88,12 +143,21 @@ pub(super) struct WorkerChecks {
 
 impl FileSet {
     /// True when the set needs a check: enough jobs and no check yet, or
-    /// tests that a later phase added after the check.
-    fn needs_check(&self) -> bool {
+    /// tests that a later phase added after a passed check.
+    /// `runs` are the runs that can still use the result of a first check.
+    fn needs_check(&self, runs: usize) -> bool {
         match &self.state {
-            Some(CheckState::Running) => false,
+            Some(
+                CheckState::Running
+                | CheckState::Decided {
+                    mode: RunWorkerMode::Isolated,
+                    ..
+                },
+            ) => false,
             Some(CheckState::Decided { candidates, .. }) => !self.tests.is_subset(candidates),
-            None => self.jobs >= MIN_JOBS_FOR_CHECK,
+            None => {
+                self.jobs >= MIN_JOBS_FOR_CHECK && self.cost.is_none_or(|cost| cost.pays_back(runs))
+            }
         }
     }
 
@@ -105,14 +169,32 @@ impl FileSet {
 
 impl WorkerChecks {
     /// Adds the jobs of a phase to the sets of their test files.
-    pub(super) fn count_jobs(&self, jobs: &VecDeque<Job>) {
+    pub(super) fn count_jobs(&self, jobs: &VecDeque<Job>, facts: &DryRunFacts) {
         let Ok(mut sets) = self.sets.lock() else {
             return;
         };
+        for set in sets.values_mut() {
+            set.waiting = 0;
+        }
         for job in jobs {
             let set = sets.entry(job.test_files.clone()).or_default();
             set.jobs += 1;
+            set.waiting += 1;
             set.tests.extend(job.tests.iter().cloned());
+        }
+        for (files, set) in sets.iter_mut().filter(|(_, set)| set.waiting > 0) {
+            set.cost = CheckCost::of(facts, files, &set.tests);
+        }
+    }
+
+    /// Notes that a job of `files` runs as parts, so it no longer uses the
+    /// mode of `files`.
+    pub(super) fn split(&self, files: &[String]) {
+        if let Ok(mut sets) = self.sets.lock()
+            && let Some(set) = sets.get_mut(files)
+        {
+            set.jobs = set.jobs.saturating_sub(1);
+            set.waiting = set.waiting.saturating_sub(1);
         }
     }
 
@@ -125,6 +207,7 @@ impl WorkerChecks {
         let Some(set) = sets.get_mut(files) else {
             return Claim::Isolated;
         };
+        set.waiting = set.waiting.saturating_sub(1);
         if let Some(CheckState::Decided {
             mode,
             tests: checked,
@@ -134,7 +217,8 @@ impl WorkerChecks {
         {
             return Claim::Decided(*mode);
         }
-        if !may_check || !set.needs_check() {
+        // The job of this run can use the result too.
+        if !may_check || !set.needs_check(set.waiting + 1) {
             return Claim::Isolated;
         }
         if self.batch_failed.load(Ordering::Relaxed) {
@@ -142,7 +226,10 @@ impl WorkerChecks {
         }
         let mut batch: Vec<CheckedSet> = sets
             .iter_mut()
-            .filter(|(_, each)| each.needs_check())
+            .filter(|(key, each)| {
+                let own = usize::from(key.as_slice() == files);
+                each.needs_check(each.waiting + own)
+            })
             .map(|(key, each)| each.claim_check(key))
             .collect();
         batch.sort_unstable();
@@ -302,7 +389,11 @@ impl Worker<'_> {
                 .saturating_mul(CHECK_ROUNDS)
                 .saturating_add(WATCHDOG_GRACE_MS),
         );
-        let answer = self.link.as_mut()?.request(&request, watchdog);
+        let link = self.link.as_mut()?;
+        let started = self.config.clock.now();
+        let answer = link.request(&request, watchdog);
+        let took = self.config.clock.now().saturating_duration_since(started);
+        self.memo.modes.record_check(took);
         if let Ok(Response::WorkersChecked(checked)) = answer {
             return Some(checked.worker_mode);
         }
@@ -322,7 +413,9 @@ mod tests {
     fn set_of(jobs: usize, tests: &[&str]) -> FileSet {
         FileSet {
             jobs,
+            waiting: jobs,
             tests: ids(tests).into_iter().collect(),
+            cost: None,
             state: None,
         }
     }
@@ -335,7 +428,9 @@ mod tests {
                 ids(files),
                 FileSet {
                     jobs: set.jobs,
+                    waiting: set.waiting,
                     tests: set.tests.clone(),
+                    cost: set.cost,
                     state: None,
                 },
             );
@@ -418,27 +513,125 @@ mod tests {
             "a test that no phase registered gets no check"
         );
 
-        let mut retry = VecDeque::new();
-        retry.push_back(Job {
-            id: "m9".to_owned(),
-            tests: ids(&["a::1", "a::2"]),
+        let retry: VecDeque<Job> = [retry_job("m9", &files, &["a::1", "a::2"])].into();
+        checks.count_jobs(&retry, &no_facts());
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true),
+            Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))])
+        );
+    }
+
+    fn retry_job(id: &str, files: &[String], tests: &[&str]) -> Job {
+        Job {
+            id: id.to_owned(),
+            tests: ids(tests),
             targets: Vec::new(),
             timeout_ms: 1,
             loop_budget_ms: 1,
             setup_ms: 0,
             static_mutant: false,
-            test_files: files.clone(),
+            test_files: files.to_vec(),
             cache_key: None,
             confirmation: None,
             first_tests: Vec::new(),
             retry_extra_ms: 0,
             estimate_ms: 0,
             part: None,
-        });
-        checks.count_jobs(&retry);
+        }
+    }
+
+    #[test]
+    fn a_set_whose_check_failed_gets_no_check_for_new_tests() {
+        let checks = checks_with(&[(&["a"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
+        let files = ids(&["a"]);
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true) else {
+            panic!("the first claim starts a check");
+        };
+        checks.decide(&batch, ALL, RunWorkerMode::Isolated);
+
+        let retry: VecDeque<Job> = (0..MIN_JOBS_FOR_CHECK)
+            .map(|index| retry_job(&format!("m{index}"), &files, &["a::1", "a::2"]))
+            .collect();
+        checks.count_jobs(&retry, &no_facts());
         assert_eq!(
             checks.claim(&files, &ids(&["a::1", "a::2"]), true),
-            Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))])
+            Claim::Isolated
+        );
+    }
+
+    #[test]
+    fn a_job_that_runs_as_parts_does_not_count_for_its_set() {
+        let files = ids(&["a", "b"]);
+        let checks = checks_with(&[(&["a", "b"], set_of(MIN_JOBS_FOR_CHECK, &["a::1"]))]);
+        checks.split(&files);
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1"]), true),
+            Claim::Isolated,
+            "two whole jobs are too few"
+        );
+    }
+
+    fn no_facts() -> DryRunFacts {
+        DryRunFacts {
+            passing: BTreeMap::new(),
+            covering: FxHashMap::default(),
+            static_ids: FxHashSet::default(),
+            baseline: Vec::new(),
+            file_setup: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_first_check_that_cannot_pay_back_does_not_start() {
+        let mut slow = set_of(MIN_JOBS_FOR_CHECK + 2, &["a::1"]);
+        // Two rounds of 60 ms against at most 20 ms for each run.
+        slow.cost = Some(CheckCost {
+            tests_ms: 40.0,
+            setup_ms: 20.0,
+        });
+        let checks = checks_with(&[(&["a"], slow)]);
+        let files = ids(&["a"]);
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1"]), true),
+            Claim::Isolated,
+            "5 runs save at most 100 ms"
+        );
+        let mut fast = set_of(MIN_JOBS_FOR_CHECK + 3, &["a::1"]);
+        fast.cost = Some(CheckCost {
+            tests_ms: 40.0,
+            setup_ms: 20.0,
+        });
+        let checks = checks_with(&[(&["a"], fast)]);
+        assert!(matches!(
+            checks.claim(&files, &ids(&["a::1"]), true),
+            Claim::Check(_)
+        ));
+    }
+
+    #[test]
+    fn a_passed_set_gets_a_new_check_for_new_tests_with_no_estimate() {
+        let mut set = set_of(MIN_JOBS_FOR_CHECK, &["a::1"]);
+        set.cost = Some(CheckCost {
+            tests_ms: 0.0,
+            setup_ms: 1.0,
+        });
+        let checks = checks_with(&[(&["a"], set)]);
+        let files = ids(&["a"]);
+        let Claim::Check(batch) = checks.claim(&files, &ids(&["a::1"]), true) else {
+            panic!("the first claim starts a check");
+        };
+        checks.decide(&batch, ALL, RunWorkerMode::Reused);
+        let slow_facts = DryRunFacts {
+            passing: BTreeMap::from([("a::2".to_owned(), ("a".to_owned(), 60_000.0))]),
+            file_setup: BTreeMap::from([("a".to_owned(), 1.0)]),
+            ..no_facts()
+        };
+        let retry: VecDeque<Job> = [retry_job("m9", &files, &["a::1", "a::2"])].into();
+        checks.count_jobs(&retry, &slow_facts);
+        assert_eq!(
+            checks.claim(&files, &ids(&["a::1", "a::2"]), true),
+            Claim::Check(vec![(files.clone(), ids(&["a::1", "a::2"]))]),
+            "one wide retry gets the check"
         );
     }
 
