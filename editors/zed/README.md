@@ -110,6 +110,31 @@ editor diagnostics; CLI, audit, and CI output remain unchanged. After changing
 an initialization option, run `editor: restart language server` from Zed's
 command palette.
 
+### Only in projects with a Fallow config
+
+Zed starts the Fallow language server in every JavaScript and TypeScript
+worktree. To get diagnostics only in projects that use Fallow, set
+`requireConfigFile` in your user settings:
+
+```json
+{
+  "lsp": {
+    "fallow": {
+      "initialization_options": {
+        "requireConfigFile": true
+      }
+    }
+  }
+}
+```
+
+With this option, the server publishes no diagnostics while the worktree has
+no Fallow config file. It accepts the config file names that the Fallow CLI
+finds (for example `.fallowrc.json` or `fallow.toml`), also in a parent
+directory up to the repository root. A `configPath` initialization option
+also counts. When you add or remove a config file, the server starts or stops
+the diagnostics without a restart. The option is off by default.
+
 ### Inline complexity
 
 Inline complexity is off by default in the editor-agnostic LSP. Enable its Code
