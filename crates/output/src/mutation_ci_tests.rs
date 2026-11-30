@@ -660,6 +660,93 @@ fn only_the_summary_heading_prints_the_elapsed_time_and_the_cache_hits() {
     );
 }
 
+fn test_run(
+    used: usize,
+    reasons: &[(&str, usize)],
+    refused: Option<&str>,
+) -> crate::MutationTestRunFactsOutput {
+    let fallback_reasons: std::collections::BTreeMap<String, usize> = reasons
+        .iter()
+        .map(|(reason, count)| ((*reason).to_owned(), *count))
+        .collect();
+    crate::MutationTestRunFactsOutput {
+        used,
+        fell_back: fallback_reasons.values().sum(),
+        fallback_reasons,
+        refused: refused.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_summary_states_the_use_of_the_test_run_facts() {
+    let view = MutationCiView {
+        test_run: Some(test_run(5, &[("failed-test", 2)], None)),
+        ..clean()
+    };
+    let summary = render_mutation_section(&view, MutationHeading::Summary);
+    assert!(
+        summary.contains(
+            "Test run: 5 of 7 test files took their dry-run facts from the test step. Most common fallback: `failed-test` (2)."
+        ),
+        "{summary}"
+    );
+    let comment = render_mutation_section(&view, MutationHeading::Comment);
+    assert!(!comment.contains("Test run:"), "{comment}");
+}
+
+#[test]
+fn the_summary_names_the_reason_of_a_refused_test_run() {
+    let view = MutationCiView {
+        test_run: Some(test_run(
+            0,
+            &[("coverage-enabled", 3)],
+            Some("coverage-enabled"),
+        )),
+        ..clean()
+    };
+    let summary = render_mutation_section(&view, MutationHeading::Summary);
+    assert!(
+        summary.contains(
+            "Test run: the facts of the test step were not used (`coverage-enabled`), so the run did its own dry run. Hint: the test run had coverage on, so it ran the original code and gave no facts; run coverage in a plain step"
+        ),
+        "{summary}"
+    );
+}
+
+#[test]
+fn the_test_run_counts_of_a_hostile_report_do_not_overflow() {
+    let mut facts = test_run(usize::MAX, &[], None);
+    facts.fell_back = 1;
+    let view = MutationCiView {
+        test_run: Some(facts),
+        ..clean()
+    };
+    let summary = render_mutation_section(&view, MutationHeading::Summary);
+    assert!(
+        summary.contains(&format!("of {} test files", usize::MAX)),
+        "{summary}"
+    );
+}
+
+#[test]
+fn an_unknown_test_run_reason_stays_one_code_span() {
+    let view = MutationCiView {
+        test_run: Some(test_run(1, &[("x`\n# y", 1)], Some("a`\n::error::b"))),
+        ..clean()
+    };
+    let summary = render_mutation_section(&view, MutationHeading::Summary);
+    let line = summary
+        .lines()
+        .find(|line| line.starts_with("Test run:"))
+        .expect("a Test run line");
+    assert!(!line.contains("Hint:"), "{line}");
+    assert!(!summary.contains("\n# y"), "{summary}");
+    assert!(
+        !summary.lines().any(|line| line.starts_with("::error")),
+        "{summary}"
+    );
+}
+
 fn row(view: &MutationCiView) -> (PrDecisionConclusion, String, String) {
     let row = mutation_decision_row(view);
     assert_eq!(row.id, "mutation");

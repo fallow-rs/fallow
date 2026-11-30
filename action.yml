@@ -348,6 +348,9 @@ inputs:
   mutation-min-score:
     description: 'Minimum mutation score in percent (0 to 100). A lower score fails the job, and the gates-failed output names mutation-min-score. Empty uses mutation.minScore of the config, or no gate'
     required: false
+  mutation-test-command:
+    description: 'Test command of the project, for example `npx vitest run`. With the mutation input, the Action runs it through `fallow mutation test-run` before the mutation step, with the scope of the mutation step, so the mutation step takes the dry-run facts of this test run and does not run those tests again. The command runs with `bash -eo pipefail -c` in the root directory, with the environment of the mutation step (no GitHub token). A failed command fails the job with its exit code, and the later steps do not run. The command must leave the git worktree clean: add the folders that the tests write, for example coverage/, to .gitignore. The Vitest config of the project must load `fallowMutation()` from `fallow/vitest`, and the project needs the `fallow` package in its devDependencies. The command runs only for the events of the mutation step. Empty runs no test command'
+    required: false
 
 outputs:
   results:
@@ -539,6 +542,24 @@ runs:
         key: fallow-mutation-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ steps.fallow-cache-key.outputs.mutation_digest }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           fallow-mutation-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ steps.fallow-cache-key.outputs.mutation_digest }}-
+
+    # The test command runs in the job of the mutation step, with the same
+    # event rules and no token, after the scope step and the cache restore,
+    # so its plan is the plan of the mutation step.
+    - name: Run the test command for mutation testing
+      if: inputs.mutation == 'true' && inputs.mutation-test-command != ''
+      shell: bash
+      env:
+        FALLOW_MUTATION_TEST_COMMAND: ${{ inputs.mutation-test-command }}
+        FALLOW_MUTATION_ROOT: ${{ inputs.root }}
+        FALLOW_MUTATION_CONFIG: ${{ inputs.config }}
+        FALLOW_MUTATION_SCOPE: ${{ inputs.mutation-scope }}
+        FALLOW_MUTATION_MAX_MUTANTS: ${{ inputs.mutation-max-mutants }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        EVENT_NAME: ${{ github.event_name }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "${GITHUB_ACTION_PATH}/action/scripts/mutation.sh" test
 
     # Mutation runs before the analysis: the run refuses a dirty worktree, and
     # the analysis writes its result files into the workspace. The diff, the

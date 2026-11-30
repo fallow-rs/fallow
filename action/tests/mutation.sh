@@ -47,6 +47,15 @@ fi
 if [ "${1:-}" = "mutation" ]; then
   env | grep -E '^(GH_TOKEN|GITHUB_TOKEN|GITLAB_TOKEN|FALLOW_MUTATION_GH_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN|GITHUB_ENV|GITHUB_OUTPUT|GITHUB_STEP_SUMMARY|BASH_ENV)=' \
     | sed 's/=.*/=<leaked>/' >> "$MOCK_LOG"
+  if [ "${2:-}" = "test-run" ]; then
+    if [ "${3:-}" = "--help" ]; then
+      printf 'Usage: fallow mutation test-run [OPTIONS] -- <COMMAND>...\n'
+      exit 0
+    fi
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+    shift
+    FALLOW_MUTATION_TEST_RUN=/plan/plan.json exec "$@"
+  fi
   out=""
   prev=""
   for arg in "$@"; do
@@ -341,6 +350,37 @@ fi
 RC=$(am_run "$AM_TMP/nostatus" gate FALLOW_MUTATION_STATUS_FILE="$AM_TMP/missing.json")
 am_assert_eq "$RC" "2" "action mutation: a missing status file fails the result step"
 
+# --- The test command through the test-run wrapper ---
+
+AM_TEST_COMMAND='printf "test-command cwd=%s plan=%s\n" "$(basename "$PWD")" "${FALLOW_MUTATION_TEST_RUN:-none}" >> "$MOCK_LOG"; exit "${MOCK_TEST_EXIT:-0}"'
+
+W="$AM_TMP/test-command"
+mkdir -p "$W/app"
+RC=$(am_run "$W" test EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=owner/repo GH_REPO=owner/repo \
+  FALLOW_MUTATION_ROOT=app FALLOW_MUTATION_SCOPE=changed FALLOW_DIFF_FILE=/tmp/pr.diff \
+  FALLOW_MUTATION_TEST_COMMAND="$AM_TEST_COMMAND" GH_TOKEN=secret)
+am_assert_eq "$RC" "0" "action mutation test: a passing test command passes the step"
+assert_contains "$(cat "$W/mock.log")" "fallow mutation test-run --root app --diff-file /tmp/pr.diff -- " \
+  "action mutation test: the wrapper gets the diff of the scope step"
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=app plan=/plan/plan.json" \
+  "action mutation test: the test command runs in the root with the plan"
+assert_not_contains "$(cat "$W/mock.log")" "<leaked>" "action mutation test: the test command gets no token"
+
+W="$AM_TMP/test-command-fail"
+mkdir -p "$W/app"
+RC=$(am_run "$W" test EVENT_NAME=push FALLOW_MUTATION_ROOT=app FALLOW_MUTATION_SCOPE=all \
+  FALLOW_MUTATION_TEST_COMMAND="$AM_TEST_COMMAND" MOCK_TEST_EXIT=3)
+am_assert_eq "$RC" "3" "action mutation test: a failing test command fails the step with its exit code"
+assert_contains "$(cat "$W/stdout.log")" "::error title=Fallow mutation::The test command (mutation-test-command) failed with exit code 3." \
+  "action mutation test: the error names the input and the exit code"
+
+W="$AM_TMP/test-command-refused"
+mkdir -p "$W/app"
+RC=$(am_run "$W" test EVENT_NAME=pull_request_target FALLOW_MUTATION_ROOT=app FALLOW_MUTATION_SCOPE=all \
+  FALLOW_MUTATION_TEST_COMMAND="$AM_TEST_COMMAND")
+am_assert_eq "$RC" "0" "action mutation test: a refused event passes the step, and the result step fails the job"
+assert_not_contains "$(cat "$W/mock.log" 2>/dev/null)" "test-command" "action mutation test: a refused event does not run the test command"
+
 # --- A CLI without the mutation command ---
 
 W="$AM_TMP/no-command"
@@ -515,7 +555,7 @@ fi
 # --- action.yml wiring ---
 
 ACTION_YML=$(cat "$AM_ROOT/action.yml")
-for input in mutation mutation-scope mutation-time-budget mutation-max-mutants mutation-min-score; do
+for input in mutation mutation-scope mutation-time-budget mutation-max-mutants mutation-min-score mutation-test-command; do
   assert_contains "$ACTION_YML" "  ${input}:" "action.yml exposes the ${input} input"
 done
 assert_contains "$ACTION_YML" "FALLOW_MUTATION_TIME_BUDGET: \${{ inputs.mutation-time-budget }}" "action.yml maps the time budget"
@@ -542,6 +582,10 @@ am_step_block() {
 assert_contains "$(am_step_block 'Resolve change scope')" "GH_TOKEN: \${{ inputs.github-token }}" "action.yml gives the scope step the token"
 assert_contains "$(am_step_block 'Resolve change scope')" "if: always()" "action.yml always runs the scope step"
 assert_not_contains "$(am_step_block 'Run mutation testing')" "GH_TOKEN" "action.yml gives the mutation step no token"
+assert_not_contains "$(am_step_block 'Run the test command for mutation testing')" "GH_TOKEN" "action.yml gives the test command step no token"
+assert_contains "$(am_step_block 'Run the test command for mutation testing')" "if: inputs.mutation == 'true' && inputs.mutation-test-command != ''" "action.yml runs the test command step only with mutation testing and a command"
+assert_contains "$(am_step_block 'Run the test command for mutation testing')" "FALLOW_MUTATION_TEST_COMMAND: \${{ inputs.mutation-test-command }}" "action.yml passes the test command through env"
+assert_contains "$(am_step_block 'Run the test command for mutation testing')" "FALLOW_MUTATION_MAX_MUTANTS: \${{ inputs.mutation-max-mutants }}" "action.yml gives the test command step the mutant limit"
 
 AM_STEPS=$(awk '/^    - name: / { sub(/^    - name: /, ""); print }' "$AM_ROOT/action.yml")
 am_step_index() {
@@ -550,15 +594,16 @@ am_step_index() {
 AM_SCOPE=$(am_step_index 'Resolve change scope')
 AM_RESTORE=$(am_step_index 'Restore mutation result cache')
 AM_RUN=$(am_step_index 'Run mutation testing')
+AM_TEST=$(am_step_index 'Run the test command for mutation testing')
 AM_SAVE=$(am_step_index 'Save mutation result cache')
 AM_ANALYSIS=$(am_step_index 'Run analysis')
 AM_RESULT=$(am_step_index 'Mutation testing result')
 AM_LAST=$(wc -l <<< "$AM_STEPS" | tr -d ' ')
-if [ "$AM_SCOPE" -gt 0 ] && [ "$AM_SCOPE" -lt "$AM_RESTORE" ] && [ "$AM_RESTORE" -lt "$AM_RUN" ] \
+if [ "$AM_SCOPE" -gt 0 ] && [ "$AM_SCOPE" -lt "$AM_RESTORE" ] && [ "$AM_RESTORE" -lt "$AM_TEST" ] && [ "$AM_TEST" -lt "$AM_RUN" ] \
     && [ "$AM_RUN" -lt "$AM_SAVE" ] && [ "$AM_SAVE" -lt "$AM_ANALYSIS" ]; then
-  pass "action.yml runs scope, restore, mutation, save and analysis in order"
+  pass "action.yml runs scope, restore, test command, mutation, save and analysis in order"
 else
-  fail "action.yml runs scope, restore, mutation, save and analysis in order" "steps: $(tr '\n' '|' <<< "$AM_STEPS")"
+  fail "action.yml runs scope, restore, test command, mutation, save and analysis in order" "steps: $(tr '\n' '|' <<< "$AM_STEPS")"
 fi
 am_assert_eq "$AM_RESULT" "$AM_LAST" "action.yml applies the mutation result in the last step"
 if [ "$AM_LAST" -ge 10 ]; then

@@ -31,6 +31,21 @@ printf 'fallow %s\n' "$*" >> "$MOCK_LOG"
 if [ "${1:-}" = "mutation" ]; then
   env | grep -E '^(GH_TOKEN|GITHUB_TOKEN|GITLAB_TOKEN|FALLOW_MUTATION_GH_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN|GITHUB_ENV|BASH_ENV)=' \
     | sed 's/=.*/=<leaked>/' >> "$MOCK_LOG"
+  # `fallow mutation test-run <scope> -- <command>` sets the plan and starts
+  # the command, as the real wrapper does on Unix.
+  if [ "${2:-}" = "test-run" ]; then
+    if [ "${3:-}" = "--help" ]; then
+      [ -n "${MOCK_NO_TEST_RUN:-}" ] && exit 2
+      printf 'Usage: fallow mutation test-run [OPTIONS] -- <COMMAND>...\n'
+      # A long help text keeps writing after the usage line. The writer is
+      # this process, so a closed pipe ends it with SIGPIPE, as it ends fallow.
+      [ -n "${MOCK_LONG_HELP:-}" ] && exec head -n 200000 < <(yes 'help line')
+      exit 0
+    fi
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+    shift
+    FALLOW_MUTATION_TEST_RUN=/plan/plan.json exec "$@"
+  fi
   out=""
   prev=""
   for arg in "$@"; do
@@ -102,7 +117,8 @@ RC=$(mut_run_main "$W" \
   MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json")
 LOG=$(cat "$W/mock.log")
 mut_assert_eq "$RC" "0" "mutation: a partial run returns 0"
-assert_contains "$LOG" "fallow mutation --root . --format json --quiet -o " "mutation: run requests JSON with an output file"
+assert_contains "$LOG" "fallow mutation --root . " "mutation: run starts at the root"
+assert_contains "$LOG" " --format json --quiet -o " "mutation: run requests JSON with an output file"
 assert_contains "$LOG" "--diff-file /tmp/pr.diff" "mutation: changed scope passes the diff file"
 assert_contains "$LOG" "--time-budget 10m" "mutation: time budget reaches the command"
 assert_contains "$LOG" "--max-mutants 2" "mutation: mutant limit reaches the command"
@@ -643,6 +659,27 @@ assert_contains "$(grep -- '--changed-since' "$MUT_TMP/gl-scope.log" | grep -v '
   "gitlab template: the analysis keeps the merge request base"
 mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a clean mutation run in a merge request exits 0"
 
+W="$MUT_TMP/gl-test-command"
+mkdir -p "$MUT_TMP/gl-test-command-tmp"
+mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
+  FALLOW_MUTATION_TEST_COMMAND='printf "test-command plan=%s\n" "${FALLOW_MUTATION_TEST_RUN:-none}" >> "$MOCK_LOG"'
+GL_LOG=$(cat "$MUT_TMP/gl-test-command.log")
+mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a passing test command and a clean run exit 0"
+assert_contains "$GL_LOG" "test-command plan=/plan/plan.json" "gitlab template: the test command runs through the wrapper"
+# Both fake fallow layers log a mutation call, so uniq joins the two lines.
+mut_assert_eq "$(grep -n -e '^test-command' -e '^fallow mutation --root' "$MUT_TMP/gl-test-command.log" | cut -d: -f2- | cut -c1-15 | uniq | tr '\n' '|')" \
+  "test-command pl|fallow mutation|" "gitlab template: the test command runs before the mutation run"
+
+W="$MUT_TMP/gl-test-command-fail"
+mkdir -p "$MUT_TMP/gl-test-command-fail-tmp"
+mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
+  FALLOW_MUTATION_TEST_COMMAND='exit 5'
+mut_assert_eq "$MUT_GL_STATUS" "5" "gitlab template: a failing test command fails the job with its exit code"
+assert_not_contains "$(cat "$MUT_TMP/gl-test-command-fail.log")" "fallow mutation --root" \
+  "gitlab template: a failing test command starts no mutation run"
+assert_contains "$(cat "$W/output.log")" "ERROR: The test command (FALLOW_MUTATION_TEST_COMMAND) failed with exit code 5" \
+  "gitlab template: the job log names the failed test command"
+
 W="$MUT_TMP/gl-off"
 mkdir -p "$MUT_TMP/gl-off-tmp"
 mut_run_template "$W" FALLOW_MUTATION=false MOCK_HAS_MUTATION_REPORT=1
@@ -651,6 +688,124 @@ assert_not_contains "$(cat "$MUT_TMP/gl-off.log")" "--mutation-" \
   "gitlab template: a job without mutation testing passes no mutation flag"
 assert_not_contains "$(cat "$MUT_TMP/gl-off.log")" "report --help" \
   "gitlab template: a job without mutation testing does not probe the CLI"
+
+# --- The test command through the test-run wrapper ---
+
+# The test command of a job. It records its working directory, the plan and
+# a leaked token, and exits with MOCK_TEST_EXIT.
+MUT_TEST_COMMAND='printf "test-command cwd=%s plan=%s token=%s\n" "$(basename "$PWD")" "${FALLOW_MUTATION_TEST_RUN:-none}" "${GH_TOKEN:-none}" >> "$MOCK_LOG"; exit "${MOCK_TEST_EXIT:-0}"'
+
+# Runs fallow_mutation_test_command in a subshell in a new work directory
+# with a `pkg` project root. The arguments are VAR=value pairs. Prints the
+# return code.
+mut_run_test_command() {
+  local work=$1
+  shift
+  rm -rf "$work"
+  mkdir -p "$work/pkg"
+  (
+    cd "$work" || exit 99
+    # The Action and the GitLab scripts run with pipefail.
+    set -o pipefail
+    export FALLOW_MUTATION_TEST_COMMAND="$MUT_TEST_COMMAND" FALLOW_MUTATION_ROOT=pkg GH_TOKEN=secret
+    for pair in "$@"; do export "${pair?}"; done
+    export PATH="$MUT_BIN:$PATH" MOCK_LOG="$work/mock.log" TMPDIR="$MUT_TMP"
+    : > "$MOCK_LOG"
+    # shellcheck source=../scripts/mutation_common.sh
+    source "$MUT_SCRIPTS/mutation_common.sh"
+    rc=0
+    fallow_mutation_test_command > "$work/stdout.log" 2>&1 || rc=$?
+    printf '%s' "$rc"
+  )
+}
+
+W="$MUT_TMP/test-command"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=changed FALLOW_MUTATION_DIFF_FILE=/tmp/pr.diff \
+  FALLOW_MUTATION_CONFIG=.fallowrc.json FALLOW_MUTATION_MAX_MUTANTS=5 FALLOW_MUTATION_TIME_BUDGET=10m \
+  FALLOW_MUTATION_MIN_SCORE=80)
+LOG=$(cat "$W/mock.log")
+mut_assert_eq "$RC" "0" "mutation test command: a passing command returns 0"
+assert_contains "$LOG" "fallow mutation test-run --root pkg --config .fallowrc.json --diff-file /tmp/pr.diff --max-mutants 5 -- " \
+  "mutation test command: the wrapper gets the scope flags of the mutation run"
+assert_not_contains "$LOG" "--time-budget" "mutation test command: the wrapper gets no time budget"
+assert_not_contains "$LOG" "--min-score" "mutation test command: the wrapper gets no minimum score"
+assert_not_contains "$LOG" "-o " "mutation test command: the wrapper gets no report file"
+assert_contains "$LOG" "test-command cwd=pkg plan=/plan/plan.json token=none" \
+  "mutation test command: the command runs in the root, with the plan and with no token"
+mut_assert_eq "$(grep -c '^test-command' "$W/mock.log")" "1" "mutation test command: the command runs one time"
+assert_not_contains "$LOG" "<leaked>" "mutation test command: the wrapper gets no token"
+
+W="$MUT_TMP/test-command-long-help"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_LONG_HELP=1)
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=/plan/plan.json" \
+  "mutation test command: a long help text of the wrapper still arms the plan"
+
+W="$MUT_TMP/test-command-fail"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_TEST_EXIT=3)
+mut_assert_eq "$RC" "3" "mutation test command: the exit code of the command is the return code"
+assert_contains "$(cat "$W/mock.log")" "fallow mutation test-run --root pkg --all -- " \
+  "mutation test command: the all scope gives --all"
+
+W="$MUT_TMP/test-command-paths"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE="src/a.ts, src/b")
+assert_contains "$(cat "$W/mock.log")" "fallow mutation test-run --root pkg src/a.ts src/b -- " \
+  "mutation test command: a path scope gives the paths"
+
+W="$MUT_TMP/test-command-noscope"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=changed)
+mut_assert_eq "$RC" "0" "mutation test command: a changed scope with no diff runs the command"
+assert_not_contains "$(cat "$W/mock.log")" "test-run --root" "mutation test command: no change scope starts no wrapper"
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=none token=none" \
+  "mutation test command: with no change scope, the command runs plain in the root"
+assert_contains "$(cat "$W/stdout.log")" "no change scope" "mutation test command: the log says why the plan is absent"
+
+W="$MUT_TMP/test-command-oldcli"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_NO_TEST_RUN=1 MOCK_TEST_EXIT=4)
+mut_assert_eq "$RC" "4" "mutation test command: with an older CLI, the exit code of the command is the return code"
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=none token=none" \
+  "mutation test command: an older CLI runs the command plain"
+assert_contains "$(cat "$W/stdout.log")" "has no mutation test-run command" \
+  "mutation test command: the log names the missing command"
+
+W="$MUT_TMP/test-command-badpath"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE="-x")
+mut_assert_eq "$RC" "0" "mutation test command: an invalid scope still runs the command"
+assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=none" \
+  "mutation test command: an invalid scope runs the command plain"
+
+for reason in event-refused fork-refused; do
+  W="$MUT_TMP/test-command-$reason"
+  RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_REFUSE_REASON="$reason")
+  mut_assert_eq "$RC" "0" "mutation test command: a $reason job returns 0, and the mutation result fails the job"
+  assert_not_contains "$(cat "$W/mock.log")" "test-command" "mutation test command: a $reason job does not run the command"
+  assert_contains "$(cat "$W/stdout.log")" "$reason" "mutation test command: a $reason job names the reason"
+done
+
+W="$MUT_TMP/test-command-unset"
+RC=$(mut_run_test_command "$W" FALLOW_MUTATION_TEST_COMMAND=)
+mut_assert_eq "$RC" "0" "mutation test command: no command returns 0"
+mut_assert_eq "$(cat "$W/mock.log")" "" "mutation test command: no command starts nothing"
+
+# The job log line of cache.test_run.
+(
+  source "$MUT_SCRIPTS/mutation_common.sh"
+  jq '.cache = {"hits":0,"stored":0,"dry_run_hits":0,"dry_run_misses":0,"dry_run_stored":0,"not_keyed":[],
+    "test_run":{"used":5,"fell_back":2,"fallback_reasons":{"failed-test":2}}}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-used.json"
+  jq '.cache = {"hits":0,"stored":0,"dry_run_hits":0,"dry_run_misses":0,"dry_run_stored":0,"not_keyed":[],
+    "test_run":{"used":0,"fell_back":3,"fallback_reasons":{"coverage-enabled":3},"refused":"coverage-enabled"}}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-refused.json"
+  jq '.cache.test_run = {"used":0,"fell_back":1,"refused":"x\n::error::y"}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-hostile.json"
+  jq '.cache.test_run = {"used":"\n::error::pwn","fell_back":""}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-hostile-count.json"
+  jq '.cache.test_run = {"used":1.5,"fell_back":-1}' "$FIXTURES/mutation-clean.json" > "$MUT_TMP/tr-bad-count.json"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-used.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-refused.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-hostile.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-hostile-count.json")"
+  printf '%s|' "$(fallow_mutation_test_run_line "$MUT_TMP/tr-bad-count.json")"
+  printf '%s' "$(fallow_mutation_test_run_line "$FIXTURES/mutation-clean.json")"
+) > "$MUT_TMP/tr-lines.txt"
+mut_assert_eq "$(cat "$MUT_TMP/tr-lines.txt")" \
+  "Test run: 5 of 7 test files took their dry-run facts from the test step.|Test run: the facts of the test step were not used (coverage-enabled), so the run did its own dry run.|Test run: the facts of the test step were not used (unknown reason), so the run did its own dry run.|||" \
+  "mutation test command: the job log line states the use of the test-run facts"
 
 # Artifact cleanup must not follow a checkout link before input validation.
 for shape in parent leaf dangling directory; do

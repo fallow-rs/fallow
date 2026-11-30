@@ -2,6 +2,10 @@
 set -euo pipefail
 
 # Run `fallow mutation` for the Action, or apply its result.
+#   mutation.sh test  runs the test command of the mutation-test-command input
+#                     through `fallow mutation test-run`, so the mutation run
+#                     takes its dry-run facts. A failed command fails the
+#                     step with the exit code of the command.
 #   mutation.sh run   runs the mutation step, sets the step outputs and exports
 #                     the result paths through $GITHUB_ENV. It exits 0, so the
 #                     analysis and the PR comment still run.
@@ -168,6 +172,19 @@ run_step() {
   set_output cache_save "$cache_save"
 
   echo "Mutation testing: ${outcome}${reason:+ (${reason})}${completion:+, ${completion}}${score:+, score ${score}%} (exit ${rc})"
+  [ -z "$results" ] || fallow_mutation_test_run_line "$results"
+}
+
+test_step() {
+  FALLOW_MUTATION_REFUSE_REASON=$(event_refusal_reason)
+  export FALLOW_MUTATION_REFUSE_REASON
+  [ -n "$FALLOW_MUTATION_REFUSE_REASON" ] || select_changed_scope
+  local rc=0
+  fallow_mutation_test_command || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    gate_error "The test command (mutation-test-command) failed with exit code ${rc}."
+    exit "$rc"
+  fi
 }
 
 # Prints the error of a tool failure: the code and the message of the error
@@ -226,6 +243,7 @@ gate_step() {
 }
 
 case "${1:-run}" in
+  test) test_step ;;
   run) run_step ;;
   gate) gate_step ;;
   *)

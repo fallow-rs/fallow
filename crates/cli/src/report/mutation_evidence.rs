@@ -252,6 +252,10 @@ impl MutationEvidence {
                 stale_hidden,
                 elapsed_ms: report.elapsed_ms,
                 cache_hits: report.cache.as_ref().map(|cache| cache.hits),
+                test_run: report
+                    .cache
+                    .as_ref()
+                    .and_then(|cache| cache.test_run.clone()),
                 ..MutationCiView::new(MutationCiState::Ran)
             },
             survivors,
@@ -648,6 +652,7 @@ mod tests {
         );
         assert_eq!(view.elapsed_ms, Some(252_000));
         assert_eq!(view.cache_hits, Some(3));
+        assert_eq!(view.test_run, None);
         assert_eq!(view.stale_hidden, 0);
         let ids: Vec<&str> = evidence
             .survivors
@@ -655,6 +660,21 @@ mod tests {
             .map(|survivor| survivor.mutant_id.as_str())
             .collect();
         assert_eq!(ids, ["m1", "m2"]);
+    }
+
+    #[test]
+    fn the_test_run_facts_of_the_cache_reach_the_view() {
+        let dir = project();
+        let mut value = report(&[]);
+        value["cache"]["test_run"] = json!({
+            "used": 4, "fell_back": 1, "fallback_reasons": { "failed-test": 1 },
+            "later_field": true
+        });
+        let evidence = parse(&value, dir.path()).unwrap();
+        let test_run = evidence.view.test_run.expect("the test run facts");
+        assert_eq!((test_run.used, test_run.fell_back), (4, 1));
+        assert_eq!(test_run.fallback_reasons.get("failed-test"), Some(&1));
+        assert_eq!(test_run.refused, None);
     }
 
     #[test]

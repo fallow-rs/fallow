@@ -11,12 +11,16 @@
 //! block that uses four backticks, and each run of three backticks in a message
 //! becomes three single quotes, so no message can close the fence.
 
+use std::fmt::Write as _;
+
 use crate::gate_outcomes::{GateOutcome, GateStatus};
 use crate::markdown_prose::markdown_code_span;
 use crate::mutation::{
     MutantChange, MutationCompletion, MutationCompletionStatus, MutationIncompleteReason,
     MutationScopeKind, MutationStatusCounts,
 };
+use crate::mutation_cache::MutationTestRunFactsOutput;
+use crate::mutation_test_run::test_run_reason;
 use crate::pr_decision::{PrDecisionAnnotationLevel, PrDecisionConclusion, PrDecisionGate};
 
 /// The maximum number of characters of a rendered mutation section. A longer
@@ -134,6 +138,9 @@ pub struct MutationCiView {
     pub elapsed_ms: Option<u64>,
     /// The number of mutants whose status came from the result cache.
     pub cache_hits: Option<usize>,
+    /// The use of the dry-run facts of a test step that ran through
+    /// `fallow mutation test-run`. `None` when no such test step wrote facts.
+    pub test_run: Option<MutationTestRunFactsOutput>,
 }
 
 impl MutationCiView {
@@ -154,6 +161,7 @@ impl MutationCiView {
             root_flag: None,
             elapsed_ms: None,
             cache_hits: None,
+            test_run: None,
         }
     }
 }
@@ -464,9 +472,14 @@ fn ran_body(view: &MutationCiView, heading: MutationHeading) -> SectionBody {
         }
         MutationHeading::Summary => run_facts_line(view),
     };
+    let test_run = match heading {
+        MutationHeading::Summary => view.test_run.as_ref().map(test_run_line),
+        _ => None,
+    };
     let extra = [
         scope_line(view.scope).map(str::to_owned),
         facts,
+        test_run,
         survivor_explanation(view, heading),
         hidden_line(
             view.stale_hidden,
@@ -643,6 +656,40 @@ fn run_facts_line(view: &MutationCiView) -> Option<String> {
     });
     let parts: Vec<String> = elapsed.into_iter().chain(cache).collect();
     (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// The `Test run:` line of the job summary. The reasons come from the
+/// report file, so each one is a code span, and only a known reason adds its
+/// hint.
+fn test_run_line(test_run: &MutationTestRunFactsOutput) -> String {
+    if let Some(reason) = &test_run.refused {
+        let mut line = format!(
+            "Test run: the facts of the test step were not used ({}), so the run did its own dry run.",
+            inline_code(reason)
+        );
+        if let Some(known) = test_run_reason(reason) {
+            let _ = write!(line, " Hint: {}; {}.", known.cause, known.action);
+        }
+        return line;
+    }
+    let files = test_run.used.saturating_add(test_run.fell_back);
+    let mut line = format!(
+        "Test run: {} of {} took their dry-run facts from the test step.",
+        test_run.used,
+        count_noun(files, "test file", "test files"),
+    );
+    if let Some((reason, count)) = test_run
+        .fallback_reasons
+        .iter()
+        .max_by_key(|(reason, count)| (**count, std::cmp::Reverse(reason.as_str())))
+    {
+        let _ = write!(
+            line,
+            " Most common fallback: {} ({count}).",
+            inline_code(reason)
+        );
+    }
+    line
 }
 
 fn duration_text(ms: u64) -> String {

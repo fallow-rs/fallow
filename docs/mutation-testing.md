@@ -2411,6 +2411,56 @@ test:
     - npx fallow mutation --base "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
 ```
 
+### GitHub Action and GitLab template
+
+The Action and the template compute the scope of the mutation step
+themselves, so a test step of your own cannot name the same scope. Give the
+test command to the Action or the template, and the job runs it through the
+wrapper with the scope of the mutation step:
+
+```yaml
+# GitHub Actions
+- run: npm ci
+- uses: fallow-rs/fallow@v3
+  with:
+    mutation: true
+    mutation-test-command: npx vitest run
+```
+
+```yaml
+# GitLab CI
+fallow:
+  extends: .fallow
+  variables:
+    FALLOW_MUTATION: "true"
+    FALLOW_MUTATION_TEST_COMMAND: "npx vitest run"
+  script:
+    - npm ci
+    - bash /tmp/fallow-run.sh
+```
+
+- The job runs the command after the scope step and the restore of the
+  mutation cache, and before the mutation step. Do not run the same tests in
+  another step of the job.
+- The command runs with `bash -eo pipefail -c` in the root directory
+  (`root`, `FALLOW_ROOT`), because the facts are valid only for a Vitest
+  process that starts in the root of the mutation run.
+- The command gets the environment of the mutation step: the job removes the
+  GitHub and GitLab tokens and the GitHub workflow command files.
+- A failed command fails the job with its exit code, and the mutation step
+  does not run.
+- The command must leave the git worktree clean, because the mutation step
+  refuses a dirty worktree (`FALLOW_MUTATION_DIRTY_WORKTREE`). Add the
+  folders that the tests write, for example `coverage/`, to `.gitignore`.
+- The command runs only where the mutation step may run the code of the
+  change: the event rules of the Action and the fork rule of the template
+  apply. A refused job runs no test command, and the mutation result fails
+  the job.
+- When the changed scope has no diff, or the CLI has no `test-run` command,
+  the job runs the command without the plan and prints why.
+- The job summary of the Action and the job log of the template show the
+  `Test run:` line of the mutation step.
+
 Give both steps the same scope flags (`--base`, paths, `--all`, `--root`,
 `--max-mutants`, `--runner-project`). Other scope flags give another plan id,
 and the mutation step reports `other-scope`. Run the wrapped step only in a

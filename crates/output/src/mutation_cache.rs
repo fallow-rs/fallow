@@ -1,7 +1,7 @@
 //! The cache facts of a `fallow mutation` run: the result cache, the
 //! dry-run cache and the reach selection.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The result cache facts of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -47,7 +47,7 @@ pub struct MutationCacheOutput {
 }
 
 /// The use of the dry-run facts of a test run of the project.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationTestRunFactsOutput {
     /// The dry-run test files whose facts came from the test run. The dry
