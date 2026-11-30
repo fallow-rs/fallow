@@ -288,6 +288,7 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         retry_extra_ms: 0,
         estimate_ms: scaled_ms(estimate),
         part: Some(part),
+        loop_settles: job.loop_settles,
     }
 }
 
@@ -503,6 +504,7 @@ mod tests {
             retry_extra_ms: 0,
             estimate_ms: 10_000,
             part: None,
+            loop_settles: true,
         }
     }
 

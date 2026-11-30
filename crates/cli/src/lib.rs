@@ -79,6 +79,7 @@ mod mutation_cli;
 mod mutation_human;
 mod mutation_inspect;
 mod mutation_progress;
+mod mutation_test_run;
 mod onboarding;
 #[cfg(test)]
 mod output_envelope;

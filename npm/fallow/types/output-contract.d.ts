@@ -22746,6 +22746,12 @@ not_keyed: string[]
  * Absent when the run does not select by reach.
  */
 reach_selection?: (MutationReachSelectionOutput | null)
+/**
+ * The dry-run facts of a test run of the project that `fallow mutation
+ * test-run` started for the same plan. Absent when no such test run
+ * wrote facts. The files of `used` are not in `dry_run_hits`.
+ */
+test_run?: (MutationTestRunFactsOutput | null)
 }
 /**
  * The selection of the dry-run test files by recorded function reach.
@@ -22804,6 +22810,44 @@ test_file: string
  * The mutant that a test of the file covers.
  */
 mutant_id: string
+}
+/**
+ * The use of the dry-run facts of a test run of the project.
+ */
+export interface MutationTestRunFactsOutput {
+/**
+ * The dry-run test files whose facts came from the test run. The dry
+ * run of the run did not run them.
+ */
+used: number
+/**
+ * The dry-run test files with no usable facts of the test run. They
+ * took their facts from the dry-run cache or the dry run.
+ */
+fell_back: number
+/**
+ * The count of `fell_back` for each reason. A refusal of the whole
+ * test run (see `refused`) counts each file under that reason. File
+ * reasons: `not-in-test-run`, `key-changed` (an input of the dry-run
+ * key differs from the test run), `failed-test`, `retried-test`,
+ * `file-error`, `browser-project`, `file-in-two-projects`,
+ * `no-hit-record`, `module-<state>`, and the dry-run cache reasons
+ * `unknown-mutant` and `bound-file-changed`.
+ */
+fallback_reasons?: {
+[k: string]: number
+}
+/**
+ * The reason why the run used no fact of the test run, when it used
+ * none: `isolate-false`, `vm-pool`, `test-name-filter`,
+ * `run-interrupted`, `watch-mode`, `shard`, `cli-<option>` (a
+ * concurrency option given only on the command line), `coverage-custom`
+ * (a custom coverage provider), `bail`,
+ * `setup-file-count`, `run-error`, `hits-lost` (a test file saw hits of
+ * instrumented code and reports none), `format`, `other-plan` or
+ * `unreadable`.
+ */
+refused?: (string | null)
 }
 /**
  * The resume facts of a `--resume` run.

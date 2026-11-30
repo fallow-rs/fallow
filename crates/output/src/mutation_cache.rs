@@ -39,6 +39,42 @@ pub struct MutationCacheOutput {
     /// Absent when the run does not select by reach.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_selection: Option<MutationReachSelectionOutput>,
+    /// The dry-run facts of a test run of the project that `fallow mutation
+    /// test-run` started for the same plan. Absent when no such test run
+    /// wrote facts. The files of `used` are not in `dry_run_hits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_run: Option<MutationTestRunFactsOutput>,
+}
+
+/// The use of the dry-run facts of a test run of the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationTestRunFactsOutput {
+    /// The dry-run test files whose facts came from the test run. The dry
+    /// run of the run did not run them.
+    pub used: usize,
+    /// The dry-run test files with no usable facts of the test run. They
+    /// took their facts from the dry-run cache or the dry run.
+    pub fell_back: usize,
+    /// The count of `fell_back` for each reason. A refusal of the whole
+    /// test run (see `refused`) counts each file under that reason. File
+    /// reasons: `not-in-test-run`, `key-changed` (an input of the dry-run
+    /// key differs from the test run), `failed-test`, `retried-test`,
+    /// `file-error`, `browser-project`, `file-in-two-projects`,
+    /// `no-hit-record`, `module-<state>`, and the dry-run cache reasons
+    /// `unknown-mutant` and `bound-file-changed`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fallback_reasons: std::collections::BTreeMap<String, usize>,
+    /// The reason why the run used no fact of the test run, when it used
+    /// none: `isolate-false`, `vm-pool`, `test-name-filter`,
+    /// `run-interrupted`, `watch-mode`, `shard`, `cli-<option>` (a
+    /// concurrency option given only on the command line), `coverage-custom`
+    /// (a custom coverage provider), `bail`,
+    /// `setup-file-count`, `run-error`, `hits-lost` (a test file saw hits of
+    /// instrumented code and reports none), `format`, `other-plan` or
+    /// `unreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// The selection of the dry-run test files by recorded function reach.

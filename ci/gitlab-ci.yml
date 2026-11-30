@@ -216,6 +216,8 @@ variables:
   # install the dependencies first (see the example above). A merge request
   # from a fork that runs in the target project is refused. Exit code 2 of
   # fallow mutation fails the job.
+  # A Vitest test step of the same job that runs as `fallow mutation test-run <scope flags> -- <test command>`,
+  # with fallowMutation() from fallow/vitest in the Vitest config, gives the mutation run its dry-run facts.
   FALLOW_MUTATION: "false"            # Run fallow mutation before the analysis and add a section to the MR comment. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
   FALLOW_MUTATION_SCOPE: "changed"    # changed (the lines that the MR adds), all, or files and directories relative to FALLOW_ROOT, separated by spaces or commas
   FALLOW_MUTATION_TIME_BUDGET: "10m"  # Time budget, for example 90s, 10m or 1h; a stopped run is partial and the next run continues from the result cache; empty means no budget

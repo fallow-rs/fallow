@@ -84,6 +84,12 @@ pub struct StoredDryRun {
     /// the facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_keys: Option<String>,
+    /// True when the facts come from a test run of the project, not from a
+    /// dry run of a companion. That run used its own pool and file
+    /// parallelism, so a test duration can be much shorter than in a
+    /// companion. The store never writes such facts.
+    #[serde(skip)]
+    pub from_test_run: bool,
 }
 
 impl StoredDryRun {
@@ -163,6 +169,10 @@ pub trait DryRunLookup: std::fmt::Debug + Send + Sync {
 
     /// The stored facts of `test_file` when they have the key `key`.
     fn get(&self, test_file: &str, key: &str) -> Option<StoredDryRun>;
+
+    /// The scheduler did not use the facts that [`Self::get`] gave for
+    /// `test_file`, for `reason`, and dry-runs the file.
+    fn refused(&self, _test_file: &str, _reason: &'static str) {}
 }
 
 /// The miss reason of a file with no stored facts for the key of the run: a
@@ -207,11 +217,17 @@ fn reuse(
     for file in dry_files {
         let reason = match store.get(file, &keys[file]) {
             None => NO_ENTRY,
-            Some(facts) if !facts.names_known_ids(plan) => UNKNOWN_MUTANT,
-            Some(facts) if !bound_holds(&facts, &keys) => BOUND_FILE_CHANGED,
             Some(facts) => {
-                stored.push((file.clone(), facts));
-                continue;
+                let refused = if !facts.names_known_ids(plan) {
+                    UNKNOWN_MUTANT
+                } else if !bound_holds(&facts, &keys) {
+                    BOUND_FILE_CHANGED
+                } else {
+                    stored.push((file.clone(), facts));
+                    continue;
+                };
+                store.refused(file, refused);
+                refused
             }
         };
         *reasons.entry(reason).or_default() += 1;
@@ -375,6 +391,7 @@ fn new_entries(
                     .collect(),
                 bound: claims.bound.into_iter().collect(),
                 bound_keys: None,
+                from_test_run: false,
             };
             facts.bound_keys = bound_digest(&facts.bound, keys);
             facts.static_hits.sort_unstable();
@@ -426,6 +443,7 @@ fn join(
     stored: &[(String, StoredDryRun)],
     dry_files: &[String],
     universe: &BTreeMap<String, String>,
+    foreign: &mut FxHashSet<String>,
 ) -> DryRunResult {
     let fresh_unloaded = fresh.as_ref().map(|dry| dry.unloaded_paths.clone());
     let mut joined = fresh.unwrap_or(DryRunResult {
@@ -440,6 +458,9 @@ fn join(
     });
     let mut loaded: FxHashSet<&str> = FxHashSet::default();
     for (file, facts) in stored {
+        if facts.from_test_run {
+            foreign.extend(facts.tests.iter().map(|test| test.test_id.clone()));
+        }
         joined.tests.extend(facts.tests.iter().map(|test| DryTest {
             test_id: test.test_id.clone(),
             file: file.clone(),
@@ -528,11 +549,13 @@ pub(super) fn joined_dry_phase(
         let mut primary = primary;
         primary.shutdown();
         outcome.timings.dry_run = config.clock.now().saturating_duration_since(started);
+        let mut foreign_durations = FxHashSet::default();
         return Ok(DryPhase {
-            result: join(None, &stored, dry_files, universe),
+            result: join(None, &stored, dry_files, universe, &mut foreign_durations),
             links: Vec::new(),
             serial: stored_time,
             shares: Vec::new(),
+            foreign_durations,
         });
     }
     progress(MutationProgress::Baseline {
@@ -549,10 +572,18 @@ pub(super) fn joined_dry_phase(
             .map(|share| share.probes.clone())
             .collect();
     }
+    let mut foreign_durations = FxHashSet::default();
     Ok(DryPhase {
-        result: join(Some(phase.result), &stored, dry_files, universe),
+        result: join(
+            Some(phase.result),
+            &stored,
+            dry_files,
+            universe,
+            &mut foreign_durations,
+        ),
         serial: phase.serial + stored_time,
         links: phase.links,
         shares: phase.shares,
+        foreign_durations,
     })
 }

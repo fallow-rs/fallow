@@ -146,6 +146,9 @@ pub(super) struct DryPhase {
     /// The facts of each share. A recheck of failed files gives one share
     /// of each file with the merged facts.
     pub(super) shares: Vec<ShareFacts>,
+    /// The tests whose duration comes from a test run of the project (see
+    /// `StoredDryRun::from_test_run`).
+    pub(super) foreign_durations: FxHashSet<String>,
 }
 
 type ShareRun =
@@ -248,6 +251,7 @@ pub(super) fn dry_phase(
             links,
             serial,
             shares,
+            foreign_durations: FxHashSet::default(),
         });
     }
     let queue = FileQueue::new(dry_files, companions);
@@ -321,6 +325,7 @@ pub(super) fn dry_phase(
         links,
         serial,
         shares: facts,
+        foreign_durations: FxHashSet::default(),
     })
 }
 

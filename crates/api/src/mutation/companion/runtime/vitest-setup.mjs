@@ -196,10 +196,11 @@ beforeEach(() => {
 // `test.extend` test, and fails such a test when the argument is not an
 // object pattern.
 afterEach(({ task }) => {
-  const { hits, staticHits } = mutation.finishTest();
+  const { hits, staticHits, seen } = mutation.finishTest();
   const children = childCoverage?.finishTest() ?? { hits: [], loaded: [] };
   task.meta.fallowHits = [...new Set([...hits, ...children.hits])];
   task.meta.fallowStaticHits = staticHits;
+  task.meta.fallowSeen = seen;
   task.meta.fallowLoaded = [...new Set([...requireHook.loaded, ...children.loaded])];
   if (recordArgs) task.meta.fallowArgs = mutation.takeRecords();
   if (freshModules) task.meta.fallowPolluted = pollutedAtStart || workerPolluted();

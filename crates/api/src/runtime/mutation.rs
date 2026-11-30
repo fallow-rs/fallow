@@ -26,6 +26,7 @@ use rustc_hash::FxHashSet;
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
 use super::mutation_record::{record_and_search, settle_recording};
 use super::mutation_runner_options::{runner_config, runner_projects};
+use super::mutation_test_run_facts::TestRunFacts;
 use super::mutation_witness::{WitnessSearch, search_witnesses};
 use crate::ProgrammaticError;
 use crate::analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
@@ -379,7 +380,7 @@ pub(super) struct Planned {
     /// The selected Vitest project names. Empty uses each project.
     pub(super) runner_projects: Vec<String>,
     /// The names of the selected operators. `None` uses the default set.
-    operators: Option<Vec<String>>,
+    pub(super) operators: Option<Vec<String>>,
 }
 
 pub(super) fn plan_for(
@@ -814,7 +815,7 @@ fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<Schedul
         .collect()
 }
 
-fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
+pub(super) fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
     SchedulePlan {
         mutants: scheduled(plan, MutantDisposition::Planned),
         unreached: scheduled(plan, MutantDisposition::NoCoverage),
@@ -1105,7 +1106,7 @@ fn settle_journal(
 }
 
 /// The `init` request of each companion of a run.
-fn init_request(planned: &Planned, root: &Path, run_dir: &RunDir) -> InitRequest {
+pub(super) fn init_request(planned: &Planned, root: &Path, run_dir: &RunDir) -> InitRequest {
     InitRequest {
         root: root.to_string_lossy().into_owned(),
         runner: planned.runner.name().to_owned(),
@@ -1253,6 +1254,7 @@ fn execute(
         let operators = planned.operators.as_deref();
         dry_run_cache(keys, &mutation_cache, (plan, &root), operators, &init)
     });
+    let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref());
     let config = ScheduleConfig {
         init,
         runner: range.clone(),
@@ -1266,7 +1268,7 @@ fn execute(
         deadline,
         clock: Arc::new(SystemClock),
         cache: result_cache.clone().map(|cache| cache as _),
-        dry_runs: dry_cache.clone().map(|cache| cache as _),
+        dry_runs: TestRunFacts::lookup(test_run.as_ref(), dry_cache.as_ref()),
         journal: Some(Arc::clone(&run_journal.journal) as Arc<dyn OutcomeJournal>),
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
@@ -1284,7 +1286,7 @@ fn execute(
         .map_err(|error| schedule_error(&error, &config.runner, config.runner_timeout))?;
     let runner = runner_output(&outcome, name, manifest, &runtime);
     let caches = (result_cache.as_deref(), dry_cache.as_deref());
-    let cache = store_results(caches, options, &mut outcome);
+    let cache = store_results(caches, options, &mut outcome, test_run.as_deref());
     let journal_run_id = Some(run_journal.journal.run_id().to_owned());
     let resume = settle_journal(options, run_journal, &mut outcome);
     let (record, witness) = record_and_search(options, &outcome, spawner, &config, &mutation_cache);

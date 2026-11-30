@@ -381,7 +381,7 @@ pub use mutation::{
     MutationScopeKind, MutationScopeOutput, MutationSkippedFile, MutationStaleReason,
     MutationStatusCounts, MutationSummary, MutationTargetOnlyKill, MutationTask,
     MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
-    MutationTestKillRow, MutationTimings, MutationTypecheckOutput, MutationTypecheckSkip,
+    MutationTestKillRow, MutationTestRunFactsOutput, MutationTimings, MutationTypecheckOutput, MutationTypecheckSkip,
     MutationTypecheckSkipReason, MutationUnmatchedPath, MutationVerdict, MutationVerdictInput,
     MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion, MutationWorkerChecks,
     MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck, SAMPLED_OUT_REASON,

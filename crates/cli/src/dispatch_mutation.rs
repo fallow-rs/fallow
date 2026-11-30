@@ -47,6 +47,14 @@ pub(super) fn dispatch_mutation_command(
             Err(code) => return code,
         }
     };
+    if let Some(mutation_cli::MutationSubcommand::TestRun {
+        args: run_args,
+        command,
+    }) = subcommand
+    {
+        let input = mutation_input(dispatch, config, *run_args, None);
+        return crate::mutation_test_run::run(&input, &command);
+    }
     mutation_cli::run(&mutation_input(dispatch, config, args, subcommand))
 }
 

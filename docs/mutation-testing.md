@@ -12,6 +12,7 @@ read-only next steps. It never writes a test and never proposes a code change.
 |---|---|---|
 | `fallow mutation --plan` | no | `mutation-plan` |
 | `fallow mutation` | yes | `mutation` |
+| `fallow mutation test-run [scope flags] -- <command>` | yes, the test command of the project | the output of the command |
 | `fallow mutation inspect <mutant_id> [--report <file>]` | no | `mutation-inspect` |
 | `fallow mutation inspect <mutant_id> --replay [--args <json>] [--export <name>]` | yes | `mutation-inspect` with `replay` |
 | `fallow mutation tasks [--report <file>]` | no | `mutation-tasks` |
@@ -2293,6 +2294,97 @@ equal to the result of a `--no-cache` run.
 - The scheduler talks to the store through the `DryRunLookup` trait in
   `crates/api/src/mutation/scheduler/dry_store.rs`. The key and the file live
   in `crates/api/src/mutation/dry_run_cache`.
+
+## Test run facts
+
+A CI job that runs `fallow mutation` runs the tests of the project two times:
+one time in the test step, and one time in the dry run. With Vitest, the test
+step can give the dry-run facts, so the mutation step does not run the dry run
+of those files again.
+
+1. Add the plugin to the Vitest config, and commit the line:
+
+   ```js
+   import { defineConfig } from "vitest/config";
+   import { fallowMutation } from "fallow/vitest";
+
+   export default defineConfig({ plugins: [fallowMutation()] });
+   ```
+
+   The plugin does nothing, and loads no other module, when no plan is given
+   to it. The tests of each other run are not changed.
+2. Run the test step through the wrapper, with the scope flags of the
+   mutation step:
+
+   ```bash
+   fallow mutation test-run --base origin/main -- npx vitest run
+   ```
+
+3. Run `fallow mutation` with the same scope in the same workspace. It finds
+   the facts in `<cache dir>/mutation/test-runs/<plan id>/` by itself. No flag
+   is necessary. `--no-cache` ignores them.
+
+The wrapper plans as `fallow mutation` does, writes `plan.json`, runs the
+command after `--` with `FALLOW_MUTATION_TEST_RUN=<plan.json>`, and exits with
+the exit code of the command. When fallow cannot plan, the plan has no
+covered mutant, the runner is not Vitest, the run selects by reach, or the
+dry-run cache already holds the facts of each test file of the plan, the
+wrapper prints one line that says why and runs the command without the plan.
+A fault of fallow never fails the tests.
+
+The plugin comes from the companion that the binary installed for the plan:
+`fallow/vitest` reads `plan.json` and imports `plan.plugin`. So the plugin
+code is always the code of the binary that reads the facts. An npm package
+that does not know the format of the plan writes a warning and gives no
+plugin; the mutation run then dry-runs as before.
+
+### What the mutation run uses
+
+The plugin writes `facts.json` through a temporary file and a rename. The
+mutation run reads the facts of its own plan id (a hash of the shared
+dry-run key parts and the run directory). For each test file of the dry run:
+
+- The facts stand in for the dry run of the file when the dry-run key of the
+  file in the run equals the key of the facts. The plan step writes the key
+  part of each test file that needs no runner answer (see "Dry-run cache");
+  the mutation run adds the runner version, the runtime version and the
+  capabilities that the test run wrote. A change of the test file, of a file
+  that it reaches, of the config or of the runner after the plan step falls
+  back.
+- A file with a failed test, a retried test (config or per test), an error,
+  a browser project, a test with no hit record, or a file in two projects
+  falls back. A file that the test run did not run falls back.
+- A file that falls back takes its facts from the dry-run cache or from the
+  dry run. A baseline failure is then reported as before.
+
+The run uses no fact of a test run with `isolate: false`, a `vmThreads` or
+`vmForks` pool, a test name filter (`-t`), `--shard`, watch mode, a `--bail`
+that stopped the run, `--sequence.concurrent` or `--maxConcurrency` given
+only on the command line, a custom coverage provider, a setup file that runs
+more than one time, or an error outside each test file. The V8 and the
+Istanbul coverage providers give the same facts and verdicts as a dry run.
+
+The run also refuses facts that cannot be true: the runtime records, for
+each test file, whether instrumented code reported a hit. A file that saw a
+hit but reports no hit and no static hit refuses each fact of the run. A
+test file that runs no mutated code saw no hit, so a project with no
+covering test passes this check.
+
+The test run uses file parallelism and its own pool, so a test can run many
+times faster there than in a companion. A loop timeout of a mutant whose
+covering-test durations come from a test run is not final: a control run
+with no active mutant measures the tests on the companion, and when that
+time gives a wider window, the mutant runs again in it. That attempt
+decides, as the first attempt of a run with its own dry run would.
+
+`cache.test_run` reports the use: `used` (the dry-run test files whose facts
+came from the test run), `fell_back`, `fallback_reasons` (a count for each
+reason) and `refused` (the reason when the run used no fact). The files of
+`used` are not in `cache.dry_run_hits`.
+
+In version 1 the test step and the mutation step share one workspace, in one
+CI job. Facts of sharded test steps and facts that travel between jobs are
+not supported. A plan with reach selection gives no facts yet.
 
 ## Reach selection
 

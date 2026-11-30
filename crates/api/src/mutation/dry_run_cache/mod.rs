@@ -10,6 +10,9 @@
 //!   and setup files, the selected Vitest projects, and the content of the
 //!   test file and of each file that it reaches through static imports;
 //! - the runner version, the runtime version and the runner capabilities;
+//!   they come last, on top of the hash of the other parts (the plan part),
+//!   so that a test run of the project can carry the plan part of each test
+//!   file and the mutation run can add the runner facts of that test run;
 //! - the instrumented code of each source file that the test file reaches;
 //! - the selected operators, the project root (the test index entries of a
 //!   runner hold absolute module paths), and the `init` options of the
@@ -33,7 +36,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::protocol::{InitRequest, Ready};
+use super::protocol::{Capabilities, InitRequest, Ready};
 use super::result_cache::ResultCache;
 use super::run_dir::RunFile;
 use super::scheduler::{
@@ -95,6 +98,9 @@ pub struct DryRunCache {
     instrumented: FxHashMap<String, String>,
     /// The key parts that each test file of the run shares.
     shared: String,
+    /// The run directory of the run, a content hash of its instrumented
+    /// files, for the plan id.
+    run_dir: String,
     state: Mutex<CacheFile>,
     max_entries: usize,
     /// The facts of the run for the reach selection, when the run selects by
@@ -133,6 +139,7 @@ impl DryRunCache {
             keys,
             instrumented,
             shared: shared_part(operators, init),
+            run_dir: init.run_dir.clone(),
             state: Mutex::new(state),
             max_entries: MAX_ENTRIES,
             reach: None,
@@ -246,6 +253,61 @@ impl DryRunCache {
     }
 }
 
+/// The dry-run key of a file with the plan part `plan_part` (see
+/// [`DryRunCache::plan_part`]) and the runner facts of the run that gave or
+/// uses its facts.
+#[must_use]
+pub fn compose_key(
+    plan_part: &str,
+    runner_version: &str,
+    runtime_version: &str,
+    capabilities: &Capabilities,
+) -> String {
+    let mut hasher = Sha256::new();
+    feed(&mut hasher, plan_part);
+    feed(&mut hasher, runner_version);
+    feed(&mut hasher, runtime_version);
+    feed(&mut hasher, &format!("{capabilities:?}"));
+    hex(&hasher.finalize())
+}
+
+impl DryRunCache {
+    /// The key parts of `test_file` that need no answer of the runner: the
+    /// shared parts of the run, the result cache part of the file and the
+    /// instrumented code that it reaches.
+    #[must_use]
+    pub fn plan_part(&self, test_file: &str) -> String {
+        let mut hasher = Sha256::new();
+        feed(&mut hasher, &self.shared);
+        feed(&mut hasher, &self.keys.test_file_part(test_file));
+        let instrumented: Vec<(&str, &str)> = self
+            .keys
+            .reach_of(test_file)
+            .filter_map(|path| {
+                let hash = self.instrumented.get(path)?;
+                Some((path, hash.as_str()))
+            })
+            .collect();
+        hasher.update((instrumented.len() as u64).to_le_bytes());
+        for (path, hash) in instrumented {
+            feed(&mut hasher, path);
+            feed(&mut hasher, hash);
+        }
+        hex(&hasher.finalize())
+    }
+
+    /// The id of the plan of the run: its shared key parts and its run
+    /// directory. A test run of the project writes its facts under this id,
+    /// and a mutation run reads only the facts of its own id.
+    #[must_use]
+    pub fn plan_id(&self) -> String {
+        let mut hasher = Sha256::new();
+        feed(&mut hasher, &self.shared);
+        feed(&mut hasher, &self.run_dir);
+        hex(&hasher.finalize())
+    }
+}
+
 /// The key parts of the run that do not depend on the test file: the format,
 /// the operators, and the `init` request without the parts that change with
 /// the scope or with the run directory.
@@ -300,26 +362,12 @@ impl ReachLookup for DryRunCache {
 
 impl DryRunLookup for DryRunCache {
     fn key(&self, ready: &Ready, test_file: &str) -> String {
-        let mut hasher = Sha256::new();
-        feed(&mut hasher, &self.shared);
-        feed(&mut hasher, &ready.runner_version);
-        feed(&mut hasher, &ready.runtime_version);
-        feed(&mut hasher, &format!("{:?}", ready.capabilities));
-        feed(&mut hasher, &self.keys.test_file_part(test_file));
-        let instrumented: Vec<(&str, &str)> = self
-            .keys
-            .reach_of(test_file)
-            .filter_map(|path| {
-                let hash = self.instrumented.get(path)?;
-                Some((path, hash.as_str()))
-            })
-            .collect();
-        hasher.update((instrumented.len() as u64).to_le_bytes());
-        for (path, hash) in instrumented {
-            feed(&mut hasher, path);
-            feed(&mut hasher, hash);
-        }
-        hex(&hasher.finalize())
+        compose_key(
+            &self.plan_part(test_file),
+            &ready.runner_version,
+            &ready.runtime_version,
+            &ready.capabilities,
+        )
     }
 
     fn get(&self, test_file: &str, key: &str) -> Option<StoredDryRun> {

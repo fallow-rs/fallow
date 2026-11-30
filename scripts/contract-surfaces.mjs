@@ -63,6 +63,7 @@ export const MUTATION_COMPANION_FILES = Object.freeze([
   "runtime/vitest-replay.mjs",
   "runtime/vitest-setup.mjs",
   "runtime/worker-state.mjs",
+  "test-run/vitest.mjs",
 ]);
 
 export const contractSurfaces = Object.freeze([

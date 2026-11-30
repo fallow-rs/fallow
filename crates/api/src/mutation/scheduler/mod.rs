@@ -53,7 +53,6 @@ use adopt::{Proven, TestIndex};
 use classification::{attempt_record, is_load_kill, kill_kind, matrix_evidence};
 use dry_facts::{DryRunFacts, covering_tests, read_dry_run, record_dry_run, reported_duplicates};
 use dry_phase::{WarmLink, checked_jobs, holds, no_coverage_for_all, read_dry_phase, shutdown_all};
-#[cfg(test)]
 pub use dry_store::StoredTest;
 use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
@@ -413,6 +412,11 @@ struct Job {
     estimate_ms: u64,
     /// The split job that this job is a part of. `None` for a whole job.
     part: Option<split::Part>,
+    /// False when a covering-test duration comes from a test run of the
+    /// project. That run can be much faster than a companion (file
+    /// parallelism, its own pool), so a loop budget from its durations can
+    /// be too short, and a loop timeout gets the doubled retry.
+    loop_settles: bool,
 }
 
 impl Job {
@@ -698,6 +702,7 @@ impl<'a> Worker<'a> {
                         failure_kind: kind.or(decided.failure_kind),
                         settled: status == MutantStatus::Timeout
                             && result.loop_timeout
+                            && job.loop_settles
                             && settles_loop_timeout(job.loop_budget_ms),
                         ..decided
                     }
@@ -1238,6 +1243,7 @@ fn build_jobs(
         ) {
             continue;
         }
+        let loop_settles = facts.measured(&tests);
         let job = Job {
             id: mutant.id.clone(),
             tests,
@@ -1253,6 +1259,7 @@ fn build_jobs(
             retry_extra_ms,
             estimate_ms: scaled_ms(total + setup),
             part: None,
+            loop_settles,
         };
         if static_mutant {
             statics.push(job);
@@ -1927,7 +1934,8 @@ pub fn run_schedule_with_progress(
         return Ok(outcome);
     }
     let inputs = (plan, &ready, dry_files.as_slice());
-    let phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
+    let mut phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
+    let foreign_durations = std::mem::take(&mut phase.foreign_durations);
     runner.first_dry_run = phase.serial;
     let (mut facts, target_ids, links) = read_dry_phase(
         plan,
@@ -1937,6 +1945,7 @@ pub fn run_schedule_with_progress(
         &mut outcome,
         phase.links,
     )?;
+    facts.foreign_durations = foreign_durations;
     let index = TestIndex::new(runner.caps, &phase.result);
     runner.index = index.as_ref();
     let context = JobContext {

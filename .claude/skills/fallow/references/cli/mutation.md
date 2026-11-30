@@ -66,3 +66,12 @@ The replay calls the export that holds the mutated function with `--args` on the
 Without `--args`, the replay uses up to 3 inputs that `fallow mutation --record-args values` recorded (`replay.input.source` is `recorded`, with its `input_id`; `replay.inputs_checked` counts the inputs that ran). The values stay in the local cache, and the inspect output shows them, so keep that output local. The run report shows only counts and reasons under `recording`.
 
 Each call runs in a new worker with a fresh module, a clock that starts at a fixed time, and a fixed `Math.random` seed. Arguments and results use the replay encoding: JSON, plus objects with a `$replay` tag for values that JSON cannot hold. Decode them when you write the test: `{"$replay": "undefined"}` is `undefined`, `{"$replay": "number", "value": "NaN"}` is `NaN`, `{"$replay": "bigint", "value": "12"}` is `12n`, and `map`, `set`, `date`, `regexp` and `bytes` are a `Map`, a `Set`, a `Date`, a `RegExp` and a typed array. Only the Vitest and `node:test` runners replay.
+
+## `mutation test-run`: Dry-run facts from the test step
+
+```bash
+fallow mutation test-run --base main -- npx vitest run   # the test step, Vitest only
+fallow mutation --base main --format json --quiet        # the mutation step, same scope, same workspace
+```
+
+The Vitest config needs `plugins: [fallowMutation()]` from `fallow/vitest`; the plugin does nothing in each other run. The wrapper exits with the exit code of the test command. When it cannot plan, it prints one line and runs the command without the plan. The mutation step then reads the facts by itself, and `cache.test_run` gives `used`, `fell_back`, `fallback_reasons` and `refused`. Do not add the wrapper to a test step that runs in another job, with `--shard`, `-t`, `--no-isolate` or watch mode: those runs give no facts.

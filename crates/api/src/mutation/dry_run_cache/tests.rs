@@ -299,3 +299,59 @@ fn the_least_recently_used_entries_go_above_the_limit() {
     assert!(cache.get("b", "key").is_none(), "`b` is the oldest entry");
     assert!(cache.get("c", "key").is_some());
 }
+
+#[test]
+fn the_key_of_a_test_run_part_with_the_runner_facts_is_the_dry_run_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let run = Run::default();
+    let cache = open(dir.path(), &run);
+    let part = cache.plan_part(TEST);
+    let composed = compose_key(
+        &part,
+        &run.ready.runner_version,
+        &run.ready.runtime_version,
+        &run.ready.capabilities,
+    );
+    assert_eq!(composed, cache.key(&run.ready, TEST));
+    let other_runner = compose_key(
+        &part,
+        "5.0.0",
+        &run.ready.runtime_version,
+        &run.ready.capabilities,
+    );
+    assert_ne!(other_runner, cache.key(&run.ready, TEST));
+}
+
+#[test]
+fn the_plan_part_follows_the_test_file_and_not_the_runner() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let run = Run::default();
+    let before = open(dir.path(), &run).plan_part(TEST);
+    let other_ready = Run {
+        ready: ready("5.0.0", "v24.0.0"),
+        ..Run::default()
+    };
+    assert_eq!(before, open(dir.path(), &other_ready).plan_part(TEST));
+    edit(dir.path(), "test/helper.ts");
+    assert_ne!(before, open(dir.path(), &run).plan_part(TEST));
+}
+
+#[test]
+fn the_plan_id_follows_the_run_directory_and_the_shared_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let run = Run::default();
+    let id = open(dir.path(), &run).plan_id();
+    assert_eq!(id, open(dir.path(), &Run::default()).plan_id());
+    let mut moved = Run::default();
+    moved.init.run_dir = "/cache/run-2".to_owned();
+    assert_ne!(id, open(dir.path(), &moved).plan_id());
+    let operators = ["equality".to_owned()];
+    let narrowed = Run {
+        operators: Some(&operators),
+        ..Run::default()
+    };
+    assert_ne!(id, open(dir.path(), &narrowed).plan_id());
+}

@@ -28,9 +28,20 @@ pub(super) struct DryRunFacts {
     pub(super) baseline: Vec<BaselineFailure>,
     /// The setup time of each test file outside its tests.
     pub(super) file_setup: BTreeMap<String, f64>,
+    /// The tests whose duration comes from a test run of the project. A
+    /// loop timeout of a job with such a test is not final.
+    pub(super) foreign_durations: FxHashSet<String>,
 }
 
 impl DryRunFacts {
+    /// True when no test of `tests` has a duration from a test run of the
+    /// project, so a loop timeout of their job can settle.
+    pub(super) fn measured(&self, tests: &[String]) -> bool {
+        !tests
+            .iter()
+            .any(|test| self.foreign_durations.contains(test))
+    }
+
     /// The setup time of the distinct test files of `tests`.
     pub(super) fn setup_of(&self, tests: &[String]) -> f64 {
         let files: BTreeSet<&str> = tests
@@ -136,6 +147,7 @@ pub(super) fn read_dry_run(
         static_ids,
         baseline,
         file_setup: result.file_setup_ms.clone(),
+        foreign_durations: FxHashSet::default(),
     })
 }
 
