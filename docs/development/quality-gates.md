@@ -494,6 +494,26 @@ request CI runs its regression sequences, two fixed seeds, and the read-set
 tests in the `Test` job, which installs Node, Bun and the
 `tools/mutation-runner` packages. The scheduled job runs 100 new seeds a day.
 
+The same job runs the seed sweep of the reach selection differential in
+`crates/api/src/mutation/cache_model/reach_differential.rs`. Each seed
+generates a small Vitest project and one change of it (see `reach_gen.rs`).
+The test writes the reach record before the change. After the change, it
+compares a run with `--reach-selection on` with a full run: reach selection
+off, no cache, and the kill matrix. A dropped test file must cover no mutant
+and fail no test of the full run, and must kill no static mutant. Each
+mutant must get the same status in both runs. A failing seed prints the
+smallest project that still differs. Pull request CI runs `PR_SEEDS` and the
+named projects of `REGRESSIONS`. Each named project fails when the fix of one
+known wrong drop is taken out. Run more seeds by hand:
+
+```bash
+FALLOW_MUTATION_E2E_REQUIRED=1 FALLOW_MUTATION_REACH_MODEL_SEEDS=50 \
+  FALLOW_MUTATION_REACH_MODEL_SEED_START=1000 \
+  cargo test -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
+```
+
+The scheduled job also runs 100 new seeds of the reach selection differential a day.
+
 A third job runs the seed sweep of the permutation oracle in
 `crates/cli/tests/integration/permutation`. The test build of the CLI has the
 `permutation-hook` feature of `fallow-config`. With `FALLOW_PERMUTATION_SEED`

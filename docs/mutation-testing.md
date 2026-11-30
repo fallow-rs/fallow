@@ -2699,6 +2699,11 @@ the differential check on real commits did not show. A wrong drop removes a
 covering test, so the run can report a mutant that a test kills as
 `survived`.
 
+A generated differential test checks the rule in the test suite of the
+repository. It writes the record on small Vitest projects, changes them, and
+compares a run with `--reach-selection on` with a run that dry-runs each test
+file (see `docs/development/quality-gates.md`).
+
 Use `--reach-selection check` in a scheduled job to verify the selection on
 your project. The check run dry-runs each test file and reports each wrong
 drop. The conditions for a default are in

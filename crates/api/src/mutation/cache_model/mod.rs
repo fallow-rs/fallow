@@ -11,6 +11,8 @@
 //! the oracle proof can run them on older commits.
 
 mod project;
+mod reach_differential;
+mod reach_gen;
 mod reach_per_file;
 mod reach_test_run;
 mod read_set;

@@ -1,0 +1,797 @@
+//! The differential test of the reach selection rule (issue #5545).
+//!
+//! For each generated project (see [`super::reach_gen`]), the test:
+//!
+//! 1. writes the project before the change and runs it with
+//!    `--reach-selection on`, which writes the reach record of each test
+//!    file;
+//! 2. applies the change, and runs the mutants of `src/core.ts` with
+//!    `--reach-selection on`, so the record of step 1 can drop test files;
+//! 3. runs the same mutants with reach selection off, with no cache and with
+//!    the kill matrix, so the dry run runs each test file and each mutant
+//!    runs each covering test.
+//!
+//! The oracle: a dropped test file fails no test of the full run and covers
+//! no mutant of it. A mutant that runs while a module loads (a static
+//! mutant) runs in each test file that loads the module, so for such a
+//! mutant a dropped file must not kill it. Each mutant has the same status
+//! in both runs.
+//!
+//! PR CI runs [`PR_SEEDS`] and the named projects of [`REGRESSIONS`]. For a
+//! wide search, set `FALLOW_MUTATION_REACH_MODEL_SEEDS=<count>` and run the
+//! ignored test `reach_seed_sweep`. `FALLOW_MUTATION_REACH_MODEL_SEED_START`
+//! sets the first seed number. A failing seed prints the smallest project
+//! that still fails: the minimizer removes test files and exports one at a
+//! time while the oracle still fails.
+//!
+//! Two ignored probes print a verdict with no minimization:
+//! `reach_regression_probe` for each named project, and `reach_seed_probe`
+//! for each seed number of `FALLOW_MUTATION_REACH_MODEL_PROBE` (a comma
+//! list). With `FALLOW_MUTATION_REACH_MODEL_DUMP=<dir>`, the seed probe only
+//! writes both versions of each project to `<dir>/<seed>-<version>`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use fallow_output::{MutantStatus, MutationIncompleteReason, MutationReport};
+
+use super::project::vitest_package;
+use super::reach_gen::{self, Barrel, Form, Item, Kind, Reader, Shape, Source, Spec};
+use crate::mutation::{MutationRunOptions, MutationRunScope, ReachSelectionMode};
+use crate::{AnalysisOptions, run_mutation};
+
+/// The seeds of the generated projects in PR CI. Each one fails when the
+/// fix of one known wrong drop is taken out: seed 20 a getter that reads
+/// `this` in a mock (#5543), seed 25 `arguments` in a `function` callback of
+/// `import()` (#5517), seed 29 a mock factory parameter with another name
+/// (#5517), and seed 32 a getter on the `__proto__` of a mock (#5543).
+const PR_SEEDS: [u64; 4] = [0x5eac_0014, 0x5eac_0019, 0x5eac_001d, 0x5eac_0020];
+
+/// The file that each run mutates.
+const CORE: &str = "src/core.ts";
+
+/// The facts of one mutant in one run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mutant {
+    status: MutantStatus,
+    /// True for a mutant that runs while its module loads.
+    at_load: bool,
+    /// The test files of the covering tests.
+    covering: BTreeSet<String>,
+    /// The test files of the killing tests.
+    killing: BTreeSet<String>,
+    /// The file, the line and the replacement, for the report.
+    label: String,
+}
+
+/// The test file of a test id: the part before `::`.
+fn file_of(test_id: &str) -> String {
+    test_id
+        .split_once("::")
+        .map_or(test_id, |(file, _)| file)
+        .to_owned()
+}
+
+fn mutants(report: &MutationReport) -> BTreeMap<String, Mutant> {
+    report
+        .mutants
+        .iter()
+        .map(|mutant| {
+            let label = format!(
+                "{}:{} {}",
+                mutant.location.file,
+                mutant.location.line,
+                mutant
+                    .location
+                    .change
+                    .as_ref()
+                    .map_or_else(String::new, |change| format!(
+                        "{:?} -> {:?}",
+                        change.from, change.to
+                    ))
+            );
+            (
+                mutant.location.mutant_id.clone(),
+                Mutant {
+                    status: mutant.status,
+                    at_load: mutant.static_mutant,
+                    covering: mutant.covering_tests.iter().map(|id| file_of(id)).collect(),
+                    killing: mutant
+                        .killing_tests
+                        .iter()
+                        .chain(&mutant.killed_by)
+                        .map(|id| file_of(id))
+                        .collect(),
+                    label,
+                },
+            )
+        })
+        .collect()
+}
+
+/// A project of one spec on disk.
+struct Disk {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Disk {
+    fn new(vitest: &Path, files: &BTreeMap<String, String>) -> Self {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = dunce::canonicalize(dir.path()).expect("root");
+        for (path, text) in files {
+            write(&root, path, text);
+        }
+        fs::create_dir_all(root.join("node_modules")).expect("dir");
+        std::os::unix::fs::symlink(vitest, root.join("node_modules/vitest")).expect("symlink");
+        Self { _dir: dir, root }
+    }
+
+    /// Replaces the files of `before` with the files of `after`.
+    fn change(&self, before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) {
+        for path in before.keys().filter(|path| !after.contains_key(*path)) {
+            fs::remove_file(self.root.join(path)).expect("remove");
+        }
+        for (path, text) in after {
+            if before.get(path) != Some(text) {
+                write(&self.root, path, text);
+            }
+        }
+    }
+
+    fn run(&self, scope: &str, reach: ReachSelectionMode) -> Result<MutationReport, String> {
+        let full = reach == ReachSelectionMode::Off;
+        // The record run needs only its dry run, so one mutant is enough.
+        let record = scope != CORE;
+        let options = MutationRunOptions {
+            analysis: AnalysisOptions {
+                root: Some(self.root.clone()),
+                no_cache: full,
+                ..AnalysisOptions::default()
+            },
+            scope: MutationRunScope::Paths(vec![PathBuf::from(scope)]),
+            allow_dirty: true,
+            concurrency: Some(1),
+            kill_matrix: full,
+            max_mutants: record.then_some(1),
+            reach_selection: reach,
+            ..MutationRunOptions::default()
+        };
+        let report = run_mutation(&options).map_err(|error| format!("{error:?}"))?;
+        if !report.errors.is_empty() {
+            return Err(format!("the run has errors: {:#?}", report.errors));
+        }
+        Ok(report)
+    }
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+    fs::write(&target, text).expect("write");
+}
+
+/// The result of the oracle for one spec.
+enum Verdict {
+    /// The runs agree. The count of dropped test files shows the power of
+    /// the spec.
+    Agree {
+        dropped: usize,
+        kept: BTreeMap<String, usize>,
+        /// The first cause of each kept test file, for a probe.
+        kept_by: Vec<String>,
+    },
+    /// A wrong drop or a status difference.
+    Differ(String),
+    /// The generator or the run failed, not the rule.
+    Broken(String),
+}
+
+impl Verdict {
+    /// One line for a probe.
+    fn summary(&self) -> String {
+        match self {
+            Self::Agree {
+                dropped,
+                kept,
+                kept_by,
+            } => format!("agree: dropped {dropped}, kept {kept:?}, first causes {kept_by:?}"),
+            Self::Differ(problems) => format!("DIFFER: {problems}"),
+            Self::Broken(error) => format!("BROKEN: {error}"),
+        }
+    }
+}
+
+/// Runs the three runs of `spec` and compares them.
+fn check(vitest: &Path, spec: &Spec) -> Verdict {
+    let (before, after) = (spec.files(0), spec.files(1));
+    let disk = Disk::new(vitest, &before);
+    let record = match disk.run("src", ReachSelectionMode::On) {
+        Ok(report) => report,
+        Err(error) => return Verdict::Broken(format!("record run: {error}")),
+    };
+    if record
+        .completion
+        .reasons
+        .contains(&MutationIncompleteReason::BaselineFailure)
+    {
+        return Verdict::Broken(format!(
+            "a test fails before the change, so the generator wrote a wrong expected value: {:#?}",
+            record.baseline_failures
+        ));
+    }
+    let recorded = record
+        .cache
+        .as_ref()
+        .and_then(|cache| cache.reach_selection.as_ref())
+        .map_or(0, |reach| reach.recorded);
+    if recorded == 0 {
+        return Verdict::Broken("the record run recorded no test file".to_owned());
+    }
+    disk.change(&before, &after);
+    let on = match disk.run(CORE, ReachSelectionMode::On) {
+        Ok(report) => report,
+        Err(error) => return Verdict::Broken(format!("run with reach selection: {error}")),
+    };
+    let full = match disk.run(CORE, ReachSelectionMode::Off) {
+        Ok(report) => report,
+        Err(error) => return Verdict::Broken(format!("full run: {error}")),
+    };
+    let selection = on
+        .cache
+        .as_ref()
+        .and_then(|cache| cache.reach_selection.clone())
+        .unwrap_or_else(|| panic!("the run with reach selection has no selection"));
+    let dropped: BTreeSet<String> = selection.dropped_files.iter().cloned().collect();
+    let failing: BTreeSet<String> = full
+        .baseline_failures
+        .iter()
+        .filter_map(|failure| {
+            failure
+                .file
+                .clone()
+                .or_else(|| failure.test_id.as_deref().map(file_of))
+        })
+        .collect();
+    let tests: BTreeSet<String> = after
+        .keys()
+        .filter(|path| path.ends_with(".test.ts"))
+        .cloned()
+        .collect();
+    if let Some(unknown) = dropped.difference(&tests).next() {
+        return Verdict::Broken(format!(
+            "the dropped test file {unknown} is not a test file of the project, so the oracle compares nothing"
+        ));
+    }
+    if spec.breaks && failing.is_empty() {
+        return Verdict::Broken(
+            "the change of the project must make a test fail, and none fails".to_owned(),
+        );
+    }
+    if !spec.breaks && !failing.is_empty() && failing.intersection(&dropped).next().is_none() {
+        return Verdict::Broken(format!(
+            "a test fails after the change, so the generator wrote a change that does not keep the value: {failing:?}"
+        ));
+    }
+    let (on, full) = (mutants(&on), mutants(&full));
+    // A change that breaks each loader leaves no covered mutant. The check of
+    // the failing test files then gives the power.
+    if !spec.breaks && !full.values().any(|mutant| !mutant.covering.is_empty()) {
+        return Verdict::Broken(
+            "the full run has no covered mutant, so the oracle compares nothing".to_owned(),
+        );
+    }
+    let mut problems = problems(&dropped, &failing, &on, &full);
+    if problems.is_empty() {
+        Verdict::Agree {
+            dropped: dropped.len(),
+            kept: selection.kept,
+            kept_by: selection
+                .kept_by
+                .iter()
+                .map(|cause| {
+                    format!(
+                        "{} {} {:?} via {:?} rule {:?}",
+                        cause.reason, cause.file, cause.name, cause.via, cause.rule
+                    )
+                })
+                .collect(),
+        }
+    } else {
+        let _ = writeln!(
+            problems,
+            "dropped test files: {}",
+            dropped.into_iter().collect::<Vec<_>>().join(", ")
+        );
+        Verdict::Differ(problems)
+    }
+}
+
+/// The oracle: each dropped test file that fails in the full run, covers a
+/// mutant of it, or kills a static mutant of it, and each mutant with
+/// another status in the two runs.
+fn problems(
+    dropped: &BTreeSet<String>,
+    failing: &BTreeSet<String>,
+    on: &BTreeMap<String, Mutant>,
+    full: &BTreeMap<String, Mutant>,
+) -> String {
+    let mut problems = String::new();
+    for file in failing.intersection(dropped) {
+        let _ = writeln!(
+            problems,
+            "dropped test file {file} fails in the full run after the change"
+        );
+    }
+    for (id, mutant) in full {
+        let observers = if mutant.at_load {
+            &mutant.killing
+        } else {
+            &mutant.covering
+        };
+        for file in observers.intersection(dropped) {
+            let verb = if mutant.at_load { "kills" } else { "covers" };
+            let _ = writeln!(
+                problems,
+                "dropped test file {file} {verb} mutant {id} ({})",
+                mutant.label
+            );
+        }
+        match on.get(id) {
+            Some(other) if other.status != mutant.status => {
+                let _ = writeln!(
+                    problems,
+                    "mutant {id} ({}) is {:?} with reach selection and {:?} in the full run",
+                    mutant.label, other.status, mutant.status
+                );
+            }
+            Some(_) => {}
+            None => {
+                let _ = writeln!(problems, "mutant {id} is missing with reach selection");
+            }
+        }
+    }
+    for id in on.keys().filter(|id| !full.contains_key(*id)) {
+        let _ = writeln!(problems, "mutant {id} is missing in the full run");
+    }
+    problems
+}
+
+/// The smaller specs of `spec`: one test file less, or one export less that
+/// no test file reads and that the change does not touch.
+fn smaller(spec: &Spec) -> Vec<Spec> {
+    let mut out = Vec::new();
+    if spec.readers.len() > 1 {
+        for index in 0..spec.readers.len() {
+            let mut next = spec.clone();
+            next.readers.remove(index);
+            out.push(next);
+        }
+    }
+    let read: BTreeSet<&str> = spec.readers.iter().map(|reader| reader.item).collect();
+    let needed = |item: &Item| {
+        read.contains(item.name)
+            || item.forms[0] != item.forms[1]
+            || spec.core.iter().any(|other| match other.kind {
+                Kind::ThisFunc(flag) | Kind::DefaultParam(flag, _) => flag == item.name,
+                _ => false,
+            })
+            || spec
+                .other
+                .iter()
+                .any(|other| other.kind == Kind::ThisFunc(item.name))
+    };
+    for index in 0..spec.core.len() {
+        if index > 1 && !needed(&spec.core[index]) {
+            let mut next = spec.clone();
+            next.core.remove(index);
+            out.push(next);
+        }
+    }
+    if spec.effect[0].is_some() && spec.effect[0] == spec.effect[1] {
+        let mut next = spec.clone();
+        next.effect = [None, None];
+        out.push(next);
+    }
+    out
+}
+
+/// The smallest spec that still differs, found by a greedy search.
+fn minimize(vitest: &Path, spec: &Spec) -> Spec {
+    let mut current = spec.clone();
+    'search: loop {
+        for candidate in smaller(&current) {
+            if matches!(check(vitest, &candidate), Verdict::Differ(_)) {
+                current = candidate;
+                continue 'search;
+            }
+        }
+        return current;
+    }
+}
+
+/// The text of `spec` for a failure report: the change, the files before
+/// the change, and each file that the change touches.
+fn describe(spec: &Spec) -> String {
+    let (before, after) = (spec.files(0), spec.files(1));
+    let mut text = format!("change: {}\n", spec.change);
+    for (path, content) in &before {
+        if matches!(
+            path.as_str(),
+            "package.json" | ".gitignore" | "tsconfig.json"
+        ) {
+            continue;
+        }
+        let _ = write!(text, "\n--- {path}\n{content}");
+    }
+    for (path, content) in &after {
+        if before.get(path) != Some(content) {
+            let _ = write!(text, "\n--- {path} (after the change)\n{content}");
+        }
+    }
+    text
+}
+
+/// Checks `spec`. A difference panics with the smallest project that
+/// still differs.
+fn assert_agree(vitest: &Path, name: &str, spec: &Spec) {
+    match check(vitest, spec) {
+        Verdict::Agree { .. } => {}
+        Verdict::Broken(error) => panic!("{name}: {error}\n{}", describe(spec)),
+        Verdict::Differ(problems) => {
+            let small = minimize(vitest, spec);
+            let small_problems = match check(vitest, &small) {
+                Verdict::Differ(problems) => problems,
+                other => other.summary(),
+            };
+            panic!(
+                "{name}: the run with reach selection differs from the full run:\n{problems}\nThe smallest project that differs:\n{small_problems}\n{}",
+                describe(&small)
+            );
+        }
+    }
+}
+
+/// A named project that shows one known wrong drop when the fix of the
+/// rule is taken out.
+struct Regression {
+    name: &'static str,
+    /// The pull request or issue of the fix.
+    fix: &'static str,
+    spec: fn() -> Spec,
+}
+
+const PLAIN: [Option<Form>; 2] = [Some(Form::Plain), Some(Form::Plain)];
+
+/// `core.ts` with a function, a number, and the flag `ready` that the
+/// change adds. The barrel has one `export *`: with two, the rule keeps each
+/// test file after a new export. `other.ts` holds `twice`, which reads
+/// `this.ready`. The first test file reads only `twice`, so the reach record
+/// drops it, and the rule keeps it alone as the loader of the mutant of
+/// `ready` that it does not read. The test file of `reader` is the only test file that reads
+/// `ready`, so a wrong drop of it changes the status of that mutant.
+fn new_flag(reader: Shape, source: Source, item: &'static str) -> Spec {
+    Spec {
+        core: vec![
+            Item {
+                name: "addOne",
+                kind: Kind::Func(1),
+                forms: PLAIN,
+            },
+            Item {
+                name: "limit",
+                kind: Kind::Num(3),
+                forms: PLAIN,
+            },
+            Item {
+                name: "ready",
+                kind: Kind::Flag,
+                forms: [None, Some(Form::Plain)],
+            },
+        ],
+        other: vec![Item {
+            name: "twice",
+            kind: Kind::ThisFunc("ready"),
+            forms: PLAIN,
+        }],
+        barrel: Barrel::OneStar,
+        readers: vec![
+            Reader {
+                shape: Shape::Named,
+                source: Source::Barrel,
+                item: "twice",
+                order: 0,
+            },
+            Reader {
+                shape: reader,
+                source,
+                item,
+                order: 9,
+            },
+        ],
+        effect: [None, None],
+        change: "a new export ready".to_owned(),
+        breaks: false,
+        core_text: ["", ""],
+        extra_files: Vec::new(),
+        setup_mock: [None, None],
+    }
+}
+
+/// [`new_flag`] with a flag that the change keeps, and `text` that the
+/// change adds to the end of `core.ts`. Both test files read only `twice`.
+fn new_text(before: &'static str, after: &'static str, change: &str) -> Spec {
+    let mut spec = new_flag(Shape::Named, Source::Barrel, "twice");
+    spec.core[2].forms = PLAIN;
+    spec.core_text = [before, after];
+    change.clone_into(&mut spec.change);
+    spec.breaks = true;
+    spec
+}
+
+/// `src/bridge.ts` forwards each export of `core.ts` and reads `ready`
+/// through its own `exports` object, which a Vitest module has.
+const BRIDGE: &str = "export * from \"./core\";\nexport function viaExports(x: number): number {\n  return (exports as Record<string, unknown>).ready === false ? -1 : x * 2;\n}\n";
+
+/// A test file that imports `core.ts` itself and reads a re-export with no
+/// mutant. A Vitest import of a module with a `then` export gives the value
+/// of that `then`, so the test fails after the change.
+const THEN_TEST: &str = "import { expect, test } from \"vitest\";\nimport { zero } from \"../src/core\";\n\ntest(\"reads zero\", () => {\n  expect(zero).toBe(0);\n});\n";
+
+const BRIDGE_TEST: &str = "import { expect, test } from \"vitest\";\nimport { viaExports } from \"../src/bridge\";\n\ntest(\"reads ready through exports\", () => {\n  expect(viaExports(2)).toBe(4);\n});\n";
+
+/// The projects of the known wrong drops. Each one fails when the fix of its
+/// pull request is taken out. Five known wrong drops have no project, because
+/// they cannot show under Vitest: module-level `this`, an alias of
+/// `createRequire` and a `declare` binding of `require` need a CommonJS
+/// output, an alias of `Function` reaches a module only through a native
+/// `import()` outside the Vitest module runner, and Vitest gives the first
+/// of two `export *` names with no error (#5530).
+const REGRESSIONS: &[Regression] = &[
+    Regression {
+        name: "this in a call of a namespace member",
+        fix: "#5536",
+        spec: || new_flag(Shape::Namespace, Source::Barrel, "twice"),
+    },
+    Regression {
+        name: "this in an optional call on an awaited import",
+        fix: "#5543",
+        spec: || new_flag(Shape::DynamicOptionalCall, Source::Barrel, "twice"),
+    },
+    Regression {
+        name: "a getter that reads this in a mock",
+        fix: "#5543",
+        spec: || new_flag(Shape::MockGetterThis, Source::Core, "ready"),
+    },
+    Regression {
+        name: "a getter on the __proto__ of a mock",
+        fix: "#5543",
+        spec: || new_flag(Shape::MockProtoGetter, Source::Core, "ready"),
+    },
+    Regression {
+        name: "a mock factory parameter with another name",
+        fix: "#5517",
+        spec: || new_flag(Shape::MockHeld(1), Source::Core, "ready"),
+    },
+    Regression {
+        name: "arguments in a function callback of import()",
+        fix: "#5517",
+        spec: || new_flag(Shape::DynamicArguments, Source::Barrel, "ready"),
+    },
+    Regression {
+        name: "decorator metadata of a namespace member",
+        fix: "#5517",
+        spec: || {
+            let mut spec = new_flag(Shape::DecoratorMetadata, Source::Barrel, "extra");
+            spec.core.push(Item {
+                name: "extra",
+                kind: Kind::Func(4),
+                forms: [None, Some(Form::Plain)],
+            });
+            "a new export ready and a new export extra".clone_into(&mut spec.change);
+            spec
+        },
+    },
+    Regression {
+        name: "import equals require",
+        fix: "#5517",
+        spec: || new_flag(Shape::ImportEquals, Source::Core, "ready"),
+    },
+    Regression {
+        name: "the exports object of a module",
+        fix: "#5517",
+        spec: || {
+            let mut spec = new_flag(Shape::Text, Source::Core, BRIDGE_TEST);
+            spec.extra_files.push(("src/bridge.ts", BRIDGE));
+            spec
+        },
+    },
+    Regression {
+        name: "a new export then",
+        fix: "#5517",
+        spec: || {
+            let mut spec = new_text(
+                "export { zero } from \"./other.ts\";\n",
+                "export { zero } from \"./other.ts\";\nexport function then(resolve: (value: unknown) => void): void {\n  resolve({});\n}\n",
+                "a new export then, which a static import of core.ts awaits",
+            );
+            spec.readers[1] = Reader {
+                shape: Shape::Text,
+                source: Source::Core,
+                item: THEN_TEST,
+                order: 9,
+            };
+            spec
+        },
+    },
+    Regression {
+        name: "two exports of one name",
+        fix: "#5517",
+        spec: || {
+            new_text(
+                "export { zero as doubled } from \"./other.ts\";\n",
+                "export { zero as doubled } from \"./other.ts\";\nexport const doubled = 1;\n",
+                "a new export doubled, which a re-export of core.ts also gives",
+            )
+        },
+    },
+];
+
+/// Checks the named projects of `REGRESSIONS[part * 4..]`, four at a time,
+/// so nextest runs the parts in parallel.
+fn run_regressions(part: usize) {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let filter = std::env::var("FALLOW_MUTATION_REACH_MODEL_REGRESSIONS").unwrap_or_default();
+    for regression in REGRESSIONS
+        .iter()
+        .skip(part * 4)
+        .take(4)
+        .filter(|regression| regression.name.contains(filter.as_str()))
+    {
+        let name = format!("{} ({})", regression.name, regression.fix);
+        assert_agree(&vitest, &name, &(regression.spec)());
+    }
+}
+
+#[test]
+fn named_projects_give_the_verdicts_of_a_full_run_part_1() {
+    run_regressions(0);
+}
+
+#[test]
+fn named_projects_give_the_verdicts_of_a_full_run_part_2() {
+    run_regressions(1);
+}
+
+#[test]
+fn named_projects_give_the_verdicts_of_a_full_run_part_3() {
+    assert!(
+        REGRESSIONS.len() <= 12,
+        "add a part for each four named projects"
+    );
+    run_regressions(2);
+}
+
+fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let failures: Vec<String> = seeds
+        .into_iter()
+        .filter_map(|seed| {
+            let spec = reach_gen::generate(seed);
+            std::panic::catch_unwind(|| assert_agree(&vitest, &format!("seed {seed:#x}"), &spec))
+                .err()
+                .map(|panic| {
+                    panic
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .unwrap_or_else(|| format!("seed {seed:#x}: the check panicked"))
+                })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} seeds failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// Each seed of [`PR_SEEDS`] keeps the reader shape that makes it fail when
+/// the fix of its known wrong drop is taken out. A change of the generator
+/// that moves these shapes must pick new seeds.
+#[test]
+fn each_pr_seed_keeps_its_reader_shape() {
+    let shapes = [
+        Shape::MockGetterThis,
+        Shape::DynamicArguments,
+        Shape::MockHeld(2),
+        Shape::MockProtoGetter,
+    ];
+    for (seed, shape) in PR_SEEDS.into_iter().zip(shapes) {
+        let spec = reach_gen::generate(seed);
+        assert!(
+            spec.readers.iter().any(|reader| reader.shape == shape),
+            "seed {seed:#x} has no {shape:?} reader: {:?}",
+            spec.readers
+        );
+    }
+}
+
+#[test]
+fn generated_projects_give_the_verdicts_of_a_full_run() {
+    run_seeds(PR_SEEDS);
+}
+
+/// The wide search. It is too slow for PR CI.
+#[test]
+#[ignore = "wide seed search; set FALLOW_MUTATION_REACH_MODEL_SEEDS"]
+fn reach_seed_sweep() {
+    let number = |name: &str, default: u64| {
+        std::env::var(name).map_or(default, |value| {
+            value
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} must be a number, got {value:?}"))
+        })
+    };
+    let count = number("FALLOW_MUTATION_REACH_MODEL_SEEDS", 20);
+    let start = number("FALLOW_MUTATION_REACH_MODEL_SEED_START", 0);
+    run_seeds((start..start + count).map(|n| 0x5eac_0000 + n));
+}
+
+/// Prints the verdict of each named project, with no minimization. The
+/// power check runs it with the fix of a known wrong drop taken out.
+#[test]
+#[ignore = "a probe of the named projects"]
+#[expect(clippy::print_stderr, reason = "the probe prints each verdict")]
+fn reach_regression_probe() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    for regression in REGRESSIONS {
+        let verdict = check(&vitest, &(regression.spec)());
+        eprintln!(
+            "regression {} ({}): {}",
+            regression.name,
+            regression.fix,
+            verdict.summary()
+        );
+    }
+}
+
+/// Prints the verdict of each seed of `FALLOW_MUTATION_REACH_MODEL_PROBE`, a
+/// comma list, with no minimization.
+#[test]
+#[ignore = "a probe of single seeds"]
+#[expect(clippy::print_stderr, reason = "the probe prints each verdict")]
+fn reach_seed_probe() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let list = std::env::var("FALLOW_MUTATION_REACH_MODEL_PROBE").unwrap_or_default();
+    for seed in list.split(',').filter_map(|n| n.trim().parse::<u64>().ok()) {
+        let spec = reach_gen::generate(0x5eac_0000 + seed);
+        if let Ok(dump) = std::env::var("FALLOW_MUTATION_REACH_MODEL_DUMP") {
+            for version in 0..2 {
+                let root = Path::new(&dump).join(format!("{seed}-{version}"));
+                for (path, text) in spec.files(version) {
+                    write(&root, &path, &text);
+                }
+            }
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let verdict = check(&vitest, &spec);
+        eprintln!(
+            "seed {seed}: {} ms | {} | {}",
+            started.elapsed().as_millis(),
+            spec.change,
+            verdict.summary()
+        );
+    }
+}
