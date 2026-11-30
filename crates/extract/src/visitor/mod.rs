@@ -968,6 +968,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// The module binds `html` to its own value, so `` html`...` `` is plain
     /// text and not page markup.
     html_tag_is_project_value: bool,
+    /// The normalized URL and the tag kind of each asset reference in the
+    /// `` html`...` `` templates of the module.
+    html_template_assets: Vec<(String, crate::html::AssetRefKind)>,
     class_super_stack: Vec<Option<(String, Option<Span>)>>,
     /// Monotonic per-module class-scope id source: incremented each time a
     /// class body is entered so every class gets a unique id, paired with

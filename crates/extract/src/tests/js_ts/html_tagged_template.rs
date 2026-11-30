@@ -447,3 +447,54 @@ fn html_tagged_template_with_crlf_anchors_asset_at_template_text() {
     assert_eq!(import.span.start, template_text);
     assert!(import.source_span.is_empty());
 }
+
+#[test]
+fn html_tagged_template_root_absolute_stylesheet_is_a_runtime_url() {
+    let info = parse_ts(
+        r#"import { html } from "hono/html";
+export const Layout = () => html`<head>
+  <link rel="stylesheet" href="/custom.css" />
+  <link rel="stylesheet" href="./local.css" />
+  <link rel="stylesheet" href="/app.js" />
+  <script type="module" src="/app.js"></script>
+</head>`;"#,
+    );
+    assert_eq!(info.runtime_stylesheet_urls, ["/custom.css"]);
+}
+
+#[test]
+fn html_tagged_template_stylesheet_that_the_module_imports_is_not_a_runtime_url() {
+    let info = parse_ts(
+        r#"import { html } from "hono/html";
+import "/theme.css";
+export const Layout = () => html`<link rel="stylesheet" href="/theme.css" />`;"#,
+    );
+    assert!(
+        info.runtime_stylesheet_urls.is_empty(),
+        "{:?}",
+        info.runtime_stylesheet_urls
+    );
+}
+
+#[test]
+fn project_html_tag_gives_no_runtime_urls() {
+    let info = parse_ts(
+        r#"const html = String.raw;
+export const text = html`<link rel="stylesheet" href="/custom.css" />`;"#,
+    );
+    assert!(
+        info.runtime_stylesheet_urls.is_empty(),
+        "{:?}",
+        info.runtime_stylesheet_urls
+    );
+}
+
+#[test]
+fn html_tagged_template_repeated_stylesheet_link_is_a_runtime_url() {
+    let info = parse_ts(
+        r#"import { html } from "hono/html";
+export const A = () => html`<link rel="stylesheet" href="/custom.css" />`;
+export const B = () => html`<link rel="stylesheet" href="/custom.css" />`;"#,
+    );
+    assert_eq!(info.runtime_stylesheet_urls, ["/custom.css"]);
+}

@@ -370,6 +370,7 @@ fn root_absolute_stylesheet_link_is_a_runtime_url() {
         unresolved,
         [
             "./missing.css",
+            "./template-missing.css",
             "/inline-only.css",
             "/missing-entry.js",
             "/preload.js",

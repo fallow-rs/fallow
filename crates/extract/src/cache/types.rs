@@ -132,7 +132,7 @@ pub struct CachedModule {
     pub exports: Vec<CachedExport>,
     /// Import specifiers.
     pub imports: Vec<CachedImport>,
-    /// Root-absolute stylesheet link URLs of an HTML document.
+    /// See `ModuleInfo::runtime_stylesheet_urls`.
     pub runtime_stylesheet_urls: Vec<String>,
     /// Re-export specifiers.
     pub re_exports: Vec<CachedReExport>,

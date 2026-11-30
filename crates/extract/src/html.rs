@@ -489,7 +489,7 @@ fn collect_html_module_parts(
 /// the server at runtime. A module script or a preloaded module is bundled,
 /// so a missing file fails the build. A relative `href` names a file next to
 /// the page, so a missing file there is still a defect.
-fn runtime_stylesheet_urls(asset_refs: &[(String, AssetRefKind)]) -> Vec<String> {
+pub fn runtime_stylesheet_urls(asset_refs: &[(String, AssetRefKind)]) -> Vec<String> {
     let mut urls: Vec<String> = asset_refs
         .iter()
         .filter(|(source, kind)| {

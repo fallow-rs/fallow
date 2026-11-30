@@ -31,11 +31,12 @@ pub struct ModuleInfo {
     /// All import declarations in this module.
     pub imports: Vec<ImportInfo>,
     /// The root-absolute `href` values of the `<link rel="stylesheet">` tags
-    /// of an HTML document, sorted. A value that a script `src`, a
-    /// `modulepreload` link or an inline script import also names is not in
-    /// the list. The build keeps such a URL when no file holds it, and the
-    /// server serves it at runtime, so the resolver drops the import when it
-    /// does not resolve. Empty for every other file.
+    /// of an HTML document, or of the `` html`...` `` templates of a JS or TS
+    /// module, sorted. A value that a script `src`, a `modulepreload` link or
+    /// another import of the file also names is not in the list. The build
+    /// keeps such a URL when no file holds it, and the server serves it at
+    /// runtime, so the resolver drops the import when it does not resolve.
+    /// Empty for every other file.
     pub runtime_stylesheet_urls: Vec<String>,
     /// All re-export declarations (e.g., `export { foo } from './bar'`).
     pub re_exports: Vec<ReExportInfo>,
