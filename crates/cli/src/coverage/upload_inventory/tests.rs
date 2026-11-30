@@ -458,7 +458,10 @@ fn git_repo_with_history() -> TempDir {
 fn churn_by_path_keys_match_prefixed_file_path() {
     let repo = git_repo_with_history();
     let config = upload_common::load_resolved_config(repo.path()).unwrap();
-    let churn = collect_churn(&config, Some("/app"));
+    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let functions = collect_inventory(&session, &include_all, Some("/app"));
+    let churn = collect_churn(&config, Some("/app"), &functions);
     // A committed, twice-edited file must appear keyed by the SAME prefixed
     // posix path the inventory functions carry, so the server can join them.
     let entry = churn
@@ -472,9 +475,6 @@ fn churn_by_path_keys_match_prefixed_file_path() {
     assert!(entry.last_commit_ts.is_some(), "recency timestamp present");
     assert!(entry.trend.is_some(), "trend present");
     // The prefixed inventory path and the churn key must use the same shape.
-    let include_all = compile_exclude_matcher(&[]).unwrap();
-    let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let functions = collect_inventory(&session, &include_all, Some("/app"));
     let a_fn = functions
         .iter()
         .find(|f| f.file_path == "/app/src/a.ts")
@@ -487,13 +487,33 @@ fn churn_by_path_keys_match_prefixed_file_path() {
 }
 
 #[test]
+fn churn_with_path_prefix_keeps_only_inventory_files() {
+    let repo = git_repo_with_history();
+    let root = repo.path();
+    std::fs::write(root.join("README.md"), "# inv\n").unwrap();
+    run_git(root, &["add", "."]);
+    run_git(root, &["commit", "-qm", "docs"]);
+    let config = upload_common::load_resolved_config(root).unwrap();
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let functions = collect_inventory(&session, &include_all, Some("/app"));
+    let churn = collect_churn(&config, Some("/app"), &functions);
+    let keys: Vec<&str> = churn.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["/app/src/a.ts"]);
+}
+
+#[test]
 fn churn_is_empty_and_errorless_on_non_git_root() {
     // No `git init`: a plain directory must yield an empty churn map and no
     // error, so the enrichment degrades gracefully off a version-control
     // host.
     let project = project_with_one_function();
     let config = upload_common::load_resolved_config(project.path()).unwrap();
-    let churn = collect_churn(&config, None);
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let functions = collect_inventory(&session, &include_all, None);
+    assert!(!functions.is_empty(), "fixture has an inventory function");
+    let churn = collect_churn(&config, None, &functions);
     assert!(churn.is_empty(), "non-git root must produce empty churn");
 }
 
@@ -504,7 +524,7 @@ fn request_serializes_v2_version_and_churn_when_present() {
     let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
     let include_all = compile_exclude_matcher(&[]).unwrap();
     let functions = collect_inventory(&session, &include_all, None);
-    let churn_by_path = collect_churn(&config, None);
+    let churn_by_path = collect_churn(&config, None, &functions);
     let request = InventoryRequest {
         version: INVENTORY_BLOB_VERSION,
         git_sha: "deadbeef",
