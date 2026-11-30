@@ -701,6 +701,7 @@ export interface LspInitializationOptions {
   readonly health?: LspHealthInitializationOptions;
   readonly typeAware?: LspTypeAwareInitializationOptions;
   readonly prewarm?: boolean;
+  readonly requireConfigFile?: boolean;
 }
 `;
 }

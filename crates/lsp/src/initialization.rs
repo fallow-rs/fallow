@@ -35,6 +35,9 @@ pub struct LspInitializationOptions {
     /// Parse the project at `initialized`, before the first open, without a
     /// publish. Off by default.
     pub prewarm: bool,
+    /// Publish nothing while the workspace has no fallow config file and no
+    /// `configPath`. Off by default.
+    pub require_config_file: bool,
 }
 
 #[must_use]
@@ -93,6 +96,10 @@ pub fn parse_initialization_options(opts: Option<&serde_json::Value>) -> LspInit
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
         prewarm: obj
             .get("prewarm")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        require_config_file: obj
+            .get("requireConfigFile")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
     }

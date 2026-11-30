@@ -156,6 +156,10 @@ pub use fallow_engine::package_baselines::{PackageBaselineError, PackageChangeSc
 /// Byte spans of the export statements of a file, for a surface that edits
 /// source text, such as the quick fix of the language server.
 pub use fallow_engine::post_edit;
+/// The config file that discovery finds from a root, without a load, for a
+/// surface that checks whether a project has a config file, such as the
+/// language server.
+pub use fallow_engine::project_config::find_config_file;
 pub use fallow_engine::source_edits;
 /// Stack size for threads that run analysis, and the registration that lets a
 /// bounded parse stay on such a thread.

@@ -427,6 +427,9 @@ struct FallowLspServer {
     /// in a config file. A run logs them only when they changed, so an
     /// unchanged config does not repeat them on every analysis.
     logged_config_patterns: Arc<StdMutex<Vec<String>>>,
+    /// Set when the server logged that `requireConfigFile` stops the runs, so
+    /// later skips do not repeat the line. A run clears it.
+    logged_missing_config: Arc<AtomicBool>,
     analysis_runner: AnalysisRunner,
 }
 
@@ -856,6 +859,7 @@ impl FallowLspServer {
             #[cfg(test)]
             debounce_tasks: Arc::default(),
             logged_config_patterns: Arc::default(),
+            logged_missing_config: Arc::new(AtomicBool::new(false)),
             analysis_runner: Arc::new(run_blocking_analysis),
         }
     }
@@ -934,12 +938,16 @@ impl FallowLspServer {
                 return;
             }
         };
-        if !self.lock_sessions().is_enabled() || !root.join("package.json").is_file() {
+        let run_options = self.run_options.read().await.clone();
+        if !self.lock_sessions().is_enabled()
+            || !root.join("package.json").is_file()
+            || !config_requirement_met(&run_options, &root)
+        {
             return;
         }
         let input = analysis::PrewarmInput {
             project_roots: find_project_roots(&root),
-            run_options: self.run_options.read().await.clone(),
+            run_options,
             inline_complexity_enabled: *self.inline_complexity_enabled.read().await,
             cancellation: Arc::clone(&self.cancellation),
             sessions: Arc::clone(&self.editor_sessions),
@@ -1137,6 +1145,35 @@ impl FallowLspServer {
         }
     }
 
+    /// Clear the published findings and the kept results while
+    /// `requireConfigFile` stops the runs. A client with a summary of the
+    /// cleared results gets an empty `fallow/analysisComplete`. The first
+    /// skip logs the reason.
+    async fn withdraw_for_missing_config(&self) {
+        let version_snapshot = self.snapshot_document_versions().await;
+        self.publish_collected_diagnostics(FxHashMap::default(), &version_snapshot)
+            .await;
+        if self.analysis.write().await.take().is_some() {
+            let empty = analysis_complete_params(AnalysisCompleteInput::new(
+                &fallow_api::EditorAnalysisResults::default(),
+                &fallow_api::EditorDuplicationReport::default(),
+            ));
+            self.client
+                .send_notification::<AnalysisComplete>(empty)
+                .await;
+            self.spawn_code_lens_refresh();
+        }
+        if !self.logged_missing_config.swap(true, Ordering::SeqCst) {
+            self.client
+                .log_message(
+                    MessageType::INFO,
+                    "fallow publishes no diagnostics: `requireConfigFile` is on and the \
+                     workspace has no fallow config file",
+                )
+                .await;
+        }
+    }
+
     /// Report `problem` to the client, unless it is the last problem that
     /// the server reported.
     async fn report_root_problem(&self, problem: RootProblem) {
@@ -1193,6 +1230,14 @@ impl FallowLspServer {
             }
         };
 
+        let run_options = self.run_options.read().await.clone();
+        if !config_requirement_met(&run_options, &root) {
+            self.lock_scheduler().clear_pending();
+            self.withdraw_for_missing_config().await;
+            return;
+        }
+        self.logged_missing_config.store(false, Ordering::SeqCst);
+
         let (analysis_epoch, run_cancellation) = {
             let mut scheduler = self.lock_scheduler();
             let analysis_epoch = self.analysis_epoch.load(Ordering::SeqCst);
@@ -1216,7 +1261,6 @@ impl FallowLspServer {
             .await;
 
         let changed_since = self.changed_since.read().await.clone();
-        let run_options = self.run_options.read().await.clone();
         let duplication_options = self.duplication_options.read().await.clone();
         let inline_complexity_enabled = *self.inline_complexity_enabled.read().await;
         let type_aware_sessions = Arc::clone(&self.type_aware_sessions);
@@ -1814,6 +1858,18 @@ async fn serve_stdio() {
     Server::new(stdin, stdout, socket).serve(service).await;
 }
 
+/// Whether `options` let the server analyze `root`. With
+/// `requireConfigFile`, the root needs a `configPath` or a config file that
+/// config discovery finds from the root.
+fn config_requirement_met(options: &LspInitializationOptions, root: &Path) -> bool {
+    !options.require_config_file
+        || options
+            .config_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty())
+        || fallow_api::find_config_file(root).is_some()
+}
+
 /// Resolve the single analysis root for an LSP run: the canonicalized
 /// workspace root.
 ///
@@ -1880,3 +1936,7 @@ mod production_rules_tests;
 #[cfg(test)]
 #[path = "tests_watched_files.rs"]
 mod watched_files_tests;
+
+#[cfg(test)]
+#[path = "tests_require_config.rs"]
+mod require_config_tests;
