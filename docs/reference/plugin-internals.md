@@ -478,6 +478,14 @@ the test entries of the project. A replacing config keeps the bench files,
 because `test.benchmark.include` is a separate Vitest option with its own
 default.
 
+A config without a root `test.include` also replaces the defaults when each
+entry of `test.projects` is an inline object. The plugin then registers the
+globs of every project, with the default include for a project that sets no
+include. So the static `**/__tests__/**` pattern does not make a helper
+module an entry point. A string entry, a spread or a call in
+`test.projects` can name projects that the plugin does not read, so such a
+config keeps the defaults.
+
 A package script that passes a config below the package root with `--config`
 runs Vitest in the package root. The normal plugin run reads such a config
 against its own directory, so `resolve_script_config_files` reads it again

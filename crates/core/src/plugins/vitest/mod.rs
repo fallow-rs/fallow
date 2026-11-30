@@ -247,8 +247,8 @@ fn resolve_vitest_config(
             inherit_by_default: !source.contains("projects")
                 || vitest_inherits_by_default(config_path, root),
         };
-        apply_vitest_includes(&mut result, source, config_path, root, read, &dirs);
-        add_inline_project_includes(
+        let includes = apply_vitest_includes(&mut result, source, config_path, root, &dirs);
+        let projects_cover_run = add_inline_project_includes(
             &mut result,
             source,
             config_path,
@@ -256,6 +256,19 @@ fn resolve_vitest_config(
             (run_dir, &dirs.root),
             jsx,
         );
+        if let Some(includes) = includes {
+            // An inline project can set its own `root`, so without a
+            // `test.include` the default bench include stays below the run
+            // directory, as the static pattern.
+            let bench_prefix = if includes.test {
+                Some(includes.prefix.as_str())
+            } else {
+                projects_cover_run.then_some("")
+            };
+            if let Some(bench_prefix) = bench_prefix {
+                replace_static_entries(&mut result, read, root, includes.bench, bench_prefix);
+            }
+        }
         add_vitest_jsx_import_sources(&mut result, source, config_path, project_root, jsx);
         add_vitest_project_config_files(
             &mut result,
@@ -295,41 +308,44 @@ fn apply_vitest_aliases(result: &mut PluginResult, source: &str, config_path: &P
     test_alias::debug_unreachable_config(source, config_path);
 }
 
-/// Register the `test.include`, `test.projects[].test.include` and
-/// `test.benchmark.include` globs of a config as entry patterns.
+/// Register the `test.include` and `test.benchmark.include` globs of a
+/// config as entry patterns, and return what the config sets.
 ///
 /// Vitest resolves the globs against the directory that it runs in. A config
 /// below `root` (a fixture or a package that is not a workspace) therefore
-/// gives patterns below its own directory, and only a config that runs in
-/// `root` replaces the default patterns. A replacing config keeps the bench
-/// files: `test.benchmark.include` is a separate option with its own default.
+/// gives patterns below its own directory. [`replace_static_entries`] decides
+/// whether the config replaces the default patterns.
 fn apply_vitest_includes(
     result: &mut PluginResult,
     source: &str,
     config_path: &Path,
     root: &Path,
-    read: &ConfigRead<'_>,
     dirs: &VitestDirs,
-) {
+) -> Option<ConfigIncludes> {
     // Every result accumulates, so a replacing config keeps the patterns of
     // the configs below `root` that the registry merged before it.
     result.accumulate_config_entry_patterns = true;
-    let Some(includes) = push_config_includes(result, source, config_path, root, dirs) else {
+    push_config_includes(result, source, config_path, root, dirs)
+}
+
+/// Replace the static entry patterns of the plugin when the config runs in
+/// `root`. Call it only when the globs of the config give every test file
+/// of the run: a `test.include`, or inline projects that each register their
+/// globs. Unless the config sets `test.benchmark.include`, the default bench
+/// include stays below `bench_prefix`.
+fn replace_static_entries(
+    result: &mut PluginResult,
+    read: &ConfigRead<'_>,
+    root: &Path,
+    sets_bench: bool,
+    bench_prefix: &str,
+) {
+    if !read.replaces || !dir_prefix(read.run_dir, root).is_some_and(|prefix| prefix.is_empty()) {
         return;
-    };
-    if read.replaces
-        && !includes.is_empty()
-        && dir_prefix(read.run_dir, root).is_some_and(|prefix| prefix.is_empty())
-    {
-        result.replace_entry_patterns = true;
-        if !includes.bench {
-            push_vitest_include_entries(
-                result,
-                &[VITEST_DEFAULT_BENCH_INCLUDE],
-                &includes.prefix,
-                root,
-            );
-        }
+    }
+    result.replace_entry_patterns = true;
+    if !sets_bench {
+        push_vitest_include_entries(result, &[VITEST_DEFAULT_BENCH_INCLUDE], bench_prefix, root);
     }
 }
 
@@ -423,6 +439,11 @@ fn prefixed_glob(prefix: &str, glob: &str) -> String {
 /// the project inherits is relative to `run_dir`, as in the declaring
 /// config. A `root` of its own is relative to the root of the declaring
 /// config, `dirs.root`.
+///
+/// Returns whether these globs give every test file of the run: each entry
+/// of `test.projects` is an inline object and each project registers its
+/// globs. A string entry, a spread or a call can add projects that the
+/// plugin does not read here, so the static defaults then stay.
 fn add_inline_project_includes(
     result: &mut PluginResult,
     source: &str,
@@ -430,19 +451,27 @@ fn add_inline_project_includes(
     (root, project_root): (&Path, &Path),
     (run_dir, vitest_root): (&Path, &Path),
     jsx: JsxContext,
-) {
-    let Some((scopes, base_root)) =
+) -> bool {
+    let Some((scopes, base_root, all_inline)) =
         config_parser::extract_from_source(source, config_path, |program| {
             let config = config_parser::find_config_object(program)?;
-            config_parser::property_object(config, "test")
+            let projects = config_parser::property_object(config, "test")
                 .and_then(|test| config_parser::property_expr(test, "projects"))
                 .and_then(config_parser::array_expression)?;
+            let all_inline = !projects.elements.is_empty()
+                && projects.elements.iter().all(|element| {
+                    element
+                        .as_expression()
+                        .and_then(config_parser::object_expression)
+                        .is_some()
+                });
             let scopes = collect_project_scopes(config, config_path, project_root, jsx).0;
-            Some((scopes, ProjectScope::read(config).root))
+            Some((scopes, ProjectScope::read(config).root, all_inline))
         })
     else {
-        return;
+        return false;
     };
+    let mut covers_run = all_inline;
     for scope in scopes {
         let base = if scope.root == base_root {
             run_dir
@@ -450,6 +479,7 @@ fn add_inline_project_includes(
             vitest_root
         };
         let (Some(prefix), Some(groups)) = (dir_prefix(base, root), scope.glob_groups(base)) else {
+            covers_run = false;
             continue;
         };
         for (includes, excludes) in groups {
@@ -462,6 +492,7 @@ fn add_inline_project_includes(
             }));
         }
     }
+    covers_run
 }
 
 /// The directory that Vitest runs in for `config_path`. Vitest finds a
