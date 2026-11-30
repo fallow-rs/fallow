@@ -12,10 +12,10 @@
 //!    runs each covering test.
 //!
 //! The oracle: a dropped test file fails no test of the full run and covers
-//! no mutant of it. A
-//! mutant that runs while a module loads (a static mutant) runs in each test
-//! file that loads the module, so for such a mutant a dropped file must not
-//! kill it. Each mutant has the same status in both runs.
+//! no mutant of it. A mutant that runs while a module loads (a static
+//! mutant) runs in each test file that loads the module, so for such a
+//! mutant a dropped file must not kill it. Each mutant has the same status
+//! in both runs.
 //!
 //! PR CI runs [`PR_SEEDS`] and the named projects of [`REGRESSIONS`]. For a
 //! wide search, set `FALLOW_MUTATION_REACH_MODEL_SEEDS=<count>` and run the
@@ -255,12 +255,35 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
                 .or_else(|| failure.test_id.as_deref().map(file_of))
         })
         .collect();
+    let tests: BTreeSet<String> = after
+        .keys()
+        .filter(|path| path.ends_with(".test.ts"))
+        .cloned()
+        .collect();
+    if let Some(unknown) = dropped.difference(&tests).next() {
+        return Verdict::Broken(format!(
+            "the dropped test file {unknown} is not a test file of the project, so the oracle compares nothing"
+        ));
+    }
+    if spec.breaks && failing.is_empty() {
+        return Verdict::Broken(
+            "the change of the project must make a test fail, and none fails".to_owned(),
+        );
+    }
     if !spec.breaks && !failing.is_empty() && failing.intersection(&dropped).next().is_none() {
         return Verdict::Broken(format!(
             "a test fails after the change, so the generator wrote a change that does not keep the value: {failing:?}"
         ));
     }
-    let mut problems = problems(&dropped, &failing, &mutants(&on), &mutants(&full));
+    let (on, full) = (mutants(&on), mutants(&full));
+    // A change that breaks each loader leaves no covered mutant. The check of
+    // the failing test files then gives the power.
+    if !spec.breaks && !full.values().any(|mutant| !mutant.covering.is_empty()) {
+        return Verdict::Broken(
+            "the full run has no covered mutant, so the oracle compares nothing".to_owned(),
+        );
+    }
+    let mut problems = problems(&dropped, &failing, &on, &full);
     if problems.is_empty() {
         Verdict::Agree {
             dropped: dropped.len(),
@@ -329,6 +352,9 @@ fn problems(
                 let _ = writeln!(problems, "mutant {id} is missing with reach selection");
             }
         }
+    }
+    for id in on.keys().filter(|id| !full.contains_key(*id)) {
+        let _ = writeln!(problems, "mutant {id} is missing in the full run");
     }
     problems
 }
@@ -654,9 +680,46 @@ fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
     let Some(vitest) = vitest_package() else {
         return;
     };
-    for seed in seeds {
+    let failures: Vec<String> = seeds
+        .into_iter()
+        .filter_map(|seed| {
+            let spec = reach_gen::generate(seed);
+            std::panic::catch_unwind(|| assert_agree(&vitest, &format!("seed {seed:#x}"), &spec))
+                .err()
+                .map(|panic| {
+                    panic
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .unwrap_or_else(|| format!("seed {seed:#x}: the check panicked"))
+                })
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} seeds failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// Each seed of [`PR_SEEDS`] keeps the reader shape that makes it fail when
+/// the fix of its known wrong drop is taken out. A change of the generator
+/// that moves these shapes must pick new seeds.
+#[test]
+fn each_pr_seed_keeps_its_reader_shape() {
+    let shapes = [
+        Shape::MockGetterThis,
+        Shape::DynamicArguments,
+        Shape::MockHeld(2),
+        Shape::MockProtoGetter,
+    ];
+    for (seed, shape) in PR_SEEDS.into_iter().zip(shapes) {
         let spec = reach_gen::generate(seed);
-        assert_agree(&vitest, &format!("seed {seed:#x}"), &spec);
+        assert!(
+            spec.readers.iter().any(|reader| reader.shape == shape),
+            "seed {seed:#x} has no {shape:?} reader: {:?}",
+            spec.readers
+        );
     }
 }
 

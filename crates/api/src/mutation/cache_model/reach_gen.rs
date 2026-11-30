@@ -503,15 +503,6 @@ impl Spec {
                 read.body = format!("  const all: Module = await import(\"{path}\");\n");
                 read.value = observe(kind, &format!("(all?.{name})"));
             }
-            Shape::MockHeld(param) => {
-                let param = MOCK_PARAMS[param % MOCK_PARAMS.len()];
-                read.imports = format!("import * as all from \"{path}\";\n");
-                read.mock = Some(format!(
-                    "vi.mock(\"{path}\", async ({param}: () => Promise<Record<string, any>>) => {{\n  const read = (module: Record<string, any>): number => {};\n  const actual = await {param}();\n  return {{ {MOCK_DEFAULTS}probe: (): number => read(actual) }};\n}});\n",
-                    observe(kind, &format!("module.{name}"))
-                ));
-                read.value = String::from("all.probe()");
-            }
             Shape::ImportEquals => {
                 read.imports = format!("import all = require(\"{}\");\n", reader.source.file());
                 read.value = observe(kind, &format!("all.{name}"));
@@ -548,6 +539,51 @@ impl Spec {
                     format!("test/load{index}.ts"),
                     format!("export const load = () => import(\"{path}\");\n"),
                 ));
+            }
+            Shape::ImportActual => {
+                read.body = format!("  const all: Module = await vi.importActual(\"{path}\");\n");
+                read.value = observe(kind, &format!("all.{name}"));
+            }
+            Shape::Setup => {
+                read.value = format!("(globalThis as Module).setupValue{index}");
+                read.helpers.push((
+                    "test/setup.ts".to_owned(),
+                    format!(
+                        "import * as all{index} from \"{path}\";\n(globalThis as Record<string, unknown>).setupValue{index} = {};\n",
+                        observe(kind, &format!("all{index}.{name}"))
+                    ),
+                ));
+            }
+            Shape::MockSpread(_)
+            | Shape::MockHeld(_)
+            | Shape::MockGetterThis
+            | Shape::MockProtoGetter
+            | Shape::MockPlain
+            | Shape::Automock
+            | Shape::DecoratorMetadata => Self::read_mock(reader, kind, &mut read),
+            Shape::Text => {}
+            Shape::SideEffect => {
+                read.imports = String::from("import \"../src/core\";\n");
+                read.value = String::from("((globalThis as Module).coreEffect ?? 3)");
+            }
+        }
+        read
+    }
+
+    /// The read of `reader` for a shape with a `vi.mock` call or code before
+    /// the test: a mock or decorator metadata.
+    fn read_mock(reader: &Reader, kind: Kind, read: &mut Read) {
+        let name = reader.item;
+        let path = reader.source.path();
+        match reader.shape {
+            Shape::MockHeld(param) => {
+                let param = MOCK_PARAMS[param % MOCK_PARAMS.len()];
+                read.imports = format!("import * as all from \"{path}\";\n");
+                read.mock = Some(format!(
+                    "vi.mock(\"{path}\", async ({param}: () => Promise<Record<string, any>>) => {{\n  const read = (module: Record<string, any>): number => {};\n  const actual = await {param}();\n  return {{ {MOCK_DEFAULTS}probe: (): number => read(actual) }};\n}});\n",
+                    observe(kind, &format!("module.{name}"))
+                ));
+                read.value = String::from("all.probe()");
             }
             Shape::MockSpread(param) => {
                 let param = MOCK_PARAMS[param % MOCK_PARAMS.len()];
@@ -594,10 +630,6 @@ impl Spec {
                     _ => format!("(\"{name}\" in all ? {0} : {0})", expected(kind)),
                 };
             }
-            Shape::ImportActual => {
-                read.body = format!("  const all: Module = await vi.importActual(\"{path}\");\n");
-                read.value = observe(kind, &format!("all.{name}"));
-            }
             Shape::DecoratorMetadata => {
                 read.imports = format!("import * as all from \"{path}\";\n");
                 read.body = String::new();
@@ -613,23 +645,8 @@ impl Spec {
                     ),
                 };
             }
-            Shape::Setup => {
-                read.value = format!("(globalThis as Module).setupValue{index}");
-                read.helpers.push((
-                    "test/setup.ts".to_owned(),
-                    format!(
-                        "import * as all{index} from \"{path}\";\n(globalThis as Record<string, unknown>).setupValue{index} = {};\n",
-                        observe(kind, &format!("all{index}.{name}"))
-                    ),
-                ));
-            }
-            Shape::Text => {}
-            Shape::SideEffect => {
-                read.imports = String::from("import \"../src/core\";\n");
-                read.value = String::from("((globalThis as Module).coreEffect ?? 3)");
-            }
+            _ => {}
         }
-        read
     }
 }
 
@@ -952,7 +969,9 @@ fn apply_change(spec: &mut Spec, change: Change, rng: &mut SeqRng) {
             "a new text of the top-level statement of core.ts".to_owned()
         }
         Change::NewExport | Change::RemovedExport if rng.below(3) == 0 => {
-            let version = usize::from(change == Change::RemovedExport);
+            // A removed export exists only before the change (version 0), a new
+            // or renamed one only after it (version 1).
+            let version = usize::from(change != Change::RemovedExport);
             let mut forms = [None, None];
             forms[version] = Some(Form::Plain);
             spec.core.push(Item {
@@ -967,7 +986,9 @@ fn apply_change(spec: &mut Spec, change: Change, rng: &mut SeqRng) {
             }
         }
         Change::NewExport | Change::RemovedExport | Change::RenamedExport => {
-            let version = usize::from(change == Change::RemovedExport);
+            // A removed export exists only before the change (version 0), a new
+            // or renamed one only after it (version 1).
+            let version = usize::from(change != Change::RemovedExport);
             let name = if let Some(&free) = absent.first() {
                 spec.core.push(Item {
                     name: free,
@@ -1016,6 +1037,48 @@ mod tests {
     fn a_seed_gives_the_same_project() {
         assert_eq!(generate(7), generate(7));
         assert_ne!(generate(7).files(0), generate(8).files(0));
+    }
+
+    /// True when `core.ts` of `spec` exports `name` in `version`.
+    fn exports(spec: &Spec, version: usize, name: &str) -> bool {
+        let core = &spec.files(version)["src/core.ts"];
+        core.contains(&format!("export const {name} ="))
+            || core.contains(&format!("export function {name}("))
+    }
+
+    #[test]
+    fn a_new_export_exists_only_after_the_change_and_a_removed_one_only_before() {
+        let mut seen = [0; 3];
+        for seed in 0..300 {
+            let spec = generate(seed);
+            let words: Vec<&str> = spec.change.split(' ').collect();
+            match words.as_slice() {
+                ["a", "new", "export", name] => {
+                    assert!(
+                        !exports(&spec, 0, name) && exports(&spec, 1, name),
+                        "{seed}"
+                    );
+                    seen[0] += 1;
+                }
+                ["a", "removed", "export", name] => {
+                    assert!(
+                        exports(&spec, 0, name) && !exports(&spec, 1, name),
+                        "{seed}"
+                    );
+                    seen[1] += 1;
+                }
+                ["a", "rename", "of", "the", "export", old, "to", name] => {
+                    assert!(exports(&spec, 0, old) && !exports(&spec, 1, old), "{seed}");
+                    assert!(
+                        !exports(&spec, 0, name) && exports(&spec, 1, name),
+                        "{seed}"
+                    );
+                    seen[2] += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
     }
 
     #[test]

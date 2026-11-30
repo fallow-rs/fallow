@@ -54,7 +54,7 @@ on:
         type: number
         default: 100
       reach_start:
-        description: 'The first reach selection differential seed number (0: run number times REACH_SEED_STRIDE)'
+        description: 'The first reach selection differential seed number (0: (run number - 1) times REACH_SEED_STRIDE, plus 1)'
         type: number
         default: 0
       permutation_seeds:
@@ -289,7 +289,7 @@ jobs:
             exit 2
           fi
           if [ "$start" = 0 ]; then
-            start=$(( RUN_NUMBER * REACH_SEED_STRIDE ))
+            start=$(( (RUN_NUMBER - 1) * REACH_SEED_STRIDE + 1 ))
           fi
           export FALLOW_MUTATION_REACH_MODEL_SEEDS="$count"
           export FALLOW_MUTATION_REACH_MODEL_SEED_START="$start"
@@ -308,7 +308,7 @@ jobs:
               echo "A run with reach selection dropped a test file that it needs. File an issue with the smallest project below, and add it to \`REGRESSIONS\` when you fix the rule:"
               echo
               echo '```text'
-              sed -n '/panicked at/,$p' reach-seeds.log | head -120
+              sed -n '/panicked at/,$p' reach-seeds.log | head -300
               echo '```'
             else
               echo "The run failed before it compared a project. Read the log of this step."

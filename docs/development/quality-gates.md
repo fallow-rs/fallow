@@ -512,7 +512,7 @@ FALLOW_MUTATION_E2E_REQUIRED=1 FALLOW_MUTATION_REACH_MODEL_SEEDS=50 \
   cargo test -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
 ```
 
-The scheduled job runs 100 new seeds a day.
+The scheduled job also runs 100 new seeds of the reach selection differential a day.
 
 A third job runs the seed sweep of the permutation oracle in
 `crates/cli/tests/integration/permutation`. The test build of the CLI has the
