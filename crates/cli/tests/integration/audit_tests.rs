@@ -8966,7 +8966,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v25");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v26");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");
@@ -9503,5 +9503,107 @@ fn audit_brief_with_split_production_modes_reports_only_new_public_exports() {
         added,
         ["src/index.ts::added"],
         "only the new export is public API growth: {json}"
+    );
+}
+
+/// Write two components that use the arbitrary value `w-[13px]`. `src/App.tsx`
+/// sorts before `src/Table.tsx`, so the first use is in the file that the
+/// tests below do not change.
+fn write_shared_arbitrary_value_project(root: &Path) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-shared-arbitrary-value","dependencies":{"tailwindcss":"^4.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "import './App';\nimport './Table';\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/App.tsx"),
+        "export const App = () => <div className=\"w-[13px]\" />;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Table.tsx"),
+        "export const Table = () => <div className=\"w-[13px]\" />;\n",
+    )
+    .unwrap();
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "initial");
+}
+
+fn arbitrary_value_findings(root: &Path) -> Vec<serde_json::Value> {
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--no-cache",
+        "--quiet",
+        "--format",
+        "json",
+    ]);
+    let json = parse_json(&output);
+    json["complexity"]["styling_findings"]
+        .as_array()
+        .expect("styling findings should be present")
+        .iter()
+        .filter(|finding| finding["sub_kind"] == "tailwind-arbitrary-value")
+        .cloned()
+        .collect()
+}
+
+/// Issue #5537: a change of one file that uses an arbitrary value keeps the
+/// finding inherited when an unchanged file that sorts first uses the same
+/// value.
+#[test]
+fn audit_arbitrary_value_shared_with_an_unchanged_file_stays_inherited() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    write_shared_arbitrary_value_project(root);
+
+    fs::write(
+        root.join("src/Table.tsx"),
+        "export const rows = 1;\nexport const Table = () => <div className=\"w-[13px]\" />;\n",
+    )
+    .unwrap();
+    let findings = arbitrary_value_findings(root);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0]["path"], "src/Table.tsx", "{findings:#?}");
+    assert_eq!(
+        findings[0]["introduced"], false,
+        "the changed file used the value at the base: {findings:#?}"
+    );
+}
+
+/// Issue #5537: the first use of an old arbitrary value in a changed file is
+/// still introduced.
+#[test]
+fn audit_arbitrary_value_new_in_a_changed_file_is_introduced() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    write_shared_arbitrary_value_project(root);
+    fs::write(
+        root.join("src/Table.tsx"),
+        "export const Table = () => <div className=\"w-full\" />;\n",
+    )
+    .unwrap();
+    commit_all(root, "drop the value from Table");
+
+    fs::write(
+        root.join("src/Table.tsx"),
+        "export const Table = () => <div className=\"w-[13px]\" />;\n",
+    )
+    .unwrap();
+    let findings = arbitrary_value_findings(root);
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0]["path"], "src/Table.tsx", "{findings:#?}");
+    assert_eq!(
+        findings[0]["introduced"], true,
+        "the changed file did not use the value at the base: {findings:#?}"
     );
 }

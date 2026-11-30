@@ -833,6 +833,8 @@ struct ArbitraryValueUses {
     line: u32,
     /// Whether `path` is a file that the report shows.
     reported: bool,
+    /// Every file that uses the value.
+    use_paths: Vec<String>,
 }
 
 /// `output_changed_files` names the files that a deep run reports. The scan
@@ -870,8 +872,12 @@ fn scan_markup_tailwind_arbitrary_values(
                 path: rel.clone(),
                 line: arb.line,
                 reported,
+                use_paths: Vec::new(),
             });
             entry.count = entry.count.saturating_add(1);
+            if entry.use_paths.last() != Some(&rel) {
+                entry.use_paths.push(rel.clone());
+            }
             if reported && !entry.reported {
                 entry.path.clone_from(&rel);
                 entry.line = arb.line;
@@ -884,14 +890,19 @@ fn scan_markup_tailwind_arbitrary_values(
     summary.tailwind_arbitrary_value_uses = total_uses;
     let mut out: Vec<TailwindArbitraryValue> = agg
         .into_iter()
-        .map(|(value, uses)| TailwindArbitraryValue {
-            actions: vec![fallow_output::CssCandidateAction::replace_arbitrary_value(
-                &value,
-            )],
-            value,
-            count: uses.count,
-            path: uses.path,
-            line: uses.line,
+        .map(|(value, mut uses)| {
+            uses.use_paths.sort_unstable();
+            uses.use_paths.dedup();
+            TailwindArbitraryValue {
+                actions: vec![fallow_output::CssCandidateAction::replace_arbitrary_value(
+                    &value,
+                )],
+                value,
+                count: uses.count,
+                path: uses.path,
+                line: uses.line,
+                use_paths: uses.use_paths,
+            }
         })
         .collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));

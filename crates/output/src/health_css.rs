@@ -215,6 +215,10 @@ pub struct TailwindArbitraryValue {
     /// replaced with a scale token. Always at least one entry, so consumers can
     /// iterate `actions` uniformly across every finding type.
     pub actions: Vec<CssCandidateAction>,
+    /// Sorted distinct paths of every file that uses the value. It is not
+    /// part of the serialized candidate.
+    #[serde(skip)]
+    pub use_paths: Vec<String>,
 }
 
 /// A located raw CSS declaration value on a scale-sensitive styling axis.
@@ -655,6 +659,11 @@ pub struct StylingFindingInternal {
     /// reports one occurrence, and which one depends on the changed-file
     /// scope. The audit key uses the whole group instead.
     pub group_paths: Vec<String>,
+    /// Sorted distinct paths of every file that uses the value of a Tailwind
+    /// arbitrary value finding. Empty for other findings. The finding reports
+    /// one use, and which one depends on the changed-file scope. The audit
+    /// base snapshot holds one key for each of these paths.
+    pub use_paths: Vec<String>,
     /// Audit-mode result of the comparison with the base snapshot. The audit
     /// sets it, and the audit JSON writes it as `introduced`.
     pub introduced: Option<bool>,

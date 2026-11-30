@@ -452,6 +452,7 @@ impl From<SavedStylingFinding> for StylingFinding {
             internal: crate::StylingFindingInternal {
                 rule_selector: None,
                 group_paths: Vec::new(),
+                use_paths: Vec::new(),
                 introduced: saved.introduced,
             },
         }

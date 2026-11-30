@@ -73,7 +73,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 25 keeps the clone groups that `duplicates.ignoredClones` hid at
 /// the base. A version-24 snapshot has no such groups, so an accepted clone
 /// that the change edited in every copy would look introduced.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 25;
+/// Version 26 adds a styling key for each file that uses the value of a
+/// Tailwind arbitrary value finding (#5537). A version-25 snapshot holds only
+/// the key of the first use, so an old value in a changed file would look
+/// introduced when an unchanged file sorts first.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 26;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
