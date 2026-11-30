@@ -682,6 +682,7 @@ mod tests {
                         start_col: 1,
                         end_col: 1,
                         fragment: "duplicated();".to_string(),
+                        added: None,
                     },
                     fallow_types::duplicates::CloneInstance {
                         is_symlink: false,
@@ -691,6 +692,7 @@ mod tests {
                         start_col: 1,
                         end_col: 1,
                         fragment: "duplicated();".to_string(),
+                        added: None,
                     },
                 ],
                 token_count: 40,
@@ -716,6 +718,7 @@ mod tests {
                 report: &duplication,
                 root: std::path::Path::new(""),
                 rule_builder: &rule_builder,
+                audit: None,
             }),
             health: Some(&health),
             diff_risk: None,

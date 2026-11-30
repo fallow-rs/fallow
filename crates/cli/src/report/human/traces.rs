@@ -1553,6 +1553,7 @@ mod tests {
             start_col: 0,
             end_col: 10,
             fragment: fragment.to_string(),
+            added: None,
         }
     }
 }

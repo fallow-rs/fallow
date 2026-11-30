@@ -284,6 +284,7 @@ fn duplication_compact_lines_include_stable_group_context() {
                 start_col: 0,
                 end_col: 10,
                 fragment: "const duplicated = true;".to_owned(),
+                added: None,
             }],
             token_count: 12,
             line_count: 5,
@@ -314,6 +315,7 @@ fn duplication_compact_lines_mark_symlinked_instances() {
         start_col: 0,
         end_col: 0,
         fragment: String::new(),
+        added: None,
     };
     let report = DuplicationReport {
         clone_groups: vec![CloneGroup {

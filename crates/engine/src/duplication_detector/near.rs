@@ -642,6 +642,7 @@ fn build_clone_group(
                 start_col: candidate.start_col,
                 end_col: candidate.end_col,
                 fragment: candidate.fragment.clone(),
+                added: None,
             }
         })
         .collect();
@@ -887,6 +888,7 @@ mod tests {
                     start_col: 0,
                     end_col: 1,
                     fragment: source.clone(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -896,6 +898,7 @@ mod tests {
                     start_col: 0,
                     end_col: 1,
                     fragment: source,
+                    added: None,
                 },
             ],
             token_count: 0,
@@ -925,6 +928,7 @@ mod tests {
                         start_col: 0,
                         end_col: 1,
                         fragment: source.clone(),
+                        added: None,
                     })
                     .collect(),
                 token_count: 0,
@@ -949,6 +953,7 @@ mod tests {
             start_col: 0,
             end_col: 20,
             fragment: String::new(),
+            added: None,
         };
         let near = NearCloneGroup {
             instances: vec![instance("a.ts", 2, 8), instance("b.ts", 12, 18)],

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::serde_path;
 
 /// A single instance of duplicated code at a specific location.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloneInstance {
     /// Path to the file containing this clone instance.
@@ -40,6 +40,14 @@ pub struct CloneInstance {
     /// `fallow dupes --ignore-symlinks`) removes these instances.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_symlink: bool,
+    /// Set only by `fallow audit` with a base, on each instance of a clone
+    /// group whose key the base does not have: whether the change added a
+    /// line inside the instance. A consumer anchors an introduced clone group
+    /// on an instance with `true`, the new copy. An old copy that the change
+    /// edited is also `true`. Omitted everywhere else, and when the path of
+    /// the instance does not map into the diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<bool>,
 }
 
 /// A group of code clones -- the same (or normalized-equivalent) code appearing
@@ -746,6 +754,7 @@ mod tests {
             start_col: 0,
             end_col: 0,
             fragment: String::new(),
+            added: None,
         }
     }
 

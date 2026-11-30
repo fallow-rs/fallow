@@ -216,6 +216,11 @@ pub struct CloneRegionSpan {
     pub start_line: u32,
     /// 1-based last line, inclusive.
     pub end_line: u32,
+    /// Whether the change added a line inside a member instance of the
+    /// span: the `added` mark of those instances in `clone_groups[]`.
+    /// Omitted when no member instance in the span has the mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<bool>,
 }
 
 /// A clone region of `fallow audit`: the clone groups whose instances
@@ -295,6 +300,13 @@ pub struct CloneGroupFinding {
     /// this group in `clone_regions[]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<usize>,
+    /// Set only by `fallow audit`: the `introduced-clone-group` severity that
+    /// applies to this group. With `overrides`, the rule resolves for the
+    /// file of each instance, and the most severe result applies. A group
+    /// that counts for the verdict fails the audit when it is `error`.
+    /// Omitted when the rule is `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
 }
 
 impl CloneGroupFinding {
@@ -313,6 +325,7 @@ impl CloneGroupFinding {
             introduced: None,
             demotion_reason: None,
             region: None,
+            effective_severity: None,
         }
     }
 }
@@ -647,6 +660,7 @@ mod tests {
             start_col: 0,
             end_col: 0,
             fragment: String::new(),
+            added: None,
         }
     }
 
@@ -871,6 +885,7 @@ mod tests {
                     start_col: 0,
                     end_col: 0,
                     fragment: fragment.to_string(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -880,6 +895,7 @@ mod tests {
                     start_col: 0,
                     end_col: 0,
                     fragment: fragment.to_string(),
+                    added: None,
                 },
             ],
             token_count: 100,
@@ -1007,6 +1023,7 @@ mod tests {
                     start_col: 0,
                     end_col: 0,
                     fragment: "const duplicate = 1;".to_string(),
+                    added: None,
                 }],
                 token_count: 42,
                 line_count: 5,

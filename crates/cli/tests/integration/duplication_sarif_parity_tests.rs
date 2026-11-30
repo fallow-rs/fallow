@@ -10,6 +10,9 @@
 //! all emit a duplication run. A code scanning service shows a result only at
 //! a file location, so each surface must give one result per clone instance,
 //! with a location, and must declare the `fallow/code-duplication` rule.
+//! `fallow audit` adds its grade to each result: the level, the
+//! `relatedLocations`, and the `introduced` and `added` properties (issue
+//! #5016). The rest of each result keeps the shape of `fallow dupes`.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -126,6 +129,29 @@ fn duplication_run(sarif: &Value) -> &Value {
         .unwrap_or_else(|| panic!("no duplication run in {sarif}"))
 }
 
+/// The duplication shape without the audit grade of each result: the level,
+/// the `relatedLocations`, and the `introduced` and `added` properties.
+fn without_audit_grade((results, rules): (Value, Value)) -> (Value, Value) {
+    let mut results = results;
+    for result in results.as_array_mut().expect("results array") {
+        let result = result.as_object_mut().expect("result object");
+        result.insert("level".to_owned(), Value::from("warning"));
+        result.remove("relatedLocations");
+        let empty = result
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .is_some_and(|properties| {
+                properties.remove("introduced");
+                properties.remove("added");
+                properties.is_empty()
+            });
+        if empty {
+            result.remove("properties");
+        }
+    }
+    (results, rules)
+}
+
 /// The results and the declared rules of the duplication run. The category
 /// differs per command by design, so the comparison leaves it out.
 fn duplication_shape(sarif: &Value) -> (Value, Value) {
@@ -161,9 +187,7 @@ fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
 
     for (surface, sarif) in [
         ("bare run", sarif_of(&[], root)),
-        ("audit", sarif_of(audit, root)),
         ("report --from bare run", report_from(&[], root)),
-        ("report --from audit", report_from(audit, root)),
     ] {
         assert_eq!(
             duplication_shape(&sarif),
@@ -171,6 +195,23 @@ fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
             "{surface} gives another duplication run than fallow dupes"
         );
     }
+
+    let audit_shape = duplication_shape(&sarif_of(audit, root));
+    assert_eq!(
+        duplication_shape(&report_from(audit, root)),
+        audit_shape,
+        "report --from audit gives another duplication run than fallow audit"
+    );
+    assert!(
+        audit_shape.0[0].get("relatedLocations").is_some(),
+        "the audit grades each result: {}",
+        audit_shape.0
+    );
+    assert_eq!(
+        without_audit_grade(audit_shape),
+        dupes,
+        "fallow audit gives another duplication run than fallow dupes"
+    );
 }
 
 /// The bare run, `fallow audit` and `fallow report --from` must take their

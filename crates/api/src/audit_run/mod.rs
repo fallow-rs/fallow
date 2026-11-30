@@ -45,8 +45,9 @@ pub use base_ref::{
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use outcome::{
-    DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, attribute_clone_regions, compare,
-    outcome, realign_styling_introductions, styling_finding_gates, styling_rule_severity,
+    DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, attribute_clone_regions,
+    clone_group_effective_severity, compare, outcome, realign_styling_introductions,
+    styling_finding_gates, styling_rule_severity,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
 pub use scope::{

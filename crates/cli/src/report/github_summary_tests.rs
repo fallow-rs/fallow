@@ -96,6 +96,30 @@ fn audit_summary_marks_skipped_sub_analyses() {
 }
 
 #[test]
+fn audit_summary_points_a_clone_row_at_the_added_copy() {
+    let env = serde_json::json!({
+        "command": "audit",
+        "verdict": "fail",
+        "changed_files_count": 1,
+        "elapsed_ms": 3,
+        "summary": {"dead_code_issues": 0, "complexity_findings": 0, "duplication_clone_groups": 1},
+        "attribution": {"gate": "new-only", "duplication_introduced": 1, "duplication_inherited": 0},
+        "duplication": {"clone_groups": [{
+            "line_count": 9,
+            "token_count": 80,
+            "introduced": true,
+            "instances": [
+                {"file": "src/a.ts", "start_line": 1, "added": false},
+                {"file": "src/b.ts", "start_line": 3, "added": true}
+            ]
+        }]}
+    });
+    let out = render_audit_summary(&env);
+    assert!(out.contains("`src/b.ts:3`"), "{out}");
+    assert!(!out.contains("`src/a.ts:1`"), "{out}");
+}
+
+#[test]
 fn audit_summary_names_worsened_findings_and_their_mode() {
     let audit = |mode: &str, verdict: &str| {
         serde_json::json!({

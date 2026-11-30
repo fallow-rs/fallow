@@ -149,6 +149,7 @@ fn make_family_grouping_report(family_count: usize, groups_per_family: usize) ->
                         start_col: 0,
                         end_col: 0,
                         fragment: String::new(),
+                        added: None,
                     },
                     CloneInstance {
                         is_symlink: false,
@@ -158,6 +159,7 @@ fn make_family_grouping_report(family_count: usize, groups_per_family: usize) ->
                         start_col: 0,
                         end_col: 0,
                         fragment: String::new(),
+                        added: None,
                     },
                 ],
                 token_count: 30,
@@ -338,6 +340,7 @@ fn clone_group_spread_high_occurrence(c: &mut Criterion) {
             start_col: 0,
             end_col: 0,
             fragment: String::new(),
+            added: None,
         })
         .collect::<Vec<_>>();
 

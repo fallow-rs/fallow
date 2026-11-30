@@ -1757,6 +1757,7 @@ fn instance(path: &str, start_line: usize, end_line: usize) -> CloneInstance {
         start_col: 0,
         end_col: 0,
         fragment: String::new(),
+        added: None,
     }
 }
 

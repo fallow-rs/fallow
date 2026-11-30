@@ -57,7 +57,26 @@ pub fn api_duplication_sarif_input<'a>(
         report,
         root,
         rule_builder: &sarif_rule,
+        audit: None,
     }
+}
+
+/// The audit grade of each clone group of a `fallow audit --format json`
+/// envelope, read from its `duplication` section and its gate. Empty when the
+/// envelope has no duplication section.
+fn audit_clone_sarif_grades_of(
+    envelope: &serde_json::Value,
+) -> Vec<fallow_output::CloneGroupSarifGrade> {
+    let Some(duplication) = envelope.get("duplication") else {
+        return Vec::new();
+    };
+    let gate = envelope
+        .pointer("/attribution/gate")
+        .and_then(serde_json::Value::as_str);
+    fallow_output::audit_clone_sarif_grades(
+        duplication,
+        fallow_output::audit_gate_is_new_only(gate),
+    )
 }
 
 /// Attach semantic provenance to a SARIF run without manufacturing findings.
@@ -538,12 +557,16 @@ fn saved_audit_sarif(
     let diff_risk = parse_optional_section::<fallow_output::DiffRiskReport>(envelope, "/diff_risk")
         .ok()
         .flatten();
+    let clone_grades = audit_clone_sarif_grades_of(envelope);
     Some(fallow_api::build_audit_sarif(
         fallow_api::AuditSarifOutputInput {
             dead_code: dead_code.as_ref(),
             duplication: duplication
                 .as_ref()
-                .map(|report| api_duplication_sarif_input(report, root)),
+                .map(|report| fallow_output::DuplicationSarifInput {
+                    audit: Some(&clone_grades),
+                    ..api_duplication_sarif_input(report, root)
+                }),
             health: health.as_ref(),
             diff_risk: diff_risk.as_ref(),
         },

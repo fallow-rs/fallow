@@ -76,6 +76,10 @@ pub struct CloneRegions {
     /// Whether the change wrote no line of each head group with a new key,
     /// in output order (issue #2164).
     group_demoted: Vec<bool>,
+    /// Whether the change added a line inside each instance, per head group
+    /// in output order. Empty for a group that the grade did not compare
+    /// with the diff (issue #5016).
+    group_added: Vec<Vec<Option<bool>>>,
 }
 
 /// One region: the head clone groups whose instances overlap.
@@ -91,6 +95,10 @@ pub struct CloneRegion {
     pub groups: Vec<usize>,
     /// The union of the member instance lines in each file, at head paths.
     pub spans: Vec<CloneSpan>,
+    /// Whether the change added a line inside a member instance of each
+    /// span, parallel to `spans`. `None` when no member instance of the span
+    /// has the mark.
+    pub span_added: Vec<Option<bool>>,
     /// The `ignoredClones` entries that accept the region.
     pub accepted_by: Vec<String>,
     /// The `ignoredClones` keys of the member groups, when the region follows
@@ -163,15 +171,36 @@ impl CloneRegions {
         self.group_demoted.get(index).copied().unwrap_or(false)
     }
 
-    /// Set the `region` index of each clone group and the `clone_regions`
-    /// list of a typed duplication payload whose groups are the graded head
-    /// groups, in the same order.
+    /// Whether the change added a line inside each instance of the head
+    /// group at `index`, in instance order. Empty when the grade did not
+    /// compare the group with the diff.
+    #[must_use]
+    pub fn group_added(&self, index: usize) -> &[Option<bool>] {
+        self.group_added.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// Set the `region` index and the instance `added` marks of each clone
+    /// group and the `clone_regions` list of a typed duplication payload
+    /// whose groups are the graded head groups, in the same order.
     pub fn annotate_payload(&self, payload: &mut DupesReportPayload) {
         if self.regions.is_empty() {
             return;
         }
-        for (finding, region) in payload.clone_groups.iter_mut().zip(&self.group_region) {
+        for (index, (finding, region)) in payload
+            .clone_groups
+            .iter_mut()
+            .zip(&self.group_region)
+            .enumerate()
+        {
             finding.region = Some(*region);
+            for (instance, added) in finding
+                .group
+                .instances
+                .iter_mut()
+                .zip(self.group_added(index))
+            {
+                instance.added = *added;
+            }
         }
         payload.clone_regions = self.findings();
     }
@@ -187,9 +216,10 @@ impl CloneRegions {
             .get_mut("clone_groups")
             .and_then(serde_json::Value::as_array_mut)
         {
-            for (item, region) in items.iter_mut().zip(&self.group_region) {
+            for (index, (item, region)) in items.iter_mut().zip(&self.group_region).enumerate() {
                 if let serde_json::Value::Object(map) = item {
                     map.insert("region".to_owned(), serde_json::json!(region));
+                    annotate_instances_json(map, self.group_added(index));
                 }
             }
         }
@@ -212,10 +242,12 @@ impl CloneRegions {
                 instances: region
                     .spans
                     .iter()
-                    .map(|span| CloneRegionSpan {
+                    .zip(&region.span_added)
+                    .map(|(span, added)| CloneRegionSpan {
                         file: span.path.clone(),
                         start_line: span.start_line,
                         end_line: span.end_line,
+                        added: *added,
                     })
                     .collect(),
                 accepted_by: region.accepted_by.clone(),
@@ -224,6 +256,24 @@ impl CloneRegions {
                     .then_some(CloneDemotionReason::NoAddedLines),
             })
             .collect()
+    }
+}
+
+/// Insert `"added"` into each instance object of a serialized clone group.
+fn annotate_instances_json(
+    group: &mut serde_json::Map<String, serde_json::Value>,
+    added: &[Option<bool>],
+) {
+    let Some(instances) = group
+        .get_mut("instances")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    for (instance, added) in instances.iter_mut().zip(added) {
+        if let (serde_json::Value::Object(map), Some(added)) = (instance, added) {
+            map.insert("added".to_owned(), serde_json::Value::Bool(*added));
+        }
     }
 }
 
@@ -297,16 +347,13 @@ impl<'a> BaseMapper<'a> {
         })
     }
 
-    /// Whether the change added a line inside `instance`. An instance whose
-    /// path does not map into the diff counts as touched, so its group keeps
-    /// its gate.
-    fn touched(&self, instance: &CloneInstance) -> bool {
-        let Some(key) = self.diff.key_for(&instance.file, self.root) else {
-            return true;
-        };
+    /// Whether the change added a line inside `instance`. `None` when the
+    /// path of the instance does not map into the diff.
+    fn added(&self, instance: &CloneInstance) -> Option<bool> {
+        let key = self.diff.key_for(&instance.file, self.root)?;
         let start = u64::try_from(instance.start_line).unwrap_or(u64::MAX);
         let end = u64::try_from(instance.end_line).unwrap_or(u64::MAX);
-        self.diff.range_overlaps_added(&key, start, end)
+        Some(self.diff.range_overlaps_added(&key, start, end))
     }
 }
 
@@ -334,36 +381,46 @@ pub fn grade_clone_regions(
         base.changed,
     );
     let mapper = diff.map(|diff| BaseMapper::new(head.root, diff, base.renames));
+    let mut added: Vec<Vec<Option<bool>>> = Vec::with_capacity(head.groups.len());
     let members: Vec<Member> = head
         .groups
         .iter()
         .zip(&keys)
         .map(|(group, key)| {
             if base.keys.contains(key) || moved.contains(key) {
+                added.push(Vec::new());
                 Member::Unchanged
             } else if let Some(mapper) = mapper.as_ref() {
-                member_against_base(group, mapper, head, base)
+                let marks: Vec<Option<bool>> = group
+                    .instances
+                    .iter()
+                    .map(|instance| mapper.added(instance))
+                    .collect();
+                let member = member_against_base(group, &marks, mapper, head, base);
+                added.push(marks);
+                member
             } else {
+                added.push(Vec::new());
                 Member::New {
                     accepted: Vec::new(),
                 }
             }
         })
         .collect();
-    collect_regions(head, &members)
+    collect_regions(head, &members, added)
 }
 
+/// Grade a head group whose key the base does not have. `added` holds the
+/// mark of each instance. An instance whose path does not map into the diff
+/// counts as touched, so its group keeps its gate.
 fn member_against_base(
     group: &CloneGroup,
+    added: &[Option<bool>],
     mapper: &BaseMapper<'_>,
     head: &CloneRegionHead<'_>,
     base: &CloneRegionBase<'_>,
 ) -> Member {
-    let touched: Vec<bool> = group
-        .instances
-        .iter()
-        .map(|instance| mapper.touched(instance))
-        .collect();
+    let touched: Vec<bool> = added.iter().map(|mark| mark.unwrap_or(true)).collect();
     if !touched.contains(&true) {
         return Member::Demoted;
     }
@@ -562,7 +619,11 @@ fn accepting_ignored_groups(
 }
 
 /// Collapse the groups whose instances overlap, and grade each region.
-fn collect_regions(head: &CloneRegionHead<'_>, members: &[Member]) -> CloneRegions {
+fn collect_regions(
+    head: &CloneRegionHead<'_>,
+    members: &[Member],
+    added: Vec<Vec<Option<bool>>>,
+) -> CloneRegions {
     let component = overlap_components(head.groups);
     let mut region_of_component: FxHashMap<usize, usize> = FxHashMap::default();
     let mut grouped: Vec<Vec<usize>> = Vec::new();
@@ -577,7 +638,7 @@ fn collect_regions(head: &CloneRegionHead<'_>, members: &[Member]) -> CloneRegio
     }
     let mut regions: Vec<CloneRegion> = grouped
         .into_iter()
-        .map(|groups| grade_region(head, members, groups))
+        .map(|groups| grade_region(head, members, &added, groups))
         .collect();
     if regions.iter().any(CloneRegion::follows_edited_accept) {
         let fingerprints = CloneFingerprintSet::from_group_refs(head.groups);
@@ -600,10 +661,16 @@ fn collect_regions(head: &CloneRegionHead<'_>, members: &[Member]) -> CloneRegio
             .iter()
             .map(|member| matches!(member, Member::Demoted))
             .collect(),
+        group_added: added,
     }
 }
 
-fn grade_region(head: &CloneRegionHead<'_>, members: &[Member], groups: Vec<usize>) -> CloneRegion {
+fn grade_region(
+    head: &CloneRegionHead<'_>,
+    members: &[Member],
+    added: &[Vec<Option<bool>>],
+    groups: Vec<usize>,
+) -> CloneRegion {
     let mut grade = CloneRegionGrade::Inherited;
     let mut gates = false;
     let mut accepted_by: Vec<String> = Vec::new();
@@ -646,10 +713,12 @@ fn grade_region(head: &CloneRegionHead<'_>, members: &[Member], groups: Vec<usiz
     if grade != CloneRegionGrade::InheritedEdited {
         edited_accepted.clear();
     }
+    let (spans, span_added) = region_spans(head, added, &groups);
     CloneRegion {
         grade,
         gates,
-        spans: region_spans(head, &groups),
+        spans,
+        span_added,
         ignore_hint: Vec::new(),
         edited_accepted,
         accepted_by,
@@ -659,34 +728,57 @@ fn grade_region(head: &CloneRegionHead<'_>, members: &[Member], groups: Vec<usiz
 }
 
 /// The union of the member instance lines in each file, sorted by path and
-/// line.
-fn region_spans(head: &CloneRegionHead<'_>, groups: &[usize]) -> Vec<CloneSpan> {
-    let mut lines: Vec<(String, u32, u32)> = groups
+/// line, with the `added` mark of each span. A span is marked `true` when a
+/// member instance in it is `true`, and `false` when its marked member
+/// instances are all `false`.
+fn region_spans(
+    head: &CloneRegionHead<'_>,
+    added: &[Vec<Option<bool>>],
+    groups: &[usize],
+) -> (Vec<CloneSpan>, Vec<Option<bool>>) {
+    let mut lines: Vec<(String, u32, u32, Option<bool>)> = groups
         .iter()
-        .flat_map(|index| &head.groups[*index].instances)
-        .map(|instance| {
+        .flat_map(|index| {
+            let marks = added.get(*index).map_or(&[][..], Vec::as_slice);
+            head.groups[*index]
+                .instances
+                .iter()
+                .enumerate()
+                .map(move |(position, instance)| (instance, marks.get(position).copied().flatten()))
+        })
+        .map(|(instance, mark)| {
             (
                 relative_key_path(&instance.file, head.root),
                 u32::try_from(instance.start_line).unwrap_or(u32::MAX),
                 u32::try_from(instance.end_line).unwrap_or(u32::MAX),
+                mark,
             )
         })
         .collect();
     lines.sort_unstable();
     let mut spans: Vec<CloneSpan> = Vec::new();
-    for (path, start_line, end_line) in lines {
-        match spans.last_mut() {
-            Some(last) if last.path == path && start_line <= last.end_line => {
+    let mut span_added: Vec<Option<bool>> = Vec::new();
+    for (path, start_line, end_line, mark) in lines {
+        match (spans.last_mut(), span_added.last_mut()) {
+            (Some(last), Some(last_mark)) if last.path == path && start_line <= last.end_line => {
                 last.end_line = last.end_line.max(end_line);
+                *last_mark = match (*last_mark, mark) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
             }
-            _ => spans.push(CloneSpan {
-                path,
-                start_line,
-                end_line,
-            }),
+            _ => {
+                spans.push(CloneSpan {
+                    path,
+                    start_line,
+                    end_line,
+                });
+                span_added.push(mark);
+            }
         }
     }
-    spans
+    (spans, span_added)
 }
 
 /// The component root of each group: two groups share a component when an

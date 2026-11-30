@@ -8829,6 +8829,14 @@ demotion_reason?: (CloneDemotionReason | null)
  * this group in `clone_regions[]`.
  */
 region?: (number | null)
+/**
+ * Set only by `fallow audit`: the `introduced-clone-group` severity that
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * A single instance of duplicated code at a specific location.
@@ -8872,6 +8880,15 @@ fragment?: string
  * `fallow dupes --ignore-symlinks`) removes these instances.
  */
 is_symlink?: boolean
+/**
+ * Set only by `fallow audit` with a base, on each instance of a clone
+ * group whose key the base does not have: whether the change added a
+ * line inside the instance. A consumer anchors an introduced clone group
+ * on an instance with `true`, the new copy. An old copy that the change
+ * edited is also `true`. Omitted everywhere else, and when the path of
+ * the instance does not map into the diff.
+ */
+added?: (boolean | null)
 }
 /**
  * Per-action wire shape attached to each `CloneGroupFinding` and
@@ -9154,6 +9171,12 @@ start_line: number
  * 1-based last line, inclusive.
  */
 end_line: number
+/**
+ * Whether the change added a line inside a member instance of the
+ * span: the `added` mark of those instances in `clone_groups[]`.
+ * Omitted when no member instance in the span has the mark.
+ */
+added?: (boolean | null)
 }
 /**
  * Result of complexity analysis for reporting.
@@ -16718,6 +16741,15 @@ fragment?: string
  * `fallow dupes --ignore-symlinks`) removes these instances.
  */
 is_symlink?: boolean
+/**
+ * Set only by `fallow audit` with a base, on each instance of a clone
+ * group whose key the base does not have: whether the change added a
+ * line inside the instance. A consumer anchors an introduced clone group
+ * on an instance with `true`, the new copy. An old copy that the change
+ * edited is also `true`. Omitted everywhere else, and when the path of
+ * the instance does not map into the diff.
+ */
+added?: (boolean | null)
 /**
  * Resolver key for this specific instance (per-instance, not the
  * group-level largest-owner).

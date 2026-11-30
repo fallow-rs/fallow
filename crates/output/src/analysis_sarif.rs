@@ -22,7 +22,7 @@ pub fn build_duplication_sarif(
     root: &Path,
     rule_builder: &SarifRuleBuilder<'_>,
 ) -> serde_json::Value {
-    build_duplication_sarif_with_group(report, root, rule_builder, |_| None)
+    build_duplication_sarif_with_group(report, root, rule_builder, None, |_| None)
 }
 
 /// The input of the duplication run of a multi-run SARIF document.
@@ -34,6 +34,9 @@ pub struct DuplicationSarifInput<'a> {
     pub root: &'a Path,
     /// The builder of the `fallow/code-duplication` rule definition.
     pub rule_builder: &'a SarifRuleBuilder<'a>,
+    /// The audit grade of each clone group, in report order. `None` outside
+    /// `fallow audit`: each result is then a `warning`.
+    pub audit: Option<&'a [crate::CloneGroupSarifGrade]>,
 }
 
 /// Append the duplication run to the runs of a multi-run SARIF document.
@@ -44,6 +47,10 @@ pub struct DuplicationSarifInput<'a> {
 /// location, and a declared `fallow/code-duplication` rule. A run without an
 /// `automationDetails.id` gets `category`. A report with no clone groups adds
 /// no run.
+///
+/// With `audit`, the level of each result follows the audit grade of its
+/// group, and each result gives the other instances of its group as
+/// `relatedLocations`.
 pub fn extend_sarif_runs_with_duplication(
     runs: &mut Vec<serde_json::Value>,
     input: DuplicationSarifInput<'_>,
@@ -52,7 +59,18 @@ pub fn extend_sarif_runs_with_duplication(
     if input.report.clone_groups.is_empty() {
         return;
     }
-    let sarif = build_duplication_sarif(input.report, input.root, input.rule_builder);
+    // A grade list of another length does not belong to this report, so no
+    // group takes a grade of another group.
+    let audit = input
+        .audit
+        .filter(|grades| grades.len() == input.report.clone_groups.len());
+    let sarif = build_duplication_sarif_with_group(
+        input.report,
+        input.root,
+        input.rule_builder,
+        audit,
+        |_| None,
+    );
     extend_sarif_runs_with_category(runs, &sarif, category);
 }
 
@@ -64,7 +82,7 @@ pub fn build_grouped_duplication_sarif(
     rule_builder: &SarifRuleBuilder<'_>,
     group_for_clone: impl Fn(&CloneGroup) -> String,
 ) -> serde_json::Value {
-    build_duplication_sarif_with_group(report, root, rule_builder, |group| {
+    build_duplication_sarif_with_group(report, root, rule_builder, None, |group| {
         Some(group_for_clone(group))
     })
 }
@@ -77,6 +95,7 @@ fn build_duplication_sarif_with_group(
     report: &DuplicationReport,
     root: &Path,
     rule_builder: &SarifRuleBuilder<'_>,
+    audit: Option<&[crate::CloneGroupSarifGrade]>,
     group_for_clone: impl Fn(&CloneGroup) -> Option<String>,
 ) -> serde_json::Value {
     let mut sarif_results = Vec::new();
@@ -84,12 +103,16 @@ fn build_duplication_sarif_with_group(
 
     for (i, group) in report.clone_groups.iter().enumerate() {
         let group_value = group_for_clone(group);
-        for instance in &group.instances {
+        let grade = audit.and_then(|grades| grades.get(i));
+        for (position, instance) in group.instances.iter().enumerate() {
             let uri = relative_uri(&instance.file, root);
             let source_snippet = snippets.line(&instance.file, instance.start_line as u32);
+            let level = grade
+                .and_then(|grade| grade.levels.get(position).copied())
+                .unwrap_or("warning");
             let mut result = sarif_result_with_snippet(
                 "fallow/code-duplication",
-                "warning",
+                level,
                 &format!(
                     "Code clone group {} ({} lines, {} instances)",
                     i + 1,
@@ -102,6 +125,14 @@ fn build_duplication_sarif_with_group(
             );
             if let Some(group) = &group_value {
                 set_sarif_result_property(&mut result, "group", group.clone());
+            }
+            if let Some(grade) = grade {
+                crate::clone_sarif_grade::set_audit_clone_properties(
+                    &mut result,
+                    grade,
+                    position,
+                    clone_related_locations(group, position, root),
+                );
             }
             sarif_results.push(result);
         }
@@ -762,6 +793,36 @@ fn sarif_result(
     sarif_result_with_snippet(rule_id, level, message, uri, region, None)
 }
 
+/// The other instances of a clone group as SARIF `relatedLocations`. The
+/// `id` of each entry is the index of the instance in the group.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "line and column values are bounded by source size"
+)]
+fn clone_related_locations(group: &CloneGroup, own: usize, root: &Path) -> serde_json::Value {
+    let related: Vec<serde_json::Value> = group
+        .instances
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| *position != own)
+        .map(|(position, instance)| {
+            let uri = relative_uri(&instance.file, root);
+            serde_json::json!({
+                "id": position,
+                "message": { "text": format!("Copy at {uri}:{}", instance.start_line) },
+                "physicalLocation": {
+                    "artifactLocation": { "uri": uri },
+                    "region": {
+                        "startLine": instance.start_line as u32,
+                        "startColumn": (instance.start_col + 1) as u32,
+                    },
+                },
+            })
+        })
+        .collect();
+    serde_json::Value::Array(related)
+}
+
 fn relative_uri(path: &Path, root: &Path) -> String {
     normalize_uri(
         &path
@@ -804,6 +865,7 @@ mod tests {
                     start_col: 0,
                     end_col: 1,
                     fragment: "copy();".to_string(),
+                    added: None,
                 }],
                 token_count: 10,
                 line_count: 4,
@@ -836,6 +898,7 @@ mod tests {
             start_col: 0,
             end_col: 1,
             fragment: "copy();".to_string(),
+            added: None,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -850,6 +913,7 @@ mod tests {
             report: &report,
             root: &root,
             rule_builder: &rule,
+            audit: None,
         };
 
         let mut runs = Vec::new();
@@ -859,6 +923,86 @@ mod tests {
         let mut expected = dupes["runs"][0].clone();
         expected["automationDetails"] = serde_json::json!({ "id": "fallow/test/dupes/" });
         assert_eq!(runs, vec![expected]);
+    }
+
+    fn two_copy_report(root: &std::path::Path) -> DuplicationReport {
+        let instance = |file: &str| CloneInstance {
+            is_symlink: false,
+            file: root.join(file),
+            start_line: 2,
+            end_line: 5,
+            start_col: 0,
+            end_col: 1,
+            fragment: "copy();".to_string(),
+            added: None,
+        };
+        DuplicationReport {
+            clone_groups: vec![CloneGroup {
+                instances: vec![instance("src/a.ts"), instance("src/b.ts")],
+                token_count: 10,
+                line_count: 4,
+                similarity: None,
+            }],
+            ..DuplicationReport::default()
+        }
+    }
+
+    fn audit_dupes_run(
+        report: &DuplicationReport,
+        root: &std::path::Path,
+        grades: &[crate::CloneGroupSarifGrade],
+    ) -> serde_json::Value {
+        let mut runs = Vec::new();
+        extend_sarif_runs_with_duplication(
+            &mut runs,
+            DuplicationSarifInput {
+                report,
+                root,
+                rule_builder: &rule,
+                audit: Some(grades),
+            },
+            "fallow/test/dupes/",
+        );
+        runs.remove(0)
+    }
+
+    #[test]
+    fn audit_grade_sets_levels_and_links_the_other_copies() {
+        let root = PathBuf::from("/repo");
+        let report = two_copy_report(&root);
+        let grades = vec![crate::CloneGroupSarifGrade {
+            introduced: Some(true),
+            added: vec![Some(false), Some(true)],
+            levels: vec!["note", "error"],
+        }];
+        let run = audit_dupes_run(&report, &root, &grades);
+        let results = &run["results"];
+        assert_eq!(results[0]["level"], "note");
+        assert_eq!(results[1]["level"], "error");
+        assert_eq!(results[1]["properties"]["added"], true);
+        assert_eq!(results[1]["properties"]["introduced"], true);
+        assert_eq!(
+            results[1]["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/a.ts"
+        );
+        assert_eq!(results[1]["relatedLocations"][0]["id"], 0);
+    }
+
+    #[test]
+    fn audit_grades_of_another_report_are_ignored() {
+        let root = PathBuf::from("/repo");
+        let report = two_copy_report(&root);
+        let grade = crate::CloneGroupSarifGrade {
+            introduced: Some(true),
+            added: vec![Some(false), Some(true)],
+            levels: vec!["note", "error"],
+        };
+        let run = audit_dupes_run(&report, &root, &[grade.clone(), grade]);
+        for index in 0..2 {
+            let result = &run["results"][index];
+            assert_eq!(result["level"], "warning", "result: {result}");
+            assert!(result.get("relatedLocations").is_none(), "result: {result}");
+        }
     }
 
     #[test]
@@ -872,6 +1016,7 @@ mod tests {
                 report: &report,
                 root: &root,
                 rule_builder: &rule,
+                audit: None,
             },
             "fallow/test/dupes/",
         );

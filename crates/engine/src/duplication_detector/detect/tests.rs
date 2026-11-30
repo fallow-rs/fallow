@@ -323,6 +323,7 @@ fn stats_computation() {
                 start_col: 0,
                 end_col: 10,
                 fragment: "...".to_string(),
+                added: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -332,6 +333,7 @@ fn stats_computation() {
                 start_col: 0,
                 end_col: 10,
                 fragment: "...".to_string(),
+                added: None,
             },
         ],
         token_count: 50,
@@ -1091,6 +1093,7 @@ fn stats_zero_total_lines() {
                 start_col: 0,
                 end_col: 5,
                 fragment: String::new(),
+                added: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -1100,6 +1103,7 @@ fn stats_zero_total_lines() {
                 start_col: 0,
                 end_col: 5,
                 fragment: String::new(),
+                added: None,
             },
         ],
         token_count: 10,
@@ -1125,6 +1129,7 @@ fn stats_duplicated_tokens_capped() {
                 start_col: 0,
                 end_col: 10,
                 fragment: String::new(),
+                added: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -1134,6 +1139,7 @@ fn stats_duplicated_tokens_capped() {
                 start_col: 0,
                 end_col: 10,
                 fragment: String::new(),
+                added: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -1143,6 +1149,7 @@ fn stats_duplicated_tokens_capped() {
                 start_col: 0,
                 end_col: 10,
                 fragment: String::new(),
+                added: None,
             },
         ],
         token_count: 100,
@@ -1172,6 +1179,7 @@ fn stats_multiple_groups_same_file() {
                     start_col: 0,
                     end_col: 10,
                     fragment: String::new(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -1181,6 +1189,7 @@ fn stats_multiple_groups_same_file() {
                     start_col: 0,
                     end_col: 10,
                     fragment: String::new(),
+                    added: None,
                 },
             ],
             token_count: 20,
@@ -1197,6 +1206,7 @@ fn stats_multiple_groups_same_file() {
                     start_col: 0,
                     end_col: 10,
                     fragment: String::new(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -1206,6 +1216,7 @@ fn stats_multiple_groups_same_file() {
                     start_col: 0,
                     end_col: 10,
                     fragment: String::new(),
+                    added: None,
                 },
             ],
             token_count: 30,
@@ -1233,6 +1244,7 @@ fn stats_coalesces_nested_adjacent_and_disjoint_ranges_per_file() {
         start_col: 0,
         end_col: 0,
         fragment: String::new(),
+        added: None,
     };
     let groups = vec![
         CloneGroup {
@@ -1274,6 +1286,7 @@ fn stats_single_instance_no_duplicated_tokens() {
             start_col: 0,
             end_col: 10,
             fragment: String::new(),
+            added: None,
         }],
         token_count: 50,
         line_count: 5,
@@ -1526,6 +1539,7 @@ mod proptests {
                     start_col: 0,
                     end_col: 0,
                     fragment: String::new(),
+                    added: None,
                 })
                 .collect::<Vec<_>>();
             let expected = ranges

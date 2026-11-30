@@ -455,6 +455,7 @@ mod tests {
             start_col: 0,
             end_col: 0,
             fragment: fragment.to_string(),
+            added: None,
         }
     }
 

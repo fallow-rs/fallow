@@ -2836,13 +2836,10 @@ mod tests {
         end_line: usize,
     ) -> fallow_engine::duplicates::CloneInstance {
         fallow_engine::duplicates::CloneInstance {
-            is_symlink: false,
             file: PathBuf::from(file),
             start_line,
             end_line,
-            start_col: 0,
-            end_col: 0,
-            fragment: String::new(),
+            ..Default::default()
         }
     }
 

@@ -1899,14 +1899,14 @@ fn audit_duplication_section(env: &Value) -> String {
         .take(10)
         .map(|group| {
             let instances: Vec<&Value> = arr(group, "instances").collect();
-            let location = instances.first().map_or_else(
+            let location = clone_row_anchor(&instances).map_or_else(
                 || "-".to_owned(),
-                |first| {
-                    let file = s(first, "file");
+                |anchor| {
+                    let file = s(anchor, "file");
                     if file.is_empty() {
                         "-".to_owned()
                     } else {
-                        let start = first
+                        let start = anchor
                             .get("start_line")
                             .filter(|line| !line.is_null())
                             .map_or_else(|| "1".to_owned(), fmt_num);
@@ -2763,7 +2763,7 @@ fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
 
 #[path = "github_summary_audit_rows.rs"]
 mod github_summary_audit_rows;
-use github_summary_audit_rows::{audit_rows_frameworks, audit_rows_graph};
+use github_summary_audit_rows::{audit_rows_frameworks, audit_rows_graph, clone_row_anchor};
 
 #[cfg(test)]
 #[path = "github_summary_tests.rs"]

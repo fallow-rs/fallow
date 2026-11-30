@@ -580,6 +580,7 @@ fn hover_on_duplication() {
                     start_col: 0,
                     end_col: 20,
                     fragment: "duplicated code".to_string(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -589,6 +590,7 @@ fn hover_on_duplication() {
                     start_col: 4,
                     end_col: 24,
                     fragment: "duplicated code".to_string(),
+                    added: None,
                 },
             ],
             token_count: 50,
@@ -647,6 +649,7 @@ fn hover_outside_duplication_range_returns_none() {
                 start_col: 0,
                 end_col: 20,
                 fragment: "code".to_string(),
+                added: None,
             }],
             token_count: 30,
             line_count: 6,
@@ -798,6 +801,7 @@ fn hover_duplication_multiple_instances() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "code".to_string(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -807,6 +811,7 @@ fn hover_duplication_multiple_instances() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "code".to_string(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -816,6 +821,7 @@ fn hover_duplication_multiple_instances() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "code".to_string(),
+                    added: None,
                 },
             ],
             token_count: 30,
@@ -1086,6 +1092,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
         start_col: 0,
         end_col: 10,
         fragment: "code".to_string(),
+        added: None,
     }];
     for i in 1..=12 {
         instances.push(CloneInstance {
@@ -1096,6 +1103,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
             start_col: 0,
             end_col: 10,
             fragment: "code".to_string(),
+            added: None,
         });
     }
 
@@ -2111,6 +2119,7 @@ fn hover_duplication_single_other_shows_singular_word() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "dup".to_string(),
+                    added: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -2120,6 +2129,7 @@ fn hover_duplication_single_other_shows_singular_word() {
                     start_col: 0,
                     end_col: 10,
                     fragment: "dup".to_string(),
+                    added: None,
                 },
             ],
             token_count: 20,
@@ -2177,6 +2187,7 @@ fn hover_duplication_more_than_10_others_shows_overflow_line() {
         start_col: 0,
         end_col: 10,
         fragment: "code".to_string(),
+        added: None,
     }];
     for i in 1..=12_usize {
         instances.push(CloneInstance {
@@ -2187,6 +2198,7 @@ fn hover_duplication_more_than_10_others_shows_overflow_line() {
             start_col: 0,
             end_col: 10,
             fragment: "code".to_string(),
+            added: None,
         });
     }
     let duplication = DuplicationReport {

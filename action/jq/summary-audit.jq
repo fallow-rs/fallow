@@ -81,7 +81,7 @@ def dead_code_rows:
 def duplication_rows:
   [(.duplication.clone_groups // [])[] |
     (.instances // []) as $instances |
-    ($instances[0] // {}) as $first |
+    (first($instances[] | select(.added == true)) // $instances[0] // {}) as $first |
     {
       location: (if ($first.file // "") != "" then "`\($first.file | rel_path):\($first.start_line // 1)`" else "-" end),
       files: ($instances | map(.file | rel_path | code_cell) | unique | .[:3] | join(", ")),
