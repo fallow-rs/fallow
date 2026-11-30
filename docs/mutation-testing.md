@@ -2293,6 +2293,43 @@ whose workers keep the modules of one test file for the next one, for
 example Vitest with `isolate: false`, gives no record
 (`disabled: "runner-shares-modules"`).
 
+### What to expect
+
+- The first run of a set of test files has no record. It dry-runs each test
+  file and writes the record.
+- The entry probes make a run with the setting cost more than a run with
+  `off`. On one change of a large project (495 dry-run test files, 4 cores),
+  a first run was 2 % and 12 % slower in two pairs of runs. The record made
+  `dry-runs.json` larger: 19.6 MB to 31.8 MB.
+- A later run that restores the cache can leave test files out of the dry
+  run. On the same change, after an edit of one function body, the run took
+  23 s with the setting and 92 s without it, and it left out 421 of the 495
+  test files. Compare `timings.dry_run_ms` of your own runs to see the
+  effect on your project.
+- A later run leaves out no test file when the change is in top-level module
+  code or in an import (`changed-skeleton`, `mutant-in-loaded-code`), or in
+  an export that test support code can read (`changed-binding`). That run
+  still has the cost of the probes.
+- A runner whose workers keep the modules of one test file for the next one
+  (for example Vitest with `isolate: false`) never leaves out a file. The
+  run still adds the probes, so each run has their cost.
+- A run of kill matrix targets never leaves out a file.
+- The setting cannot run with `--no-cache`.
+
+### Status
+
+The setting is off by default. It is a rule with a soundness argument (see
+"Rule"). Code review found and fixed wrong drops in the rule that the
+differential check on real commits did not show. A wrong drop removes a
+covering test, so the run can report a mutant that a test kills as
+`survived`.
+
+Use `--reach-selection check` in a scheduled job to verify the selection on
+your project. The check run dry-runs each test file and reports each wrong
+drop. The conditions for a default are in
+[#5533](https://github.com/fallow-rs/fallow/issues/5533) and
+[#5545](https://github.com/fallow-rs/fallow/issues/5545).
+
 ### Record
 
 The plan adds an entry probe to the start of each module and to the start of
@@ -2526,31 +2563,39 @@ mutant; for a mutant that runs when its module loads, where a dropped file
 kills it, because each file that loads the module runs such a mutant and
 only a kill shows that the file reads its value).
 
-The human report adds a line, for example `Reach selection: left out the
-dry run of 12 of 40 test files.`
+The human report adds one line:
+
+- A run that left out test files:
+  `Reach selection: left out the dry run of 12 of 40 test files. Pass --reach-selection check to verify, or off to dry-run each test file.`
+- A run that left out no test file because no file had a record:
+  `Reach selection: no record yet. This run wrote the record of 40 test files for the next run.`
+  When the run wrote no record, for example because a test failed, the line
+  is `Reach selection: no record yet for 40 test files.`
+- A run that left out no test file for other reasons names the reason that
+  kept the most files:
+  `Reach selection: kept all 40 test files (changed top-level code or imports: 3, and 37 for other reasons).`
+- A run that did not select by reach gives the reason
+  (`Reach selection: off for this run, because ...`). A check run gives the
+  result of the check.
+
+An `on` run whose dry run had no test file to select from prints no line.
 
 ### Records in CI
 
-A pull request run gets the record of the base commit from the cache:
+A run reads the record from `dry-runs.json` in `<cache dir>/mutation`, so a
+CI job must restore that file to leave out test files. A cold cache gives only
+`no-record` reasons, and the run dry-runs each file, with no error.
 
-1. A run on the default branch with `--reach-selection on` (or `check`)
-   writes the record into `dry-runs.json` in `<cache dir>/mutation`.
-2. The CI job saves the cache directory on the default branch, and the pull
-   request job restores it, as for `results.json`.
-3. The pull request run with `--reach-selection on` reads the record. A cold
-   cache gives only `no-record` reasons, and the run dry-runs each file, with
-   no error.
-
-For example, with GitHub Actions:
-
-```yaml
-- uses: actions/cache@v4
-  with:
-    path: .fallow/mutation
-    key: fallow-mutation-${{ github.sha }}
-    restore-keys: fallow-mutation-
-- run: npx fallow mutation --reach-selection on
-```
+- The GitHub Action restores `results.json` and `dry-runs.json`. It takes
+  the newest cache entry with the same lockfiles and runner config files that
+  the run can read, which includes the entries of the default branch. It
+  saves a new entry after each run. It does not save an entry for a pull
+  request from a fork, so each push of a fork pull request reads only the
+  records of other runs, never a record of its own.
+- The GitLab template caches `.fallow/` under the key
+  `fallow-${CI_COMMIT_REF_SLUG}-${CI_JOB_NAME_SLUG}`, with no fallback key.
+  The key is per ref, so a merge request pipeline gets only the record of
+  the earlier pipelines of its own branch. Its first pipeline has no record.
 
 The probes live in `crates/mutation/src/reach.rs`, the plan part in
 `crates/engine/src/mutation/probes.rs`, the record and the rule in
@@ -2599,6 +2644,9 @@ outcome journal keeps them.
 - `--function-scope` can add mutants. That changes the instrumented text and
   the run directory hash, so a resume that changes the option exits `2` in
   this case.
+- The entry probes of `--reach-selection on` and `check` are part of the run
+  files, so a journal of a run with `off` does not match a run with `on` or
+  `check`, and the reverse.
 - A journal result whose key does not match the key of this run is
   rejected, for example after a change to a covering test file. The result
   is not reused from the journal. The mutant runs again, or its status comes

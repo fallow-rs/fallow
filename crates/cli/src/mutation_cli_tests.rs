@@ -2653,3 +2653,6 @@ mod retry_scope;
 
 #[path = "mutation_cli_time_cap_tests.rs"]
 mod time_cap;
+
+#[path = "mutation_cli_reach_tests.rs"]
+mod reach_line;
