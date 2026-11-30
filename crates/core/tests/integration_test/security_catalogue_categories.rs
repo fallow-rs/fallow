@@ -1534,3 +1534,23 @@ fn catalogue_gap_lookalikes_do_not_fire() {
         assert!(!anchored_on(&results, suffix), "{suffix}: {reason}");
     }
 }
+
+#[test]
+fn open_redirect_same_origin_path_guard_does_not_fire() {
+    let results = analyze_with_security_sink("security-open-redirect");
+    assert!(
+        !anchored_on(&results, "src/same-origin-guard.ts"),
+        "a path that a same-origin guard checked must not be flagged"
+    );
+}
+
+#[test]
+fn open_redirect_origin_only_guard_still_fires() {
+    let results = analyze_with_security_sink("security-open-redirect");
+    assert_candidate(
+        &results,
+        "src/same-origin-guard-origin-only.ts",
+        "open-redirect",
+        601,
+    );
+}

@@ -363,12 +363,14 @@ impl<'a> ModuleInfoExtractor {
         self.preseed_direct_object_binding_targets(statements);
         match body {
             BodyRef::Block(_) => {
+                let same_origin_frame = self.push_same_origin_frame(statements);
                 for statement in statements {
                     self.visit_statement(statement);
                     if self.namespace_depth == 0 {
                         self.record_fail_closed_guard_after_statement(statement);
                     }
                 }
+                self.pop_same_origin_frame(same_origin_frame);
             }
             BodyRef::Concise(expr) => self.visit_expression(expr),
         }
