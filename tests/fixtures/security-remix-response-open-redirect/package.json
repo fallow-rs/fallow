@@ -1,0 +1,9 @@
+{
+  "name": "security-remix-response-open-redirect-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@remix-run/response": "1.0.3"
+  }
+}

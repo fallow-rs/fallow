@@ -1713,6 +1713,7 @@ pub const SECURITY_RULES: &[RuleDef] = &[
         "React Router open redirect sink",
         "601"
     ),
+    security_catalogue_rule!("remix-open-redirect", "Remix open redirect sink", "601"),
     security_catalogue_rule!("dom-document-write", "DOM document.write sink", "79"),
     security_catalogue_rule!("jquery-html", "jQuery .html() sink", "79"),
     security_catalogue_rule!(

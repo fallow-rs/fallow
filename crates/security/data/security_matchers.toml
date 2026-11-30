@@ -1485,9 +1485,11 @@ evidence_template = "Non-literal target passed to Next.js {callee}(). Candidate 
 # open-redirect candidate. The callee must be the binding of an import from
 # react-router (a binding-trace row), so a local `redirect` or `replace` stays
 # out even in a module that imports another react-router export. One row per
-# enabler: the `react-router` runtime package, or `@react-router/dev`, which
-# also enables the React Router plugin. Remix v2 (`@remix-run/*`) is a
-# separate plugin and has no row here.
+# enabler: the `react-router` runtime package, `@react-router/dev`, which also
+# enables the React Router plugin, or `react-router-dom`, which exports the
+# same helpers in version 6 and re-exports `react-router` in version 7.
+# Remix v2 (`@remix-run/*`) is the predecessor of React Router 7 and has no row
+# here. Remix 3 is a separate framework with its own rows below.
 [[matcher]]
 id = "react-router-open-redirect"
 cwe = 601
@@ -1511,6 +1513,62 @@ arg_index = 0
 import_provenance = "react-router"
 enabler = "@react-router/dev"
 evidence_template = "Non-literal target passed to React Router {callee}(). Candidate for verification: confirm the redirect target is a relative path or allowlisted host, not attacker-controlled."
+
+[[matcher]]
+id = "react-router-open-redirect"
+cwe = 601
+title = "React Router open redirect sink"
+effect = "network"
+sink_shape = "call"
+callee_patterns = ["redirect", "redirectDocument", "replace"]
+arg_index = 0
+import_provenance = "react-router-dom"
+enabler = "react-router-dom"
+evidence_template = "Non-literal target passed to React Router {callee}(). Candidate for verification: confirm the redirect target is a relative path or allowlisted host, not attacker-controlled."
+
+# ── Remix 3: redirect() / createRedirectResponse() (CWE-601) ────────────────
+# Remix 3 exports `createRedirectResponse`, also as `redirect`, from
+# `@remix-run/response/redirect`; `remix/response/redirect` re-exports it. The
+# helper builds a redirect Response from its first argument, so a non-literal
+# target is an open-redirect candidate. Binding-trace rows, like the React
+# Router rows. The `remix` package depends on `@remix-run/response`, so a
+# `remix` project can import from either module.
+
+[[matcher]]
+id = "remix-open-redirect"
+cwe = 601
+title = "Remix open redirect sink"
+effect = "network"
+sink_shape = "call"
+callee_patterns = ["redirect", "createRedirectResponse"]
+arg_index = 0
+import_provenance = "remix/response/redirect"
+enabler = "remix"
+evidence_template = "Non-literal target passed to Remix {callee}(). Candidate for verification: confirm the redirect target is a relative path or allowlisted host, not attacker-controlled."
+
+[[matcher]]
+id = "remix-open-redirect"
+cwe = 601
+title = "Remix open redirect sink"
+effect = "network"
+sink_shape = "call"
+callee_patterns = ["redirect", "createRedirectResponse"]
+arg_index = 0
+import_provenance = "@remix-run/response/redirect"
+enabler = "remix"
+evidence_template = "Non-literal target passed to Remix {callee}(). Candidate for verification: confirm the redirect target is a relative path or allowlisted host, not attacker-controlled."
+
+[[matcher]]
+id = "remix-open-redirect"
+cwe = 601
+title = "Remix open redirect sink"
+effect = "network"
+sink_shape = "call"
+callee_patterns = ["redirect", "createRedirectResponse"]
+arg_index = 0
+import_provenance = "@remix-run/response/redirect"
+enabler = "@remix-run/response"
+evidence_template = "Non-literal target passed to Remix {callee}(). Candidate for verification: confirm the redirect target is a relative path or allowlisted host, not attacker-controlled."
 
 # ── DOM: document.write / document.writeln (CWE-79) ─────────────────────────
 # A global DOM sink (no framework enabler): document.write of a non-literal value

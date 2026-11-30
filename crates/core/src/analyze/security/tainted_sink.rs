@@ -189,7 +189,11 @@ fn is_html_sanitizable_category(id: &str) -> bool {
 fn is_url_sanitizable_category(id: &str) -> bool {
     matches!(
         id,
-        "open-redirect" | "nextjs-open-redirect" | "react-router-open-redirect" | "ssrf"
+        "open-redirect"
+            | "nextjs-open-redirect"
+            | "react-router-open-redirect"
+            | "remix-open-redirect"
+            | "ssrf"
     )
 }
 
