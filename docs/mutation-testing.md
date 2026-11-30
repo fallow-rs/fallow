@@ -2870,12 +2870,45 @@ file: `no-record`,
 `changed-file-without-probes`, `changed-skeleton`,
 `changed-entered-function`, `changed-binding`, `mutant-in-loaded-code`,
 `loads-mutated-declarator`,
-`mutant-in-entered-function`, `mutant-in-file-without-probes`), `recorded`
+`mutant-in-entered-function`, `mutant-in-file-without-probes`), `kept_by`
+(the changed item that kept test files, see below), `recorded`
 (the test files whose record the run wrote), and `violations` (each
 `test_file` and `mutant_id` of a check run where a dropped file covers a
 mutant; for a mutant that runs when its module loads, where a dropped file
 kills it, because each file that loads the module runs such a mutant and
 only a kill shows that the file reads its value).
+
+The selection stops at the first check that fails for a test file. So
+`kept_by` gives the first cause that it finds for each kept file, not each
+cause. A file that two changes keep counts only under the first. Each entry
+of `kept_by` has these fields:
+
+- `reason`: the key of `kept`.
+- `file`: the changed file, or the file of the mutant.
+- `name` (optional): the changed binding or export for `changed-binding`,
+  the function key for `changed-entered-function` and
+  `mutant-in-entered-function`, and the variable for
+  `mutant-in-loaded-code`. A cause of the whole file, such as
+  `changed-skeleton`, has no `name`.
+- `via` (optional): for `changed-binding`, the file whose code reads `name`.
+  This is the changed file itself when its module code or a function that
+  the test file ran names the binding. A file without an outline (a
+  component file, a file that does not parse) reads each name.
+- `rule` (optional): the rule that keeps the files when no code reads
+  `name`. `then-export` is for an export named `then`, because a module
+  runner awaits each module object. `export-star-clash` is for a new or a
+  removed export when a file that the test file runs has two or more
+  `export * from` statements. Then `via` is that file, or a file without an
+  outline. A new value can come in a minor release.
+- `mutant_id` (optional): the mutant of a `loads-mutated-declarator` cause.
+- `count`: the test files with this first cause.
+
+The list is sorted by `count` from high to low, then by the order of the
+reasons above, then by `file` and `name`. It holds at most 50 entries.
+`kept_by_omitted` gives the count of test files of the other causes. The
+reasons `no-record`, `environment`, `runner-config-changed` and
+`unknown-loaded-file` have no changed item, so they have no entry. A `check`
+run gives the same list. A run with `disabled` has no list.
 
 The human report adds one line:
 
@@ -2888,6 +2921,8 @@ The human report adds one line:
 - A run that left out no test file for other reasons names the reason that
   kept the most files:
   `Reach selection: kept all 40 test files (changed top-level code or imports: 3, and 37 for other reasons).`
+  When `kept_by` has an entry, the line adds its first entry, for example
+  `Top cause: changed-binding: src/m.ts x via src/lazy.ts (24 test files). Pass --format json to see each cause in kept_by.`
 - A run that did not select by reach gives the reason
   (`Reach selection: off for this run, because ...`). A check run gives the
   result of the check.

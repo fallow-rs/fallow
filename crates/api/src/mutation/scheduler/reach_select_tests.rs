@@ -20,6 +20,7 @@ impl ReachLookup for Drops {
                 .cloned()
                 .collect(),
             kept: BTreeMap::new(),
+            kept_by: Vec::new(),
         }
     }
 }

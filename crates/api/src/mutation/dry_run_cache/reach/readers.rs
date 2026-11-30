@@ -40,7 +40,7 @@
 //! A name clash of two `export *` statements needs no reader under Babel
 //! CommonJS: the load of the file with the statements can throw. So a new or a
 //! removed export name keeps the test file when a file that it runs has two
-//! or more such statements (see [`Readers::merges_stars`]).
+//! or more such statements (see [`Readers::star_merger`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -190,9 +190,22 @@ fn add_calls<'o>(
     }
 }
 
+/// The first code that [`Readers::reader`] finds that can read an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reader<'l> {
+    /// Code of the file at this path, or a file without an outline, which
+    /// reads each export.
+    File(&'l str),
+    /// The export is named `then`, and a module runner awaits each module
+    /// object.
+    Then,
+}
+
 /// The code of one test file that can read an export. See the module docs.
 pub(super) struct Readers<'s, 'l> {
     pub loaded: &'l [Loaded<'s>],
+    /// The path of each file of `loaded`, in the same order.
+    pub paths: &'l [&'l str],
     /// The test file and each reached script file without probes. The
     /// record does not show which of their code ran, so each part counts.
     pub unprobed: Vec<&'l str>,
@@ -200,11 +213,11 @@ pub(super) struct Readers<'s, 'l> {
     pub outline: &'l dyn Fn(&str) -> Option<Arc<Outline>>,
 }
 
-impl Readers<'_, '_> {
-    /// True when code that the test file runs can read export `name` of
-    /// another module.
-    pub(super) fn reads(&self, name: &str) -> bool {
-        self.reads_from(name, &mut BTreeSet::new())
+impl<'l> Readers<'_, 'l> {
+    /// The first code that the test file runs and that can read export
+    /// `name` of another module, or `None` when no such code exists.
+    pub(super) fn reader(&self, name: &str) -> Option<Reader<'l>> {
+        self.reader_from(name, &mut BTreeSet::new())
     }
 
     /// True when a function that the test file ran can read `name` through
@@ -222,28 +235,40 @@ impl Readers<'_, '_> {
     /// that reads `this` counts only when code calls the name of its
     /// declaration as a member of a module object, or when code calls such a
     /// name that module code or a mock gives.
-    fn this_reads(&self, name: &str) -> bool {
+    fn this_reader(&self, name: &str) -> Option<&'l str> {
         let reads_name =
             |body: &OutlineBody| named(&body.this_reads, "*") || named(&body.this_reads, name);
-        let mut users: Vec<&OutlineBody> = Vec::new();
+        let mut users: Vec<(&'l str, &OutlineBody)> = Vec::new();
         let mut called: BTreeSet<String> = BTreeSet::new();
         let mut forwards: Vec<(String, String)> = Vec::new();
         let mut opaque: BTreeSet<String> = BTreeSet::new();
         let mut unprobed = Vec::new();
-        for path in &self.unprobed {
+        for &path in &self.unprobed {
             let Some(outline) = (self.outline)(path) else {
-                return true;
+                return Some(path);
             };
-            unprobed.push(outline);
+            unprobed.push((path, outline));
         }
-        for outline in &unprobed {
-            users.extend(outline.bodies.iter().filter(|body| reads_name(body)));
+        for (path, outline) in &unprobed {
+            users.extend(
+                outline
+                    .bodies
+                    .iter()
+                    .filter(|body| reads_name(body))
+                    .map(|body| (*path, body)),
+            );
             add_calls(outline, outline.bodies.iter(), &mut called);
             forwards.extend(outline.forwards.iter().cloned());
             opaque.extend(outline.opaque_exports.iter().cloned());
         }
-        for file in self.loaded {
-            users.extend(file.entered.iter().copied().filter(|body| reads_name(body)));
+        for (&path, file) in self.paths.iter().zip(self.loaded) {
+            users.extend(
+                file.entered
+                    .iter()
+                    .copied()
+                    .filter(|body| reads_name(body))
+                    .map(|body| (path, body)),
+            );
             for outline in [file.recorded, &file.current] {
                 add_calls(outline, file.entered.iter().copied(), &mut called);
                 forwards.extend(outline.forwards.iter().cloned());
@@ -251,7 +276,7 @@ impl Readers<'_, '_> {
             }
         }
         if users.is_empty() || called.is_empty() {
-            return false;
+            return None;
         }
         // The names whose value a called name can be: the called names and
         // the names that re-exports forward as them.
@@ -267,60 +292,67 @@ impl Readers<'_, '_> {
             }
         }
         if opaque.contains("*") || called.iter().any(|called| opaque.contains(called)) {
-            return true;
+            return users.first().map(|(path, _)| *path);
         }
-        users.iter().any(|body| {
-            body.binding
-                .as_ref()
-                .is_some_and(|binding| called.contains(binding))
-        })
+        users
+            .iter()
+            .find(|(_, body)| {
+                body.binding
+                    .as_ref()
+                    .is_some_and(|binding| called.contains(binding))
+            })
+            .map(|(path, _)| *path)
     }
 
-    /// True when a file that the test file runs has two or more
+    /// The first file that the test file runs and that has two or more
     /// `export * from` statements. Under Babel CommonJS each name of such a
     /// statement is a property that is not configurable, so a name that two
     /// of them give from two bindings makes the load throw. The rule does not
     /// resolve names, so it counts for each runner. A new or a removed export of any
     /// module can start or end such a clash, with no code that reads it.
-    pub(super) fn merges_stars(&self) -> bool {
+    pub(super) fn star_merger(&self) -> Option<&'l str> {
         let many = |outline: &Outline| outline.star_exports >= 2;
         self.unprobed
             .iter()
-            .any(|path| (self.outline)(path).is_none_or(|outline| many(&outline)))
-            || self
-                .loaded
-                .iter()
-                .any(|file| many(file.recorded) || many(&file.current))
+            .copied()
+            .find(|path| (self.outline)(path).is_none_or(|outline| many(&outline)))
+            .or_else(|| {
+                self.paths
+                    .iter()
+                    .zip(self.loaded)
+                    .find(|(_, file)| many(file.recorded) || many(&file.current))
+                    .map(|(path, _)| *path)
+            })
     }
 
-    /// [`Self::reads`] for one name of a re-export chain. A re-export that
+    /// [`Self::reader`] for one name of a re-export chain. A re-export that
     /// forwards `name` as `exported` changes only what `exported` gives, so
     /// it reads `name` when code can read `exported`. `seen` stops a cycle.
-    fn reads_from(&self, name: &str, seen: &mut BTreeSet<String>) -> bool {
+    fn reader_from(&self, name: &str, seen: &mut BTreeSet<String>) -> Option<Reader<'l>> {
         // A module runner awaits a module object, so a `then` export makes
         // each import of the module wait for it.
         if name == "then" {
-            return true;
+            return Some(Reader::Then);
         }
         if !seen.insert(name.to_owned()) {
-            return false;
+            return None;
         }
-        if self.this_reads(name) {
-            return true;
+        if let Some(path) = self.this_reader(name) {
+            return Some(Reader::File(path));
         }
         let mut forwarded: Vec<String> = Vec::new();
-        for path in &self.unprobed {
+        for &path in &self.unprobed {
             let Some(outline) = (self.outline)(path) else {
-                return true;
+                return Some(Reader::File(path));
             };
             if test_reads(&outline, name) {
-                return true;
+                return Some(Reader::File(path));
             }
             forwarded.extend(forwarded_as(&outline, name).map(str::to_owned));
         }
-        for file in self.loaded {
+        for (&path, file) in self.paths.iter().zip(self.loaded) {
             if file.reads(name) {
-                return true;
+                return Some(Reader::File(path));
             }
             for outline in [file.recorded, &file.current] {
                 forwarded.extend(forwarded_as(outline, name).map(str::to_owned));
@@ -328,6 +360,6 @@ impl Readers<'_, '_> {
         }
         forwarded
             .iter()
-            .any(|exported| self.reads_from(exported, seen))
+            .find_map(|exported| self.reader_from(exported, seen))
     }
 }

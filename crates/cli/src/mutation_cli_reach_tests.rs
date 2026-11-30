@@ -21,6 +21,8 @@ fn reach(dropped: usize, kept: &[(&str, usize)], recorded: usize) -> MutationRea
             .iter()
             .map(|(reason, count)| ((*reason).to_owned(), *count))
             .collect(),
+        kept_by: Vec::new(),
+        kept_by_omitted: 0,
         recorded,
         violations: Vec::new(),
     }
@@ -203,5 +205,66 @@ fn a_missing_record_that_is_not_the_largest_reason_is_one_of_the_other_reasons()
     assert_line(
         reach(0, &[("no-record", 2), ("changed-skeleton", 5)], 2),
         "Reach selection: kept all 7 test files (changed top-level code or imports: 5, and 2 for other reasons).",
+    );
+}
+
+#[test]
+fn a_run_that_kept_each_file_names_the_top_cause() {
+    let mut kept = reach(0, &[("changed-binding", 300), ("no-record", 60)], 0);
+    kept.kept_by = vec![
+        fallow_output::MutationKeptByOutput {
+            reason: "changed-binding".to_owned(),
+            file: "src/m.ts".to_owned(),
+            name: Some("x".to_owned()),
+            via: Some("src/lazy.ts".to_owned()),
+            rule: None,
+            mutant_id: None,
+            count: 249,
+        },
+        fallow_output::MutationKeptByOutput {
+            reason: "changed-binding".to_owned(),
+            file: "src/n.ts".to_owned(),
+            name: Some("y".to_owned()),
+            via: Some("src/n.ts".to_owned()),
+            rule: None,
+            mutant_id: None,
+            count: 51,
+        },
+    ];
+    assert_line(
+        kept,
+        "Reach selection: kept all 360 test files (changed export or name that the test reads: 300, and 60 for other reasons). Top cause: changed-binding: src/m.ts x via src/lazy.ts (249 test files). Pass --format json to see each cause in kept_by.",
+    );
+}
+
+#[test]
+fn the_top_cause_names_a_rule_and_a_mutant() {
+    let mut kept = reach(0, &[("changed-binding", 2)], 0);
+    kept.kept_by = vec![fallow_output::MutationKeptByOutput {
+        reason: "changed-binding".to_owned(),
+        file: "src/a.ts".to_owned(),
+        name: Some("then".to_owned()),
+        via: None,
+        rule: Some("then-export".to_owned()),
+        mutant_id: None,
+        count: 1,
+    }];
+    assert_line(
+        kept,
+        "Reach selection: kept all 2 test files (changed export or name that the test reads: 2). Top cause: changed-binding: src/a.ts then by rule then-export (1 test file). Pass --format json to see each cause in kept_by.",
+    );
+    let mut kept = reach(0, &[("loads-mutated-declarator", 1)], 0);
+    kept.kept_by = vec![fallow_output::MutationKeptByOutput {
+        reason: "loads-mutated-declarator".to_owned(),
+        file: "src/a.ts".to_owned(),
+        name: None,
+        via: None,
+        rule: None,
+        mutant_id: Some("m-1".to_owned()),
+        count: 1,
+    }];
+    assert_line(
+        kept,
+        "Reach selection: kept the 1 test file (kept as the covering test of a mutated variable: 1). Top cause: loads-mutated-declarator: src/a.ts mutant m-1 (1 test file). Pass --format json to see each cause in kept_by.",
     );
 }

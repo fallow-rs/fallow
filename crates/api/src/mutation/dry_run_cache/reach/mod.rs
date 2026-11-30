@@ -58,8 +58,8 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
-use super::super::scheduler::{ReachSelection, ShareProbes};
-use readers::{Loaded, Readers};
+use super::super::scheduler::{KeptBy, ReachSelection, ShareProbes};
+use readers::{Loaded, Reader, Readers};
 
 mod readers;
 
@@ -68,7 +68,8 @@ mod readers;
 const MAX_SNAPSHOTS: usize = 16;
 
 /// Why a test file stays in the dry run. The names are the keys of the
-/// `kept` counts of the report.
+/// `kept` counts of the report. The order of the variants is the order of
+/// the report, the same as `KEPT_REASON_TEXTS` of the human report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeepReason {
     /// The store has no complete record of the test file.
@@ -92,13 +93,13 @@ pub enum KeepReason {
     ChangedBinding,
     /// A mutant is outside each function body of a loaded file.
     MutantInLoadedCode,
+    /// The test file is the one kept loader of a mutant in a pure
+    /// declarator that no other kept file is known to run.
+    LoadsMutatedDeclarator,
     /// A mutant is in a function body that the test file entered.
     MutantInEnteredFunction,
     /// A mutant is in a file without probes that the test file reaches.
     MutantInFileWithoutProbes,
-    /// The test file is the one kept loader of a mutant in a pure
-    /// declarator that no other kept file is known to run.
-    LoadsMutatedDeclarator,
 }
 
 impl KeepReason {
@@ -119,6 +120,56 @@ impl KeepReason {
             Self::MutantInFileWithoutProbes => "mutant-in-file-without-probes",
             Self::LoadsMutatedDeclarator => "loads-mutated-declarator",
         }
+    }
+}
+
+/// The first cause that keeps a test file: the reason and, when the reason
+/// has one, the changed item. The rule stops at the first failed check, so a
+/// test file that more than one change keeps gives only the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct KeepCause {
+    reason: KeepReason,
+    /// Boxed, so a `Result` of the rule stays small on the path that drops
+    /// the file.
+    item: Option<Box<KeptBy>>,
+}
+
+impl From<KeepReason> for KeepCause {
+    fn from(reason: KeepReason) -> Self {
+        Self { reason, item: None }
+    }
+}
+
+impl KeepCause {
+    /// A cause whose changed item is the file at `path`.
+    fn at(reason: KeepReason, path: &str) -> Self {
+        Self {
+            reason,
+            item: Some(Box::new(KeptBy {
+                reason: reason.name(),
+                file: path.to_owned(),
+                ..KeptBy::default()
+            })),
+        }
+    }
+
+    /// Sets the changed name of the item.
+    fn named(mut self, name: &str) -> Self {
+        if let Some(item) = &mut self.item {
+            item.name = Some(name.to_owned());
+        }
+        self
+    }
+
+    /// Sets the code that reads the changed name.
+    fn via(mut self, reader: Reader<'_>) -> Self {
+        if let Some(item) = &mut self.item {
+            match reader {
+                Reader::File(path) => item.via = Some(path.to_owned()),
+                Reader::Then => item.rule = Some("then-export"),
+            }
+        }
+        self
     }
 }
 
@@ -192,6 +243,8 @@ pub struct ReachFacts {
     reach_files: Vec<String>,
     /// The spans of the mutants of each file.
     mutants: FxHashMap<String, Vec<(u32, u32)>>,
+    /// The id of each mutant by file and span.
+    mutant_ids: FxHashMap<(String, (u32, u32)), String>,
     /// The runner config modules and the files that they reach.
     config_files: Vec<String>,
     facts: Mutex<FxHashMap<String, Fact>>,
@@ -247,11 +300,16 @@ impl ReachFacts {
         reach_files.sort_unstable();
         reach_files.dedup();
         let mut mutants: FxHashMap<String, Vec<(u32, u32)>> = FxHashMap::default();
+        let mut mutant_ids = FxHashMap::default();
         for mutant in &plan.mutants {
             mutants
                 .entry(mutant.file.clone())
                 .or_default()
                 .push(mutant.mutant.span);
+            mutant_ids.insert(
+                (mutant.file.clone(), mutant.mutant.span),
+                mutant.mutant.id.0.clone(),
+            );
         }
         Self {
             root: root.to_path_buf(),
@@ -259,6 +317,7 @@ impl ReachFacts {
             reach,
             reach_files,
             mutants,
+            mutant_ids,
             config_files: plan.config_support_files.clone(),
             facts: Mutex::new(FxHashMap::default()),
             disk: Mutex::new(FxHashMap::default()),
@@ -271,7 +330,8 @@ impl ReachFacts {
     }
 
     /// Facts for a test: the outline of each probed file, the reach of each
-    /// test file, and the mutant spans of each file.
+    /// test file, and the mutant spans of each file. The id of a mutant is
+    /// `<file>@<start>`.
     #[cfg(test)]
     pub(crate) fn from_parts(
         root: &Path,
@@ -282,12 +342,21 @@ impl ReachFacts {
         let mut reach_files: Vec<String> = reach.values().flatten().cloned().collect();
         reach_files.sort_unstable();
         reach_files.dedup();
+        let mutant_ids = mutants
+            .iter()
+            .flat_map(|(file, spans)| {
+                spans
+                    .iter()
+                    .map(move |&span| ((file.clone(), span), format!("{file}@{}", span.0)))
+            })
+            .collect();
         Self {
             root: root.to_path_buf(),
             probed,
             reach,
             reach_files,
             mutants,
+            mutant_ids,
             config_files: Vec::new(),
             facts: Mutex::new(FxHashMap::default()),
             disk: Mutex::new(FxHashMap::default()),
@@ -369,25 +438,33 @@ impl ReachFacts {
 ///   another module (see [`readers`]);
 /// - no export name is new or removed when a file that the test file runs
 ///   has two or more `export * from` statements (see
-///   [`Readers::merges_stars`]).
+///   [`Readers::star_merger`]).
 fn same_run(
+    path: &str,
     recorded: &Outline,
     current: &Outline,
     entered: &[&OutlineBody],
     readers: &Readers<'_, '_>,
-) -> Result<(), KeepReason> {
+) -> Result<(), KeepCause> {
     if recorded.skeleton != current.skeleton {
-        return Err(KeepReason::ChangedSkeleton);
+        return Err(KeepCause::at(KeepReason::ChangedSkeleton, path));
     }
-    if recorded.exports != current.exports && readers.merges_stars() {
-        return Err(KeepReason::ChangedBinding);
+    if recorded.exports != current.exports
+        && let Some(merger) = readers.star_merger()
+    {
+        let mut cause = KeepCause::at(KeepReason::ChangedBinding, path);
+        if let Some(item) = &mut cause.item {
+            item.via = Some(merger.to_owned());
+            item.rule = Some("export-star-clash");
+        }
+        return Err(cause);
     }
     for body in entered {
         let same = current
             .function(&body.key)
             .is_some_and(|ordinal| current.bodies[ordinal].hash == body.hash);
         if !same {
-            return Err(KeepReason::ChangedEnteredFunction);
+            return Err(KeepCause::at(KeepReason::ChangedEnteredFunction, path).named(&body.key));
         }
     }
     let names: BTreeSet<&String> = recorded
@@ -404,9 +481,14 @@ fn same_run(
             || named(&current.skeleton_refs, name)
             || entered.iter().any(|body| named(&body.refs, name))
             || (!recorded.bindings.contains_key(name) && named(&recorded.refs, name));
-        let exported = recorded.exports_name(name) || current.exports_name(name);
-        if used || (exported && readers.reads(name)) {
-            return Err(KeepReason::ChangedBinding);
+        let cause = || KeepCause::at(KeepReason::ChangedBinding, path).named(name);
+        if used {
+            return Err(cause().via(Reader::File(path)));
+        }
+        if (recorded.exports_name(name) || current.exports_name(name))
+            && let Some(reader) = readers.reader(name)
+        {
+            return Err(cause().via(reader));
         }
     }
     let reexports: BTreeSet<&String> = recorded
@@ -415,8 +497,13 @@ fn same_run(
         .chain(current.reexports.keys())
         .collect();
     for name in reexports {
-        if recorded.reexports.get(name) != current.reexports.get(name) && readers.reads(name) {
-            return Err(KeepReason::ChangedBinding);
+        if recorded.reexports.get(name) == current.reexports.get(name) {
+            continue;
+        }
+        if let Some(reader) = readers.reader(name) {
+            return Err(KeepCause::at(KeepReason::ChangedBinding, path)
+                .named(name)
+                .via(reader));
         }
     }
     Ok(())
@@ -444,7 +531,7 @@ fn observes_declarator(
     };
     named(&outline.skeleton_refs)
         || entered.iter().any(|body| named(&body.refs))
-        || (outline.exports_name(name) && readers.reads(name))
+        || (outline.exports_name(name) && readers.reader(name).is_some())
 }
 
 /// The kind of one reached file of a test file.
@@ -466,10 +553,10 @@ fn check_loaded(
     file: &Loaded<'_>,
     readers: &Readers<'_, '_>,
     unobserved: &mut Vec<(String, (u32, u32))>,
-) -> Result<(), KeepReason> {
+) -> Result<(), KeepCause> {
     let (outline, entered) = (&file.current, &file.entered);
     if file.changed {
-        same_run(file.recorded, outline, entered, readers)?;
+        same_run(path, file.recorded, outline, entered, readers)?;
     }
     let mutants = facts
         .mutants
@@ -480,11 +567,16 @@ fn check_loaded(
     for &span in mutants {
         match outline.body_of(span) {
             None if observes_declarator(outline, entered, span, readers) => {
-                return Err(KeepReason::MutantInLoadedCode);
+                let cause = KeepCause::at(KeepReason::MutantInLoadedCode, path);
+                return Err(match outline.declarator_of(span) {
+                    Some(name) => cause.named(name),
+                    None => cause,
+                });
             }
             None => unobserved.push((path.to_owned(), span)),
             Some(ordinal) if entered_keys.contains(outline.bodies[ordinal].key.as_str()) => {
-                return Err(KeepReason::MutantInEnteredFunction);
+                return Err(KeepCause::at(KeepReason::MutantInEnteredFunction, path)
+                    .named(&outline.bodies[ordinal].key));
             }
             Some(_) => {}
         }
@@ -525,6 +617,18 @@ impl ReachStore {
         test_file: &str,
         (env, config): (&str, &str),
     ) -> Result<(), KeepReason> {
+        self.decide_cause(facts, test_file, (env, config))
+            .map_err(|cause| cause.reason)
+    }
+
+    /// [`Self::decide`] with the changed item of the cause.
+    #[cfg(test)]
+    pub(super) fn decide_cause(
+        &self,
+        facts: &ReachFacts,
+        test_file: &str,
+        (env, config): (&str, &str),
+    ) -> Result<(), KeepCause> {
         self.decide_with(facts, test_file, (env, config), &mut Vec::new())
     }
 
@@ -538,7 +642,7 @@ impl ReachStore {
         test_file: &str,
         (env, config): (&str, &str),
         unobserved: &mut Vec<(String, (u32, u32))>,
-    ) -> Result<(), KeepReason> {
+    ) -> Result<(), KeepCause> {
         let entry = self.tests.get(test_file).ok_or(KeepReason::NoRecord)?;
         let snapshot = self
             .snapshots
@@ -549,10 +653,10 @@ impl ReachStore {
             .get(&entry.statics)
             .ok_or(KeepReason::NoRecord)?;
         if entry.env != env {
-            return Err(KeepReason::Environment);
+            return Err(KeepReason::Environment.into());
         }
         if entry.config != config {
-            return Err(KeepReason::RunnerConfigChanged);
+            return Err(KeepReason::RunnerConfigChanged.into());
         }
         let groups = group_probes(entry.entered.iter().chain(statics))
             .ok_or(KeepReason::UnknownLoadedFile)?;
@@ -572,7 +676,7 @@ impl ReachStore {
             .unwrap_or_default();
         for path in reach {
             if !snapshot.files.contains_key(path) {
-                return Err(KeepReason::NewReachFile);
+                return Err(KeepCause::at(KeepReason::NewReachFile, path));
             }
             files.insert(path);
         }
@@ -590,10 +694,11 @@ impl ReachStore {
         let outline = |path: &str| facts.disk_outline(path);
         let readers = Readers {
             loaded: &loaded,
+            paths: &paths,
             unprobed,
             outline: &outline,
         };
-        for (path, file) in paths.into_iter().zip(&loaded) {
+        for (&path, file) in paths.iter().zip(&loaded) {
             check_loaded(facts, path, file, &readers, unobserved)?;
         }
         Ok(())
@@ -607,9 +712,9 @@ impl ReachStore {
         snapshot: &Snapshot,
         path: &str,
         probes: Option<&FileProbes>,
-    ) -> Result<Visit<'s>, KeepReason> {
+    ) -> Result<Visit<'s>, KeepCause> {
         let Some(old) = snapshot.files.get(path) else {
-            return Err(KeepReason::NewReachFile);
+            return Err(KeepCause::at(KeepReason::NewReachFile, path));
         };
         let current = facts.fact(path);
         let mutants = facts
@@ -619,10 +724,10 @@ impl ReachStore {
             .unwrap_or_default();
         if !old.starts_with('o') {
             if *old != current.key {
-                return Err(KeepReason::ChangedFileWithoutProbes);
+                return Err(KeepCause::at(KeepReason::ChangedFileWithoutProbes, path));
             }
             if !mutants.is_empty() {
-                return Err(KeepReason::MutantInFileWithoutProbes);
+                return Err(KeepCause::at(KeepReason::MutantInFileWithoutProbes, path));
             }
             return Ok(Visit::WithoutProbes);
         }
@@ -643,7 +748,7 @@ impl ReachStore {
             None if current.key == *old => recorded.clone(),
             None => facts
                 .outline_on_disk(path)
-                .ok_or(KeepReason::ChangedFileWithoutProbes)?,
+                .ok_or_else(|| KeepCause::at(KeepReason::ChangedFileWithoutProbes, path))?,
         };
         Ok(Visit::Loaded(Box::new(Loaded {
             recorded,
@@ -661,6 +766,7 @@ impl ReachStore {
         (env, config): (impl Fn(&str) -> String, &str),
     ) -> ReachSelection {
         let mut selection = ReachSelection::default();
+        let mut kept_by: BTreeMap<(KeepReason, KeptBy), usize> = BTreeMap::new();
         // Each mutant in a pure declarator that a dropped file loads, with
         // the first such file.
         let mut loaders: BTreeMap<(String, (u32, u32)), String> = BTreeMap::new();
@@ -673,22 +779,47 @@ impl ReachStore {
                         loaders.entry(mutant).or_insert_with(|| test_file.clone());
                     }
                 }
-                Err(reason) => {
-                    *selection.kept.entry(reason.name().to_owned()).or_default() += 1;
+                Err(cause) => {
+                    *selection
+                        .kept
+                        .entry(cause.reason.name().to_owned())
+                        .or_default() += 1;
+                    if let Some(item) = cause.item {
+                        *kept_by.entry((cause.reason, *item)).or_default() += 1;
+                    }
                 }
             }
         }
         // A dropped file still runs such a mutant when it loads the module,
         // so the full run counts it as covered. One loader stays for each,
-        // so the mutant keeps a covering test and its verdict.
-        let keep: BTreeSet<String> = loaders.into_values().collect();
-        if !keep.is_empty() {
-            selection.dropped.retain(|file| !keep.contains(file));
-            *selection
-                .kept
-                .entry(KeepReason::LoadsMutatedDeclarator.name().to_owned())
-                .or_default() += keep.len();
+        // so the mutant keeps a covering test and its verdict. The cause of a
+        // loader is the first such mutant.
+        let mut keep: BTreeMap<String, (String, (u32, u32))> = BTreeMap::new();
+        for (mutant, loader) in loaders {
+            keep.entry(loader).or_insert(mutant);
         }
+        if !keep.is_empty() {
+            selection.dropped.retain(|file| !keep.contains_key(file));
+            let reason = KeepReason::LoadsMutatedDeclarator;
+            *selection.kept.entry(reason.name().to_owned()).or_default() += keep.len();
+            for (path, span) in keep.into_values() {
+                let mutant_id = facts.mutant_ids.get(&(path.clone(), span)).cloned();
+                let item = KeptBy {
+                    reason: reason.name(),
+                    file: path,
+                    mutant_id,
+                    ..KeptBy::default()
+                };
+                *kept_by.entry((reason, item)).or_default() += 1;
+            }
+        }
+        selection.kept_by = kept_by
+            .into_iter()
+            .map(|((_, item), count)| (item, count))
+            .collect();
+        selection
+            .kept_by
+            .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         selection.dropped.sort_unstable();
         selection
     }

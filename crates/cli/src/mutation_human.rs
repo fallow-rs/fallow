@@ -907,9 +907,39 @@ fn kept_all_text(reach: &MutationReachSelectionOutput, total: usize) -> String {
         String::new()
     };
     format!(
-        "Reach selection: kept {scope} ({}: {count}{rest}).",
-        kept_reason_text(reason)
+        "Reach selection: kept {scope} ({}: {count}{rest}).{}",
+        kept_reason_text(reason),
+        top_cause_text(reach)
     )
+}
+
+/// The first entry of `kept_by`, after a space, or nothing when the report
+/// has no entry. For example `Top cause: changed-binding: src/m.ts x via
+/// src/lazy.ts (249 test files).`
+fn top_cause_text(reach: &MutationReachSelectionOutput) -> String {
+    let Some(top) = reach.kept_by.first() else {
+        return String::new();
+    };
+    let mut text = format!(" Top cause: {}: {}", top.reason, top.file);
+    if let Some(name) = &top.name {
+        let _ = write!(text, " {name}");
+    }
+    if let Some(mutant_id) = &top.mutant_id {
+        let _ = write!(text, " mutant {mutant_id}");
+    }
+    if let Some(via) = &top.via {
+        let _ = write!(text, " via {via}");
+    }
+    if let Some(rule) = &top.rule {
+        let _ = write!(text, " by rule {rule}");
+    }
+    let _ = write!(
+        text,
+        " ({} {}). Pass --format json to see each cause in kept_by.",
+        top.count,
+        plural(top.count, "test file", "test files")
+    );
+    text
 }
 
 fn reach_text(reach: &MutationReachSelectionOutput) -> String {

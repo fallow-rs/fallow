@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit_test_reach::TestReachClass;
 use crate::gate_outcomes::GateOutcomes;
 pub use crate::mutation_cache::{
-    MutationCacheOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
-    MutationReachViolation, MutationTestRunFactsOutput,
+    MutationCacheOutput, MutationKeptByOutput, MutationReachSelectionMode,
+    MutationReachSelectionOutput, MutationReachViolation, MutationTestRunFactsOutput,
 };
 pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
