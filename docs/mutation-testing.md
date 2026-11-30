@@ -2644,6 +2644,14 @@ mutant hit, so the dry run gives the probes of each test and the probes
 outside each test (for example while a module loads). The dry run divides
 its test files over the companions; the files of one companion are a share.
 The probes outside each test belong to each test file of the same share.
+Vitest gives these probes for each test file: the probes of a module load
+or a hook go to the file that ran it, and the probes after the last test of
+a file (its last `afterAll` hooks) go to that file too. The setup file of
+the companion takes them in its own `afterAll` hook, which runs last with
+the default `sequence.hooks: "stack"`. With another hook order, or for a
+file with no test that ran, the probes outside each test stay with the
+share. A record that holds the module loads of each file of a large share
+keeps each test file on a change of module code in any module of the share.
 
 The outline of a file sorts its top-level statements into five groups:
 

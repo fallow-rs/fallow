@@ -11,6 +11,7 @@
 //! the oracle proof can run them on older commits.
 
 mod project;
+mod reach_per_file;
 mod read_set;
 mod sequences;
 mod template;

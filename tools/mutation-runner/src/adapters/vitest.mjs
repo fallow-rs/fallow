@@ -909,6 +909,30 @@ const dryRunReport = (testCase, base, directories) => {
   return report.status === "fail" ? { ...report, ...failureFields(testCase, directories) } : report;
 };
 
+const isProbe = (id) => id.startsWith("r");
+
+/**
+ * Moves the reach probes that fired outside each test of one dry-run module
+ * (module loads, `beforeAll` and `afterAll` hooks) to the hits of one test of
+ * the module, so that the record of the file holds the probes of its own
+ * module loads, not the probes of each file of the dry-run share. The probes
+ * after the last test come from the `afterAll` hook of the setup file, which
+ * runs last only with `sequence.hooks: "stack"`. With another hook order, or
+ * with no test that ran, the probes stay static hits of the share, which
+ * holds them for each file of the share. Gives the static hits that stay.
+ */
+const fileStaticProbes = (testModule, entries) => {
+  const statics = entries.flatMap((entry) => entry.staticHits);
+  const carrier = entries.find((entry) => hasRun(entry.report.status));
+  const tail = metaList(testModule.meta(), "fallowTailProbes");
+  if (carrier === undefined || testModule.project.config.sequence?.hooks !== "stack") {
+    return [...statics, ...tail];
+  }
+  const probes = [...statics.filter(isProbe), ...tail];
+  if (probes.length > 0) carrier.hits = [...new Set([...carrier.hits, ...probes])];
+  return statics.filter((id) => !isProbe(id));
+};
+
 /** Reads each test of one dry-run module with its hits, its loaded paths and its report entry. */
 const readDryRunTests = (testModule, file, prefix, directories) => {
   const testCases = [...testModule.children.allTests()];
@@ -1123,7 +1147,6 @@ export const createAdapter = async (init) => {
         moduleId: testModule.moduleId,
         taskId: entry.taskId,
       });
-      for (const id of entry.staticHits) summary.staticHits.add(id);
       if (entry.repeated) summary.duplicates.add(entry.report.test_id);
       // Vitest derives a task id from the file path, the project name and
       // the position of the test in its file, so another companion of the
@@ -1134,6 +1157,7 @@ export const createAdapter = async (init) => {
           : undefined;
       summary.tests.push(index === undefined ? entry.report : { ...entry.report, index });
     }
+    for (const id of fileStaticProbes(testModule, entries)) summary.staticHits.add(id);
     Object.assign(summary.hits, Object.fromEntries(attributeHits(entries)));
     summary.setup[file] = (summary.setup[file] ?? 0) + moduleSetupMs(testModule, entries);
   };

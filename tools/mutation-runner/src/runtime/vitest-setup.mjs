@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, inject, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, inject, vi } from "vitest";
 
 import { installFallowMutation } from "./global.mjs";
 import { RECORD_LIMIT, encodeArgs } from "./replay-value.mjs";
@@ -207,4 +207,18 @@ afterEach(({ task }) => {
   task.meta.fallowLoaded = [...new Set([...requireHook.loaded, ...children.loaded])];
   if (recordArgs) task.meta.fallowArgs = mutation.takeRecords();
   if (freshModules) task.meta.fallowPolluted = pollutedAtStart || workerPolluted();
+});
+
+// The reach probes that fire after the last test of the file, in an
+// `afterAll` hook, belong to this file. Without this hook they would join
+// the first test of the next file of the worker. Vitest runs the `afterAll`
+// hooks of a file in reverse order (`sequence.hooks: "stack"`), so this hook
+// of the setup file runs last. The hook declares no parameter, so Vitest
+// reads no fixtures from it; the file task is the last argument.
+afterAll(function () {
+  const suite = arguments[arguments.length - 1];
+  // Without the file task the probes stay, so they reach a later test.
+  if (suite?.meta === undefined) return;
+  const probes = mutation.takeStaticProbes();
+  if (probes.length > 0) suite.meta.fallowTailProbes = probes;
 });

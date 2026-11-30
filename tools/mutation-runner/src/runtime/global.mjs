@@ -262,6 +262,15 @@ const createRuntime = () => {
       }
       state.running += 1;
     },
+    // Takes the reach probe ids that fired outside each test since the last
+    // finished test, for example in the last `afterAll` hook of a file. A
+    // probe id starts with `r`; a mutant id has only hex digits, and the
+    // mutant ids stay for the next test as before.
+    takeStaticProbes: () => {
+      const probes = [...state.staticHits].filter((id) => id.startsWith("r"));
+      for (const id of probes) state.staticHits.delete(id);
+      return probes;
+    },
     // `seen` stays true after the first test of the file with a hit. A test
     // run of the project reports it next to the hits, so a hit that the
     // attribution lost shows as facts that cannot be true.
