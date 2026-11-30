@@ -826,6 +826,16 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "remix-open-redirect",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("remix-open-redirect", "files", "app/routes/login.ts", false),
+            file!("remix-open-redirect", "files", "package.json", true),
+        ],
+    },
+    RuleExample {
         rule: "resource-amplification",
         args: &[],
         anchor: ExampleAnchor::Line,

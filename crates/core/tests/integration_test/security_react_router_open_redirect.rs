@@ -3,8 +3,9 @@
 //! React Router exports `redirect`, `redirectDocument` and `replace`. Each one
 //! builds a redirect `Response` and accepts an absolute URL, so a non-literal
 //! target in a `loader` or an `action` is an open-redirect candidate. The row
-//! fires only when the project declares `react-router` or `@react-router/dev`,
-//! and only when the callee is the binding of an import from `react-router`.
+//! fires only when the project declares `react-router`, `@react-router/dev` or
+//! `react-router-dom`, and only when the callee is the binding of an import
+//! from `react-router` or `react-router-dom`.
 
 use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding};
@@ -77,6 +78,15 @@ fn local_redirect_and_replace_functions_do_not_fire() {
             .all(|finding| finding.category.as_deref() != Some(CATEGORY)),
         "{findings:#?}"
     );
+}
+
+#[test]
+fn react_router_dom_imports_fire_with_a_non_literal_target() {
+    // `react-router-dom` 7 re-exports `react-router` (#5594).
+    let results = analyze_fixture("security-react-router-dom-open-redirect");
+    assert_one_candidate(&results, "app/routes/login.tsx", "redirect");
+    assert_one_candidate(&results, "app/routes/logout.tsx", "redirectDocument");
+    assert!(findings_on(&results, "app/routes/home.tsx").is_empty());
 }
 
 #[test]
