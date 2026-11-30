@@ -40,6 +40,7 @@ fn text_of(reach: MutationReachSelectionOutput) -> String {
         dry_run_stored: 1,
         not_keyed: Vec::new(),
         reach_selection: Some(reach),
+        test_run: None,
     });
     run_text(&report, &OPTIONS)
 }
