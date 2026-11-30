@@ -2644,14 +2644,21 @@ mutant hit, so the dry run gives the probes of each test and the probes
 outside each test (for example while a module loads). The dry run divides
 its test files over the companions; the files of one companion are a share.
 The probes outside each test belong to each test file of the same share.
-Vitest gives these probes for each test file: the probes of a module load
-or a hook go to the file that ran it, and the probes after the last test of
-a file (its last `afterAll` hooks) go to that file too. The setup file of
-the companion takes them in its own `afterAll` hook, which runs last with
-the default `sequence.hooks: "stack"`. With another hook order, or for a
-file with no test that ran, the probes outside each test stay with the
-share. A record that holds the module loads of each file of a large share
-keeps each test file on a change of module code in any module of the share.
+With Vitest, a test file gets its own probes instead when the companion can
+prove that it has each probe of its run: an `aroundAll` hook of the companion
+setup file takes the probes after `runSuite`, so after the `afterAll` hooks,
+the cleanups that `beforeAll` hooks return and the cleanup of file fixtures,
+and marks the file. The probes of a module load or a hook then go to the
+file that ran it. The share keeps the probes outside each test of a file
+when the Vitest version has no `aroundAll` hook, when `sequence.hooks` is not
+`"stack"`, when `sequence.setupFiles` is `"parallel"` (a project setup file can
+then run after the hook of the companion), and when the runtime of the file
+saw an earlier test file (a pool that keeps its runtime across files can
+keep the modules too). A repeated test (`repeats`) keeps the hits of each
+repetition. A test file with no test that passed gets no record, because a
+file whose tests were all skipped runs no hook that gives its probes. A record
+that holds the module loads of each file of a large share keeps each test
+file on a change of module code in any module of the share.
 
 The outline of a file sorts its top-level statements into five groups:
 

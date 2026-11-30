@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeEach, inject, vi } from "vitest";
+import * as vitest from "vitest";
+import { afterEach, beforeEach, inject, vi } from "vitest";
 
 import { installFallowMutation } from "./global.mjs";
 import { RECORD_LIMIT, encodeArgs } from "./replay-value.mjs";
@@ -180,6 +181,9 @@ const childCoverage = await loadChildCoverage(requireHook.hooksReady);
 
 let pollutedAtStart = null;
 
+/** The list that the meta of `task` holds under `key`, else an empty list. */
+const metaValues = (task, key) => (Array.isArray(task.meta[key]) ? task.meta[key] : []);
+
 beforeEach(() => {
   pollutedAtStart ??= freshModules && workerPolluted();
   const active = activeMutant();
@@ -197,28 +201,40 @@ beforeEach(() => {
 afterEach(({ task }) => {
   const { hits, staticHits, seen } = mutation.finishTest();
   const children = childCoverage?.finishTest() ?? { hits: [], loaded: [] };
-  task.meta.fallowHits = [...new Set([...hits, ...children.hits])];
-  task.meta.fallowStaticHits = staticHits;
+  // `repeats` runs the hooks and the test again on the same task, so each
+  // repetition adds to the values of the earlier ones.
+  const merged = (key, values) => [...new Set([...metaValues(task, key), ...values])];
+  task.meta.fallowHits = merged("fallowHits", [...hits, ...children.hits]);
+  task.meta.fallowStaticHits = merged("fallowStaticHits", staticHits);
   task.meta.fallowSeen = seen;
   // A second `afterEach` of a setup file that runs twice stores empty hits.
   // This flag never goes back to false, so the loss of the hits of this test
   // shows.
   task.meta.fallowSeenTest = task.meta.fallowSeenTest === true || hits.length > 0;
-  task.meta.fallowLoaded = [...new Set([...requireHook.loaded, ...children.loaded])];
+  task.meta.fallowLoaded = merged("fallowLoaded", [...requireHook.loaded, ...children.loaded]);
   if (recordArgs) task.meta.fallowArgs = mutation.takeRecords();
   if (freshModules) task.meta.fallowPolluted = pollutedAtStart || workerPolluted();
 });
 
-// The reach probes that fire after the last test of the file, in an
-// `afterAll` hook, belong to this file. Without this hook they would join
-// the first test of the next file of the worker. Vitest runs the `afterAll`
-// hooks of a file in reverse order (`sequence.hooks: "stack"`), so this hook
-// of the setup file runs last. The hook declares no parameter, so Vitest
-// reads no fixtures from it; the file task is the last argument.
-afterAll(function () {
-  const suite = arguments[arguments.length - 1];
-  // Without the file task the probes stay, so they reach a later test.
-  if (suite?.meta === undefined) return;
-  const probes = mutation.takeStaticProbes();
-  if (probes.length > 0) suite.meta.fallowTailProbes = probes;
-});
+// The reach probes that fire after the last test of the file belong to this
+// file: the `afterAll` hooks, the cleanups that `beforeAll` hooks return and
+// the cleanup of file fixtures. This setup file registers its `aroundAll`
+// hook first, so the part after `runSuite` runs after each of them. The
+// adapter gives a file its own probes only when this hook marked the file
+// task (`fallowOwnProbes`); else the probes outside each test stay with the
+// dry-run share. A Vitest version without `aroundAll` gives no mark. The hook
+// declares no parameter, so Vitest reads no fixtures from it; `runSuite` is
+// the first argument and the file task the last one.
+if (typeof vitest.aroundAll === "function") {
+  vitest.aroundAll(async function () {
+    const runSuite = arguments[0];
+    const suite = arguments[arguments.length - 1];
+    await runSuite();
+    if (suite?.meta === undefined) return;
+    suite.meta.fallowTailProbes = mutation.takeStaticProbes();
+    // A runtime that saw another test file before this one can keep modules
+    // across files, so the module loads of this file can be missing.
+    if (mutation.filesSeen() > 1) suite.meta.fallowSharedState = true;
+    else suite.meta.fallowOwnProbes = true;
+  });
+}

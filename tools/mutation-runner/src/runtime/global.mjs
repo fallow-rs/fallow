@@ -79,6 +79,7 @@ const createRuntime = () => {
     running: 0,
     hits: new Set(),
     staticHits: new Set(),
+    files: 0,
     loopBudget: null,
     loopSpent: 0,
     testStarted: 0,
@@ -252,7 +253,12 @@ const createRuntime = () => {
       state.running = 0;
       state.loopSpent = 0;
       state.seen = false;
+      state.files += 1;
     },
+    // The count of test files that this runtime state saw. Each recorded
+    // dry run starts a fresh worker for each file, so a count above 1 shows
+    // a pool that keeps one runtime, and maybe its modules, across files.
+    filesSeen: () => state.files,
     // A start does not clear `hits`: a concurrent test can still own them.
     // Each finish takes the hits so far, so no hit is lost.
     startTest: () => {

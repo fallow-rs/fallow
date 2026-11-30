@@ -912,20 +912,35 @@ const dryRunReport = (testCase, base, directories) => {
 const isProbe = (id) => id.startsWith("r");
 
 /**
+ * True when the setup file took each reach probe after the last test of the
+ * module, so that the module has each probe of its own run: the `aroundAll`
+ * hook of the setup file marked it, the hooks run in stack order, and the
+ * setup files run one after the other, so the hook of the setup file is the
+ * outer one.
+ */
+const ownsProbes = (testModule) => {
+  const sequence = testModule.project.config.sequence ?? {};
+  return (
+    testModule.meta().fallowOwnProbes === true &&
+    sequence.hooks === "stack" &&
+    sequence.setupFiles !== "parallel"
+  );
+};
+
+/**
  * Moves the reach probes that fired outside each test of one dry-run module
- * (module loads, `beforeAll` and `afterAll` hooks) to the hits of one test of
- * the module, so that the record of the file holds the probes of its own
- * module loads, not the probes of each file of the dry-run share. The probes
- * after the last test come from the `afterAll` hook of the setup file, which
- * runs last only with `sequence.hooks: "stack"`. With another hook order, or
- * with no test that ran, the probes stay static hits of the share, which
- * holds them for each file of the share. Gives the static hits that stay.
+ * (module loads, hooks, cleanups) to the hits of one test of the module, so
+ * that the record of the file holds the probes of its own run, not the
+ * probes of each file of the dry-run share. When the module does not own
+ * each of its probes (see `ownsProbes`), or no test of it ran, the probes
+ * stay static hits of the share, which holds them for each file of the
+ * share. Gives the static hits that stay.
  */
 const fileStaticProbes = (testModule, entries) => {
   const statics = entries.flatMap((entry) => entry.staticHits);
   const carrier = entries.find((entry) => hasRun(entry.report.status));
   const tail = metaList(testModule.meta(), "fallowTailProbes");
-  if (carrier === undefined || testModule.project.config.sequence?.hooks !== "stack") {
+  if (carrier === undefined || !ownsProbes(testModule)) {
     return [...statics, ...tail];
   }
   const probes = [...statics.filter(isProbe), ...tail];
