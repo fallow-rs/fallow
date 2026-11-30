@@ -372,6 +372,15 @@ score:
 fallow health --type-aware --type-coupling --format json --quiet
 ```
 
+`fallow health --type-aware` without a section flag also includes type
+coupling. The bare `fallow --type-aware` run includes it when health runs.
+With dead code in the same run, the coupling query goes into the same
+companion batch as the dead-code queries, so each project gets one Program
+build. The combined JSON gives the report at
+`_meta.health.type_aware.type_coupling`. When dead code runs,
+`_meta.check.type_aware.type_coupling` also has it. The bare run has no
+`--type-coupling` flag.
+
 A type-coupling result is one report for the whole project, so it can carry up
 to 10,000 evidence items. Symbol, impact, and API-surface results keep the
 limit of 40 items. Above the limit, the report is `partial` with the

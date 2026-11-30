@@ -191,3 +191,118 @@ fn health_type_coupling_human_scope_names_the_api_entry_point_count() {
         output.stdout
     );
 }
+
+fn combined_json(args: &[&str]) -> serde_json::Value {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_wide_coupling_project(dir.path());
+    let root = dir.path().to_string_lossy().to_string();
+    let mut full = vec![
+        "--root",
+        &root,
+        "--type-aware",
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    full.extend_from_slice(args);
+    let output = run_fallow_raw_with_type_aware_sidecar(&full);
+    assert!(output.code <= 1, "stderr: {}", output.stderr);
+    parse_json(&output)
+}
+
+/// A combined run without dead code computes type coupling for health. The
+/// JSON output must carry that report, as the human output does (#5585).
+#[test]
+fn combined_health_only_json_carries_the_type_coupling_report() {
+    let json = combined_json(&["--only", "health"]);
+
+    let health = &json["_meta"]["health"]["type_aware"];
+    let coupling = &health["type_coupling"];
+    assert_eq!(coupling["status"], "complete", "{json}");
+    assert_eq!(health["required_completeness"], "best-effort", "{json}");
+    assert_eq!(coupling["summary"]["api_entry_point_count"], 1, "{json}");
+}
+
+/// With dead code and health, the health section reports the coupling result
+/// of the shared dead-code batch, and dead code keeps its full metadata.
+#[test]
+fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
+    let json = combined_json(&["--only", "dead-code,health"]);
+
+    let health = &json["_meta"]["health"]["type_aware"];
+    assert_eq!(health["type_coupling"]["status"], "complete", "{json}");
+    let queries = health["queries"].as_array().unwrap();
+    assert!(!queries.is_empty(), "{json}");
+    assert!(
+        queries
+            .iter()
+            .all(|query| query["capability"] == "type-coupling"),
+        "{json}"
+    );
+    assert_eq!(
+        json["_meta"]["check"]["type_aware"]["type_coupling"]["status"], "complete",
+        "{json}"
+    );
+}
+
+/// Dead code and type coupling in one combined run use one companion process,
+/// so each TypeScript project gets one Program build (#5585).
+#[cfg(unix)]
+#[test]
+fn combined_dead_code_and_type_coupling_start_one_companion_process() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("temp project");
+    let project = dir.path().join("project");
+    write_wide_coupling_project(&project);
+    let sidecar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
+    let starts = dir.path().join("starts.log");
+    let wrapper = dir.path().join("count-starts.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho start >> '{}'\nexec '{}' \"$@\"\n",
+            starts.display(),
+            sidecar.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = crate::common::type_aware_sidecar_command(&[
+        "--root",
+        &project.to_string_lossy(),
+        "--type-aware",
+        "--only",
+        "dead-code,health",
+        "--format",
+        "json",
+        "--quiet",
+    ])
+    .env("FALLOW_TYPE_AWARE_BIN", &wrapper)
+    .output()
+    .unwrap();
+    let output = crate::common::CommandOutput::from_process(output);
+    assert!(output.code <= 1, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(
+        json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
+        "{json}"
+    );
+    let starts = std::fs::read_to_string(&starts).unwrap();
+    assert_eq!(starts.lines().count(), 1, "companion starts: {starts}");
+}
+
+/// The CI templates gate `--type-aware-require complete` on the
+/// `required_completeness` field. A health-only combined run must carry the
+/// policy that the run resolved.
+#[test]
+fn combined_health_only_json_names_the_required_completeness() {
+    let json = combined_json(&["--only", "health", "--type-aware-require", "complete"]);
+
+    assert_eq!(
+        json["_meta"]["health"]["type_aware"]["required_completeness"], "complete",
+        "{json}"
+    );
+}

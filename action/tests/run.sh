@@ -755,6 +755,10 @@ case "$*" in
       printf '%s\n' '{"total_issues":0,"_meta":{"type_aware":{"identity":{"completeness":"partial"},"queries":[]}}}'
       exit 1
     fi
+    if [ "${MOCK_TYPE_AWARE_HEALTH_ONLY:-false}" = "true" ]; then
+      printf '%s\n' '{"total_issues":0,"_meta":{"health":{"type_aware":{"required_completeness":"complete","identity":{"completeness":"complete"},"queries":[]}}}}'
+      exit 0
+    fi
     printf '%s\n' '{"total_issues":0,"_meta":{"type_aware":{"identity":{"completeness":"complete"},"queries":[]}}}'
     ;;
   *)
@@ -963,6 +967,29 @@ else
   fail "analyze: complete policy fails partial semantic output with zero findings" "expected exit 1, got $cmd_status"
 fi
 assert_contains "$OUT" "Type-aware completeness gate failed" "analyze: completeness failure is explicit"
+
+TYPE_AWARE_HEALTH_WORK="$ANALYZE_TMP/type-aware-health-only"
+mkdir -p "$TYPE_AWARE_HEALTH_WORK"
+OUT=$(
+  cd "$TYPE_AWARE_HEALTH_WORK" || exit 1
+  PATH="$ANALYZE_TMP/bin:$PATH" \
+    GITHUB_OUTPUT="$ANALYZE_TMP/type-aware-health-only-output" \
+    INPUT_ROOT="." \
+    INPUT_COMMAND="" \
+    INPUT_FORMAT="json" \
+    INPUT_AUTO_CHANGED_SINCE="false" \
+    INPUT_TYPE_AWARE="true" \
+    INPUT_TYPE_AWARE_REQUIRE="complete" \
+    MOCK_TYPE_AWARE_HEALTH_ONLY="true" \
+    bash "$DIR/../scripts/analyze.sh" 2>&1
+)
+cmd_status=$?
+if [ "$cmd_status" -eq 0 ]; then
+  pass "analyze: a complete health-only combined run exits 0"
+else
+  fail "analyze: a complete health-only combined run exits 0" "expected exit 0, got $cmd_status"
+fi
+assert_not_contains "$OUT" "Type-aware completeness gate failed" "analyze: a complete health-only combined run passes the completeness gate"
 
 # Audit verdict + gate are emitted to GITHUB_OUTPUT for the Check threshold step.
 # Without this, the threshold step gates on raw introduced count, re-introducing

@@ -1078,6 +1078,9 @@ fn build_combined_json_output(
         type_aware: input
             .check_result
             .and_then(|result| result.type_aware_meta.clone()),
+        health_type_aware: input
+            .health_result
+            .and_then(|result| result.type_aware_meta.clone()),
         workspace_diagnostics,
         next_steps,
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),

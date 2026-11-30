@@ -1208,6 +1208,7 @@ if ! jq -e --arg requested "${INPUT_TYPE_AWARE_REQUIRE:-}" '
     (
       ._meta.type_aware
       // ._meta.check.type_aware
+      // ._meta.health.type_aware
       // .check._meta.type_aware
       // .dead_code._meta.type_aware
       // null
