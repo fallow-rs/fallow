@@ -308,7 +308,13 @@ jobs:
               echo "A run with reach selection dropped a test file that it needs. File an issue with the smallest project below, and add it to \`REGRESSIONS\` when you fix the rule:"
               echo
               echo '```text'
-              sed -n '/panicked at/,$p' reach-seeds.log | head -300
+              sed -n '/seeds failed:/,$p' reach-seeds.log | head -400
+              echo '```'
+            elif grep -q 'seeds failed:' reach-seeds.log; then
+              echo "A generated project is broken: the generator or the oracle is wrong, not the rule. The failing seeds:"
+              echo
+              echo '```text'
+              sed -n '/seeds failed:/,$p' reach-seeds.log | head -400
               echo '```'
             else
               echo "The run failed before it compared a project. Read the log of this step."

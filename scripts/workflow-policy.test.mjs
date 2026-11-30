@@ -242,6 +242,47 @@ test("the oracle seeds workflow runs the mutation result cache seeds with the re
   );
 });
 
+test("the oracle seeds workflow runs the reach selection differential seeds", () => {
+  const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
+  const oracle = readFileSync("crates/api/src/mutation/cache_model/reach_differential.rs", "utf8");
+  const job = indentedBlock(workflow, "mutation-cache-model-seeds", 2);
+  const step = job.slice(
+    job.indexOf("Run the wide seed range of the reach selection differential"),
+  );
+
+  assert.match(
+    step,
+    /if: \$\{\{ !cancelled\(\) \}\}/,
+    "a failure of the cache model seeds does not hide this run",
+  );
+  assert.match(step, /FALLOW_MUTATION_E2E_REQUIRED: '1'/, "a missing runner fails the run");
+  assert.match(oracle, /#\[ignore = [^\]]*\]\nfn reach_seed_sweep\(\)/);
+  assert.match(oracle, /"FALLOW_MUTATION_REACH_MODEL_SEEDS"/);
+  assert.match(oracle, /"FALLOW_MUTATION_REACH_MODEL_SEED_START"/);
+  assert.match(
+    oracle,
+    /seeds failed:/,
+    "the summary excerpt starts at the list of each failing seed",
+  );
+  assert.match(
+    step,
+    /mutation::cache_model::reach_differential::reach_seed_sweep[\s\S]*-- --ignored --exact/,
+  );
+  assert.match(step, /export FALLOW_MUTATION_REACH_MODEL_SEEDS=/);
+  assert.match(step, /export FALLOW_MUTATION_REACH_MODEL_SEED_START=/);
+  assert.match(
+    step,
+    /seeds failed:[\s\S]*GITHUB_STEP_SUMMARY/,
+    "a failure prints each failing seed",
+  );
+  assert.match(step, /exit "\$status"/);
+  assert.doesNotMatch(
+    readWorkflow(".github/workflows/ci.yml"),
+    /reach_seed_sweep|FALLOW_MUTATION_REACH_MODEL_SEEDS/,
+    "pull request CI keeps the fixed seeds",
+  );
+});
+
 test("the oracle seeds workflow runs the permutation oracle seeds", () => {
   const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
   const oracle = readFileSync("crates/cli/tests/integration/permutation/oracle.rs", "utf8");

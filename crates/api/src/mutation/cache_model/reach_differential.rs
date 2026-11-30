@@ -15,7 +15,10 @@
 //! no mutant of it. A mutant that runs while a module loads (a static
 //! mutant) runs in each test file that loads the module, so for such a
 //! mutant a dropped file must not kill it. Each mutant has the same status
-//! in both runs.
+//! in both runs, where a kill and a timeout count as the same verdict.
+//!
+//! Each run mutates `src/core.ts` only. A wrong drop that changes only the
+//! verdict of a mutant of another module stays out of view.
 //!
 //! PR CI runs [`PR_SEEDS`] and the named projects of [`REGRESSIONS`]. For a
 //! wide search, set `FALLOW_MUTATION_REACH_MODEL_SEEDS=<count>` and run the
@@ -204,6 +207,24 @@ impl Verdict {
     }
 }
 
+/// The verdict of runs that agree, with the counts of the selection.
+fn agree(dropped: usize, selection: fallow_output::MutationReachSelectionOutput) -> Verdict {
+    Verdict::Agree {
+        dropped,
+        kept: selection.kept,
+        kept_by: selection
+            .kept_by
+            .iter()
+            .map(|cause| {
+                format!(
+                    "{} {} {:?} via {:?} rule {:?}",
+                    cause.reason, cause.file, cause.name, cause.via, cause.rule
+                )
+            })
+            .collect(),
+    }
+}
+
 /// Runs the three runs of `spec` and compares them.
 fn check(vitest: &Path, spec: &Spec) -> Verdict {
     let (before, after) = (spec.files(0), spec.files(1));
@@ -239,11 +260,16 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
         Ok(report) => report,
         Err(error) => return Verdict::Broken(format!("full run: {error}")),
     };
-    let selection = on
+    let Some(selection) = on
         .cache
         .as_ref()
         .and_then(|cache| cache.reach_selection.clone())
-        .unwrap_or_else(|| panic!("the run with reach selection has no selection"));
+        .filter(|selection| selection.disabled.is_none())
+    else {
+        return Verdict::Broken(
+            "the run with reach selection has no selection or a disabled one".to_owned(),
+        );
+    };
     let dropped: BTreeSet<String> = selection.dropped_files.iter().cloned().collect();
     let failing: BTreeSet<String> = full
         .baseline_failures
@@ -285,20 +311,7 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
     }
     let mut problems = problems(&dropped, &failing, &on, &full);
     if problems.is_empty() {
-        Verdict::Agree {
-            dropped: dropped.len(),
-            kept: selection.kept,
-            kept_by: selection
-                .kept_by
-                .iter()
-                .map(|cause| {
-                    format!(
-                        "{} {} {:?} via {:?} rule {:?}",
-                        cause.reason, cause.file, cause.name, cause.via, cause.rule
-                    )
-                })
-                .collect(),
-        }
+        agree(dropped.len(), selection)
     } else {
         let _ = writeln!(
             problems,
@@ -307,6 +320,19 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
         );
         Verdict::Differ(problems)
     }
+}
+
+/// True when two statuses give the same verdict. A timeout and a kill both
+/// detect the mutant, and the test time under load decides which one a run
+/// gives. A survivor against a timeout stays a difference: a dropped test
+/// file can be the test that hangs on the mutant.
+fn same_verdict(left: MutantStatus, right: MutantStatus) -> bool {
+    left == right
+        || matches!(
+            (left, right),
+            (MutantStatus::Killed, MutantStatus::Timeout)
+                | (MutantStatus::Timeout, MutantStatus::Killed)
+        )
 }
 
 /// The oracle: each dropped test file that fails in the full run, covers a
@@ -340,7 +366,7 @@ fn problems(
             );
         }
         match on.get(id) {
-            Some(other) if other.status != mutant.status => {
+            Some(other) if !same_verdict(other.status, mutant.status) => {
                 let _ = writeln!(
                     problems,
                     "mutant {id} ({}) is {:?} with reach selection and {:?} in the full run",
@@ -434,25 +460,57 @@ fn describe(spec: &Spec) -> String {
     text
 }
 
-/// Checks `spec`. A difference panics with the smallest project that
-/// still differs.
-fn assert_agree(vitest: &Path, name: &str, spec: &Spec) {
+/// The failure text of `spec`, or `None` when the runs agree. With
+/// `minimize`, the text of a difference also gives the smallest project that
+/// still differs. A minimization runs up to about a hundred checks.
+fn failure(vitest: &Path, name: &str, spec: &Spec, minimize: bool) -> Option<String> {
     match check(vitest, spec) {
-        Verdict::Agree { .. } => {}
-        Verdict::Broken(error) => panic!("{name}: {error}\n{}", describe(spec)),
+        Verdict::Agree { .. } => None,
+        Verdict::Broken(error) => Some(format!("{name}: BROKEN: {error}\n{}", describe(spec))),
+        Verdict::Differ(problems) if !minimize => Some(format!(
+            "{name}: the run with reach selection differs from the full run:\n{problems}\n{}",
+            describe(spec)
+        )),
         Verdict::Differ(problems) => {
-            let small = minimize(vitest, spec);
+            let small = self::minimize(vitest, spec);
             let small_problems = match check(vitest, &small) {
                 Verdict::Differ(problems) => problems,
                 other => other.summary(),
             };
-            panic!(
+            Some(format!(
                 "{name}: the run with reach selection differs from the full run:\n{problems}\nThe smallest project that differs:\n{small_problems}\n{}",
                 describe(&small)
-            );
+            ))
         }
     }
 }
+
+/// Checks `spec`. A difference panics with the smallest project that
+/// still differs.
+fn assert_agree(vitest: &Path, name: &str, spec: &Spec) {
+    if let Some(text) = failure(vitest, name, spec, true) {
+        panic!("{text}");
+    }
+}
+
+/// The text of a panic payload: a `panic!` with arguments gives a
+/// `String`, and a literal message or an `expect` gives a `&str`.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+        .unwrap_or_else(|| "the check panicked with a value that is not text".to_owned())
+}
+
+/// The count of failing seeds that a seed run minimizes. The other failing
+/// seeds print the whole project, so one wrong rule cannot spend the time of
+/// the scheduled job on minimization.
+const MINIMIZED_FAILURES: usize = 2;
 
 /// A named project that shows one known wrong drop when the fix of the
 /// rule is taken out.
@@ -544,11 +602,13 @@ const BRIDGE_TEST: &str = "import { expect, test } from \"vitest\";\nimport { vi
 
 /// The projects of the known wrong drops. Each one fails when the fix of its
 /// pull request is taken out. Five known wrong drops have no project, because
-/// they cannot show under Vitest: module-level `this`, an alias of
-/// `createRequire` and a `declare` binding of `require` need a CommonJS
-/// output, an alias of `Function` reaches a module only through a native
-/// `import()` outside the Vitest module runner, and Vitest gives the first
-/// of two `export *` names with no error (#5530).
+/// they cannot show under Vitest:
+///
+/// - module-level `this`, an alias of `createRequire` and a `declare`
+///   binding of `require` need a CommonJS output;
+/// - an alias of `Function` reaches a module only through a native
+///   `import()`, outside the Vitest module runner;
+/// - Vitest gives the first of two `export *` names with no error (#5530).
 const REGRESSIONS: &[Regression] = &[
     Regression {
         name: "this in a call of a namespace member",
@@ -680,26 +740,93 @@ fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
     let Some(vitest) = vitest_package() else {
         return;
     };
-    let failures: Vec<String> = seeds
-        .into_iter()
-        .filter_map(|seed| {
-            let spec = reach_gen::generate(seed);
-            std::panic::catch_unwind(|| assert_agree(&vitest, &format!("seed {seed:#x}"), &spec))
-                .err()
-                .map(|panic| {
-                    panic
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .unwrap_or_else(|| format!("seed {seed:#x}: the check panicked"))
-                })
-        })
-        .collect();
+    let mut failures: Vec<String> = Vec::new();
+    for seed in seeds {
+        let spec = reach_gen::generate(seed);
+        let name = format!("seed {seed:#x}");
+        let minimize = failures.len() < MINIMIZED_FAILURES;
+        match std::panic::catch_unwind(|| failure(&vitest, &name, &spec, minimize)) {
+            Ok(None) => {}
+            Ok(Some(text)) => failures.push(text),
+            Err(payload) => failures.push(format!("{name}: {}", panic_text(&*payload))),
+        }
+    }
     assert!(
         failures.is_empty(),
         "{} seeds failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+fn mutant(status: MutantStatus, covering: &[&str]) -> Mutant {
+    Mutant {
+        status,
+        at_load: false,
+        covering: covering.iter().map(|file| (*file).to_owned()).collect(),
+        killing: BTreeSet::new(),
+        label: "src/core.ts:1".to_owned(),
+    }
+}
+
+#[test]
+fn a_kill_against_a_timeout_is_no_difference_but_a_survivor_is() {
+    let full = BTreeMap::from([
+        (
+            "a".to_owned(),
+            mutant(MutantStatus::Killed, &["test/a.test.ts"]),
+        ),
+        (
+            "b".to_owned(),
+            mutant(MutantStatus::Timeout, &["test/a.test.ts"]),
+        ),
+    ]);
+    let none = BTreeSet::new();
+    let on = BTreeMap::from([
+        (
+            "a".to_owned(),
+            mutant(MutantStatus::Timeout, &["test/a.test.ts"]),
+        ),
+        (
+            "b".to_owned(),
+            mutant(MutantStatus::Killed, &["test/a.test.ts"]),
+        ),
+    ]);
+    assert_eq!(problems(&none, &none, &on, &full), "");
+    let on = BTreeMap::from([
+        (
+            "a".to_owned(),
+            mutant(MutantStatus::Killed, &["test/a.test.ts"]),
+        ),
+        (
+            "b".to_owned(),
+            mutant(MutantStatus::Survived, &["test/a.test.ts"]),
+        ),
+    ]);
+    let text = problems(&none, &none, &on, &full);
+    assert!(text.contains("mutant b"), "{text}");
+}
+
+#[test]
+fn a_dropped_file_that_covers_a_mutant_is_a_difference() {
+    let full = BTreeMap::from([(
+        "a".to_owned(),
+        mutant(MutantStatus::Killed, &["test/a.test.ts"]),
+    )]);
+    let dropped = BTreeSet::from(["test/a.test.ts".to_owned()]);
+    let text = problems(&dropped, &BTreeSet::new(), &full, &full);
+    assert!(
+        text.contains("dropped test file test/a.test.ts covers mutant a"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_panic_gives_its_text_also_for_a_literal_message() {
+    let literal = std::panic::catch_unwind(|| panic!("a literal")).unwrap_err();
+    assert_eq!(panic_text(&*literal), "a literal");
+    let formatted = std::panic::catch_unwind(|| panic!("{} text", "a formatted")).unwrap_err();
+    assert_eq!(panic_text(&*formatted), "a formatted text");
 }
 
 /// Each seed of [`PR_SEEDS`] keeps the reader shape that makes it fail when
