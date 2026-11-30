@@ -28,6 +28,7 @@ use retry_set::{
 };
 
 mod adopt;
+mod attempt;
 mod check_parts;
 mod classification;
 pub mod clock;
@@ -37,6 +38,7 @@ mod dry_phase;
 mod dry_store;
 mod issues;
 mod kill_order;
+mod loop_rest;
 mod time_cap;
 mod timeout_check;
 pub use time_cap::CappedMutant;
@@ -50,7 +52,7 @@ pub mod targets;
 mod window;
 mod worker_checks;
 use adopt::{Proven, TestIndex};
-use classification::{attempt_record, is_load_kill, kill_kind, matrix_evidence};
+use classification::{attempt_record, is_load_kill};
 use dry_facts::{DryRunFacts, covering_tests, read_dry_run, record_dry_run, reported_duplicates};
 use dry_phase::{WarmLink, checked_jobs, holds, no_coverage_for_all, read_dry_phase, shutdown_all};
 pub use dry_store::StoredTest;
@@ -60,7 +62,7 @@ use issues::{no_covering_test_message, static_map_miss_issue, undiscovered_issue
 use targets::{
     TargetFiles, check_targets, config_targets, confirmed_kill, job_targets, retries_unique_kill,
 };
-use window::{loop_budget_ms, round_ms, scaled_ms, settles_loop_timeout, timeout_ms};
+use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
@@ -487,65 +489,10 @@ struct Attempt {
     /// A failed control run or a loop timeout of a short job decided the
     /// status, so a retry in a new companion cannot change it.
     settled: bool,
-}
-
-impl Attempt {
-    fn runtime_error(job: &Job, message: String, stderr_tail: Option<String>) -> Self {
-        Self {
-            status: MutantStatus::RuntimeError,
-            killed_by: None,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            duration_ms: None,
-            failure_kind: None,
-            issue: Some(ScheduleIssue {
-                code: "runtime-error",
-                message,
-                mutant_id: Some(job.id.clone()),
-                stderr_tail,
-            }),
-            dropped_tests: Vec::new(),
-            settled: false,
-        }
-    }
-
-    /// Each covering test failed in a control run, so no test covers the
-    /// mutant. The same rule as a self-check drop: `no_coverage`, no retry.
-    const fn uncovered(dropped_tests: Vec<String>) -> Self {
-        Self {
-            status: MutantStatus::NoCoverage,
-            killed_by: None,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            duration_ms: None,
-            failure_kind: None,
-            issue: None,
-            dropped_tests,
-            settled: true,
-        }
-    }
-
-    const fn decided(
-        status: MutantStatus,
-        killed_by: Option<String>,
-        duration_ms: Option<u64>,
-    ) -> Self {
-        let failure_kind = match status {
-            MutantStatus::Timeout => Some(MutantFailureKind::Timeout),
-            _ => None,
-        };
-        Self {
-            status,
-            killed_by,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            duration_ms,
-            failure_kind,
-            issue: None,
-            dropped_tests: Vec::new(),
-            settled: false,
-        }
-    }
+    /// The watchdog ended the run before it gave a result. Only the doubled
+    /// retry can then tell host load from a hang, so no load check settles
+    /// the timeout (issue #5528).
+    no_result: bool,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -685,27 +632,15 @@ impl<'a> Worker<'a> {
             ));
         };
         let mut load_kill = false;
+        let mut loop_rest = Vec::new();
         let mut attempt = match link.request(&request, watchdog) {
             Ok(Response::Run(result)) => match self.memo.modes.classified(job, &tests, &result) {
                 Ok((status, killed_by)) => {
                     load_kill = is_load_kill(&result, status, killed_by.as_ref());
-                    let kind = kill_kind(&result, status, killed_by.as_deref());
-                    let decided = Attempt::decided(status, killed_by, round_ms(result.duration_ms));
-                    let (killing_tests, kill_matrix_complete) = if bail {
-                        (Vec::new(), false)
-                    } else {
-                        matrix_evidence(&tests, &result)
-                    };
-                    Attempt {
-                        killing_tests,
-                        kill_matrix_complete: kill_matrix_complete && dropped_tests.is_empty(),
-                        failure_kind: kind.or(decided.failure_kind),
-                        settled: status == MutantStatus::Timeout
-                            && result.loop_timeout
-                            && job.loop_settles
-                            && settles_loop_timeout(job.loop_budget_ms),
-                        ..decided
+                    if bail && status == MutantStatus::Timeout {
+                        loop_rest = loop_rest::unrun_after_loop(&tests, &result);
                     }
+                    Attempt::of_run(job, &tests, &result, (status, killed_by), bail)
                 }
                 Err(reason) => {
                     self.reset();
@@ -718,7 +653,10 @@ impl<'a> Worker<'a> {
             }
             Err(LinkFault::Timeout) => {
                 self.reset();
-                Attempt::decided(MutantStatus::Timeout, None, Some(job.watchdog_ms()))
+                Attempt {
+                    no_result: true,
+                    ..Attempt::decided(MutantStatus::Timeout, None, Some(job.watchdog_ms()))
+                }
             }
             Err(fault) => {
                 let tail = fault.stderr_tail().map(str::to_owned);
@@ -726,7 +664,9 @@ impl<'a> Worker<'a> {
                 Attempt::runtime_error(job, fault.to_string(), tail)
             }
         };
+        attempt.kill_matrix_complete &= dropped_tests.is_empty();
         attempt.dropped_tests = dropped_tests;
+        let attempt = self.check_unrun_after_loop((job, caps), &loop_rest, worker_mode, attempt);
         if job.static_mutant && !caps.fresh_modules_per_run && self.link.is_some() {
             self.reload();
         }

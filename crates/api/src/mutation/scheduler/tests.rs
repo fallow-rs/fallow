@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
 use super::super::protocol::{DryTest, Reloaded, RemoteError, RunTest, UnhandledError};
+use super::classification::kill_kind;
 use super::clock::{Clock, SystemClock};
 use super::control::split_control_run_failure;
 use super::*;
@@ -839,15 +840,40 @@ fn a_watchdog_timeout_is_timeout_and_the_next_mutant_gets_a_new_companion() {
     );
 }
 
-/// A `timeout` result that the loop budget of the request decided.
-fn loop_timeout(run: &RunRequest) -> Response {
+/// A `timeout` result that the loop budget of the request decided. The
+/// first `ran` tests of the request have a result: the first one failed
+/// through the loop budget, and the others passed.
+fn loop_timeout_after(run: &RunRequest, ran: usize) -> Response {
     let Response::Run(result) = run_result(run, RunStatus::Timeout, None) else {
         unreachable!("run_result gives a run response")
     };
+    let tests: Vec<RunTest> = run
+        .test_ids
+        .iter()
+        .take(ran)
+        .enumerate()
+        .map(|(index, test)| RunTest {
+            test_id: test.clone(),
+            status: if index == 0 {
+                TestStatus::Fail
+            } else {
+                TestStatus::Pass
+            },
+            failure_kind: (index == 0).then(|| "timeout".to_owned()),
+            message: None,
+        })
+        .collect();
     Response::Run(RunResult {
         loop_timeout: true,
+        tests_executed: tests.len(),
+        tests,
         ..result
     })
+}
+
+/// A loop timeout of a run in which each requested test ran.
+fn loop_timeout(run: &RunRequest) -> Response {
+    loop_timeout_after(run, run.test_ids.len())
 }
 
 #[test]
@@ -861,6 +887,59 @@ fn a_loop_timeout_of_short_covering_tests_gets_no_retry() {
         1,
         "the loop budget of 102 ms of tests counts thread CPU time, so host load cannot reach it"
     );
+}
+
+/// m2 is covered by t1 and t2. A run of both tests stops at the loop
+/// timeout of t2 before t1 runs. t1 kills m2 when it runs (issue #5528).
+fn loop_timeout_before_the_killer(run: &RunRequest) -> Response {
+    if run.test_ids == [tid("t1")] {
+        return run_result(run, RunStatus::Killed, Some(&tid("t1")));
+    }
+    let mut reordered = run.clone();
+    reordered.test_ids.reverse();
+    loop_timeout_after(&reordered, 1)
+}
+
+#[test]
+fn a_loop_timeout_that_stopped_a_killing_test_is_a_kill() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| Ok(loop_timeout_before_the_killer(run)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(
+        outcome.results["m2"].killed_by.as_deref(),
+        Some(tid("t1").as_str())
+    );
+    let runs = spawner.runs();
+    assert_eq!(runs.len(), 2, "one run of the unrun test, no retry");
+    let (_, rest) = &runs[1];
+    assert_eq!(rest.test_ids, vec![tid("t1")]);
+    assert_eq!(rest.mutant_id.as_deref(), Some("m2"));
+    assert_eq!(rest.loop_budget_ms, runs[0].1.loop_budget_ms);
+    assert_eq!(rest.worker_mode, runs[0].1.worker_mode);
+    assert!(rest.bail);
+}
+
+#[test]
+fn a_loop_timeout_stays_settled_when_the_unrun_tests_do_not_kill() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| {
+            Ok(if run.test_ids.len() == 1 {
+                run_result(run, RunStatus::Survived, None)
+            } else {
+                loop_timeout_after(run, 1)
+            })
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Timeout);
+    assert!(!outcome.results["m2"].retried);
+    let runs = spawner.runs();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].1.test_ids, vec![tid("t2")]);
 }
 
 #[test]
@@ -3201,6 +3280,51 @@ fn a_companion_restarted_for_a_static_mutant_dry_runs_only_the_files_of_the_muta
     let runs = spawner.runs();
     assert_eq!(runs[1].0, 1);
     assert_eq!(runs[1].1.test_ids, vec![tid("t1")]);
+}
+
+/// A static mutant on a companion without fresh modules for each run needs
+/// a restart before the run of its unrun tests. The worker then keeps the
+/// loop timeout, because a new companion can take tests that a control run
+/// must prove first.
+#[test]
+fn a_loop_timeout_keeps_its_status_when_the_reload_stops_the_companion() {
+    let caps = Capabilities {
+        fresh_modules_per_run: false,
+        ..VITEST_CAPS
+    };
+    let spawner = FakeSpawner::new(move |_, request| match request {
+        Request::Init(_) => Ok(ready(caps, "4.1.11")),
+        Request::DryRun { .. } => Ok(Response::DryRun(two_file_dry())),
+        Request::Run(run) if run.test_ids.len() == 1 => {
+            Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0])))
+        }
+        Request::Run(run) => Ok(loop_timeout_after(run, 1)),
+        Request::Reload => Ok(Response::Reloaded(Reloaded {
+            method: ReloadMethod::RestartRequired,
+        })),
+        Request::Shutdown
+        | Request::Replay(_)
+        | Request::Record { .. }
+        | Request::Adopt(_)
+        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+    });
+    let mut plan = two_file_plan(&[("m_a", "src/a.ts")]);
+    plan.file_test_files.insert(
+        "src/a.ts".to_owned(),
+        vec!["test/a.test.ts".to_owned(), "test/b.test.ts".to_owned()],
+    );
+    let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m_a"), MutantStatus::Timeout);
+    let runs = spawner.runs();
+    assert_eq!(
+        runs[0].1.test_ids.len(),
+        2,
+        "both files cover the static mutant"
+    );
+    assert!(
+        runs.iter().all(|(_, run)| run.test_ids.len() == 2),
+        "no run of the unrun test after the restart"
+    );
 }
 
 #[test]

@@ -252,6 +252,39 @@ fn a_taken_test_that_fails_in_the_control_run_leaves_the_companion() {
     assert_ne!(outcome.results["m3"].killed_by.as_ref(), Some(dropped[0]));
 }
 
+/// A watchdog timeout gets the doubled retry, also when the control run of
+/// the taken tests leaves a new companion that could run the load check
+/// (issue #5528).
+#[test]
+fn a_watchdog_timeout_keeps_the_doubled_retry_after_a_new_companion_takes_the_tests() {
+    let taken = Taken::default();
+    let took = Arc::clone(&taken);
+    let base = adopt_spawner(ADOPT_CAPS, RunStatus::Survived, &taken);
+    let script = Arc::clone(&base.script);
+    let spawner = FakeSpawner {
+        script: Arc::new(move |index, request| {
+            let took_any = took
+                .lock()
+                .expect("taken")
+                .get(&index)
+                .is_some_and(|ids| !ids.is_empty());
+            match request {
+                Request::Run(run) if run.mutant_id.is_some() && took_any => Err(LinkFault::Timeout),
+                _ => script(index, request),
+            }
+        }),
+        ..base
+    }
+    .with_control(|_, run| Ok(passing_control(run)));
+    let outcome = run_schedule(&spawner, &adopt_plan(&["m1", "m3"]), &config(2)).expect("run");
+
+    assert_eq!(status(&outcome, "m3"), MutantStatus::Timeout);
+    assert!(
+        outcome.results["m3"].retried,
+        "a fast control run does not settle a timeout with no run result"
+    );
+}
+
 #[test]
 fn a_watchdog_timeout_of_a_taken_test_counts_only_after_a_control_run_in_a_new_companion() {
     let taken = Taken::default();

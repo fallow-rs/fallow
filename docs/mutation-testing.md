@@ -1077,6 +1077,12 @@ stays alive, so the next mutant needs no new companion and no new dry run.
   `loop_budget_ms` is more than 500 ms and at most 800 ms. The budget is
   then at least four times the CPU time that the tests need, and host load
   does not use it. Each other timeout gets the load check.
+- A loop timeout with bail stops the run before its other tests run. A
+  test of another file can kill the same mutant, and the runner can order
+  the files differently from run to run. After a loop timeout, the worker
+  runs the tests that did not run, with the same mutant and limits. A kill
+  of that run makes the mutant `killed`. Any other result keeps the loop
+  timeout (issue #5528).
 
 The load check runs after each other timeout of the first pass that has a
 `run_result` (issue #5527). A test that waits (a promise that never
@@ -1095,8 +1101,9 @@ and with bail:
   doubled retry could give `killed`. Both count as detected.
 - A slower control run, a control run that does not pass, and a control
   run with no result keep the doubled retry.
-- A timeout from the watchdog gets no check, because the watchdog stopped
-  the companion. It keeps the doubled retry.
+- A timeout from the watchdog gets no check, also when a new companion is
+  ready after it. A fast control run does not show that the mutant run
+  needed more than the watchdog time. It keeps the doubled retry.
 - The retry phase runs no check: a retry is the last attempt of a mutant.
   After the time budget, a timeout gets no check and keeps its first
   status, as before.
