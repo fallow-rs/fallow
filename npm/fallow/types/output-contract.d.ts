@@ -22746,6 +22746,12 @@ not_keyed: string[]
  * Absent when the run does not select by reach.
  */
 reach_selection?: (MutationReachSelectionOutput | null)
+/**
+ * The dry-run facts of a test run of the project that `fallow mutation
+ * test-run` started for the same plan. Absent when no such test run
+ * wrote facts. The files of `used` are not in `dry_run_hits`.
+ */
+test_run?: (MutationTestRunFactsOutput | null)
 }
 /**
  * The selection of the dry-run test files by recorded function reach.
@@ -22804,6 +22810,38 @@ test_file: string
  * The mutant that a test of the file covers.
  */
 mutant_id: string
+}
+/**
+ * The use of the dry-run facts of a test run of the project.
+ */
+export interface MutationTestRunFactsOutput {
+/**
+ * The dry-run test files whose facts came from the test run. The dry
+ * run of the run did not run them.
+ */
+used: number
+/**
+ * The dry-run test files with no usable facts of the test run. They
+ * took their facts from the dry-run cache or the dry run.
+ */
+fell_back: number
+/**
+ * The count of `fell_back` for each reason. A refusal of a whole test
+ * run process counts each of its files under its reason, so this map
+ * can also hold each value of `refused`. The values and what to do for
+ * each are in the "Test run facts" section of the mutation testing
+ * docs. A new value can come in a minor release.
+ */
+fallback_reasons?: {
+[k: string]: number
+}
+/**
+ * The reason why the run used no fact of the test run, when it used
+ * none: `no-facts` (the plan exists, but no facts file), `other-scope`
+ * (a test run of this commit used other scope flags), or the reason of
+ * the test run when each of its processes refused the same way.
+ */
+refused?: (string | null)
 }
 /**
  * The resume facts of a `--resume` run.

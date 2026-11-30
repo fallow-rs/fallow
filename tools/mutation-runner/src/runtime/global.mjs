@@ -251,6 +251,7 @@ const createRuntime = () => {
     startFile: () => {
       state.running = 0;
       state.loopSpent = 0;
+      state.seen = false;
     },
     // A start does not clear `hits`: a concurrent test can still own them.
     // Each finish takes the hits so far, so no hit is lost.
@@ -261,8 +262,16 @@ const createRuntime = () => {
       }
       state.running += 1;
     },
+    // `seen` stays true after the first test of the file with a hit. A test
+    // run of the project reports it next to the hits, so a hit that the
+    // attribution lost shows as facts that cannot be true.
     finishTest: () => {
-      const result = { hits: [...state.hits], staticHits: [...state.staticHits] };
+      state.seen ||= state.hits.size > 0 || state.staticHits.size > 0;
+      const result = {
+        hits: [...state.hits],
+        staticHits: [...state.staticHits],
+        seen: state.seen,
+      };
       state.running = Math.max(0, state.running - 1);
       if (state.running === 0) {
         state.loopSpent += Math.max(0, (readClock() ?? state.testStarted) - state.testStarted);

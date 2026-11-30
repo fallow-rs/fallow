@@ -631,6 +631,7 @@ mod tests {
             retry_extra_ms: 0,
             estimate_ms: 0,
             part: None,
+            loop_settles: true,
         }
     }
 
@@ -672,6 +673,7 @@ mod tests {
             static_ids: FxHashSet::default(),
             baseline: Vec::new(),
             file_setup: BTreeMap::new(),
+            foreign_durations: FxHashSet::default(),
         }
     }
 

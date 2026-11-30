@@ -22,5 +22,5 @@ test("the fallow-mutation prelude drives the companion runtime", () => {
   assert.equal(active("m2"), false);
   control.startTest();
   hit("m2");
-  assert.deepEqual(control.finishTest(), { hits: ["m2"], staticHits: [] });
+  assert.deepEqual(control.finishTest(), { hits: ["m2"], staticHits: [], seen: true });
 });

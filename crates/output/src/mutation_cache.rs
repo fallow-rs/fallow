@@ -39,6 +39,36 @@ pub struct MutationCacheOutput {
     /// Absent when the run does not select by reach.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_selection: Option<MutationReachSelectionOutput>,
+    /// The dry-run facts of a test run of the project that `fallow mutation
+    /// test-run` started for the same plan. Absent when no such test run
+    /// wrote facts. The files of `used` are not in `dry_run_hits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_run: Option<MutationTestRunFactsOutput>,
+}
+
+/// The use of the dry-run facts of a test run of the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationTestRunFactsOutput {
+    /// The dry-run test files whose facts came from the test run. The dry
+    /// run of the run did not run them.
+    pub used: usize,
+    /// The dry-run test files with no usable facts of the test run. They
+    /// took their facts from the dry-run cache or the dry run.
+    pub fell_back: usize,
+    /// The count of `fell_back` for each reason. A refusal of a whole test
+    /// run process counts each of its files under its reason, so this map
+    /// can also hold each value of `refused`. The values and what to do for
+    /// each are in the "Test run facts" section of the mutation testing
+    /// docs. A new value can come in a minor release.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fallback_reasons: std::collections::BTreeMap<String, usize>,
+    /// The reason why the run used no fact of the test run, when it used
+    /// none: `no-facts` (the plan exists, but no facts file), `other-scope`
+    /// (a test run of this commit used other scope flags), or the reason of
+    /// the test run when each of its processes refused the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// The selection of the dry-run test files by recorded function reach.

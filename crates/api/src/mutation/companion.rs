@@ -56,6 +56,7 @@ pub const COMPANION_FILES: &[EmbeddedFile] = embedded!(
     "runtime/vitest-replay.mjs",
     "runtime/vitest-setup.mjs",
     "runtime/worker-state.mjs",
+    "test-run/vitest.mjs",
 );
 
 /// The entry point that the runtime starts.
@@ -101,7 +102,6 @@ pub struct InstalledCompanion {
 
 impl InstalledCompanion {
     /// The companion directory.
-    #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }

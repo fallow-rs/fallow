@@ -2983,6 +2983,7 @@ fn load_kill_job() -> Job {
         retry_extra_ms: 0,
         estimate_ms: 0,
         part: None,
+        loop_settles: true,
     }
 }
 

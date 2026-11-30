@@ -6,6 +6,7 @@ use std::sync::Arc;
 use fallow_engine::mutation::MutationPlan;
 use fallow_output::MutationCacheOutput;
 
+use super::mutation_test_run_facts::TestRunFacts;
 use crate::mutation::dry_run_cache::DryRunCache;
 use crate::mutation::protocol::InitRequest;
 use crate::mutation::result_cache::{KeyFiles, NOT_KEYED, ResultCache};
@@ -50,6 +51,7 @@ pub(super) fn store_results(
     (cache, dry_cache): (Option<&ResultCache>, Option<&DryRunCache>),
     options: &crate::mutation::MutationRunOptions,
     outcome: &mut ScheduleOutcome,
+    test_run: Option<&TestRunFacts>,
 ) -> Option<MutationCacheOutput> {
     let cache = cache.filter(|_| outcome.ready.is_some())?;
     let counts = cache.record(outcome);
@@ -84,7 +86,9 @@ pub(super) fn store_results(
     Some(MutationCacheOutput {
         hits: counts.hits,
         stored: counts.stored,
-        dry_run_hits: outcome.dry_run_reused,
+        dry_run_hits: outcome
+            .dry_run_reused
+            .saturating_sub(test_run.map_or(0, TestRunFacts::used)),
         dry_run_misses: outcome.dry_run_missed,
         dry_run_miss_reasons: outcome
             .dry_run_miss_reasons
@@ -94,6 +98,7 @@ pub(super) fn store_results(
         dry_run_stored,
         not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
         reach_selection,
+        test_run: test_run.map(TestRunFacts::output),
     })
 }
 

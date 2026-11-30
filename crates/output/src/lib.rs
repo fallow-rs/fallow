@@ -80,6 +80,8 @@ mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;
 mod mutation_tasks;
+mod mutation_test_run;
+pub use mutation_test_run::{TEST_RUN_REASONS, TestRunReason, test_run_reason};
 mod mutation_workers;
 mod next_steps;
 mod package_baselines;
@@ -381,12 +383,13 @@ pub use mutation::{
     MutationScopeKind, MutationScopeOutput, MutationSkippedFile, MutationStaleReason,
     MutationStatusCounts, MutationSummary, MutationTargetOnlyKill, MutationTask,
     MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
-    MutationTestKillRow, MutationTimings, MutationTypecheckOutput, MutationTypecheckSkip,
-    MutationTypecheckSkipReason, MutationUnmatchedPath, MutationVerdict, MutationVerdictInput,
-    MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion, MutationWorkerChecks,
-    MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck, SAMPLED_OUT_REASON,
-    SKIPPED_TESTS_CODE, serialize_mutation_inspect_json_output, serialize_mutation_json_output,
-    serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
+    MutationTestKillRow, MutationTestRunFactsOutput, MutationTimings, MutationTypecheckOutput,
+    MutationTypecheckSkip, MutationTypecheckSkipReason, MutationUnmatchedPath, MutationVerdict,
+    MutationVerdictInput, MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion,
+    MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
+    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, serialize_mutation_inspect_json_output,
+    serialize_mutation_json_output, serialize_mutation_plan_json_output,
+    serialize_mutation_tasks_json_output,
 };
 pub use mutation_ci::{
     MUTATION_MESSAGE_MAX_CHARS, MUTATION_NO_COVERAGE_ITEMS, MUTATION_SECTION_MAX_CHARS,

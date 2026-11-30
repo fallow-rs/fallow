@@ -448,3 +448,109 @@ fn a_changed_failed_file_drops_the_facts_that_are_bound_to_it() {
         BTreeMap::from([("bound-file-changed", 1), ("no-entry", 1)])
     );
 }
+
+/// A spawner whose mutant runs end at the loop budget: the first one, or
+/// each one when `endless`. A control run with no mutant passes in 12 ms,
+/// so a test is slower in a companion than its duration in a test run.
+fn loop_spawner(endless: bool) -> FakeSpawner {
+    let runs = Arc::new(AtomicUsize::new(0));
+    FakeSpawner::new(move |index, request| match request {
+        Request::Run(run) => {
+            let timeout = endless || runs.fetch_add(1, Ordering::SeqCst) == 0;
+            let status = if timeout {
+                RunStatus::Timeout
+            } else {
+                RunStatus::Survived
+            };
+            let Response::Run(result) = run_result(run, status, None) else {
+                unreachable!("run_result gives a run response")
+            };
+            Ok(Response::Run(RunResult {
+                loop_timeout: timeout,
+                ..result
+            }))
+        }
+        _ => (shard_spawner(None).script)(index, request),
+    })
+    .with_control(|_, run| Ok(run_result(run, RunStatus::Survived, None)))
+}
+
+fn loop_timeout_run(test_run: bool, endless: bool) -> (ScheduleOutcome, FakeSpawner) {
+    let store = Arc::new(MemoryStore::default());
+    stored_run(&store, &["m9"], 1);
+    store.edit("test/a.test.ts", |facts| facts.from_test_run = test_run);
+    let spawner = loop_spawner(endless);
+    let outcome =
+        run_schedule(&spawner, &reach_plan(&["m1"]), &stored_config(&store, 1)).expect("run");
+    assert_eq!(outcome.dry_run_reused, FILES.len());
+    (outcome, spawner)
+}
+
+#[test]
+fn a_loop_timeout_on_durations_of_a_test_run_runs_again_in_the_measured_window() {
+    let (outcome, spawner) = loop_timeout_run(true, false);
+    assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
+    let windows: Vec<(u64, Option<u64>)> = spawner
+        .runs()
+        .iter()
+        .filter(|(_, run)| run.mutant_id.is_some())
+        .map(|(_, run)| (run.timeout_ms, run.loop_budget_ms))
+        .collect();
+    assert_eq!(
+        windows[..2],
+        [(5008, Some(508)), (5018, Some(518))],
+        "the second run has the window of the 12 ms control run"
+    );
+}
+
+#[test]
+fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
+    let store = Arc::new(MemoryStore::default());
+    stored_run(&store, &["m9"], 1);
+    store.edit("test/a.test.ts", |facts| facts.from_test_run = true);
+    // The tests take 400 ms on a companion, so the measured window has a
+    // loop budget that does not settle a loop timeout by itself.
+    let spawner = loop_spawner(true).with_control(|_, run| {
+        let Response::Run(result) = run_result(run, RunStatus::Survived, None) else {
+            unreachable!("run_result gives a run response")
+        };
+        Ok(Response::Run(RunResult {
+            duration_ms: Some(400.0),
+            ..result
+        }))
+    });
+    let outcome =
+        run_schedule(&spawner, &reach_plan(&["m1"]), &stored_config(&store, 1)).expect("run");
+    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+    let mutant_runs = spawner
+        .runs()
+        .iter()
+        .filter(|(_, run)| run.mutant_id.is_some())
+        .count();
+    assert_eq!(
+        (mutant_runs, spawner.controls().len()),
+        (2, 2),
+        "the first attempt, one control run, and the attempt in the measured window; the other control run is the self-check of each run"
+    );
+}
+
+#[test]
+fn an_endless_loop_on_durations_of_a_test_run_stays_a_timeout() {
+    let (outcome, _) = loop_timeout_run(true, true);
+    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+}
+
+#[test]
+fn a_loop_timeout_on_stored_dry_run_durations_stays_final() {
+    let (outcome, spawner) = loop_timeout_run(false, false);
+    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+    assert!(!outcome.results["m1"].retried);
+    assert_eq!(
+        spawner
+            .runs()
+            .iter()
+            .filter(|(_, run)| run.mutant_id.is_some())
+            .count(),
+        1
+    );
+}

@@ -229,6 +229,24 @@ const servedEntry = (overlay, id) => {
  * earlier run directory would replace the copy. A Vitest version without the
  * cache key hook stops the init, so that no run serves a cached copy.
  */
+/**
+ * The capabilities of the adapter in `ready`. A test run of the project
+ * writes them with its dry-run facts, because they are a part of the
+ * dry-run key.
+ */
+const vitestCapabilities = (freshModulesPerRun) => ({
+  per_test_attribution: true,
+  test_filter: true,
+  hot_switch: true,
+  bail: true,
+  fresh_modules_per_run: freshModulesPerRun,
+  batch_mutants: false,
+  replay: true,
+  record: true,
+  adopt: true,
+  worker_check: freshModulesPerRun,
+});
+
 const overlayPlugin = (overlay, loaded, cacheOptions) => {
   const servedIds = new Set();
   const serve = (entry) => {
@@ -1474,18 +1492,7 @@ export const createAdapter = async (init) => {
   return {
     runnerVersion: version,
     testFiles: [...new Set(initFiles.map(([file]) => file))],
-    capabilities: {
-      per_test_attribution: true,
-      test_filter: true,
-      hot_switch: true,
-      bail: true,
-      fresh_modules_per_run: freshModulesPerRun,
-      batch_mutants: false,
-      replay: true,
-      record: true,
-      adopt: true,
-      worker_check: freshModulesPerRun,
-    },
+    capabilities: vitestCapabilities(freshModulesPerRun),
     notes: runnerNotes(vitest.projects),
     dryRun,
     adopt,
@@ -1503,4 +1510,27 @@ export const createAdapter = async (init) => {
       }
     },
   };
+};
+
+/**
+ * The parts of the adapter that the Vitest plugin of a test run of the
+ * project uses (`test-run/vitest.mjs`), so that its facts come from the same
+ * code as a dry run.
+ */
+export const testRunParts = {
+  overlayPlugin,
+  readDryRunTests,
+  moduleSetupMs,
+  moduleErrors,
+  relativeTestFile,
+  wasRetried,
+  vitestCapabilities,
+  SETUP_FILE,
+  SUBPROCESS_PRELOAD,
+  ACTIVE_MUTANT_KEY,
+  LOOP_BUDGET_KEY,
+  OVERLAY_KEY,
+  SUBPROCESS_PRELOAD_KEY,
+  FRESH_MODULES_KEY,
+  RECORD_ARGS_KEY,
 };

@@ -54,6 +54,11 @@ pub use verdicts::{MAX_VERDICT_INPUT_BYTES, apply_mutation_verdicts, validate_mu
 
 use crate::AnalysisOptions;
 
+/// The environment variable that gives a test run of the project the plan
+/// file of `fallow mutation test-run`. The Vitest entry `fallow/vitest` reads
+/// it.
+pub const TEST_RUN_PLAN_ENV: &str = "FALLOW_MUTATION_TEST_RUN";
+
 /// Writes `*` to `<cache>/.gitignore` when the cache has no ignore file, so
 /// that the run directory and the saved report never show in `git status`.
 /// An existing entry stays as it is. The file is created with `create_new`,

@@ -23,7 +23,10 @@ use fallow_output::MutantStatus;
 
 use super::super::protocol::{Request, Response, RunRequest, RunStatus};
 use super::control::control_fault;
-use super::{Attempt, Capabilities, Job, Phase, ScheduleError, Worker, reserve, round_ms};
+use super::{
+    Attempt, Capabilities, Job, Phase, ScheduleError, Worker, loop_budget_ms, reserve, round_ms,
+    timeout_ms,
+};
 
 /// The control run must end within `timeout_ms / FAST_CONTROL_DIVISOR`.
 const FAST_CONTROL_DIVISOR: u64 = 2;
@@ -45,6 +48,10 @@ impl Phase<'_> {
             return Ok((Some(ran), attempt));
         }
         let attempt = worker.run_with_retry(job, self.caps)?;
+        if !job.loop_settles {
+            let attempt = worker.recheck_foreign_window(job, self.caps, attempt)?;
+            return Ok((None, attempt));
+        }
         if self.start.is_none() {
             return Ok((None, attempt));
         }
@@ -52,7 +59,69 @@ impl Phase<'_> {
     }
 }
 
+impl Job {
+    /// The job with the window of `measured_ms`, the time of its tests in a
+    /// control run on a companion. Its loop timeout settles as in a run
+    /// with its own dry run.
+    fn with_measured_window(&self, measured_ms: u64) -> Self {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a test time in ms is far below 2^52"
+        )]
+        let timeout = timeout_ms(measured_ms as f64);
+        Self {
+            timeout_ms: timeout,
+            loop_budget_ms: loop_budget_ms(timeout),
+            loop_settles: true,
+            ..self.clone()
+        }
+    }
+}
+
 impl Worker<'_> {
+    /// Runs a timed-out job again in the window of its measured test time,
+    /// when its covering-test durations come from a test run of the project
+    /// (issue #5535). That run can be many times faster than a companion,
+    /// so the first window can be too short for a mutant that changes
+    /// nothing. A control run with no active mutant measures the tests on
+    /// this companion. When that time gives a wider window, the mutant runs
+    /// again in it, and that attempt decides, as the first attempt of a run
+    /// with its own dry run would. An endless loop still ends in the new
+    /// window.
+    ///
+    /// The one control run is also the load check of the timeout, so an
+    /// endless loop costs one control run and one attempt in a window that
+    /// is never wider than the window of a run with its own dry run, more
+    /// than in such a run.
+    pub(super) fn recheck_foreign_window(
+        &mut self,
+        job: &Job,
+        caps: Capabilities,
+        attempt: Attempt,
+    ) -> Result<Attempt, ScheduleError> {
+        if attempt.status != MutantStatus::Timeout
+            || attempt.settled
+            || self.link.is_none()
+            || reserve::expired(self.config)
+        {
+            return Ok(attempt);
+        }
+        let Some(measured_ms) = self.control_ms(job, caps) else {
+            return Ok(attempt);
+        };
+        let measured = job.with_measured_window(measured_ms);
+        if measured.timeout_ms <= job.timeout_ms {
+            let settled = measured_ms <= job.timeout_ms / FAST_CONTROL_DIVISOR;
+            return Ok(Attempt { settled, ..attempt });
+        }
+        let second = self.run_with_retry(&measured, caps)?;
+        if second.status != MutantStatus::Timeout || second.settled {
+            return Ok(second);
+        }
+        let settled = measured_ms <= measured.timeout_ms / FAST_CONTROL_DIVISOR;
+        Ok(Attempt { settled, ..second })
+    }
+
     /// Marks a timeout as settled when a control run of the same tests is
     /// fast. Each other attempt stays as it is.
     fn check_timeout_load(&mut self, job: &Job, caps: Capabilities, attempt: Attempt) -> Attempt {

@@ -49,6 +49,10 @@
     "./types": {
       "types": "./types/output-contract.d.ts"
     },
+    "./vitest": {
+      "types": "./vitest.d.ts",
+      "import": "./vitest.mjs"
+    },
     "./package.json": "./package.json",
     "./bin/*": "./bin/*",
     "./scripts/*": "./scripts/*",
@@ -72,6 +76,8 @@
     "skills",
     "!skills/_artifacts",
     "types",
+    "vitest.mjs",
+    "vitest.d.ts",
     "README.md",
     "schema.json",
     "rule-pack-schema.json",

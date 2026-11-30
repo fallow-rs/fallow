@@ -93,6 +93,8 @@ pub struct Run {
     pub dry_run_misses: usize,
     /// The test files that the reach record left out of the dry run.
     pub reach_dropped: usize,
+    /// The test files whose dry-run facts came from a test run.
+    pub test_run_used: usize,
 }
 
 /// A template project in a temporary directory.
@@ -115,6 +117,50 @@ impl Project {
         }
     }
 
+    /// The project with the `fallow/vitest` plugin line in its Vitest
+    /// config, for [`Self::run_tests`].
+    pub fn with_test_run(self) -> Self {
+        let manifest_dir =
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let entry = Path::new(&manifest_dir).join("../../npm/fallow/vitest.mjs");
+        let entry = dunce::canonicalize(entry).expect("the fallow/vitest entry");
+        let config = self.root.join("vitest.config.ts");
+        let text = std::fs::read_to_string(&config).expect("read");
+        let text = text.replacen(
+            "export default { test: {",
+            "export default { plugins: [fallowMutation()], test: {",
+            1,
+        );
+        let import = format!(
+            "import {{ fallowMutation }} from {:?};\n",
+            entry.to_string_lossy()
+        );
+        std::fs::write(&config, format!("{import}{text}")).expect("write");
+        self
+    }
+
+    /// The test run of the project through the plan step of
+    /// `fallow mutation test-run`, as a test job runs it before a cached
+    /// mutation run. A failed test does not stop the sequence.
+    pub fn run_tests(&self) {
+        let plan = crate::prepare_mutation_test_run(&self.options(true)).expect("the plan step");
+        let crate::MutationTestRunPreparation::Armed { plan_file, .. } = plan else {
+            return;
+        };
+        let status = Command::new("node")
+            .arg(self.root.join("node_modules/vitest/vitest.mjs"))
+            .arg("run")
+            .current_dir(&self.root)
+            .env(crate::TEST_RUN_PLAN_ENV, plan_file)
+            .output()
+            .expect("vitest starts");
+        assert!(
+            status.status.code().is_some(),
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+    }
+
     /// The project with `reach` for each cached run.
     pub fn with_reach(self, reach: ReachSelectionMode) -> Self {
         Self { reach, ..self }
@@ -123,7 +169,12 @@ impl Project {
     /// One mutation run of the arithmetic operator on [`SOURCE`], with the
     /// result cache on (`cached`) or off.
     pub fn run(&self, cached: bool) -> Run {
-        let options = MutationRunOptions {
+        let report = run_mutation(&self.options(cached)).expect("the mutation run completes");
+        Self::observe(report)
+    }
+
+    fn options(&self, cached: bool) -> MutationRunOptions {
+        MutationRunOptions {
             analysis: AnalysisOptions {
                 root: Some(self.root.clone()),
                 no_cache: !cached,
@@ -139,8 +190,10 @@ impl Project {
                 ReachSelectionMode::Off
             },
             ..MutationRunOptions::default()
-        };
-        let report = run_mutation(&options).expect("the mutation run completes");
+        }
+    }
+
+    fn observe(report: MutationReport) -> Run {
         check_complete(&report);
         let (hits, stored, dry_run_hits, dry_run_misses) =
             report.cache.as_ref().map_or((0, 0, 0, 0), |cache| {
@@ -151,6 +204,11 @@ impl Project {
                     cache.dry_run_misses,
                 )
             });
+        let test_run_used = report
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.test_run.as_ref())
+            .map_or(0, |test_run| test_run.used);
         let reach_dropped = report
             .cache
             .as_ref()
@@ -180,6 +238,7 @@ impl Project {
             dry_run_hits,
             dry_run_misses,
             reach_dropped,
+            test_run_used,
         }
     }
 }

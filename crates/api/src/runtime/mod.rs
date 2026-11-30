@@ -27,6 +27,9 @@ mod mutation_reach;
 mod mutation_record;
 mod mutation_replay;
 mod mutation_runner_options;
+mod mutation_test_run;
+mod mutation_test_run_facts;
+mod mutation_test_run_read;
 mod mutation_witness;
 mod mutation_workers;
 mod similar_code;
@@ -59,6 +62,9 @@ pub use duplication::run_duplication;
 pub use feature_flags::run_feature_flags;
 pub use mutation::{plan_mutation, run_mutation, run_mutation_with_progress};
 pub use mutation_replay::replay_mutation;
+pub use mutation_test_run::{
+    MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
+};
 pub use similar_code::{
     inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
     run_similar_code, select_similar_code_candidate_snapshot,

@@ -36027,6 +36027,17 @@
             }
           ],
           "description": "The selection of the dry-run test files by recorded function reach.\nAbsent when the run does not select by reach."
+        },
+        "test_run": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationTestRunFactsOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The dry-run facts of a test run of the project that `fallow mutation\ntest-run` started for the same plan. Absent when no such test run\nwrote facts. The files of `used` are not in `dry_run_hits`."
         }
       },
       "required": [
@@ -41260,6 +41271,38 @@
         "timeouts"
       ],
       "description": "The `check_workers` requests of a run. A check runs the tests of a set of\ntest files with no mutant to decide the mode of later runs of the set."
+    },
+    "MutationTestRunFactsOutput": {
+      "type": "object",
+      "properties": {
+        "used": {
+          "type": "integer",
+          "description": "The dry-run test files whose facts came from the test run. The dry\nrun of the run did not run them."
+        },
+        "fell_back": {
+          "type": "integer",
+          "description": "The dry-run test files with no usable facts of the test run. They\ntook their facts from the dry-run cache or the dry run."
+        },
+        "fallback_reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "The count of `fell_back` for each reason. A refusal of a whole test\nrun process counts each of its files under its reason, so this map\ncan also hold each value of `refused`. The values and what to do for\neach are in the \"Test run facts\" section of the mutation testing\ndocs. A new value can come in a minor release."
+        },
+        "refused": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reason why the run used no fact of the test run, when it used\nnone: `no-facts` (the plan exists, but no facts file), `other-scope`\n(a test run of this commit used other scope flags), or the reason of\nthe test run when each of its processes refused the same way."
+        }
+      },
+      "required": [
+        "used",
+        "fell_back"
+      ],
+      "description": "The use of the dry-run facts of a test run of the project."
     }
   }
 }

@@ -130,6 +130,28 @@ pub enum MutationSubcommand {
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
     },
+    /// Run the test command so that it records the dry-run facts of this
+    /// scope (Vitest only).
+    ///
+    /// Plans as `fallow mutation` with the same flags, and runs the command
+    /// after `--` with the plan in `FALLOW_MUTATION_TEST_RUN`. The Vitest
+    /// config must hold `plugins: [fallowMutation()]` from `fallow/vitest`.
+    /// Give the same scope flags as the later `fallow mutation` run (for
+    /// example `--base`, paths, `--all`, `--root`, `--max-mutants`); flags
+    /// that only change the run (`--format`, `--time-budget`, `--min-score`,
+    /// `-o`) have no effect here. The next `fallow mutation` run with the same
+    /// scope uses the facts in place of its dry run. The exit code is the exit
+    /// code of the command, or 2 when the command does not start. When fallow
+    /// cannot plan, it prints one line and runs the command without the plan.
+    #[command(name = crate::mutation_test_run::TEST_RUN_COMMAND)]
+    TestRun {
+        #[command(flatten)]
+        args: Box<MutationArgs>,
+        /// The test command and its arguments, for example `-- npx vitest
+        /// run`.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
 }
 
 /// The flags of `fallow mutation`.

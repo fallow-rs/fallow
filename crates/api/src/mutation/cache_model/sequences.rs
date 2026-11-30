@@ -307,6 +307,79 @@ fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// The steps of the test run sequence: a hit removed and back, a setup
+/// change, new mutants, and a failed test file that must dry-run.
+const TEST_RUN_STEPS: &[Step] = &[
+    Step::ToggleHelperCalls,
+    Step::ToggleSetupMode,
+    Step::ToggleSourceForm,
+    Step::ToggleOtherFails,
+    Step::ToggleHelperCalls,
+    Step::ToggleOtherFails,
+];
+
+#[test]
+fn test_run_facts_give_the_runs_of_a_cache_free_run() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let project = Project::new(Runner::Vitest, &vitest).with_test_run();
+    let mut done: Vec<Step> = Vec::new();
+    let mut used = Vec::new();
+    for step in std::iter::once(None).chain(TEST_RUN_STEPS.iter().copied().map(Some)) {
+        if let Some(step) = step {
+            apply(&project.root, step);
+            done.push(step);
+        }
+        project.run_tests();
+        let warm = project.run(true);
+        used.push(warm.test_run_used);
+        let cold = project.run(false);
+        assert_eq!(
+            warm.observation, cold.observation,
+            "a run on test run facts differs from the cache-free run\n  steps: {done:?}"
+        );
+    }
+    assert!(
+        used.iter().all(|&files| files > 0),
+        "each run used the facts of a test file: {used:?}"
+    );
+    assert_eq!(
+        used.last().copied(),
+        Some(TEST_FILES),
+        "with no failed test, each test file came from the test run: {used:?}"
+    );
+}
+
+/// The edits between a test run and the mutation run that make the facts of
+/// the test run stale: a helper that the test imports, the setup file, the
+/// config, and a package install with a lockfile change.
+const STALE_STEPS: &[Step] = &[
+    Step::ToggleHelperCalls,
+    Step::ToggleSetupMode,
+    Step::ToggleHelperExact,
+    Step::ToggleSetupListed,
+    Step::ReinstallPackage,
+];
+
+#[test]
+fn stale_test_run_facts_give_the_runs_of_a_cache_free_run() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let project = Project::new(Runner::Vitest, &vitest).with_test_run();
+    for &step in STALE_STEPS {
+        project.run_tests();
+        apply(&project.root, step);
+        let warm = project.run(true);
+        let cold = project.run(false);
+        assert_eq!(
+            warm.observation, cold.observation,
+            "a run on the facts of a test run before {step:?} differs from the cache-free run"
+        );
+    }
+}
+
 #[test]
 fn regression_sequences_match_cache_free_runs() {
     let Some(vitest) = vitest_package() else {
