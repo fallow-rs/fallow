@@ -153,3 +153,61 @@ fn a_function_that_the_last_after_all_hook_enters_belongs_to_its_test_file() {
         "{second:#?}"
     );
 }
+
+/// `skip.test.ts` skips each of its tests while `FLAG` is false, so no hook
+/// of it runs and it gives no probe. `pass.test.ts` passes.
+fn skip_project(vitest: &Path) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("dir");
+    let root = dunce::canonicalize(dir.path()).expect("root");
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"skip","private":true,"type":"module","devDependencies":{"vitest":"*"}}"#,
+        ),
+        (".gitignore", "node_modules\n"),
+        ("src/flag.ts", "export const FLAG = false;\n"),
+        (
+            "src/a.ts",
+            "export const a = (n: number): number => (n > 0 ? n + 1 : n - 1);\n",
+        ),
+        (
+            "src/skip.test.ts",
+            "import { describe, expect, test } from \"vitest\";\nimport { a } from \"./a\";\nimport { FLAG } from \"./flag\";\ndescribe.skipIf(!FLAG)(\"a\", () => {\n  test(\"a\", () => { expect(a(1)).toBe(2); });\n});\n",
+        ),
+        (
+            "src/pass.test.ts",
+            "import { expect, test } from \"vitest\";\nimport { a } from \"./a\";\ntest(\"a\", () => { expect(a(-1)).toBe(-2); });\n",
+        ),
+    ];
+    for (path, content) in files {
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+        fs::write(&target, content).expect("write");
+    }
+    fs::create_dir_all(root.join("node_modules")).expect("dir");
+    std::os::unix::fs::symlink(vitest, root.join("node_modules/vitest")).expect("symlink");
+    (dir, root)
+}
+
+#[test]
+fn a_test_file_with_no_test_that_ran_gets_no_record() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let (_dir, root) = skip_project(&vitest);
+    let first = run(&root);
+    assert_eq!(
+        first.recorded, 1,
+        "only pass.test.ts has a record: {first:#?}"
+    );
+    // The tests of `skip.test.ts` now run and enter `a`.
+    fs::write(root.join("src/flag.ts"), "export const FLAG = true;\n").expect("write");
+    let second = run(&root);
+    assert!(
+        !second
+            .dropped_files
+            .contains(&"src/skip.test.ts".to_owned()),
+        "a file that ran no test has no record of what it loads: {second:#?}"
+    );
+    assert_eq!(second.kept.get("no-record"), Some(&1), "{second:#?}");
+}

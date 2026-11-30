@@ -36,8 +36,10 @@ pub struct ShareProbes {
     pub statics: BTreeSet<String>,
     /// The probe ids of the tests of each test file.
     pub entered: BTreeMap<String, BTreeSet<String>>,
-    /// The test files with a failed test or an error. Their record is not
-    /// complete.
+    /// The test files that get no record: a file with a failed test or an
+    /// error, whose record is not complete, and a file with no test that
+    /// passed. A file whose tests were all skipped ran no `afterEach` and no
+    /// `afterAll` hook, so no probe of its module loads reached it.
     pub failed: BTreeSet<String>,
 }
 
@@ -112,11 +114,23 @@ pub(super) fn take_probes(
             error.file.clone().unwrap_or_default()
         }))
         .collect::<BTreeSet<String>>();
-    let failed = if failed.contains("") {
+    let mut failed = if failed.contains("") {
         files.iter().cloned().collect()
     } else {
         failed
     };
+    let passed: FxHashSet<&str> = dry
+        .tests
+        .iter()
+        .filter(|test| test.status == TestStatus::Pass)
+        .map(|test| test.file.as_str())
+        .collect();
+    failed.extend(
+        files
+            .iter()
+            .filter(|file| !passed.contains(file.as_str()))
+            .cloned(),
+    );
     ShareProbes {
         files: files.to_vec(),
         statics,
