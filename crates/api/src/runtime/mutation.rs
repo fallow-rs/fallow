@@ -1254,7 +1254,7 @@ fn execute(
         let operators = planned.operators.as_deref();
         dry_run_cache(keys, &mutation_cache, (plan, &root), operators, &init)
     });
-    let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref());
+    let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref(), &root);
     let config = ScheduleConfig {
         init,
         runner: range.clone(),

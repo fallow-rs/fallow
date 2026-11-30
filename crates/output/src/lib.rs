@@ -80,6 +80,8 @@ mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;
 mod mutation_tasks;
+mod mutation_test_run;
+pub use mutation_test_run::{TEST_RUN_REASONS, TestRunReason, test_run_reason};
 mod mutation_workers;
 mod next_steps;
 mod package_baselines;

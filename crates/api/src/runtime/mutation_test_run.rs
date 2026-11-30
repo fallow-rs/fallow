@@ -5,9 +5,12 @@
 //! the run directory, and writes `plan.json` to
 //! `<cache dir>/mutation/test-runs/<plan id>/`. The Vitest plugin of the
 //! companion reads the plan through [`TEST_RUN_PLAN_ENV`], serves the
-//! instrumented files to the test run of the project, and writes
-//! `facts.json` next to the plan. A later mutation run with the same plan id
-//! reads the facts (see `mutation_test_run_facts`).
+//! instrumented files to the test run of the project, and writes one
+//! `facts-<process>.json` for each Vitest process next to the plan. A later
+//! mutation run with the same plan id joins the facts (see
+//! `mutation_test_run_facts`). `test-runs/latest.json` names the plan id and
+//! the commit of the last plan step, so a mutation run with other scope flags
+//! can say so.
 //!
 //! The plan holds the dry-run key part of each test file that needs no
 //! answer of the runner (`DryRunCache::plan_part`). The mutation run adds the
@@ -38,18 +41,23 @@ use crate::mutation::runner_select::Runner;
 use crate::mutation::runner_version::{check_runner_version, runner_range};
 use crate::mutation::scheduler::DryRunLookup;
 
-/// The environment variable that names the plan file for the plugin.
-pub const TEST_RUN_PLAN_ENV: &str = "FALLOW_MUTATION_TEST_RUN";
+pub use crate::mutation::TEST_RUN_PLAN_ENV;
 /// The version of the plan file shape. The plugin refuses another version.
-pub(super) const PLAN_FORMAT: u32 = 1;
+pub(super) const PLAN_FORMAT: u32 = 2;
 /// The directory of the plans and facts below `<cache dir>/mutation`.
 pub(super) const TEST_RUNS_DIR: &str = "test-runs";
 pub(super) const PLAN_FILE: &str = "plan.json";
-pub(super) const FACTS_FILE: &str = "facts.json";
+/// The name prefix of a facts file of one Vitest process.
+pub(super) const FACTS_PREFIX: &str = "facts-";
+/// The file below the test runs directory that names the last plan step.
+pub(super) const LATEST_FILE: &str = "latest.json";
 /// The plugin module below the installed companion.
 const PLUGIN_MODULE: &str = "test-run/vitest.mjs";
 /// The most plan directories that the plan step keeps.
 const KEPT_PLANS: usize = 8;
+/// A plan directory younger than this age is never pruned: a test run of it
+/// can still be in progress, also in another process of the same workspace.
+const PLAN_MIN_AGE: std::time::Duration = std::time::Duration::from_hours(24);
 
 /// The plan file.
 #[derive(Debug, Serialize, Deserialize)]
@@ -68,8 +76,9 @@ pub(super) struct TestRunPlan {
     /// The absolute path of the plugin module of the installed companion,
     /// so the plugin code is the code of this binary.
     pub(super) plugin: String,
-    /// The absolute path of the facts file that the plugin writes.
-    pub(super) facts: String,
+    /// The absolute path of the directory in which each Vitest process
+    /// writes its facts file.
+    pub(super) facts_dir: String,
     /// The dry-run key part of each static test file of the plan.
     pub(super) key_parts: BTreeMap<String, String>,
 }
@@ -176,8 +185,7 @@ pub fn prepare_mutation_test_run(
     }
     let plan_id = cache.plan_id();
     let dir = plan_dir(&mutation_cache, &plan_id).map_err(cache_error)?;
-    let facts = dir.join(FACTS_FILE);
-    remove_file_or_link(&facts).map_err(cache_error)?;
+    remove_facts(&dir).map_err(cache_error)?;
     let document = TestRunPlan {
         format: PLAN_FORMAT,
         fallow_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -193,7 +201,7 @@ pub fn prepare_mutation_test_run(
             .join(PLUGIN_MODULE)
             .to_string_lossy()
             .into_owned(),
-        facts: facts.to_string_lossy().into_owned(),
+        facts_dir: dir.to_string_lossy().into_owned(),
         key_parts: schedule
             .test_files
             .iter()
@@ -204,7 +212,12 @@ pub fn prepare_mutation_test_run(
     let bytes = serde_json::to_vec_pretty(&document)
         .map_err(|error| cache_error(format!("cannot serialize the test run plan: {error}")))?;
     write_new_file(&plan_file, &bytes).map_err(cache_error)?;
-    prune_plans(&mutation_cache.join(TEST_RUNS_DIR), &dir);
+    write_latest(&mutation_cache.join(TEST_RUNS_DIR), &plan_id, &root).map_err(cache_error)?;
+    prune_plans(
+        &mutation_cache.join(TEST_RUNS_DIR),
+        &dir,
+        std::time::SystemTime::now(),
+    );
     Ok(MutationTestRunPreparation::Armed {
         plan_file,
         plan_id,
@@ -244,8 +257,10 @@ fn expected_ready(planned: &Planned, options: &MutationRunOptions) -> Option<Rea
 /// True when the dry-run cache holds facts with the key of the run for
 /// each test file of the plan, so the facts of a test run would replace no
 /// dry run. The test run then records nothing and costs nothing. A wrong
-/// guess of the runner answer only arms the test run, it never drops a
-/// needed fact.
+/// guess of the runner answer never changes a verdict. It can arm the test
+/// run for no gain, or leave it off when the real answer differs (for example
+/// `isolate: false`), and then the mutation run dry-runs each file: both only
+/// cost time.
 fn cache_covers_each_file(
     cache: &DryRunCache,
     test_files: &[String],
@@ -296,6 +311,38 @@ pub(super) fn plan_dir(mutation_cache: &Path, plan_id: &str) -> Result<PathBuf, 
     Ok(dir)
 }
 
+/// The last plan step: its plan id and the commit that it planned.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Latest {
+    pub(super) plan_id: String,
+    pub(super) head: Option<String>,
+}
+
+/// Writes `latest.json` in `runs` for `plan_id` at the commit of `root`.
+fn write_latest(runs: &Path, plan_id: &str, root: &Path) -> Result<(), String> {
+    let latest = Latest {
+        plan_id: plan_id.to_owned(),
+        head: fallow_engine::repo_refs::head_sha(root).ok().flatten(),
+    };
+    let bytes = serde_json::to_vec(&latest)
+        .map_err(|error| format!("cannot serialize the test run plan: {error}"))?;
+    write_new_file(&runs.join(LATEST_FILE), &bytes)
+}
+
+/// Removes each facts file of an earlier test run of the plan in `dir`.
+fn remove_facts(dir: &Path) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dir).map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FACTS_PREFIX) || name == "facts.json" {
+            remove_file_or_link(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Removes the file or the link at `path`, never its target.
 fn remove_file_or_link(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
@@ -325,8 +372,9 @@ pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Removes the oldest plan directories above [`KEPT_PLANS`]. It keeps
-/// `current`, skips each symlink, and does nothing when `runs` is a link.
-fn prune_plans(runs: &Path, current: &Path) {
+/// `current` and each directory whose plan is younger than [`PLAN_MIN_AGE`]
+/// at `now`, skips each symlink, and does nothing when `runs` is a link.
+fn prune_plans(runs: &Path, current: &Path, now: std::time::SystemTime) {
     if !fs::symlink_metadata(runs).is_ok_and(|meta| meta.is_dir()) {
         return;
     }
@@ -341,7 +389,11 @@ fn prune_plans(runs: &Path, current: &Path) {
             if !meta.is_dir() {
                 return None;
             }
-            Some((meta.modified().ok()?, entry.path()))
+            let planned = fs::symlink_metadata(entry.path().join(PLAN_FILE))
+                .and_then(|plan| plan.modified())
+                .or_else(|_| meta.modified())
+                .ok()?;
+            Some((planned, entry.path()))
         })
         .collect();
     if dirs.len() < KEPT_PLANS {
@@ -349,8 +401,13 @@ fn prune_plans(runs: &Path, current: &Path) {
     }
     dirs.sort();
     let surplus = dirs.len() + 1 - KEPT_PLANS;
-    for (_, dir) in dirs.into_iter().take(surplus) {
-        let _ = fs::remove_dir_all(dir);
+    for (planned, dir) in dirs.into_iter().take(surplus) {
+        let young = now
+            .duration_since(planned)
+            .map_or(true, |age| age < PLAN_MIN_AGE);
+        if !young {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -390,19 +447,57 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
     }
 
+    /// Makes `count` plan directories in `runs`, each with a plan file of
+    /// the age `age_of(index)`.
+    fn plans(runs: &Path, count: usize, age_of: impl Fn(usize) -> std::time::Duration) {
+        let now = std::time::SystemTime::now();
+        for index in 0..count {
+            let dir = runs.join(format!("p{index:02}"));
+            fs::create_dir_all(&dir).unwrap();
+            let plan = fs::File::create(dir.join(PLAN_FILE)).unwrap();
+            plan.set_modified(now - age_of(index)).unwrap();
+        }
+    }
+
     #[test]
-    fn the_prune_keeps_the_newest_plans_and_the_current_one() {
+    fn the_prune_keeps_the_newest_old_plans_and_the_current_one() {
         let base = tempfile::tempdir().unwrap();
         let runs = base.path().join(TEST_RUNS_DIR);
-        for index in 0..(KEPT_PLANS + 3) {
-            fs::create_dir_all(runs.join(format!("p{index:02}"))).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        let day = 24 * 60 * 60;
+        // p00 is the oldest plan.
+        plans(&runs, KEPT_PLANS + 3, |index| {
+            std::time::Duration::from_secs(day * (20 - index as u64))
+        });
         let current = runs.join("p00");
-        prune_plans(&runs, &current);
-        let left = fs::read_dir(&runs).unwrap().count();
-        assert_eq!(left, KEPT_PLANS);
+        prune_plans(&runs, &current, std::time::SystemTime::now());
+        assert_eq!(fs::read_dir(&runs).unwrap().count(), KEPT_PLANS);
         assert!(current.is_dir());
         assert!(!runs.join("p01").exists());
+    }
+
+    #[test]
+    fn the_prune_never_removes_a_plan_that_a_test_run_can_still_use() {
+        let base = tempfile::tempdir().unwrap();
+        let runs = base.path().join(TEST_RUNS_DIR);
+        plans(&runs, KEPT_PLANS + 3, |index| {
+            std::time::Duration::from_secs(60 * index as u64)
+        });
+        prune_plans(&runs, &runs.join("new"), std::time::SystemTime::now());
+        assert_eq!(fs::read_dir(&runs).unwrap().count(), KEPT_PLANS + 3);
+    }
+
+    #[test]
+    fn a_new_plan_step_removes_the_facts_of_the_earlier_test_run() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path();
+        for name in ["facts-1-a.json", "facts.json", PLAN_FILE] {
+            fs::write(dir.join(name), "{}").unwrap();
+        }
+        remove_facts(dir).unwrap();
+        let left: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, vec![PLAN_FILE.to_owned()]);
     }
 }

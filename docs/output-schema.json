@@ -41288,14 +41288,14 @@
           "additionalProperties": {
             "type": "integer"
           },
-          "description": "The count of `fell_back` for each reason. A refusal of the whole\ntest run (see `refused`) counts each file under that reason. File\nreasons: `not-in-test-run`, `not-in-plan` (not a static test file of\nthe plan), `key-changed` (an input of the dry-run\nkey differs from the test run), `failed-test`, `retried-test`,\n`file-error`, `browser-project`, `file-in-two-projects`,\n`no-hit-record`, `module-<state>`, and the dry-run cache reasons\n`unknown-mutant` and `bound-file-changed`."
+          "description": "The count of `fell_back` for each reason. A refusal of a whole test\nrun process counts each of its files under its reason, so this map\ncan also hold each value of `refused`. The values and what to do for\neach are in the \"Test run facts\" section of the mutation testing\ndocs. A new value can come in a minor release."
         },
         "refused": {
           "type": [
             "string",
             "null"
           ],
-          "description": "The reason why the run used no fact of the test run, when it used\nnone: `isolate-false`, `vm-pool`, `test-name-filter`,\n`run-interrupted`, `watch-mode`, `shard`, `cli-<option>` (a\nconcurrency option given only on the command line), `coverage-custom`\n(a custom coverage provider), `bail`,\n`setup-file-count`, `run-error`, `hits-lost` (a test file saw hits of\ninstrumented code and reports none), `format`, `other-plan` or\n`unreadable`."
+          "description": "The reason why the run used no fact of the test run, when it used\nnone: `no-facts` (the plan exists, but no facts file), `other-scope`\n(a test run of this commit used other scope flags), or the reason of\nthe test run when each of its processes refused the same way."
         }
       },
       "required": [

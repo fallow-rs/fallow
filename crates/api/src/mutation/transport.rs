@@ -102,16 +102,28 @@ pub struct ProcessSpawner {
     pub session_token_env: String,
 }
 
-impl CompanionSpawner for ProcessSpawner {
-    fn spawn(&self) -> Result<Box<dyn CompanionLink>, SpawnFailure> {
-        self.companion.verify().map_err(SpawnFailure::Integrity)?;
+impl ProcessSpawner {
+    /// The command of one companion. A mutation run that a wrapped test
+    /// command starts inherits the plan of that test run. The companion loads
+    /// the Vitest config of the project, so without the removal it would load
+    /// the test run plugin and write facts at the end of each companion run.
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.runtime);
         command
             .arg(self.companion.entry())
             .current_dir(&self.root)
+            .env_remove(super::TEST_RUN_PLAN_ENV)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        command
+    }
+}
+
+impl CompanionSpawner for ProcessSpawner {
+    fn spawn(&self) -> Result<Box<dyn CompanionLink>, SpawnFailure> {
+        self.companion.verify().map_err(SpawnFailure::Integrity)?;
+        let mut command = self.command();
         let temp = CompanionTemp::create(&std::env::temp_dir()).map_err(|error| {
             SpawnFailure::Fault(LinkFault::Io(format!(
                 "cannot create the companion temp directory: {error}"
@@ -517,6 +529,30 @@ mod tests {
             Err(other) => panic!("expected an integrity failure, got {other:?}"),
             Ok(_) => panic!("a changed companion must not start"),
         }
+    }
+
+    #[test]
+    fn a_companion_does_not_inherit_the_plan_of_a_test_run() {
+        use super::super::companion::{EmbeddedFile, install};
+        const FILES: &[EmbeddedFile] = &[EmbeddedFile {
+            path: "companion.mjs",
+            text: "exit 0\n",
+        }];
+        let cache = tempfile::tempdir().expect("dir");
+        let spawner = ProcessSpawner {
+            runtime: PathBuf::from("/bin/sh"),
+            companion: install(cache.path(), FILES).expect("install"),
+            root: cache.path().to_path_buf(),
+            wire_version: 1,
+            session_token_env: TOKEN_ENV.to_owned(),
+        };
+        let command = spawner.command();
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == super::super::TEST_RUN_PLAN_ENV && value.is_none()),
+            "the companion command removes the plan variable"
+        );
     }
 
     /// Starts a companion from `script` through the spawner, as a run does.

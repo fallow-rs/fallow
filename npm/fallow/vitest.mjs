@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 /** The variable that names the plan file. */
 const PLAN_ENV = "FALLOW_MUTATION_TEST_RUN";
 /** The version of the plan file shape that this entry reads. */
-const PLAN_FORMAT = 1;
+const PLAN_FORMAT = 2;
 /**
  * Vitest can evaluate the config more than once in one process. Each call
  * gives the same plugins, so the setup file and the reporter come in once.

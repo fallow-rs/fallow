@@ -1,22 +1,17 @@
 //! The dry-run facts that a test run of the project wrote (issue #5535).
 //!
-//! A mutation run reads `<cache dir>/mutation/test-runs/<plan id>/facts.json`
-//! when its own plan id has such a file. The facts of a test file stand in
-//! front of the dry-run cache: the run uses them when the dry-run key of
-//! the file in the run equals the key of the facts (the plan part that the
-//! plan step wrote, with the runner version, the runtime version and the
-//! capabilities of the test run). A file with no usable facts falls back to
-//! the dry-run cache and the dry run.
+//! A mutation run reads the facts files in
+//! `<cache dir>/mutation/test-runs/<plan id>/` when its own plan id has a
+//! plan, and joins them (see `mutation_test_run_read`). The facts of a test
+//! file stand in front of the dry-run cache: the run uses them when the
+//! dry-run key of the file in the run equals the key of the facts (the plan
+//! part that the plan step wrote, with the runner version, the runtime
+//! version and the capabilities of the test run). A file with no usable
+//! facts falls back to the dry-run cache and the dry run.
 //!
-//! The run refuses each fact of a test run:
-//!
-//! - with an option that makes the facts unlike a dry run (the plugin lists
-//!   them, for example `isolate-false` or `test-name-filter`);
-//! - with an error outside each test file;
-//! - in which a test file saw hits of instrumented code but reports none.
-//!   Such facts cannot be true, and a run on them would report covered
-//!   mutants as `no_coverage`. A test file that never ran a mutant reports
-//!   no hit and saw none, so a project with no covering test passes.
+//! When the run finds no facts, it says why when it can: `no-facts` when the
+//! plan of its scope exists and no Vitest process wrote facts, `other-scope`
+//! when the last plan step of the same commit had another plan id.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,83 +19,21 @@ use std::sync::{Arc, Mutex};
 
 use fallow_output::MutationTestRunFactsOutput;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::Deserialize;
 
-use super::mutation_test_run::{
-    FACTS_FILE, PLAN_FILE, PLAN_FORMAT, TEST_RUNS_DIR, TestRunPlan, refuse_link,
-};
+use super::mutation_test_run::{LATEST_FILE, Latest, PLAN_FILE, TEST_RUNS_DIR, TestRunPlan};
+use super::mutation_test_run_read::{UNREADABLE, facts_files, join, parse};
 use crate::mutation::dry_run_cache::{DryRunCache, compose_key};
-use crate::mutation::protocol::{Capabilities, Ready, TestStatus};
-use crate::mutation::scheduler::{DryRunLookup, StoredDryRun, StoredTest};
-
-/// The version of the facts file shape. The plugin writes it.
-const FACTS_FORMAT: u32 = 1;
-/// The largest facts file that a run reads.
-const MAX_FACTS_BYTES: u64 = 512 * 1024 * 1024;
+use crate::mutation::protocol::Ready;
+use crate::mutation::scheduler::{DryRunLookup, StoredDryRun};
 
 /// The fallback reason of a file that the test run did not run.
 const NOT_IN_TEST_RUN: &str = "not-in-test-run";
-/// The fallback reason of a file that the test run ran, but that is not a
-/// static test file of the plan, so the plan step wrote no key part for it.
-const NOT_IN_PLAN: &str = "not-in-plan";
 /// The fallback reason of a file whose key in the run differs.
 const KEY_CHANGED: &str = "key-changed";
-/// The run refusal of facts that cannot be true.
-const HITS_LOST: &str = "hits-lost";
-
-#[derive(Debug, Deserialize)]
-struct FactsTest {
-    test_id: String,
-    #[serde(default)]
-    duration_ms: Option<f64>,
-    status: TestStatus,
-    #[serde(default)]
-    index: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FactsFile {
-    tests: Vec<FactsTest>,
-    #[serde(default)]
-    hits: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
-    static_hits: Vec<String>,
-    #[serde(default)]
-    loaded: Vec<String>,
-    #[serde(default)]
-    setup_ms: Option<f64>,
-    #[serde(default)]
-    duplicate_test_ids: Vec<String>,
-    /// True when the runtime recorded a hit of instrumented code in the
-    /// file, also a hit that the attribution lost. No default: a file
-    /// without the field is not a file of this format.
-    seen: bool,
-    /// The reasons that make the facts of this file unusable.
-    #[serde(default)]
-    unusable: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UnhandledFact {
-    #[serde(default)]
-    file: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Facts {
-    format: u32,
-    plan_id: String,
-    nonce: String,
-    runner_version: String,
-    runtime_version: String,
-    capabilities: Capabilities,
-    files: BTreeMap<String, FactsFile>,
-    #[serde(default)]
-    unhandled_errors: Vec<UnhandledFact>,
-    /// The reasons that make each fact of the run unusable.
-    #[serde(default)]
-    unusable: Vec<String>,
-}
+/// The refusal when the plan exists and no process wrote facts.
+const NO_FACTS: &str = "no-facts";
+/// The refusal when the last plan step of this commit had another scope.
+const OTHER_SCOPE: &str = "other-scope";
 
 /// The usable facts of one test file.
 #[derive(Debug)]
@@ -129,156 +62,75 @@ pub(super) struct TestRunFacts {
     counts: Mutex<Counts>,
 }
 
-/// Reads a regular file of at most [`MAX_FACTS_BYTES`]. A symlink, a
-/// directory or a larger file gives an error.
-fn read_regular(path: &Path) -> Result<Vec<u8>, String> {
-    refuse_link(path)?;
-    let meta = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if !meta.is_file() || meta.len() > MAX_FACTS_BYTES {
-        return Err(format!("{} is not a facts file", path.display()));
-    }
-    std::fs::read(path).map_err(|error| error.to_string())
-}
-
-fn parse<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let bytes = read_regular(path)?;
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
-}
-
-/// The run refusal of `facts` for the plan `plan`, or `None`.
-fn run_refusal(facts: &Facts, plan: &TestRunPlan, plan_id: &str) -> Option<String> {
-    if facts.format != FACTS_FORMAT || plan.format != PLAN_FORMAT {
-        return Some("format".to_owned());
-    }
-    if facts.plan_id != plan_id || plan.plan_id != plan_id || facts.nonce != plan.nonce {
-        return Some("other-plan".to_owned());
-    }
-    if let Some(reason) = facts.unusable.first() {
-        return Some(reason.clone());
-    }
-    if facts
-        .unhandled_errors
-        .iter()
-        .any(|error| error.file.is_none())
-    {
-        return Some("run-error".to_owned());
-    }
-    let lost = facts.files.values().any(|file| {
-        file.unusable.is_empty()
-            && file.seen
-            && file.static_hits.is_empty()
-            && file.hits.values().all(Vec::is_empty)
-    });
-    lost.then(|| HITS_LOST.to_owned())
-}
-
-/// The first reason why the facts of `file` are unusable, or `None`.
-fn file_reason(name: &str, file: &FactsFile, error_files: &FxHashSet<&str>) -> Option<String> {
-    if let Some(reason) = file.unusable.first() {
-        return Some(reason.clone());
-    }
-    if error_files.contains(name) {
-        return Some("file-error".to_owned());
-    }
-    file.tests
-        .iter()
-        .any(|test| test.status == TestStatus::Fail)
-        .then(|| "failed-test".to_owned())
-}
-
-fn stored(file: FactsFile, path_map: &BTreeMap<String, String>) -> StoredDryRun {
-    let mut static_hits = file.static_hits;
-    static_hits.sort_unstable();
-    static_hits.dedup();
-    let mut loaded_paths: Vec<String> = file
-        .loaded
-        .into_iter()
-        .filter(|path| path_map.contains_key(path))
-        .collect();
-    loaded_paths.sort_unstable();
-    loaded_paths.dedup();
-    StoredDryRun {
-        tests: file
-            .tests
-            .into_iter()
-            .map(|test| StoredTest {
-                test_id: test.test_id,
-                duration_ms: test.duration_ms,
-                status: test.status,
-                index: test.index,
-            })
-            .collect(),
-        hits: file.hits,
-        file_hits: None,
-        static_hits,
-        loaded_paths,
-        setup_ms: file.setup_ms,
-        dry_run_ms: None,
-        duplicate_test_ids: file.duplicate_test_ids,
-        bound: Vec::new(),
-        bound_keys: None,
-        from_test_run: true,
-    }
+/// True when the last plan step of the commit of `root` had another plan
+/// id than `plan_id`. A plan step of an earlier commit (for example from a
+/// cache of an earlier pipeline) says nothing about this run.
+fn other_scope(runs: &Path, plan_id: &str, root: &Path) -> bool {
+    let Ok(latest) = parse::<Latest>(&runs.join(LATEST_FILE)) else {
+        return false;
+    };
+    let head = fallow_engine::repo_refs::head_sha(root).ok().flatten();
+    latest.plan_id != plan_id && head.is_some() && latest.head == head
 }
 
 impl TestRunFacts {
-    /// The facts of the test run of the plan of `cache` in `mutation_cache`.
-    /// `None` when no test run wrote facts for this plan.
-    pub(super) fn open(mutation_cache: &Path, cache: Arc<DryRunCache>) -> Option<Self> {
+    /// The facts of the test run of the plan of `cache` in `mutation_cache`,
+    /// for the project at `root`. `None` when no test run planned this scope
+    /// or another scope of the same commit.
+    pub(super) fn open(
+        mutation_cache: &Path,
+        cache: Arc<DryRunCache>,
+        root: &Path,
+    ) -> Option<Self> {
         let plan_id = cache.plan_id();
-        let dir = mutation_cache.join(TEST_RUNS_DIR).join(&plan_id);
-        let facts_path = dir.join(FACTS_FILE);
-        std::fs::symlink_metadata(&facts_path).ok()?;
+        let runs = mutation_cache.join(TEST_RUNS_DIR);
+        let dir = runs.join(&plan_id);
+        if std::fs::symlink_metadata(dir.join(PLAN_FILE)).is_err() {
+            return other_scope(&runs, &plan_id, root)
+                .then(|| Self::refused(cache, OTHER_SCOPE.to_owned()));
+        }
         let read = parse::<TestRunPlan>(&dir.join(PLAN_FILE))
-            .and_then(|plan| parse::<Facts>(&facts_path).map(|facts| (plan, facts)));
-        let Ok((plan, facts)) = read else {
-            return Some(Self::refused(cache, "unreadable".to_owned()));
+            .and_then(|plan| facts_files(&dir).map(|paths| (plan, paths)));
+        let Ok((plan, paths)) = read else {
+            return Some(Self::refused(cache, UNREADABLE.to_owned()));
         };
-        if let Some(reason) = run_refusal(&facts, &plan, &plan_id) {
+        if paths.is_empty() {
+            return Some(Self::refused(cache, NO_FACTS.to_owned()));
+        }
+        let joined = join(&paths, &plan, &plan_id);
+        if joined.accepted == 0 {
+            let reason = joined
+                .refusals
+                .first()
+                .cloned()
+                .unwrap_or_else(|| NO_FACTS.to_owned());
             return Some(Self::refused(cache, reason));
         }
-        let error_files: FxHashSet<&str> = facts
-            .unhandled_errors
-            .iter()
-            .filter_map(|error| error.file.as_deref())
-            .collect();
-        let mut unusable = FxHashMap::default();
-        let mut usable = Vec::new();
-        for (name, file) in &facts.files {
-            if let Some(reason) = file_reason(name, file, &error_files) {
-                unusable.insert(name.clone(), reason);
-            } else if plan.key_parts.contains_key(name) {
-                usable.push(name.clone());
-            } else {
-                unusable.insert(name.clone(), NOT_IN_PLAN.to_owned());
-            }
-        }
-        let Facts {
-            files: mut all,
-            runner_version,
-            runtime_version,
-            capabilities,
-            ..
-        } = facts;
-        let files = usable
+        let files = joined
+            .files
             .into_iter()
-            .filter_map(|name| {
-                let file = all.remove(&name)?;
+            .map(|(name, facts)| {
+                let inputs = facts.key_inputs;
                 let key = compose_key(
                     &plan.key_parts[&name],
-                    &runner_version,
-                    &runtime_version,
-                    &capabilities,
+                    &inputs.runner_version,
+                    &inputs.runtime_version,
+                    &inputs.capabilities,
                 );
-                let stored = stored(file, &plan.path_map);
-                Some((name, FileFacts { key, stored }))
+                (
+                    name,
+                    FileFacts {
+                        key,
+                        stored: facts.stored,
+                    },
+                )
             })
             .collect();
         Some(Self {
             inner: cache,
             refused: None,
             files,
-            unusable,
+            unusable: joined.unusable,
             counts: Mutex::new(Counts::default()),
         })
     }
@@ -288,8 +140,9 @@ impl TestRunFacts {
     pub(super) fn open_for(
         mutation_cache: &Path,
         dry_cache: Option<&Arc<DryRunCache>>,
+        root: &Path,
     ) -> Option<Arc<Self>> {
-        Self::open(mutation_cache, Arc::clone(dry_cache?)).map(Arc::new)
+        Self::open(mutation_cache, Arc::clone(dry_cache?), root).map(Arc::new)
     }
 
     /// The dry-run lookup of the run: the facts of a test run in front of

@@ -351,6 +351,35 @@ fn test_run_facts_give_the_runs_of_a_cache_free_run() {
     );
 }
 
+/// The edits between a test run and the mutation run that make the facts of
+/// the test run stale: a helper that the test imports, the setup file, the
+/// config, and a package install with a lockfile change.
+const STALE_STEPS: &[Step] = &[
+    Step::ToggleHelperCalls,
+    Step::ToggleSetupMode,
+    Step::ToggleHelperExact,
+    Step::ToggleSetupListed,
+    Step::ReinstallPackage,
+];
+
+#[test]
+fn stale_test_run_facts_give_the_runs_of_a_cache_free_run() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let project = Project::new(Runner::Vitest, &vitest).with_test_run();
+    for &step in STALE_STEPS {
+        project.run_tests();
+        apply(&project.root, step);
+        let warm = project.run(true);
+        let cold = project.run(false);
+        assert_eq!(
+            warm.observation, cold.observation,
+            "a run on the facts of a test run before {step:?} differs from the cache-free run"
+        );
+    }
+}
+
 #[test]
 fn regression_sequences_match_cache_free_runs() {
     let Some(vitest) = vitest_package() else {

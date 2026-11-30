@@ -29,6 +29,7 @@ mod mutation_replay;
 mod mutation_runner_options;
 mod mutation_test_run;
 mod mutation_test_run_facts;
+mod mutation_test_run_read;
 mod mutation_witness;
 mod mutation_workers;
 mod similar_code;

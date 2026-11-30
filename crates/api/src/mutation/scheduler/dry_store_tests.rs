@@ -504,6 +504,37 @@ fn a_loop_timeout_on_durations_of_a_test_run_runs_again_in_the_measured_window()
 }
 
 #[test]
+fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
+    let store = Arc::new(MemoryStore::default());
+    stored_run(&store, &["m9"], 1);
+    store.edit("test/a.test.ts", |facts| facts.from_test_run = true);
+    // The tests take 400 ms on a companion, so the measured window has a
+    // loop budget that does not settle a loop timeout by itself.
+    let spawner = loop_spawner(true).with_control(|_, run| {
+        let Response::Run(result) = run_result(run, RunStatus::Survived, None) else {
+            unreachable!("run_result gives a run response")
+        };
+        Ok(Response::Run(RunResult {
+            duration_ms: Some(400.0),
+            ..result
+        }))
+    });
+    let outcome =
+        run_schedule(&spawner, &reach_plan(&["m1"]), &stored_config(&store, 1)).expect("run");
+    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
+    let mutant_runs = spawner
+        .runs()
+        .iter()
+        .filter(|(_, run)| run.mutant_id.is_some())
+        .count();
+    assert_eq!(
+        (mutant_runs, spawner.controls().len()),
+        (2, 2),
+        "the first attempt, one control run, and the attempt in the measured window; the other control run is the self-check of each run"
+    );
+}
+
+#[test]
 fn an_endless_loop_on_durations_of_a_test_run_stays_a_timeout() {
     let (outcome, _) = loop_timeout_run(true, true);
     assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);

@@ -2,7 +2,9 @@ use std::fs;
 
 use serde_json::{Value, json};
 
+use super::super::mutation_test_run::PLAN_FORMAT;
 use super::*;
+use crate::mutation::protocol::Capabilities;
 use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::result_cache::{KeyFiles, ResultCache};
 use crate::mutation::run_dir::RunFile;
@@ -14,6 +16,7 @@ const RUNTIME: &str = "v24.11.0";
 
 struct Fixture {
     _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
     mutation_cache: std::path::PathBuf,
     cache: Arc<DryRunCache>,
 }
@@ -63,6 +66,7 @@ fn fixture() -> Fixture {
         &init,
     ));
     Fixture {
+        root: root.to_path_buf(),
         _dir: dir,
         mutation_cache,
         cache,
@@ -98,7 +102,7 @@ fn capabilities() -> Capabilities {
 fn file(name: &str, hits: &[&str], seen: bool) -> Value {
     let test = format!("{name}::adds");
     json!({
-        "tests": [{ "test_id": test, "duration_ms": 2.0, "status": "pass" }],
+        "tests": [{ "test_id": test, "duration_ms": 2.0, "status": "pass", "seen": seen }],
         "hits": { test: hits },
         "static_hits": [],
         "loaded": ["src/a.ts", "src/elsewhere.ts"],
@@ -109,8 +113,14 @@ fn file(name: &str, hits: &[&str], seen: bool) -> Value {
 
 fn facts(fixture: &Fixture, files: &Value) -> Value {
     json!({
-        "format": 1,
+        "format": 2,
         "plan_id": fixture.cache.plan_id(),
+        "projects": [],
+        "project_filter": [],
+        "config_option": false,
+        "config_file": null,
+        "root_option": false,
+        "cwd": fixture.root,
         "nonce": "n1",
         "runner_version": RUNNER,
         "runtime_version": RUNTIME,
@@ -123,7 +133,8 @@ fn facts(fixture: &Fixture, files: &Value) -> Value {
     })
 }
 
-fn write(fixture: &Fixture, facts: &Value) -> std::path::PathBuf {
+/// The plan directory of the fixture, with the plan of `projects`.
+fn plan_dir(fixture: &Fixture, projects: &[&str], config: Option<&str>) -> std::path::PathBuf {
     let plan_id = fixture.cache.plan_id();
     let dir = fixture.mutation_cache.join(TEST_RUNS_DIR).join(&plan_id);
     fs::create_dir_all(&dir).unwrap();
@@ -132,26 +143,40 @@ fn write(fixture: &Fixture, facts: &Value) -> std::path::PathBuf {
         "fallow_version": "0.0.0",
         "plan_id": plan_id,
         "nonce": "n1",
-        "root": "/project",
-        "config_path": null,
+        "root": fixture.root,
+        "config_path": config,
         "run_dir": "/cache/run-1",
         "path_map": { "src/a.ts": "run/src/a.ts" },
-        "projects": [],
+        "projects": projects,
         "plugin": "/companion/test-run/vitest.mjs",
-        "facts": dir.join(FACTS_FILE),
+        "facts_dir": dir,
         "key_parts": {
             A: fixture.cache.plan_part(A),
             B: fixture.cache.plan_part(B),
         },
     });
     fs::write(dir.join(PLAN_FILE), plan.to_string()).unwrap();
-    let path = dir.join(FACTS_FILE);
+    dir
+}
+
+/// Writes the plan and the facts of one process.
+fn write(fixture: &Fixture, facts: &Value) -> std::path::PathBuf {
+    let dir = plan_dir(fixture, &[], None);
+    let path = dir.join("facts-1-a.json");
     fs::write(&path, facts.to_string()).unwrap();
     path
 }
 
 fn open(fixture: &Fixture) -> TestRunFacts {
-    TestRunFacts::open(&fixture.mutation_cache, Arc::clone(&fixture.cache)).expect("facts")
+    try_open(fixture).expect("facts")
+}
+
+fn try_open(fixture: &Fixture) -> Option<TestRunFacts> {
+    TestRunFacts::open(
+        &fixture.mutation_cache,
+        Arc::clone(&fixture.cache),
+        &fixture.root,
+    )
 }
 
 fn lookup(facts: &TestRunFacts, file: &str) -> Option<StoredDryRun> {
@@ -162,7 +187,7 @@ fn lookup(facts: &TestRunFacts, file: &str) -> Option<StoredDryRun> {
 #[test]
 fn a_run_without_facts_of_its_plan_reads_none() {
     let fixture = fixture();
-    assert!(TestRunFacts::open(&fixture.mutation_cache, Arc::clone(&fixture.cache)).is_none());
+    assert!(try_open(&fixture).is_none());
 }
 
 #[test]
@@ -235,7 +260,7 @@ fn a_changed_test_file_after_the_test_run_gives_no_facts() {
         &init,
     ));
     assert_eq!(changed.plan_id(), fixture.cache.plan_id());
-    let facts = TestRunFacts::open(&fixture.mutation_cache, changed).expect("facts");
+    let facts = TestRunFacts::open(&fixture.mutation_cache, changed, &fixture.root).expect("facts");
     assert!(lookup(&facts, A).is_none());
     assert_eq!(facts.output().fallback_reasons[KEY_CHANGED], 1);
 }
@@ -270,7 +295,7 @@ fn a_file_that_saw_hits_and_reports_none_refuses_the_run() {
     );
     let facts = open(&fixture);
     assert!(lookup(&facts, B).is_none());
-    assert_eq!(facts.output().refused.as_deref(), Some(HITS_LOST));
+    assert_eq!(facts.output().refused.as_deref(), Some("hits-not-recorded"));
 }
 
 #[test]
@@ -426,5 +451,280 @@ fn a_file_outside_the_plan_falls_back_with_its_own_reason() {
     let facts = open(&fixture);
     assert!(lookup(&facts, A).is_some());
     assert!(lookup(&facts, extra).is_none());
-    assert_eq!(facts.output().fallback_reasons[NOT_IN_PLAN], 1);
+    assert_eq!(facts.output().fallback_reasons["not-in-plan"], 1);
+}
+
+/// The facts with the identity fields of `change` applied.
+fn with(fixture: &Fixture, change: &dyn Fn(&mut Value)) -> Value {
+    let mut document = facts(fixture, &json!({ A: file(A, &["m1"], true) }));
+    change(&mut document);
+    document
+}
+
+#[test]
+fn a_plan_with_no_facts_file_says_that_the_test_run_wrote_none() {
+    let fixture = fixture();
+    plan_dir(&fixture, &[], None);
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    let output = facts.output();
+    assert_eq!(output.refused.as_deref(), Some("no-facts"));
+    assert_eq!(output.fallback_reasons["no-facts"], 1);
+}
+
+#[test]
+fn a_plan_of_other_scope_flags_on_the_same_commit_says_so() {
+    let fixture = fixture();
+    git(&fixture.root, &["init", "-q"]);
+    git(&fixture.root, &["add", "-A"]);
+    git(
+        &fixture.root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "c",
+        ],
+    );
+    let runs = fixture.mutation_cache.join(TEST_RUNS_DIR);
+    fs::create_dir_all(&runs).unwrap();
+    let head = fallow_engine::repo_refs::head_sha(&fixture.root).unwrap();
+    let latest =
+        |head: Option<String>| json!({ "plan_id": "another-plan", "head": head }).to_string();
+    fs::write(runs.join(LATEST_FILE), latest(Some("0".repeat(40)))).unwrap();
+    assert!(
+        try_open(&fixture).is_none(),
+        "a plan step of another commit says nothing"
+    );
+    fs::write(runs.join(LATEST_FILE), latest(head)).unwrap();
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    assert_eq!(facts.output().refused.as_deref(), Some("other-scope"));
+}
+
+fn git(root: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[test]
+fn a_test_run_of_other_projects_than_the_plan_gives_no_facts() {
+    let fixture = fixture();
+    plan_dir(&fixture, &[], None);
+    write(
+        &fixture,
+        &with(&fixture, &|facts| {
+            facts["projects"] = json!(["a"]);
+            facts["project_filter"] = json!(["a"]);
+        }),
+    );
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    assert_eq!(facts.output().refused.as_deref(), Some("projects-differ"));
+}
+
+#[test]
+fn a_test_run_of_the_projects_of_the_plan_gives_facts() {
+    let fixture = fixture();
+    let dir = plan_dir(&fixture, &["unit"], None);
+    let document = with(&fixture, &|facts| {
+        facts["projects"] = json!(["unit"]);
+        facts["project_filter"] = json!(["unit"]);
+    });
+    fs::write(dir.join("facts-1-a.json"), document.to_string()).unwrap();
+    assert!(lookup(&open(&fixture), A).is_some());
+    let other = with(&fixture, &|facts| {
+        facts["projects"] = json!(["unit", "e2e"]);
+    });
+    fs::write(dir.join("facts-1-a.json"), other.to_string()).unwrap();
+    let facts = open(&fixture);
+    assert!(
+        lookup(&facts, A).is_none(),
+        "a run of more projects than the plan"
+    );
+    assert_eq!(facts.output().refused.as_deref(), Some("projects-differ"));
+}
+
+#[test]
+fn a_test_run_with_another_config_or_root_gives_no_facts() {
+    let fixture = fixture();
+    let config = fixture.root.join("vitest.config.ts");
+    fs::write(&config, "export default {};\n").unwrap();
+    let ci = fixture.root.join("vitest.ci.config.ts");
+    fs::write(&ci, "export default {};\n").unwrap();
+    for (plan_config, change, expected) in [
+        (
+            None,
+            json!({ "config_option": true, "config_file": ci }),
+            Some("config-differs"),
+        ),
+        (
+            Some("vitest.config.ts"),
+            json!({ "config_option": true, "config_file": ci }),
+            Some("config-differs"),
+        ),
+        (
+            Some("vitest.config.ts"),
+            json!({ "config_option": true, "config_file": config }),
+            None,
+        ),
+        (None, json!({ "config_file": config }), None),
+        (None, json!({ "root_option": true }), Some("root-differs")),
+        (
+            None,
+            json!({ "cwd": fixture.root.join("packages") }),
+            Some("root-differs"),
+        ),
+    ] {
+        let dir = plan_dir(&fixture, &[], plan_config);
+        let document = with(&fixture, &|facts| {
+            for (key, value) in change.as_object().unwrap() {
+                facts[key] = value.clone();
+            }
+        });
+        fs::write(dir.join("facts-1-a.json"), document.to_string()).unwrap();
+        let facts = open(&fixture);
+        assert_eq!(facts.output().refused.as_deref(), expected, "{change}");
+        assert_eq!(lookup(&facts, A).is_some(), expected.is_none(), "{change}");
+    }
+}
+
+#[test]
+fn the_facts_of_two_processes_join_by_test_file() {
+    let fixture = fixture();
+    let dir = plan_dir(&fixture, &[], None);
+    let one = facts(&fixture, &json!({ A: file(A, &["m1"], true) }));
+    let two = facts(&fixture, &json!({ B: file(B, &["m1"], true) }));
+    fs::write(dir.join("facts-1-a.json"), one.to_string()).unwrap();
+    fs::write(dir.join("facts-2-b.json"), two.to_string()).unwrap();
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some());
+    assert!(lookup(&facts, B).is_some());
+    assert_eq!(facts.output().used, 2);
+}
+
+#[test]
+fn a_test_file_in_two_processes_falls_back() {
+    let fixture = fixture();
+    let dir = plan_dir(&fixture, &[], None);
+    let one = facts(
+        &fixture,
+        &json!({ A: file(A, &["m1"], true), B: file(B, &["m1"], true) }),
+    );
+    let two = facts(&fixture, &json!({ A: file(A, &["m1"], true) }));
+    fs::write(dir.join("facts-1-a.json"), one.to_string()).unwrap();
+    fs::write(dir.join("facts-2-b.json"), two.to_string()).unwrap();
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    assert!(lookup(&facts, B).is_some());
+    assert_eq!(facts.output().fallback_reasons["file-in-two-runs"], 1);
+}
+
+#[test]
+fn a_refused_process_gives_no_fact_and_keeps_the_facts_of_the_others() {
+    let fixture = fixture();
+    let dir = plan_dir(&fixture, &[], None);
+    let mut refused = facts(&fixture, &json!({ A: file(A, &["m1"], true) }));
+    refused["unusable"] = json!(["isolate-false"]);
+    let usable = facts(&fixture, &json!({ B: file(B, &["m1"], true) }));
+    fs::write(dir.join("facts-1-a.json"), refused.to_string()).unwrap();
+    fs::write(dir.join("facts-2-b.json"), usable.to_string()).unwrap();
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    assert!(lookup(&facts, B).is_some());
+    let output = facts.output();
+    assert_eq!(output.refused, None);
+    assert_eq!(output.fallback_reasons["isolate-false"], 1);
+}
+
+#[test]
+fn a_test_that_recorded_a_hit_but_has_none_refuses_its_process() {
+    let fixture = fixture();
+    let mut lost = file(A, &["m1"], true);
+    lost["tests"] = json!([
+        { "test_id": format!("{A}::adds"), "duration_ms": 2.0, "status": "pass", "seen": true },
+        { "test_id": format!("{A}::lost"), "duration_ms": 2.0, "status": "pass", "seen": true },
+    ]);
+    write(&fixture, &facts(&fixture, &json!({ A: lost })));
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_none());
+    assert_eq!(facts.output().refused.as_deref(), Some("hits-not-recorded"));
+}
+
+#[test]
+fn a_test_that_recorded_no_hit_keeps_its_facts() {
+    let fixture = fixture();
+    let mut quiet = file(A, &["m1"], true);
+    quiet["tests"] = json!([
+        { "test_id": format!("{A}::adds"), "duration_ms": 2.0, "status": "pass", "seen": true },
+        { "test_id": format!("{A}::quiet"), "duration_ms": 2.0, "status": "pass", "seen": false },
+    ]);
+    write(&fixture, &facts(&fixture, &json!({ A: quiet })));
+    assert!(lookup(&open(&fixture), A).is_some());
+}
+
+/// The quoted values of the reason constants in `text`.
+fn reason_literals(text: &str, opening: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.trim_start().starts_with(opening))
+        .filter_map(|line| line.split('"').nth(1))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn each_reason_of_the_import_and_the_plugin_is_in_the_reason_table_and_the_docs() {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let repo = std::path::Path::new(&manifest).join("../..");
+    let read = |path: &str| fs::read_to_string(repo.join(path)).unwrap();
+    let mut names = Vec::new();
+    for path in [
+        "crates/api/src/runtime/mutation_test_run_read.rs",
+        "crates/api/src/runtime/mutation_test_run_facts.rs",
+    ] {
+        names.extend(
+            reason_literals(&read(path), "const ")
+                .into_iter()
+                .filter(|name| name.contains('-')),
+        );
+        names.extend(
+            reason_literals(&read(path), "pub(super) const ")
+                .into_iter()
+                .filter(|name| name.contains('-') || *name == "unreadable"),
+        );
+    }
+    let plugin = read("tools/mutation-runner/src/test-run/vitest.mjs");
+    let block = plugin
+        .split("const REASONS = Object.freeze({")
+        .nth(1)
+        .and_then(|rest| rest.split("});").next())
+        .expect("the reason block of the plugin");
+    names.extend(
+        block
+            .lines()
+            .filter_map(|line| line.split('"').nth(1))
+            .map(str::to_owned),
+    );
+    assert!(names.len() > 20, "{names:?}");
+    let docs = read("docs/mutation-testing.md");
+    for name in &names {
+        assert!(
+            fallow_output::test_run_reason(name).is_some(),
+            "{name} is not in TEST_RUN_REASONS"
+        );
+    }
+    for reason in fallow_output::TEST_RUN_REASONS {
+        assert!(
+            docs.contains(&format!("| `{}` |", reason.name)),
+            "{} has no row in the reason table of docs/mutation-testing.md",
+            reason.name
+        );
+    }
 }

@@ -48,7 +48,10 @@ impl Phase<'_> {
             return Ok((Some(ran), attempt));
         }
         let attempt = worker.run_with_retry(job, self.caps)?;
-        let attempt = worker.recheck_foreign_window(job, self.caps, attempt)?;
+        if !job.loop_settles {
+            let attempt = worker.recheck_foreign_window(job, self.caps, attempt)?;
+            return Ok((None, attempt));
+        }
         if self.start.is_none() {
             return Ok((None, attempt));
         }
@@ -85,14 +88,18 @@ impl Worker<'_> {
     /// again in it, and that attempt decides, as the first attempt of a run
     /// with its own dry run would. An endless loop still ends in the new
     /// window.
+    ///
+    /// The one control run is also the load check of the timeout, so an
+    /// endless loop costs one control run and one attempt in a window that
+    /// is never wider than the window of a run with its own dry run, more
+    /// than in such a run.
     pub(super) fn recheck_foreign_window(
         &mut self,
         job: &Job,
         caps: Capabilities,
         attempt: Attempt,
     ) -> Result<Attempt, ScheduleError> {
-        if job.loop_settles
-            || attempt.status != MutantStatus::Timeout
+        if attempt.status != MutantStatus::Timeout
             || attempt.settled
             || self.link.is_none()
             || reserve::expired(self.config)
@@ -104,9 +111,15 @@ impl Worker<'_> {
         };
         let measured = job.with_measured_window(measured_ms);
         if measured.timeout_ms <= job.timeout_ms {
-            return Ok(attempt);
+            let settled = measured_ms <= job.timeout_ms / FAST_CONTROL_DIVISOR;
+            return Ok(Attempt { settled, ..attempt });
         }
-        self.run_with_retry(&measured, caps)
+        let second = self.run_with_retry(&measured, caps)?;
+        if second.status != MutantStatus::Timeout || second.settled {
+            return Ok(second);
+        }
+        let settled = measured_ms <= measured.timeout_ms / FAST_CONTROL_DIVISOR;
+        Ok(Attempt { settled, ..second })
     }
 
     /// Marks a timeout as settled when a control run of the same tests is

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
-  symlinkSync,
+  readdirSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -46,6 +46,26 @@ export default {
   test: { ...base.test, include: ["test/**/*.test.ts", "extra/**/*.test.ts"] },
 };
 `,
+  "slow/slow.test.ts": `import { expect, test } from "vitest";
+import { add } from "../src/math";
+test("is slow", async () => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(add(1, 1)).toBe(2);
+});
+`,
+  "vitest.short-timeout.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
+export default {
+  plugins: [fallowMutation()],
+  test: { include: ["slow/**/*.test.ts"], testTimeout: 100 },
+};
+`,
+  "start-api.mjs": `import { startVitest } from "vitest/node";
+const [config, ...rest] = process.argv.slice(2);
+const options = Object.fromEntries(rest.map((pair) => pair.split("=")).map(([key, value]) => [key, Number(value)]));
+const vitest = await startVitest("test", [], { config, run: true, watch: false, ...options });
+await vitest?.close();
+process.exit(0);
+`,
   "vitest.test-run-projects.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
 export default {
   plugins: [fallowMutation()],
@@ -75,15 +95,27 @@ for (const { packageName, version } of VITEST_MAJORS) {
 
     after(() => fixture?.cleanup());
 
-    /** Writes a plan, runs Vitest with it, and gives the facts or null. */
-    const run = (args, { config = "vitest.test-run.config.mjs", plan = {} } = {}) => {
+    /** The facts files that a run wrote to `dir`. */
+    const readFacts = (dir) =>
+      existsSync(dir)
+        ? readdirSync(dir)
+            .filter((name) => /^facts-.*\.json$/u.test(name))
+            .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")))
+        : [];
+
+    /**
+     * Writes a plan, runs Vitest with it, and gives the facts of the one
+     * Vitest process, or null. `command` replaces the Vitest command line.
+     */
+    const run = (args, { config = "vitest.test-run.config.mjs", plan = {}, command } = {}) => {
       count += 1;
-      const facts = join(fixture.root, `facts-${count}.json`);
+      const factsDir = join(fixture.root, `facts-${count}`);
+      mkdirSync(factsDir, { recursive: true });
       const planPath = join(fixture.root, `plan-${count}.json`);
       writeFileSync(
         planPath,
         JSON.stringify({
-          format: 1,
+          format: 2,
           plan_id: "plan-1",
           nonce: `nonce-${count}`,
           root: fixture.root,
@@ -91,25 +123,32 @@ for (const { packageName, version } of VITEST_MAJORS) {
           path_map: fixture.pathMap,
           projects: [],
           plugin: PLUGIN,
-          facts,
+          facts_dir: factsDir,
           key_parts: {},
           ...plan,
         }),
       );
       const result = spawnSync(
         process.execPath,
-        [join(fixture.root, "node_modules/vitest/vitest.mjs"), "run", "--config", config, ...args],
+        command ?? [
+          join(fixture.root, "node_modules/vitest/vitest.mjs"),
+          "run",
+          "--config",
+          config,
+          ...args,
+        ],
         {
           cwd: fixture.root,
           encoding: "utf8",
           env: { ...process.env, FALLOW_MUTATION_TEST_RUN: planPath, CI: "1" },
         },
       );
+      const written = readFacts(plan.facts_dir ?? factsDir);
+      assert.ok(written.length <= 1, "one Vitest process writes one facts file");
       return {
         status: result.status,
         output: `${result.stdout}${result.stderr}`,
-        facts: existsSync(facts) ? JSON.parse(readFileSync(facts, "utf8")) : null,
-        path: facts,
+        facts: written[0] ?? null,
       };
     };
 
@@ -149,7 +188,9 @@ for (const { packageName, version } of VITEST_MAJORS) {
       ["a test name filter", ["-t", "adds"], "test-name-filter"],
       ["a run without isolation", ["--no-isolate"], "isolate-false"],
       ["a shard", ["--shard", "1/2"], "shard"],
-      ["concurrency on the command line", ["--sequence.concurrent"], "cli-sequence"],
+      ["concurrency on the command line", ["--sequence.concurrent"], "cli-option"],
+      ["a test timeout on the command line", ["--testTimeout", "5000"], "cli-option"],
+      ["an environment on the command line", ["--environment", "node"], "cli-option"],
       ["a vm pool", ["--pool", "vmThreads"], "vm-pool"],
     ]) {
       test(`${name} refuses each fact of the run`, () => {
@@ -175,15 +216,64 @@ for (const { packageName, version } of VITEST_MAJORS) {
       assert.ok(nohit.tests[0].test_id.startsWith("a::"), nohit.tests[0].test_id);
     });
 
-    test("the facts write replaces a symlink and never writes its target", () => {
-      const target = join(fixture.root, "target.json");
-      writeFileSync(target, "keep");
-      const facts = join(fixture.root, "linked-facts.json");
-      symlinkSync(target, facts);
-      const result = run([MATH], { plan: { facts } });
-      assert.equal(readFileSync(target, "utf8"), "keep", result.output);
-      assert.equal(lstatSync(facts).isSymbolicLink(), false);
-      assert.equal(JSON.parse(readFileSync(facts, "utf8")).plan_id, "plan-1");
+    test("a facts directory that cannot be written keeps a green run green", () => {
+      const missing = join(fixture.root, "no-such-dir", "deeper");
+      const { status, output, facts } = run([MATH], { plan: { facts_dir: missing } });
+      assert.equal(status, 0, output);
+      assert.equal(facts, null);
+      assert.match(output, /fallow: the mutation facts write failed .*writes no mutation facts/u);
+    });
+
+    test("the run says how many test files got facts", () => {
+      const { output } = run([MATH, "extra/fail.test.ts"]);
+      assert.match(
+        output,
+        /fallow: recorded the mutation facts of 1 test file \(1 unusable: failed-test 1\)/u,
+      );
+    });
+
+    test("a refused run says why", () => {
+      const { output } = run([MATH, "--testTimeout", "5000"]);
+      assert.match(output, /fallow: wrote no usable mutation facts \(cli-option: --testTimeout\)/u);
+    });
+
+    test("the facts name the projects, the config and the root of the run", () => {
+      const { facts, output } = run(["--project", "a"], {
+        config: "vitest.test-run-projects.config.mjs",
+      });
+      assert.ok(facts, output);
+      assert.deepEqual(facts.projects, ["a"]);
+      assert.deepEqual(facts.project_filter, ["a"]);
+      assert.equal(facts.config_option, true);
+      assert.ok(
+        facts.config_file.endsWith("vitest.test-run-projects.config.mjs"),
+        facts.config_file,
+      );
+      assert.equal(facts.root_option, false);
+      assert.equal(realpathSync(facts.cwd), realpathSync(fixture.root));
+    });
+
+    test("each test says whether it recorded a hit", () => {
+      const { facts, output } = run([MATH]);
+      assert.ok(facts, output);
+      const seen = Object.fromEntries(
+        facts.files[MATH].tests.map((entry) => [entry.test_id, entry.seen]),
+      );
+      assert.equal(seen[`${MATH}::add > adds numbers`], true);
+      assert.equal(seen[`${MATH}::noise`], false);
+    });
+
+    test("a run that a tool starts through the API takes the same allow list", () => {
+      const api = join(fixture.root, "start-api.mjs");
+      const plain = run([], { command: [api, "vitest.short-timeout.config.mjs"] });
+      assert.ok(plain.facts, plain.output);
+      assert.deepEqual(plain.facts.unusable, []);
+      assert.equal(plain.facts.config_option, true);
+      const wide = run([], {
+        command: [api, "vitest.short-timeout.config.mjs", "testTimeout=5000"],
+      });
+      assert.ok(wide.facts, wide.output);
+      assert.deepEqual(wide.facts.unusable, ["cli-option"]);
     });
 
     test("a plan of another format gives no plugin and a warning", () => {

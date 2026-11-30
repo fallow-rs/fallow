@@ -56,24 +56,17 @@ pub struct MutationTestRunFactsOutput {
     /// The dry-run test files with no usable facts of the test run. They
     /// took their facts from the dry-run cache or the dry run.
     pub fell_back: usize,
-    /// The count of `fell_back` for each reason. A refusal of the whole
-    /// test run (see `refused`) counts each file under that reason. File
-    /// reasons: `not-in-test-run`, `not-in-plan` (not a static test file of
-    /// the plan), `key-changed` (an input of the dry-run
-    /// key differs from the test run), `failed-test`, `retried-test`,
-    /// `file-error`, `browser-project`, `file-in-two-projects`,
-    /// `no-hit-record`, `module-<state>`, and the dry-run cache reasons
-    /// `unknown-mutant` and `bound-file-changed`.
+    /// The count of `fell_back` for each reason. A refusal of a whole test
+    /// run process counts each of its files under its reason, so this map
+    /// can also hold each value of `refused`. The values and what to do for
+    /// each are in the "Test run facts" section of the mutation testing
+    /// docs. A new value can come in a minor release.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fallback_reasons: std::collections::BTreeMap<String, usize>,
     /// The reason why the run used no fact of the test run, when it used
-    /// none: `isolate-false`, `vm-pool`, `test-name-filter`,
-    /// `run-interrupted`, `watch-mode`, `shard`, `cli-<option>` (a
-    /// concurrency option given only on the command line), `coverage-custom`
-    /// (a custom coverage provider), `bail`,
-    /// `setup-file-count`, `run-error`, `hits-lost` (a test file saw hits of
-    /// instrumented code and reports none), `format`, `other-plan` or
-    /// `unreadable`.
+    /// none: `no-facts` (the plan exists, but no facts file), `other-scope`
+    /// (a test run of this commit used other scope flags), or the reason of
+    /// the test run when each of its processes refused the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
 }
