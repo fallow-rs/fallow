@@ -270,29 +270,31 @@ fn every_finding_carries_a_suppress_action() {
 }
 
 #[test]
-fn exactly_eleven_findings_reported() {
+fn exactly_twelve_findings_reported() {
     // Genuine secret leaks (category `client-server-leak`): client.tsx (single-hop),
     // client2.tsx (multi-hop), direct-client.tsx (direct read), vite-client.tsx
     // (transitive import.meta.env), vite-direct-client.tsx (direct
     // import.meta.env), and iface-value-client.tsx (value import next to an
-    // interface import). Plus FIVE server-only-import findings: server-only-client.tsx
+    // interface import). Plus SIX server-only-import findings: server-only-client.tsx
     // -> headers-util (next/headers cookies, transitive); direct-fs-client.tsx
     // (direct node:fs); fs-action-client.tsx -> fs-action-mod ("use server"
     // module that imports node:fs);
     // server-only-pkg-client.tsx -> server-only-pkg-mod (server-only package);
-    // child-process-client.tsx -> child-process-mod (node:child_process).
+    // child-process-client.tsx -> child-process-mod (node:child_process);
+    // multi-server-only-client.tsx (direct next/headers and node:child_process).
     // public-client / vite-public-client / plain / dyn-client /
     // conditional-client / suppressed-client / shared-util-client (plain util,
     // no sink) / ssr-false-client (server reached only via next/dynamic ssr:false)
     // / save-button (Server Action import, the sanctioned boundary) /
     // users-client and users-server-only-client (all-action modules stop the
-    // cone) / iface-client (value-syntax import of type exports only)
-    // must NOT produce findings.
+    // cone) / iface-client (value-syntax import of type exports only) /
+    // type-only-fs-client (type-only imports of node:fs) must NOT produce
+    // findings.
     let results = analyze_with_security();
     assert_eq!(
         results.security_findings.len(),
-        11,
-        "expected exactly eleven findings (6 secret-leak + 5 server-only-import), got: {:?}",
+        12,
+        "expected exactly twelve findings (6 secret-leak + 6 server-only-import), got: {:?}",
         results
             .security_findings
             .iter()
@@ -731,4 +733,48 @@ fn default_off_emits_no_security_findings() {
         "default-off rule must not populate security_findings"
     );
     assert_eq!(results.security_unresolved_edge_files, 0);
+}
+
+#[test]
+fn type_only_import_of_a_server_only_module_is_not_a_sink() {
+    // TypeScript removes `import type` and `import { type X }` at build time,
+    // so no server-only code reaches the client bundle (issue #5588).
+    let results = analyze_with_security();
+    assert!(
+        !anchored_on(&results, "src/type-only-fs-client.tsx"),
+        "a type-only import of node:fs must not be a server-only sink"
+    );
+}
+
+#[test]
+fn callee_is_the_first_value_import_of_a_server_only_module() {
+    // The file imports a type from node:fs, then next/headers, then
+    // node:child_process. The type-only import is skipped, and the first value
+    // import names the module and anchors the trace hop.
+    let results = analyze_with_security();
+    assert_eq!(
+        server_only_findings_on(&results, "src/multi-server-only-client.tsx"),
+        1
+    );
+    let finding = results
+        .security_findings
+        .iter()
+        .find(|f| {
+            f.path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .ends_with("src/multi-server-only-client.tsx")
+        })
+        .expect("multi-server-only-client.tsx should be flagged");
+    assert_eq!(
+        finding.candidate.sink.callee.as_deref(),
+        Some("next/headers")
+    );
+    assert_eq!(finding.trace.len(), 1);
+    assert_eq!((finding.trace[0].line, finding.trace[0].col), (5, 9));
+    assert!(
+        finding.evidence.contains("SERVER-ONLY code: next/headers."),
+        "{}",
+        finding.evidence
+    );
 }

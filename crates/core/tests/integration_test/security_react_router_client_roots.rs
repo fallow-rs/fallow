@@ -318,3 +318,19 @@ fn markers_do_not_apply_in_a_package_without_react_router() {
         results.security_findings
     );
 }
+
+#[test]
+fn a_loader_only_server_import_does_not_name_the_module() {
+    // `node:fs` comes first in the source, but only the loader uses it, so
+    // React Router removes it from the client build. The component uses
+    // `node:child_process`, which names the module and anchors the hop.
+    let (results, _) = analyze_fixture();
+    let findings = findings_on(&results, "app/routes/tools.tsx", SERVER_ONLY);
+    assert_eq!(findings.len(), 1, "{:#?}", results.security_findings);
+    assert_eq!(
+        findings[0].candidate.sink.callee.as_deref(),
+        Some("node:child_process")
+    );
+    let hop = findings[0].trace.last().expect("trace must have hops");
+    assert_eq!((hop.line, hop.col), (2, 9));
+}
