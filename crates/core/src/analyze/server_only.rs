@@ -87,7 +87,9 @@ pub fn imports_server_only_code(module: &ModuleInfo) -> bool {
 /// Whether one import loads server-only code: the `server-only` poison
 /// package, a Node server runtime module, `next/server`, or a named
 /// server-only API from `next/headers`. A type-only import does not count:
-/// TypeScript removes it at build time, so it loads no code.
+/// `import type` loads no code. An inline `import { type X }` counts as
+/// type-only too, although `verbatimModuleSyntax` keeps it as an empty
+/// import of the module.
 #[must_use]
 pub fn is_server_only_import(import: &ImportInfo) -> bool {
     if import.is_type_only {
@@ -208,5 +210,17 @@ mod tests {
         module.imports[0].is_type_only = true;
         assert!(!imports_server_only_code(&module));
         assert!(!is_server_only_module(&module));
+    }
+
+    #[test]
+    fn type_only_import_of_next_headers_is_not_server_only() {
+        for imported in [
+            ImportedName::Named("cookies".to_string()),
+            ImportedName::Namespace,
+        ] {
+            let mut module = module_with_import("next/headers", imported);
+            module.imports[0].is_type_only = true;
+            assert!(!imports_server_only_code(&module));
+        }
     }
 }
