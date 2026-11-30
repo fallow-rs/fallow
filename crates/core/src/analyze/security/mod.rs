@@ -49,7 +49,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
-use fallow_types::extract::{EnvRead, ModuleInfo};
+use fallow_types::extract::{EnvRead, ImportInfo, ModuleInfo};
 use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
 use fallow_types::results::{
     SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
@@ -312,27 +312,49 @@ fn secret_source_hop(
     }
 }
 
-/// The offset of the first server-only import of a module that ships to the
-/// client. `None` for a module that is a sink for another reason, such as a
-/// React Router `.server` module.
-fn first_server_only_import_start(scan: &LeakScanInput<'_>, file_id: FileId) -> Option<u32> {
-    let module = scan.modules_by_id.get(&file_id)?;
+/// The first server-only import of a module that ships to the client. `None`
+/// for a module without one, such as a React Router `.server` module that is a
+/// sink by its file name.
+fn first_server_only_import<'a>(
+    scan: &LeakScanInput<'a>,
+    file_id: FileId,
+) -> Option<&'a ImportInfo> {
+    let module: &'a ModuleInfo = scan.modules_by_id.get(&file_id)?;
     let excluded = scan.excluded_spans.get(&file_id);
     module
         .imports
         .iter()
         .filter(|import| super::server_only::is_server_only_import(import))
-        .map(|import| import.span.start)
-        .filter(|start| excluded.is_none_or(|spans| !spans.contains(start)))
-        .min()
+        .filter(|import| excluded.is_none_or(|spans| !spans.contains(&import.span.start)))
+        .min_by_key(|import| import.span.start)
 }
 
-/// The `(line, col)` of the first server-only import of a module, or the
-/// module start.
-fn server_only_location(scan: &LeakScanInput<'_>, file_id: FileId) -> (u32, u32) {
-    first_server_only_import_start(scan, file_id).map_or((1, 0), |start| {
-        byte_offset_to_line_col(scan.line_offsets_by_file, file_id, start)
-    })
+/// The location and the specifier of the first server-only import of a
+/// module. A module without such an import gets the module start and no
+/// specifier.
+struct ServerOnlySite<'a> {
+    line: u32,
+    col: u32,
+    specifier: Option<&'a str>,
+}
+
+fn server_only_site<'a>(scan: &LeakScanInput<'a>, file_id: FileId) -> ServerOnlySite<'a> {
+    first_server_only_import(scan, file_id).map_or(
+        ServerOnlySite {
+            line: 1,
+            col: 0,
+            specifier: None,
+        },
+        |import| {
+            let (line, col) =
+                byte_offset_to_line_col(scan.line_offsets_by_file, file_id, import.span.start);
+            ServerOnlySite {
+                line,
+                col,
+                specifier: Some(import.source.as_str()),
+            }
+        },
+    )
 }
 
 /// Set of file ids whose module is a SERVER-ONLY sink: it imports a server-only
@@ -720,7 +742,7 @@ fn terminal_hop(scan: &LeakScanInput<'_>, sink_id: FileId, role: TraceHopRole) -
     {
         return secret_source_hop(scan.graph, sink_id, reads, scan.line_offsets_by_file);
     }
-    let (line, col) = server_only_location(scan, sink_id);
+    let ServerOnlySite { line, col, .. } = server_only_site(scan, sink_id);
     TraceHop {
         path: scan.graph.modules()[sink_id.0 as usize].path.clone(),
         line,
@@ -775,6 +797,7 @@ fn build_leak_finding(
         anchor.line,
         anchor.col,
         Some(SECRET_LEAK_CATEGORY.to_owned()),
+        None,
     );
 
     let mut finding = build_client_server_leak_finding(evidence, trace, candidate);
@@ -804,11 +827,19 @@ fn build_server_only_finding(
     // the absolute path here would leak it past relativization and make output
     // environment-dependent.
     let subject = kind.subject();
+    let is_framework_sink = scan.framework_roots.is_server_sink(server_id);
+    // A React Router `.server` module is a sink by its file name, so a
+    // server-only import inside it is not the reason for the candidate.
+    let specifier = if is_framework_sink {
+        None
+    } else {
+        server_only_site(scan, server_id).specifier
+    };
     // The advice follows the origin of the sink. React Router has no
     // `next/dynamic`, Server Actions or "use server" modules, so a `.server`
     // sink gets React Router advice. The shared phrase lets the `Next:` step
     // pick the same advice.
-    let evidence = if scan.framework_roots.is_server_sink(server_id) {
+    let evidence = if is_framework_sink {
         let phrase = fallow_types::security_next_step::REACT_ROUTER_SERVER_SINK;
         format!(
             "{subject} transitively {phrase} (see the sink hop in the trace). React Router \
@@ -816,10 +847,13 @@ fn build_server_only_finding(
              that client code reaches the import and that the import is not type-only."
         )
     } else {
+        let imported = specifier.unwrap_or(
+            "server-only code such as server-only, next/headers, next/server, or \
+             node:fs / node:child_process",
+        );
         format!(
             "{subject} transitively imports a SERVER-ONLY module \
-             (it imports server-only code such as server-only, next/headers, next/server, or \
-             node:fs / node:child_process; see the sink hop in the trace). Candidate for \
+             (it imports {imported}; see the sink hop in the trace). Candidate for \
              verification: confirm whether this server-only code is meant to run on the client. \
              If it is pulled in only through next/dynamic(..., {{ ssr: false }}), it is the \
              sanctioned client-only escape hatch and is a false positive. fallow already \
@@ -835,22 +869,25 @@ fn build_server_only_finding(
         anchor.line,
         anchor.col,
         Some(SERVER_ONLY_CATEGORY.to_owned()),
+        specifier.map(str::to_owned),
     );
 
     build_client_server_leak_finding(evidence, trace, candidate)
 }
 
 /// Build the candidate record for a `client-server-leak` finding. These findings
-/// carry no source kind (graph-structural, not source-to-sink) and no callee;
-/// the sink slot anchors on the client boundary file. The boundary slot starts
-/// at its default and is filled by the post-detection ranking pass. `category`
-/// is `None` for the secret-leak finding and `Some("server-only-import")` for the
-/// server-only finding, mirroring the finding's top-level `category`.
+/// carry no source kind (graph-structural, not source-to-sink). The sink slot
+/// anchors on the client boundary file, and `category` mirrors the top-level
+/// `category` of the finding. `callee` is the server-only import specifier of a
+/// `server-only-import` finding, so a consumer can name the module without a
+/// parse of the source. The boundary slot starts at its default and is filled
+/// by the post-detection ranking pass.
 fn client_leak_candidate(
     path: std::path::PathBuf,
     line: u32,
     col: u32,
     category: Option<String>,
+    callee: Option<String>,
 ) -> SecurityCandidate {
     SecurityCandidate {
         source_kind: None,
@@ -860,7 +897,7 @@ fn client_leak_candidate(
             col,
             category,
             cwe: None,
-            callee: None,
+            callee,
             url_shape: None,
         },
         boundary: SecurityCandidateBoundary::default(),
@@ -895,6 +932,7 @@ fn build_direct_finding(
         hop.line,
         hop.col,
         Some(SECRET_LEAK_CATEGORY.to_owned()),
+        None,
     );
     let mut finding = build_client_server_leak_finding(evidence, vec![hop], candidate);
     finding.stable_id_input = Some(SecurityStableIdInput::SecretReads(var_list));
@@ -914,19 +952,30 @@ fn build_direct_server_only_finding(
     kind: ClientRootKind,
 ) -> SecurityFinding {
     let path = scan.graph.modules()[client_id.0 as usize].path.clone();
-    let (line, col) = server_only_location(scan, client_id);
+    let ServerOnlySite {
+        line,
+        col,
+        specifier,
+    } = server_only_site(scan, client_id);
     let subject = kind.subject();
+    let imported = specifier.map_or_else(
+        || {
+            " (server-only code such as server-only, next/headers, next/server, or \
+             node:fs / node:child_process)"
+                .to_owned()
+        },
+        |specifier| format!(": {specifier}"),
+    );
     let evidence = format!(
-        "{subject} directly imports SERVER-ONLY code \
-         (server-only code such as server-only, next/headers, next/server, or \
-         node:fs / node:child_process). Candidate for verification: confirm whether this \
-         server-only code is meant to run on the client."
+        "{subject} directly imports SERVER-ONLY code{imported}. Candidate for verification: \
+         confirm whether this server-only code is meant to run on the client."
     );
     let candidate = client_leak_candidate(
         path.clone(),
         line,
         col,
         Some(SERVER_ONLY_CATEGORY.to_owned()),
+        specifier.map(str::to_owned),
     );
     let trace = vec![TraceHop {
         path,

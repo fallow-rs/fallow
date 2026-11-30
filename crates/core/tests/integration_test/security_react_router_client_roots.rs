@@ -110,6 +110,9 @@ fn a_server_module_that_a_client_export_uses_is_a_server_only_sink() {
     let findings = findings_on(&results, "app/routes/session.tsx", SERVER_ONLY);
     assert_eq!(findings.len(), 1, "{:#?}", results.security_findings);
     assert!(sink_path(findings[0]).ends_with("app/lib/auth.server.ts"));
+    // A `.server` module is a sink by its file name. Its own `node:fs` import
+    // is not the reason for the candidate, so no specifier applies.
+    assert_eq!(findings[0].candidate.sink.callee, None);
     assert!(
         findings[0]
             .evidence
@@ -156,6 +159,10 @@ fn a_node_fs_sink_of_a_route_module_keeps_the_server_only_advice() {
             .contains(fallow_types::security_next_step::REACT_ROUTER_SERVER_SINK),
         "{}",
         findings[0].evidence
+    );
+    assert_eq!(
+        findings[0].candidate.sink.callee.as_deref(),
+        Some("node:fs")
     );
     let step = fallow_types::security_next_step::client_server_leak_next_step(findings[0]);
     assert!(step.contains("next/dynamic"), "{step}");

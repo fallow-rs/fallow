@@ -377,6 +377,15 @@ fn server_only_import_is_a_distinct_category() {
         "sink hop should be the next/headers module: {:?}",
         last.path
     );
+    assert_eq!(
+        finding.candidate.sink.callee.as_deref(),
+        Some("next/headers")
+    );
+    assert!(
+        finding.evidence.contains("(it imports next/headers;"),
+        "{}",
+        finding.evidence
+    );
     assert!(matches!(
         finding.trace[0].role,
         TraceHopRole::ClientBoundary
@@ -465,6 +474,15 @@ fn direct_server_only_import_in_client_file_is_reported_once() {
             .to_string_lossy()
             .replace('\\', "/")
             .ends_with("src/direct-fs-client.tsx")
+    );
+    // The trace hop is the importing file, so the specifier names the module.
+    assert_eq!(finding.candidate.sink.callee.as_deref(), Some("node:fs"));
+    assert!(
+        finding
+            .evidence
+            .contains("directly imports SERVER-ONLY code: node:fs."),
+        "{}",
+        finding.evidence
     );
 }
 
@@ -641,6 +659,10 @@ fn server_only_package_import_is_a_server_only_sink() {
             .replace('\\', "/")
             .ends_with("src/server-only-pkg-mod.ts")
     );
+    assert_eq!(
+        finding.candidate.sink.callee.as_deref(),
+        Some("server-only")
+    );
 }
 
 #[test]
@@ -670,6 +692,10 @@ fn child_process_import_is_a_server_only_sink() {
             .to_string_lossy()
             .replace('\\', "/")
             .ends_with("src/child-process-mod.ts")
+    );
+    assert_eq!(
+        finding.candidate.sink.callee.as_deref(),
+        Some("node:child_process")
     );
 }
 
