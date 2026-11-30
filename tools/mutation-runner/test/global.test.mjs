@@ -32,15 +32,15 @@ test("c() records a hit for the current test, and a static hit outside a test", 
   runtime.c("m1");
   runtime.c("m1");
   runtime.c("m2");
-  assert.deepEqual(control.finishTest(), { hits: ["m1", "m2"], staticHits: ["m3"] });
+  assert.deepEqual(control.finishTest(), { hits: ["m1", "m2"], staticHits: ["m3"], seen: true });
 
   control.startTest();
   runtime.c("m4");
-  assert.deepEqual(control.finishTest(), { hits: ["m4"], staticHits: [] });
+  assert.deepEqual(control.finishTest(), { hits: ["m4"], staticHits: [], seen: true });
 
   runtime.c("m5");
   control.startTest();
-  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m5"] });
+  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m5"], seen: true });
 });
 
 test("concurrent tests lose no hit, and a hit while any test runs is not static", () => {
@@ -50,12 +50,12 @@ test("concurrent tests lose no hit, and a hit while any test runs is not static"
   runtime.c("m1");
   control.startTest();
   runtime.c("m2");
-  assert.deepEqual(control.finishTest(), { hits: ["m1", "m2"], staticHits: [] });
+  assert.deepEqual(control.finishTest(), { hits: ["m1", "m2"], staticHits: [], seen: true });
   runtime.c("m3");
-  assert.deepEqual(control.finishTest(), { hits: ["m3"], staticHits: [] });
+  assert.deepEqual(control.finishTest(), { hits: ["m3"], staticHits: [], seen: true });
   runtime.c("m4");
   control.startTest();
-  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m4"] });
+  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m4"], seen: true });
 });
 
 test("a new test file starts with no running test", () => {
@@ -64,7 +64,23 @@ test("a new test file starts with no running test", () => {
   control.startTest();
   control.startFile();
   runtime.c("m1");
-  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m1"] });
+  assert.deepEqual(control.finishTest(), { hits: [], staticHits: ["m1"], seen: true });
+});
+
+test("a file keeps its seen flag after the hits of a test are taken", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.startFile();
+  control.startTest();
+  assert.equal(control.finishTest().seen, false, "a test with no hit");
+  control.startTest();
+  runtime.c("m1");
+  assert.equal(control.finishTest().seen, true);
+  control.startTest();
+  assert.deepEqual(control.finishTest(), { hits: [], staticHits: [], seen: true });
+  control.startFile();
+  control.startTest();
+  assert.equal(control.finishTest().seen, false, "a new file starts unseen");
 });
 
 const spin = (runtime, id, until) => {

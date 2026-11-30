@@ -120,7 +120,9 @@ impl Project {
     /// The project with the `fallow/vitest` plugin line in its Vitest
     /// config, for [`Self::run_tests`].
     pub fn with_test_run(self) -> Self {
-        let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../npm/fallow/vitest.mjs");
+        let manifest_dir =
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let entry = Path::new(&manifest_dir).join("../../npm/fallow/vitest.mjs");
         let entry = dunce::canonicalize(entry).expect("the fallow/vitest entry");
         let config = self.root.join("vitest.config.ts");
         let text = std::fs::read_to_string(&config).expect("read");

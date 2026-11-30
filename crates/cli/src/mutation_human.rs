@@ -764,6 +764,9 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
         if let Some(line) = cache.reach_selection.as_ref().and_then(reach_line) {
             let _ = writeln!(out, "{line}");
         }
+        if let Some(test_run) = &cache.test_run {
+            let _ = writeln!(out, "{}", crate::mutation_test_run::human_line(test_run));
+        }
     }
     if let Some(resume) = &report.resume {
         let _ = writeln!(out, "{}", resume_line(resume));

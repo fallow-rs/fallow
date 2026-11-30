@@ -411,3 +411,20 @@ fn a_plan_whose_test_files_each_have_cached_facts_needs_no_test_run() {
     };
     assert!(!covers(&fixture.cache, &files, &other));
 }
+
+#[test]
+fn a_file_outside_the_plan_falls_back_with_its_own_reason() {
+    let fixture = fixture();
+    let extra = "test/extra.test.ts";
+    write(
+        &fixture,
+        &facts(
+            &fixture,
+            &json!({ A: file(A, &["m1"], true), extra: file(extra, &["m1"], true) }),
+        ),
+    );
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some());
+    assert!(lookup(&facts, extra).is_none());
+    assert_eq!(facts.output().fallback_reasons[NOT_IN_PLAN], 1);
+}

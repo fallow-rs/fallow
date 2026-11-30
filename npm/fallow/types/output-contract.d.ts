@@ -22828,7 +22828,8 @@ fell_back: number
 /**
  * The count of `fell_back` for each reason. A refusal of the whole
  * test run (see `refused`) counts each file under that reason. File
- * reasons: `not-in-test-run`, `key-changed` (an input of the dry-run
+ * reasons: `not-in-test-run`, `not-in-plan` (not a static test file of
+ * the plan), `key-changed` (an input of the dry-run
  * key differs from the test run), `failed-test`, `retried-test`,
  * `file-error`, `browser-project`, `file-in-two-projects`,
  * `no-hit-record`, `module-<state>`, and the dry-run cache reasons

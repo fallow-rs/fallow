@@ -9,9 +9,11 @@
 //! the exit code of the command.
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::process::{Command, ExitCode, ExitStatus};
 
 use fallow_api::{MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run};
+use fallow_output::MutationTestRunFactsOutput;
 
 use crate::mutation_cli::{MutationCliInput, run_options};
 
@@ -90,5 +92,78 @@ pub fn run(input: &MutationCliInput<'_>, command: &[String]) -> ExitCode {
             eprintln!("fallow mutation {TEST_RUN_COMMAND}: cannot start `{program}`: {error}");
             ExitCode::from(NOT_STARTED_EXIT_CODE)
         }
+    }
+}
+
+/// The human line of a run that found the facts of a test run.
+pub fn human_line(test_run: &MutationTestRunFactsOutput) -> String {
+    if let Some(reason) = &test_run.refused {
+        return format!("Test run: the run used no dry-run fact of the test run ({reason}).");
+    }
+    let files = test_run.used + test_run.fell_back;
+    let noun = if files == 1 {
+        "test file"
+    } else {
+        "test files"
+    };
+    let mut line = format!(
+        "Test run: the dry run of {} of {files} {noun} came from the test run.",
+        test_run.used
+    );
+    if let Some((reason, count)) = test_run
+        .fallback_reasons
+        .iter()
+        .max_by_key(|(reason, count)| (**count, std::cmp::Reverse(reason.as_str())))
+    {
+        let _ = write!(line, " The most common fallback: {reason} ({count}).");
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn output(
+        used: usize,
+        reasons: &[(&str, usize)],
+        refused: Option<&str>,
+    ) -> MutationTestRunFactsOutput {
+        let fallback_reasons: BTreeMap<String, usize> = reasons
+            .iter()
+            .map(|(reason, count)| ((*reason).to_owned(), *count))
+            .collect();
+        MutationTestRunFactsOutput {
+            used,
+            fell_back: fallback_reasons.values().sum(),
+            fallback_reasons,
+            refused: refused.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_line_counts_the_files_that_came_from_the_test_run() {
+        assert_eq!(
+            human_line(&output(7, &[], None)),
+            "Test run: the dry run of 7 of 7 test files came from the test run."
+        );
+        assert_eq!(
+            human_line(&output(
+                3,
+                &[("failed-test", 1), ("not-in-test-run", 2)],
+                None
+            )),
+            "Test run: the dry run of 3 of 6 test files came from the test run. The most common fallback: not-in-test-run (2)."
+        );
+    }
+
+    #[test]
+    fn a_refused_test_run_names_its_reason() {
+        assert_eq!(
+            human_line(&output(0, &[("isolate-false", 1)], Some("isolate-false"))),
+            "Test run: the run used no dry-run fact of the test run (isolate-false)."
+        );
     }
 }

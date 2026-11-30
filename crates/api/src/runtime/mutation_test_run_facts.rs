@@ -40,6 +40,9 @@ const MAX_FACTS_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The fallback reason of a file that the test run did not run.
 const NOT_IN_TEST_RUN: &str = "not-in-test-run";
+/// The fallback reason of a file that the test run ran, but that is not a
+/// static test file of the plan, so the plan step wrote no key part for it.
+const NOT_IN_PLAN: &str = "not-in-plan";
 /// The fallback reason of a file whose key in the run differs.
 const KEY_CHANGED: &str = "key-changed";
 /// The run refusal of facts that cannot be true.
@@ -246,6 +249,8 @@ impl TestRunFacts {
                 unusable.insert(name.clone(), reason);
             } else if plan.key_parts.contains_key(name) {
                 usable.push(name.clone());
+            } else {
+                unusable.insert(name.clone(), NOT_IN_PLAN.to_owned());
             }
         }
         let Facts {
