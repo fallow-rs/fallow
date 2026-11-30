@@ -130,7 +130,7 @@ pub(super) struct FileProbes {
     /// The probe ids of the tests, the module loads and the hooks of the file.
     pub(super) entered: BTreeSet<String>,
     /// True when the file can get a reach record: it has each probe of its
-    /// own run, and a test of it passed.
+    /// own run, a test of it passed, and no test of it was skipped.
     pub(super) recordable: bool,
 }
 
@@ -227,7 +227,8 @@ fn identity_refusal(facts: &Facts, plan: &TestRunPlan) -> Option<&'static str> {
 /// True when a test or a file recorded a hit of instrumented code, but its
 /// facts have no hit. Such facts cannot be true. A test or a file that runs
 /// no mutated code recorded no hit, so a project with no covering test
-/// passes.
+/// passes. The check reads the facts before the reach probe ids leave them:
+/// `seen` is also true for a test that hit only probes.
 fn hits_not_recorded(facts: &Facts) -> bool {
     facts
         .files
@@ -282,7 +283,14 @@ fn file_reason(name: &str, file: &FactsFile, error_files: &FxHashSet<&str>) -> O
         .then(|| FAILED_TEST.to_owned())
 }
 
-/// The probe ids of `file`, taken out of its hits and its static hits.
+/// The probe ids of `file`, taken out of its hits and its static hits. Each
+/// id that starts with `r` is a probe id. An id that is no probe of the plan
+/// matches no function, so it cannot make a record drop a test file.
+///
+/// A file with a skipped or a `todo` test gets no record. The test command
+/// can run with another environment than a later dry run, so a test that
+/// the test run skipped can run there and enter functions that the record
+/// does not hold.
 fn take_probes(file: &mut FactsFile) -> FileProbes {
     let mut entered: BTreeSet<String> = BTreeSet::new();
     for hits in file.hits.values_mut() {
@@ -296,9 +304,13 @@ fn take_probes(file: &mut FactsFile) -> FileProbes {
         .tests
         .iter()
         .any(|test| test.status == TestStatus::Pass);
+    let each_ran = file
+        .tests
+        .iter()
+        .all(|test| matches!(test.status, TestStatus::Pass | TestStatus::Fail));
     FileProbes {
         entered,
-        recordable: file.own_probes && passed,
+        recordable: file.own_probes && passed && each_ran,
     }
 }
 
@@ -358,7 +370,7 @@ impl Joined {
             runtime_version: facts.runtime_version,
             capabilities: facts.capabilities,
         };
-        for (name, file) in facts.files {
+        for (name, mut file) in facts.files {
             if !seen.insert(name.clone()) {
                 self.files.remove(&name);
                 self.unusable
@@ -370,7 +382,6 @@ impl Joined {
             } else if !plan.key_parts.contains_key(&name) {
                 self.refuse(&name, NOT_IN_PLAN);
             } else {
-                let mut file = file;
                 let probes = take_probes(&mut file);
                 let stored = stored(file, &plan.path_map);
                 self.files.insert(

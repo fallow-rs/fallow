@@ -2634,7 +2634,9 @@ record, and keeps the `no-record` reason in the next run, when it cannot
 prove that it has each probe of its own run (the same conditions as for a
 dry run: no `aroundAll` mark, `sequence.hooks` not `"stack"`,
 `sequence.setupFiles` `"parallel"`, or a runtime that saw an earlier test
-file), or when no test of it passed.
+file), when no test of it passed, or when a test of it was skipped. The
+test command can run with another environment than a later dry run, so a
+test that the test step skipped can run there.
 
 The cost of the probes in the test step is not measured yet.
 

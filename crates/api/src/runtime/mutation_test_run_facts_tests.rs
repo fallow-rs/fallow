@@ -798,6 +798,21 @@ fn a_file_with_no_test_that_passed_gets_no_record() {
 }
 
 #[test]
+fn a_file_with_a_skipped_test_gets_no_record() {
+    let fixture = fixture();
+    let mut partly = probed_file(A, &["r1"], &[], true);
+    partly["tests"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "test_id": format!("{A}::later"), "status": "skip", "seen": false }));
+    write(&fixture, &facts(&fixture, &json!({ A: partly })));
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some(), "the mutant facts stay usable");
+    let share = facts.share_probes().expect("a share");
+    assert!(share.failed.contains(A), "{share:?}");
+}
+
+#[test]
 fn only_the_files_whose_facts_the_run_used_get_a_record() {
     let fixture = fixture();
     write(

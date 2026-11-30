@@ -121,7 +121,8 @@ fn a_function_that_the_last_after_all_hook_of_the_test_run_enters_keeps_its_file
     let (_dir, root) = project(&vitest);
     with_plugin(&root, "");
     run_tests(&root, ReachSelectionMode::On);
-    run(&root, ReachSelectionMode::On);
+    let (first, _) = run(&root, ReachSelectionMode::On);
+    assert_eq!(first.recorded, 4, "{first:#?}");
     fs::write(
         root.join("src/z.ts"),
         Z_SOURCE.replace("(): number => 0", "(): number => 0 * 1"),
@@ -133,19 +134,37 @@ fn a_function_that_the_last_after_all_hook_of_the_test_run_enters_keeps_its_file
         !check.dropped_files.contains(&"src/z.test.ts".to_owned()),
         "z.test.ts entered `cleanup` in its `afterAll` hook: {check:#?}"
     );
+    assert_eq!(
+        check.kept.get("changed-entered-function"),
+        Some(&1),
+        "{check:#?}"
+    );
 }
 
-#[test]
-fn a_test_run_that_runs_its_setup_files_in_parallel_gives_no_record() {
+/// The test run of `sequence` gives the facts of each test file, and no
+/// test file can prove that it has each of its probes, so no file gets a
+/// record.
+fn gives_no_record(sequence: &str) {
     let Some(vitest) = vitest_package() else {
         return;
     };
-    // A project setup file can then run after the hook of fallow, so no
-    // test file can prove that it has each of its probes.
     let (_dir, root) = project(&vitest);
-    with_plugin(&root, "sequence: { setupFiles: \"parallel\" }");
+    with_plugin(&root, &format!("sequence: {{ {sequence} }}"));
     run_tests(&root, ReachSelectionMode::On);
     let (first, test_run) = run(&root, ReachSelectionMode::On);
     assert_eq!(test_run.map(|facts| facts.used), Some(4));
     assert_eq!(first.recorded, 0, "{first:#?}");
+}
+
+#[test]
+fn a_test_run_that_runs_its_setup_files_in_parallel_gives_no_record() {
+    // A project setup file can then run after the hook of fallow.
+    gives_no_record("setupFiles: \"parallel\"");
+}
+
+#[test]
+fn a_test_run_with_hooks_in_list_order_gives_no_record() {
+    // The `afterAll` hooks of a test file can then run after the hook of
+    // fallow.
+    gives_no_record("hooks: \"list\"");
 }
