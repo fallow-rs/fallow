@@ -298,7 +298,10 @@ fn append_tailwind_arbitrary_value_findings(
             continue;
         }
         findings.push(fallow_output::StylingFinding {
-            internal: fallow_output::StylingFindingInternal::default(),
+            internal: fallow_output::StylingFindingInternal {
+                group_paths: candidate.group_paths.clone(),
+                ..fallow_output::StylingFindingInternal::default()
+            },
             code: "css-token-drift".to_string(),
             sub_kind: "tailwind-arbitrary-value".to_string(),
             path: candidate.path.clone(),

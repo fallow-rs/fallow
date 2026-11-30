@@ -78,6 +78,10 @@ fn an_arbitrary_value_in_a_changed_file_is_reported_when_an_unchanged_file_has_i
         .map(|value| (value.value.as_str(), value.path.as_str(), value.count))
         .collect();
     assert_eq!(values, vec![("p-[13px]", "src/b.tsx", 2)]);
+    assert_eq!(
+        report.tailwind_arbitrary_values[0].group_paths,
+        vec!["src/a.tsx".to_string(), "src/b.tsx".to_string()]
+    );
 }
 
 #[test]

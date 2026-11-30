@@ -8966,7 +8966,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v25");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v26");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");
@@ -9504,4 +9504,76 @@ fn audit_brief_with_split_production_modes_reports_only_new_public_exports() {
         ["src/index.ts::added"],
         "only the new export is public API growth: {json}"
     );
+}
+
+/// Issue #5537: when an unchanged Tailwind arbitrary value appears in both an
+/// unchanged file (`src/App.test.tsx`) and a changed file whose unrelated line
+/// was edited (`src/CameraTable.tsx`), `audit --base` must classify it as
+/// inherited rather than introduced.
+#[test]
+fn audit_tailwind_arbitrary_value_in_unchanged_and_changed_files_stays_inherited() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-tailwind-arb-shared","dependencies":{"tailwindcss":"4.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"css-token-drift":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/App.test.tsx"),
+        "export const classNames = 'outline-[Highlight] shadow-[inset_0_2px_var(--accent),inset_0_-2px_var(--accent)]';\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/CameraTable.tsx"),
+        "export const CameraTable = () => (\n  <div className=\"outline-[Highlight] shadow-[inset_0_2px_var(--accent),inset_0_-2px_var(--accent)]\" />\n);\n",
+    )
+    .unwrap();
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "initial");
+
+    // Touch only CameraTable.tsx with an unrelated comment above the arbitrary values.
+    fs::write(
+        root.join("src/CameraTable.tsx"),
+        "// unrelated comment\nexport const CameraTable = () => (\n  <div className=\"outline-[Highlight] shadow-[inset_0_2px_var(--accent),inset_0_-2px_var(--accent)]\" />\n);\n",
+    )
+    .unwrap();
+
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--no-cache",
+        "--quiet",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        output.code, 0,
+        "audit verdict must pass when unchanged arbitrary values exist in base: stderr={}\nstdout={}",
+        output.stderr, output.stdout
+    );
+    let json = parse_json(&output);
+    let findings = json["complexity"]["styling_findings"]
+        .as_array()
+        .expect("styling findings should be present");
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+    for finding in findings {
+        assert_eq!(finding["sub_kind"], "tailwind-arbitrary-value");
+        assert_eq!(finding["path"], "src/CameraTable.tsx");
+        assert_eq!(
+            finding["introduced"], false,
+            "unchanged arbitrary value shared with App.test.tsx must stay inherited: {finding:#?}"
+        );
+    }
+    assert_eq!(json["attribution"]["styling_introduced"], 0);
+    assert_eq!(json["attribution"]["styling_inherited"], 2);
 }

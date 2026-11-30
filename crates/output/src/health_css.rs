@@ -215,6 +215,11 @@ pub struct TailwindArbitraryValue {
     /// replaced with a scale token. Always at least one entry, so consumers can
     /// iterate `actions` uniformly across every finding type.
     pub actions: Vec<CssCandidateAction>,
+    /// Distinct sorted root-relative, forward-slash paths of all scanned files
+    /// using this token. Used in audit attribution so a changed-file scoped
+    /// head run matches the unscoped base snapshot (issue #5537).
+    #[serde(skip)]
+    pub group_paths: Vec<String>,
 }
 
 /// A located raw CSS declaration value on a scale-sensitive styling axis.

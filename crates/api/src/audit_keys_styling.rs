@@ -228,6 +228,46 @@ mod tests {
         assert_ne!(base, other);
     }
 
+    /// Issue #5537: a Tailwind arbitrary-value finding shared across multiple
+    /// files keeps the full sorted file group in its key even when the
+    /// changed-file scope picks a later file to display.
+    #[test]
+    fn tailwind_arbitrary_value_key_ignores_the_named_occurrence() {
+        let root = PathBuf::from("/project");
+        let arb = |named: &str, paths: &[&str]| {
+            let mut finding = styling_finding(named, 289, "outline-[Highlight]");
+            finding.code = "css-token-drift".to_string();
+            finding.sub_kind = "tailwind-arbitrary-value".to_string();
+            finding.internal.group_paths = paths.iter().map(ToString::to_string).collect();
+            finding
+        };
+
+        let base = styling_finding_key(
+            &arb(
+                "src/App.test.tsx",
+                &["src/App.test.tsx", "src/CameraTable.tsx"],
+            ),
+            &root,
+        );
+        let scoped = styling_finding_key(
+            &arb(
+                "src/CameraTable.tsx",
+                &["src/App.test.tsx", "src/CameraTable.tsx"],
+            ),
+            &root,
+        );
+        let expanded = styling_finding_key(
+            &arb(
+                "src/CameraTable.tsx",
+                &["src/App.test.tsx", "src/CameraTable.tsx", "src/Other.tsx"],
+            ),
+            &root,
+        );
+
+        assert_eq!(base, scoped);
+        assert_ne!(base, expanded);
+    }
+
     /// Issue #3956: the rule selector separates findings with an equal
     /// metric value, and the line does not change the key.
     #[test]

@@ -831,6 +831,8 @@ struct ArbitraryValueUses {
     count: u32,
     path: String,
     line: u32,
+    /// Distinct root-relative forward-slash paths of all files using this token.
+    paths: Vec<String>,
     /// Whether `path` is a file that the report shows.
     reported: bool,
 }
@@ -869,9 +871,13 @@ fn scan_markup_tailwind_arbitrary_values(
                 count: 0,
                 path: rel.clone(),
                 line: arb.line,
+                paths: vec![rel.clone()],
                 reported,
             });
             entry.count = entry.count.saturating_add(1);
+            if entry.paths.last().is_none_or(|last| last != &rel) {
+                entry.paths.push(rel.clone());
+            }
             if reported && !entry.reported {
                 entry.path.clone_from(&rel);
                 entry.line = arb.line;
@@ -884,14 +890,20 @@ fn scan_markup_tailwind_arbitrary_values(
     summary.tailwind_arbitrary_value_uses = total_uses;
     let mut out: Vec<TailwindArbitraryValue> = agg
         .into_iter()
-        .map(|(value, uses)| TailwindArbitraryValue {
-            actions: vec![fallow_output::CssCandidateAction::replace_arbitrary_value(
-                &value,
-            )],
-            value,
-            count: uses.count,
-            path: uses.path,
-            line: uses.line,
+        .map(|(value, uses)| {
+            let mut group_paths = uses.paths;
+            group_paths.sort_unstable();
+            group_paths.dedup();
+            TailwindArbitraryValue {
+                actions: vec![fallow_output::CssCandidateAction::replace_arbitrary_value(
+                    &value,
+                )],
+                value,
+                count: uses.count,
+                path: uses.path,
+                line: uses.line,
+                group_paths,
+            }
         })
         .collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
