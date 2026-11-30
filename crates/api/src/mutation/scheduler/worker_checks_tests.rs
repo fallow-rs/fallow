@@ -96,9 +96,11 @@ fn checking_spawner_with(
         Request::Reload => Ok(Response::Reloaded(Reloaded {
             method: ReloadMethod::Noop,
         })),
-        Request::Shutdown | Request::Replay(_) | Request::Record { .. } | Request::Adopt(_) => {
-            Err(LinkFault::Protocol("no response".to_owned()))
-        }
+        Request::Shutdown
+        | Request::Replay(_)
+        | Request::Record { .. }
+        | Request::Adopt(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     })
 }
 

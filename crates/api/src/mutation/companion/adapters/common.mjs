@@ -143,6 +143,11 @@ export const validateCheckWorkers = (request) => {
   expectRequest(isPositiveInteger(request.timeout_ms), "timeout_ms must be a positive integer");
 };
 
+/** Checks a `list_unselected` request: the test files to look up. */
+export const validateListUnselected = (request) => {
+  expectRequest(isStringList(request.test_files), "test_files must be a list of paths");
+};
+
 /** Checks a `record` request: the optional test files, as for a dry run. */
 export const validateRecord = validateDryRun;
 

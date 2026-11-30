@@ -39,6 +39,7 @@ mod dry_store;
 mod issues;
 mod kill_order;
 mod loop_rest;
+mod primary;
 mod time_cap;
 mod timeout_check;
 pub use time_cap::CappedMutant;
@@ -59,6 +60,7 @@ pub use dry_store::StoredTest;
 use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
 use issues::{no_covering_test_message, static_map_miss_issue, undiscovered_issue};
+use primary::{Primary, start_primary};
 use targets::{
     TargetFiles, check_targets, config_targets, confirmed_kill, job_targets, retries_unique_kill,
 };
@@ -1552,36 +1554,6 @@ fn setup_request(
             Err(setup_error(stage, &fault))
         }
     }
-}
-
-/// The first companion after `ready`, with the test files to dry-run.
-struct Primary {
-    link: Box<dyn CompanionLink>,
-    ready: Ready,
-    dry_files: Vec<String>,
-    /// The static test files that the runner does not list.
-    undiscovered: Vec<String>,
-}
-
-/// Starts the first companion, sends `init`, and checks the runner version.
-fn start_primary(
-    spawner: &dyn CompanionSpawner,
-    plan: &SchedulePlan,
-    config: &ScheduleConfig,
-) -> Result<Primary, ScheduleError> {
-    let (link, ready) = start_link(spawner, config)?;
-    let runner_files: FxHashSet<&String> = ready.test_files.iter().collect();
-    let (dry_files, undiscovered) = plan
-        .test_files
-        .iter()
-        .cloned()
-        .partition(|file| runner_files.contains(file));
-    Ok(Primary {
-        link,
-        ready,
-        dry_files,
-        undiscovered,
-    })
 }
 
 /// Starts a companion for the dry run, sends `init`, and checks the runner

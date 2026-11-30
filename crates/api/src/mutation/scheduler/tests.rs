@@ -1,7 +1,9 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
-use super::super::protocol::{DryTest, Reloaded, RemoteError, RunTest, UnhandledError};
+use super::super::protocol::{
+    DryTest, Reloaded, RemoteError, RunTest, UnhandledError, UnselectedListed,
+};
 use super::classification::kill_kind;
 use super::clock::{Clock, SystemClock};
 use super::control::split_control_run_failure;
@@ -285,7 +287,8 @@ fn script(
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     }
 }
 
@@ -1390,7 +1393,8 @@ fn static_mutants_run_last_with_a_reload_around_each_when_modules_stay_loaded() 
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     });
     let outcome = run_schedule(&spawner, &plan(&["m0", "m1"]), &config(1)).expect("run");
     let runs = spawner.runs();
@@ -1869,7 +1873,8 @@ fn without_a_test_filter_a_mutant_runs_each_passing_test_of_its_covering_files()
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     });
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(
@@ -1900,6 +1905,120 @@ fn a_planned_test_file_that_the_runner_does_not_list_is_a_run_issue() {
         outcome.undiscovered_test_files,
         vec!["test/types.test-d.ts".to_owned()],
         "the completion reads the undiscovered files from the outcome"
+    );
+}
+
+/// A plan whose static test files include `test/other.test.ts`, a file of
+/// an unselected Vitest project (issue #5507).
+fn plan_with_unselected_file() -> SchedulePlan {
+    let mut plan = plan(&["m1"]);
+    plan.test_files.push("test/other.test.ts".to_owned());
+    plan
+}
+
+/// A config that selects the Vitest project `fast`.
+fn project_config() -> ScheduleConfig {
+    let mut config = config(1);
+    config.init.options.projects = vec!["fast".to_owned()];
+    config
+}
+
+/// The script of [`script`], with a `list_unselected` answer from `listed`.
+fn script_listing(
+    listed: impl Fn(&[String]) -> Result<Response, LinkFault> + Send + Sync + 'static,
+) -> impl Fn(usize, &Request) -> Result<Response, LinkFault> + Send + Sync + 'static {
+    let base = script(
+        |_| standard_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
+    );
+    move |index, request| match request {
+        Request::ListUnselected { test_files } => listed(test_files),
+        other => base(index, other),
+    }
+}
+
+fn only_other(files: &[String]) -> Response {
+    Response::UnselectedListed(UnselectedListed {
+        test_files: files
+            .iter()
+            .filter(|file| *file == "test/other.test.ts")
+            .cloned()
+            .collect(),
+    })
+}
+
+#[test]
+fn a_test_file_of_an_unselected_project_is_not_undiscovered() {
+    let spawner = FakeSpawner::new(script_listing(|files| Ok(only_other(files))));
+    let outcome =
+        run_schedule(&spawner, &plan_with_unselected_file(), &project_config()).expect("run");
+    assert_eq!(
+        outcome.undiscovered_test_files,
+        vec!["test/types.test-d.ts".to_owned()],
+        "a file that only an unselected project lists stays out of the warning"
+    );
+    assert_eq!(outcome.issues.len(), 1, "{:?}", outcome.issues);
+    assert!(!outcome.issues[0].message.contains("test/other.test.ts"));
+    assert_eq!(
+        spawner.requests_of(0)[..3],
+        ["init", "list_unselected", "dry_run"],
+        "the first companion asks for the unselected files before the dry run"
+    );
+}
+
+#[test]
+fn without_a_project_selection_no_list_unselected_request_goes_out() {
+    let spawner = FakeSpawner::new(script_listing(|files| Ok(only_other(files))));
+    let outcome = run_schedule(&spawner, &plan_with_unselected_file(), &config(1)).expect("run");
+    assert_eq!(
+        outcome.undiscovered_test_files,
+        vec![
+            "test/types.test-d.ts".to_owned(),
+            "test/other.test.ts".to_owned()
+        ]
+    );
+    assert!(!spawner.requests_of(0).contains(&"list_unselected"));
+}
+
+#[test]
+fn a_failed_list_unselected_request_keeps_each_file_undiscovered() {
+    let spawner = FakeSpawner::new(script_listing(|_| {
+        Err(LinkFault::Remote(RemoteError {
+            code: "config-load-failed".to_owned(),
+            message: "cannot load the Vitest config".to_owned(),
+            retryable: false,
+        }))
+    }));
+    let outcome =
+        run_schedule(&spawner, &plan_with_unselected_file(), &project_config()).expect("run");
+    assert_eq!(
+        outcome.undiscovered_test_files,
+        vec![
+            "test/types.test-d.ts".to_owned(),
+            "test/other.test.ts".to_owned()
+        ],
+        "a companion that cannot list the unselected files keeps the warning"
+    );
+}
+
+#[test]
+fn a_timed_out_list_unselected_request_restarts_the_companion_and_keeps_the_warning() {
+    let spawner = FakeSpawner::new(script_listing(|_| Err(LinkFault::Timeout)));
+    let outcome =
+        run_schedule(&spawner, &plan_with_unselected_file(), &project_config()).expect("run");
+    assert_eq!(
+        outcome.undiscovered_test_files,
+        vec![
+            "test/types.test-d.ts".to_owned(),
+            "test/other.test.ts".to_owned()
+        ]
+    );
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(spawner.requests_of(0), ["init", "list_unselected"]);
+    assert_eq!(
+        spawner.requests_of(1)[..2],
+        ["init", "dry_run"],
+        "a new companion runs the dry run"
     );
 }
 
@@ -3265,7 +3384,8 @@ fn a_companion_restarted_for_a_static_mutant_dry_runs_only_the_files_of_the_muta
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     });
     let plan = two_file_plan(&[("m1", "src/a.ts"), ("m_a", "src/a.ts")]);
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
@@ -3306,7 +3426,8 @@ fn a_loop_timeout_keeps_its_status_when_the_reload_stops_the_companion() {
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     });
     let mut plan = two_file_plan(&[("m_a", "src/a.ts")]);
     plan.file_test_files.insert(
@@ -3350,7 +3471,8 @@ fn a_kept_companion_with_a_narrow_dry_run_restarts_for_tests_outside_it() {
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     });
     let plan = two_file_plan(&[("m1", "src/a.ts"), ("m_a", "src/a.ts"), ("m_b", "src/b.ts")]);
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");

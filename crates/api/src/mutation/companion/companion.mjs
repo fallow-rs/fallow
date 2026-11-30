@@ -133,6 +133,14 @@ const createSession = () => {
       );
       return response(request.id, "record_result", await current.record(request));
     },
+    list_unselected: async (request) => {
+      const current = requireAdapter();
+      expectRequest(
+        typeof current.listUnselected === "function",
+        "this runner cannot list the test files of unselected projects",
+      );
+      return response(request.id, "unselected_listed", await current.listUnselected(request));
+    },
     replay: async (request) => {
       const current = requireAdapter();
       expectRequest(

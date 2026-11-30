@@ -71,7 +71,8 @@ pub(super) fn shard_spawner(failing: Option<&'static str>) -> FakeSpawner {
         | Request::Replay(_)
         | Request::Record { .. }
         | Request::Adopt(_)
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     })
 }
 

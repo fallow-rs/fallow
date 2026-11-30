@@ -76,7 +76,8 @@ fn wide_script(
         Request::Shutdown
         | Request::Replay(_)
         | Request::Record { .. }
-        | Request::CheckWorkers(_) => Err(LinkFault::Protocol("no response".to_owned())),
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
     }
 }
 
