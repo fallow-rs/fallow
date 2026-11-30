@@ -30,6 +30,30 @@ use crate::suppress::{IssueKind, Suppression};
 struct FileMarkers {
     markers: Vec<Suppression>,
     used: Vec<bool>,
+    /// The `stale-suppression` comments of the file. Such a comment hides
+    /// the stale finding of the marker below it (issue #5580).
+    stale_hiders: Vec<Suppression>,
+}
+
+impl FileMarkers {
+    /// The markers of a file, or `None` when it has no `code-duplication`
+    /// marker.
+    fn of(suppressions: &[Suppression]) -> Option<Self> {
+        let markers = duplication_markers(suppressions);
+        if markers.is_empty() {
+            return None;
+        }
+        let stale_hiders = suppressions
+            .iter()
+            .filter(|s| s.issue_kind_target() == Some(IssueKind::StaleSuppression))
+            .cloned()
+            .collect();
+        Some(Self {
+            used: vec![false; markers.len()],
+            markers,
+            stale_hiders,
+        })
+    }
 }
 
 /// The stale-marker check of one detection run.
@@ -46,7 +70,7 @@ impl StaleMarkerCheck {
     /// marker hides leave `files`.
     pub(super) fn prepare(
         files: &[TokenizedFile],
-        small_files: Vec<(PathBuf, Vec<Suppression>)>,
+        small_files: &[(PathBuf, Vec<Suppression>)],
         focus_files: Option<&FxHashSet<PathBuf>>,
         config: &DuplicatesConfig,
     ) -> Self {
@@ -110,10 +134,27 @@ const fn instance_uses(marker: &Suppression, start: usize, end: usize) -> bool {
 }
 
 /// The `code-duplication` markers of a suppression list.
-pub(super) fn duplication_markers(suppressions: &[Suppression]) -> Vec<Suppression> {
+fn duplication_markers(suppressions: &[Suppression]) -> Vec<Suppression> {
     suppressions
         .iter()
         .filter(|suppression| is_duplication_marker(suppression))
+        .cloned()
+        .collect()
+}
+
+/// The suppressions that the stale-marker check of a file reads: its
+/// `code-duplication` markers and its `stale-suppression` comments. Empty
+/// when the file has no `code-duplication` marker.
+pub(super) fn stale_check_markers(suppressions: &[Suppression]) -> Vec<Suppression> {
+    if !suppressions.iter().any(is_duplication_marker) {
+        return Vec::new();
+    }
+    suppressions
+        .iter()
+        .filter(|suppression| {
+            is_duplication_marker(suppression)
+                || suppression.issue_kind_target() == Some(IssueKind::StaleSuppression)
+        })
         .cloned()
         .collect()
 }
@@ -124,7 +165,7 @@ impl MarkerUsage {
     /// focus files count.
     fn collect(
         files: &[TokenizedFile],
-        small_files: Vec<(PathBuf, Vec<Suppression>)>,
+        small_files: &[(PathBuf, Vec<Suppression>)],
         focus_files: Option<&FxHashSet<PathBuf>>,
     ) -> Self {
         // The detector compares focus paths in this form too.
@@ -143,14 +184,15 @@ impl MarkerUsage {
         let tokenized = files
             .iter()
             .filter(|file| in_focus(&file.path))
-            .map(|file| (file.path.clone(), duplication_markers(&file.suppressions)));
-        let small = small_files.into_iter().filter(|(path, _)| in_focus(path));
-        for (path, markers) in tokenized.chain(small) {
-            if markers.is_empty() {
-                continue;
+            .map(|file| (file.path.clone(), file.suppressions.as_slice()));
+        let small = small_files
+            .iter()
+            .filter(|(path, _)| in_focus(path))
+            .map(|(path, suppressions)| (path.clone(), suppressions.as_slice()));
+        for (path, suppressions) in tokenized.chain(small) {
+            if let Some(file) = FileMarkers::of(suppressions) {
+                usage.files.insert(path, file);
             }
-            let used = vec![false; markers.len()];
-            usage.files.insert(path, FileMarkers { markers, used });
         }
         usage
     }
@@ -188,10 +230,16 @@ impl MarkerUsage {
             .files
             .into_iter()
             .flat_map(|(path, file)| {
+                let hiders = file.stale_hiders;
                 file.markers
                     .into_iter()
                     .zip(file.used)
-                    .filter(|(_, used)| !used)
+                    .filter(move |(marker, used)| {
+                        !used
+                            && !hiders
+                                .iter()
+                                .any(|hider| hider.hides_stale_finding_on(marker.comment_line))
+                    })
                     .map(move |(marker, _)| stale_entry(&path, &marker))
             })
             .collect();

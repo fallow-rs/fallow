@@ -874,3 +874,96 @@ fn stale_next_line_marker_explains_the_next_line() {
         "a marker with no other finding on the next line keeps the plain message"
     );
 }
+
+/// Write a small project whose entry `a.ts` uses the export of `b.ts`, and
+/// analyze it.
+fn analyze_marked_project(b_source: &str) -> fallow_core::results::AnalysisResults {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path().canonicalize().expect("canonicalize temp dir");
+    std::fs::write(root.join("package.json"), r#"{"name":"i","main":"a.ts"}"#)
+        .expect("write package.json");
+    std::fs::write(
+        root.join("a.ts"),
+        "import { x } from \"./b\";\nconsole.log(x);\n",
+    )
+    .expect("write a.ts");
+    std::fs::write(root.join("b.ts"), b_source).expect("write b.ts");
+    fallow_core::analyze(&create_config(root)).expect("analysis should succeed")
+}
+
+/// The comment token of each stale suppression in `b.ts`, with its line.
+fn stale_in_b(results: &fallow_core::results::AnalysisResults) -> Vec<(u32, Option<String>)> {
+    let mut stale = results
+        .stale_suppressions
+        .iter()
+        .filter(|s| s.path.ends_with("b.ts"))
+        .map(|s| match &s.origin {
+            SuppressionOrigin::Comment { issue_kind, .. } => (s.line, issue_kind.clone()),
+            SuppressionOrigin::JsdocTag { .. } => (s.line, None),
+        })
+        .collect::<Vec<_>>();
+    stale.sort();
+    stale
+}
+
+/// Issue #5580: the `suppress-line` action of a stale-suppression finding
+/// gives a `stale-suppression` comment. That comment hides the finding, and
+/// the comment itself is never stale.
+#[test]
+fn stale_suppression_comment_hides_the_stale_finding() {
+    let plain =
+        analyze_marked_project("// fallow-ignore-next-line unused-export\nexport const x = 1;\n");
+    assert_eq!(
+        stale_in_b(&plain),
+        vec![(1, Some("unused-export".to_string()))],
+        "the unused-export marker on a used export must be stale"
+    );
+
+    let hidden = analyze_marked_project(
+        "// fallow-ignore-next-line stale-suppression\n// fallow-ignore-next-line unused-export\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        stale_in_b(&hidden),
+        Vec::new(),
+        "the stale-suppression comment must hide the stale marker below it"
+    );
+    assert_eq!(
+        hidden.suppression_count,
+        plain.suppression_count + 1,
+        "the stale-suppression comment counts as a used suppression"
+    );
+
+    let file_level = analyze_marked_project(
+        "// fallow-ignore-file stale-suppression\n// fallow-ignore-next-line unused-export\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        stale_in_b(&file_level),
+        Vec::new(),
+        "a file-level stale-suppression comment must hide the stale markers of the file"
+    );
+}
+
+/// Issue #5580: a `stale-suppression` comment that hides no finding is not
+/// stale. A stale finding for it would offer one more `stale-suppression`
+/// comment, without end.
+#[test]
+fn unused_stale_suppression_comment_is_not_stale() {
+    let results = analyze_marked_project(
+        "// fallow-ignore-next-line stale-suppression\nexport const x = 1;\n// fallow-ignore-next-line stale-suppression\n// fallow-ignore-next-line stale-suppression\nexport const y = 2;\n",
+    );
+    assert_eq!(stale_in_b(&results), Vec::new());
+}
+
+/// Issue #5580: a marker with no kind does not hide a stale marker. Only an
+/// explicit `stale-suppression` comment does, so the blanket marker stays
+/// stale and no chain of markers can hide each other.
+#[test]
+fn blanket_marker_does_not_hide_a_stale_marker() {
+    let results = analyze_marked_project(
+        "// fallow-ignore-next-line\n// fallow-ignore-next-line unused-export\nexport const x = 1;\n",
+    );
+    assert_eq!(
+        stale_in_b(&results),
+        vec![(1, None), (2, Some("unused-export".to_string()))]
+    );
+}
