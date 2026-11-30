@@ -35,6 +35,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats {
                 clone_groups: 1,
                 clone_families: 0,
@@ -59,6 +60,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             clone_groups: 0,
             clone_families: 0,
@@ -101,6 +103,7 @@ fn merging_duplication_keeps_the_family_corpus_count_aligned() {
         clone_families: vec![family(path)],
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             clone_families: families,
             ..DuplicationStats::default()
@@ -544,6 +547,7 @@ fn merge_duplication_recomputes_percentage() {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 5,
             files_with_clones: 1,
@@ -565,6 +569,7 @@ fn merge_duplication_recomputes_percentage() {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 3,
             files_with_clones: 1,

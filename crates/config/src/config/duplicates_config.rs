@@ -221,6 +221,14 @@ pub struct DuplicatesConfig {
     /// `--no-cache`.
     #[serde(default = "default_min_corpus_size_for_token_cache")]
     pub min_corpus_size_for_token_cache: usize,
+
+    /// Whether clone detection checks the `code-duplication` suppression
+    /// markers for stale ones. Not a config key: a run sets it to `false`
+    /// when the `stale-suppressions` rule is `off`, so the run skips the
+    /// check pass.
+    #[serde(skip, default = "default_true")]
+    #[schemars(skip)]
+    pub check_stale_markers: bool,
 }
 
 impl DuplicatesConfig {
@@ -283,6 +291,7 @@ impl Default for DuplicatesConfig {
             normalization: NormalizationConfig::default(),
             min_corpus_size_for_shingle_filter: default_min_corpus_size_for_shingle_filter(),
             min_corpus_size_for_token_cache: default_min_corpus_size_for_token_cache(),
+            check_stale_markers: true,
         }
     }
 }
@@ -844,9 +853,15 @@ ignoreNumericValues = false
             },
             min_corpus_size_for_shingle_filter: 2048,
             min_corpus_size_for_token_cache: 8_000,
+            check_stale_markers: false,
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: DuplicatesConfig = serde_json::from_str(&json).unwrap();
+        assert!(
+            !json.contains("checkStaleMarkers"),
+            "the run-time switch is not a config key"
+        );
+        assert!(restored.check_stale_markers);
         assert!(!restored.enabled);
         assert_eq!(restored.mode, DetectionMode::Semantic);
         assert!(restored.near);

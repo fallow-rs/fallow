@@ -8753,6 +8753,11 @@ mirrored_directories?: MirroredDirectory[]
  * A marker with a problem has no effect on clone detection.
  */
 range_marker_problems?: RangeMarkerFinding[]
+/**
+ * `code-duplication` suppression markers that hide no clone. Absent
+ * when the `stale-suppressions` rule is `off`.
+ */
+stale_suppressions?: StaleSuppression[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -16522,6 +16527,11 @@ mirrored_directories?: MirroredDirectory[]
  * A marker with a problem has no effect on clone detection.
  */
 range_marker_problems?: RangeMarkerFinding[]
+/**
+ * `code-duplication` suppression markers that hide no clone. Absent
+ * when the `stale-suppressions` rule is `off`.
+ */
+stale_suppressions?: StaleSuppression[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -19386,6 +19396,11 @@ mirrored_directories?: MirroredDirectory[]
  * A marker with a problem has no effect on clone detection.
  */
 range_marker_problems?: RangeMarkerFinding[]
+/**
+ * `code-duplication` suppression markers that hide no clone. Absent
+ * when the `stale-suppressions` rule is `off`.
+ */
+stale_suppressions?: StaleSuppression[]
 stats: DuplicationStats
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
@@ -21547,7 +21562,9 @@ without_reason: number
 /**
  * Markers that also appear as stale-suppression findings this run. This
  * is a join against the existing stale-suppression detector's output
- * (matched by file and kind), not a new detection.
+ * (matched by file and kind), not a new detection. The dead-code run
+ * does not check `code-duplication` markers, so this count leaves them
+ * out. `fallow dupes` reports a stale `code-duplication` marker.
  */
 stale: number
 /**

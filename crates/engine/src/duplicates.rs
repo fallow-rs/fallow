@@ -276,6 +276,9 @@ pub fn filter_to_workspaces(report: &mut DuplicationReport, scope: &WorkspaceSco
     report
         .range_marker_problems
         .retain(|finding| scope.contains(&finding.path));
+    report
+        .stale_suppressions
+        .retain(|finding| scope.contains(&finding.path));
     refresh_scoped_report(report, root);
 }
 
@@ -362,6 +365,22 @@ pub fn source_token_kinds_equivalent(
         })
 }
 
+pub use crate::effective_severity::apply_duplication_stale_severities;
+
+/// `config` with the stale-marker check of clone detection turned off when
+/// the `stale-suppressions` rule of `project` is `off` for every file.
+#[must_use]
+pub fn with_stale_marker_check(
+    config: &DuplicatesConfig,
+    project: &fallow_config::ResolvedConfig,
+) -> DuplicatesConfig {
+    DuplicatesConfig {
+        check_stale_markers: project.rules.stale_suppressions != fallow_config::Severity::Off
+            || !project.overrides.is_empty(),
+        ..config.clone()
+    }
+}
+
 /// Run duplication detection on a discovered file set.
 #[must_use]
 pub fn find_duplicates(
@@ -421,6 +440,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats {
                 total_files: 3,
                 total_lines: 100,

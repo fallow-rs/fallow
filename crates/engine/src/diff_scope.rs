@@ -130,6 +130,11 @@ pub fn filter_duplication_by_diff(report: &mut DuplicationReport, diff: &DiffInd
             )
         })
     });
+    report.stale_suppressions.retain(|finding| {
+        diff.key_for(&finding.path, root).is_none_or(|rel| {
+            diff.range_overlaps_added(&rel, u64::from(finding.line), u64::from(finding.line))
+        })
+    });
     crate::duplicates::refresh_scoped_report(report, root);
 }
 

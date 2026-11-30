@@ -1330,6 +1330,7 @@ fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: fallow_types::duplicates::DuplicationStats::default(),
     }
 }

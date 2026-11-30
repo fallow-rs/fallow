@@ -340,6 +340,26 @@ pub fn apply_component_shape_severities(results: &mut AnalysisResults, config: &
     retain_component_findings(&mut results.duplicate_prop_shapes, &source);
 }
 
+/// Write the gate severity onto each stale `code-duplication` marker of a
+/// duplication report, and drop the markers whose rule is `off`.
+///
+/// `promote_warns` raises `warn` to `error`, for `--fail-on-issues`.
+pub fn apply_duplication_stale_severities(
+    stale: &mut Vec<StaleSuppression>,
+    config: &ResolvedConfig,
+    promote_warns: bool,
+) {
+    let source = SeveritySource::from_config(config);
+    retain_component_findings(stale, &source);
+    if promote_warns {
+        for finding in stale {
+            if finding.effective_severity() == Some(EffectiveSeverity::Warn) {
+                finding.set_effective_severity(Some(EffectiveSeverity::Error));
+            }
+        }
+    }
+}
+
 fn retain_component_findings<T: GatedRuleFinding>(
     findings: &mut Vec<T>,
     source: &SeveritySource<'_>,

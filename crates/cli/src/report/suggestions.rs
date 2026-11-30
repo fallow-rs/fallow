@@ -474,6 +474,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         })
     }

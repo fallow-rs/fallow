@@ -124,3 +124,29 @@ fn combined_runs_a_duplication_only_selection_with_duplicates_enabled_false() {
 
     assert_eq!(clone_groups(&json), 1, "{json:#}");
 }
+
+/// A `code-duplication` marker that hides no clone is stale in the
+/// programmatic run too, with the severity of the `stale-suppressions` rule
+/// (issue #5406).
+#[test]
+fn combined_reports_a_stale_duplication_marker_with_its_severity() {
+    for (config, expected) in [
+        (
+            r#"{"rules": {"stale-suppressions": "error"}}"#,
+            Some("error"),
+        ),
+        ("{}", Some("warn")),
+        (r#"{"rules": {"stale-suppressions": "off"}}"#, None),
+    ] {
+        let dir = project(config);
+        write(
+            dir.path(),
+            "src/lonely.js",
+            "// fallow-ignore-next-line code-duplication\nexport const lonely = 1;\n",
+        );
+        let json = combined(dir.path(), CombinedOptions::default());
+
+        let severity = json["dupes"]["stale_suppressions"][0]["effective_severity"].as_str();
+        assert_eq!(severity, expected, "{config}: {json:#}");
+    }
+}

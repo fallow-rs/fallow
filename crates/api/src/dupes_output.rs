@@ -434,6 +434,10 @@ pub struct DupesReportPayload {
     /// A marker with a problem has no effect on clone detection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub range_marker_problems: Vec<RangeMarkerFinding>,
+    /// `code-duplication` suppression markers that hide no clone. Absent
+    /// when the `stale-suppressions` rule is `off`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_suppressions: Vec<fallow_types::results::StaleSuppression>,
     /// Aggregate duplication statistics.
     pub stats: DuplicationStats,
     /// Set only by `fallow audit` with a base: the clone groups whose
@@ -485,6 +489,7 @@ impl DupesReportPayload {
                 .collect(),
             mirrored_directories: report.mirrored_directories.clone(),
             range_marker_problems: report.range_marker_problems.clone(),
+            stale_suppressions: report.stale_suppressions.clone(),
             stats: report.stats.clone(),
             clone_regions: Vec::new(),
         }
@@ -601,8 +606,41 @@ pub fn build_duplication_codeclimate(
             issues.push(issue);
         }
     }
+    push_stale_marker_issues(&mut issues, report, root);
 
     issues
+}
+
+/// One issue per stale `code-duplication` marker.
+fn push_stale_marker_issues(
+    issues: &mut Vec<CodeClimateIssue>,
+    report: &DuplicationReport,
+    root: &Path,
+) {
+    for stale in &report.stale_suppressions {
+        let path = codeclimate_path(&stale.path, root);
+        let line = stale.line.to_string();
+        let check_name = "fallow/stale-suppression";
+        let severity = match stale.effective_severity {
+            Some(fallow_types::output_dead_code::EffectiveSeverity::Error) => {
+                CodeClimateSeverity::Major
+            }
+            Some(fallow_types::output_dead_code::EffectiveSeverity::Warn) | None => {
+                CodeClimateSeverity::Minor
+            }
+        };
+        issues.push(fallow_output::build_codeclimate_issue(
+            CodeClimateIssueInput {
+                check_name,
+                description: &stale.display_message(),
+                severity,
+                category: "Bug Risk",
+                path: &path,
+                begin_line: Some(stale.line),
+                fingerprint: &codeclimate_fingerprint_hash(&[check_name, &path, &line]),
+            },
+        ));
+    }
 }
 
 /// Set the audit attribution on the issues of [`build_duplication_codeclimate`].
@@ -685,6 +723,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         }
     }
@@ -736,6 +775,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         };
         let root = Path::new("/root");
@@ -805,6 +845,7 @@ mod tests {
             clone_families: vec![family],
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         };
 
@@ -1000,6 +1041,7 @@ mod tests {
             }],
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         };
         let payload = DupesReportPayload::from_report(&report);
@@ -1032,6 +1074,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         };
 

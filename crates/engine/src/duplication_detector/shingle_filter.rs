@@ -34,6 +34,20 @@ pub(super) fn filter_to_focus_candidates(
     focus_files: &FxHashSet<PathBuf>,
     min_tokens: usize,
 ) {
+    let Some(keep) = focus_candidate_mask(files, focus_files, min_tokens) else {
+        return;
+    };
+    let mut keep = keep.into_iter();
+    files.retain(|_| keep.next().unwrap_or(true));
+}
+
+/// For each file, whether it is a focus file or shares a shingle with one.
+/// `None` when the focus files have no shingle: every file then stays.
+pub(super) fn focus_candidate_mask(
+    files: &[TokenizedFile],
+    focus_files: &FxHashSet<PathBuf>,
+    min_tokens: usize,
+) -> Option<Vec<bool>> {
     let window = min_tokens.clamp(1, DEFAULT_SHINGLE_TOKENS);
     let normalized_focus: FxHashSet<PathBuf> = focus_files
         .iter()
@@ -45,29 +59,33 @@ pub(super) fn filter_to_focus_candidates(
         insert_shingles(&file.hashed_tokens, window, &mut focus_shingles);
     }
     if focus_shingles.is_empty() {
-        return;
+        return None;
     }
 
     let mut candidates_kept = 0usize;
     let mut candidates_skipped = 0usize;
-    files.retain(|file| {
-        if path_is_focus(&file.path) {
-            return true;
-        }
-        let keep = has_matching_shingle(&file.hashed_tokens, window, &focus_shingles);
-        if keep {
-            candidates_kept += 1;
-        } else {
-            candidates_skipped += 1;
-        }
-        keep
-    });
+    let mask = files
+        .iter()
+        .map(|file| {
+            if path_is_focus(&file.path) {
+                return true;
+            }
+            let keep = has_matching_shingle(&file.hashed_tokens, window, &focus_shingles);
+            if keep {
+                candidates_kept += 1;
+            } else {
+                candidates_skipped += 1;
+            }
+            keep
+        })
+        .collect();
     tracing::debug!(
         candidates_kept,
         candidates_skipped,
         shingle_window = window,
         "focused duplication shingle prefilter"
     );
+    Some(mask)
 }
 
 fn insert_shingles(tokens: &[HashedToken], window: usize, out: &mut FxHashSet<u64>) {
@@ -190,6 +208,7 @@ mod tests {
             cache_hit: false,
             suppressions: Vec::new(),
             range_problems: Vec::new(),
+            file_suppressed: false,
         }
     }
 

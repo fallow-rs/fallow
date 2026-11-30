@@ -57,6 +57,7 @@ impl StaleSuppression {
             SuppressionOrigin::Comment {
                 issue_kind,
                 is_file_level,
+                is_range,
                 kind_known,
                 ..
             } => {
@@ -65,6 +66,8 @@ impl StaleSuppression {
                 }
                 let scope = if *is_file_level {
                     "in this file"
+                } else if *is_range {
+                    "in this range"
                 } else {
                     "on the next line"
                 };

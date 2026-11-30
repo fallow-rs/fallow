@@ -67,7 +67,9 @@ pub struct SuppressionInventorySummary {
     pub without_reason: usize,
     /// Markers that also appear as stale-suppression findings this run. This
     /// is a join against the existing stale-suppression detector's output
-    /// (matched by file and kind), not a new detection.
+    /// (matched by file and kind), not a new detection. The dead-code run
+    /// does not check `code-duplication` markers, so this count leaves them
+    /// out. `fallow dupes` reports a stale `code-duplication` marker.
     pub stale: usize,
     /// Marker counts per suppressed kind, sorted by count (descending) then
     /// kind. `kind` is `null` for blanket markers, mirroring the per-entry

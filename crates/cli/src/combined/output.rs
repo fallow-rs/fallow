@@ -850,10 +850,17 @@ fn failure_summary_parts(
     {
         parts.push(part);
     }
-    if failed.dupes
-        && let Some(r) = dupes_result
-    {
-        parts.push(dupes_failure_label(r.report.clone_groups.len()));
+    if let Some(r) = dupes_result {
+        // A stale marker at `error` fails the shared error-severity gate.
+        let stale = if failed.dead_code {
+            crate::gates::error_severity_count(&r.report.stale_suppressions)
+        } else {
+            0
+        };
+        let groups = failed.dupes.then_some(r.report.clone_groups.len());
+        if groups.is_some() || stale > 0 {
+            parts.push(dupes_failure_label(groups, stale));
+        }
     }
     if failed.health
         && let Some(r) = health_result
@@ -898,11 +905,19 @@ fn check_failure_label(section: &str, issues: usize, total_delta: Option<i64>) -
 }
 
 /// `dupes (<n> clone group[s])` for the `Failed:` line.
-fn dupes_failure_label(groups: usize) -> String {
-    format!(
-        "dupes ({})",
-        count_label(groups, "clone group", "clone groups")
-    )
+fn dupes_failure_label(groups: Option<usize>, stale: usize) -> String {
+    let mut counts = Vec::new();
+    if let Some(groups) = groups {
+        counts.push(count_label(groups, "clone group", "clone groups"));
+    }
+    if stale > 0 {
+        counts.push(count_label(
+            stale,
+            "stale suppression",
+            "stale suppressions",
+        ));
+    }
+    format!("dupes ({})", counts.join(", "))
 }
 
 fn health_failure_nudge(root: &Path, health_result: Option<&HealthResult>) -> String {
@@ -1224,14 +1239,7 @@ fn combined_gate_outcomes(
         duplication: dupes_result
             .map(|result| (result.threshold, result.report.stats.duplication_percentage)),
         clone_groups: dupes_result.map(|result| result.report.stats.clone_groups),
-        error_findings: check_result.map(|result| {
-            crate::check::rules::count_error_severity_issues(
-                &result.results,
-                &crate::check::effective_check_rules(result),
-                Some(&result.config),
-                result.fail_on_issues,
-            )
-        }),
+        error_findings: combined_error_findings(check_result, dupes_result),
         health_blocking_findings: health_result
             .map(|result| result.report.findings.iter().filter(|f| f.blocks()).count()),
         health_coverage_gaps: health_result.and_then(|result| {
@@ -1242,6 +1250,31 @@ fn combined_gate_outcomes(
         parse_error: combined_parse_error_outcome(check_result, health_result),
         fail_on_issues: flags.fail_on_issues,
     })
+}
+
+/// The findings at `error` severity: the dead-code findings plus the stale
+/// `code-duplication` markers of the dupes section. `None` when neither
+/// section can hold one.
+fn combined_error_findings(
+    check_result: Option<&CheckResult>,
+    dupes_result: Option<&DupesResult>,
+) -> Option<usize> {
+    let check = check_result.map(|result| {
+        crate::check::rules::count_error_severity_issues(
+            &result.results,
+            &crate::check::effective_check_rules(result),
+            Some(&result.config),
+            result.fail_on_issues,
+        )
+    });
+    let stale_markers = dupes_result
+        .map(|result| &result.report.stale_suppressions)
+        .filter(|stale| !stale.is_empty())
+        .map(|stale| crate::gates::error_severity_count(stale));
+    match (check, stale_markers) {
+        (None, None) => None,
+        (check, stale) => Some(check.unwrap_or(0) + stale.unwrap_or(0)),
+    }
 }
 
 /// The combined run's `parse-error` gate over its dead-code and health
@@ -1636,8 +1669,13 @@ mod tests {
     #[test]
     fn dupes_failure_label_counts_in_the_right_number() {
         use super::dupes_failure_label;
-        assert_eq!(dupes_failure_label(1), "dupes (1 clone group)");
-        assert_eq!(dupes_failure_label(2), "dupes (2 clone groups)");
+        assert_eq!(dupes_failure_label(Some(1), 0), "dupes (1 clone group)");
+        assert_eq!(dupes_failure_label(Some(2), 0), "dupes (2 clone groups)");
+        assert_eq!(dupes_failure_label(None, 1), "dupes (1 stale suppression)");
+        assert_eq!(
+            dupes_failure_label(Some(2), 3),
+            "dupes (2 clone groups, 3 stale suppressions)"
+        );
     }
 
     #[test]

@@ -388,6 +388,11 @@ fn filter_dupes_report(
     if let Some(n) = opts.top {
         apply_top(report, n, &config.root);
     }
+    fallow_engine::duplicates::apply_duplication_stale_severities(
+        &mut report.stale_suppressions,
+        config,
+        opts.fail_on_issues,
+    );
     Ok(())
 }
 
@@ -962,14 +967,15 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
         .baseline_staleness
         .as_ref()
         .map(|loaded| loaded.to_envelope(0));
-    let gate_outcomes = crate::gates::dupes_gate_outcomes(
-        result.threshold,
-        result.report.stats.duplication_percentage,
-        result.report.stats.clone_groups,
-        result.fail_on_issues,
-        baseline_staleness.as_ref(),
-        result.fail_on_stale_baseline,
-    );
+    let gate_outcomes = crate::gates::dupes_gate_outcomes(&crate::gates::DupesGateInputs {
+        threshold: result.threshold,
+        duplication_percentage: result.report.stats.duplication_percentage,
+        clone_groups: result.report.stats.clone_groups,
+        fail_on_issues: result.fail_on_issues,
+        baseline_staleness: baseline_staleness.as_ref(),
+        fail_on_stale_baseline: result.fail_on_stale_baseline,
+        stale_markers: &result.report.stale_suppressions,
+    });
     let ctx = report::ReportContext {
         package_baselines: &result.package_baselines,
         root: &result.config.root,
@@ -1028,23 +1034,11 @@ fn print_dupes_result_with_grouping(input: DupesResultGroupingInput<'_>) -> Exit
         &result.config.root,
     );
 
-    // `--fail-on-issues` and `--ci` fail on any clone group the report shows.
-    // The same builder gives the `gate_outcomes` entry, so the two agree. The
-    // report already lists each group, so no extra line is printed.
-    let clone_groups_failed = crate::gates::duplication_findings_outcome(
-        result.report.stats.clone_groups,
-        result.fail_on_issues,
-    )
-    .is_some_and(|outcome| outcome.fails_run());
-
     let code = [
+        analysis::dupes_findings_exit_code(result),
         crate::exit_codes::gate_failed_exit_code(
             fallow_output::GateName::DuplicationThreshold,
             threshold_exceeded,
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::DuplicationFindings,
-            clone_groups_failed,
         ),
         crate::exit_codes::gate_failed_exit_code(
             fallow_output::GateName::StaleBaseline,

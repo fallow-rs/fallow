@@ -45,8 +45,8 @@ pub struct DuplicationSarifInput<'a> {
 /// analyses into one document. Their duplication run has the shape of
 /// `fallow dupes --format sarif`: one result per clone instance, with a file
 /// location, and a declared `fallow/code-duplication` rule. A run without an
-/// `automationDetails.id` gets `category`. A report with no clone groups adds
-/// no run.
+/// `automationDetails.id` gets `category`. A report with no clone groups and
+/// no stale `code-duplication` marker adds no run.
 ///
 /// With `audit`, the level of each result follows the audit grade of its
 /// group, and each result gives the other instances of its group as
@@ -56,7 +56,7 @@ pub fn extend_sarif_runs_with_duplication(
     input: DuplicationSarifInput<'_>,
     category: &str,
 ) {
-    if input.report.clone_groups.is_empty() {
+    if input.report.clone_groups.is_empty() && input.report.stale_suppressions.is_empty() {
         return;
     }
     // A grade list of another length does not belong to this report, so no
@@ -138,12 +138,50 @@ fn build_duplication_sarif_with_group(
         }
     }
 
-    let rules = vec![rule_builder(
+    let mut rules = vec![rule_builder(
         "fallow/code-duplication",
         "Duplicated code block",
         "warning",
     )];
+    let stale_level = push_stale_marker_results(report, root, &mut sarif_results, &mut snippets);
+    if let Some(level) = stale_level {
+        rules.push(rule_builder(
+            "fallow/stale-suppression",
+            "Stale suppression",
+            level,
+        ));
+    }
     sarif_document(&sarif_results, &rules)
+}
+
+/// One result per stale `code-duplication` marker. Returns the highest level
+/// of these results, or `None` when no marker is stale.
+fn push_stale_marker_results(
+    report: &DuplicationReport,
+    root: &Path,
+    sarif_results: &mut Vec<serde_json::Value>,
+    snippets: &mut SourceSnippetCache,
+) -> Option<&'static str> {
+    let mut highest = None;
+    for stale in &report.stale_suppressions {
+        let level = match stale.effective_severity {
+            Some(fallow_types::output_dead_code::EffectiveSeverity::Error) => "error",
+            Some(fallow_types::output_dead_code::EffectiveSeverity::Warn) | None => "warning",
+        };
+        if highest != Some("error") {
+            highest = Some(level);
+        }
+        let source_snippet = snippets.line(&stale.path, stale.line);
+        sarif_results.push(sarif_result_with_snippet(
+            "fallow/stale-suppression",
+            level,
+            &stale.display_message(),
+            &relative_uri(&stale.path, root),
+            Some((stale.line, stale.col + 1)),
+            source_snippet.as_deref(),
+        ));
+    }
+    highest
 }
 
 /// Build SARIF output from a health report.
@@ -874,6 +912,7 @@ mod tests {
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
         };
 

@@ -1401,6 +1401,7 @@ fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
         }
     }
     collect_range_marker_problems(env, out);
+    collect_check_suppressions(env, out);
 }
 
 /// One annotation per `fallow-ignore-start` / `fallow-ignore-end` marker with

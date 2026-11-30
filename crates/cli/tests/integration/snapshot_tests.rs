@@ -3458,6 +3458,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 100,
             files_with_clones: 2,
@@ -3582,6 +3583,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
+        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 100,
             files_with_clones: 5,

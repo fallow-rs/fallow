@@ -1387,6 +1387,12 @@ pub fn build_duplication_compact_lines(report: &DuplicationReport, root: &Path) 
             ));
         }
     }
+    lines.extend(
+        report
+            .stale_suppressions
+            .iter()
+            .map(|stale| compact_stale_suppression_line(stale, root)),
+    );
     lines
 }
 

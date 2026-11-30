@@ -247,6 +247,18 @@ fn print_suppressions_human(
             output.summary.stale,
             elapsed_str.dimmed(),
         );
+        let has_duplication_markers = output
+            .summary
+            .by_kind
+            .iter()
+            .any(|row| row.kind.as_deref() == Some("code-duplication"));
+        if has_duplication_markers {
+            eprintln!(
+                "  {}",
+                "The stale count leaves out code-duplication markers: `fallow dupes` checks them."
+                    .dimmed()
+            );
+        }
     }
 }
 

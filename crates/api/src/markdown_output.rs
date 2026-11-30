@@ -339,7 +339,7 @@ fn push_markdown_graph_sections(
     push_markdown_framework_sections(out, results, rel);
     push_markdown_component_sections(out, results, rel);
     push_markdown_component_health_sections(out, results, rel);
-    push_markdown_suppression_sections(out, results, rel);
+    push_markdown_suppression_sections(out, &results.stale_suppressions, rel);
 }
 
 /// The opt-in React/Preact component health signals. Advisory findings do not count
@@ -594,23 +594,18 @@ fn push_markdown_component_sections(
 
 fn push_markdown_suppression_sections(
     out: &mut String,
-    results: &AnalysisResults,
+    stale_suppressions: &[fallow_types::results::StaleSuppression],
     rel: &dyn Fn(&Path) -> String,
 ) {
-    markdown_section(
-        out,
-        &results.stale_suppressions,
-        "Stale suppressions",
-        |s| {
-            vec![format!(
-                "- {}:{} {} ({})",
-                markdown_code_span(&rel(&s.path)),
-                s.line,
-                markdown_code_span(&s.description()),
-                escape_markdown_prose(&s.explanation()),
-            )]
-        },
-    );
+    markdown_section(out, stale_suppressions, "Stale suppressions", |s| {
+        vec![format!(
+            "- {}:{} {} ({})",
+            markdown_code_span(&rel(&s.path)),
+            s.line,
+            markdown_code_span(&s.description()),
+            escape_markdown_prose(&s.explanation()),
+        )]
+    });
 }
 
 fn format_markdown_circular_dependency(
@@ -1250,137 +1245,9 @@ fn markdown_grouped_section<'a, T>(
     out.push('\n');
 }
 
-/// Name what a display limit withheld from the listing below, so the corpus
-/// counts in the heading and summary are not read as the size of the listing.
-///
-/// Emits nothing on an untruncated run, which keeps the default document
-/// byte-identical.
-fn write_duplication_omission_note(out: &mut String, report: &DuplicationReport) {
-    let groups_omitted = report.clone_groups_omitted();
-    let families_omitted = report.clone_families_omitted();
-    if groups_omitted == 0 && families_omitted == 0 {
-        return;
-    }
-
-    let mut withheld: Vec<String> = Vec::with_capacity(2);
-    if groups_omitted > 0 {
-        withheld.push(format!(
-            "{} more clone group{}",
-            groups_omitted,
-            plural(groups_omitted)
-        ));
-    }
-    if families_omitted > 0 {
-        withheld.push(format!(
-            "{} more clone famil{}",
-            families_omitted,
-            if families_omitted == 1 { "y" } else { "ies" }
-        ));
-    }
-
-    let _ = write!(
-        out,
-        "_Listing {} of them; {} withheld by a display limit._\n\n",
-        report.clone_groups_shown(),
-        withheld.join(" and "),
-    );
-}
-
-/// Build markdown output for duplication results.
-#[must_use]
-pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> String {
-    let mut out = String::new();
-
-    if report.clone_groups.is_empty() {
-        out.push_str("## Fallow: no code duplication found\n");
-        return out;
-    }
-
-    let stats = &report.stats;
-    // The heading and the duplication rate beside it must describe one scope.
-    // `--top` narrows the listing below, never the corpus the run measured, so
-    // the heading counts the corpus and a separate note names what a display
-    // limit withheld.
-    let corpus_groups = report.clone_groups_total();
-    let _ = write!(
-        out,
-        "## Fallow: {} clone group{} found ({:.1}% duplication)\n\n",
-        corpus_groups,
-        plural(corpus_groups),
-        stats.duplication_percentage,
-    );
-    write_duplication_omission_note(&mut out, report);
-
-    write_duplication_groups(&mut out, report, root);
-    write_duplication_families(&mut out, report, root);
-
-    let _ = writeln!(
-        out,
-        "**Summary:** {} duplicated lines ({:.1}%) across {} file{}",
-        stats.duplicated_lines,
-        stats.duplication_percentage,
-        stats.files_with_clones,
-        plural(stats.files_with_clones),
-    );
-
-    out
-}
-
-/// Write the clone-groups subsection of the duplication markdown.
-fn write_duplication_groups(out: &mut String, report: &DuplicationReport, root: &Path) {
-    let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    out.push_str("### Duplicates\n\n");
-    for (i, group) in report.clone_groups.iter().enumerate() {
-        let instance_count = group.instances.len();
-        let _ = write!(
-            out,
-            "**Clone group {}** ({} lines, {instance_count} instance{})\n\n",
-            i + 1,
-            group.line_count,
-            plural(instance_count)
-        );
-        for instance in &group.instances {
-            let relative = rel(&instance.file);
-            let location = format!("{relative}:{}-{}", instance.start_line, instance.end_line);
-            let _ = writeln!(out, "- {}", markdown_code_span(&location));
-        }
-        out.push('\n');
-    }
-}
-
-/// Write the clone-families subsection of the duplication markdown.
-fn write_duplication_families(out: &mut String, report: &DuplicationReport, root: &Path) {
-    if report.clone_families.is_empty() {
-        return;
-    }
-    let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    out.push_str("### Clone Families\n\n");
-    for (i, family) in report.clone_families.iter().enumerate() {
-        let file_names: Vec<_> = family.files.iter().map(|f| rel(f)).collect();
-        let _ = write!(
-            out,
-            "**Family {}** ({} group{}, {} lines across {})\n\n",
-            i + 1,
-            family.groups.len(),
-            plural(family.groups.len()),
-            family.total_duplicated_lines,
-            file_names
-                .iter()
-                .map(|s| markdown_code_span(s))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        for s in &family.suggestions {
-            let savings = if s.estimated_savings > 0 {
-                format!(" (~{} lines saved)", s.estimated_savings)
-            } else {
-                String::new()
-            };
-            let _ = writeln!(out, "- {}{savings}", escape_markdown_prose(&s.description));
-        }
-        out.push('\n');
-    }
-}
+#[path = "markdown_output_duplication.rs"]
+mod duplication;
+pub use duplication::build_duplication_markdown;
 
 /// What a health report says about its complexity findings. Markdown and the
 /// job summary build it from the report and use one rule, so the two

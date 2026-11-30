@@ -3187,6 +3187,13 @@
           },
           "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
         },
+        "stale_suppressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StaleSuppression"
+          },
+          "description": "`code-duplication` suppression markers that hide no clone. Clone\ndetection fills this list. The command removes it when the\n`stale-suppressions` rule is `off`."
+        },
         "stats": {
           "description": "Aggregate statistics.",
           "$ref": "#/definitions/DuplicationStats"
@@ -3507,6 +3514,13 @@
             "$ref": "#/definitions/RangeMarkerFinding"
           },
           "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
+        },
+        "stale_suppressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StaleSuppression"
+          },
+          "description": "`code-duplication` suppression markers that hide no clone. Absent\nwhen the `stale-suppressions` rule is `off`."
         },
         "stats": {
           "description": "Aggregate duplication statistics.",
@@ -13482,6 +13496,13 @@
             "$ref": "#/definitions/RangeMarkerFinding"
           },
           "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
+        },
+        "stale_suppressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StaleSuppression"
+          },
+          "description": "`code-duplication` suppression markers that hide no clone. Absent\nwhen the `stale-suppressions` rule is `off`."
         },
         "stats": {
           "description": "Aggregate duplication statistics.",
@@ -24018,7 +24039,7 @@
         },
         "stale": {
           "type": "integer",
-          "description": "Markers that also appear as stale-suppression findings this run. This\nis a join against the existing stale-suppression detector's output\n(matched by file and kind), not a new detection."
+          "description": "Markers that also appear as stale-suppression findings this run. This\nis a join against the existing stale-suppression detector's output\n(matched by file and kind), not a new detection. The dead-code run\ndoes not check `code-duplication` markers, so this count leaves them\nout. `fallow dupes` reports a stale `code-duplication` marker."
         },
         "by_kind": {
           "type": "array",
@@ -30325,6 +30346,13 @@
             "$ref": "#/definitions/RangeMarkerFinding"
           },
           "description": "`fallow-ignore-start` and `fallow-ignore-end` markers with a problem.\nA marker with a problem has no effect on clone detection."
+        },
+        "stale_suppressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StaleSuppression"
+          },
+          "description": "`code-duplication` suppression markers that hide no clone. Absent\nwhen the `stale-suppressions` rule is `off`."
         },
         "stats": {
           "description": "Aggregate duplication statistics.",
