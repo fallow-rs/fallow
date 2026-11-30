@@ -247,3 +247,36 @@ fn source_map_upload_keeps_deployment_binding_and_generated_line_starts() {
         serde_json::json!([0, 8, 16])
     );
 }
+
+#[test]
+fn inventory_churn_covers_only_files_with_inventory_functions() {
+    let root = project();
+    std::fs::write(root.path().join("README.md"), "# upload-test\n").unwrap();
+    std::fs::create_dir(root.path().join("scripts")).unwrap();
+    std::fs::write(
+        root.path().join("scripts/gen.ts"),
+        "export const gen = (): number => 3;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("src/old.ts"),
+        "export const old = (): number => 4;\n",
+    )
+    .unwrap();
+    commit_all(root.path(), "docs, scripts and old module");
+    std::fs::remove_file(root.path().join("src/old.ts")).unwrap();
+    commit_all(root.path(), "remove old module");
+    let mut command = inventory_command(root.path());
+    command.args(["--exclude-paths", "scripts/**"]);
+    let (_, _, body) = capture_upload(&mut command, "--api-endpoint");
+    let churn_paths: Vec<&str> = body["churnByPath"]
+        .as_object()
+        .expect("churnByPath present")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    // A churn key without an inventory function cannot join a runtime path,
+    // and on a large repository these keys push the body over the API size
+    // cap (#5522).
+    assert_eq!(churn_paths, ["src/index.ts"], "{body}");
+}

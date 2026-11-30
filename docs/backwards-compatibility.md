@@ -530,7 +530,9 @@ reader never branches on the version to parse the body.
 - **Version 2**: adds optional per-function `cyclomatic` and `cognitive`
   (`u16`, McCabe and SonarSource respectively, omitted when the walk could not
   pair a function to a complexity result) and an optional `churnByPath` map
-  keyed by the same `filePath` shape `functions[]` uses.
+  keyed by the same `filePath` shape `functions[]` uses. Each key is the
+  `filePath` of at least one entry in `functions[]`, so the map never has
+  more keys than the inventory has files.
 - **Version 3**: adds an optional `callerEdges` map keyed by the callee's
   `identity.stable_id`, each entry listing the importer `file` values and the
   `symbols` they import. Import-edge granularity, not file:line call sites.

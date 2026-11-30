@@ -271,7 +271,7 @@ fn prepare_inventory_upload(
     let session = dead_code.open_session();
     let exclude_matcher = compile_exclude_matcher(&args.exclude_paths)?;
     let mut functions = collect_inventory(&session, &exclude_matcher, path_prefix.as_deref());
-    let churn_by_path = collect_churn(&config, path_prefix.as_deref());
+    let churn_by_path = collect_churn(&config, path_prefix.as_deref(), &functions);
 
     if functions.is_empty() {
         return Err(UploadError::Validation(
@@ -401,18 +401,22 @@ fn collect_inventory(
     out
 }
 
-/// Compute per-file git churn for the walked tree and key it by the SAME
-/// `filePath` shape [`collect_inventory`] emits (repo-relative posix, with
-/// `--path-prefix` applied), so the server can join a runtime file path to its
-/// churn without any path-shape guessing.
+/// Compute per-file git churn for the files of the emitted inventory and key it
+/// by the SAME `filePath` shape [`collect_inventory`] emits (repo-relative
+/// posix, with `--path-prefix` applied), so the server can join a runtime file
+/// path to its churn without any path-shape guessing.
 ///
 /// Churn is best-effort context: a non-git root, a shallow clone, or any git
-/// failure yields an empty map and never an error. The walked tree's ignore
-/// rules don't apply to git history, so the result is filtered to files that
-/// actually live under the project root and survive a posix normalization.
+/// failure yields an empty map and never an error. Git history also lists
+/// files that the walk skipped (excluded, ignored, unsupported, or deleted
+/// files). The result keeps only the file paths of `functions`, so
+/// `--exclude-paths` and the ignore rules apply to churn too, and the map
+/// cannot grow past the inventory (#5522). A file with no emitted function
+/// therefore has no churn entry.
 fn collect_churn(
     config: &ResolvedConfig,
     path_prefix: Option<&str>,
+    functions: &[InventoryFunction],
 ) -> BTreeMap<String, FileChurnPayload> {
     let Ok(since) = parse_since(CHURN_SINCE) else {
         return BTreeMap::new();
@@ -425,16 +429,18 @@ fn collect_churn(
     if result.shallow_clone {
         return BTreeMap::new();
     }
-    churn_to_payload(&config.root, &result, path_prefix)
+    let inventory_paths: FxHashSet<&str> = functions.iter().map(|f| f.file_path.as_str()).collect();
+    churn_to_payload(&config.root, &result, path_prefix, &inventory_paths)
 }
 
 /// Map an absolute-path-keyed [`ChurnResult`] to a posix-path-keyed payload map.
-/// Files outside the project root are dropped (they can't join a runtime path
-/// that is reported relative to the deployed tree).
+/// Files outside the project root, and files whose key is not in
+/// `inventory_paths`, are dropped: they can't join a runtime path.
 fn churn_to_payload(
     root: &Path,
     result: &ChurnResult,
     path_prefix: Option<&str>,
+    inventory_paths: &FxHashSet<&str>,
 ) -> BTreeMap<String, FileChurnPayload> {
     let mut out: BTreeMap<String, FileChurnPayload> = BTreeMap::new();
     for file in result.files.values() {
@@ -449,6 +455,9 @@ fn churn_to_payload(
             Some(prefix) => format!("{prefix}/{repo_relative}"),
             None => repo_relative,
         };
+        if !inventory_paths.contains(key.as_str()) {
+            continue;
+        }
         out.insert(key, FileChurnPayload::from_file_churn(file));
     }
     out
@@ -595,7 +604,8 @@ struct InventoryRequest<'a> {
     git_sha: &'a str,
     functions: &'a [InventoryFunction],
     /// Per-file git churn keyed by the same `filePath` shape `functions` use
-    /// (repo-relative posix, `--path-prefix` applied). Skipped entirely when
+    /// (repo-relative posix, `--path-prefix` applied). Every key is the
+    /// `filePath` of at least one entry in `functions`. Skipped entirely when
     /// empty (non-git root, shallow clone, or git failure) so older servers and
     /// non-git uploads keep the exact pre-enrichment wire shape.
     #[serde(rename = "churnByPath", skip_serializing_if = "BTreeMap::is_empty")]
