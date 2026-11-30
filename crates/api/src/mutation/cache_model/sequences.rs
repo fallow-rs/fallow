@@ -250,28 +250,33 @@ fn run_sequence_with(
 }
 
 /// A xorshift generator, so a seed gives the same sequence on every platform.
-struct SeqRng(u64);
+pub(super) struct SeqRng(u64);
 
 impl SeqRng {
     /// Mixes `seed` with splitmix64 first. Raw xorshift keeps the low bits
     /// of a small seed, so near seeds would give the same first picks.
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         Self((z ^ (z >> 31)).max(1))
     }
 
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
-        let index = usize::try_from((self.next() >> 32) % items.len() as u64).expect("index fits");
+    pub(super) fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        let index = usize::try_from(self.below(items.len() as u64)).expect("index fits");
         items[index]
+    }
+
+    /// A number below `bound`.
+    pub(super) fn below(&mut self, bound: u64) -> u64 {
+        (self.next() >> 32) % bound
     }
 }
 
