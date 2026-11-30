@@ -759,3 +759,64 @@ fn peer_only_owner_credits_the_installing_ancestor() {
         Some(PathBuf::from("/project/apps/tool")),
     );
 }
+
+#[test]
+fn unused_dependency_line_points_at_the_entry_of_its_own_section() {
+    let content = r#"{
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "overrides": {
+    "react": "^18.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "react": "^18.0.0"
+    }
+  },
+  "dependencies": {
+    "react": "^18.0.0"
+  },
+  "devDependencies": {
+    "react": "^19.0.0"
+  },
+  "optionalDependencies": {
+    "react": "^19.0.0"
+  }
+}"#;
+    let (pr, pt, su, id) = empty_shared_sets();
+    let shared = SharedDepSets {
+        plugin_referenced: &pr,
+        package_plugin_referenced: &pr,
+        plugin_tooling: &pt,
+        credited_plugin_tooling: &pt,
+        declared_packages: &pt,
+        project_root: Path::new("/project"),
+        script_used: &su,
+        ignore_deps: &id,
+    };
+    for (location, expected_line) in [
+        (DependencyLocation::Dependencies, 14),
+        (DependencyLocation::DevDependencies, 17),
+        (DependencyLocation::OptionalDependencies, 20),
+    ] {
+        let category = DepCategoryConfig {
+            location: location.clone(),
+            check_implicit: false,
+            check_known_tooling: false,
+            check_plugin_tooling: false,
+            plugin_tooling_needs_evidence: false,
+        };
+        let result = collect_unused_for_category(UnusedCategoryInput {
+            dep_names: vec!["react".to_string()],
+            category: &category,
+            shared: &shared,
+            is_used: &|_| false,
+            used_in_workspaces: &|_| Vec::new(),
+            pkg_path: Path::new("/project/package.json"),
+            pkg_content: Some(content),
+        });
+        assert_eq!(result.len(), 1, "{location:?}");
+        assert_eq!(result[0].line, expected_line, "{location:?}");
+    }
+}

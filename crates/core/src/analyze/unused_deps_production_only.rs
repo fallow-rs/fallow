@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use fallow_config::{PackageJson, ResolvedConfig};
 
 use super::{
-    RootImporters, TypeOnlyDependency, find_dep_line_in_json, production_exclude_globset,
+    DEPENDENCIES, RootImporters, TypeOnlyDependency, dep_line, production_exclude_globset,
     read_pkg_json_content,
 };
 use crate::discover::FileId;
@@ -49,9 +49,7 @@ pub fn find_type_only_dependencies(
 
         let reported = total_count > 0 && type_only_count == total_count;
         if reported && !config.ignore_dependencies.suppresses(&dep) {
-            let line = root_pkg_content
-                .as_deref()
-                .map_or(1, |c| find_dep_line_in_json(c, &dep));
+            let line = dep_line(root_pkg_content.as_deref(), &dep, DEPENDENCIES);
             type_only_deps.push(TypeOnlyDependency {
                 package_name: dep,
                 path: root_pkg_path.clone(),
