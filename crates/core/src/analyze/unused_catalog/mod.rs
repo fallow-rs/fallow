@@ -65,6 +65,8 @@
 //! `packages` entry of a nested `pnpm-workspace.yaml` skips the check of
 //! that catalog only.
 
+use std::convert::Infallible;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
@@ -76,8 +78,11 @@ use fallow_config::{
     parse_pnpm_workspace_overrides, record_workspace_diagnostics,
 };
 use fallow_types::results::{EmptyCatalogGroup, UnresolvedCatalogReference, UnusedCatalogEntry};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::package_json_utils::{
+    DEPENDENCIES, DEV_DEPENDENCIES, OPTIONAL_DEPENDENCIES, PEER_DEPENDENCIES, visit_section_keys,
+};
 use super::package_manager::{
     PackageJsonOverrideReads, declared_pnpm_major, pnpm_workspace_overrides_ignored,
 };
@@ -629,7 +634,7 @@ fn collect_catalog_consumers_from_package(
 
 /// Per-package location context for catalog consumer attribution.
 struct CatalogConsumerContext<'a> {
-    line_map: &'a DepLineMap,
+    line_map: &'a DepLineMap<'a>,
     absolute_path: &'a Path,
     relative_path: &'a Path,
     package_name: Option<&'a str>,
@@ -838,157 +843,44 @@ const DEP_SECTIONS: &[DepSection] = &[
 impl DepSection {
     const fn json_key(self) -> &'static str {
         match self {
-            Self::Dependencies => "dependencies",
-            Self::DevDependencies => "devDependencies",
-            Self::PeerDependencies => "peerDependencies",
-            Self::OptionalDependencies => "optionalDependencies",
+            Self::Dependencies => DEPENDENCIES,
+            Self::DevDependencies => DEV_DEPENDENCIES,
+            Self::PeerDependencies => PEER_DEPENDENCIES,
+            Self::OptionalDependencies => OPTIONAL_DEPENDENCIES,
         }
+    }
+
+    fn from_json_key(key: &str) -> Option<Self> {
+        DEP_SECTIONS
+            .iter()
+            .copied()
+            .find(|section| section.json_key() == key)
     }
 }
 
 /// Maps `(section, package_name)` to its 1-based line number in the
-/// `package.json` source. Built via a section-aware line scanner so we can
-/// surface the consumer-side reference location for
-/// `unresolved-catalog-references` findings.
+/// `package.json` source, so an `unresolved-catalog-references` finding can
+/// point at the reference. A duplicate key keeps its first line.
 #[derive(Debug, Default)]
-struct DepLineMap {
-    entries: Vec<((DepSection, String), u32)>,
+struct DepLineMap<'a> {
+    lines: FxHashMap<(DepSection, &'a str), u32>,
 }
 
-impl DepLineMap {
+impl DepLineMap<'_> {
     fn line_for(&self, section: DepSection, package_name: &str) -> Option<u32> {
-        self.entries
-            .iter()
-            .find(|((sec, pkg), _)| *sec == section && pkg == package_name)
-            .map(|(_, line)| *line)
+        self.lines.get(&(section, package_name)).copied()
     }
 }
 
-/// Walk the raw package.json source and record the 1-based line for each
-/// `"name":` key under the four dep sections. Tracks brace depth so nested
-/// objects under unrelated keys (e.g., `bin`, `peerDependenciesMeta`) do not
-/// pollute the map.
-///
-/// Plain JSON: no comments, no trailing commas. A package.json with comments
-/// would fail `serde_json::from_str` upstream and never reach this scanner.
-fn scan_dep_lines(source: &str) -> DepLineMap {
-    let mut scanner = DepLineScanner::default();
-    for (idx, raw_line) in source.lines().enumerate() {
-        scanner.scan_line(idx, raw_line);
-    }
-    scanner.finish()
-}
-
-#[derive(Default)]
-struct DepLineScanner {
-    entries: Vec<((DepSection, String), u32)>,
-    current_section: Option<DepSection>,
-    section_depth_at_open: u32,
-    current_depth: u32,
-}
-
-impl DepLineScanner {
-    fn scan_line(&mut self, idx: usize, raw_line: &str) {
-        let line_no = u32::try_from(idx).unwrap_or(u32::MAX).saturating_add(1);
-        let trimmed = raw_line.trim();
-        self.enter_section_if_opened(trimmed, raw_line);
-
-        let depth_before = self.current_depth;
-        let delta = brace_delta_outside_strings(raw_line);
-        self.record_dep_key_if_in_section(depth_before, trimmed, line_no);
-        self.current_depth = depth_before
-            .saturating_add(delta.opens)
-            .saturating_sub(delta.closes);
-        self.leave_section_if_closed();
-    }
-
-    fn enter_section_if_opened(&mut self, trimmed: &str, raw_line: &str) {
-        if self.current_section.is_some() {
-            return;
+fn scan_dep_lines(source: &str) -> DepLineMap<'_> {
+    let mut lines = FxHashMap::default();
+    visit_section_keys::<Infallible>(source, |section, key, line| {
+        if let Some(section) = DepSection::from_json_key(section) {
+            lines.entry((section, key)).or_insert(line);
         }
-
-        for section in DEP_SECTIONS {
-            let needle = format!("\"{}\"", section.json_key());
-            if trimmed.starts_with(&needle) && raw_line.contains('{') {
-                self.current_section = Some(*section);
-                self.section_depth_at_open = self.current_depth.saturating_add(1);
-                break;
-            }
-        }
-    }
-
-    fn record_dep_key_if_in_section(&mut self, depth_before: u32, trimmed: &str, line_no: u32) {
-        if let Some(section) = self.current_section
-            && depth_before == self.section_depth_at_open
-            && let Some(name) = parse_json_key(trimmed)
-        {
-            self.entries.push(((section, name), line_no));
-        }
-    }
-
-    fn leave_section_if_closed(&mut self) {
-        if self.current_section.is_some() && self.current_depth < self.section_depth_at_open {
-            self.current_section = None;
-        }
-    }
-
-    fn finish(self) -> DepLineMap {
-        DepLineMap {
-            entries: self.entries,
-        }
-    }
-}
-
-#[derive(Default)]
-struct BraceDelta {
-    opens: u32,
-    closes: u32,
-}
-
-fn brace_delta_outside_strings(raw_line: &str) -> BraceDelta {
-    let mut delta = BraceDelta::default();
-    let mut in_string = false;
-    let mut escaped = false;
-
-    for ch in raw_line.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' {
-            in_string = !in_string;
-            continue;
-        }
-        if in_string {
-            continue;
-        }
-        match ch {
-            '{' => delta.opens = delta.opens.saturating_add(1),
-            '}' => delta.closes = delta.closes.saturating_add(1),
-            _ => {}
-        }
-    }
-
-    delta
-}
-
-/// Parse a JSON object key from a trimmed line of the form `"key": value,?`.
-/// Returns `None` for lines that do not start with a quoted key followed by
-/// `:`.
-fn parse_json_key(trimmed: &str) -> Option<String> {
-    let rest = trimmed.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    let key = &rest[..end];
-    let after = rest[end.saturating_add(1)..].trim_start();
-    if after.starts_with(':') {
-        Some(key.to_string())
-    } else {
-        None
-    }
+        ControlFlow::Continue(())
+    });
+    DepLineMap { lines }
 }
 
 #[cfg(test)]
@@ -1324,12 +1216,35 @@ mod tests {
 "#;
         let map = scan_dep_lines(source);
         assert_eq!(map.line_for(DepSection::PeerDependencies, "react"), Some(3));
-        let peer_react_hits = map
-            .entries
-            .iter()
-            .filter(|((sec, name), _)| *sec == DepSection::PeerDependencies && name == "react")
-            .count();
-        assert_eq!(peer_react_hits, 1);
+        assert_eq!(map.lines.len(), 1);
+    }
+
+    #[test]
+    fn scan_dep_lines_ignores_a_section_name_below_the_top_level() {
+        let source = r#"{
+  "pnpm": { "overrides": { "foo": "1" } },
+  "overrides": {
+    "foo": {
+      "dependencies": {
+        "react": "catalog:"
+      }
+    }
+  },
+  "dependencies": {
+    "react": "catalog:"
+  }
+}
+"#;
+        let map = scan_dep_lines(source);
+        assert_eq!(map.line_for(DepSection::Dependencies, "react"), Some(11));
+    }
+
+    #[test]
+    fn scan_dep_lines_reads_sections_that_share_a_line() {
+        let source = "{\"name\":\"demo\",\"devDependencies\":{\"vitest\":\"catalog:\"},\n\"dependencies\":{\"react\":\"catalog:\"}}";
+        let map = scan_dep_lines(source);
+        assert_eq!(map.line_for(DepSection::DevDependencies, "vitest"), Some(1));
+        assert_eq!(map.line_for(DepSection::Dependencies, "react"), Some(2));
     }
 
     #[test]
