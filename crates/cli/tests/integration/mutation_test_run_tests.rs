@@ -57,7 +57,13 @@ fn the_command_gets_the_plan_and_its_exit_code_is_the_exit_code() {
     );
     let plan: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(plan_path).expect("plan")).expect("json");
-    assert_eq!(plan["format"], 1);
+    assert_eq!(plan["format"], 2);
+    assert!(
+        plan["facts_dir"]
+            .as_str()
+            .is_some_and(|dir| Path::new(dir).is_dir()),
+        "{plan}"
+    );
     assert!(
         plan["plugin"]
             .as_str()
@@ -67,7 +73,7 @@ fn the_command_gets_the_plan_and_its_exit_code_is_the_exit_code() {
     assert!(Path::new(plan["plugin"].as_str().expect("plugin")).is_file());
     assert!(plan["key_parts"].get("src/add.test.js").is_some(), "{plan}");
     assert!(
-        output.stderr.contains("records the dry-run facts"),
+        output.stderr.contains("the plan covers"),
         "{}",
         output.stderr
     );
