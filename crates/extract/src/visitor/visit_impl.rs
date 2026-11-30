@@ -422,7 +422,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_switch_cases(&mut self, cases: &oxc_allocator::Vec<'a, SwitchCase<'a>>) {
         self.push_direct_object_binding_scope(FxHashSet::default());
+        // The case block is one lexical scope for all cases. Its declarations
+        // must not hide a binding of the same name after the switch (#5317).
+        // At module scope, `block_depth` keeps them out of the module-level
+        // binding maps, as for a block statement.
+        self.block_depth += 1;
+        let nested_scope = self.namespace_depth == 0;
+        if nested_scope {
+            self.push_nested_scope_frames();
+        }
         for case in cases {
+            if nested_scope {
+                self.preseed_scope_declarations(&case.consequent);
+            }
             self.preseed_direct_object_binding_scope_roots(&case.consequent);
             self.preseed_direct_object_binding_targets(&case.consequent);
         }
@@ -431,6 +443,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.visit_switch_case(case);
             self.pop_optional_binding_scope(values);
         }
+        if nested_scope {
+            self.pop_nested_scope_frames();
+        }
+        self.block_depth -= 1;
         self.pop_direct_object_binding_scope();
     }
 
@@ -440,8 +456,22 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         let var_roots = Self::var_binding_roots(&block.body);
         self.push_var_owner_direct_object_binding_scope(var_roots);
         self.preseed_direct_object_binding_scope_roots(&block.body);
+        // A static block is its own scope, also for `var` and function
+        // declarations. Its declarations must not hide a binding of the same
+        // name in the enclosing scope (#5317). At module scope, `block_depth`
+        // keeps them out of the module-level binding maps.
+        self.block_depth += 1;
+        let nested_scope = self.namespace_depth == 0;
+        if nested_scope {
+            self.push_nested_scope_frames();
+            self.preseed_scope_declarations(&block.body);
+        }
         self.preseed_direct_object_binding_targets(&block.body);
         walk::walk_static_block(self, block);
+        if nested_scope {
+            self.pop_nested_scope_frames();
+        }
+        self.block_depth -= 1;
         self.pop_direct_object_binding_scope();
         if type_alias_scope_pushed {
             self.pop_function_type_alias_scope();

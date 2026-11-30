@@ -1011,6 +1011,108 @@ fn shadowing_local_member_read_is_not_a_namespace_member_access() {
     }
 }
 
+/// Issue #5317: a declaration in a nested scope form is local to that form.
+/// A later read of the namespace import in the enclosing function must stay
+/// recorded. Each source declares `e` in one scope form and reads `e.a` after
+/// that form.
+#[test]
+fn nested_scope_declaration_does_not_hide_a_later_namespace_read() {
+    let cases = [
+        (
+            "static block const",
+            "export const run = () => { class C { static { const e = 1; void e; } } e.a(); return C; };",
+        ),
+        (
+            "static block var",
+            "export const run = () => { class C { static { var e = 1; void e; } } e.a(); return C; };",
+        ),
+        (
+            "static block function",
+            "export const run = () => { class C { static { function e() {} void e; } } e.a(); return C; };",
+        ),
+        (
+            "switch case const",
+            "export const run = (k: number) => { switch (k) { case 1: const e = 1; void e; } e.a(); };",
+        ),
+        (
+            "switch case class",
+            "export const run = (k: number) => { switch (k) { default: class e {} void e; } e.a(); };",
+        ),
+        (
+            "module-scope static block const",
+            "export class C { static { const e = 1; void e; } }\ne.a();",
+        ),
+        (
+            "module-scope switch case const",
+            "declare const k: number;\nswitch (k) { case 1: const e = 1; void e; }\ne.a();",
+        ),
+        (
+            "labeled block const",
+            "export const run = () => { l: { const e = 1; void e; break l; } e.a(); };",
+        ),
+        (
+            "for head const",
+            "export const run = () => { for (const e of [1]) { void e; } e.a(); };",
+        ),
+        (
+            "catch body const",
+            "export const run = () => { try {} catch { const e = 1; void e; } e.a(); };",
+        ),
+    ];
+    let missed: Vec<&str> = cases
+        .into_iter()
+        .filter(|(_, body)| {
+            let info = parse_source(&format!("import * as e from './errors';\n{body}"));
+            !info
+                .member_accesses
+                .iter()
+                .any(|access| access.object == "e" && access.member == "a")
+        })
+        .map(|(form, _)| form)
+        .collect();
+    assert!(
+        missed.is_empty(),
+        "the read of the import after these forms is lost: {missed:?}"
+    );
+}
+
+/// Issue #5317: a `var` in a nested block or a switch case hoists to the
+/// enclosing function. A later read of that name in the function reads the
+/// local, not the namespace import.
+#[test]
+fn hoisted_var_in_a_nested_form_hides_a_later_namespace_read() {
+    let cases = [
+        (
+            "switch case var",
+            "export const run = (k: number) => { switch (k) { case 1: var e = { message: 1 }; } String(e); return e.message; };",
+        ),
+        (
+            "block var",
+            "export const run = (k: number) => { if (k) { var e = { message: 1 }; } String(e); return e.message; };",
+        ),
+    ];
+    let credits_import = |body: &str| {
+        let info = parse_source(&format!("import * as e from './errors';\n{body}"));
+        info.member_accesses
+            .iter()
+            .any(|access| access.object == "e" && access.member == "message")
+            || info.whole_object_uses.contains(&"e".to_string())
+    };
+    assert!(
+        credits_import("export const run = () => { String(e); return e.message; };"),
+        "without a local, the reads must credit the import"
+    );
+    let credited: Vec<&str> = cases
+        .into_iter()
+        .filter(|(_, body)| credits_import(body))
+        .map(|(form, _)| form)
+        .collect();
+    assert!(
+        credited.is_empty(),
+        "a read of the hoisted local after these forms credits the import: {credited:?}"
+    );
+}
+
 /// Issue #5231: a dotted read through the import binding still counts when
 /// a shadowing local of the same name exists in another scope of the file.
 #[test]
