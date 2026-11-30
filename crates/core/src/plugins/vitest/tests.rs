@@ -1389,27 +1389,77 @@ fn no_test_include_keeps_defaults() {
 }
 
 #[test]
-fn project_level_include_does_not_replace_defaults() {
-    let source = r#"
-        export default {
+fn inline_projects_replace_the_static_defaults() {
+    let result = resolve(
+        r#"export default {
             test: {
                 projects: [
-                    {
-                        test: {
-                            name: "unit-jsdom",
-                            include: ["packages/vue/**/*.spec.ts"],
-                        }
-                    }
-                ]
-            }
-        };
-    "#;
-    let result = resolve(source);
-    assert!(
-        !result.replace_entry_patterns,
-        "project-level test.include should not replace static defaults"
+                    { extends: true, test: { name: "a", include: ["src/**/*.test.ts"] } },
+                    { test: { name: "b" } },
+                ],
+            },
+        };"#,
     );
-    assert_eq!(result.entry_patterns, vec!["packages/vue/**/*.spec.ts"]);
+    assert!(
+        result.replace_entry_patterns,
+        "inline projects give every include of the run"
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("src/sum.test.ts"));
+    assert!(
+        matches("lib/other.spec.ts"),
+        "a project without include runs the default include"
+    );
+    assert!(
+        matches("src/sum.bench.ts"),
+        "the default bench include stays"
+    );
+    assert!(!matches("src/__tests__/helpers.ts"));
+}
+
+#[test]
+fn a_project_that_the_plugin_cannot_read_in_full_keeps_the_static_defaults() {
+    for config in [
+        r#"export default { test: { projects: [{ test: { include: [...base, "x/**/*.ts"] } }] } };"#,
+        r#"export default { test: { projects: [{ test: { ...shared, name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ ...sharedProject, test: { name: "a" } }] } };"#,
+        "export default { test: { projects: [{ test: sharedTest }] } };",
+        r#"export default { test: { include: INCLUDE, projects: [{ extends: true, test: { name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ extends: "../outside/vitest.base.ts", test: { name: "a" } }] } };"#,
+        r#"export default { test: { projects: [{ extends: "./missing.config.ts", test: { name: "a" } }] } };"#,
+    ] {
+        let result = resolve_at("/project/vitest.config.ts", config);
+        assert!(!result.replace_entry_patterns, "{config}");
+    }
+}
+
+#[test]
+fn a_project_include_in_a_const_replaces_with_its_globs() {
+    let result = resolve_at(
+        "/project/vitest.config.ts",
+        r#"const include = ["src/**/__tests__/**/*.ts"];
+        export default { test: { projects: [{ test: { name: "a", include } }] } };"#,
+    );
+    assert!(result.replace_entry_patterns);
+    assert_eq!(
+        entry_globs(&result),
+        vec![VITEST_DEFAULT_BENCH_INCLUDE, "src/**/__tests__/**/*.ts"]
+    );
+}
+
+#[test]
+fn a_project_entry_that_is_not_inline_keeps_the_static_defaults() {
+    for projects in [
+        r#"[{ test: { include: ["src/**/*.test.ts"] } }, "packages/*"]"#,
+        r#"[{ test: { include: ["src/**/*.test.ts"] } }, ...shared]"#,
+        r#"[{ test: { include: ["src/**/*.test.ts"] } }, makeProject()]"#,
+        "sharedProjects",
+    ] {
+        let result = resolve(&format!(
+            "export default {{ test: {{ projects: {projects} }} }};"
+        ));
+        assert!(!result.replace_entry_patterns, "{projects}");
+    }
 }
 
 fn resolve_abs(source: &str) -> PluginResult {
@@ -1927,6 +1977,7 @@ fn inline_project_root_and_default_include_scope_its_entries() {
     assert_eq!(
         entry_globs(&result),
         vec![
+            VITEST_DEFAULT_BENCH_INCLUDE,
             "lib/**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
             "pkg/spec/**/*.ts"
         ]
@@ -1953,7 +2004,10 @@ fn inherited_root_applies_once_to_an_inline_project() {
             test: { projects: [{ test: { name: "u", include: ["spec/**/*.ck.ts"] } }] },
         };"#,
     );
-    assert_eq!(entry_globs(&result), vec!["packages/a/spec/**/*.ck.ts"]);
+    assert_eq!(
+        entry_globs(&result),
+        vec![VITEST_DEFAULT_BENCH_INCLUDE, "packages/a/spec/**/*.ck.ts"]
+    );
 }
 
 #[test]
