@@ -5,4 +5,5 @@ export default [
 	route('admin', 'routes/admin.tsx'),
 	route('session', 'routes/session.tsx'),
 	route('widget', 'routes/widget.tsx'),
+	route('tools', 'routes/tools.tsx'),
 ]

@@ -18111,9 +18111,10 @@ cwe?: (number | null)
  * The sink callee (the dangerous function or member path, e.g.
  * `"el.innerHTML"`, `"child_process.exec"`) captured by the catalogue match.
  * For `server-only-import` this is the imported server-only module
- * specifier (e.g. `"node:fs"`, `"next/headers"`). `None` for the secret
- * leak, for a React Router `.server` sink, and for matches that name no
- * callee.
+ * specifier (e.g. `"node:fs"`, `"next/headers"`). The module of the last
+ * trace hop has this import. For a transitive candidate, that module is
+ * not the file at `path`. `None` for the secret leak, for a React Router
+ * `.server` sink, and for matches that name no callee.
  */
 callee?: (string | null)
 /**
