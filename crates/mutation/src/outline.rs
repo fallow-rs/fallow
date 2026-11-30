@@ -165,6 +165,20 @@ pub struct Outline {
     /// also a method.
     #[serde(default)]
     pub opaque_exports: Vec<String>,
+    /// The count of `export * from` statements that give values (not
+    /// `export * as ns`, not `export type *`). Babel CommonJS defines each
+    /// name of such a statement as a property that is not configurable, so
+    /// a name that two of them give makes the load throw.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub star_exports: u32,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde gives skip_serializing_if a reference"
+)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl Outline {
@@ -673,6 +687,7 @@ struct Builder<'s, 'b> {
     code_exports: BTreeSet<String>,
     binding_exports: BTreeSet<String>,
     skeleton_loads: bool,
+    star_exports: u32,
 }
 
 impl Builder<'_, '_> {
@@ -905,6 +920,12 @@ impl Builder<'_, '_> {
         let refs = self.refs_in(span.0, span.1, inside);
         self.skeleton_refs.extend(refs);
         let namespace = matches!(statement, Statement::ExportAllDeclaration(export) if export.exported.is_some());
+        if let Statement::ExportAllDeclaration(export) = statement
+            && export.exported.is_none()
+            && !export.export_kind.is_type()
+        {
+            self.star_exports += 1;
+        }
         self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
         let reads = self.reads_in(span.0, span.1, inside);
         self.skeleton_reads.extend(reads);
@@ -1025,6 +1046,7 @@ impl Builder<'_, '_> {
                 .collect::<BTreeSet<String>>()
                 .into_iter()
                 .collect(),
+            star_exports: self.star_exports,
         }
     }
 }
@@ -1249,6 +1271,7 @@ pub fn outline(program: &Program<'_>, source: &str, bodies: &[Body]) -> Outline 
         code_exports: BTreeSet::new(),
         binding_exports: BTreeSet::new(),
         skeleton_loads: false,
+        star_exports: 0,
     };
     for statement in &program.body {
         builder.statement(statement);

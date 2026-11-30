@@ -16,7 +16,10 @@ const CONFIG: &str = "config-1";
 const A_SOURCE: &str = "export const a = (x: number): number => (x > 0 ? x + 1 : x - 1);\n";
 const B_SOURCE: &str =
     "export const b = (x: number): number => x * 2;\nexport function c() { return 1; }\n";
-const INDEX_SOURCE: &str = "export * from './a';\nexport * from './b';\n";
+/// One `export *`: a name clash of two `export *` statements has its own
+/// tests (see `TWO_STARS`).
+const INDEX_SOURCE: &str = "export * from './a';\nexport { b, c } from './b';\n";
+const TWO_STARS: &str = "export * from './a';\nexport * from './b';\n";
 
 /// The project of one run: the source of each probed file, the mutant
 /// spans, and files without probes on disk.
@@ -536,6 +539,74 @@ fn a_new_export_that_no_run_code_reads_drops_the_file() {
 }
 
 #[test]
+fn a_new_or_a_removed_export_under_a_file_with_two_stars_keeps_the_file() {
+    // Babel CommonJS defines each name of an `export *` as a property that
+    // is not configurable, so a name that two stars give throws on load.
+    for (before, after) in [(A_SOURCE, A_WITH_C), (A_WITH_C, A_SOURCE)] {
+        let mut run = Run::new();
+        run.edit(INDEX, TWO_STARS).edit(A, before);
+        run.write(TEST, &test_importing("b"));
+        let store = recorded(&run, &calls_b(), &[]);
+        run.edit(A, after);
+        assert_eq!(
+            decide(&store, &run, &[]),
+            Err(KeepReason::ChangedBinding),
+            "{after}"
+        );
+    }
+}
+
+#[test]
+fn a_new_value_of_an_export_under_a_file_with_two_stars_drops_the_file() {
+    let mut run = Run::new();
+    run.edit(INDEX, TWO_STARS);
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(A, "export const a = (x: number): number => x;\n");
+    assert_eq!(decide(&store, &run, &[]), Ok(()));
+}
+
+#[test]
+fn a_new_export_at_the_end_of_a_star_chain_keeps_the_file() {
+    const Z: &str = "src/z.ts";
+    let mut run = Run::new();
+    run.edit(INDEX, TWO_STARS)
+        .edit(A, &format!("{A_SOURCE}export * from './z';\n"))
+        .edit(Z, "export const z = 1;\n");
+    run.write(TEST, &test_importing("b"));
+    let probes = share(
+        &[INDEX, A, B, Z].map(|path| module_probe(&probe_key(path))),
+        &[function_probe(&probe_key(B), 0)],
+    );
+    let store = recorded(&run, &probes, &[]);
+    run.edit(Z, "export const z = 1;\nexport const c = 2;\n");
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn a_new_local_export_of_the_file_with_two_stars_keeps_the_file() {
+    let mut run = Run::new();
+    run.edit(INDEX, TWO_STARS);
+    run.write(TEST, &test_importing("b"));
+    let store = recorded(&run, &calls_b(), &[]);
+    run.edit(INDEX, &format!("{TWO_STARS}export const d = 4;\n"));
+    assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn two_stars_in_a_reached_file_without_probes_keep_the_file() {
+    let mut run = Run::new();
+    run.write(TEST, &test_importing("b"));
+    run.write("src/setup.ts", TWO_STARS);
+    let store = recorded(&run, &calls_b(), &["src/setup.ts"]);
+    run.edit(A, A_WITH_C);
+    assert_eq!(
+        decide(&store, &run, &["src/setup.ts"]),
+        Err(KeepReason::ChangedBinding)
+    );
+}
+
+#[test]
 fn a_new_export_that_the_test_file_imports_keeps_the_file() {
     let mut run = Run::new();
     run.write(TEST, &test_importing("b, c"));
@@ -598,7 +669,7 @@ fn a_loaded_file_that_reads_a_new_export_in_module_code_keeps_the_file() {
     run.write(TEST, &test_importing("b"));
     run.edit(
         INDEX,
-        "import { c } from './a';\nexport * from './a';\nexport * from './b';\nregister(c);\n",
+        "import { c } from './a';\nexport * from './a';\nexport { b, c } from './b';\nregister(c);\n",
     );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
@@ -611,7 +682,7 @@ fn a_loaded_file_that_reads_a_new_export_only_in_a_function_that_never_ran_drops
     run.write(TEST, &test_importing("b"));
     run.edit(
         INDEX,
-        "import { c } from './a';\nexport * from './a';\nexport * from './b';\nexport const later = () => c(1);\n",
+        "import { c } from './a';\nexport * from './a';\nexport { b, c } from './b';\nexport const later = () => c(1);\n",
     );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
@@ -622,7 +693,10 @@ fn a_loaded_file_that_reads_a_new_export_only_in_a_function_that_never_ran_drops
 fn a_loaded_file_that_gives_a_namespace_away_reads_each_new_export() {
     let mut run = Run::new();
     run.write(TEST, &test_importing("b"));
-    run.edit(INDEX, "export * as all from './a';\nexport * from './b';\n");
+    run.edit(
+        INDEX,
+        "export * as all from './a';\nexport { b, c } from './b';\n",
+    );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
@@ -744,11 +818,14 @@ fn a_constant_that_moves_after_module_code_that_reads_it_keeps_the_file() {
 fn a_new_name_in_a_re_export_list_drops_a_file_that_cannot_read_it() {
     let mut run = Run::new();
     run.write(TEST, &test_importing("b"));
-    run.edit(INDEX, "export { a } from './a';\nexport * from './b';\n");
+    run.edit(
+        INDEX,
+        "export { a } from './a';\nexport { b, c } from './b';\n",
+    );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(
         INDEX,
-        "export { a, a as first } from './a';\nexport * from './b';\n",
+        "export { a, a as first } from './a';\nexport { b, c } from './b';\n",
     );
     assert_eq!(decide(&store, &run, &[]), Ok(()));
     run.write(TEST, &test_importing("b, first"));
@@ -804,7 +881,7 @@ fn a_loaded_file_that_reads_its_commonjs_exports_keeps_the_file() {
     run.write(TEST, &test_importing("b"));
     run.edit(
         INDEX,
-        "export * from './a';\nexport * from './b';\ncheck(Object.keys(exports));\n",
+        "export * from './a';\nexport { b, c } from './b';\ncheck(Object.keys(exports));\n",
     );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
@@ -856,7 +933,7 @@ fn a_re_export_reads_a_name_only_when_code_reads_its_exported_name() {
     run.write(TEST, &test_importing("b"));
     run.edit(
         INDEX,
-        "export { c as later } from './a';\nexport * from './b';\n",
+        "export { c as later } from './a';\nexport { b, c } from './b';\n",
     );
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
@@ -869,7 +946,7 @@ fn a_re_export_reads_a_name_only_when_code_reads_its_exported_name() {
 fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
     let lazy = |name: &str| {
         format!(
-            "export async function run() {{ const {{ {name} }} = await import('./a'); return {name}(1); }}\nexport * from './a';\nexport * from './b';\n"
+            "export async function run() {{ const {{ {name} }} = await import('./a'); return {name}(1); }}\nexport * from './a';\nexport {{ b, c }} from './b';\n"
         )
     };
     for (name, expected) in [("a", Ok(())), ("c", Err(KeepReason::ChangedBinding))] {
@@ -1153,11 +1230,11 @@ fn a_require_that_createrequire_gives_reads_each_export_where_code_uses_it() {
 fn a_require_that_createrequire_gives_counts_only_in_code_that_ran() {
     for (index_source, expected) in [
         (
-            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport * from './b';\nexport function later() { return load('./a'); }\n",
+            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport { b, c } from './b';\nexport function later() { return load('./a'); }\n",
             Ok(()),
         ),
         (
-            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport * from './b';\nload('./a');\n",
+            "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nexport * from './a';\nexport { b, c } from './b';\nload('./a');\n",
             Err(KeepReason::ChangedBinding),
         ),
     ] {
@@ -1268,4 +1345,17 @@ fn a_call_of_a_member_of_a_held_module_through_an_optional_chain_gives_this() {
     let store = recorded(&run, &calls_b(), &[]);
     run.edit(A, A_WITH_C);
     assert_eq!(decide(&store, &run, &[]), Err(KeepReason::ChangedBinding));
+}
+
+#[test]
+fn an_outline_without_a_star_export_keeps_its_stored_form() {
+    let plain = outline(A_SOURCE, SourceKind::Ts).unwrap();
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("star_exports"), "{text}");
+    let stars = outline(TWO_STARS, SourceKind::Ts).unwrap();
+    assert!(
+        serde_json::to_string(&stars)
+            .unwrap()
+            .contains("\"star_exports\":2")
+    );
 }

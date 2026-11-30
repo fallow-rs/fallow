@@ -457,3 +457,10 @@ fn a_dynamic_import_that_code_takes_apart_reads_only_its_names() {
     );
     assert!(outline.bodies[1].loads, "a rest element reads each export");
 }
+
+#[test]
+fn only_a_value_star_export_counts_as_a_star_export() {
+    let source = "export * from './a';\nexport * from './b';\nexport * as ns from './c';\nexport type * from './d';\nexport { e } from './e';\n";
+    assert_eq!(ts_outline(source).star_exports, 2);
+    assert_eq!(ts_outline("export const a = 1;\n").star_exports, 0);
+}
