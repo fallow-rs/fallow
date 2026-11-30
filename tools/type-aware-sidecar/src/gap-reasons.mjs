@@ -55,7 +55,7 @@ const REASON_ACTIONS = new Map([
   ],
   [
     "no-api-entry-point",
-    "Point a package.json exports, main, module, or types field at a TypeScript source file of the public API, then retry.",
+    "Point a package.json exports, main, module, or types field at a TypeScript source file of the public API, or select the tsconfig.json of each package that has one, then retry.",
   ],
 ]);
 const DEFAULT_REASON_ACTION =

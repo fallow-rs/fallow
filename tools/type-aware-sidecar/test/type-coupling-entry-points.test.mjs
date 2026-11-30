@@ -19,7 +19,7 @@ const write = (root, relativePath, contents) => {
   writeFileSync(fileName, contents);
 };
 
-const runTypeCoupling = (root) =>
+const runTypeCoupling = (root, { projects = ["tsconfig.json"], entryPoints = [] } = {}) =>
   JSON.parse(
     execFileSync(executable, {
       cwd: sidecarRoot,
@@ -27,9 +27,11 @@ const runTypeCoupling = (root) =>
         protocol_version: WIRE_PROTOCOL_VERSION,
         operation: ANALYSIS_OPERATION,
         root,
-        projects: ["tsconfig.json"],
+        projects,
         evidence_limit: 40,
-        queries: [{ id: 0, operation: "type-coupling", entry_points: [], include_cycles: true }],
+        queries: [
+          { id: 0, operation: "type-coupling", entry_points: entryPoints, include_cycles: true },
+        ],
       }),
       encoding: "utf8",
     }),
@@ -79,5 +81,43 @@ test("type-coupling reports the count of resolved API entry points", () => {
     assert.deepEqual(result.omissions, []);
     assert.equal(result.data.api_entry_point_count, 1);
     assert.equal(result.data.edge_count, 1);
+  });
+});
+
+test("type-coupling reports each project that has no API entry point", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "fallow-type-aware-"));
+  try {
+    const tsconfig = JSON.stringify({
+      compilerOptions: { strict: true },
+      include: ["src/**/*.ts"],
+    });
+    write(root, "package.json", JSON.stringify({ name: "workspace", private: true }));
+    write(root, "lib/package.json", JSON.stringify({ name: "lib", exports: "./src/main.ts" }));
+    write(root, "app/package.json", JSON.stringify({ name: "app", private: true }));
+    for (const project of ["lib", "app"]) {
+      write(root, `${project}/tsconfig.json`, tsconfig);
+      write(root, `${project}/src/model.ts`, "export interface Model { id: string }\n");
+      write(
+        root,
+        `${project}/src/main.ts`,
+        'import type { Model } from "./model";\nexport function label(model: Model): string { return model.id; }\n',
+      );
+    }
+    const result = runTypeCoupling(root, { projects: ["lib/tsconfig.json", "app/tsconfig.json"] });
+    assert.equal(result.assertion, "coupling-found");
+    assert.equal(result.status, "partial");
+    assert.deepEqual(result.omissions, [{ reason_code: "no-api-entry-point", count: 1 }]);
+    assert.equal(result.data.api_entry_point_count, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("type-coupling with requested entry points reports only the unknown ones", () => {
+  withApplication({ name: "app", private: true, type: "module" }, (root) => {
+    const result = runTypeCoupling(root, { entryPoints: ["src/missing.ts"] });
+    assert.equal(result.status, "partial");
+    assert.deepEqual(result.omissions, [{ reason_code: "unknown-entry-point", count: 1 }]);
+    assert.equal(result.data.api_entry_point_count, 0);
   });
 });

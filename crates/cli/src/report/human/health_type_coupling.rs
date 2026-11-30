@@ -20,10 +20,11 @@ pub(super) fn render_type_coupling(
     ));
     if let Some(summary) = &coupling.summary {
         lines.push(format!(
-            "  Scope: {}, {}, {} API entry points, {} of {} files coupled ({:.1}%), {} edges",
+            "  Scope: {}, {}, {} API entry point{}, {} of {} files coupled ({:.1}%), {} edges",
             summary.scope,
             summary.direction,
             summary.api_entry_point_count,
+            crate::report::plural(summary.api_entry_point_count),
             summary.distinct_coupled_files,
             summary.project_size,
             summary.coupled_file_pct,

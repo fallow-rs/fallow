@@ -168,3 +168,26 @@ fn health_type_coupling_without_api_entry_point_fails_require_complete() {
         "coupling: {coupling}"
     );
 }
+
+#[test]
+fn health_type_coupling_human_scope_names_the_api_entry_point_count() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_wide_coupling_project(dir.path());
+    let root = dir.path().to_string_lossy().to_string();
+
+    let output = run_fallow_raw_with_type_aware_sidecar(&[
+        "health",
+        "--root",
+        &root,
+        "--type-aware",
+        "--type-coupling",
+        "--quiet",
+    ]);
+
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert!(
+        output.stdout.contains(", 1 API entry point, "),
+        "stdout: {}",
+        output.stdout
+    );
+}
