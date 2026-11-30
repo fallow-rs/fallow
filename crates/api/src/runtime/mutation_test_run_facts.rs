@@ -9,6 +9,11 @@
 //! version and the capabilities of the test run). A file with no usable
 //! facts falls back to the dry-run cache and the dry run.
 //!
+//! In a run with reach selection, the facts of a test file also hold the
+//! reach probes of the file. The run takes them out of the facts and writes
+//! the reach record of each test file whose facts it used (see
+//! [`TestRunFacts::share_probes`]).
+//!
 //! When the run finds no facts, it says why when it can: `no-facts` when the
 //! plan of its scope exists and no Vitest process wrote facts, `other-scope`
 //! when the last plan step of the same commit had another plan id.
@@ -21,10 +26,10 @@ use fallow_output::MutationTestRunFactsOutput;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::mutation_test_run::{LATEST_FILE, Latest, PLAN_FILE, TEST_RUNS_DIR, TestRunPlan};
-use super::mutation_test_run_read::{UNREADABLE, facts_files, join, parse};
+use super::mutation_test_run_read::{FileProbes, UNREADABLE, facts_files, join, parse};
 use crate::mutation::dry_run_cache::{DryRunCache, compose_key};
 use crate::mutation::protocol::Ready;
-use crate::mutation::scheduler::{DryRunLookup, StoredDryRun};
+use crate::mutation::scheduler::{DryRunLookup, ShareProbes, StoredDryRun};
 
 /// The fallback reason of a file that the test run did not run.
 const NOT_IN_TEST_RUN: &str = "not-in-test-run";
@@ -40,6 +45,7 @@ const OTHER_SCOPE: &str = "other-scope";
 struct FileFacts {
     key: String,
     stored: StoredDryRun,
+    probes: FileProbes,
 }
 
 /// The counts of the report.
@@ -122,6 +128,7 @@ impl TestRunFacts {
                     FileFacts {
                         key,
                         stored: facts.stored,
+                        probes: facts.probes,
                     },
                 )
             })
@@ -189,6 +196,33 @@ impl TestRunFacts {
     /// The test files whose facts the run used.
     pub(super) fn used(&self) -> usize {
         self.counts.lock().map_or(0, |counts| counts.used.len())
+    }
+
+    /// The reach probes of each test file whose facts the run used, as one
+    /// dry-run share for the reach record. With module isolation, each test
+    /// file of a test run has its own module state, so each probe of a file
+    /// belongs to that file alone, and the share has no probes outside each
+    /// file. A file that cannot prove that it has each probe of its own run,
+    /// or that has no test that passed, gets no record. `None` when the run
+    /// used no facts.
+    pub(super) fn share_probes(&self) -> Option<ShareProbes> {
+        let mut used: Vec<String> = self.counts.lock().ok()?.used.iter().cloned().collect();
+        used.sort_unstable();
+        let mut share = ShareProbes::default();
+        for file in &used {
+            let Some(facts) = self.files.get(file) else {
+                continue;
+            };
+            share.files.push(file.clone());
+            if facts.probes.recordable {
+                share
+                    .entered
+                    .insert(file.clone(), facts.probes.entered.clone());
+            } else {
+                share.failed.insert(file.clone());
+            }
+        }
+        (!share.files.is_empty()).then_some(share)
     }
 }
 

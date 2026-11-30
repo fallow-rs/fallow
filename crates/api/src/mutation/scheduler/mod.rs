@@ -46,7 +46,7 @@ pub use time_cap::CappedMutant;
 use time_cap::JobStart;
 mod reach_select;
 pub use reach_select::{
-    KeptBy, ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes,
+    KeptBy, ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes, is_probe,
 };
 pub mod modes;
 mod retry_set;

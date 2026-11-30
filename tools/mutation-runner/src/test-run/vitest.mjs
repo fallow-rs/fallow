@@ -220,7 +220,14 @@ const moduleFacts = (testModule, file, prefix, directories) => {
   const testCases = [...testModule.children.allTests()];
   const entries = parts.readDryRunTests(testModule, file, prefix, directories);
   const loaded = new Set(entries.flatMap((entry) => entry.loaded));
-  const staticHits = new Set(entries.flatMap((entry) => entry.staticHits));
+  // The reach probes after the last test of the file (its `afterAll` hooks
+  // and cleanups) are static hits of the file too. `own_probes` says that
+  // the file has each probe of its own run, so the mutation run can write
+  // its reach record (see `ownsProbes` of the adapter).
+  const staticHits = new Set([
+    ...entries.flatMap((entry) => entry.staticHits),
+    ...parts.metaList(testModule.meta(), "fallowTailProbes"),
+  ]);
   const seenOf = new Map(
     testCases.map((testCase) => [testCase.id, testCase.meta().fallowSeenTest === true]),
   );
@@ -246,6 +253,7 @@ const moduleFacts = (testModule, file, prefix, directories) => {
       })),
       hits: Object.fromEntries(attributeHits(entries)),
       static_hits: [...staticHits].toSorted(),
+      own_probes: parts.ownsProbes(testModule),
       setup_ms: Math.round(parts.moduleSetupMs(testModule, entries) * 1000) / 1000,
       duplicate_test_ids: entries
         .filter((entry) => entry.repeated)

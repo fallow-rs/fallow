@@ -727,3 +727,94 @@ fn each_reason_of_the_import_and_the_plugin_is_in_the_reason_table_and_the_docs(
         );
     }
 }
+
+/// The facts of [`file`] with the reach probes `entered` in its test,
+/// `statics` outside each test, and `own_probes`.
+fn probed_file(name: &str, entered: &[&str], statics: &[&str], own_probes: bool) -> Value {
+    let mut entry = file(name, &[], true);
+    let test = format!("{name}::adds");
+    let mut hits = vec!["m1"];
+    hits.extend_from_slice(entered);
+    entry["hits"] = json!({ test: hits });
+    entry["static_hits"] = json!(statics);
+    entry["own_probes"] = json!(own_probes);
+    entry
+}
+
+#[test]
+fn the_probes_of_a_file_leave_its_facts_and_go_to_its_record() {
+    let fixture = fixture();
+    write(
+        &fixture,
+        &facts(
+            &fixture,
+            &json!({ A: probed_file(A, &["r1"], &["r2", "r3"], true) }),
+        ),
+    );
+    let facts = open(&fixture);
+    let stored = lookup(&facts, A).expect("the probe ids are no unknown mutants");
+    assert_eq!(stored.hits[&format!("{A}::adds")], vec!["m1".to_owned()]);
+    assert!(stored.static_hits.is_empty(), "{:?}", stored.static_hits);
+    let share = facts.share_probes().expect("a share of the used files");
+    assert_eq!(share.files, vec![A.to_owned()]);
+    assert!(share.statics.is_empty());
+    assert!(share.failed.is_empty());
+    let entered: Vec<&str> = share.entered[A].iter().map(String::as_str).collect();
+    assert_eq!(entered, vec!["r1", "r2", "r3"]);
+}
+
+#[test]
+fn a_file_that_cannot_prove_it_has_each_probe_gets_no_record() {
+    let fixture = fixture();
+    write(
+        &fixture,
+        &facts(
+            &fixture,
+            &json!({
+                A: probed_file(A, &["r1"], &["r2"], false),
+                B: probed_file(B, &["r1"], &[], true),
+            }),
+        ),
+    );
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some(), "the mutant facts stay usable");
+    assert!(lookup(&facts, B).is_some());
+    let share = facts.share_probes().expect("a share");
+    assert_eq!(share.files, vec![A.to_owned(), B.to_owned()]);
+    assert_eq!(share.failed.iter().collect::<Vec<_>>(), vec![A]);
+    assert!(!share.entered.contains_key(A));
+}
+
+#[test]
+fn a_file_with_no_test_that_passed_gets_no_record() {
+    let fixture = fixture();
+    let mut skipped = probed_file(A, &[], &["r2"], true);
+    skipped["tests"][0]["status"] = json!("skip");
+    write(&fixture, &facts(&fixture, &json!({ A: skipped })));
+    let facts = open(&fixture);
+    assert!(lookup(&facts, A).is_some());
+    let share = facts.share_probes().expect("a share");
+    assert!(share.failed.contains(A), "{share:?}");
+}
+
+#[test]
+fn only_the_files_whose_facts_the_run_used_get_a_record() {
+    let fixture = fixture();
+    write(
+        &fixture,
+        &facts(
+            &fixture,
+            &json!({
+                A: probed_file(A, &["r1"], &[], true),
+                B: probed_file(B, &["r1"], &[], true),
+            }),
+        ),
+    );
+    let facts = open(&fixture);
+    assert!(facts.share_probes().is_none(), "no file was used yet");
+    assert!(lookup(&facts, A).is_some());
+    assert!(lookup(&facts, B).is_some());
+    facts.refused(B, "bound-file-changed");
+    let share = facts.share_probes().expect("a share");
+    assert_eq!(share.files, vec![A.to_owned()]);
+}

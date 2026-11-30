@@ -9,7 +9,7 @@
 //! own module state, the static hits of a file are its own, and the loaded
 //! files of the run are the union of the loaded files of the used test files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use super::mutation_test_run::{FACTS_PREFIX, PLAN_FORMAT, TestRunPlan, refuse_link};
 use crate::mutation::protocol::{Capabilities, TestStatus};
-use crate::mutation::scheduler::{StoredDryRun, StoredTest};
+use crate::mutation::scheduler::{StoredDryRun, StoredTest, is_probe};
 
 /// The version of the facts file shape. The plugin writes it.
 const FACTS_FORMAT: u32 = 2;
@@ -58,6 +58,10 @@ struct FactsFile {
     hits: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     static_hits: Vec<String>,
+    /// True when the file has each reach probe of its own run, also the
+    /// probes of its last hooks. A file without it gets no reach record.
+    #[serde(default)]
+    own_probes: bool,
     #[serde(default)]
     loaded: Vec<String>,
     #[serde(default)]
@@ -116,6 +120,18 @@ struct Facts {
 pub(super) struct FileFacts {
     pub(super) key_inputs: KeyInputs,
     pub(super) stored: StoredDryRun,
+    pub(super) probes: FileProbes,
+}
+
+/// The reach probe ids of one test file of a test run. The facts of the file
+/// hold no probe id: a probe id is no mutant id of the plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct FileProbes {
+    /// The probe ids of the tests, the module loads and the hooks of the file.
+    pub(super) entered: BTreeSet<String>,
+    /// True when the file can get a reach record: it has each probe of its
+    /// own run, and a test of it passed.
+    pub(super) recordable: bool,
 }
 
 /// The runner facts of the process that gave the facts of a file.
@@ -266,6 +282,26 @@ fn file_reason(name: &str, file: &FactsFile, error_files: &FxHashSet<&str>) -> O
         .then(|| FAILED_TEST.to_owned())
 }
 
+/// The probe ids of `file`, taken out of its hits and its static hits.
+fn take_probes(file: &mut FactsFile) -> FileProbes {
+    let mut entered: BTreeSet<String> = BTreeSet::new();
+    for hits in file.hits.values_mut() {
+        entered.extend(hits.iter().filter(|id| is_probe(id)).cloned());
+        hits.retain(|id| !is_probe(id));
+    }
+    file.hits.retain(|_, hits| !hits.is_empty());
+    entered.extend(file.static_hits.iter().filter(|id| is_probe(id)).cloned());
+    file.static_hits.retain(|id| !is_probe(id));
+    let passed = file
+        .tests
+        .iter()
+        .any(|test| test.status == TestStatus::Pass);
+    FileProbes {
+        entered,
+        recordable: file.own_probes && passed,
+    }
+}
+
 fn stored(file: FactsFile, path_map: &BTreeMap<String, String>) -> StoredDryRun {
     let mut static_hits = file.static_hits;
     static_hits.sort_unstable();
@@ -334,12 +370,15 @@ impl Joined {
             } else if !plan.key_parts.contains_key(&name) {
                 self.refuse(&name, NOT_IN_PLAN);
             } else {
+                let mut file = file;
+                let probes = take_probes(&mut file);
                 let stored = stored(file, &plan.path_map);
                 self.files.insert(
                     name,
                     FileFacts {
                         key_inputs: inputs.clone(),
                         stored,
+                        probes,
                     },
                 );
             }
