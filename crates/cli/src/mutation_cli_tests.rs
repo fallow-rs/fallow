@@ -1922,6 +1922,20 @@ fn a_static_survivor_names_the_test_files_of_its_export() {
         "{text}"
     );
 
+    let mut mocked = mutant("m3", "src/c.ts", 1, MutantStatus::Survived);
+    mocked.static_mutant = true;
+    mocked.test_reach = reach(
+        &["test/c.test.ts"],
+        fallow_output::TestReachClass::MockedOnly,
+    );
+    let text = run_text(&report(vec![mocked], Vec::new()), &OPTIONS);
+    assert!(
+        text.contains(
+            "      test files that name `LABEL` through a mocked module: test/c.test.ts\n"
+        ),
+        "{text}"
+    );
+
     let mut packet = inspect_with_tests(1);
     packet.report_status = Some(MutantStatus::Survived);
     packet.test_reach = reach(&["test/a.test.ts"], fallow_output::TestReachClass::Direct);

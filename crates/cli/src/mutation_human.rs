@@ -386,7 +386,8 @@ const MAX_EXPORT_TEST_FILES_SHOWN: usize = 3;
 /// The note under a `survived` static mutant with a test reach: the test
 /// files that name its export, at most `limit`. Each test that loads the
 /// module covers such a mutant, so these files show where an assertion
-/// belongs. `None` for a reach without an export.
+/// belongs. A `mocked-only` note says that a mock is on the import path.
+/// `None` for a reach without an export.
 pub fn export_test_files_note(reach: &MutantTestReach, limit: usize) -> Option<String> {
     let export = reach.export_name.as_deref()?;
     if reach.tests.is_empty() {
@@ -397,7 +398,12 @@ pub fn export_test_files_note(reach: &MutantTestReach, limit: usize) -> Option<S
         });
     }
     let shown: Vec<&str> = reach.tests.iter().take(limit).map(String::as_str).collect();
-    let mut note = format!("test files that name `{export}`: {}", shown.join(", "));
+    let label = if reach.reach == TestReachClass::MockedOnly {
+        format!("test files that name `{export}` through a mocked module")
+    } else {
+        format!("test files that name `{export}`")
+    };
+    let mut note = format!("{label}: {}", shown.join(", "));
     let hidden = reach.tests.len().saturating_sub(limit);
     if hidden > 0 {
         let _ = write!(note, ", +{hidden} more");

@@ -249,6 +249,10 @@ fn summary(tasks: &[MutationTask]) -> MutationTasksSummary {
     }
 }
 
+/// The number of test files that the note of a static survivor names. The
+/// JSON task has the full list.
+const MAX_EXPORT_TEST_FILES: usize = 10;
+
 const HEADER: &str = "Each item is a small change to the code that made no test fail. Write tests that pass on the current code and fail on the changed code. One test can cover several items. Skip an item when no input can detect the change; a verdict document (`--verdicts`) can mark it as equivalent.";
 
 /// The plain-text batch: a short header, then one numbered item per task.
@@ -389,7 +393,7 @@ fn item_body(task: &MutationTask) -> ItemBody {
         && let Some(note) = task
             .test_reach
             .as_ref()
-            .and_then(|reach| export_test_files_note(reach, usize::MAX))
+            .and_then(|reach| export_test_files_note(reach, MAX_EXPORT_TEST_FILES))
     {
         body.notes.push(note);
     }

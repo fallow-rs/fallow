@@ -56,6 +56,7 @@ A mutant with `static_mutant: true` runs while a module loads, for example in `e
 
 - `test_reach.tests` lists the test files that reference the export in `test_reach.export_name`. Add the assertion of the value to one of these files.
 - `reach: "transitive"` with no `tests` means that no test file names the export. A test reaches it only through other modules. Assert the value through the module that uses it, or import the export in a test.
+- `reach: "none"` with no `tests` means that tests load the file, but no test file names the export. Import the export in a test and assert the value.
 - A static survivor outside each value export declaration has no `test_reach`.
 
 ## `mutation inspect --replay`: Find a test input for a survivor

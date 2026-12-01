@@ -470,4 +470,22 @@ fn a_static_survivor_task_names_the_test_files_of_its_export() {
         text.contains("test files that name `add`: test/math.test.ts\n"),
         "{text}"
     );
+
+    let mut many = batch.clone();
+    if let Some(reach) = many.tasks[0].test_reach.as_mut() {
+        reach.tests = (1..=12)
+            .map(|index| format!("test/t{index:02}.test.ts"))
+            .collect();
+    }
+    let text = render_text(&many);
+    assert!(
+        text.contains("test/t10.test.ts, +2 more\n") && !text.contains("t11"),
+        "the text names at most ten files, and the JSON keeps the full list: {text}"
+    );
+    assert_eq!(
+        serde_json::to_value(&many).unwrap()["tasks"][0]["test_reach"]["tests"]
+            .as_array()
+            .map(Vec::len),
+        Some(12)
+    );
 }
