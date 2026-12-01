@@ -22,8 +22,8 @@ use rustc_hash::FxHashMap;
 
 use crate::EngineResult;
 use crate::core_backend::TestSideMatcher;
+use crate::run_beside::spawn_helper;
 use crate::session::AnalysisSession;
-use crate::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
 
 /// The subfolder of the cache directory that the scan uses.
 const SCAN_CACHE_DIR: &str = "test-side-scan";
@@ -78,26 +78,20 @@ pub fn scan(
     // pass of a combined run, while it waits. The thread gets the stack size
     // of a pool worker, because the analysis recurses on deep inputs.
     std::thread::scope(|scope| {
-        let spawned = std::thread::Builder::new()
-            .name("fallow-test-side-scan".to_string())
-            .stack_size(WORKER_STACK_SIZE)
-            .spawn_scoped(scope, || {
-                register_thread_stack(WORKER_STACK_SIZE);
-                fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
-                    tracing::subscriber::with_default(
-                        tracing::subscriber::NoSubscriber::default(),
-                        || scan_on_this_thread(config, targets),
-                    )
-                })
-            });
-        let handle = spawned.map_err(|error| {
+        let helper = spawn_helper(scope, "fallow-test-side-scan", || {
+            fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
+                tracing::subscriber::with_default(
+                    tracing::subscriber::NoSubscriber::default(),
+                    || scan_on_this_thread(config, targets),
+                )
+            })
+        })
+        .map_err(|error| {
             crate::EngineError::new(format!(
                 "failed to start the test-side import scan: {error}"
             ))
         })?;
-        handle
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        helper.join()
     })
 }
 
