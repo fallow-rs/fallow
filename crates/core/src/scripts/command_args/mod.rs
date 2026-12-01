@@ -8,6 +8,8 @@ use super::{
     wrapped_command_target,
 };
 
+mod tsc_projects;
+
 /// Return the command that receives the path arguments of `binary` at `idx`
 /// in `tokens` (`vitest` for `vp test`), its file and config arguments, and
 /// whether it runs the file arguments as modules.
@@ -38,8 +40,13 @@ fn binary_path_args(
     idx: usize,
 ) -> ((Vec<String>, Vec<String>), bool) {
     let args = &tokens[idx + 1..];
-    let (file_args, mut config_args) =
+    let (mut file_args, mut config_args) =
         extract_args_for_binary(tokens, idx + 1, NODE_RUNNERS.contains(&binary));
+    config_args.extend(tsc_projects::take_project_configs(
+        binary,
+        args,
+        &mut file_args,
+    ));
     let (mut file_args, runs_modules) = argument_entries::entry_file_args(binary, args, file_args);
     if is_task_runner(binary) {
         file_args.clear();
@@ -105,7 +112,12 @@ pub(super) fn wrapped_command_args<'a>(
     if !runs_here {
         return WrappedCommandArgs::without_args(child);
     }
-    let (file_args, mut config_args) = extract_args_for_binary(tokens, command_start, false);
+    let (mut file_args, mut config_args) = extract_args_for_binary(tokens, command_start, false);
+    config_args.extend(tsc_projects::take_project_configs(
+        child,
+        &tokens[child_idx + 1..],
+        &mut file_args,
+    ));
     let (mut file_args, runs_modules) =
         argument_entries::entry_file_args(child, &tokens[child_idx + 1..], file_args);
     if is_task_runner(child) {

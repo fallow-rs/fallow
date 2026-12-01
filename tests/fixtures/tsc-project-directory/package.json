@@ -1,0 +1,18 @@
+{
+  "name": "tsc-project-directory",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "test:types": "tsc -p types/",
+    "test:compat": "tsc --project compat/types",
+    "test:checks": "tsc -b checks/tsconfig.check.json",
+    "build:lib": "tsc -p lib-build",
+    "check:escape": "tsc -p escape",
+    "check:pkg": "tsc -p packages/pkg",
+    "build:decl": "tsc -p decl-build"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}
