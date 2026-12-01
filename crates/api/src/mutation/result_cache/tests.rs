@@ -91,6 +91,68 @@ fn the_key_is_stable_when_no_key_part_changes() {
     );
 }
 
+/// The dry-run key part of the test file of the standard query.
+fn env_part(root: &Path) -> String {
+    open(root).test_env_part("test/a.test.ts")
+}
+
+#[test]
+fn an_edit_of_the_snapshot_file_of_a_test_file_changes_its_key_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(
+        dir.path(),
+        "test/__snapshots__/a.test.ts.snap",
+        "exports[`a 1`] = `2`;\n",
+    );
+    let (key_before, env_before) = (key(dir.path()), env_part(dir.path()));
+    edit(dir.path(), "test/__snapshots__/a.test.ts.snap");
+    assert_ne!(key_before, key(dir.path()), "the result key");
+    assert_ne!(env_before, env_part(dir.path()), "the dry-run key part");
+    let (key_edited, env_edited) = (key(dir.path()), env_part(dir.path()));
+    fs::remove_file(dir.path().join("test/__snapshots__/a.test.ts.snap")).unwrap();
+    assert_ne!(key_edited, key(dir.path()), "the result key after a delete");
+    assert_ne!(
+        env_edited,
+        env_part(dir.path()),
+        "the dry-run key part after a delete"
+    );
+}
+
+#[test]
+fn a_test_file_at_the_root_keys_its_snapshot_file() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(dir.path(), "a.test.ts", "import { a } from './src/a';\n");
+    let before = open(dir.path()).test_env_part("a.test.ts");
+    write(
+        dir.path(),
+        "__snapshots__/a.test.ts.snap",
+        "exports[`a 1`] = `2`;\n",
+    );
+    assert_ne!(before, open(dir.path()).test_env_part("a.test.ts"));
+}
+
+#[test]
+fn a_snapshot_file_of_another_test_file_keeps_the_key_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let (key_before, env_before) = (key(dir.path()), env_part(dir.path()));
+    for path in [
+        "test/__snapshots__/other.test.ts.snap",
+        "src/__snapshots__/a.test.ts.snap",
+        "test/a.test.ts.snap",
+    ] {
+        write(dir.path(), path, "exports[`b 1`] = `3`;\n");
+        assert_eq!(key_before, key(dir.path()), "the result key ({path})");
+        assert_eq!(
+            env_before,
+            env_part(dir.path()),
+            "the dry-run key part ({path})"
+        );
+    }
+}
+
 #[test]
 fn a_file_change_in_each_key_part_changes_the_key() {
     for (part, path) in [
@@ -107,6 +169,10 @@ fn a_file_change_in_each_key_part_changes_the_key() {
         (
             "a bun test config file of the test folder",
             "test/bunfig.toml",
+        ),
+        (
+            "a new snapshot file of a covering test file",
+            "test/__snapshots__/a.test.ts.snap",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -757,4 +823,13 @@ fn a_cache_file_that_is_not_a_regular_file_gives_an_empty_cache() {
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the open does not wait for a writer");
     assert!(empty);
+}
+
+#[test]
+fn the_default_snapshot_path_is_in_the_folder_of_the_test_file() {
+    assert_eq!(
+        snapshot_path("src/a/b.test.ts"),
+        "src/a/__snapshots__/b.test.ts.snap"
+    );
+    assert_eq!(snapshot_path("b.test.ts"), "__snapshots__/b.test.ts.snap");
 }

@@ -2220,6 +2220,10 @@ The key hashes these parts:
 - for each covering test file, the `bunfig.toml` in each folder between the
   root and the test file. An absent file is also a key fact, because a new
   file changes the working folder of the `bun test` adapter;
+- for each covering test file, its default snapshot file:
+  `__snapshots__/<test file name>.snap` in the folder of the test file. An
+  absent file is also a key fact, because a new snapshot file can change the
+  result of the test;
 - the runner config files at the root: `vitest.config.*`, `vite.config.*`,
   `vitest.workspace.*`, `bunfig.toml`, `package.json` and `tsconfig.json`. An
   absent file is also a key fact, so a new config file changes the key;
@@ -2251,11 +2255,15 @@ gives more misses, never a stale hit.
 
 Known limit: dynamic imports that the module graph does not resolve, and files
 that a test or a runner config reads, are not in the key. A file that a test
-reads through `fs`, and a snapshot file that the runner reads for a test (for
-example `__snapshots__/*.snap`), are such files. Runner configs and
-tsconfig files below the root, for example in a workspace package, are not in
-the key. A change to them does not invalidate a stored result. Each cache entry records this limit in `not_keyed`, and the
-report repeats it in `cache.not_keyed`.
+reads through `fs` is such a file. The key holds the default snapshot file of
+each covering test file, `__snapshots__/<test file name>.snap` in the folder of
+the test file, also when the file is absent. A snapshot file at another path is
+a file read: a path that `resolveSnapshotPath` or `snapshotResolver` gives, and
+the file of `toMatchFileSnapshot`. An inline snapshot is in the test file, so
+the key holds it. Runner configs and tsconfig files below the root, for
+example in a workspace package, are not in the key. A change to them does not
+invalidate a stored result. Each cache entry records this limit in
+`not_keyed`, and the report repeats it in `cache.not_keyed`.
 
 - A `timeout`, `flaky`, `runtime_error` or `pending` result is never stored.
   A control run (see Run-path self-check) is never stored.
