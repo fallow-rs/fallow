@@ -258,6 +258,7 @@ fn saved_native_codeclimate_issues(
                 "/duplication",
                 "/complexity",
                 resolver,
+                &super::sarif::audit_clone_sarif_grades_of(envelope),
             )?;
             if let Some(diff_risk) =
                 parse_optional_section::<fallow_output::DiffRiskReport>(envelope, "/diff_risk")?
@@ -267,7 +268,14 @@ fn saved_native_codeclimate_issues(
             Ok(issues)
         }
         EnvelopeKind::Combined => saved_multi_analysis_codeclimate(
-            envelope, root, &rules, "/check", "/dupes", "/health", resolver,
+            envelope,
+            root,
+            &rules,
+            "/check",
+            "/dupes",
+            "/health",
+            resolver,
+            &[],
         ),
         EnvelopeKind::Fix => Ok(Vec::new()),
         EnvelopeKind::Security => Err(format!(
@@ -687,6 +695,7 @@ fn saved_multi_analysis_codeclimate(
     duplication_pointer: &str,
     health_pointer: &str,
     resolver: Option<&OwnershipResolver>,
+    clone_grades: &[fallow_output::CloneGroupSarifGrade],
 ) -> Result<Vec<CodeClimateIssue>, String> {
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, dead_code_pointer)?;
     let duplication = parse_optional_section::<DuplicationReport>(envelope, duplication_pointer)?;
@@ -714,6 +723,7 @@ fn saved_multi_analysis_codeclimate(
                 introduced,
             );
         }
+        fallow_api::set_duplication_audit_grades(&mut duplication_issues, &report, clone_grades);
         annotate_duplication_groups(&mut duplication_issues, &report, root, resolver);
         issues.extend(duplication_issues);
     }

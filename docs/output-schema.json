@@ -9456,7 +9456,7 @@
         {
           "type": "string",
           "const": "info",
-          "description": "Informational. Only the advisory shallow directories section of\nhealth output produces it."
+          "description": "Informational. An advisory finding, or a finding that does not count\nfor the verdict, for example the old copy of an audit clone group."
         },
         {
           "type": "string",

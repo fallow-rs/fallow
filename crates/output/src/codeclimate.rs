@@ -72,8 +72,8 @@ pub enum CodeClimateIssueKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum CodeClimateSeverity {
-    /// Informational. Only the advisory shallow directories section of
-    /// health output produces it.
+    /// Informational. An advisory finding, or a finding that does not count
+    /// for the verdict, for example the old copy of an audit clone group.
     Info,
     /// Minor finding.
     Minor,
