@@ -9,7 +9,9 @@ set -euo pipefail
 # Blocks Claude Code and Codex git commit and git push when fallow audit
 # returns verdict fail. Both harnesses send the PreToolUse payload on stdin and
 # treat exit 2 as a block.
-# Runtime errors fail open with a single stderr notice so skips stay visible.
+# Runtime errors fail open with a stderr notice so skips stay visible.
+# Set FALLOW_GATE_STRICT=1 to block a git commit or push (exit 2) when the
+# gate cannot run the audit. The values 0, false, no and off keep the default.
 # Set FALLOW_GATE_DEBUG=1 to also log when a command is skipped because it is
 # not classified as a git commit or push.
 #
@@ -65,6 +67,8 @@ GATE_JOIN_LIMIT=1024
 # refuses a longer path (PATH_MAX is 4096 bytes on Linux and less on macOS).
 GATE_CD_PATH_LIMIT=4096
 GATE_NL=$'\n'
+# Becomes 1 when the gate knows that the command is a git commit or push.
+GIT_WRITE=0
 
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
 # 3.2 needs time that grows with the square of the length for one
@@ -84,6 +88,39 @@ gate_replace() {
     i=$((i + len))
   done
   GATE_OUT="$out"
+}
+
+# Ends the gate when it cannot run the audit of a git write. $1 names the
+# cause and $2 the fix. Strict mode blocks, the default skips the audit.
+gate_skip_audit() {
+  local strict="${FALLOW_GATE_STRICT:-}"
+  shopt -s nocasematch
+  case "$strict" in
+    "" | 0 | false | no | off) strict="" ;;
+  esac
+  shopt -u nocasematch
+  if [ -n "$strict" ]; then
+    {
+      echo "fallow-gate: blocked: $1, so the audit cannot run (FALLOW_GATE_STRICT is set)."
+      echo "fallow-gate: $2"
+    } >&2
+    exit 2
+  fi
+  {
+    echo "fallow-gate: $1, skipping audit. $2"
+    echo "fallow-gate: set FALLOW_GATE_STRICT=1 to block the commit or push instead."
+  } >&2
+  exit 0
+}
+
+# The shell lost its directory $1. Before the gate knows that the command is
+# a git write, the command can be any command, so strict mode does not block.
+gate_cannot_return() {
+  if [ "${GIT_WRITE:-0}" -eq 1 ]; then
+    gate_skip_audit "cannot return to $1" "run the command again from a directory that exists."
+  fi
+  echo "fallow-gate: cannot return to $1, skipping audit." >&2
+  exit 0
 }
 
 gate_skip_not_git_write() {
@@ -174,10 +211,7 @@ gate_resolve_dir() {
   [ -n "$1" ] || return 1
   CDPATH='' cd -P -- "$1" 2>/dev/null || return 1
   RESOLVED="$PWD"
-  if ! CDPATH='' cd -- "$back" 2>/dev/null; then
-    echo "fallow-gate: cannot return to $back, skipping audit." >&2
-    exit 0
-  fi
+  CDPATH='' cd -- "$back" 2>/dev/null || gate_cannot_return "$back"
 }
 
 # Sets STEP_PATH to the path that the `cd` step word $1 names. A leading `~`
@@ -219,10 +253,7 @@ gate_resolve_candidate() {
     esac
     CDPATH='' cd -P -- "${step:-.}" 2>/dev/null && RESOLVED="$PWD" || ok=0
   fi
-  if ! CDPATH='' cd -- "$back" 2>/dev/null; then
-    echo "fallow-gate: cannot return to $back, skipping audit." >&2
-    exit 0
-  fi
+  CDPATH='' cd -- "$back" 2>/dev/null || gate_cannot_return "$back"
   [ "$ok" -eq 1 ]
 }
 
@@ -1481,8 +1512,7 @@ if [ "${#GATE_JSON_RUNNER[@]}" -eq 0 ]; then
 fi
 GATE_CHECKED_COUNT="$GATE_TARGET_COUNT"
 if [ "${#GATE_JSON_RUNNER[@]}" -eq 0 ] && ! command -v jq >/dev/null 2>&1; then
-  echo "fallow-gate: no native JSON reader or jq found, skipping audit. Upgrade fallow on PATH or install it in the project." >&2
-  exit 0
+  gate_skip_audit "no native JSON reader or jq found" "upgrade fallow on PATH or install it in the project, for example with the install command of the project package manager."
 fi
 
 # The hook process can start in a directory that is not the session directory.
@@ -2116,11 +2146,12 @@ run_audit() {
     exit 2
   else
     if [ "$GATE_SCOPE" = project ]; then
-      echo "fallow-gate: fallow binary not found (tried the node_modules/.bin of the install root, PATH, yarn and npx --no-install), skipping audit." >&2
+      gate_skip_audit "fallow binary not found (tried the node_modules/.bin of the install root, PATH, yarn and npx --no-install)" \
+        "install the project dependencies (for example npm install), or install fallow on PATH (for example npm install -g fallow)."
     else
-      echo "fallow-gate: fallow binary not found (tried the fallow that installed the gate and PATH), skipping audit." >&2
+      gate_skip_audit "fallow binary not found (tried the fallow that installed the gate and PATH)" \
+        "install fallow (for example npm install -g fallow), then run fallow agent install --user again."
     fi
-    exit 0
   fi
 
   # The npm launcher prints a `verified:` line after the version line, so
@@ -2167,8 +2198,7 @@ run_audit() {
     GATE_RESULT="$(mktemp)"
     if ! gate_json report <"$TMP_JSON" >"$GATE_RESULT"; then
       rm -f "$GATE_RESULT"
-      echo "fallow-gate: cannot read audit report, skipping." >&2
-      exit 0
+      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
     fi
     {
       IFS= read -r -d '' VERDICT
@@ -2194,21 +2224,17 @@ run_audit() {
 
   if [ "$STATUS" -eq 2 ] || [ "$IS_ERROR" = "true" ]; then
     if [ -n "$MSG" ]; then
-      echo "fallow-gate: fallow audit runtime error ($MSG), skipping." >&2
-    else
-      echo "fallow-gate: fallow audit runtime error, skipping." >&2
+      gate_skip_audit "fallow audit runtime error ($MSG)" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: unset FALLOW_GATE_STRICT for the first commit."
     fi
-    exit 0
+    gate_skip_audit "fallow audit runtime error" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: unset FALLOW_GATE_STRICT for the first commit."
   fi
 
   if [ "$STATUS" -ne 0 ]; then
     ERR_LINE="$(sed -n '1p' "$TMP_ERR" 2>/dev/null || true)"
     if [ -n "$ERR_LINE" ]; then
-      echo "fallow-gate: fallow audit exited $STATUS ($ERR_LINE), skipping." >&2
-    else
-      echo "fallow-gate: fallow audit exited $STATUS, skipping." >&2
+      gate_skip_audit "fallow audit exited $STATUS ($ERR_LINE)" "run fallow audit to see the error and fix it."
     fi
-    exit 0
+    gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error and fix it."
   fi
 }
 
