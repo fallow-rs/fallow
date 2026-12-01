@@ -83,8 +83,6 @@ trap 'rm -rf "$WORK"' EXIT
 RAW="$WORK/raw"
 mkdir -p "$RAW" "$WORK/out"
 
-# %p gives each process its own raw profile, so no two runs share a file.
-export LLVM_PROFILE_FILE="$RAW/fallow-%p.profraw"
 # An absolute cache directory keeps every CLI run out of the fixture tree. The
 # LSP server does not read FALLOW_CACHE_DIR, so its session gets a config file
 # with an absolute `cache.dir` instead.
@@ -106,6 +104,21 @@ raw_count() {
   find "$RAW" -name '*.profraw' -type f | wc -l | tr -d ' '
 }
 
+# Each run writes raw profiles with its own name prefix. A process ID alone
+# does not separate the runs: Windows can give a new process the ID of an
+# earlier process, and the LLVM runtime then merges into the existing file
+# (#5629). %p still separates the processes of one run.
+RUN_INDEX=0
+start_run() {
+  RUN_INDEX=$((RUN_INDEX + 1))
+  RUN_PREFIX="run-$RUN_INDEX"
+  export LLVM_PROFILE_FILE="$RAW/$RUN_PREFIX-%p.profraw"
+}
+
+run_wrote_profile() {
+  [ -n "$(find "$RAW" -name "$RUN_PREFIX-*.profraw" -type f -size +0 | head -1)" ]
+}
+
 # Fallow exits 0 without error findings and 1 with error findings. Any other
 # exit is an execution error or a signal, and a partial profile is not valid.
 check_exit() {
@@ -124,8 +137,8 @@ run_cli() {
   local fixture="$1" command="$2"
   local label="$fixture $command"
   local out="$WORK/out/$fixture-$command.json" err="$WORK/out/$fixture-$command.err"
-  local before code
-  before="$(raw_count)"
+  local code
+  start_run
   set +e
   (cd "$FIXTURES/$fixture" && "$BIN" "$command" --format json --quiet --no-cache >"$out" 2>"$err")
   code=$?
@@ -133,7 +146,7 @@ run_cli() {
   check_exit "$label" "$code" "$err"
   [ -s "$out" ] || fail "$label wrote no output"
   [ "$(head -c 1 "$out")" = "{" ] || fail "$label did not write a JSON object"
-  [ "$(raw_count)" -gt "$before" ] || fail "$label wrote no raw profile"
+  run_wrote_profile || fail "$label wrote no raw profile"
   log "$label: exit $code"
 }
 
@@ -144,8 +157,8 @@ run_session() {
   local mode="$1"
   local label="$mode session"
   local err="$WORK/out/$mode.err"
-  local before code
-  before="$(raw_count)"
+  local code
+  start_run
   set +e
   node - "$BIN" "$mode" "$FIXTURES/$SESSION_FIXTURE" "$SESSION_TIMEOUT_MS" "$LSP_CONFIG" \
     2>"$err" <<'JS'
@@ -269,7 +282,7 @@ JS
     tail -20 "$err" >&2 || true
     fail "$label failed with code $code"
   fi
-  [ "$(raw_count)" -gt "$before" ] || fail "$label wrote no raw profile"
+  run_wrote_profile || fail "$label wrote no raw profile"
   log "$label: exit 0"
 }
 
