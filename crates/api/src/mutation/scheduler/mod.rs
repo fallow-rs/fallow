@@ -1634,9 +1634,19 @@ fn record_first_runs(
 }
 
 /// How the retry phase runs `job` again after its first `attempt`. The time
-/// reserve of the first pass uses the same rule.
+/// reserve of the first pass and the journal use the same rule.
+///
+/// A static survivor that ran each covering test gets no retry (issue
+/// #5607). Its retry runs the same tests again in a new companion, because
+/// a static job has no confirmation set, so the retry can only give `flaky`
+/// and never a new killer. Of 135 such retries in saved reports, none
+/// changed the status, and on a large project each one cost as much as the
+/// first run. A dropped test keeps the retry: a new companion can run it.
 fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
     match attempt.status {
+        MutantStatus::Survived if job.static_mutant && attempt.dropped_tests.is_empty() => {
+            Retry::None
+        }
         MutantStatus::Survived => Retry::Confirmation,
         MutantStatus::Timeout if !attempt.settled => Retry::DoubledTimeout,
         MutantStatus::Killed if retries_unique_kill(target_full, job, attempt) => Retry::Same,

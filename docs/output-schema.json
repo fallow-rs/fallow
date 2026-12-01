@@ -35312,7 +35312,7 @@
         },
         "retried": {
           "type": "boolean",
-          "description": "True when the status comes from a first run and a retry in a new\ncompanion. A `survived` or `timeout` mutant that got no retry has\n`unretried` in place of this field."
+          "description": "True when the status comes from a first run and a retry in a new\ncompanion. A `survived` or `timeout` mutant that the time budget kept\nfrom its retry has `unretried` in place of this field. A static\n`survived` mutant that ran each covering test has neither field: it\ngets no retry."
         },
         "unretried": {
           "type": "boolean",
