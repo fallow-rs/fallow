@@ -153,6 +153,8 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
     } = sections;
     let coverage_gaps_has_findings =
         health_coverage_gaps_has_findings(analysis_data.score_output.as_ref());
+    let coverage_gaps_has_error_findings =
+        health_coverage_gaps_has_error_findings(analysis_data.score_output.as_ref(), build.config);
     let action_ctx = build_health_action_context(
         opts,
         build.config,
@@ -217,6 +219,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         grouping,
         timings,
         coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
     })
 }
 
@@ -440,6 +443,25 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
 
 fn health_coverage_gaps_has_findings(score_output: Option<&scoring::FileScoreOutput>) -> bool {
     score_output.is_some_and(|output| !output.coverage.report.is_empty())
+}
+
+/// Whether a coverage gap resolves to `error` for its path.
+fn health_coverage_gaps_has_error_findings(
+    score_output: Option<&scoring::FileScoreOutput>,
+    config: &fallow_config::ResolvedConfig,
+) -> bool {
+    let is_error = |path| {
+        super::coverage_settings::coverage_gap_severity(config, path)
+            == fallow_config::Severity::Error
+    };
+    score_output.is_some_and(|output| {
+        let report = &output.coverage.report;
+        report.files.iter().any(|item| is_error(&item.file.path))
+            || report
+                .exports
+                .iter()
+                .any(|item| is_error(&item.export.path))
+    })
 }
 
 fn build_health_timings_from_pipeline(

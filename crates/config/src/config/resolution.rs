@@ -1260,20 +1260,42 @@ impl ResolvedConfig {
             return self.rules.clone();
         }
 
-        let relative = path.strip_prefix(&self.root).unwrap_or(path);
-        let relative_str = relative.to_string_lossy();
-
         let mut rules = self.rules.clone();
-        for override_entry in &self.overrides {
-            let matches = override_entry
-                .matchers
-                .iter()
-                .any(|m| m.is_match(relative_str.as_ref()));
-            if matches {
-                rules.apply_partial(&override_entry.rules);
-            }
+        for override_entry in self.overrides_for_path(path) {
+            rules.apply_partial(&override_entry.rules);
         }
         rules
+    }
+
+    /// The severity that the `overrides` entries set for one rule of `path`,
+    /// or `None` when no matching entry sets the rule. The last matching
+    /// entry that sets the rule wins.
+    ///
+    /// `resolve_rules_for_path` cannot tell an `off` override from a
+    /// top-level `off`. This function can.
+    #[must_use]
+    pub fn override_severity_for_path(
+        &self,
+        path: &Path,
+        rule: fn(&PartialRulesConfig) -> Option<Severity>,
+    ) -> Option<Severity> {
+        self.overrides_for_path(path)
+            .filter_map(|override_entry| rule(&override_entry.rules))
+            .last()
+    }
+
+    fn overrides_for_path<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a ResolvedOverride> + 'a {
+        let relative = path.strip_prefix(&self.root).unwrap_or(path);
+        let relative_str = relative.to_string_lossy();
+        self.overrides.iter().filter(move |override_entry| {
+            override_entry
+                .matchers
+                .iter()
+                .any(|m| m.is_match(relative_str.as_ref()))
+        })
     }
 }
 
