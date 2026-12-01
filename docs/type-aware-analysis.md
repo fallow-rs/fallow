@@ -927,9 +927,8 @@ No CI job runs the corpus, so the script tests check the age of the tracked
 evidence instead. `benchmarks/type-aware-corpus-freshness.json` sets the
 maximum count of minor releases between the Fallow version that produced
 `benchmarks/type-aware-corpus-evidence.json` and the workspace version. A
-release bump past that lag fails CI. Regenerate the gate, or add a waiver with
-a tracking issue, a last version (`until_version`) and a reason. A waiver on
-fresh evidence also fails, so that it does not stay after the regeneration.
+release bump past that lag fails CI, and the only fix is to regenerate the
+gate. The policy accepts no waiver.
 
 The runtime gate (`maximum_p95_marginal_overhead_ms`) compares the CPU time
 of the process tree, user plus system time of Fallow, the sidecar and the
