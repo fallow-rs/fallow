@@ -1361,11 +1361,20 @@ node scripts/mutation-flaky-rate.mjs run-1.json run-2.json run-3.json
   run.
 - Each count has a rate over `compared`.
 
-## Test reach of no-coverage mutants
+## Test reach of no-coverage mutants and static survivors
 
 Each `no_coverage` mutant has a `test_reach` object in the run report and in
-the plan. It gives the static reason why no test covers the mutant. The other
-statuses do not have the field. It never changes the score or the coverage.
+the plan. It gives the static reason why no test covers the mutant. A
+`survived` mutant with `static_mutant: true` in a value export declaration
+also has the object in the run report. The other mutants do not have the
+field. It never changes the score or the coverage.
+
+A static mutant runs while a module loads. Each test that loads the module
+covers it, so `covering_tests` can list hundreds of tests. For such a
+survivor, `test_reach.tests` names the test files that reference the
+export. A test in one of these files can assert the value. A static survivor
+outside each value export declaration gets no `test_reach`: the file class
+`none` gives no more facts than `covering_tests`.
 
 - `reach` uses the classes of the `audit` test reach: `mocked-only`, `none`,
   `none-file`, `transitive` and `direct`. Treat the set as open.
@@ -1375,8 +1384,16 @@ statuses do not have the field. It never changes the score or the coverage.
   and has no `export_name`. The class is `none-file` when no test loads the
   file, `mocked-only` when no test loads the file and a mock explains an
   export of the file, and `none` when a test loads the file.
-- `tests` and `mocked_targets` are present only for `mocked-only`. They list
-  the test files whose references a mock removed and the mocked modules.
+- `tests` lists the test files that name the export. For `direct`, these
+  are the test files whose references a test covers. For `mocked-only`,
+  these are the test files whose references a mock removed. The other
+  classes have no `tests`. A `transitive` export has no list, because no
+  test file names it: a test reaches it only through other modules.
+- `mocked_targets` is present only for `mocked-only`. It lists the mocked
+  modules.
+- `fallow mutation tasks` and `fallow mutation inspect` copy the
+  `test_reach` object of the report. The human output of the run, of
+  `tasks` and of `inspect` shows the test files under a static survivor.
 - A project with no test files gives `none-file` to each mutant.
 - `direct` or `transitive` on a `no_coverage` mutant is not a conflict. The
   graph has a covered reference to the export, but no test ran the code of

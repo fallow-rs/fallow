@@ -17,7 +17,7 @@ use fallow_output::{
 };
 use fallow_types::envelope::ToolVersion;
 
-use crate::mutation_human::equivalence_hint_text;
+use crate::mutation_human::{equivalence_hint_text, export_test_files_note};
 use crate::mutation_inspect::{
     SavedMutant, SavedReport, SavedWitness, mutant_code, report_input_error, report_relative_path,
     sha256_hex,
@@ -190,6 +190,7 @@ fn task(
         equivalence_hint: mutant.equivalence_hint,
         stale_reason,
         covering_test_files,
+        test_reach: mutant.test_reach.clone(),
         witness: None,
     }
 }
@@ -247,6 +248,10 @@ fn summary(tasks: &[MutationTask]) -> MutationTasksSummary {
             .count(),
     }
 }
+
+/// The number of test files that the note of a static survivor names. The
+/// JSON task has the full list.
+const MAX_EXPORT_TEST_FILES: usize = 10;
 
 const HEADER: &str = "Each item is a small change to the code that made no test fail. Write tests that pass on the current code and fail on the changed code. One test can cover several items. Skip an item when no input can detect the change; a verdict document (`--verdicts`) can mark it as equivalent.";
 
@@ -383,6 +388,14 @@ fn item_body(task: &MutationTask) -> ItemBody {
             "stale: {} changed after the run, so the code is not shown. Run `fallow mutation` again.",
             task.file
         )),
+    }
+    if task.status == MutantStatus::Survived
+        && let Some(note) = task
+            .test_reach
+            .as_ref()
+            .and_then(|reach| export_test_files_note(reach, MAX_EXPORT_TEST_FILES))
+    {
+        body.notes.push(note);
     }
     if !task.covering_test_files.is_empty() {
         body.notes
