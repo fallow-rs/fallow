@@ -911,8 +911,9 @@ runs. The gate fails when these conditions occur:
   substitution, where errexit does not apply. The script creates the output
   directory first and stops when the path does not resolve.
 - Do not name a raw profile only by the process ID (`%p`). Windows can give
-  a new process the ID of an earlier process. The LLVM runtime then merges
-  into the existing file, and a check for a new file fails on a correct run.
+  a new process the ID of an earlier process. The later run then writes to
+  the file of the earlier run, and a check for a new file fails on a correct
+  run.
   `scripts/pgo-train.sh` gives each run its own name prefix and checks that
   each run wrote a profile with that prefix.
 

@@ -36,9 +36,9 @@ test("training creates a missing output directory before it resolves the output 
 });
 
 // A stand-in for the instrumented binary. It answers the CLI commands and the
-// LSP and MCP sessions, and on exit it appends to LLVM_PROFILE_FILE as the LLVM
-// runtime does. It replaces %p with one fixed ID, because Windows can give a
-// new process the ID of an earlier process.
+// LSP and MCP sessions, and on exit it writes to LLVM_PROFILE_FILE. It replaces
+// %p with one fixed ID, because Windows can give a new process the ID of an
+// earlier process.
 const FAKE_BIN = `#!/usr/bin/env node
 const { appendFileSync } = require("node:fs");
 const mode = process.argv[2];

@@ -106,8 +106,8 @@ raw_count() {
 
 # Each run writes raw profiles with its own name prefix. A process ID alone
 # does not separate the runs: Windows can give a new process the ID of an
-# earlier process, and the LLVM runtime then merges into the existing file
-# (#5629). %p still separates the processes of one run.
+# earlier process, and the later run then writes to the file of the earlier
+# run (#5629). %p still separates the processes of one run.
 RUN_INDEX=0
 start_run() {
   RUN_INDEX=$((RUN_INDEX + 1))
