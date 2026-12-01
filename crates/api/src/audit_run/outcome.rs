@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig, Severity};
+use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, Severity};
 
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::module_graph::relative_key_path;
@@ -379,24 +379,12 @@ pub fn realign_styling_introductions(
     );
 }
 
-/// The severity of the rule that owns a styling finding `code`. Styling is
-/// verdict-neutral by default (rule `warn`).
-#[must_use]
-pub fn styling_rule_severity(rules: &RulesConfig, code: &str) -> Severity {
-    match code {
-        "css-token-drift" => rules.css_token_drift,
-        "css-duplicate-block" => rules.css_duplicate_block,
-        "css-selector-complexity" => rules.css_selector_complexity,
-        "css-dead-surface" => rules.css_dead_surface,
-        "css-broken-reference" => rules.css_broken_reference,
-        _ => Severity::Warn,
-    }
-}
-
 /// Whether a styling finding escalates to `error` and so gates the verdict.
+/// The `effective_severity` of the finding includes `overrides[].rules` for
+/// its path. Styling is verdict-neutral by default (rule `warn`).
 #[must_use]
-pub fn styling_finding_gates(rules: &RulesConfig, code: &str) -> bool {
-    styling_rule_severity(rules, code) == Severity::Error
+pub fn styling_finding_gates(finding: &fallow_output::StylingFinding) -> bool {
+    finding.effective_severity == fallow_output::StylingFindingSeverity::Error
 }
 
 /// The `introduced-clone-group` severity of one clone group.
@@ -561,7 +549,7 @@ fn verdict(
             .iter()
             .zip(comparison.styling.introduced())
             .any(|(finding, introduced)| {
-                (!new_only || introduced) && styling_finding_gates(health.rules, &finding.code)
+                (!new_only || introduced) && styling_finding_gates(finding)
             })
     });
     let (clone_errors, clone_warnings) = duplication_verdict_flags(new_only, view, comparison);

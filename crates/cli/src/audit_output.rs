@@ -5,7 +5,7 @@ use crate::report::colorize::Colorize;
 use fallow_api::{
     AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput, DupesReportPayload,
 };
-use fallow_config::{AuditGate, OutputFormat, RulesConfig, Severity};
+use fallow_config::{AuditGate, OutputFormat, Severity};
 use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
     PrDecisionConclusion,
@@ -771,12 +771,10 @@ fn print_audit_styling_summary(result: &AuditResult, show_headers: bool) {
         );
         return;
     }
-    let rules = &health.config.rules;
-    let groups = build_audit_styling_groups(rules, findings);
+    let groups = build_audit_styling_groups(findings);
     let show_group_labels = !groups.fix_confidently.is_empty() && !groups.verify_first.is_empty();
     print_audit_styling_group(
         result,
-        rules,
         "Fix confidently",
         &groups.fix_confidently,
         FIX_CONFIDENTLY_TOP_N.max(groups.gated_count),
@@ -784,7 +782,6 @@ fn print_audit_styling_summary(result: &AuditResult, show_headers: bool) {
     );
     print_audit_styling_group(
         result,
-        rules,
         "Verify first",
         &groups.verify_first,
         VERIFY_FIRST_TOP_N.max(groups.gated_count),
@@ -802,15 +799,14 @@ struct AuditStylingGroups<'a> {
     verify_first: Vec<&'a fallow_output::StylingFinding>,
 }
 
-fn build_audit_styling_groups<'a>(
-    rules: &RulesConfig,
-    findings: &'a [fallow_output::StylingFinding],
-) -> AuditStylingGroups<'a> {
+fn build_audit_styling_groups(
+    findings: &[fallow_output::StylingFinding],
+) -> AuditStylingGroups<'_> {
     let mut sorted: Vec<_> = findings.iter().collect();
-    sort_audit_styling_findings(rules, &mut sorted);
+    sort_audit_styling_findings(&mut sorted);
     let gated_count = sorted
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(rules, &finding.code))
+        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
         .count();
     let fix_confidently = sorted
         .iter()
@@ -830,15 +826,10 @@ fn build_audit_styling_groups<'a>(
     }
 }
 
-fn sort_audit_styling_findings(
-    rules: &RulesConfig,
-    findings: &mut [&fallow_output::StylingFinding],
-) {
+fn sort_audit_styling_findings(findings: &mut [&fallow_output::StylingFinding]) {
     findings.sort_by(|a, b| {
-        fallow_api::audit_run::styling_finding_gates(rules, &b.code)
-            .cmp(&fallow_api::audit_run::styling_finding_gates(
-                rules, &a.code,
-            ))
+        fallow_api::audit_run::styling_finding_gates(b)
+            .cmp(&fallow_api::audit_run::styling_finding_gates(a))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.code.cmp(&b.code))
@@ -848,7 +839,6 @@ fn sort_audit_styling_findings(
 
 fn print_audit_styling_group(
     result: &AuditResult,
-    rules: &RulesConfig,
     label: &str,
     findings: &[&fallow_output::StylingFinding],
     top_n: usize,
@@ -862,7 +852,7 @@ fn print_audit_styling_group(
     }
     let gated_count = findings
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(rules, &finding.code))
+        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
         .count();
     let visible_count = top_n.max(gated_count);
     let indent = if show_label { "    " } else { "  " };
@@ -897,22 +887,24 @@ fn styling_finding_is_fix_confidently(finding: &fallow_output::StylingFinding) -
     )
 }
 
-fn styling_finding_rule_context(rules: &RulesConfig, code: &str) -> (String, Severity) {
-    (
-        format!("rules.{code}"),
-        fallow_api::audit_run::styling_rule_severity(rules, code),
-    )
+/// The rule label and the severity of a styling finding. The severity is the
+/// `effective_severity` of the finding, so it includes `overrides[].rules`.
+fn styling_finding_rule_context(finding: &fallow_output::StylingFinding) -> (String, Severity) {
+    let severity = match finding.effective_severity {
+        fallow_output::StylingFindingSeverity::Warn => Severity::Warn,
+        fallow_output::StylingFindingSeverity::Error => Severity::Error,
+    };
+    (format!("rules.{}", finding.code), severity)
 }
 
 fn styling_finding_audit_context(
     result: &AuditResult,
     finding: &fallow_output::StylingFinding,
 ) -> String {
-    let Some(health) = result.health.as_ref() else {
-        let (rule, severity) = styling_finding_rule_context(&RulesConfig::default(), &finding.code);
+    let (rule, severity) = styling_finding_rule_context(finding);
+    if result.health.is_none() {
         return styling_finding_audit_context_label(severity, &rule, None, result.attribution.gate);
-    };
-    let (rule, severity) = styling_finding_rule_context(&health.config.rules, &finding.code);
+    }
     // The audit run sets the typed flag for each styling finding when it has
     // a base snapshot.
     let base_state = result.base_snapshot.as_ref().map(|_| {

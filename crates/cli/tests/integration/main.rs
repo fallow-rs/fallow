@@ -146,6 +146,7 @@ mod harness_tests;
 mod health_baseline_tests;
 mod health_coverage_gaps_override_tests;
 mod health_css_finding_line_tests;
+mod health_css_rule_override_tests;
 mod health_css_runtime_class_tests;
 mod health_css_template_markup_tests;
 mod health_cyclomatic_policy_tests;
