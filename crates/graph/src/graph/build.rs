@@ -1239,15 +1239,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_non_type_only() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "react", FileId(0), false);
         assert_eq!(acc.package_usage["react"], vec![FileId(0)]);
         assert!(!acc.type_only_package_usage.contains_key("react"));
@@ -1255,15 +1247,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_type_only() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "react", FileId(1), true);
         assert_eq!(acc.package_usage["react"], vec![FileId(1)]);
         assert_eq!(acc.type_only_package_usage["react"], vec![FileId(1)]);
@@ -1271,15 +1255,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_multiple_files() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "lodash", FileId(0), false);
         record_package_usage(&mut acc, "lodash", FileId(1), true);
         assert_eq!(acc.package_usage["lodash"], vec![FileId(0), FileId(1)]);
