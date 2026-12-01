@@ -906,7 +906,7 @@ fallow mutation src/math.ts \
   | Mode | When no target kills the mutant | After a target kill | Retry |
   |---|---|---|---|
   | `target-first` (default) | The mutant is `not_killed_by_target`. No other test runs. | The other covering tests run fastest first, with bail. The first other test that fails stops that run. | Only a kill by exactly one target test and no other test: a unique kill. |
-  | `full` (`--kill-matrix-full`) | The other covering tests run with bail, as after a kill. | As in `target-first`. | Each survivor and each timeout, as in normal mode. A target kill gets no retry. |
+  | `full` (`--kill-matrix-full`) | The other covering tests run with bail, as after a kill. | As in `target-first`. | As in normal mode: each timeout, and each survivor except a static survivor that ran each covering test. A target kill gets no retry. |
 
 - `not_killed_by_target` is a final status of the `target-first` mode. It
   answers the question of the mode: no target test kills the mutant. It
@@ -1139,9 +1139,18 @@ exception (see [Timeouts](#timeouts)).
   hits of the dry run name only the tests that execute the mutated code. A
   test can read a value that an earlier test of its file computed and
   cached, so the dry run gives that test no hit. The first run stays
-  narrow, because most mutants are killed. A static mutant and a runner
-  without `test_filter` already run whole files, so their retry runs the
-  same tests.
+  narrow, because most mutants are killed. A runner without `test_filter`
+  already runs whole files, so its retry runs the same tests.
+- A static mutant that survives gets no retry when its first run ran each
+  covering test (issue #5607). Its first run already runs each test of the
+  files that load its module, so the retry runs the same tests again in a
+  new companion. That retry can give only `flaky`, never a new killer. Of
+  135 such retries in saved reports, none changed the status, and on a
+  large project one retry cost as much as the first run. When the
+  companion dropped a covering test, the survivor keeps its retry. The
+  result cache and the journal keep the survivor as final. A retry also ran
+  in a new companion, but with the same reload rules, so it gave no second
+  check of how the companion loads the mutated module.
 - A kill in the retry by a test that the first run did not execute is no
   disagreement with the first run, so the status is `killed`. A test can
   fail in a run of part of its file because it depends on the order of the
@@ -1184,8 +1193,9 @@ exception (see [Timeouts](#timeouts)).
   twice the mean run time. When the sum reaches the deadline, the next
   mutants stay `pending`. Thus a budgeted run confirms its survivors, the
   result cache stores them, and a repeat run with the same budget continues
-  with the next mutants. A survivor that gets no retry is not stored, so a
-  repeat run does it again. The reserve uses measured run times, so the
+  with the next mutants. A survivor that the deadline keeps from its retry
+  is not stored, so a repeat run does it again. The reserve uses measured
+  run times, so the
   first run of each worker starts without a reserve. A budget that is
   shorter than one wave of runs can still end before any retry.
   For a survivor, the reserve adds to its measured run time the dry-run
@@ -1201,7 +1211,8 @@ exception (see [Timeouts](#timeouts)).
   a new worker for each test file.
 - `retried: true` on a mutant result marks a status from a first run and
   a retry. `unretried: true` marks a `survived` or `timeout` mutant that got
-  no retry, because the time budget ended first.
+  no retry, because the time budget ended first. A static survivor with no
+  retry has neither field.
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
   alone. A `killed` entry has `killed_by` and a `failure_kind`
@@ -3091,13 +3102,15 @@ outcome journal keeps them.
   header with the fingerprint of the run. Each next line is one final result
   with its mutant id and the key of the result cache (see "Result cache").
 - A result is final when the mutant is `killed`, or when it is `survived`
-  and a retry confirmed it without a dropped covering test. The run writes
-  the line of a kill after the first run of the mutant, and the line of a
+  and a retry confirmed it without a dropped covering test. A static
+  survivor that ran each covering test is final after its first run, because
+  it gets no retry. The run writes the line of a kill and of such a static
+  survivor after the first run of the mutant, and the line of another
   survivor after its retry. The run writes one line with one write call and
   flushes it to disk.
 - A `timeout`, `flaky`, `runtime_error`, `no_coverage` or `pending` result
-  is never in the journal. A survivor without a retry is not in it. These
-  mutants run again in a resumed run.
+  is never in the journal. A survivor that the deadline kept from its retry
+  is not in it. These mutants run again in a resumed run.
 - The journal is not a report. The saved report and the `-o` file stay the
   report of a run.
 - The run writes the journal with and without `--no-cache`. `--no-cache`

@@ -24,44 +24,44 @@
       "path_base": "fallow-workspace-root",
       "dependency_root": ".",
       "lockfile": "pnpm-lock.yaml",
-      "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-      "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+      "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+      "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
     }
   },
   "artifacts": {
-    "fallow_sha256": "661f67d8edaaa046d3cf4307f07b5019ed0cc851366d9da18b0cf11aed2da903",
-    "sidecar_sha256": "4e6637a142dc5fd5b92258c5911258557c39df4b81727dae4f9a3f27d939a1fe",
+    "fallow_sha256": "ef061c425d2ee572770b158da43cc92c4734546f7cd02dc3f86e90362a6183d7",
+    "sidecar_sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464",
     "source_runs": [
       {
         "mode": "baseline",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline.json",
-        "normalized_sha256": "4edc892a780590becab6d7a083905eedc75234d387a4d73ecbf29eb3e7720312"
+        "normalized_sha256": "791e9a56e3edabbbc0f8b25daf54291434d52001177c9d1b04bed8d827e2ac70"
       },
       {
         "mode": "baseline",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline-2.json",
-        "normalized_sha256": "4edc892a780590becab6d7a083905eedc75234d387a4d73ecbf29eb3e7720312"
+        "normalized_sha256": "791e9a56e3edabbbc0f8b25daf54291434d52001177c9d1b04bed8d827e2ac70"
       },
       {
         "mode": "refined",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-refined.json",
-        "normalized_sha256": "2c8a29749c8573c83c9c40386f8485eb3b0fc5561ce4e492b30592205bdc187e"
+        "normalized_sha256": "6945f8ba4d9b6337541df83999674ec0bcdbb5e987a4f39d47c908f2cb473a56"
       },
       {
         "mode": "refined",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-refined-2.json",
-        "normalized_sha256": "2c8a29749c8573c83c9c40386f8485eb3b0fc5561ce4e492b30592205bdc187e"
+        "normalized_sha256": "6945f8ba4d9b6337541df83999674ec0bcdbb5e987a4f39d47c908f2cb473a56"
       }
     ]
   },
   "result": {
-    "baseline_candidates": 7,
+    "baseline_candidates": 8,
     "refined_candidates": 6,
-    "confirmed_used": 1,
+    "confirmed_used": 2,
     "contract_preserved": 0,
     "no_static_references": 0,
     "fix_eligible": 0,
@@ -70,17 +70,19 @@
     "added_candidates": 0,
     "normalized_runs": 2,
     "deterministic": true,
-    "confirmed_candidate_set_sha256": "8a6f2ca47c5421b976d82c0ff45b90474fa3deb3216193700114dd1a27087afd",
+    "confirmed_candidate_set_sha256": "8930d900c738946f660126d72b2e952fa296788696df71c9dff46d68c9731218",
     "confirmed_candidate_keys": [
+      "tac_041123ca03d568a0ee03",
       "tac_450262bf63d01041442b"
     ]
   },
   "independent_review": {
     "verdict": "approved",
-    "reviewed_candidate_count": 70,
-    "reviewed_candidate_set_sha256": "ecbb4013b76ddc48c654cb4262a14574ab000575260beca8d30ce3f86df12c65",
+    "reviewed_candidate_count": 71,
+    "reviewed_candidate_set_sha256": "4691574c1ad5df74ccc37be3189485b383221fe1c51eb32dce96c4d398275158",
     "reviewed_candidate_keys": [
       "tac_03dbaef939f4c7fcb08b",
+      "tac_041123ca03d568a0ee03",
       "tac_062535fbc6e28ae77ba6",
       "tac_084320211605d6550157",
       "tac_08f4c93ba0f8ab9d367a",

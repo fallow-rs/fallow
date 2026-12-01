@@ -137,6 +137,20 @@ const ignoredPathSection = (ignored = []) =>
     ? []
     : ["Paths that both corpus runs ignore:", "", ...ignored.map(ignoredPathLine), ""];
 
+/** Entry files that the corpus runs declare, with the reason for each project. */
+export const declaredEntries = (projects) =>
+  projects
+    .filter(({ entry }) => entry !== undefined)
+    .map(({ id, entry, entry_reason: reason }) => ({ project_id: id, entry, reason }));
+
+const declaredEntryLine = ({ project_id: projectId, entry, reason }) =>
+  `- ${projectId}: ${entry.map((path) => `\`${path}\``).join(", ")}. ${reason}`;
+
+const declaredEntrySection = (entries = []) =>
+  entries.length === 0
+    ? []
+    : ["Entry files that both corpus runs declare:", "", ...entries.map(declaredEntryLine), ""];
+
 const confirmedUsed = ({ semantic_status: semanticStatus, truth }) =>
   semanticStatus === "confirmed-used" && truth === "used";
 
@@ -191,6 +205,7 @@ export const renderSummaryMarkdown = (summary) =>
     ...(summary.accuracy.blocked_projects ?? []).map(blockedProjectLine),
     "",
     ...ignoredPathSection(summary.ignored_paths),
+    ...declaredEntrySection(summary.declared_entries),
     "Raw machine output and source evidence remain under target/type-aware-corpus and are not tracked.",
     "",
   ].join("\n");

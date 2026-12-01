@@ -13,7 +13,7 @@ use serde::Deserialize;
 use super::package_json::PackageJson;
 
 /// Candidate Deno config filenames, in preference order.
-const DENO_JSON_NAMES: &[&str] = &["deno.json", "deno.jsonc"];
+pub(super) const DENO_JSON_NAMES: &[&str] = &["deno.json", "deno.jsonc"];
 
 /// Parsed Deno config fields fallow needs for discovery and resolution.
 #[derive(Debug, Clone, Default, Deserialize)]

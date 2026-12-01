@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
+use super::package_manifests::PackageManifests;
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
 use super::types::{
     MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS, PackageManifestInfo, ResolveContext, ResolveResult,
@@ -644,15 +645,10 @@ fn package_import_source_subpath(
 }
 
 pub(super) fn nearest_package_manifest<'a>(
-    manifests: &'a [PackageManifestInfo],
+    manifests: &'a PackageManifests,
     from_file: &Path,
 ) -> Option<&'a PackageManifestInfo> {
-    manifests
-        .iter()
-        .filter(|manifest| {
-            from_file.starts_with(&manifest.root) || from_file.starts_with(&manifest.canonical_root)
-        })
-        .max_by_key(|manifest| manifest.root.components().count())
+    manifests.nearest(from_file)
 }
 
 fn find_package_manifest<'a>(
@@ -1178,7 +1174,7 @@ mod tests {
             package_json,
             deno_import_map: Vec::new(),
         };
-        let manifests = [manifest];
+        let manifests = PackageManifests::new(vec![manifest]);
         let mut raw_path_to_id = FxHashMap::default();
         for (path, file_id) in raw_files {
             raw_path_to_id.insert(path.as_path(), *file_id);
@@ -2618,56 +2614,6 @@ mod tests {
         );
     }
 
-    // --- nearest_package_manifest: deepest selection (lines 691-701) ---
-
-    #[test]
-    fn nearest_package_manifest_returns_deepest_match() {
-        let root1 = PathBuf::from("/project");
-        let root2 = PathBuf::from("/project/packages/ui");
-        let m1 = PackageManifestInfo {
-            root: root1.clone(),
-            canonical_root: root1,
-            name: Some("root".to_string()),
-            package_json: fallow_config::PackageJson::default(),
-            deno_import_map: Vec::new(),
-        };
-        let m2 = PackageManifestInfo {
-            root: root2.clone(),
-            canonical_root: root2,
-            name: Some("@myorg/ui".to_string()),
-            package_json: fallow_config::PackageJson::default(),
-            deno_import_map: Vec::new(),
-        };
-        let manifests = [m1, m2];
-        let from_file = Path::new("/project/packages/ui/src/index.ts");
-        let result = nearest_package_manifest(&manifests, from_file);
-        assert_eq!(
-            result.and_then(|m| m.name.as_deref()),
-            Some("@myorg/ui"),
-            "should pick the deepest (longest path) manifest that contains the file"
-        );
-    }
-
-    #[test]
-    fn nearest_package_manifest_no_match_returns_none() {
-        let root = PathBuf::from("/project/packages/ui");
-        let m = PackageManifestInfo {
-            root: root.clone(),
-            canonical_root: root,
-            name: Some("@myorg/ui".to_string()),
-            package_json: fallow_config::PackageJson::default(),
-            deno_import_map: Vec::new(),
-        };
-        let manifests = [m];
-        // File is outside the manifest root.
-        let from_file = Path::new("/other/project/src/index.ts");
-        let result = nearest_package_manifest(&manifests, from_file);
-        assert!(
-            result.is_none(),
-            "file outside all manifest roots should return None"
-        );
-    }
-
     // --- lookup_internal_file_id: path_to_id fallback (line 832) ---
 
     #[test]
@@ -2694,7 +2640,7 @@ mod tests {
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
             workspace_roots: &workspace_roots,
-            package_manifests: &[],
+            package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],

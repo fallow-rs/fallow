@@ -15,6 +15,7 @@ pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, F
 pub use crate::core_backend::{
     ALLOWED_HIDDEN_DIRS, PRODUCTION_EXCLUDE_PATTERNS, SOURCE_EXTENSIONS,
 };
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use crate::{EngineError, EngineResult, plugins::PluginRegistry};
@@ -440,13 +441,23 @@ fn collect_hidden_dir_scopes(
         push_script_hidden_dir_scope(&mut scopes, pkg, &config.root);
     }
 
-    for ws in workspaces {
-        if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
-            push_plugin_hidden_dir_scope(&mut scopes, &registry, &pkg, &ws.root);
-            push_script_hidden_dir_scope(&mut scopes, &pkg, &ws.root);
-        }
-    }
-
+    // Each workspace reads its own manifest and plugin configs, so the
+    // workspaces run in parallel. The collect keeps the workspace order.
+    let trace = crate::run_beside::TraceContext::current();
+    let workspace_scopes: Vec<Vec<HiddenDirScope>> = workspaces
+        .par_iter()
+        .map(|ws| {
+            trace.run(|| {
+                let mut ws_scopes = Vec::new();
+                if let Some(pkg) = fallow_config::load_dir_package_json(&ws.root) {
+                    push_plugin_hidden_dir_scope(&mut ws_scopes, &registry, &pkg, &ws.root);
+                    push_script_hidden_dir_scope(&mut ws_scopes, &pkg, &ws.root);
+                }
+                ws_scopes
+            })
+        })
+        .collect();
+    scopes.extend(workspace_scopes.into_iter().flatten());
     scopes
 }
 

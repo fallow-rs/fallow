@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { isAbsolute, relative, resolve as resolvePath } from "node:path";
+
 const REQUIRED_GATES = [
   "minimum_confirmation_precision",
   "minimum_checked_confirmation_yield",
@@ -106,9 +109,44 @@ const validStringList = (values) =>
   Array.isArray(values) &&
   values.every((value) => typeof value === "string" && value.trim() !== "");
 
-/** The Fallow config that a project with `ignore_patterns` runs with, or null. */
-export const projectFallowConfig = (project) =>
-  project.ignore_patterns === undefined ? null : { ignorePatterns: project.ignore_patterns };
+/**
+ * The Fallow config that a project with `entry` or `ignore_patterns` runs
+ * with, or null.
+ */
+export const projectFallowConfig = (project) => {
+  const config = {
+    ...(project.entry === undefined ? {} : { entry: project.entry }),
+    ...(project.ignore_patterns === undefined ? {} : { ignorePatterns: project.ignore_patterns }),
+  };
+  return Object.keys(config).length === 0 ? null : config;
+};
+
+/** The manifest fields of each project that bind discovery, measurements and the ledger. */
+export const corpusIdentity = (projects) =>
+  projects.map(({ id, repo, ref, role, candidate_expectation, entry, ignore_patterns }) => ({
+    id,
+    repo,
+    ref,
+    role,
+    candidate_expectation,
+    ...(entry === undefined ? {} : { entry }),
+    ...(ignore_patterns === undefined ? {} : { ignore_patterns }),
+  }));
+
+/**
+ * Errors for declared entry files that are not relative paths inside the
+ * fixture or that the fixture does not contain. A renamed entry file would
+ * otherwise drop out of both runs without notice.
+ */
+export const declaredEntryErrors = (project, root) =>
+  (project.entry ?? []).flatMap((entry) => {
+    const path = resolvePath(root, entry);
+    const inside = !isAbsolute(entry) && !relative(root, path).startsWith("..");
+    if (!inside) return [`${project.id} entry ${entry} must be a relative path inside the fixture`];
+    return existsSync(path)
+      ? []
+      : [`${project.id} entry ${entry} is missing from the prepared fixture`];
+  });
 
 const validateProjectContract = (project, fail) => {
   const expectation = project.role === "zero-control" ? "zero" : "nonzero";
@@ -137,39 +175,43 @@ const validateProjectContract = (project, fail) => {
 };
 
 /**
+ * Validates an optional list of paths that changes both corpus runs, and its
+ * reason. The summary states the reason, so a reader knows why the run of
+ * the project differs from a plain run.
+ */
+const validateReasonedList = (project, listKey, reasonKey, fail) => {
+  const list = project[listKey];
+  const reason = project[reasonKey];
+  if (list === undefined && reason === undefined) return;
+  requireValid(
+    Array.isArray(list) && list.length > 0 && validStringList(list),
+    `${project.id}.${listKey} must be a non-empty array of non-empty strings`,
+    fail,
+  );
+  requireValid(new Set(list).size === list.length, `${project.id}.${listKey} must be unique`, fail);
+  requireValid(
+    typeof reason === "string" && reason.trim() !== "",
+    `${project.id}.${reasonKey} must be a non-empty string`,
+    fail,
+  );
+};
+
+/**
  * Optional `ignore_patterns` remove paths of a fixture from both corpus runs,
  * for example a generated copy of the source that Fallow cannot see as public
- * API. Each list needs an `ignore_reason`, so the summary can state why the
- * paths are not measured.
+ * API. Optional `entry` files add the entry points that a build script names
+ * and that no Fallow plugin reads. Each list needs a reason.
  */
-const validateProjectIgnores = (project, fail) => {
-  const hasPatterns = project.ignore_patterns !== undefined;
-  const hasReason = project.ignore_reason !== undefined;
-  if (!hasPatterns && !hasReason) return;
-  requireValid(
-    Array.isArray(project.ignore_patterns) &&
-      project.ignore_patterns.length > 0 &&
-      validStringList(project.ignore_patterns),
-    `${project.id}.ignore_patterns must be a non-empty array of non-empty strings`,
-    fail,
-  );
-  requireValid(
-    new Set(project.ignore_patterns).size === project.ignore_patterns.length,
-    `${project.id}.ignore_patterns must be unique`,
-    fail,
-  );
-  requireValid(
-    typeof project.ignore_reason === "string" && project.ignore_reason.trim() !== "",
-    `${project.id}.ignore_reason must be a non-empty string`,
-    fail,
-  );
+const validateProjectPaths = (project, fail) => {
+  validateReasonedList(project, "ignore_patterns", "ignore_reason", fail);
+  validateReasonedList(project, "entry", "entry_reason", fail);
 };
 
 const validateProject = (project, seen, dependencies) => {
   validateProjectIdentity(project, seen, dependencies);
   validateProjectSource(project, dependencies);
   validateProjectContract(project, dependencies.fail);
-  validateProjectIgnores(project, dependencies.fail);
+  validateProjectPaths(project, dependencies.fail);
 };
 
 export const validateManifest = (manifest, dependencies) => {

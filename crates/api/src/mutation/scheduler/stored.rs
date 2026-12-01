@@ -7,8 +7,8 @@ use rustc_hash::FxHashMap;
 
 use super::super::protocol::Ready;
 use super::{
-    Attempt, Job, JobContext, MutantOutcome, ScheduleConfig, ScheduleOutcome, ScheduledMutant,
-    retries_unique_kill, retry_status,
+    Attempt, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
+    ScheduledMutant, retry_of, retry_status,
 };
 
 /// A result of an earlier run.
@@ -197,15 +197,14 @@ fn journal_result(config: &ScheduleConfig, job: &Job, result: &CachedResult) {
     }
 }
 
-/// Journals the first run of a job when its status is final: a kill, or a
-/// mutant that no target kills. A survivor, a timeout and a unique target
-/// kill get a retry, and each other status runs again in a later run.
+/// Journals the first run of a job when its status is final: a kill, a
+/// mutant that no target kills, or a survivor with no retry. Each job that
+/// gets a retry, and each other status, runs again in a later run.
 pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &Attempt) {
-    let final_status = match attempt.status {
-        MutantStatus::Killed => !retries_unique_kill(config.target_full, job, attempt),
-        MutantStatus::NotKilledByTarget => true,
-        _ => false,
-    };
+    let final_status = matches!(
+        attempt.status,
+        MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
+    ) && retry_of(config.target_full, job, attempt) == Retry::None;
     if !final_status {
         return;
     }

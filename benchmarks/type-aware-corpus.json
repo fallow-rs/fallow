@@ -49,6 +49,14 @@
       "repo": "microsoft/TypeScript",
       "ref": "v5.9.3",
       "fixture": "benchmarks/fixtures/real-world/typescript",
+      "entry": [
+        "src/tsc/tsc.ts",
+        "src/typescript/typescript.ts",
+        "src/tsserver/server.ts",
+        "src/typingsInstaller/nodeTypingsInstaller.ts",
+        "src/watchGuard/watchGuard.ts"
+      ],
+      "entry_reason": "Herebyfile.mjs bundles these files as the srcEntrypoint of each shipped program, and no Fallow plugin reads Herebyfile.mjs. The test harness entry is not declared, so the measured candidates are in the shipped compiler, services and server.",
       "candidate_expectation": "nonzero",
       "feature_buckets": ["decorators", "generics", "mapped-indexed-access"]
     },
