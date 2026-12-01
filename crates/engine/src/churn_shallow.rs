@@ -1,6 +1,6 @@
 //! Repository state and history coverage that the churn cache keys on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Shallow state of a repository.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,9 +14,9 @@ pub struct ShallowState {
 }
 
 impl ShallowState {
-    /// Read the shallow state with one `git rev-parse` call.
-    #[must_use]
-    pub fn read(root: &Path) -> Self {
+    /// Read the shallow state and the pack folder of the object store with
+    /// one `git rev-parse` call. The pack folder is `None` when git fails.
+    pub(crate) fn read_with_pack_dir(root: &Path) -> (Self, Option<PathBuf>) {
         let mut command = crate::git_env::git_command(root);
         command
             .args([
@@ -24,10 +24,12 @@ impl ShallowState {
                 "--is-shallow-repository",
                 "--git-path",
                 "shallow",
+                "--git-path",
+                "objects/pack",
             ])
             .current_dir(root);
         let Ok(output) = command.output() else {
-            return Self::default();
+            return (Self::default(), None);
         };
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mut lines = stdout.lines();
@@ -38,7 +40,8 @@ impl ShallowState {
             .next()
             .and_then(|path| std::fs::read(root.join(path.trim())).ok())
             .map_or(0, |bytes| xxhash_rust::xxh3::xxh3_64(&bytes));
-        Self { shallow, boundary }
+        let pack_dir = lines.next().map(|path| root.join(path.trim()));
+        (Self { shallow, boundary }, pack_dir)
     }
 }
 
