@@ -1718,7 +1718,7 @@ fn a_file_that_the_runner_config_reaches_only_through_type_imports_is_no_config_
 }
 
 #[test]
-fn direct_export_test_files_are_retained_without_changing_public_reach_fields() {
+fn a_direct_export_lists_the_test_files_that_name_it() {
     let plan = plan_all(&fixture("mutation-test-reach"));
     let add = plan
         .mutants
@@ -1726,17 +1726,13 @@ fn direct_export_test_files_are_retained_without_changing_public_reach_fields() 
         .filter_map(|mutant| mutant.test_reach.as_ref())
         .find(|reach| reach.export_name.as_deref() == Some("add"))
         .expect("add reach");
-    assert_eq!(add.export_test_files, ["src/math.test.ts"]);
     assert_eq!(add.reach, ExportTestReach::Direct);
-    assert!(
-        add.tests.is_empty(),
-        "the public tests field remains mocked-only"
+    assert_eq!(
+        add.tests,
+        ["src/math.test.ts"],
+        "a reader of a static survivor needs the test files that name the export"
     );
     let value = serde_json::to_value(add).expect("reach JSON");
-    assert!(
-        value.get("export_test_files").is_none(),
-        "internal reach must not change the wire contract"
-    );
     let mocked = plan
         .mutants
         .iter()
@@ -1747,7 +1743,7 @@ fn direct_export_test_files_are_retained_without_changing_public_reach_fields() 
     assert_eq!(mocked.reach, ExportTestReach::MockedOnly);
     assert_eq!(mocked.mocked_targets, ["src/service.ts"]);
     assert_eq!(value["export_name"], "add");
-    assert_eq!(value["tests"], serde_json::json!([]));
+    assert_eq!(value["tests"], serde_json::json!(["src/math.test.ts"]));
 }
 
 #[test]

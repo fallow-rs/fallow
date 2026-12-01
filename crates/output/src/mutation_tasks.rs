@@ -5,8 +5,8 @@ use fallow_types::envelope::ToolVersion;
 use serde::Serialize;
 
 use crate::mutation::{
-    MutantEquivalenceHint, MutantStatus, MutationCompletionStatus, MutationScopeKind,
-    MutationStaleReason,
+    MutantEquivalenceHint, MutantStatus, MutantTestReach, MutationCompletionStatus,
+    MutationScopeKind, MutationStaleReason,
 };
 use crate::mutation_replay::MutationTaskWitness;
 use crate::root_envelopes::serialize_named_json_output;
@@ -60,6 +60,13 @@ pub struct MutationTask {
     /// sorted. Empty for `no_coverage`. `fallow mutation inspect` gives the
     /// test ids and the static test files of one mutant.
     pub covering_test_files: Vec<String>,
+    /// The test reach of the mutant in the report. A `survived` static
+    /// mutant runs while a module loads, so each test that loads the module
+    /// covers it. For such a mutant, `test_reach.tests` names the test files
+    /// that reference the export: a test there can assert the value. Absent
+    /// when the report has no test reach for the mutant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_reach: Option<MutantTestReach>,
     /// The witness of the task: a recorded input that shows a difference, with
     /// the results of both sides. Present only after a `--record-args
     /// values` run.

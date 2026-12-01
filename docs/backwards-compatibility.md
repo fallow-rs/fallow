@@ -476,7 +476,10 @@ The schema-derive ladder ([#384](https://github.com/fallow-rs/fallow/issues/384)
   relative path resolves against the audited tree) and `FALLOW_GATE_OUTPUT`
   (`json` makes the script print the full JSON report on stderr on a block,
   as scripts before the compact block message did; any other value keeps the
-  compact block message)
+  compact block message) and `FALLOW_GATE_STRICT` (`1` makes the script exit
+  2 instead of 0 when it cannot run the audit of a git commit or push;
+  `0`, `false`, `no`, `off` and the unset variable keep the fail-open
+  default)
 - **Agent gate block message**: on a block, the generated `fallow-gate.sh`
   writes to stderr the line `fallow-gate: blocked by fallow <version> at
   <binary>`, a verdict line, one indented line per finding that caused the
