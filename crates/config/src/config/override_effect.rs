@@ -42,7 +42,7 @@ const PROJECT_LEVEL_RULES: [(&str, bool, OverrideSeverity); 11] = [
 /// a fixture gives a finding with the rule on and none with the override.
 /// The list excludes security rules, because `fallow security` starts its
 /// detector by itself.
-const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 10] = [
+const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 15] = [
     ("unused-files", |r| r.unused_files, |r| r.unused_files),
     ("unused-exports", |r| r.unused_exports, |r| r.unused_exports),
     ("unused-types", |r| r.unused_types, |r| r.unused_types),
@@ -77,6 +77,31 @@ const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 10] = [
         |r| r.deprecated_exports_in_use,
     ),
     ("coverage-gaps", |r| r.coverage_gaps, |r| r.coverage_gaps),
+    (
+        "css-token-drift",
+        |r| r.css_token_drift,
+        |r| r.css_token_drift,
+    ),
+    (
+        "css-duplicate-block",
+        |r| r.css_duplicate_block,
+        |r| r.css_duplicate_block,
+    ),
+    (
+        "css-selector-complexity",
+        |r| r.css_selector_complexity,
+        |r| r.css_selector_complexity,
+    ),
+    (
+        "css-dead-surface",
+        |r| r.css_dead_surface,
+        |r| r.css_dead_surface,
+    ),
+    (
+        "css-broken-reference",
+        |r| r.css_broken_reference,
+        |r| r.css_broken_reference,
+    ),
 ];
 
 /// One `overrides` rule that cannot change the result of a run.

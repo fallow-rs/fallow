@@ -47,7 +47,7 @@ pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone
 pub use outcome::{
     DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, attribute_clone_regions,
     clone_group_effective_severity, compare, outcome, realign_styling_introductions,
-    styling_finding_gates, styling_rule_severity,
+    styling_finding_gates,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
 pub use scope::{
@@ -107,7 +107,8 @@ pub struct HealthView<'a> {
     pub report: &'a HealthReport,
     /// Root that key paths are relative to.
     pub root: &'a Path,
-    /// Rules that decide whether a styling finding gates the verdict.
+    /// The top-level rules. The diff-risk report reads them when the run has
+    /// no dead-code config. A styling finding carries its own severity.
     pub rules: &'a RulesConfig,
     /// Branching totals per file, when the surface computed them.
     pub branching: Option<&'a fallow_engine::health::BranchingByFile>,
