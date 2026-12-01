@@ -23161,8 +23161,10 @@ duration_ms?: (number | null)
 test_reach?: (MutantTestReach | null)
 /**
  * True when the status comes from a first run and a retry in a new
- * companion. A `survived` or `timeout` mutant that got no retry has
- * `unretried` in place of this field.
+ * companion. A `survived` or `timeout` mutant that the time budget kept
+ * from its retry has `unretried` in place of this field. A static
+ * `survived` mutant that ran each covering test has neither field: it
+ * gets no retry.
  */
 retried?: boolean
 /**
