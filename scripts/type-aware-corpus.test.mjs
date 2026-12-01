@@ -55,8 +55,10 @@ import {
   minimalEnvironment,
   selectedBackend,
 } from "./type-aware-corpus/runner.mjs";
+import { declaredEntryErrors, projectFallowConfig } from "./type-aware-corpus/config.mjs";
 import {
   blockedProjects,
+  declaredEntries,
   ignoredPaths,
   renderSummaryMarkdown,
   summaryChecks,
@@ -455,7 +457,75 @@ test("manifest ignore patterns need a reason and a non-empty unique list", () =>
   );
 });
 
-test("corpus runs pass a config only for a project with ignore patterns", () => {
+test("manifest entry files need a reason and a non-empty unique list", () => {
+  const typescript = manifest.projects.find(({ id }) => id === "typescript");
+  assert.ok(typescript.entry.includes("src/tsc/tsc.ts"));
+  assert.match(typescript.entry_reason, /Herebyfile\.mjs/);
+
+  const withEntries = (fields) => {
+    const invalid = structuredClone(manifest);
+    const project = invalid.projects.find(({ id }) => id === "fastify");
+    Object.assign(project, fields);
+    return invalid;
+  };
+  assert.throws(
+    () => validateManifest(withEntries({ entry: ["fastify.js"] })),
+    /fastify\.entry_reason must be a non-empty string/,
+  );
+  assert.throws(
+    () => validateManifest(withEntries({ entry_reason: "build script" })),
+    /fastify\.entry must be a non-empty array of non-empty strings/,
+  );
+  for (const entry of [[], [""], [42], "fastify.js"]) {
+    assert.throws(
+      () => validateManifest(withEntries({ entry, entry_reason: "build script" })),
+      /fastify\.entry must be a non-empty array of non-empty strings/,
+    );
+  }
+  assert.throws(
+    () =>
+      validateManifest(
+        withEntries({ entry: ["fastify.js", "fastify.js"], entry_reason: "build script" }),
+      ),
+    /fastify\.entry must be unique/,
+  );
+});
+
+test("a declared entry file must exist inside the prepared fixture", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "tac-entry-"));
+  try {
+    mkdirSync(resolve(root, "src"));
+    writeFileSync(resolve(root, "src/main.ts"), "export {};\n");
+    const project = (entry) => ({ id: "typescript", entry });
+    assert.deepEqual(declaredEntryErrors(project(["src/main.ts"]), root), []);
+    assert.deepEqual(declaredEntryErrors({ id: "fastify" }, root), []);
+    assert.deepEqual(declaredEntryErrors(project(["src/gone.ts"]), root), [
+      "typescript entry src/gone.ts is missing from the prepared fixture",
+    ]);
+    assert.deepEqual(declaredEntryErrors(project(["../outside.ts", "/abs.ts"]), root), [
+      "typescript entry ../outside.ts must be a relative path inside the fixture",
+      "typescript entry /abs.ts must be a relative path inside the fixture",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the Fallow config of a project carries its entry files and ignore patterns", () => {
+  assert.equal(projectFallowConfig({ id: "fastify" }), null);
+  assert.deepEqual(projectFallowConfig({ id: "zod", ignore_patterns: ["deno/lib/**"] }), {
+    ignorePatterns: ["deno/lib/**"],
+  });
+  assert.deepEqual(projectFallowConfig({ id: "typescript", entry: ["src/tsc/tsc.ts"] }), {
+    entry: ["src/tsc/tsc.ts"],
+  });
+  assert.deepEqual(
+    projectFallowConfig({ id: "both", entry: ["src/a.ts"], ignore_patterns: ["dist/**"] }),
+    { entry: ["src/a.ts"], ignorePatterns: ["dist/**"] },
+  );
+});
+
+test("corpus runs pass a config only for a project with entry files or ignore patterns", () => {
   assert.equal(fallowArgs("/fixture", false).includes("--config"), false);
   const args = fallowArgs("/fixture", true, "/out/fallow-config/zod.fallowrc.json");
   assert.deepEqual(args.slice(0, 5), [
@@ -766,16 +836,23 @@ test("semantic capability proof cannot be neutered or reassigned to tsc and Oxli
 
 test("publication gate rejects a subset missing the zero-control projects", () => {
   const corpus = manifest.projects.map(
-    ({ id, repo, ref, role, candidate_expectation, ignore_patterns }) => ({
+    ({ id, repo, ref, role, candidate_expectation, entry, ignore_patterns }) => ({
       id,
       repo,
       ref,
       role,
       candidate_expectation,
+      ...(entry === undefined ? {} : { entry }),
       ...(ignore_patterns === undefined ? {} : { ignore_patterns }),
     }),
   );
   assert.doesNotThrow(() => requireCompletePublicationCorpus(manifest, { corpus }));
+
+  const withoutEntries = corpus.map(({ entry: _entry, ...project }) => project);
+  assert.throws(
+    () => requireCompletePublicationCorpus(manifest, { corpus: withoutEntries }),
+    /complete manifest corpus/,
+  );
 
   const withoutIgnores = corpus.map(({ ignore_patterns: _ignored, ...project }) => project);
   assert.throws(
@@ -1444,6 +1521,27 @@ test("summary lists the ignored paths of each project with the reason", () => {
   assert.match(
     rendered,
     /Paths that both corpus runs ignore:\n\n- zod: `deno\/lib\/\*\*`\. Generated Deno copy\./,
+  );
+});
+
+test("summary lists the declared entry files of each project with the reason", () => {
+  const entries = declaredEntries([
+    { id: "fastify" },
+    { id: "typescript", entry: ["src/tsc/tsc.ts"], entry_reason: "Build entry." },
+  ]);
+  assert.deepEqual(entries, [
+    { project_id: "typescript", entry: ["src/tsc/tsc.ts"], reason: "Build entry." },
+  ]);
+  const rendered = renderSummaryMarkdown({
+    gate: { go: false },
+    accuracy: { truth_counts: {} },
+    performance: { marginal_overhead_ms: {} },
+    value: { confirmed_feature_buckets: [] },
+    declared_entries: entries,
+  });
+  assert.match(
+    rendered,
+    /Entry files that both corpus runs declare:\n\n- typescript: `src\/tsc\/tsc\.ts`\. Build entry\./,
   );
 });
 

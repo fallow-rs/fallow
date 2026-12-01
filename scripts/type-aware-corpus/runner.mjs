@@ -39,7 +39,7 @@ export const fallowArgs = (root, refined, configPath = null) => [
   "--no-cache",
 ];
 
-/** Writes the Fallow config of a project with `ignore_patterns`; returns its path or null. */
+/** Writes the Fallow config of a project with `entry` or `ignore_patterns`; returns its path or null. */
 export const writeProjectConfig = (project, outDir) => {
   const config = projectFallowConfig(project);
   if (config === null) return null;
