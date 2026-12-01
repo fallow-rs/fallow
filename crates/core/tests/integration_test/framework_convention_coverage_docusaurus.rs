@@ -149,3 +149,52 @@ fn docusaurus_root_relative_mdx_import_resolves_from_the_site_directory() {
         "root-relative MDX imports should resolve from the site directory, got: {unresolved:?}"
     );
 }
+
+/// A Docusaurus site in `dev-docs` has its own `package.json` and `yarn.lock`,
+/// and the root workspace list (`packages/*`) does not declare it. The site
+/// is an independent project, so the Docusaurus plugin activates from its
+/// dependencies (issue #5625).
+#[test]
+fn docusaurus_site_in_an_undeclared_nested_project_is_framework_used() {
+    let root = fixture_path("nested-project-docusaurus");
+    let config = create_config(root.clone());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_files = collect_unused_files(&root, &results);
+    for expected_used_file in [
+        "dev-docs/docs/intro.mdx",
+        "dev-docs/docusaurus.config.js",
+        "dev-docs/sidebars.js",
+        "dev-docs/src/pages/index.tsx",
+        "dev-docs/src/components/Card.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|path| path == expected_used_file),
+            "{expected_used_file} should be framework-used, unused files: {unused_files:?}"
+        );
+    }
+    assert!(
+        unused_files
+            .iter()
+            .any(|path| path == "dev-docs/src/helpers/orphan.ts"),
+        "a helper outside the Docusaurus conventions should stay unused: {unused_files:?}"
+    );
+
+    let unlisted: Vec<&str> = results
+        .unlisted_dependencies
+        .iter()
+        .map(|finding| finding.dep.package_name.as_str())
+        .collect();
+    for alias in [
+        "@site/src",
+        "@theme/Layout",
+        "@theme/Tabs",
+        "@theme/TabItem",
+        "@docusaurus/Link",
+    ] {
+        assert!(
+            !unlisted.contains(&alias),
+            "{alias} is a Docusaurus alias, unlisted: {unlisted:?}"
+        );
+    }
+}

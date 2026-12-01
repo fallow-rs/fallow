@@ -145,13 +145,15 @@ pub enum WorkspaceDiagnosticKind {
         /// The workspace pattern, as written in the file.
         pattern: String,
     },
-    /// A directory has its own `package.json` and `pnpm-workspace.yaml`, and
-    /// no workspace pattern of the root manifests declares it. pnpm installs
-    /// it as an independent project. Fallow analyzes it as a workspace, so its
-    /// `package.json` owns its files and dependencies. The members that the
-    /// `packages` list of its `pnpm-workspace.yaml` declares are workspaces
-    /// too. The `catalog:` references of the project and its members resolve
-    /// against its own catalog, not against the root catalog.
+    /// A directory has its own `package.json` and also a `pnpm-workspace.yaml`
+    /// or a lockfile, and no workspace pattern of the root manifests declares
+    /// it. The package manager installs it as an independent project. Fallow
+    /// analyzes it as a workspace, so its `package.json` owns its files and
+    /// dependencies, and framework plugins activate from its dependencies.
+    /// The members that the `packages` list of its `pnpm-workspace.yaml`
+    /// declares are workspaces too. The `catalog:` references of the project
+    /// and its members resolve against its own catalog, not against the root
+    /// catalog.
     ///
     /// Information only: nothing is lost from the analysis, so
     /// `degrades_analysis` is false.
@@ -1228,10 +1230,11 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
             )
         }
         WorkspaceDiagnosticKind::NestedProjectRoot => format!(
-            "Directory '{display}' has its own pnpm-workspace.yaml, so it is an independent \
-             project. Fallow analyzes it as a workspace: its package.json owns its files and \
-             dependencies, the packages that its pnpm-workspace.yaml declares are workspaces, \
-             and their catalog references resolve against its own catalog. Add '{display}' to \
+            "Directory '{display}' has its own package.json and pnpm-workspace.yaml or lockfile, \
+             so it is an independent project. Fallow analyzes it as a workspace: its package.json \
+             owns its files and dependencies, and framework plugins activate from it. The \
+             packages that a pnpm-workspace.yaml in it declares are workspaces, and their \
+             catalog references resolve against its own catalog. Add '{display}' to \
              ignorePatterns to exclude it."
         ),
         WorkspaceDiagnosticKind::MalformedTsconfig { error } => format!(

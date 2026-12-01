@@ -1,0 +1,5 @@
+{
+  "name": "nested-project-docusaurus",
+  "private": true,
+  "workspaces": ["packages/*"]
+}

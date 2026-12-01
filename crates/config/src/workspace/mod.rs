@@ -30,7 +30,7 @@ use manifest_cache::{ManifestCache, load_member_package_manifest_cached};
 use missing_pattern_dirs::missing_dir_patterns;
 pub use missing_pattern_dirs::{has_missing_workspace_pattern_dirs, nested_member_dirs_missing};
 use negation::NegatedPatterns;
-pub use nested_project::{ManifestPatternMatcher, is_independent_pnpm_project};
+pub use nested_project::{ManifestPatternMatcher, is_independent_pnpm_project, is_nested_project};
 use nested_project::{NestedProjectScan, collect_nested_project_workspaces};
 pub use npm_overrides::{parse_bun_package_json_resolutions, parse_npm_package_json_overrides};
 pub use package_json::{INLINE_TOOL_CONFIG_KEYS, NapiConfig, PackageEntryField, PackageJson};

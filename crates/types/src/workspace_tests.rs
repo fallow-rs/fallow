@@ -81,9 +81,9 @@ fn nested_project_root_id_is_information_only() {
     assert_eq!(diag.kind.id(), "nested-project-root");
     assert!(!diag.degrades_analysis);
     assert!(
-        diag.message
-            .contains("Directory 'docs' has its own pnpm-workspace.yaml")
-            && diag.message.contains("ignorePatterns"),
+        diag.message.contains(
+            "Directory 'docs' has its own package.json and pnpm-workspace.yaml or lockfile"
+        ) && diag.message.contains("ignorePatterns"),
         "{}",
         diag.message
     );
