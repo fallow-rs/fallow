@@ -68,14 +68,31 @@ pub fn config_project_root(config_dir: &Path) -> PathBuf {
 /// The text of the project file `path`, or `None` when it is missing or the
 /// read is refused.
 pub fn read_project_file(root: &Path, path: &Path) -> Option<String> {
-    read_to_string_inside(&scope_base(root), path, DEFAULT_MAX_READ_BYTES).ok()
+    let base = scope_base(root);
+    if has_no_entry(&base, path) {
+        return None;
+    }
+    read_to_string_inside(&base, path, DEFAULT_MAX_READ_BYTES).ok()
 }
 
 /// The bytes of the project file `path`, or `None` when it is missing or the
 /// read is refused.
 pub fn read_project_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
-    fallow_types::read_guard::read_bytes_inside(&scope_base(root), path, DEFAULT_MAX_READ_BYTES)
-        .ok()
+    let base = scope_base(root);
+    if has_no_entry(&base, path) {
+        return None;
+    }
+    fallow_types::read_guard::read_bytes_inside(&base, path, DEFAULT_MAX_READ_BYTES).ok()
+}
+
+/// True when no entry, not even a dangling link, has the name `path`. The
+/// plugin readers probe many config names that do not exist. The guarded read
+/// resolves the scope base for each probe, and a missing file gives `None`
+/// both ways, so one `lstat` call answers the probe.
+fn has_no_entry(base: &Path, path: &Path) -> bool {
+    base.join(path)
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The entries of the project directory `dir`, or `None` when it is missing
@@ -230,6 +247,28 @@ pub fn package_json(root: &Path, dir: &Path) -> Option<PackageJson> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_file_and_a_dangling_link_read_as_none() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("present.ts"), "x").expect("write");
+        assert_eq!(
+            read_project_file(&root, &root.join("present.ts")).as_deref(),
+            Some("x")
+        );
+        assert_eq!(read_project_file(&root, &root.join("missing.ts")), None);
+        assert_eq!(
+            read_project_bytes(&root, &root.join("missing/dir/a.ts")),
+            None
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("gone.ts"), root.join("dangling.ts"))
+                .expect("symlink");
+            assert_eq!(read_project_file(&root, &root.join("dangling.ts")), None);
+        }
+    }
 
     /// A panic in the resolution puts the previous project root back.
     #[test]

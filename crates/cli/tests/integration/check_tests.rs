@@ -991,15 +991,11 @@ fn dead_code_performance_reports_the_process_clock_and_span_tree() {
         ms(&timings, "workspaces_ms") <= ms(process, "config_ms") + 0.05,
         "the workspace discovery runs inside the config span: {timings}"
     );
-    let pipeline_sum: f64 = [
-        "discover_files_ms",
-        "parse_extract_ms",
-        "cache_update_ms",
-        "total_ms",
-    ]
-    .iter()
-    .map(|key| ms(&timings, key))
-    .sum();
+    // The parse runs beside the plugin stage of the pipeline, so it overlaps.
+    let pipeline_sum: f64 = ["discover_files_ms", "cache_update_ms", "total_ms"]
+        .iter()
+        .map(|key| ms(&timings, key))
+        .sum();
     assert!(
         pipeline_sum <= ms(process, "analysis_ms") + 0.05,
         "the pipeline stages run inside the analysis span: {timings}"
@@ -1014,6 +1010,7 @@ fn dead_code_performance_reports_the_process_clock_and_span_tree() {
     assert_eq!(roots[0]["name"], "process");
     assert_eq!(span(spans, "workspaces")["parent"], "config");
     assert_eq!(span(spans, "pipeline")["parent"], "analysis");
+    assert_eq!(span(spans, "parse_extract")["concurrent"], true);
     assert_eq!(span(spans, "parse_extract")["parent"], "analysis");
     assert_eq!(span(spans, "resolve_imports")["parent"], "pipeline");
     assert_eq!(span(spans, "output")["parent"], "process");
