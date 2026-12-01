@@ -257,6 +257,9 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     pub timings: Option<HealthTimings>,
     /// True when the coverage gaps section produced findings.
     pub coverage_gaps_has_findings: bool,
+    /// True when a coverage gap resolves to `error` for its path, with
+    /// `overrides[].rules` applied. The coverage gap gate fails on this.
+    pub coverage_gaps_has_error_findings: bool,
     /// True when coverage gap findings should fail the run (the gate is
     /// enforced rather than advisory).
     pub should_fail_on_coverage_gaps: bool,
@@ -283,6 +286,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             elapsed: self.elapsed,
             timings: self.timings,
             coverage_gaps_has_findings: self.coverage_gaps_has_findings,
+            coverage_gaps_has_error_findings: self.coverage_gaps_has_error_findings,
             should_fail_on_coverage_gaps: self.should_fail_on_coverage_gaps,
             changed_files_analyzed: self.changed_files_analyzed,
         }
@@ -324,6 +328,7 @@ mod tests {
             elapsed: Duration::from_millis(7),
             timings: None,
             coverage_gaps_has_findings: true,
+            coverage_gaps_has_error_findings: true,
             should_fail_on_coverage_gaps: true,
             type_aware_meta: None,
             changed_files_analyzed: None,

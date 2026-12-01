@@ -2,13 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::ResolvedConfig;
+use fallow_config::{ResolvedConfig, Severity};
 use fallow_output::{
     ComplexityViolation, CoverageGaps, HotspotEntry, LargeFunctionEntry, RefactoringTarget,
 };
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxHashSet;
 
+use super::coverage_settings::coverage_gap_severity;
 use super::scoring;
 
 /// Drop complexity findings whose function body span does NOT overlap any
@@ -148,20 +149,15 @@ pub(super) fn filter_coverage_gaps(
     ws_roots: Option<&crate::workspace_scope::WorkspaceScope>,
     ignore_set: &globset::GlobSet,
 ) {
-    runtime_paths
-        .retain(|path| path_in_health_scope(path, config, changed_files, ws_roots, ignore_set));
-    coverage_gaps.files.retain(|item| {
-        path_in_health_scope(&item.file.path, config, changed_files, ws_roots, ignore_set)
-    });
-    coverage_gaps.exports.retain(|item| {
-        path_in_health_scope(
-            &item.export.path,
-            config,
-            changed_files,
-            ws_roots,
-            ignore_set,
-        )
-    });
+    // An `off` override exempts the file as the file suppression comment
+    // does: the file also leaves the file coverage ratio.
+    let keep = |path: &Path| {
+        path_in_health_scope(path, config, changed_files, ws_roots, ignore_set)
+            && coverage_gap_severity(config, path) != Severity::Off
+    };
+    runtime_paths.retain(|path| keep(path));
+    coverage_gaps.files.retain(|item| keep(&item.file.path));
+    coverage_gaps.exports.retain(|item| keep(&item.export.path));
 
     runtime_paths.sort();
     runtime_paths.dedup();

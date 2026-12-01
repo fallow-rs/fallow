@@ -5,9 +5,45 @@
     reason = "human stderr note for auto-detected coverage is part of the CLI health contract"
 )]
 
-use fallow_config::ResolvedConfig;
+use std::path::Path;
+
+use fallow_config::{ResolvedConfig, Severity};
 
 use super::{HealthError, HealthExecutionOptions, scoring};
+
+/// The `coverage-gaps` severity of a gap in `path`, with `overrides[].rules`
+/// resolved for that path.
+///
+/// When the top-level rule is `off`, only the `--coverage-gaps` flag starts
+/// the detector. An override cannot raise such a gap into the gate, so the
+/// gap is `warn` unless an override sets `off` for its path. Fallow reports
+/// the raised override as `override-rule-ineffective`.
+pub(super) fn coverage_gap_severity(config: &ResolvedConfig, path: &Path) -> Severity {
+    let overridden = if config.overrides.is_empty() {
+        None
+    } else {
+        config.override_severity_for_path(path, |rules| rules.coverage_gaps)
+    };
+    match (config.rules.coverage_gaps, overridden) {
+        (_, Some(Severity::Off)) => Severity::Off,
+        (Severity::Off, _) => Severity::Warn,
+        (_, Some(severity)) => severity,
+        (base, None) => base,
+    }
+}
+
+/// Whether a coverage gap can fail the gate: the top-level rule is `error`,
+/// or it is `warn` and an override raises a path to `error`.
+fn can_gate_coverage_gaps(config: &ResolvedConfig) -> bool {
+    match config.rules.coverage_gaps {
+        Severity::Error => true,
+        Severity::Off => false,
+        Severity::Warn => config
+            .overrides
+            .iter()
+            .any(|entry| entry.rules.coverage_gaps == Some(Severity::Error)),
+    }
+}
 
 pub(super) struct HealthCoverageSettings {
     pub(super) report_coverage_gaps: bool,
@@ -20,11 +56,10 @@ pub(super) fn prepare_health_coverage_settings(
     config: &ResolvedConfig,
     file_paths: &rustc_hash::FxHashMap<crate::discover::FileId, &std::path::PathBuf>,
 ) -> Result<HealthCoverageSettings, HealthError> {
-    let config_coverage_enabled = config.rules.coverage_gaps != fallow_config::Severity::Off;
+    let config_coverage_enabled = config.rules.coverage_gaps != Severity::Off;
     let report_coverage_gaps =
         opts.coverage_gaps || (opts.config_activates_coverage_gaps && config_coverage_enabled);
-    let enforce_coverage_gaps = opts.enforce_coverage_gap_gate
-        && config.rules.coverage_gaps == fallow_config::Severity::Error;
+    let enforce_coverage_gaps = opts.enforce_coverage_gap_gate && can_gate_coverage_gaps(config);
     let istanbul_coverage = load_health_coverage(opts, config, file_paths)?;
 
     Ok(HealthCoverageSettings {
@@ -132,6 +167,76 @@ fn discovered_regular_sources(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use fallow_config::{ConfigOverride, FallowConfig, PartialRulesConfig, RulesConfig, Severity};
+
+    use super::{can_gate_coverage_gaps, coverage_gap_severity};
+
+    const SEVERITIES: [Severity; 3] = [Severity::Off, Severity::Warn, Severity::Error];
+
+    fn config(base: Severity, overridden: Option<Severity>) -> fallow_config::ResolvedConfig {
+        FallowConfig {
+            rules: RulesConfig {
+                coverage_gaps: base,
+                ..RulesConfig::default()
+            },
+            overrides: overridden
+                .map(|severity| ConfigOverride {
+                    files: vec!["src/**".to_owned()],
+                    rules: PartialRulesConfig {
+                        coverage_gaps: Some(severity),
+                        ..PartialRulesConfig::default()
+                    },
+                })
+                .into_iter()
+                .collect(),
+            ..FallowConfig::default()
+        }
+        .resolve(
+            "/project".into(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        )
+    }
+
+    #[test]
+    fn gap_severity_and_gate_follow_the_override_of_the_path() {
+        let matched = Path::new("/project/src/a.ts");
+        let other = Path::new("/project/lib/a.ts");
+        for base in SEVERITIES {
+            for overridden in [
+                None,
+                Some(Severity::Off),
+                Some(Severity::Warn),
+                Some(Severity::Error),
+            ] {
+                let config = config(base, overridden);
+                let expected = match (base, overridden) {
+                    (_, Some(Severity::Off)) => Severity::Off,
+                    (Severity::Off, _) => Severity::Warn,
+                    (_, Some(severity)) => severity,
+                    (base, None) => base,
+                };
+                let label = format!("base {base:?}, override {overridden:?}");
+                assert_eq!(coverage_gap_severity(&config, matched), expected, "{label}");
+                let unmatched = if base == Severity::Off {
+                    Severity::Warn
+                } else {
+                    base
+                };
+                assert_eq!(coverage_gap_severity(&config, other), unmatched, "{label}");
+
+                let gates = base == Severity::Error
+                    || (base == Severity::Warn && overridden == Some(Severity::Error));
+                assert_eq!(can_gate_coverage_gaps(&config), gates, "{label}");
+            }
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn auto_detection_skips_a_coverage_link_out_of_the_root() {
