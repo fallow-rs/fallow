@@ -1836,6 +1836,7 @@ mod tap;
 mod test_alias;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tsc_project_entries;
 mod tsd;
 mod tsdown;
 mod tsup;

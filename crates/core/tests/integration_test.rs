@@ -277,6 +277,8 @@ mod svelte_dead_event;
 mod symlink_root_containment;
 #[path = "integration_test/tool_convention_entries.rs"]
 mod tool_convention_entries;
+#[path = "integration_test/tsc_project_entries.rs"]
+mod tsc_project_entries;
 #[path = "integration_test/tsconfig_paths_into_node_modules.rs"]
 mod tsconfig_paths_into_node_modules;
 #[path = "integration_test/tsconfig_solution_owner_paths.rs"]

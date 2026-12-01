@@ -90,6 +90,26 @@ impl Plugin for TypeScriptPlugin {
             || tsconfig_present(root, discovered_files, candidate_index)
     }
 
+    fn script_config_binaries(&self) -> &'static [&'static str] {
+        super::tsc_project_entries::COMPILER_BINARIES
+    }
+
+    /// Read a tsconfig that a `tsc -p` or `tsc -b` script names. The files
+    /// that the project type-checks in place are entry points.
+    fn resolve_script_config(
+        &self,
+        config_path: &Path,
+        source: &str,
+        root: &Path,
+        _project_root: &Path,
+    ) -> PluginResult {
+        let mut result = self.resolve_config(config_path, source, root);
+        if let Some(merged) = fallow_config::MergedTsconfig::read_with_source(config_path, source) {
+            super::tsc_project_entries::add_project_entries(&merged, root, &mut result);
+        }
+        result
+    }
+
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
 
