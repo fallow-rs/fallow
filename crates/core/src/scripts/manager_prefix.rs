@@ -18,7 +18,8 @@ pub(super) struct ManagerPrefix<'a> {
 
 /// Parse the package manager at `idx` and the flags before its subcommand:
 /// `pnpm -r --filter web`, `npm -w web`, `yarn workspace web`,
-/// `yarn workspaces foreach -A`, or `yarn --cwd docs`.
+/// `yarn workspaces foreach -A`, `yarn --cwd docs`, or `nub --cwd docs`.
+/// For `nubx`, the subcommand index is the index of the binary.
 pub(super) fn package_manager_prefix<'a>(
     tokens: &[&'a str],
     idx: usize,
@@ -33,7 +34,7 @@ pub(super) fn package_manager_prefix<'a>(
     }
     let manager = *tokens.get(idx)?;
     let subcmd_idx = match manager {
-        "pnpm" => skip_pnpm_flags(tokens, idx + 1, &mut location),
+        "pnpm" | "nub" | "nubx" => skip_pnpm_flags(manager, tokens, idx + 1, &mut location),
         "npm" => skip_npm_flags(tokens, idx + 1, &mut location),
         "yarn" => skip_yarn_selection(tokens, idx + 1, &mut location),
         "bun" | "vp" | vite_plus::VPR => idx + 1,
@@ -49,9 +50,9 @@ pub(super) fn package_manager_prefix<'a>(
 /// Return the binary index of an explicit package-manager exec form, and
 /// where the binary runs: `pnpm [flags] exec|dlx [flags] [--] <binary>`,
 /// `npm [flags] exec|x [flags] [--] <binary>`, and
-/// `yarn [selection] exec|dlx <binary>`. The flags include the workspace
-/// selection, such as `pnpm -r`, `npm -w web`, and
-/// `yarn workspaces foreach -A`.
+/// `yarn [selection] exec|dlx <binary>`, `nub [flags] exec [flags] <binary>`,
+/// and `nubx [flags] <binary>`. The flags include the workspace selection,
+/// such as `pnpm -r`, `npm -w web`, and `yarn workspaces foreach -A`.
 pub(super) fn package_manager_exec_binary(
     tokens: &[&str],
     idx: usize,
@@ -63,7 +64,11 @@ pub(super) fn package_manager_exec_binary(
     } = package_manager_prefix(tokens, idx)?;
     let subcmd = *tokens.get(subcmd_idx)?;
     let mut next = match (manager, subcmd) {
-        ("pnpm", "exec" | "dlx") => skip_pnpm_flags(tokens, subcmd_idx + 1, &mut location),
+        ("pnpm", "exec" | "dlx") | ("nub", "exec") => {
+            skip_pnpm_flags(manager, tokens, subcmd_idx + 1, &mut location)
+        }
+        // `nubx` has no subcommand: the binary follows its flags.
+        ("nubx", _) => subcmd_idx,
         ("npm", "exec" | "x") => {
             let next = skip_npm_flags(tokens, subcmd_idx + 1, &mut location);
             npm_include_workspace_root(&tokens[idx + 1..next], &mut location);

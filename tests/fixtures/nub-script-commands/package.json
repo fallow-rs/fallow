@@ -1,0 +1,17 @@
+{
+  "name": "nub-script-commands",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "nub@0.8.3",
+  "main": "src/index.ts",
+  "scripts": {
+    "test:types": "nub exec --node tsc -p types/",
+    "lint": "eslint src",
+    "lint:ci": "nub run lint --format gha"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "eslint-formatter-gha": "^1.0.0",
+    "typescript": "^5.0.0"
+  }
+}

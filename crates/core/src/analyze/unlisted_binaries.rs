@@ -252,6 +252,8 @@ const SYSTEM_BINARIES: &[&str] = &[
     "yarnpkg",
     "bun",
     "bunx",
+    "nub",
+    "nubx",
     "deno",
     "corepack",
     "nvm",

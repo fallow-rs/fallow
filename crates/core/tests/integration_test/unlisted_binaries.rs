@@ -46,6 +46,7 @@ fn reports_binaries_that_no_package_provides() {
             ),
             ("hyprctl".to_string(), sites(&[("src/index.ts", 3)])),
             ("loop-tool".to_string(), sites(&[("package.json", 15)])),
+            ("nub-exec-tool".to_string(), sites(&[("package.json", 17)])),
             ("subshell-tool".to_string(), sites(&[("package.json", 16)])),
             ("tailscale".to_string(), sites(&[("src/index.ts", 4)])),
         ]

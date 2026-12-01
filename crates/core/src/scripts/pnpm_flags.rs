@@ -1,5 +1,6 @@
 //! The flags of package managers that select workspace packages the way
-//! pnpm does: `-r`, `--filter <selector>`, `-w`, and a directory flag.
+//! pnpm does: `-r`, `--filter <selector>`, `-w`, and a directory flag. These
+//! are pnpm and nub (`nub exec`, `nub run`, and the `nubx` binary runner).
 
 use super::{PackageSelector, RunLocation};
 
@@ -52,6 +53,8 @@ struct PnpmStyleFlags {
     directory: &'static [&'static str],
     /// Boolean flags that select every workspace package.
     all_packages: &'static [&'static str],
+    /// Flags that take a value only in the `--flag=value` form.
+    equals_value: &'static [&'static str],
 }
 
 const PNPM_FLAGS: PnpmStyleFlags = PnpmStyleFlags {
@@ -60,13 +63,92 @@ const PNPM_FLAGS: PnpmStyleFlags = PnpmStyleFlags {
     filter: PNPM_FILTER_FLAGS,
     directory: &["-C", "--dir"],
     all_packages: &["-r", "--recursive"],
+    equals_value: &[],
 };
 
-/// Return the index of the first token from `idx` that is not a pnpm
-/// selection or output flag (or the value of such a flag), and record in
-/// `location` the packages or the directory that the flags select.
-pub(super) fn skip_pnpm_flags(tokens: &[&str], idx: usize, location: &mut RunLocation) -> usize {
-    skip_pnpm_style_flags(tokens, idx, &PNPM_FLAGS, location)
+/// The global, `exec`, `run`, and `nubx` flags of nub 0.8. The global flags
+/// can come before the subcommand. `--workspace
+/// <name>` selects a package by name, as `--filter <name>` does.
+const NUB_FLAGS: PnpmStyleFlags = PnpmStyleFlags {
+    boolean: &[
+        "-s",
+        "--silent",
+        "--verbose",
+        "--show-warnings",
+        "--watch",
+        "--no-env-file",
+        "--color",
+        "--no-color",
+        "--node",
+        "-r",
+        "--recursive",
+        "--workspaces",
+        "-w",
+        "--workspace-root",
+        "--include-workspace-root",
+        "--fail-if-no-match",
+        "--ignore-scripts",
+        "--aggregate-output",
+        "--parallel",
+        "--bail",
+        "--no-bail",
+        "--reverse",
+        "--no-sort",
+        "--sequential",
+        "--stream",
+        "--reporter-hide-prefix",
+        "--if-present",
+        "--no-check",
+        "--no-install",
+        "--no",
+        "-q",
+        "--quiet",
+        "-y",
+        "--yes",
+        "--ignore-existing",
+    ],
+    value: &[
+        "--cwd",
+        "--env-file",
+        "--env-file-if-exists",
+        "--loglevel",
+        "-F",
+        "--filter",
+        "--workspace",
+        "--workspace-concurrency",
+        "--resume-from",
+        "--script-shell",
+        "--reporter",
+        "-p",
+        "--package",
+        "--os",
+        "--cpu",
+        "--libc",
+        "--minimum-release-age",
+        "--minimum-release-age-exclude",
+    ],
+    filter: &["-F", "--filter", "--workspace"],
+    directory: &["--cwd"],
+    all_packages: &["-r", "--recursive", "--workspaces"],
+    equals_value: &["--color"],
+};
+
+/// Return the index of the first token from `idx` that is not a selection
+/// or output flag of `manager` (or the value of such a flag), and record in
+/// `location` the packages or the directory that the flags select. `nubx`
+/// takes the flags of `nub exec`.
+pub(super) fn skip_pnpm_flags(
+    manager: &str,
+    tokens: &[&str],
+    idx: usize,
+    location: &mut RunLocation,
+) -> usize {
+    let flags = if matches!(manager, "nub" | "nubx") {
+        &NUB_FLAGS
+    } else {
+        &PNPM_FLAGS
+    };
+    skip_pnpm_style_flags(tokens, idx, flags, location)
 }
 
 /// Return the index of the first token from `idx` that is not one of
@@ -80,7 +162,10 @@ fn skip_pnpm_style_flags(
 ) -> usize {
     let mut include_root = false;
     while let Some(&token) = tokens.get(idx) {
-        if flags.boolean.contains(&token) {
+        let equals_value = token
+            .split_once('=')
+            .is_some_and(|(flag, _)| flags.equals_value.contains(&flag));
+        if flags.boolean.contains(&token) || equals_value {
             if flags.all_packages.contains(&token) {
                 location.select_all_packages();
             }

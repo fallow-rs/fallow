@@ -2179,8 +2179,8 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
         mut location,
     } = package_manager_prefix(tokens, idx)?;
     let subcmd = *tokens.get(next)?;
-    // `yarn node` is a yarn command that runs Node.js, not a script call.
-    if manager == "yarn" && subcmd == "node" {
+    // `yarn node` runs Node.js, and `nubx <binary>` runs a binary: neither calls a script.
+    if (manager == "yarn" && subcmd == "node") || manager == "nubx" {
         return None;
     }
 
@@ -2193,7 +2193,7 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
                 npm_include_workspace_root(&tokens[idx + 1..], &mut location);
                 skip_npm_config_flags(tokens, next + 1)
             }
-            "pnpm" => skip_pnpm_flags(tokens, next + 1, &mut location),
+            "pnpm" | "nub" => skip_pnpm_flags(manager, tokens, next + 1, &mut location),
             "yarn" => yarn_run::skip_run_flags(tokens, next + 1),
             "vp" => vite_plus::skip_run_flags(tokens, next + 1, &mut location),
             _ => next + 1,
