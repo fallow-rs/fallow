@@ -23957,10 +23957,8 @@ prune_reason?: (string | null)
  */
 pending_reason?: (string | null)
 /**
- * How tests reach the code of the mutant in the module graph. A
- * `no_coverage` mutant has this field. A `survived` static mutant in a
- * value export declaration has it too, so a reader can see which test
- * files name the export. The other mutants do not have it.
+ * How tests reach the code of the mutant in the module graph. Only a
+ * `no_coverage` mutant has this field.
  */
 test_reach?: (MutantTestReach | null)
 }

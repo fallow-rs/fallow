@@ -35881,7 +35881,7 @@
               "type": "null"
             }
           ],
-          "description": "How tests reach the code of the mutant in the module graph. A\n`no_coverage` mutant has this field. A `survived` static mutant in a\nvalue export declaration has it too, so a reader can see which test\nfiles name the export. The other mutants do not have it."
+          "description": "How tests reach the code of the mutant in the module graph. Only a\n`no_coverage` mutant has this field."
         }
       },
       "required": [

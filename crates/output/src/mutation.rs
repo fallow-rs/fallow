@@ -1455,10 +1455,8 @@ pub struct MutationPlanMutant {
     /// no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_reason: Option<String>,
-    /// How tests reach the code of the mutant in the module graph. A
-    /// `no_coverage` mutant has this field. A `survived` static mutant in a
-    /// value export declaration has it too, so a reader can see which test
-    /// files name the export. The other mutants do not have it.
+    /// How tests reach the code of the mutant in the module graph. Only a
+    /// `no_coverage` mutant has this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<MutantTestReach>,
 }
