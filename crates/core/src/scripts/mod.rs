@@ -28,6 +28,8 @@ mod flag_credits;
 pub mod hooks;
 mod node_test;
 pub mod nx_targets;
+mod pnpm_flags;
+use pnpm_flags::skip_pnpm_flags;
 mod resolve;
 mod shell;
 mod shell_helpers;
@@ -612,41 +614,6 @@ const YARN_FOREACH_VALUE_FLAGS: &[&str] = &["-j", "--jobs", "--include", "--excl
 /// packages (`turbo run lint -- src/a.ts`), so no argument is an entry
 /// point here.
 const TASK_RUNNERS: &[&str] = &["turbo", "nx", "lerna"];
-
-/// pnpm flags that select other workspace packages and take a value
-/// (`pnpm --filter web lint`).
-const PNPM_FILTER_FLAGS: &[&str] = &["--filter", "-F", "--filter-prod"];
-
-/// Boolean pnpm flags that select workspace packages or set how a command
-/// runs. They can appear before and after `exec`
-/// (`pnpm -r exec prettier --check src`).
-const PNPM_EXEC_BOOLEAN_FLAGS: &[&str] = &[
-    "--silent",
-    "-s",
-    "-r",
-    "--recursive",
-    "--parallel",
-    "--stream",
-    "-w",
-    "--workspace-root",
-    "--include-workspace-root",
-    "--no-bail",
-    "--sequential",
-    "--reverse",
-    "--report-summary",
-];
-
-/// pnpm flags that select workspace packages or a directory and take a value
-/// (`pnpm --filter web exec eslint src`).
-const PNPM_EXEC_VALUE_FLAGS: &[&str] = &[
-    "--filter",
-    "-F",
-    "--filter-prod",
-    "-C",
-    "--dir",
-    "--workspace-concurrency",
-    "--resume-from",
-];
 
 /// Package manager subcommands that never name a package.json script, even when
 /// a script with the same name exists. `yarn install` runs the installer, not a
@@ -2284,53 +2251,6 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
         explicit,
         location,
     })
-}
-
-/// Return the index of the first token from `idx` that is not a pnpm
-/// selection or output flag (or the value of such a flag), and record in
-/// `location` the packages or the directory that the flags select.
-fn skip_pnpm_flags(tokens: &[&str], mut idx: usize, location: &mut RunLocation) -> usize {
-    let mut include_root = false;
-    while let Some(&token) = tokens.get(idx) {
-        if PNPM_EXEC_BOOLEAN_FLAGS.contains(&token) {
-            match token {
-                "-r" | "--recursive" => location.select_all_packages(),
-                "-w" | "--workspace-root" => location.select_package(PackageSelector::root()),
-                "--include-workspace-root" => include_root = true,
-                _ => {}
-            }
-            idx += 1;
-            continue;
-        }
-        let (flag, value, width) = if PNPM_EXEC_VALUE_FLAGS.contains(&token) {
-            (token, tokens.get(idx + 1).copied(), 2)
-        } else if let Some((flag, value)) = token.split_once('=')
-            && PNPM_EXEC_VALUE_FLAGS.contains(&flag)
-        {
-            (flag, Some(value), 1)
-        } else {
-            break;
-        };
-        if PNPM_FILTER_FLAGS.contains(&flag) {
-            location.select_package(value.map_or_else(
-                || PackageSelector::pnpm_filter(""),
-                PackageSelector::pnpm_filter,
-            ));
-        } else if matches!(flag, "-C" | "--dir")
-            && let Some(dir) = value
-        {
-            location.select_directory(dir);
-        }
-        idx += width;
-    }
-    // `--include-workspace-root` adds the root package to a selection of
-    // every package: `-r`, or a filter that only excludes packages. An
-    // including filter keeps the root out (`--filter web`), and
-    // `WorkspacePackages::select` applies that rule.
-    if include_root && matches!(location, RunLocation::Packages(_)) {
-        location.select_package(PackageSelector::include_root());
-    }
-    idx.min(tokens.len())
 }
 
 /// Return the index of the first token from `idx` that is not an npm config
