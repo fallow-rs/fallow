@@ -1059,7 +1059,7 @@
     "publish:ovsx": "ovsx publish --no-dependencies"
   },
   "dependencies": {
-    "vscode-languageclient": "11.0.0",
+    "vscode-languageclient": "11.0.1",
     "vscode-languageserver-protocol": "3.18.5"
   },
   "devDependencies": {
