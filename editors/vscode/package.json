@@ -1059,7 +1059,7 @@
     "publish:ovsx": "ovsx publish --no-dependencies"
   },
   "dependencies": {
-    "vscode-languageclient": "11.0.0",
+    "vscode-languageclient": "11.0.1",
     "vscode-languageserver-protocol": "3.18.5"
   },
   "devDependencies": {
@@ -1074,7 +1074,7 @@
     "ovsx": "1.4.0",
     "playwright-core": "1.65.1",
     "typescript": "7.0.2",
-    "vitest": "5.1.0",
+    "vitest": "5.1.1",
     "yauzl": "3.4.0"
   }
 }

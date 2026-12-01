@@ -39,6 +39,7 @@ import {
   aggregatePhaseTimings,
   aggregateReasonCounts,
   blockedProjects,
+  declaredEntries as manifestDeclaredEntries,
   ignoredPaths as manifestIgnoredPaths,
   percentile,
   overheadClock,
@@ -67,7 +68,9 @@ import {
 } from "./type-aware-corpus/ledger.mjs";
 import {
   COMMANDS,
+  corpusIdentity,
   corpusUsage,
+  declaredEntryErrors,
   parseArgs as parseCorpusArgs,
   validateManifest as validateCorpusManifest,
 } from "./type-aware-corpus/config.mjs";
@@ -335,6 +338,8 @@ const validatePreparedFixture = (project, outDir) => {
   );
   if (dirty !== "") fail(`${project.id} prepared fixture has tracked modifications`);
   assertNoFixtureDependencyDirectories(root, project.id);
+  const entryErrors = declaredEntryErrors(project, root);
+  if (entryErrors.length > 0) fail(entryErrors.join("; "));
   return {
     root,
     commit: actualCommit,
@@ -596,16 +601,6 @@ const ensureRuntimeInputs = (options) => {
   if (!options.sidecarBin) fail("--sidecar-bin is required for an explicit sidecar override");
   ensureFile(options.sidecarBin, "type-aware sidecar");
 };
-
-const corpusIdentity = (projects) =>
-  projects.map(({ id, repo, ref, role, candidate_expectation, ignore_patterns }) => ({
-    id,
-    repo,
-    ref,
-    role,
-    candidate_expectation,
-    ...(ignore_patterns === undefined ? {} : { ignore_patterns }),
-  }));
 
 const sha256File = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -2591,6 +2586,7 @@ const summarize = (manifest, options, publicationMode = "write") => {
       unresolved: safeRatio(unresolvedCount, entries.length),
     },
     ignored_paths: manifestIgnoredPaths(manifest.projects),
+    declared_entries: manifestDeclaredEntries(manifest.projects),
     value: {
       confirmed_repository_count: confirmedProjects.size,
       confirmed_repositories: [...confirmedProjects].toSorted(),

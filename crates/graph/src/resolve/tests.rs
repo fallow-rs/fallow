@@ -14,6 +14,7 @@ use super::dynamic_imports::{
     GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns,
     resolve_single_dynamic_import,
 };
+use super::package_manifests::PackageManifests;
 use super::re_exports::resolve_re_exports;
 use super::react_native;
 use super::require_imports::{resolve_require_imports, resolve_single_require};
@@ -46,7 +47,6 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
@@ -60,7 +60,7 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
@@ -229,7 +229,6 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     ]);
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
@@ -243,7 +242,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
@@ -333,7 +332,6 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     ]);
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
@@ -347,7 +345,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
@@ -1975,7 +1973,6 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
@@ -1989,7 +1986,7 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
@@ -2041,7 +2038,6 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
@@ -2055,7 +2051,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],
@@ -2179,7 +2175,6 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("$lib/".to_string(), "src/lib/".to_string())];
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
@@ -2194,7 +2189,7 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &aliases,
@@ -2712,7 +2707,6 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     let path_to_id = FxHashMap::default();
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
-    let package_manifests = Vec::new();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("@".to_string(), "src".to_string())];
     let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
@@ -2727,7 +2721,7 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &package_manifests,
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &aliases,
@@ -2842,7 +2836,8 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         extra_conditions: &[],
     };
     let canonical_ws_roots = vec![dunce::canonicalize(&member).unwrap()];
-    let package_manifests = super::build_package_manifests(&input, &canonical_ws_roots);
+    let package_manifests =
+        PackageManifests::new(super::build_package_manifests(&input, &canonical_ws_roots));
 
     let resolver = specifier::create_resolver(root, &[], &[]);
     let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
@@ -2973,7 +2968,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
         path_to_id: &path_to_id,
         raw_path_to_id: &raw_path_to_id,
         workspace_roots: &workspace_roots,
-        package_manifests: &[],
+        package_manifests: &PackageManifests::default(),
         has_deno_import_maps: false,
         condition_names: &condition_names,
         path_aliases: &[],

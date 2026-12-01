@@ -150,6 +150,18 @@ fn probes_report_the_entered_functions() {
 }
 
 #[test]
+fn arrow_source_keeps_the_returned_call_visible() {
+    let source = r"const getCount = value => ({ count: value });
+const handler = value => getCount(value);
+console.log(/(?:return|=>)\s*getCount\(/.test(handler.toString()), handler(3).count);";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let Some(lines) = entered(&code) else {
+        return;
+    };
+    assert_eq!(lines.last().map(String::as_str), Some("true 3"), "{code}");
+}
+
+#[test]
 fn probes_and_mutants_share_one_text() {
     let sources = [
         "export const f = (a) => a > 0 ? a + 1 : a - 1;\n",

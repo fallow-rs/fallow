@@ -28,6 +28,7 @@ mod memo;
 mod output_entry;
 mod package_credit;
 mod package_import_conditions;
+mod package_manifests;
 mod path_info;
 mod project_root;
 mod re_exports;
@@ -81,6 +82,7 @@ use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic
 use jsx_runtime::resolve_config_jsx_runtime_imports;
 pub use jsx_runtime::{CompiledJsxRule, compile_jsx_rules};
 use package_import_conditions::synthesize_package_import_condition_edges;
+use package_manifests::PackageManifests;
 use re_exports::resolve_re_exports;
 use react_native::{build_condition_names, build_extensions, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
@@ -136,7 +138,7 @@ pub struct ResolverSession {
     style_resolver: crate::read_trace::Resolver,
     extensions: Vec<String>,
     condition_names: Vec<String>,
-    package_manifests: Vec<PackageManifestInfo>,
+    package_manifests: PackageManifests,
     has_deno_import_maps: bool,
     canonical_ws_roots: Vec<PathBuf>,
     root_is_canonical: bool,
@@ -157,7 +159,8 @@ impl ResolverSession {
             .par_iter()
             .map(|ws| crate::read_trace::canonicalize(&ws.root).unwrap_or_else(|_| ws.root.clone()))
             .collect();
-        let package_manifests = build_package_manifests(input, &canonical_ws_roots);
+        let package_manifests =
+            PackageManifests::new(build_package_manifests(input, &canonical_ws_roots));
         let has_deno_import_maps = package_manifests
             .iter()
             .any(|manifest| !manifest.deno_import_map.is_empty());
