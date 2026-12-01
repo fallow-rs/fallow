@@ -180,8 +180,8 @@ impl Emitter<'_, '_> {
     /// A mutated branch copies its text with no probe.
     ///
     /// A probe goes into the first copy that reaches its offset, so a probe
-    /// at the start of a site goes before the site. The `)` that ends a comma
-    /// expression goes only into a copy of the same branch as its opening
+    /// at the start of a site goes before the site. The closing brace of an
+    /// arrow body goes only into a copy of the same branch as its opening
     /// part, so a probe pair around a site expression stays outside the
     /// site, and a pair inside a branch stays inside it.
     fn copy_original(&mut self, from: u32, to: u32) {
