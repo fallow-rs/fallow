@@ -144,7 +144,8 @@ pub(super) struct DryPhase {
     /// of each file. The timeout of a later dry run scales with it.
     pub(super) serial: Duration,
     /// The facts of each share. A recheck of failed files gives one share
-    /// of each file with the merged facts.
+    /// of each file with the merged facts. Its probes keep the original
+    /// share of each passing file and add one share for the rechecked files.
     pub(super) shares: Vec<ShareFacts>,
     /// The tests whose duration comes from a test run of the project (see
     /// `StoredDryRun::from_test_run`).

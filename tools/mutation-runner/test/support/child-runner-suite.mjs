@@ -53,7 +53,7 @@ export const childRunnerSuite = ({
         config_path: null,
         run_dir: project.runDir,
         path_map: project.pathMap,
-        options: { env: {} },
+        options: { env: { FALLOW_FIXTURE_REACH_PROBES: "1" } },
       });
       dryRun = await request({ type: "dry_run", test_files: [FILE] });
     });
