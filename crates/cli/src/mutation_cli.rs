@@ -302,9 +302,10 @@ pub struct MutationArgs {
     )]
     pub kill_matrix_for: Vec<String>,
     /// With `--kill-matrix-for`: also run the other covering tests of a
-    /// mutant that no target kills, and retry each survivor. Each mutant
-    /// then gets a normal status, and the run has a score. Without this
-    /// flag, the run has no score and `--min-score` is an error. Slower.
+    /// mutant that no target kills, and retry the survivors as in normal
+    /// mode. Each mutant then gets a normal status, and the run has a
+    /// score. Without this flag, the run has no score and `--min-score` is
+    /// an error. Slower.
     #[arg(long, requires = "kill_matrix_for", help_heading = "Detection")]
     pub kill_matrix_full: bool,
     /// Rerun the open tasks of a saved report (its `survived` and

@@ -1686,8 +1686,8 @@ fn run_first_pass(
     Ok(attempts)
 }
 
-/// Runs each survivor and each timeout again in a new companion (section
-/// 10), see `retry_set::retried_status`. Host load alone can make a test time out,
+/// Runs each suspect of `retry_of` again in a new companion (section 10),
+/// see `retry_set::retried_status`. Host load alone can make a test time out,
 /// so a single timeout is not proof of detection. The retry stays inside the time budget: a
 /// mutant that gets no retry before the deadline keeps its first status and
 /// is listed in [`ScheduleOutcome::unretried`].
