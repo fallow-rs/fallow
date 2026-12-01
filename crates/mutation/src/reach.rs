@@ -66,7 +66,7 @@ enum ProbeSite {
     /// `after_directive` asks for a `;` first, as a directive can end with
     /// no semicolon.
     Statement { offset: u32, after_directive: bool },
-    /// A comma expression around the expression of an arrow.
+    /// A block that probes entry and returns the arrow's original expression.
     Expression,
 }
 
@@ -156,7 +156,7 @@ pub fn outline_of(program: &Program<'_>, source: &str) -> Outline {
 pub struct Probe {
     pub offset: u32,
     pub text: String,
-    /// For the `)` that ends a comma expression: the index of the probe
+    /// For the closing brace of an arrow body: the index of the probe
     /// that opens it. The emitter writes both in the same branch.
     pub opener: Option<usize>,
 }
@@ -189,18 +189,18 @@ pub fn probes(program: &Program<'_>, source: &str, key: &str) -> (Vec<Probe>, Ou
                 let opener = probes.len();
                 probes.push(Probe {
                     offset: body.span.0,
-                    text: format!("({call}, "),
+                    text: format!("{{{call}; return "),
                     opener: None,
                 });
                 probes.push(Probe {
                     offset: body.span.1,
-                    text: ")".to_owned(),
+                    text: ";}".to_owned(),
                     opener: Some(opener),
                 });
             }
         }
     }
-    // Outer bodies never nest, so a stable sort by offset keeps the `)` of
+    // Outer bodies never nest, so a stable sort by offset keeps the end of
     // one arrow before the start of a body at the same offset.
     let order: Vec<usize> = {
         let mut order: Vec<usize> = (0..probes.len()).collect();
