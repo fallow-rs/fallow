@@ -4,17 +4,17 @@
 //! exports, and the extractor copies the class members to each of them. One
 //! class declaration has one set of members. The member pass therefore treats
 //! the names as one class: a use through one name credits every name, and the
-//! pass reports each unused member once, under the first named export
-//! (issue #5618).
+//! pass reports each unused member once (issue #5618). The report uses the
+//! first name that the scan checks, and a named export comes before `default`.
 
 use super::*;
 
 pub(super) struct ClassExportAliases {
-    /// The export keys of each class with more than one export name. The
-    /// first key of a group is the name that the report uses.
+    /// The export keys of each class with more than one export name, with
+    /// the named exports before `default`.
     groups: Vec<Vec<ExportKey>>,
-    /// Every key of a group except the first.
-    secondary: FxHashSet<ExportKey>,
+    /// The index in `groups` of each grouped key.
+    group_of: FxHashMap<ExportKey, usize>,
 }
 
 fn has_class_members(export: &crate::extract::ExportInfo) -> bool {
@@ -28,8 +28,8 @@ fn has_class_members(export: &crate::extract::ExportInfo) -> bool {
 
 impl ClassExportAliases {
     pub(super) fn build(resolved_modules: &[ResolvedModule]) -> Self {
-        let mut groups = Vec::new();
-        let mut secondary = FxHashSet::default();
+        let mut groups: Vec<Vec<ExportKey>> = Vec::new();
+        let mut group_of = FxHashMap::default();
         for resolved in resolved_modules {
             let mut by_local: FxHashMap<&str, Vec<&crate::extract::ExportInfo>> =
                 FxHashMap::default();
@@ -45,27 +45,34 @@ impl ClassExportAliases {
                 if exports.len() < 2 {
                     continue;
                 }
-                if let Some(named) = exports
-                    .iter()
-                    .position(|export| !export.name.matches_str("default"))
-                {
-                    exports.swap(0, named);
-                }
+                exports.sort_by_key(|export| export.name.matches_str("default"));
                 let keys: Vec<ExportKey> = exports
                     .iter()
                     .map(|export| ExportKey::new(resolved.file_id, export.name.to_string()))
                     .collect();
-                secondary.extend(keys[1..].iter().cloned());
+                for key in &keys {
+                    group_of.insert(key.clone(), groups.len());
+                }
                 groups.push(keys);
             }
         }
-        Self { groups, secondary }
+        Self { groups, group_of }
     }
 
-    /// Whether `key` is a second name of a class. The pass reports the
-    /// members of the class under its first name only.
-    pub(super) fn is_secondary(&self, key: &ExportKey) -> bool {
-        self.secondary.contains(key)
+    /// Whether the report of the class of `key` uses another name. The
+    /// report uses the first name of the group that `is_scanned` accepts, so
+    /// a class that only its default export makes used keeps its findings.
+    fn reports_under_other_name(
+        &self,
+        key: &ExportKey,
+        is_scanned: impl Fn(&ExportKey) -> bool,
+    ) -> bool {
+        self.group_of.get(key).is_some_and(|&index| {
+            self.groups[index]
+                .iter()
+                .find(|candidate| is_scanned(candidate))
+                .is_some_and(|reported| reported != key)
+        })
     }
 
     /// Give every name of a class the member accesses of all its names.
@@ -96,5 +103,31 @@ impl ClassExportAliases {
                 keys.extend(group.iter().cloned());
             }
         }
+    }
+}
+
+impl MemberReportContext<'_, '_> {
+    /// Whether the members of the class of `export_key` are reported under
+    /// another export name of the same class.
+    pub(super) fn reported_under_other_alias(
+        &self,
+        module: &crate::graph::ModuleNode,
+        export_key: &ExportKey,
+        store_only_scan: bool,
+    ) -> bool {
+        let is_scanned = |key: &ExportKey| {
+            module.exports.iter().any(|export| {
+                export.name.matches_str(&key.export_name)
+                    && !self.export_member_scan_skipped(
+                        module,
+                        export,
+                        &key.export_name,
+                        store_only_scan,
+                    )
+            })
+        };
+        self.prepared
+            .class_aliases
+            .reports_under_other_name(export_key, is_scanned)
     }
 }

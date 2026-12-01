@@ -1020,7 +1020,7 @@ impl MemberReportContext<'_, '_> {
         }
 
         let export_key = ExportKey::new(module.file_id, export_name.clone());
-        if self.prepared.class_aliases.is_secondary(&export_key)
+        if self.reported_under_other_alias(module, &export_key, store_only_scan)
             || self
                 .prepared
                 .whole_object_used_exports
