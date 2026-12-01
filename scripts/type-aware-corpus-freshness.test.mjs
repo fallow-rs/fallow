@@ -9,90 +9,48 @@ import {
 } from "./type-aware-corpus/freshness.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const policy = () => ({ schema_version: 1, maximum_minor_lag: 6 });
+const policy = () => ({ schema_version: 1 });
 
-test("fresh evidence within the minor lag passes", () => {
-  assert.deepEqual(
-    evidenceFreshnessErrors({
-      evidenceVersion: "fallow 3.30.2",
-      workspaceVersion: "3.36.0",
-      policy: policy(),
-    }),
-    [],
-  );
+test("evidence of any age passes, because release-check catches drift", () => {
+  for (const evidenceVersion of ["fallow 3.9.1", "fallow 2.0.0", "fallow 3.52.0"]) {
+    assert.deepEqual(evidenceFreshnessErrors({ evidenceVersion, policy: policy() }), []);
+  }
 });
 
-test("evidence older than the minor lag fails and names the remedy", () => {
-  const errors = evidenceFreshnessErrors({
-    evidenceVersion: "fallow 3.9.1",
-    workspaceVersion: "3.35.0",
-    policy: policy(),
-  });
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /fallow 3\.9\.1 is 26 minor releases behind 3\.35\.0/);
-  assert.match(errors[0], /npm run type-aware:corpus/);
-});
-
-test("a different major version is always stale", () => {
-  const errors = evidenceFreshnessErrors({
-    evidenceVersion: "fallow 3.40.0",
-    workspaceVersion: "4.0.0",
-    policy: policy(),
-  });
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /major/);
-});
-
-test("the policy accepts no waiver or other extra key", () => {
+test("the policy accepts no lag, waiver or other extra key", () => {
   for (const extra of [
+    { maximum_minor_lag: 6 },
     { waiver: { issue: "https://github.com/fallow-rs/fallow/issues/1", until_version: "9.0.0" } },
     { waiver: null },
     { note: "x" },
   ]) {
     const errors = evidenceFreshnessErrors({
       evidenceVersion: "fallow 3.9.1",
-      workspaceVersion: "3.35.0",
       policy: { ...policy(), ...extra },
     });
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /freshness policy accepts only schema_version and maximum_minor_lag/);
+    assert.match(errors[0], /freshness policy accepts only schema_version/);
   }
 });
 
-test("a malformed policy or version fails", () => {
+test("a malformed policy or evidence version fails", () => {
   assert.match(
-    evidenceFreshnessErrors({
-      evidenceVersion: "fallow 3.9.1",
-      workspaceVersion: "3.35.0",
-      policy: { schema_version: 1, maximum_minor_lag: -1 },
-    })[0],
-    /maximum_minor_lag/,
+    evidenceFreshnessErrors({ evidenceVersion: "fallow 3.9.1", policy: { schema_version: 2 } })[0],
+    /schema_version must be 1/,
   );
-  assert.match(
-    evidenceFreshnessErrors({
-      evidenceVersion: "fallow",
-      workspaceVersion: "3.35.0",
-      policy: policy(),
-    })[0],
-    /evidence version/,
-  );
+  for (const evidenceVersion of ["fallow", undefined, "fallow 3.9"]) {
+    assert.match(
+      evidenceFreshnessErrors({ evidenceVersion, policy: policy() })[0],
+      /cannot read the evidence version/,
+    );
+  }
 });
 
-test("the workspace version reader accepts header comments and indentation", () => {
-  const evidence = {
-    generated_from: { discovery_provenance: { fallow: { version: "fallow 3.35.0" } } },
-  };
-  const cargoToml =
-    '[package]\nversion = "0.1.0"\n\n[workspace.package] # shared\n  version = "3.36.0"\r\n';
-  assert.deepEqual(trackedEvidenceFreshnessErrors({ evidence, cargoToml, policy: policy() }), []);
-});
-
-test("tracked type-aware corpus evidence is fresh", () => {
+test("tracked type-aware corpus evidence names its analyzer version", () => {
   const errors = trackedEvidenceFreshnessErrors({
     evidence: JSON.parse(
       readFileSync(resolve(REPO_ROOT, "benchmarks/type-aware-corpus-evidence.json"), "utf8"),
     ),
-    cargoToml: readFileSync(resolve(REPO_ROOT, "Cargo.toml"), "utf8"),
     policy: JSON.parse(
       readFileSync(resolve(REPO_ROOT, "benchmarks/type-aware-corpus-freshness.json"), "utf8"),
     ),
