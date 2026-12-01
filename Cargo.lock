@@ -2983,9 +2983,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument"
-version = "0.21.0"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c54902b57180d77314ac03556547f9a8e6cb2d29771ff197051602bd44c8ac41"
+checksum = "9da3aeb7cb4da0cde7ab0f1ab2fde4e3da885c4c558137cfecca960a3f5144b7"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
