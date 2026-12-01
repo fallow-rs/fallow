@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-11-10T18:28:44.209Z",
-      "manifest_sha256": "3a55fcd52dfb4269a47951128ca7cba41d3183423bb1f30623f69e3ee8d5412e",
+      "generated_at": "2026-12-01T09:41:50.819Z",
+      "manifest_sha256": "c439e2277bade177331abcdd5710e04d40c6fa0722b3b14d92377ee479df8fd4",
       "fallow": {
-        "version": "fallow 3.42.0",
-        "sha256": "661f67d8edaaa046d3cf4307f07b5019ed0cc851366d9da18b0cf11aed2da903"
+        "version": "fallow 3.51.0",
+        "sha256": "ef061c425d2ee572770b158da43cc92c4734546f7cd02dc3f86e90362a6183d7"
       },
       "sidecar": {
-        "sha256": "4e6637a142dc5fd5b92258c5911258557c39df4b81727dae4f9a3f27d939a1fe"
+        "sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464"
       },
       "runtime": {
         "platform": "darwin",
@@ -22,80 +22,80 @@
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "vue-core": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "astro": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "typescript": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "next.js": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "preact": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "query": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "vite": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "fastify": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         },
         "zod": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "857a138639ee3d541e9d4f17c1d0dce7a93fd449c1ba691e9a7d987b05ea46b5",
-          "type_declaration_tree_sha256": "b1169e3716f0c714bd69c2f1251767780fff96623fb750e0c4fbf8b9bffcb022"
+          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
+          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
         }
       },
       "fixtures": [
@@ -162,14 +162,14 @@
       ]
     },
     "evidence_producer": {
-      "protocol_version": 7,
-      "sidecar_sha256": "4e6637a142dc5fd5b92258c5911258557c39df4b81727dae4f9a3f27d939a1fe",
-      "request_set_sha256": "314401376e65324c5e72bda3dabeecf7983edb389f4b4dcbef98b85c06214f3d",
-      "response_set_sha256": "10288dcd3521af5fcbe3e93dcd490a58ddda7e2f98b7f58c1d3c8539cd5d7379"
+      "protocol_version": 12,
+      "sidecar_sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464",
+      "request_set_sha256": "bca8c71e2e7dbe7f3ef1f9741361d77d3c21b56b1022298d00591b38fa641e39",
+      "response_set_sha256": "33a8f6d2c2230c741d29e2dbcf49eefd9e402755033fde2a9bef61d9e15e2263"
     },
     "adjudication": {
-      "decisions_sha256": "f2b4b3780706ce1fa5f7415cf2b1427aa658d9862c08b698caf21ffe3be34fcd",
-      "reviewed_on": "2026-11-10",
+      "decisions_sha256": "a8a3761219e3ea055fb12956b9e51335cd6c466fb67e4ebe308cbcd7cbca279f",
+      "reviewed_on": "2026-12-01",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -178,8 +178,8 @@
           {
             "project_id": "svelte",
             "candidate_count": 62,
-            "candidate_set_sha256": "2572ffc6ac452666bbdaf797f71a1a12974d50f23a6d8c975748b48b71da3bbc",
-            "evidence_sha256": "563a5a52cc9eea60bc5c3f55612507d1333f1b1a5cd4bb867a4eac5a776ce00b",
+            "candidate_set_sha256": "52f7b9918dc0dd24dd3701d2571da91182997767ccfea1299f1e3a08ac7ebe76",
+            "evidence_sha256": "fcad5e093626ff8e0660594209c4ab5f253e022aee82115f5fe124b1c6e37ef0",
             "reviewer": "independent-source-review-svelte",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -204,9 +204,9 @@
           },
           {
             "project_id": "next.js",
-            "candidate_count": 64,
-            "candidate_set_sha256": "7f650cfcd2d4fb0dd784603f63ed390894452b53de5ca461be20b2c3a84c24f2",
-            "evidence_sha256": "0b3198e26039cced724b066c68a5844bc7a0d5cdf2136572c57b18e3a36e6b29",
+            "candidate_count": 68,
+            "candidate_set_sha256": "bf3ab15341f9234199c3666d073218edb231032b158d583c291e13ebf617cb2a",
+            "evidence_sha256": "0f58fb8e935bb88211e9605c3d43d983811d484addbe3299a636db4cd0bc9c6d",
             "reviewer": "independent-source-review-next.js",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -222,9 +222,9 @@
           },
           {
             "project_id": "vite",
-            "candidate_count": 17,
-            "candidate_set_sha256": "54609a071ff13c4f533f5288108376381acd289b0cbad11948a71508ee1270ba",
-            "evidence_sha256": "a6484c021405984f93eae6476654e979bf7923807b963a7cd602e70124c5ce8b",
+            "candidate_count": 16,
+            "candidate_set_sha256": "5a881668dde3105010c6af81570f65ef5f9594e1d649d23b80a839ae92d55c2e",
+            "evidence_sha256": "abd0a189837f7e0d0e60689b744adfae968bb2f93f42b205b5596cf5a6b4c5e5",
             "reviewer": "independent-source-review-vite",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -270,25 +270,25 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 466,
-      "confirmed_used_count": 167,
-      "contract_preserved_count": 73,
-      "retained_count": 226,
+      "candidate_count": 441,
+      "confirmed_used_count": 171,
+      "contract_preserved_count": 72,
+      "retained_count": 198,
       "truth_counts": {
-        "used": 167,
-        "preserved": 73,
+        "used": 171,
+        "preserved": 72,
         "unused": 2,
-        "indeterminate": 224
+        "indeterminate": 196
       },
       "confirmation_precision": 1,
-      "correct_confirmed_count": 167,
-      "confirmation_yield": 0.358369,
-      "checked_candidate_count": 435,
-      "checked_confirmation_yield": 0.383908,
-      "blocking_diagnostics_count": 31,
-      "blocking_diagnostics_share": 0.066524,
-      "no_type_evidence_count": 226,
-      "no_type_evidence_share": 0.484979,
+      "correct_confirmed_count": 171,
+      "confirmation_yield": 0.387755,
+      "checked_candidate_count": 429,
+      "checked_confirmation_yield": 0.398601,
+      "blocking_diagnostics_count": 12,
+      "blocking_diagnostics_share": 0.027211,
+      "no_type_evidence_count": 198,
+      "no_type_evidence_share": 0.44898,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -306,7 +306,7 @@
         },
         {
           "project_id": "next.js",
-          "blocked_candidate_count": 25,
+          "blocked_candidate_count": 6,
           "programs": [
             {
               "config": "tsconfig.json",
@@ -329,15 +329,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.515021,
-      "adjudicated_truth_count": 242,
-      "adjudicated_truth_coverage": 0.519313,
+      "safe_resolution_yield": 0.55102,
+      "adjudicated_truth_count": 245,
+      "adjudicated_truth_coverage": 0.555556,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
-      "abstained_count": 153,
-      "abstention": 0.328326,
-      "unresolved_count": 73,
-      "unresolved": 0.156652
+      "abstained_count": 162,
+      "abstention": 0.367347,
+      "unresolved_count": 36,
+      "unresolved": 0.081633
     },
     "ignored_paths": [
       {
@@ -346,6 +346,19 @@
           "deno/lib/**"
         ],
         "reason": "deno/lib is a copy of src that the build:deno script generates for deno.land/x. Its class members are public API there, but no package.json entry declares that."
+      }
+    ],
+    "declared_entries": [
+      {
+        "project_id": "typescript",
+        "entry": [
+          "src/tsc/tsc.ts",
+          "src/typescript/typescript.ts",
+          "src/tsserver/server.ts",
+          "src/typingsInstaller/nodeTypingsInstaller.ts",
+          "src/watchGuard/watchGuard.ts"
+        ],
+        "reason": "Herebyfile.mjs bundles these files as the srcEntrypoint of each shipped program, and no Fallow plugin reads Herebyfile.mjs. The test harness entry is not declared, so the measured candidates are in the shipped compiler, services and server."
       }
     ],
     "value": {
@@ -361,30 +374,31 @@
       ],
       "confirmed_feature_buckets": [
         "callback-inference",
-        "exact-cross-file-symbol-use"
+        "exact-cross-file-symbol-use",
+        "framework-runtime"
       ]
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 587.227,
-        "p95": 3691.857
+        "median": 712.384,
+        "p95": 3623.028
       },
       "refined_wall_ms": {
-        "median": 1136.939,
-        "p95": 5696.736
+        "median": 1193.996,
+        "p95": 5979.419
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 485,
-        "p95": 3577
+        "median": 690,
+        "p95": 4350.5
       },
       "marginal_wall_overhead_ms": {
-        "median": 257.833,
-        "p95": 2242.973
+        "median": 205.962,
+        "p95": 2644.193
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 711275.2,
-        "refined_p95": 1680288.8
+        "baseline_p95": 694320.8,
+        "refined_p95": 1969527.2
       },
       "program_counts": [
         1,
@@ -512,25 +526,25 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 27,
-          "p95": 544.45
+          "median": 26,
+          "p95": 276.45
         },
         "project_setup": {
-          "median": 45,
-          "p95": 713.65
+          "median": 51,
+          "p95": 1214.8
         },
         "symbol_scan": {
-          "median": 131.5,
-          "p95": 1490.6
+          "median": 131,
+          "p95": 1821.95
         }
       },
       "reason_counts": {
         "ambiguous_project": 0,
-        "blocking_diagnostics": 124,
+        "blocking_diagnostics": 48,
         "capacity": 0,
         "no_project": 0,
         "svelte_virtual_module_exports": 0,
-        "unknown_symbol": 72,
+        "unknown_symbol": 0,
         "unsupported_syntax": 0
       }
     }
@@ -901,6 +915,25 @@
           "path": "packages/next/src/server/base-server.ts",
           "line": 1562,
           "col": 25
+        }
+      ],
+      "feature_buckets": [
+        "exact-cross-file-symbol-use"
+      ]
+    },
+    {
+      "key": "tac_188ac54f80653fbf78c5",
+      "project_id": "svelte",
+      "declaration": {
+        "path": "packages/svelte/src/compiler/phases/scope.js",
+        "line": 138,
+        "col": 1
+      },
+      "uses": [
+        {
+          "path": "packages/svelte/src/compiler/phases/2-analyze/visitors/VariableDeclarator.js",
+          "line": 62,
+          "col": 14
         }
       ],
       "feature_buckets": [
@@ -1727,6 +1760,25 @@
       ]
     },
     {
+      "key": "tac_5e7c3cee7f8558cca448",
+      "project_id": "next.js",
+      "declaration": {
+        "path": "packages/next/src/server/next-server.ts",
+        "line": 1388,
+        "col": 2
+      },
+      "uses": [
+        {
+          "path": "packages/next/src/server/next.ts",
+          "line": 277,
+          "col": 18
+        }
+      ],
+      "feature_buckets": [
+        "exact-cross-file-symbol-use"
+      ]
+    },
+    {
       "key": "tac_61db0ea00b463ad893dc",
       "project_id": "typescript",
       "declaration": {
@@ -1739,6 +1791,25 @@
           "path": "src/services/refactors/moveToFile.ts",
           "line": 1082,
           "col": 28
+        }
+      ],
+      "feature_buckets": [
+        "exact-cross-file-symbol-use"
+      ]
+    },
+    {
+      "key": "tac_6630c7957ed99738660d",
+      "project_id": "next.js",
+      "declaration": {
+        "path": "packages/next/src/server/render-result.ts",
+        "line": 196,
+        "col": 2
+      },
+      "uses": [
+        {
+          "path": "packages/next/src/server/app-render/app-render.tsx",
+          "line": 3113,
+          "col": 37
         }
       ],
       "feature_buckets": [
@@ -1897,25 +1968,6 @@
           "path": "packages/next/src/server/node-environment-extensions/io-utils.tsx",
           "line": 95,
           "col": 24
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_712bf01b2bea26f428c2",
-      "project_id": "vite",
-      "declaration": {
-        "path": "packages/vite/src/node/server/moduleGraph.ts",
-        "line": 26,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/vite/src/node/server/pluginContainer.ts",
-          "line": 241,
-          "col": 16
         }
       ],
       "feature_buckets": [
@@ -2216,7 +2268,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "framework-runtime"
       ]
     },
     {
@@ -2410,6 +2462,25 @@
           "path": "packages/next/src/server/lib/router-server.ts",
           "line": 973,
           "col": 42
+        }
+      ],
+      "feature_buckets": [
+        "exact-cross-file-symbol-use"
+      ]
+    },
+    {
+      "key": "tac_9b024cd635310ec9c2ea",
+      "project_id": "next.js",
+      "declaration": {
+        "path": "packages/next/src/server/next-server.ts",
+        "line": 1365,
+        "col": 2
+      },
+      "uses": [
+        {
+          "path": "packages/next/src/server/next.ts",
+          "line": 230,
+          "col": 33
         }
       ],
       "feature_buckets": [
@@ -3432,7 +3503,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference"
       ]
     },
     {
@@ -4373,7 +4444,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference"
       ]
     },
     {
@@ -4509,6 +4580,25 @@
       ],
       "feature_buckets": [
         "exact-cross-file-symbol-use"
+      ]
+    },
+    {
+      "key": "tac_f59f6b05ea2fe9011dab",
+      "project_id": "next.js",
+      "declaration": {
+        "path": "packages/next/src/server/route-modules/app-page/module.ts",
+        "line": 226,
+        "col": 2
+      },
+      "uses": [
+        {
+          "path": "packages/next/src/server/dev/dev-validation-worker.ts",
+          "line": 372,
+          "col": 60
+        }
+      ],
+      "feature_buckets": [
+        "framework-runtime"
       ]
     },
     {
@@ -5665,25 +5755,6 @@
           "line": 553,
           "col": 8,
           "excerpt": "chunkedEncoding: boolean;"
-        }
-      }
-    },
-    {
-      "key": "tac_c28b7d8ecd9477b9e7d2",
-      "project_id": "svelte",
-      "declaration": {
-        "path": "packages/svelte/src/reactivity/url.js",
-        "line": 204,
-        "col": 1
-      },
-      "contract": {
-        "relation": "override",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@typescript/typescript-darwin-arm64/lib/lib.dom.d.ts",
-          "line": 37393,
-          "col": 4,
-          "excerpt": "toJSON(): string;"
         }
       }
     },
