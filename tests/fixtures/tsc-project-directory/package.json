@@ -10,7 +10,10 @@
     "build:lib": "tsc -p lib-build",
     "check:escape": "tsc -p escape",
     "check:pkg": "tsc -p packages/pkg",
-    "build:decl": "tsc -p decl-build"
+    "build:decl": "tsc -p decl-build",
+    "typecheck:core": "tsc -p src/core",
+    "check:files-escape": "tsc -p files-escape",
+    "check:reenter": "tsc -p reenter"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

@@ -1,0 +1,1 @@
+{ "compilerOptions": { "noEmit": true }, "files": ["./check.ts", "../src/shared/util.ts"] }
