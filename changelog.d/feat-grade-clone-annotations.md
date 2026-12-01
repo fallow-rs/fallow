@@ -1,0 +1,4 @@
+### Changed
+
+- **`fallow audit` grades clone instances in CodeClimate and GitHub annotations.** The `codeclimate` and `github-annotations` formats now use the same grade as the audit SARIF output. Before, each clone instance was a `minor` issue and a `::warning` annotation. Now a group that counts for the verdict gives the level of the `introduced-clone-group` rule to its new copy. Under `error`, the new copy is a `major` issue and an `::error` annotation. The old copies, and each group that does not count, are an `info` issue and a `::notice` annotation. A group that counts but has no added line gives the rule level to each copy. A group with the rule `off`, and a saved audit of an older version, keep `minor` and `::warning`. GitLab Code Quality keeps each issue, because the fingerprints do not change. `fallow report --from` gives the same levels from a saved audit.
+  (Closes [#5563](https://github.com/fallow-rs/fallow/issues/5563))

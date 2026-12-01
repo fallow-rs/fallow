@@ -1494,9 +1494,9 @@ fn audit_next_steps(result: &AuditResult) -> Vec<fallow_types::output::NextStep>
     fallow_output::build_audit_next_steps(&input)
 }
 
-/// The SARIF grade of each audit clone group. The grade reads the same JSON
-/// fields that `fallow report --from` reads from a saved audit, so both give
-/// the same levels.
+/// The grade of each audit clone group, for the SARIF and CodeClimate levels.
+/// It reads the same JSON fields as `fallow report --from` reads from a saved
+/// audit, so both give the same levels.
 fn audit_clone_sarif_grades(
     result: &AuditResult,
     dupes: &crate::dupes::DupesResult,

@@ -666,6 +666,38 @@ pub fn set_duplication_audit_attribution(
     }
 }
 
+/// Set the audit grade of each clone group on the issues of
+/// [`build_duplication_codeclimate`].
+///
+/// `grades` holds the grade of each clone group, in report order (see
+/// [`fallow_output::audit_clone_sarif_grades`]). Each instance issue takes
+/// the severity of its SARIF level: `error` is `major`, `warning` is `minor`
+/// and `note` is `info`. A grade list of another length does not belong to
+/// this report, so the issues then keep their severity. The fingerprints do
+/// not change, so GitLab keeps each issue.
+pub fn set_duplication_audit_grades(
+    issues: &mut [CodeClimateIssue],
+    report: &DuplicationReport,
+    grades: &[fallow_output::CloneGroupSarifGrade],
+) {
+    if grades.len() != report.clone_groups.len() {
+        return;
+    }
+    let mut remaining = issues;
+    for (group, grade) in report.clone_groups.iter().zip(grades) {
+        let count = group.instances.len().min(remaining.len());
+        let (group_issues, rest) = remaining.split_at_mut(count);
+        for (issue, level) in group_issues.iter_mut().zip(&grade.levels) {
+            issue.severity = match *level {
+                "error" => CodeClimateSeverity::Major,
+                "note" => CodeClimateSeverity::Info,
+                _ => CodeClimateSeverity::Minor,
+            };
+        }
+        remaining = rest;
+    }
+}
+
 fn codeclimate_path(path: &Path, root: &Path) -> String {
     normalize_uri(
         &path
@@ -765,6 +797,119 @@ mod tests {
             })
             .collect();
         assert_eq!(codeclimate_fingerprints(LF_FRAGMENT), expected);
+    }
+
+    fn grade(levels: &[&'static str]) -> fallow_output::CloneGroupSarifGrade {
+        fallow_output::CloneGroupSarifGrade {
+            introduced: Some(true),
+            added: vec![None; levels.len()],
+            levels: levels.to_vec(),
+        }
+    }
+
+    fn two_group_report() -> DuplicationReport {
+        DuplicationReport {
+            clone_groups: vec![group(2), group(3)],
+            clone_families: Vec::new(),
+            mirrored_directories: Vec::new(),
+            range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
+            stats: DuplicationStats::default(),
+        }
+    }
+
+    /// A stale `code-duplication` marker. Its issue comes after the clone
+    /// issues, with `major` severity.
+    fn stale_marker() -> fallow_types::results::StaleSuppression {
+        fallow_types::results::StaleSuppression {
+            finding_id: None,
+            path: PathBuf::from("/root/stale.ts"),
+            line: 3,
+            col: 0,
+            origin: fallow_types::results::SuppressionOrigin::Comment {
+                issue_kind: Some("code-duplication".to_owned()),
+                reason: None,
+                is_file_level: false,
+                is_range: false,
+                kind_known: true,
+            },
+            missing_reason: false,
+            next_line_kinds: Vec::new(),
+            next_line_blank: false,
+            actions: fallow_types::results::StaleSuppression::actions_for(false),
+            effective_severity: Some(fallow_types::output_dead_code::EffectiveSeverity::Error),
+        }
+    }
+
+    #[test]
+    fn duplication_audit_grades_set_the_severity_of_each_instance() {
+        let mut report = two_group_report();
+        report.stale_suppressions.push(stale_marker());
+        let root = Path::new("/root");
+        let plain = build_duplication_codeclimate(&report, root);
+        let mut issues = plain.clone();
+        set_duplication_audit_grades(
+            &mut issues,
+            &report,
+            &[
+                grade(&["note", "error"]),
+                grade(&["warning", "note", "warning"]),
+            ],
+        );
+        let severities: Vec<_> = issues
+            .iter()
+            .map(|issue| (issue.check_name.as_str(), issue.severity))
+            .collect();
+        assert_eq!(
+            severities,
+            [
+                ("fallow/code-duplication", CodeClimateSeverity::Info),
+                ("fallow/code-duplication", CodeClimateSeverity::Major),
+                ("fallow/code-duplication", CodeClimateSeverity::Minor),
+                ("fallow/code-duplication", CodeClimateSeverity::Info),
+                ("fallow/code-duplication", CodeClimateSeverity::Minor),
+                ("fallow/stale-suppression", CodeClimateSeverity::Major),
+            ]
+        );
+        for (graded, original) in issues.iter().zip(&plain) {
+            assert_eq!(graded.fingerprint, original.fingerprint);
+        }
+    }
+
+    #[test]
+    fn duplication_audit_grade_with_fewer_levels_keeps_the_rest_of_its_group() {
+        let mut report = two_group_report();
+        report.stale_suppressions.push(stale_marker());
+        let mut issues = build_duplication_codeclimate(&report, Path::new("/root"));
+        set_duplication_audit_grades(
+            &mut issues,
+            &report,
+            &[grade(&["note"]), grade(&["note", "note", "note"])],
+        );
+        let severities: Vec<_> = issues.iter().map(|issue| issue.severity).collect();
+        assert_eq!(
+            severities,
+            [
+                CodeClimateSeverity::Info,
+                CodeClimateSeverity::Minor,
+                CodeClimateSeverity::Info,
+                CodeClimateSeverity::Info,
+                CodeClimateSeverity::Info,
+                CodeClimateSeverity::Major,
+            ]
+        );
+    }
+
+    #[test]
+    fn duplication_audit_grades_of_another_report_keep_the_severity() {
+        let report = two_group_report();
+        let mut issues = build_duplication_codeclimate(&report, Path::new("/root"));
+        set_duplication_audit_grades(&mut issues, &report, &[grade(&["error", "error"])]);
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.severity == CodeClimateSeverity::Minor)
+        );
     }
 
     #[test]

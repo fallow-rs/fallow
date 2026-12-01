@@ -63,8 +63,10 @@ pub fn api_duplication_sarif_input<'a>(
 
 /// The audit grade of each clone group of a `fallow audit --format json`
 /// envelope, read from its `duplication` section and its gate. Empty when the
-/// envelope has no duplication section.
-fn audit_clone_sarif_grades_of(
+/// envelope has no duplication section. The SARIF, CodeClimate and GitHub
+/// annotation renders of a saved audit take the level of each clone instance
+/// from it.
+pub fn audit_clone_sarif_grades_of(
     envelope: &serde_json::Value,
 ) -> Vec<fallow_output::CloneGroupSarifGrade> {
     let Some(duplication) = envelope.get("duplication") else {

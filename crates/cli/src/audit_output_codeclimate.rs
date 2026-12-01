@@ -56,6 +56,13 @@ pub(super) fn build_audit_codeclimate_issues(
                     comparison.dupes.introduced(),
                 );
             }
+            if !dupes.report.clone_groups.is_empty() {
+                fallow_api::set_duplication_audit_grades(
+                    &mut issues,
+                    &dupes.report,
+                    &super::audit_clone_sarif_grades(result, dupes),
+                );
+            }
             issues
         }),
         health: result.health.as_ref().map_or_else(Vec::new, |health| {

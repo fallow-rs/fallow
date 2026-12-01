@@ -89,6 +89,24 @@ fn rule(severity: &str) -> String {
     format!(r#"{{"rules":{{"introduced-clone-group":"{severity}"}}}}"#)
 }
 
+/// The stdout of `fallow report --from` for a saved audit JSON document.
+fn render_saved(root: &Path, saved: &serde_json::Value, format: &str) -> String {
+    let saved_path = root.join("saved-audit.json");
+    fs::write(&saved_path, serde_json::to_string(saved).unwrap()).unwrap();
+    let output = run_fallow_raw(&[
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        format,
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    output.stdout
+}
+
 /// `(file, added)` of each instance of the first clone group.
 fn instance_marks(json: &serde_json::Value) -> Vec<(String, Option<bool>)> {
     json["duplication"]["clone_groups"][0]["instances"]
@@ -248,20 +266,8 @@ fn saved_audit_report_renders_the_same_sarif() {
     let root = tmp.path();
     let live = audit(root, "new-only", "sarif");
     let saved = audit(root, "new-only", "json");
-    let saved_path = root.join("saved-audit.json");
-    fs::write(&saved_path, serde_json::to_string(&saved).unwrap()).unwrap();
-    let output = run_fallow_raw(&[
-        "report",
-        "--from",
-        saved_path.to_str().unwrap(),
-        "--root",
-        root.to_str().unwrap(),
-        "--format",
-        "sarif",
-        "--quiet",
-    ]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let rendered = parse_json(&output);
+    let rendered: serde_json::Value =
+        serde_json::from_str(&render_saved(root, &saved, "sarif")).unwrap();
     assert_eq!(sarif_levels(&rendered), sarif_levels(&live));
 }
 
@@ -337,5 +343,217 @@ fn each_clone_group_keeps_its_own_marks_and_levels() {
             ("src/c.js".to_owned(), "note".to_owned()),
             ("src/d.js".to_owned(), "note".to_owned()),
         ]
+    );
+}
+
+/// The stdout of `fallow audit` in a text format.
+fn audit_text(root: &Path, gate: &str, format: &str) -> String {
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--gate",
+        gate,
+        "--only",
+        "dupes",
+        "--no-cache",
+        "--format",
+        format,
+        "--quiet",
+    ]);
+    assert!(
+        output.code == 0 || output.code == 1,
+        "audit must reach a verdict. stdout: {}\nstderr: {}",
+        output.stdout,
+        output.stderr
+    );
+    output.stdout
+}
+
+/// `(path, severity)` of each CodeClimate duplication issue, sorted.
+fn codeclimate_severities(issues: &serde_json::Value) -> Vec<(String, String)> {
+    let mut severities: Vec<(String, String)> = issues
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|issue| issue["check_name"] == "fallow/code-duplication")
+        .map(|issue| {
+            (
+                issue["location"]["path"].as_str().unwrap().to_owned(),
+                issue["severity"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    severities.sort();
+    severities
+}
+
+/// The sorted fingerprints of the CodeClimate duplication issues.
+fn codeclimate_fingerprints(issues: &serde_json::Value) -> Vec<String> {
+    let mut fingerprints: Vec<String> = issues
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|issue| issue["check_name"] == "fallow/code-duplication")
+        .map(|issue| issue["fingerprint"].as_str().unwrap().to_owned())
+        .collect();
+    fingerprints.sort();
+    fingerprints
+}
+
+/// `(path, command)` of each "Code duplication" workflow command, sorted.
+fn annotation_levels(stdout: &str) -> Vec<(String, String)> {
+    let mut levels: Vec<(String, String)> = stdout
+        .lines()
+        .filter(|line| line.contains(",title=Code duplication::"))
+        .map(|line| {
+            let (command, rest) = line
+                .strip_prefix("::")
+                .and_then(|line| line.split_once(" file="))
+                .expect("workflow command with a file");
+            let path = rest.split(',').next().unwrap();
+            (path.to_owned(), command.to_owned())
+        })
+        .collect();
+    levels.sort();
+    levels
+}
+
+fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|(path, level)| ((*path).to_owned(), (*level).to_owned()))
+        .collect()
+}
+
+#[test]
+fn codeclimate_grades_the_new_copy_by_the_rule_severity() {
+    let tmp = fixture(&rule("error"), Change::Copy);
+    let issues = audit(tmp.path(), "new-only", "codeclimate");
+    assert_eq!(
+        codeclimate_severities(&issues),
+        pairs(&[("src/a.js", "info"), ("src/b.js", "major")])
+    );
+}
+
+#[test]
+fn codeclimate_gives_minor_to_the_new_copy_under_a_warn_rule() {
+    let tmp = fixture(&rule("warn"), Change::Copy);
+    let issues = audit(tmp.path(), "new-only", "codeclimate");
+    assert_eq!(
+        codeclimate_severities(&issues),
+        pairs(&[("src/a.js", "info"), ("src/b.js", "minor")])
+    );
+}
+
+#[test]
+fn codeclimate_gives_an_inherited_group_info_under_new_only() {
+    let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
+    let issues = audit(tmp.path(), "new-only", "codeclimate");
+    assert_eq!(
+        codeclimate_severities(&issues),
+        pairs(&[("src/a.js", "info"), ("src/b.js", "info")])
+    );
+}
+
+#[test]
+fn codeclimate_grade_keeps_the_fingerprints() {
+    let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
+    let new_only = audit(tmp.path(), "new-only", "codeclimate");
+    let all = audit(tmp.path(), "all", "codeclimate");
+    assert_eq!(
+        codeclimate_severities(&all),
+        pairs(&[("src/a.js", "major"), ("src/b.js", "major")])
+    );
+    assert_eq!(
+        codeclimate_fingerprints(&new_only),
+        codeclimate_fingerprints(&all)
+    );
+}
+
+#[test]
+fn annotations_grade_the_new_copy_by_the_rule_severity() {
+    let tmp = fixture(&rule("error"), Change::Copy);
+    let stdout = audit_text(tmp.path(), "new-only", "github-annotations");
+    assert_eq!(
+        annotation_levels(&stdout),
+        pairs(&[("src/a.js", "notice"), ("src/b.js", "error")])
+    );
+}
+
+#[test]
+fn annotations_give_an_inherited_group_notice_under_new_only() {
+    let tmp = two_group_fixture();
+    let stdout = audit_text(tmp.path(), "new-only", "github-annotations");
+    assert_eq!(
+        annotation_levels(&stdout),
+        pairs(&[
+            ("src/a.js", "notice"),
+            ("src/b.js", "error"),
+            ("src/c.js", "notice"),
+            ("src/d.js", "notice"),
+        ])
+    );
+}
+
+#[test]
+fn saved_audit_report_renders_the_same_codeclimate_and_annotations() {
+    let tmp = two_group_fixture();
+    let root = tmp.path();
+    let saved = audit(root, "new-only", "json");
+    let render = |format: &str| render_saved(root, &saved, format);
+    let live_issues = audit(root, "new-only", "codeclimate");
+    let saved_issues: serde_json::Value = serde_json::from_str(&render("codeclimate")).unwrap();
+    let graded = pairs(&[
+        ("src/a.js", "info"),
+        ("src/b.js", "major"),
+        ("src/c.js", "info"),
+        ("src/d.js", "info"),
+    ]);
+    assert_eq!(codeclimate_severities(&live_issues), graded);
+    assert_eq!(codeclimate_severities(&saved_issues), graded);
+    assert_eq!(
+        codeclimate_fingerprints(&saved_issues),
+        codeclimate_fingerprints(&live_issues)
+    );
+    let live_annotations = audit_text(root, "new-only", "github-annotations");
+    let graded = pairs(&[
+        ("src/a.js", "notice"),
+        ("src/b.js", "error"),
+        ("src/c.js", "notice"),
+        ("src/d.js", "notice"),
+    ]);
+    assert_eq!(annotation_levels(&live_annotations), graded);
+    assert_eq!(annotation_levels(&render("github-annotations")), graded);
+}
+
+#[test]
+fn annotations_give_warning_to_the_new_copy_under_a_warn_rule() {
+    let tmp = fixture(&rule("warn"), Change::Copy);
+    let stdout = audit_text(tmp.path(), "new-only", "github-annotations");
+    assert_eq!(
+        annotation_levels(&stdout),
+        pairs(&[("src/a.js", "notice"), ("src/b.js", "warning")])
+    );
+}
+
+#[test]
+fn saved_audit_without_effective_severity_keeps_the_old_levels() {
+    let tmp = fixture(&rule("error"), Change::Copy);
+    let root = tmp.path();
+    let mut saved = audit(root, "new-only", "json");
+    for group in saved["duplication"]["clone_groups"].as_array_mut().unwrap() {
+        group.as_object_mut().unwrap().remove("effective_severity");
+    }
+    let render = |format: &str| render_saved(root, &saved, format);
+    let issues: serde_json::Value = serde_json::from_str(&render("codeclimate")).unwrap();
+    assert_eq!(
+        codeclimate_severities(&issues),
+        pairs(&[("src/a.js", "minor"), ("src/b.js", "minor")])
+    );
+    assert_eq!(
+        annotation_levels(&render("github-annotations")),
+        pairs(&[("src/a.js", "warning"), ("src/b.js", "warning")])
     );
 }
