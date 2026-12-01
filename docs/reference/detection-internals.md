@@ -1544,6 +1544,16 @@ the importer sends the workspace fallback for `vite/<subpath>` to the package
 (`crates/graph/src/resolve/workspace_alias.rs`). The result keeps `vite` as the
 package name, because the importer declares the alias.
 
+A root-absolute `<link rel="stylesheet">` URL of an HTML document that
+resolves to no file is a runtime URL: the build keeps it and the server serves
+it. The HTML extractor and the `` html`...` `` template visitor record these
+URLs in `ModuleInfo::runtime_stylesheet_urls`, and the resolver drops their
+unresolved edges (`drop_runtime_stylesheet_urls`). A URL that another import
+of the same file names stays an import that must resolve. A URL that a script
+`src`, a `modulepreload` link or an inline module import also names is not in
+the list, because the build bundles those and fails on a missing file. A
+relative stylesheet `href` stays an import that must resolve.
+
 Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
 paths and installed-package fallback. The `from_style` fact on SFC imports is

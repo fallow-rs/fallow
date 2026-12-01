@@ -37,6 +37,7 @@ pub(super) const NO_MODULE_RESOLVE_HASH: u64 = 0;
 pub(super) fn resolve_inputs_hash(module: &ModuleInfo) -> u64 {
     let mut hasher = Xxh3::new();
     hash_list(&mut hasher, &module.imports, hash_import);
+    module.runtime_stylesheet_urls.hash(&mut hasher);
     hash_list(&mut hasher, &module.require_calls, hash_require_call);
     hash_list(&mut hasher, &module.dynamic_imports, hash_dynamic_import);
     hash_list(
@@ -287,6 +288,7 @@ mod tests {
         let ModuleInfo {
             // Hashed by `resolve_inputs_hash`.
             imports: _,
+            runtime_stylesheet_urls: _,
             require_calls: _,
             dynamic_imports: _,
             dynamic_import_patterns: _,
@@ -542,6 +544,13 @@ mod tests {
     #[test]
     fn the_jsx_runtime_flag_changes_the_hash() {
         assert!(changes_hash(|m| m.jsx_runtime_from_config = true));
+    }
+
+    #[test]
+    fn the_runtime_stylesheet_urls_change_the_hash() {
+        assert!(changes_hash(|m| {
+            m.runtime_stylesheet_urls = vec!["/custom.css".to_string()];
+        }));
     }
 
     fn manifest(hashes: GraphCacheFileHashes) -> GraphCacheManifest {

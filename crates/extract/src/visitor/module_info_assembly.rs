@@ -104,10 +104,12 @@ impl ModuleInfoExtractor {
         let type_member_types = self.collect_type_member_types();
         Self::deduplicate_local_type_declarations(&mut self.local_type_declarations);
         self.keep_value_merged_namespaces_as_values();
+        let runtime_stylesheet_urls = self.html_template_runtime_stylesheet_urls();
         ModuleInfo {
             file_id,
             exports: self.exports.into(),
             imports: self.imports,
+            runtime_stylesheet_urls,
             re_exports: self.re_exports,
             dynamic_imports: self.dynamic_imports,
             dynamic_import_patterns: self.dynamic_import_patterns,

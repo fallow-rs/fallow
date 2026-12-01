@@ -102,6 +102,8 @@ fn storybook_static_dirs_do_not_answer_for_an_application_document() {
         .collect();
     // `staticDirs` mounts src/lib/tokens at the root, so /tokens.css names a
     // real file, but Storybook serves it only for Storybook's own documents.
+    // The app document preloads the URL, so the build needs the file and the
+    // reference must resolve.
     assert!(
         unresolved_specs.contains(&"/tokens.css"),
         "a tool's config mount must not answer for the application's own HTML: \

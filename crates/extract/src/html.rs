@@ -269,29 +269,45 @@ pub fn is_template_placeholder(value: &str) -> bool {
     value.contains("{{") || value.contains("###") || value.contains("${")
 }
 
-/// Extract local (non-remote) asset references from HTML-like markup.
-///
-/// Returns the raw `src`/`href` strings (trimmed, remote URLs filtered). Shared
-/// between the HTML file parser and the JS/TS visitor's tagged template
-/// literal override so `` html`<script src="...">` `` in Hono/lit-html/htm
-/// layouts emits the same asset edges as a real `.html` file.
-pub fn collect_asset_refs(source: &str) -> Vec<String> {
-    collect_asset_ref_spans(source)
-        .into_iter()
-        .map(|asset| asset.value)
-        .collect()
-}
-
 /// One asset reference and the byte range of its quoted value in the source.
 pub struct AssetRef {
     pub value: String,
     /// Starts at the opening quote and ends after the closing quote.
     pub quoted: std::ops::Range<usize>,
+    pub kind: AssetRefKind,
 }
 
-/// [`collect_asset_refs`] with the location of each value. Comments and inline
-/// script bodies become blanks of the same byte length, so an offset in the
-/// scanned text is an offset in `source`.
+/// The tag that holds an asset reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetRefKind {
+    /// The `src` of a `<script>`.
+    Script,
+    /// The `href` of a `<link rel="stylesheet">`.
+    Stylesheet,
+    /// The `href` of a `<link rel="modulepreload">`.
+    ModulePreload,
+}
+
+impl AssetRefKind {
+    fn from_link_rel(rel: Option<regex::Match<'_>>) -> Self {
+        if rel.is_some_and(|rel| rel.as_str().eq_ignore_ascii_case("stylesheet")) {
+            Self::Stylesheet
+        } else {
+            Self::ModulePreload
+        }
+    }
+}
+
+/// Extract the local asset references of HTML-like markup, with the location
+/// and the tag kind of each value. Remote URLs and template placeholders are
+/// skipped.
+///
+/// The HTML file parser and the JS/TS visitor for tagged template literals
+/// share this scan, so `` html`<script src="...">` `` in Hono, lit-html or htm
+/// layouts gives the same asset edges as a real `.html` file.
+///
+/// Comments and inline script bodies become blanks of the same byte length,
+/// so an offset in the scanned text is an offset in `source`.
 pub fn collect_asset_ref_spans(source: &str) -> Vec<AssetRef> {
     let mut scanned = source.to_owned();
     for comment in HTML_COMMENT_RE.find_iter(source) {
@@ -308,7 +324,7 @@ pub fn collect_asset_ref_spans(source: &str) -> Vec<AssetRef> {
     }
 
     let mut refs: Vec<AssetRef> = Vec::new();
-    let mut push = |value: Option<regex::Match<'_>>| {
+    let mut push = |value: Option<regex::Match<'_>>, kind: AssetRefKind| {
         let Some(value) = value else {
             return;
         };
@@ -317,17 +333,18 @@ pub fn collect_asset_ref_spans(source: &str) -> Vec<AssetRef> {
             refs.push(AssetRef {
                 value: trimmed.to_string(),
                 quoted: value.start() - 1..value.end() + 1,
+                kind,
             });
         }
     };
     for cap in SCRIPT_SRC_RE.captures_iter(&scanned) {
-        push(cap.get(1));
+        push(cap.get(1), AssetRefKind::Script);
     }
     for cap in LINK_HREF_RE.captures_iter(&scanned) {
-        push(cap.get(2));
+        push(cap.get(2), AssetRefKind::from_link_rel(cap.get(1)));
     }
     for cap in LINK_HREF_REVERSE_RE.captures_iter(&scanned) {
-        push(cap.get(1));
+        push(cap.get(1), AssetRefKind::from_link_rel(cap.get(2)));
     }
     refs
 }
@@ -378,6 +395,9 @@ fn parse_html_to_module(file_id: FileId, source: &str, content_hash: u64) -> Mod
 /// struct is assembled.
 struct HtmlModuleParts {
     imports: Vec<ImportInfo>,
+    /// See `ModuleInfo::runtime_stylesheet_urls`. `html_module_info` removes
+    /// the URLs that an inline script imports.
+    runtime_stylesheet_urls: Vec<String>,
     /// The facts of the inline scripts. Their imports are in `imports`.
     inline_scripts: InlineScriptFacts,
     member_accesses: Vec<MemberAccess>,
@@ -396,10 +416,15 @@ fn collect_html_module_parts(
     need_complexity: bool,
     collect_literal_spans: bool,
 ) -> HtmlModuleParts {
-    let mut imports: Vec<ImportInfo> = collect_asset_refs(source)
+    let asset_refs: Vec<(String, AssetRefKind)> = collect_asset_ref_spans(source)
         .into_iter()
-        .map(|raw| ImportInfo {
-            source: normalize_asset_url(&raw),
+        .map(|asset| (normalize_asset_url(&asset.value), asset.kind))
+        .collect();
+    let runtime_stylesheet_urls = runtime_stylesheet_urls(&asset_refs);
+    let mut imports: Vec<ImportInfo> = asset_refs
+        .into_iter()
+        .map(|(source, _)| ImportInfo {
+            source,
             imported_name: ImportedName::SideEffect,
             local_name: String::new(),
             is_type_only: false,
@@ -446,6 +471,7 @@ fn collect_html_module_parts(
 
     HtmlModuleParts {
         imports,
+        runtime_stylesheet_urls,
         inline_scripts,
         member_accesses,
         semantic_facts,
@@ -454,6 +480,30 @@ fn collect_html_module_parts(
         has_dynamic_component_render,
         complexity,
     }
+}
+
+/// The root-absolute stylesheet `href` values that no script `src` or
+/// `modulepreload` link of the page also names, sorted and without duplicates.
+///
+/// The build tool keeps a stylesheet URL that no file holds and leaves it to
+/// the server at runtime. A module script or a preloaded module is bundled,
+/// so a missing file fails the build. A relative `href` names a file next to
+/// the page, so a missing file there is still a defect.
+pub fn runtime_stylesheet_urls(asset_refs: &[(String, AssetRefKind)]) -> Vec<String> {
+    let mut urls: Vec<String> = asset_refs
+        .iter()
+        .filter(|(source, kind)| {
+            *kind == AssetRefKind::Stylesheet
+                && source.starts_with('/')
+                && asset_refs.iter().all(|(other, other_kind)| {
+                    *other_kind == AssetRefKind::Stylesheet || other != source
+                })
+        })
+        .map(|(source, _)| source.clone())
+        .collect();
+    urls.sort_unstable();
+    urls.dedup();
+    urls
 }
 
 /// Parse an HTML file and optionally compute Angular template complexity.
@@ -485,6 +535,7 @@ fn html_module_info(
 ) -> ModuleInfo {
     let HtmlModuleParts {
         imports,
+        mut runtime_stylesheet_urls,
         inline_scripts,
         member_accesses,
         semantic_facts,
@@ -522,9 +573,15 @@ fn html_module_info(
         has_dynamic_component_render,
         ..ModuleInfo::empty(file_id)
     };
+    let asset_import_count = info.imports.len();
     for extractor in inline_scripts.extractors {
         extractor.merge_into(&mut info);
     }
+    // An inline module script that imports the same URL needs the file at
+    // build time, so that import must still resolve.
+    let inline_imports = &info.imports[asset_import_count..];
+    runtime_stylesheet_urls.retain(|url| inline_imports.iter().all(|import| import.source != *url));
+    info.runtime_stylesheet_urls = runtime_stylesheet_urls;
     let contracts = crate::sfc_template::component_contracts::collect(
         source,
         &info.imports,
@@ -1182,5 +1239,50 @@ mod tests {
             0,
         );
         assert!(info.member_accesses.is_empty());
+    }
+
+    fn runtime_stylesheet_urls_of(source: &str) -> Vec<String> {
+        parse_html_to_module(FileId(0), source, 0).runtime_stylesheet_urls
+    }
+
+    #[test]
+    fn root_absolute_stylesheet_links_are_runtime_urls() {
+        let urls = runtime_stylesheet_urls_of(
+            r#"<link rel="stylesheet" href="/custom.css" />
+               <link href="/theme/dark.css?v=2" rel="STYLESHEET" />
+               <link rel="stylesheet" href="/custom.css" />"#,
+        );
+        assert_eq!(urls, ["/custom.css", "/theme/dark.css?v=2"]);
+    }
+
+    #[test]
+    fn relative_stylesheet_links_are_not_runtime_urls() {
+        let urls = runtime_stylesheet_urls_of(
+            r#"<link rel="stylesheet" href="./a.css" />
+               <link rel="stylesheet" href="b.css" />
+               <link rel="stylesheet" href="../c.css" />"#,
+        );
+        assert!(urls.is_empty(), "{urls:?}");
+    }
+
+    #[test]
+    fn script_and_modulepreload_urls_are_not_runtime_urls() {
+        let urls = runtime_stylesheet_urls_of(
+            r#"<script type="module" src="/entry.js"></script>
+               <link rel="modulepreload" href="/chunk.js" />
+               <link rel="stylesheet" href="/chunk.js" />
+               <link rel="stylesheet" href="/entry.js" />"#,
+        );
+        assert!(urls.is_empty(), "{urls:?}");
+    }
+
+    #[test]
+    fn a_url_that_an_inline_module_script_imports_is_not_a_runtime_url() {
+        let urls = runtime_stylesheet_urls_of(
+            r#"<link rel="stylesheet" href="/shared.css" />
+               <link rel="stylesheet" href="/only-linked.css" />
+               <script type="module">import "/shared.css";</script>"#,
+        );
+        assert_eq!(urls, ["/only-linked.css"]);
     }
 }

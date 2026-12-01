@@ -85,7 +85,7 @@ use re_exports::resolve_re_exports;
 use react_native::{build_condition_names, build_extensions, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
 use specifier::{build_resolve_options, create_resolver};
-use static_imports::resolve_static_imports;
+use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
 
@@ -470,6 +470,7 @@ fn resolve_module_imports(
 
     let resolve = || {
         let mut all_imports = resolve_static_imports(ctx, file_path, &module.imports);
+        drop_runtime_stylesheet_urls(&mut all_imports, &module.runtime_stylesheet_urls);
         all_imports.extend(resolve_config_jsx_runtime_imports(
             ctx,
             file_path,

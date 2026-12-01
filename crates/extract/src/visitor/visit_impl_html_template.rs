@@ -61,8 +61,10 @@ impl ModuleInfoExtractor {
             } else {
                 (Span::empty(quasi.span.start), Span::default())
             };
+            let source = normalize_asset_url(&asset.value);
+            self.html_template_assets.push((source.clone(), asset.kind));
             self.imports.push(ImportInfo {
-                source: normalize_asset_url(&asset.value),
+                source,
                 imported_name: ImportedName::SideEffect,
                 local_name: String::new(),
                 is_type_only: false,
@@ -72,6 +74,30 @@ impl ModuleInfoExtractor {
                 source_span,
             });
         }
+    }
+}
+
+impl ModuleInfoExtractor {
+    /// The root-absolute stylesheet link URLs of the `` html`...` ``
+    /// templates, as `ModuleInfo::runtime_stylesheet_urls` defines them for an
+    /// HTML page. A URL that another import of the module also names, such
+    /// as `import "/theme.css"`, is not in the list.
+    pub(crate) fn html_template_runtime_stylesheet_urls(&self) -> Vec<String> {
+        let mut urls = crate::html::runtime_stylesheet_urls(&self.html_template_assets);
+        urls.retain(|url| {
+            let links = self
+                .html_template_assets
+                .iter()
+                .filter(|(source, _)| source == url)
+                .count();
+            let imports = self
+                .imports
+                .iter()
+                .filter(|import| import.source == *url)
+                .count();
+            links == imports
+        });
+        urls
     }
 }
 
