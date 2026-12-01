@@ -41,9 +41,8 @@ pub(super) struct ReachedFiles {
 }
 
 /// The root-relative path of each external file that the modules at
-/// `indices` import. A file outside `root` or below `node_modules` is not a
-/// key part. The resolver can spell a path with the canonical root, so the
-/// canonical root counts too; `canonical_root` holds it once it is needed.
+/// `indices` import. See [`key_path`] for the files that count;
+/// `canonical_root` holds the canonical root once it is needed.
 fn external_files(
     graph: &ModuleGraph,
     root: &Path,
@@ -56,19 +55,32 @@ fn external_files(
             graph.external_files_of(FileId(u32::try_from(index).unwrap_or(u32::MAX)))
         })
         .filter_map(|path| {
-            let relative = path.strip_prefix(root).ok().or_else(|| {
+            key_path(path, root, || {
                 canonical_root
                     .get_or_init(|| dunce::canonicalize(root).ok())
                     .as_deref()
-                    .and_then(|canonical| path.strip_prefix(canonical).ok())
-            })?;
-            let inside = relative.components().all(
-                |part| matches!(part, std::path::Component::Normal(name) if name != "node_modules"),
-            );
-            (inside && !relative.as_os_str().is_empty())
-                .then(|| relative.to_string_lossy().replace('\\', "/"))
+            })
         })
         .collect()
+}
+
+/// The root-relative path of the external file `path`, or `None` for a file
+/// outside `root` or below `node_modules`. The resolver can spell a path
+/// with the canonical root, so the root that `canonical` gives counts too.
+fn key_path<'a>(
+    path: &Path,
+    root: &Path,
+    canonical: impl FnOnce() -> Option<&'a Path>,
+) -> Option<String> {
+    let relative = path
+        .strip_prefix(root)
+        .ok()
+        .or_else(|| canonical().and_then(|canonical| path.strip_prefix(canonical).ok()))?;
+    let inside = relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(name) if name != "node_modules"));
+    (inside && !relative.as_os_str().is_empty())
+        .then(|| relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// The root-relative paths of the graph modules at `indices` and their
@@ -339,4 +351,38 @@ fn is_inline_type(source: &str, span: oxc_span::Span) -> bool {
             text.strip_prefix("type")
                 .is_some_and(|rest| rest.starts_with(char::is_whitespace))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::key_path;
+
+    #[test]
+    fn an_external_file_counts_only_inside_the_root_and_outside_node_modules() {
+        let root = std::env::temp_dir().join("link");
+        let canonical = std::env::temp_dir().join("real");
+        let key = |path: PathBuf| key_path(&path, &root, || Some(canonical.as_path()));
+        assert_eq!(
+            key(root.join("src").join("data.json")).as_deref(),
+            Some("src/data.json")
+        );
+        assert_eq!(
+            key(canonical.join("src").join("data.json")).as_deref(),
+            Some("src/data.json"),
+            "the resolver spells the path with the canonical root"
+        );
+        assert_eq!(
+            key(root.join("node_modules").join("pkg").join("data.json")),
+            None
+        );
+        assert_eq!(
+            key(root.join("..").join("other").join("data.json")),
+            None,
+            "a path that leaves the root"
+        );
+        assert_eq!(key(std::env::temp_dir().join("data.json")), None);
+        assert_eq!(key_path(Path::new(""), &root, || None), None);
+    }
 }
