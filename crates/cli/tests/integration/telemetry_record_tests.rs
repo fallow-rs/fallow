@@ -297,3 +297,23 @@ fn record_reports_a_clean_call_as_no_findings() {
     assert_eq!(event["findings_present"], false);
     assert_eq!(event["result_count_bucket"], "0");
 }
+
+#[test]
+fn record_gives_the_audit_tool_the_gate_mode_of_the_cli() {
+    let event = parse_event(&record_inspect("audit", &[]));
+    assert_eq!(event["workflow"], "audit");
+    assert_eq!(event["audit_mode"], "gate");
+}
+
+#[test]
+fn record_gives_the_decision_surface_tool_its_own_audit_mode() {
+    let event = parse_event(&record_inspect("decision_surface", &[]));
+    assert_eq!(event["workflow"], "audit");
+    assert_eq!(event["audit_mode"], "decision_surface");
+}
+
+#[test]
+fn record_sends_no_audit_mode_for_other_tools() {
+    let event = parse_event(&record_inspect("check_health", &[]));
+    assert!(event.get("audit_mode").is_none(), "{event}");
+}

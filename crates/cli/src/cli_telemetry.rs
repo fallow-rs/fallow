@@ -117,6 +117,34 @@ fn telemetry_context_for_command(
         config_shape: telemetry_config_shape_for_cli(cli),
         output_destination: telemetry_output_destination_for_command(cli, command, output),
         analysis_mode: telemetry_analysis_mode_for_command(command),
+        audit_mode: telemetry_audit_mode_for_command(command),
+    }
+}
+
+/// The entry point of an audit run, read from the parsed flags. The flags
+/// `--walkthrough-guide`, `--walkthrough` and `--walkthrough-file` exclude each
+/// other and each one implies the brief, so the brief comes last.
+fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemetry::AuditMode> {
+    match command? {
+        Command::Audit {
+            brief,
+            walkthrough_guide,
+            walkthrough,
+            walkthrough_file,
+            ..
+        } => Some(if walkthrough_file.is_some() {
+            telemetry::AuditMode::WalkthroughValidate
+        } else if *walkthrough_guide {
+            telemetry::AuditMode::WalkthroughGuide
+        } else if *walkthrough {
+            telemetry::AuditMode::Walkthrough
+        } else if *brief {
+            telemetry::AuditMode::Brief
+        } else {
+            telemetry::AuditMode::Gate
+        }),
+        Command::DecisionSurface { .. } => Some(telemetry::AuditMode::DecisionSurface),
+        _ => None,
     }
 }
 
