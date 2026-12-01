@@ -1666,6 +1666,7 @@ pub mod manifest_entries;
 mod mise;
 mod osls;
 mod path_rule_index;
+pub(crate) mod prefix_glob_index;
 mod project_glob;
 mod railway;
 pub mod registry;
@@ -1681,12 +1682,13 @@ mod web_server_app;
 
 #[cfg(test)]
 use compiled_path_rule::matches_segment_regex;
-pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache};
+pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache, RuleExcludes};
 pub use config_dependencies::RequiredDependency;
 use config_dependencies::add_import_referenced_dependencies;
 pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;
+pub(crate) use prefix_glob_index::{IndexGlob, PrefixGlobIndex};
 pub(crate) use registry::module_specifiers;
 pub use registry::{
     AggregatedPluginResult, CheckedAliasPrefix, PluginRegistry, PluginToolingDependencies,
