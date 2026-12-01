@@ -208,6 +208,7 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
                 call_facts: false,
                 flags: true,
                 component_contracts: true,
+                security: true,
             },
         );
         cache.insert(&file.path, cached);

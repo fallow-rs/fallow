@@ -19,11 +19,13 @@ const NO_FACTS: ParseNeeds = ParseNeeds {
     call_facts: false,
     flags: false,
     component_contracts: false,
+    security: false,
 };
 
 const SCANS: ParseNeeds = ParseNeeds {
     flags: true,
     component_contracts: true,
+    security: true,
     ..NO_FACTS
 };
 
@@ -40,6 +42,7 @@ fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) 
             call_facts: false,
             flags,
             component_contracts,
+            security: true,
         },
     )
 }
@@ -140,6 +143,7 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
         },
         ParseNeeds {
             component_contracts: true,
+            security: true,
             ..NO_FACTS
         },
     ] {
@@ -173,4 +177,180 @@ fn a_run_without_the_scans_keeps_the_stored_facts_of_the_entry() {
     assert_eq!(again.cache_hits, 1);
     let module = again.modules.first().expect("hit produces module");
     assert!(has_flag_facts(module) && has_contracts(module));
+}
+
+fn parse_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
+    crate::module_parse::parse_source_without_bom(
+        FileId(0),
+        Path::new(path),
+        source,
+        0,
+        false,
+        &crate::module_parse::ExtractionOptions {
+            flag_patterns: &FlagPatterns::default(),
+            mode: ExtractionMode::Standard,
+            call_facts: false,
+            flags: false,
+            component_contracts: false,
+            security,
+        },
+    )
+}
+
+const fn has_security_facts(module: &ModuleInfo) -> bool {
+    !module.security_sinks.is_empty()
+        || module.security_sinks_skipped != 0
+        || !module.security_unresolved_callee_sites.is_empty()
+        || !module.inert_function_exports.is_empty()
+        || !module.tainted_bindings.is_empty()
+        || !module.sanitized_sink_args.is_empty()
+        || !module.security_control_sites.is_empty()
+}
+
+const SECURITY_SOURCES: [(&str, &str); 4] = [
+    (
+        "app.ts",
+        "import { exec } from 'node:child_process';\n\
+             import DOMPurify from 'dompurify';\n\
+             export function run(req) {\n\
+               const cmd = req.query.cmd;\n\
+               exec(cmd);\n\
+               handlers[req.body.name](cmd);\n\
+               document.body.innerHTML = DOMPurify.sanitize(req.body.html);\n\
+               new Function(req.body.code);\n\
+             }\n\
+             export function pick(value) { return { value }; }\n",
+    ),
+    (
+        "View.tsx",
+        "export function View({ html }) { return <div dangerouslySetInnerHTML={{ __html: html }} />; }\n",
+    ),
+    (
+        "App.vue",
+        "<script setup>\nconst userHtml = window.location.hash;\n</script>\n\
+             <template>\n  <article v-html=\"userHtml\"></article>\n</template>\n",
+    ),
+    (
+        "App.svelte",
+        "<script>\n  export let html = location.hash;\n</script>\n{@html html}\n",
+    ),
+];
+
+#[test]
+fn the_security_capture_runs_only_when_the_parse_needs_it() {
+    for (path, source) in SECURITY_SOURCES {
+        assert!(
+            has_security_facts(&parse_with_security(path, source, true)),
+            "{path} has security facts with the capture on"
+        );
+        let module = parse_with_security(path, source, false);
+        assert!(
+            !has_security_facts(&module),
+            "{path} has no security facts with the capture off"
+        );
+    }
+}
+
+#[test]
+fn an_entry_without_security_facts_is_not_served_to_a_security_run() {
+    let project = tempfile::tempdir().expect("create project");
+    let path = project.path().join("app.ts");
+    let source = "import { exec } from 'node:child_process';\nexport function run(req) { exec(req.query.cmd); }\n";
+    std::fs::write(&path, source).expect("write source");
+    let files = [DiscoveredFile {
+        id: FileId(0),
+        path,
+        size_bytes: u64::try_from(source.len()).expect("source length fits u64"),
+    }];
+    let security = ParseNeeds {
+        security: true,
+        ..NO_FACTS
+    };
+    let mut store = CacheStore::new(project.path());
+
+    let first = parse(&files, &store, NO_FACTS);
+    let module = first.modules.first().expect("first parse produces module");
+    assert!(!has_security_facts(module));
+    record(&mut store, &files[0], module, NO_FACTS);
+
+    let second = parse(&files, &store, security);
+    assert_eq!(second.cache_hits, 0, "the entry lacks the security facts");
+    let with_facts = second
+        .modules
+        .first()
+        .expect("second parse produces module");
+    assert!(has_security_facts(with_facts));
+    record(&mut store, &files[0], with_facts, security);
+
+    let third = parse(&files, &store, security);
+    assert_eq!(third.cache_hits, 1, "the upgraded entry serves the run");
+    assert_eq!(
+        format!(
+            "{:?}",
+            third.modules.first().expect("module").security_sinks
+        ),
+        format!("{:?}", with_facts.security_sinks)
+    );
+
+    let blind = parse(&files, &store, NO_FACTS);
+    assert_eq!(blind.cache_hits, 1);
+    assert!(
+        !has_security_facts(blind.modules.first().expect("module")),
+        "a hit of a run without the facts equals its fresh parse"
+    );
+}
+
+/// The walk of a module, before `parse_source_without_bom` clears the
+/// security fields.
+fn walk_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
+    crate::parse::parse_source_to_module_unbounded(
+        FileId(0),
+        Path::new(path),
+        source,
+        0,
+        false,
+        &crate::module_parse::ExtractionOptions {
+            flag_patterns: &FlagPatterns::default(),
+            mode: ExtractionMode::Standard,
+            call_facts: false,
+            flags: false,
+            component_contracts: false,
+            security,
+        },
+    )
+}
+
+#[test]
+fn the_script_walk_captures_no_security_facts_with_the_capture_off() {
+    for (path, source) in &SECURITY_SOURCES[..2] {
+        assert!(has_security_facts(&walk_with_security(path, source, true)));
+        assert!(
+            !has_security_facts(&walk_with_security(path, source, false)),
+            "{path}: the visitor skips the capture"
+        );
+    }
+}
+
+#[test]
+fn the_security_capture_changes_no_other_fact() {
+    let extra = (
+        "spawn.ts",
+        "import { execFile } from 'node:child_process';\n\
+         export async function build(req) {\n\
+           execFile('git', ['status']);\n\
+           await fetch(req.query.url);\n\
+           globalThis.audit?.log(req.body);\n\
+         }\n",
+    );
+    for (path, source) in SECURITY_SOURCES.into_iter().chain([extra]) {
+        let mut on = walk_with_security(path, source, true);
+        let mut off = walk_with_security(path, source, false);
+        if path == extra.0 {
+            assert!(!on.callee_uses.is_empty() && !on.command_invocations.is_empty());
+        }
+        for module in [&mut on, &mut off] {
+            crate::module_parse::clear_security_facts(module);
+        }
+        assert_eq!(format!("{on:?}"), format!("{off:?}"), "{path}");
+    }
 }

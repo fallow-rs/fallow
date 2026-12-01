@@ -73,6 +73,8 @@ fn dump_the_corpus_plan_for_the_oracle() {
         fallow_config::ConfigLoadOptions::default(),
     )
     .expect("the config loads");
+    let mut project = project;
+    project.config.security_facts_requested = true;
     let session = fallow_engine::session::AnalysisSession::from_config(project);
     let mut request = MutationPlanRequest::new(MutationScope::All);
     request.max_mutants = std::env::var("FALLOW_MUTATION_CORPUS_MAX")

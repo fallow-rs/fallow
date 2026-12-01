@@ -348,6 +348,7 @@ fn build_primary_extractor(
     // no-op on non-JSX files (perf: the `audit` hot path on non-React repos
     // must not regress).
     extractor.jsx_capable = source_type.is_jsx();
+    extractor.skip_security = !gates.security;
     extractor.visit_program(program);
     extractor.resolve_pending_local_export_specifiers();
 
@@ -576,6 +577,7 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
     // The retry re-parses a `.js`/`.ts` file that turned out to contain JSX, so
     // the JSX structural walk applies here too.
     extractor.jsx_capable = true;
+    extractor.skip_security = !input.gates.security;
     extractor.visit_program(&retry_return.program);
     extractor.resolve_pending_local_export_specifiers();
     let retry_total =

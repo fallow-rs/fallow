@@ -1851,6 +1851,7 @@ fn call_facts_follow_the_extraction_option() {
                     call_facts,
                     flags: true,
                     component_contracts: true,
+                    security: true,
                 },
             );
             assert_eq!(

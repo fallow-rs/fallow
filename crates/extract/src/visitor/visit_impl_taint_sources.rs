@@ -67,7 +67,7 @@ impl ModuleInfoExtractor {
         }
         // Hard breadth cap (issue #1843): never grow the module-wide binding set
         // past `MAX_TAINTED_BINDINGS_PER_MODULE`. This is the universal memory
-        // backstop: every recorder already gates on `tainted_bindings_at_capacity`
+        // backstop: every recorder already gates on `tainted_bindings_closed`
         // at entry, so in practice nothing reaches here at capacity (a re-record
         // of an existing pair is skipped by that entry guard too, not min-merged),
         // but routing every push through this check keeps the bound guaranteed
@@ -80,12 +80,13 @@ impl ModuleInfoExtractor {
         self.tainted_binding_hops.push(hop);
     }
 
-    /// Whether the module-wide tainted-binding set has reached its breadth cap.
+    /// Whether the walk records no more tainted bindings: the run reads no
+    /// security facts, or the module-wide set has reached its breadth cap.
     /// At capacity `push_tainted_binding` rejects every new pair, so the record
     /// entry points and the per-ident chain scan short-circuit instead of doing
     /// bounded-but-wasted O(n) work per subsequent declarator (issue #1843).
-    fn tainted_bindings_at_capacity(&self) -> bool {
-        self.tainted_bindings.len() >= MAX_TAINTED_BINDINGS_PER_MODULE
+    fn tainted_bindings_closed(&self) -> bool {
+        self.skip_security || self.tainted_bindings.len() >= MAX_TAINTED_BINDINGS_PER_MODULE
     }
 
     /// Record tainted-source bindings for `const <name> = <object>.<prop>` and
@@ -97,12 +98,12 @@ impl ModuleInfoExtractor {
     /// Captured at any scope (no `is_module_scope` gate): a sink inside a route
     /// handler reading a function-local source is exactly the target case.
     pub(super) fn record_tainted_source_binding(&mut self, name: &str, expr: &Expression<'_>) {
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return;
         }
         for source_path in binding_source_path_candidates(expr) {
             // At the cap each push scans the full set and records nothing.
-            if self.tainted_bindings_at_capacity() {
+            if self.tainted_bindings_closed() {
                 break;
             }
             self.push_tainted_binding(
@@ -119,7 +120,7 @@ impl ModuleInfoExtractor {
     }
 
     fn record_tainted_param_binding(&mut self, name: &str, source_path: &'static str) {
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return;
         }
         self.push_tainted_binding(
@@ -146,7 +147,7 @@ impl ModuleInfoExtractor {
     /// flows and cross-SFC-block chains are silent false negatives by design
     /// (FN-preferring, matching the #885 doctrine).
     pub(super) fn record_chained_tainted_binding(&mut self, name: &str, init: &Expression<'_>) {
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return;
         }
         let mut idents = Vec::new();
@@ -173,7 +174,7 @@ impl ModuleInfoExtractor {
         // At capacity every produced binding would be rejected by
         // `push_tainted_binding`, so skip the per-ident full-vector scan
         // entirely rather than compute a list only to drop it (issue #1843).
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -227,7 +228,7 @@ impl ModuleInfoExtractor {
         obj_pat: &ObjectPattern<'_>,
         init: &Expression<'_>,
     ) {
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return;
         }
         let Expression::Identifier(ident) = unwrap_parens(init) else {
@@ -497,7 +498,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_tainted_helper_call_binding(&mut self, name: &str, expr: &Expression<'_>) {
-        if self.tainted_bindings_at_capacity() {
+        if self.tainted_bindings_closed() {
             return;
         }
         let Expression::CallExpression(call) = unwrap_parens(expr) else {
@@ -584,7 +585,10 @@ impl ModuleInfoExtractor {
         obj_pat: &ObjectPattern<'_>,
         expr: &Expression<'_>,
     ) {
-        if self.tainted_bindings_at_capacity() {
+        if self.skip_security {
+            return;
+        }
+        if self.tainted_bindings_closed() {
             return;
         }
         let Some(source_path) = destructure_source_path(expr) else {

@@ -1304,6 +1304,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// walk so it is a no-op on non-JSX files (perf: `audit` hot path on
     /// non-React repos must not regress). Set by `parse.rs` after construction.
     pub(crate) jsx_capable: bool,
+    /// `true` when the run reads no security facts. The walk then captures
+    /// no sink sites, taint bindings, sanitizer arguments or control sites.
+    /// Set by `parse.rs` after construction.
+    pub(crate) skip_security: bool,
     /// React component definitions captured during the JSX walk. Empty unless
     /// `jsx_capable`.
     component_functions: Vec<ComponentFunction>,

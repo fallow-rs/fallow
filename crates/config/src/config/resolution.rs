@@ -246,6 +246,10 @@ pub struct ResolvedConfig {
     /// report of `fallow flags` and of the HTML `viz` output. Set before the
     /// session parses.
     pub feature_flags_requested: bool,
+    /// The run reads the security facts of the modules for a section, not
+    /// for a rule: the side-effect check of `fallow mutation` reads the sink
+    /// sites. Set before the session parses.
+    pub security_facts_requested: bool,
     /// Exact global root/slot pairs omitted from the inventory.
     pub shared_state_allowlist: Vec<[String; 2]>,
     /// Package names and package-name globs excluded from both
@@ -1090,6 +1094,7 @@ impl FallowConfig {
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
             call_facts_requested: false,
             feature_flags_requested: false,
+            security_facts_requested: false,
             shared_state_allowlist: self.shared_state_allowlist,
             ignore_dependencies: IgnoreDependencyMatcher::compile(&self.ignore_dependencies),
             ignore_binaries: IgnoreDependencyMatcher::compile(&self.ignore_binaries),
@@ -1325,6 +1330,25 @@ impl ResolvedConfig {
     #[must_use]
     pub const fn reads_feature_flags(&self) -> bool {
         self.feature_flags_requested
+    }
+
+    /// Whether the run reads the security facts of the modules
+    /// (`ModuleInfo::security_sinks` and the related fields): a security rule
+    /// is on, globally or in an override, or a section set
+    /// [`Self::security_facts_requested`].
+    ///
+    /// A run for which this is `false` does not capture the facts. The parse
+    /// cache records which entries hold them.
+    #[must_use]
+    pub fn reads_security_facts(&self) -> bool {
+        let on = |severity: crate::Severity| severity != crate::Severity::Off;
+        self.security_facts_requested
+            || on(self.rules.security_sink)
+            || on(self.rules.security_client_server_leak)
+            || self.overrides.iter().any(|overrides| {
+                overrides.rules.security_sink.is_some_and(on)
+                    || overrides.rules.security_client_server_leak.is_some_and(on)
+            })
     }
 
     /// Whether the run reads the component contracts of the modules: the

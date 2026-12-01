@@ -40,6 +40,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         .apply_to(input.combined);
     let mut extractor = ModuleInfoExtractor::new();
     extractor.sfc_script = true;
+    extractor.skip_security = !input.gates.security;
     extractor.set_top_level_is_component_body(is_template_visible_script(input.kind, input.script));
     extractor.set_template_reads_root(
         input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),

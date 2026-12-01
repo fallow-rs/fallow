@@ -600,16 +600,48 @@ fn cached_opt_to_arc<T: Clone>(cached: Option<&[T]>) -> Arc<[T]> {
 /// `function_contracts` stays `None`, so a run that reads no call facts does
 /// not pay their decode.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "flat field projection preserves the complete extraction cache contract"
-)]
 pub fn cached_to_module_opts(
     cached: &CachedModule,
     file_id: fallow_types::discover::FileId,
     need_complexity: bool,
     need_call_facts: bool,
 ) -> crate::ModuleInfo {
+    cached_to_module_read(
+        cached,
+        file_id,
+        CachedRead {
+            complexity: need_complexity,
+            call_facts: need_call_facts,
+            security: true,
+        },
+    )
+}
+
+/// The optional facts that a cache read copies into the module.
+#[derive(Clone, Copy)]
+struct CachedRead {
+    complexity: bool,
+    call_facts: bool,
+    /// Copy the security facts. A run that reads none of them does not pay
+    /// their clone, and its modules hold none, as a fresh parse of that run.
+    security: bool,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat field projection preserves the complete extraction cache contract"
+)]
+fn cached_to_module_read(
+    cached: &CachedModule,
+    file_id: fallow_types::discover::FileId,
+    read: CachedRead,
+) -> crate::ModuleInfo {
+    let CachedRead {
+        complexity: need_complexity,
+        call_facts: need_call_facts,
+        security: need_security,
+    } = read;
+    let security = need_security.then_some(cached);
     crate::ModuleInfo {
         file_id,
         exports: cached_exports_to_module(&cached.exports).into(),
@@ -669,13 +701,25 @@ pub fn cached_to_module_opts(
         directives: cached.directives.clone(),
         client_only_dynamic_import_spans: cached.client_only_dynamic_import_spans.clone(),
         env_reads: cached.env_reads.clone(),
-        security_sinks: cached.security_sinks.clone(),
-        security_sinks_skipped: cached.security_sinks_skipped,
-        security_unresolved_callee_sites: cached.security_unresolved_callee_sites.clone(),
-        inert_function_exports: cached.inert_function_exports.clone(),
-        tainted_bindings: cached.tainted_bindings.clone(),
-        sanitized_sink_args: cached.sanitized_sink_args.clone(),
-        security_control_sites: cached.security_control_sites.clone(),
+        security_sinks: security
+            .map(|c| c.security_sinks.clone())
+            .unwrap_or_default(),
+        security_sinks_skipped: security.map_or(0, |c| c.security_sinks_skipped),
+        security_unresolved_callee_sites: security
+            .map(|c| c.security_unresolved_callee_sites.clone())
+            .unwrap_or_default(),
+        inert_function_exports: security
+            .map(|c| c.inert_function_exports.clone())
+            .unwrap_or_default(),
+        tainted_bindings: security
+            .map(|c| c.tainted_bindings.clone())
+            .unwrap_or_default(),
+        sanitized_sink_args: security
+            .map(|c| c.sanitized_sink_args.clone())
+            .unwrap_or_default(),
+        security_control_sites: security
+            .map(|c| c.security_control_sites.clone())
+            .unwrap_or_default(),
         callee_uses: cached.callee_uses.clone(),
         command_invocations: cached.command_invocations.clone(),
         imported_call_sites: cached.imported_call_sites.clone().into(),
@@ -757,6 +801,7 @@ pub fn module_to_cached(
     cached.complexity_extracted = extracted.complexity;
     cached.flags_extracted = extracted.flags;
     cached.component_contracts_extracted = extracted.component_contracts;
+    cached.security_extracted = extracted.security;
     cached
 }
 
@@ -851,6 +896,7 @@ fn module_to_cached_payload(module: &crate::ModuleInfo) -> CachedModule {
         directives: module.directives.clone(),
         client_only_dynamic_import_spans: module.client_only_dynamic_import_spans.clone(),
         env_reads: module.env_reads.clone(),
+        security_extracted: false,
         security_sinks: module.security_sinks.clone(),
         security_sinks_skipped: module.security_sinks_skipped,
         security_unresolved_callee_sites: module.security_unresolved_callee_sites.clone(),
@@ -948,6 +994,7 @@ pub fn cached_hit_to_module(
     if (needs.complexity && !cached.complexity_extracted)
         || (needs.flags && !cached.flags_extracted)
         || (needs.component_contracts && !cached.component_contracts_extracted)
+        || (needs.security && !cached.security_extracted)
     {
         return None;
     }
@@ -959,7 +1006,15 @@ pub fn cached_hit_to_module(
     } else {
         None
     };
-    let mut module = cached_to_module_opts(cached, file_id, needs.complexity, false);
+    let mut module = cached_to_module_read(
+        cached,
+        file_id,
+        CachedRead {
+            complexity: needs.complexity,
+            call_facts: false,
+            security: needs.security,
+        },
+    );
     module.function_contracts = facts;
     Some(module)
 }

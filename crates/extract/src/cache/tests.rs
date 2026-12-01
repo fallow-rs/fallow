@@ -2707,6 +2707,7 @@ fn an_entry_without_call_facts_records_that_they_are_absent() {
             call_facts: false,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     );
     assert!(cached.call_facts.is_none());
@@ -2718,6 +2719,7 @@ fn an_entry_without_call_facts_records_that_they_are_absent() {
             call_facts: false,
             flags: false,
             component_contracts: false,
+            security: false,
         },
     )
     .expect("a run that reads no call facts hits the entry");
@@ -2730,7 +2732,8 @@ fn an_entry_without_call_facts_records_that_they_are_absent() {
                 complexity: false,
                 call_facts: true,
                 flags: false,
-                component_contracts: false
+                component_contracts: false,
+                security: false
             }
         )
         .is_none(),
@@ -2748,6 +2751,7 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     );
     assert!(
@@ -2764,6 +2768,7 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
             call_facts: false,
             flags: false,
             component_contracts: false,
+            security: false,
         },
     )
     .expect("hit");
@@ -2791,6 +2796,7 @@ fn a_module_with_no_call_facts_gets_an_empty_blob() {
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     );
     assert_eq!(cached.call_facts.as_deref(), Some(&[][..]));
@@ -2802,6 +2808,7 @@ fn a_module_with_no_call_facts_gets_an_empty_blob() {
             call_facts: true,
             flags: false,
             component_contracts: false,
+            security: false,
         },
     )
     .expect("an empty blob gives usable facts");
@@ -2818,6 +2825,7 @@ fn a_call_facts_blob_that_does_not_decode_is_a_miss() {
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     );
     cached.call_facts = Some(vec![0xff; 3].into_boxed_slice());
@@ -2829,7 +2837,8 @@ fn a_call_facts_blob_that_does_not_decode_is_a_miss() {
                 complexity: false,
                 call_facts: true,
                 flags: false,
-                component_contracts: false
+                component_contracts: false,
+                security: false
             }
         )
         .is_none()
@@ -2842,7 +2851,8 @@ fn a_call_facts_blob_that_does_not_decode_is_a_miss() {
                 complexity: false,
                 call_facts: false,
                 flags: false,
-                component_contracts: false
+                component_contracts: false,
+                security: false
             }
         )
         .is_some()
@@ -2862,7 +2872,8 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
             complexity: false,
             call_facts: false,
             flags: true,
-            component_contracts: true
+            component_contracts: true,
+            security: true
         }
     ));
     assert!(
@@ -2881,7 +2892,8 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
                 complexity: false,
                 call_facts: false,
                 flags: true,
-                component_contracts: true
+                component_contracts: true,
+                security: true
             }
         ),
         "an unchanged entry that gains nothing stays as it is"
@@ -2894,7 +2906,8 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
             complexity: false,
             call_facts: true,
             flags: true,
-            component_contracts: true
+            component_contracts: true,
+            security: true
         }
     ));
     let entry = store.get_by_path_only(path).expect("entry");
@@ -2906,6 +2919,7 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
             call_facts: true,
             flags: false,
             component_contracts: false,
+            security: false,
         },
     )
     .expect("facts stored");
@@ -2925,7 +2939,8 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
             complexity: false,
             call_facts: true,
             flags: true,
-            component_contracts: true
+            component_contracts: true,
+            security: true
         }
     ));
     let blob = store
@@ -2945,7 +2960,8 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
             complexity: false,
             call_facts: false,
             flags: true,
-            component_contracts: true
+            component_contracts: true,
+            security: true
         }
     ));
     assert_eq!(
@@ -2962,7 +2978,8 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
                 complexity: true,
                 call_facts: false,
                 flags: true,
-                component_contracts: true
+                component_contracts: true,
+                security: true
             }
         ),
         "a run that adds complexity rewrites the entry"
@@ -3166,4 +3183,47 @@ fn cache_load_refuses_a_module_with_malformed_line_offsets() {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn a_run_without_security_facts_keeps_the_stored_facts() {
+    let module = parse_from_content(
+        FileId(0),
+        Path::new("src/app.ts"),
+        "import { exec } from 'node:child_process';\nexport function run(req) { exec(req.query.cmd); }\n",
+    );
+    assert!(!module.security_sinks.is_empty());
+    let path = Path::new("/project/src/app.ts");
+    let needs = |security: bool| crate::ParseNeeds {
+        complexity: !security,
+        call_facts: false,
+        flags: false,
+        component_contracts: false,
+        security,
+    };
+    let mut store = CacheStore::new(Path::new("/project"));
+    assert!(store.record_module(path, &module, fingerprint(), needs(true)));
+
+    let mut blind = module.clone();
+    blind.security_sinks = Vec::new();
+    let moved = fallow_types::source_fingerprint::SourceFingerprint::new(11, 20);
+    assert!(
+        store.record_module(path, &blind, moved, needs(false)),
+        "a run that adds complexity rewrites the entry"
+    );
+    let entry = store.get_by_path_only(path).expect("entry");
+    assert!(entry.complexity_extracted);
+    assert!(entry.security_extracted);
+    assert_eq!(
+        format!("{:?}", entry.security_sinks),
+        format!("{:?}", module.security_sinks)
+    );
+
+    let restored = cached_hit_to_module(entry, FileId(0), needs(true)).expect("facts stored");
+    assert_eq!(
+        format!("{:?}", restored.security_sinks),
+        format!("{:?}", module.security_sinks)
+    );
+    let without = cached_hit_to_module(entry, FileId(0), needs(false)).expect("hit");
+    assert!(without.security_sinks.is_empty());
 }

@@ -70,6 +70,7 @@ fn warm_metadata_cache_reports_source_that_becomes_unreadable() {
                 call_facts: true,
                 flags: true,
                 component_contracts: true,
+                security: true,
             },
         ),
     );
@@ -167,6 +168,7 @@ fn warm_metadata_cache_misses_an_equal_length_rewrite_with_a_restored_mtime() {
                 call_facts: true,
                 flags: true,
                 component_contracts: true,
+                security: true,
             },
         ),
     );
@@ -246,6 +248,7 @@ fn cache_roundtrip() {
         complexity_extracted: false,
         flags_extracted: true,
         component_contracts_extracted: true,
+        security_extracted: true,
         flag_uses: vec![],
         flag_registry_facts: None,
         class_heritage: vec![],
@@ -436,6 +439,7 @@ fn incremental_with_cache_all_hits() {
                         call_facts: true,
                         flags: true,
                         component_contracts: true,
+                        security: true,
                     },
                 ),
             );
@@ -468,6 +472,7 @@ fn incremental_results_identical() {
                         call_facts: true,
                         flags: true,
                         component_contracts: true,
+                        security: true,
                     },
                 ),
             );
@@ -553,6 +558,7 @@ fn incremental_cache_prune_stale_entries() {
         complexity_extracted: false,
         flags_extracted: true,
         component_contracts_extracted: true,
+        security_extracted: true,
         flag_uses: vec![],
         flag_registry_facts: None,
         class_heritage: vec![],
@@ -750,6 +756,7 @@ fn retain_paths_keeps_entries_for_files_that_still_exist() {
                     call_facts: true,
                     flags: true,
                     component_contracts: true,
+                    security: true,
                 },
             ),
         );

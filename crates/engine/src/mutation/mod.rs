@@ -598,6 +598,10 @@ pub fn plan_mutations_for_session_with(
     request: &MutationPlanRequest,
     skip_components: impl FnOnce(&MutationPlan) -> bool,
 ) -> Result<MutationPlan, MutationPlanError> {
+    debug_assert!(
+        session.config().reads_security_facts(),
+        "a mutation plan reads the sink sites and needs `security_facts_requested` before the session parses"
+    );
     let artifacts = session.analyze_dead_code_with_artifacts(true, true)?;
     let graph = artifacts
         .graph

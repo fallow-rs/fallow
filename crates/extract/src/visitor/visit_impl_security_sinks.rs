@@ -844,6 +844,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn capture_security_call_sites(&mut self, expr: &CallExpression<'_>) {
+        if self.skip_security {
+            return;
+        }
         self.capture_redos_regex_sink(expr);
         self.capture_declarative_validation_control(expr);
         self.capture_call_sink(expr);
@@ -1090,6 +1093,9 @@ impl ModuleInfoExtractor {
     /// `NewExpression`, so the visitor calls this hook apart from the call
     /// hook. Both read the same [`CanonicalCall`].
     pub(super) fn capture_new_expression_sink(&mut self, expr: &NewExpression<'_>) {
+        if self.skip_security {
+            return;
+        }
         let Some(call) =
             self.canonical_call(&expr.callee, &expr.arguments, CallForm::New, expr.span)
         else {
@@ -1145,6 +1151,9 @@ impl ModuleInfoExtractor {
         expr: &Expression<'_>,
         span: Span,
     ) {
+        if self.skip_security {
+            return;
+        }
         if !is_token_like_security_name(context_name)
             || !super::expression_contains_math_random_call(expr)
         {
@@ -1177,6 +1186,9 @@ impl ModuleInfoExtractor {
         expr: &Expression<'_>,
         span: Span,
     ) {
+        if self.skip_security {
+            return;
+        }
         let Some(value) = static_string_literal_value(expr) else {
             return;
         };
@@ -1210,6 +1222,9 @@ impl ModuleInfoExtractor {
     /// security signal. A target whose object cannot be flattened increments
     /// the blind-spot counter.
     pub(super) fn capture_member_assign_sink(&mut self, expr: &AssignmentExpression<'_>) {
+        if self.skip_security {
+            return;
+        }
         let callee_path = match &expr.left {
             AssignmentTarget::StaticMemberExpression(member) => self
                 .script_element_assign_path(&member.object, member.property.name.as_str())
@@ -1697,6 +1712,9 @@ impl ModuleInfoExtractor {
     /// Capture a tagged-template sink site (e.g. ``sql`...${x}...` ``). Only
     /// templates with at least one substitution are captured.
     pub(super) fn capture_tagged_template_sink(&mut self, expr: &TaggedTemplateExpression<'_>) {
+        if self.skip_security {
+            return;
+        }
         if expr.quasi.expressions.is_empty() {
             return;
         }
@@ -1737,6 +1755,9 @@ impl ModuleInfoExtractor {
     /// value are captured; the empty `{}` form yields no expression and is
     /// skipped without an explicit arm.
     pub(super) fn capture_jsx_attr_sink(&mut self, attr: &JSXAttribute<'_>) {
+        if self.skip_security {
+            return;
+        }
         let JSXAttributeName::Identifier(name) = &attr.name else {
             return;
         };
@@ -1755,6 +1776,9 @@ impl ModuleInfoExtractor {
     /// (`<div {...{ dangerouslySetInnerHTML: x }} />`) or a local bound to one
     /// (`<div {...props} />`). The spread is the same as writing the props.
     pub(super) fn capture_jsx_spread_sink(&mut self, spread: &JSXSpreadAttribute<'_>) {
+        if self.skip_security {
+            return;
+        }
         match unwrap_parens(&spread.argument) {
             Expression::ObjectExpression(obj) => {
                 for prop in &obj.properties {
