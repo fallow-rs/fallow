@@ -6,6 +6,7 @@ use oxc_ast::ast::*;
 use rustc_hash::FxHashSet;
 
 use super::super::{ModuleInfoExtractor, SemanticFact};
+use super::unwrap_static_expr;
 use super::visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 use super::visit_source_paths::join_member_path;
 use crate::js_text::JsText;
@@ -59,6 +60,7 @@ pub(super) fn receiver_root_span(expr: &Expression<'_>) -> Option<oxc_span::Span
             Expression::ComputedMemberExpression(member) => &member.object,
             Expression::PrivateFieldExpression(member) => &member.object,
             Expression::CallExpression(call) => &call.callee,
+            Expression::NewExpression(new_expr) => &new_expr.callee,
             Expression::ChainExpression(chain) => match &chain.expression {
                 ChainElement::CallExpression(call) => &call.callee,
                 ChainElement::StaticMemberExpression(member) => &member.object,
@@ -125,10 +127,15 @@ fn member_chain_name(expr: &Expression<'_>, allow_call_arguments: bool) -> Optio
                 links.push(ChainLink::Call);
                 current = &call.callee;
             }
-            Expression::NewExpression(new_expr) => match &new_expr.callee {
-                Expression::Identifier(callee) => break callee.name.as_str(),
-                _ => return None,
-            },
+            Expression::NewExpression(new_expr) => {
+                let callee = unwrap_static_expr(&new_expr.callee);
+                match callee {
+                    Expression::Identifier(_) | Expression::StaticMemberExpression(_) => {
+                        current = callee;
+                    }
+                    _ => return None,
+                }
+            }
             Expression::ChainExpression(chain) => match &chain.expression {
                 ChainElement::CallExpression(call) if is_call_link(call) => {
                     links.push(ChainLink::Call);
