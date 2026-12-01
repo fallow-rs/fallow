@@ -370,6 +370,7 @@ mod tests {
             call_facts,
             flags: false,
             component_contracts: false,
+            security: false,
         }
     }
     use fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS;

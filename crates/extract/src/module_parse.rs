@@ -23,6 +23,9 @@ pub struct ExtractionOptions<'a> {
     /// Collect the component contracts (`ModuleInfo::component_contracts`).
     /// Off gives `component_contracts: None`.
     pub component_contracts: bool,
+    /// Capture the security facts (`ModuleInfo::security_sinks` and the
+    /// related fields). Off gives empty security facts.
+    pub security: bool,
 }
 
 impl ExtractionOptions<'_> {
@@ -31,6 +34,7 @@ impl ExtractionOptions<'_> {
             mode: self.mode,
             call_facts: self.call_facts,
             component_contracts: self.component_contracts,
+            security: self.security,
         }
     }
 }
@@ -42,6 +46,7 @@ pub struct ExtractionGates {
     pub mode: fallow_types::shared_state::ExtractionMode,
     pub call_facts: bool,
     pub component_contracts: bool,
+    pub security: bool,
 }
 
 #[cfg(test)]
@@ -51,6 +56,7 @@ impl ExtractionGates {
         mode: fallow_types::shared_state::ExtractionMode::Standard,
         call_facts: true,
         component_contracts: true,
+        security: true,
     };
 }
 
@@ -105,6 +111,7 @@ pub fn parse_source_to_module_with_flags(
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     )
 }
@@ -140,7 +147,24 @@ pub fn parse_source_without_bom(
         // The HTML host collects its template contracts outside the gate.
         module.component_contracts = None;
     }
+    if !options.security {
+        // Template expressions and HTML inline scripts capture sinks with an
+        // extractor that does not read the gate.
+        clear_security_facts(&mut module);
+    }
     module
+}
+
+/// Drop the security facts of `module`, so that a run without a security
+/// reader holds none of them in memory and a cache hit equals a fresh parse.
+pub fn clear_security_facts(module: &mut ModuleInfo) {
+    module.security_sinks = Vec::new();
+    module.security_sinks_skipped = 0;
+    module.security_unresolved_callee_sites = Vec::new();
+    module.inert_function_exports = Vec::new();
+    module.tainted_bindings = Vec::new();
+    module.sanitized_sink_args = Vec::new();
+    module.security_control_sites = Vec::new();
 }
 
 fn parse_source_bounded(
@@ -198,6 +222,7 @@ pub fn parse_source_to_module_with_mode(
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     )
 }

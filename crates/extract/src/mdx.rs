@@ -622,6 +622,7 @@ fn parse_statement_body(
     let parser_return = Parser::new(&allocator, &extraction.body, SourceType::tsx()).parse();
     let accepted = !parser_return.fatal_error && parser_return.diagnostics.is_empty();
     let mut extractor = ModuleInfoExtractor::new();
+    extractor.skip_security = !gates.security;
     extractor.visit_program(&parser_return.program);
     crate::parse::compute_semantic_usage_for_extractor_with_mode(
         &parser_return.program,

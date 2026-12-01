@@ -109,6 +109,9 @@ impl ModuleInfoExtractor {
     /// Record comparison syntax for verification, without claiming URL provenance
     /// or that this branch protects a particular input or sink.
     pub(super) fn capture_origin_guard_observation(&mut self, statement: &IfStatement<'_>) {
+        if self.skip_security {
+            return;
+        }
         let Expression::BinaryExpression(comparison) = unwrap_static_expr(&statement.test) else {
             return;
         };
@@ -158,6 +161,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn capture_declarative_validation_control(&mut self, expr: &CallExpression<'_>) {
+        if self.skip_security {
+            return;
+        }
         let Some(callee_path) = self
             .canonical_call(&expr.callee, &expr.arguments, CallForm::Call, expr.span)
             .map(|call| call.path)
@@ -200,6 +206,9 @@ impl ModuleInfoExtractor {
         &mut self,
         expr: &NewExpression<'_>,
     ) {
+        if self.skip_security {
+            return;
+        }
         let Some(call) =
             self.canonical_call(&expr.callee, &expr.arguments, CallForm::New, expr.span)
         else {

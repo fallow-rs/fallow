@@ -28,6 +28,7 @@ pub fn parse_needs(
         call_facts: config.reads_call_facts(),
         flags: config.reads_feature_flags(),
         component_contracts: config.reads_component_contracts(),
+        security: config.reads_security_facts(),
     }
 }
 

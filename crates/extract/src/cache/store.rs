@@ -19,6 +19,22 @@ use super::types::{
     EVICTION_TARGET_BPS, EVICTION_TRIGGER_BPS,
 };
 
+/// Copy the security facts of `from` into `to`, for a rewrite by a run that
+/// did not capture them.
+fn copy_security_facts(to: &mut CachedModule, from: &CachedModule) {
+    to.security_sinks.clone_from(&from.security_sinks);
+    to.security_sinks_skipped = from.security_sinks_skipped;
+    to.security_unresolved_callee_sites
+        .clone_from(&from.security_unresolved_callee_sites);
+    to.inert_function_exports
+        .clone_from(&from.inert_function_exports);
+    to.tainted_bindings.clone_from(&from.tainted_bindings);
+    to.sanitized_sink_args.clone_from(&from.sanitized_sink_args);
+    to.security_control_sites
+        .clone_from(&from.security_control_sites);
+    to.security_extracted = true;
+}
+
 /// True when the line offsets of `module` are empty, as for a module with
 /// no position data, or have the shape that
 /// [`fallow_types::extract::compute_line_offsets`] gives: a first offset of
@@ -591,8 +607,8 @@ impl CacheStore {
     ///
     /// An entry whose content hash still matches is rewritten only when its
     /// metadata fingerprint moved or when this run adds an optional fact
-    /// (complexity, call facts, feature flags, component contracts) that the
-    /// entry lacks. A rewrite keeps each optional fact that an earlier run
+    /// (complexity, call facts, feature flags, component contracts, security
+    /// facts) that the entry lacks. A rewrite keeps each optional fact that an earlier run
     /// stored and this run did not extract: a module of such a run has none
     /// of them by design, so a copy would strip the entry and make each later
     /// run that reads them parse the file again.
@@ -615,6 +631,7 @@ impl CacheStore {
             call_facts: cached.call_facts.is_some(),
             flags: cached.flags_extracted,
             component_contracts: cached.component_contracts_extracted,
+            security: cached.security_extracted,
         };
         if stored.covers(needs) {
             return cached.source_fingerprint() != fingerprint
@@ -640,6 +657,9 @@ impl CacheStore {
                 .component_contracts
                 .clone_from(&cached.component_contracts);
             refreshed.component_contracts_extracted = true;
+        }
+        if !needs.security && stored.security {
+            copy_security_facts(&mut refreshed, cached);
         }
         self.insert(path, refreshed);
         true

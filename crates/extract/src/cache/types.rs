@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 512;
+pub(super) const CACHE_VERSION: u32 = 513;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -259,6 +259,11 @@ pub struct CachedModule {
     /// round-trips so the `client-server-leak` rule reports the read line on
     /// warm-cache loads.
     pub env_reads: Vec<fallow_types::extract::EnvRead>,
+    /// Whether the run that wrote the entry captured the security facts
+    /// (`security_sinks` through `security_control_sites`). When `false`,
+    /// those fields are empty because the capture did not run, and a run
+    /// that reads them parses the file again.
+    pub security_extracted: bool,
     /// Captured security sink sites (category-blind). Round-trips through the
     /// cache so the catalogue-driven `tainted_sink` detector sees sinks on
     /// warm-cache loads.

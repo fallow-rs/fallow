@@ -1668,6 +1668,7 @@ fn cache_round_trip(c: &mut Criterion) {
                         call_facts: false,
                         flags: true,
                         component_contracts: true,
+                        security: true,
                     },
                 );
                 std::hint::black_box(cached_to_module(&cached, FileId(0)))

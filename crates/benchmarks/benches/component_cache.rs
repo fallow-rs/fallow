@@ -339,6 +339,7 @@ fn create_cache_fixture() -> CacheFixture {
                 call_facts: false,
                 flags: true,
                 component_contracts: true,
+                security: true,
             },
         ));
         paths.push(path);

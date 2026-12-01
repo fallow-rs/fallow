@@ -629,6 +629,9 @@ impl ModuleInfoExtractor {
         program: &Program<'_>,
     ) {
         walk::walk_program(self, program);
+        if self.skip_security {
+            return;
+        }
         let mut dropped = vec![false; self.security_sinks.len()];
         self.mark_inert_callee_sinks(program, &mut dropped);
         if !dropped.contains(&true) {

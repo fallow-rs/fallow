@@ -24,8 +24,11 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn session(root: &Path) -> AnalysisSession {
-    AnalysisSession::load_with_config(root, None, |config| config.no_cache = true)
-        .expect("fixture loads")
+    AnalysisSession::load_with_config(root, None, |config| {
+        config.no_cache = true;
+        config.security_facts_requested = true;
+    })
+    .expect("fixture loads")
 }
 
 /// Runs the analysis one time and plans each request against it.

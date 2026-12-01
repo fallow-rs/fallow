@@ -824,6 +824,7 @@ fn analyze_astro_frontmatter(
         .with_options(crate::parse_options::astro_frontmatter_parse_options())
         .parse();
     let mut extractor = ModuleInfoExtractor::new();
+    extractor.skip_security = !gates.security;
     extractor.set_top_level_is_component_body(true);
     extractor.set_template_reads_root(true);
     extractor.visit_program(&parser_return.program);

@@ -241,6 +241,9 @@ fn load_session(
         crate::run::resolve_programmatic_run(analysis, &crate::run::ProgrammaticEntry::Mutation)?;
     let dead_code = crate::run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?;
     crate::run::open_session_adjusted(&dead_code, |config| {
+        // The plan drops a mutant in a top-level side-effect sink, so it
+        // reads the sink sites.
+        config.security_facts_requested = true;
         // The `constant-parameter` hint of a `negate-condition` survivor reads
         // the findings of this rule, so the analysis of a mutation run
         // computes them even when the project leaves the rule off. A mutation

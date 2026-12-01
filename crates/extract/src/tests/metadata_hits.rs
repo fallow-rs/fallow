@@ -11,6 +11,7 @@ const NO_FACTS: ParseNeeds = ParseNeeds {
     call_facts: false,
     flags: false,
     component_contracts: false,
+    security: false,
 };
 
 fn source_file(root: &std::path::Path, name: &str, source: &str) -> DiscoveredFile {
@@ -44,6 +45,7 @@ fn second_parse(
         ParseNeeds {
             flags: true,
             component_contracts: true,
+            security: true,
             ..NO_FACTS
         },
     );

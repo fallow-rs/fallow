@@ -212,6 +212,9 @@ pub struct ParseNeeds {
     /// The component contract facts (`ModuleInfo::component_contracts`), for
     /// the `absent-component-prop` rule.
     pub component_contracts: bool,
+    /// The security facts (`ModuleInfo::security_sinks` and the related
+    /// fields), for the security rules.
+    pub security: bool,
 }
 
 impl ParseNeeds {
@@ -222,6 +225,7 @@ impl ParseNeeds {
         call_facts: true,
         flags: true,
         component_contracts: true,
+        security: true,
     };
 
     /// Whether a parse that collected the facts of `self` gives every fact
@@ -232,6 +236,7 @@ impl ParseNeeds {
             && (self.call_facts || !needs.call_facts)
             && (self.flags || !needs.flags)
             && (self.component_contracts || !needs.component_contracts)
+            && (self.security || !needs.security)
     }
 }
 
@@ -292,6 +297,7 @@ pub fn parse_all_files_cancellable(
             call_facts: false,
             flags: true,
             component_contracts: true,
+            security: true,
         },
         cancellation,
         flag_patterns,
@@ -556,6 +562,7 @@ fn parse_single_file_cached(
             call_facts: needs.call_facts,
             flags: needs.flags,
             component_contracts: needs.component_contracts,
+            security: needs.security,
         },
     );
     let parse_cpu_nanos = u64::try_from(parse_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
@@ -583,6 +590,7 @@ pub fn parse_single_file(file: &DiscoveredFile) -> Option<ModuleInfo> {
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     ))
 }
@@ -604,6 +612,7 @@ pub fn parse_from_content(file_id: FileId, path: &Path, content: &str) -> Module
             call_facts: true,
             flags: true,
             component_contracts: true,
+            security: true,
         },
     )
 }

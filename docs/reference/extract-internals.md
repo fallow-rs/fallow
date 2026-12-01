@@ -530,16 +530,18 @@ A consumer of these facts reads them together with other facts:
   side effects as a template host too.
 
 
-### Optional scans: feature flags and component contracts
+### Optional scans: feature flags, component contracts and security facts
 
-Two more scans run only for a reader. `ParseNeeds` names each optional fact
-(complexity, call facts, feature flags, component contracts), and the engine
+Three more scans run only for a reader. `ParseNeeds` names each optional fact
+(complexity, call facts, feature flags, component contracts, security facts),
+and the engine
 builds it from the config in `session_parse::parse_needs`:
 
 | Fact | Module fields | Reader | Config predicate |
 |---|---|---|---|
 | Feature flags | `flag_uses`, `flag_registry_facts` | `fallow flags`, the flags API and MCP tool, `viz --format html` | `reads_feature_flags`, set by `feature_flags_requested` |
 | Component contracts | `component_contracts` | `absent-component-prop` (off by default) | `reads_component_contracts`, the rule globally or in an override |
+| Security facts | `security_sinks`, `security_sinks_skipped`, `security_unresolved_callee_sites`, `inert_function_exports`, `tainted_bindings`, `sanitized_sink_args`, `security_control_sites` | `fallow security`, `viz --format html`, the side-effect check of `fallow mutation` | `reads_security_facts`, a security rule globally or in an override, or `security_facts_requested` |
 
 A surface that reports feature flags sets `feature_flags_requested` before
 the session parses. The engine flag entry points assert this in debug
@@ -549,8 +551,17 @@ script host, and the template contract scans of Vue, Svelte and Glimmer.
 `parse_source_without_bom` clears `component_contracts`, because the HTML
 host collects its template contracts outside the gate.
 
-`CachedModule.flags_extracted` and `CachedModule.component_contracts_extracted`
-record whether the writer ran each scan. `cached_hit_to_module` refuses an
+When the security facts are off, the primary walk, the JSX retry, the Vue and
+Svelte script blocks, the Astro frontmatter and MDX set
+`ModuleInfoExtractor::skip_security`. The walk then captures no sink sites,
+taint bindings, sanitizer arguments or control sites, and it skips the inert
+callee pass. Template expressions and HTML inline scripts still capture sinks,
+so `parse_source_without_bom` clears every security field. The mutation plan
+reads the sink sites, so its session sets `security_facts_requested` and the
+plan asserts this in debug builds.
+
+`CachedModule.flags_extracted`, `CachedModule.component_contracts_extracted`
+and `CachedModule.security_extracted` record whether the writer ran each scan. `cached_hit_to_module` refuses an
 entry that lacks a fact of the run, and `record_module` keeps the facts that
 an earlier run stored and the current run did not extract. The warm parse
 store compares the full `ParseNeeds` with `ParseNeeds::covers`.
