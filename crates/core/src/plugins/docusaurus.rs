@@ -46,15 +46,42 @@ const TOOLING_DEPENDENCIES: &[&str] = &[
     "@docusaurus/theme-classic",
 ];
 
-/// Virtual module prefixes provided by Docusaurus at build time.
-/// These are resolved by the Docusaurus bundler and should not be
-/// flagged as unlisted dependencies.
+/// Module names that the Docusaurus bundler aliases at build time. An import
+/// of one of these is not an unlisted dependency.
+///
+/// `@docusaurus/core` aliases one `@docusaurus/<name>` per file in its
+/// `lib/client/exports` directory. Other names in the `@docusaurus/` scope,
+/// such as `@docusaurus/theme-common` and `@docusaurus/types`, are npm
+/// packages that a site must list. The list is the union of Docusaurus 2.0
+/// to 3.10. Each client entry ends with `/`: `matches_virtual_prefix` then
+/// matches the bare module and its subpaths, not a longer package name such
+/// as `@docusaurus/routerx`.
 const VIRTUAL_MODULE_PREFIXES: &[&str] = &[
     "@theme/",
     "@theme-original/",
-    "@docusaurus/",
+    "@theme-init/",
     "@site/",
     "@generated/",
+    "@docusaurus/BrowserOnly/",
+    "@docusaurus/ComponentCreator/",
+    "@docusaurus/constants/",
+    "@docusaurus/ErrorBoundary/",
+    "@docusaurus/ExecutionEnvironment/",
+    "@docusaurus/Head/",
+    "@docusaurus/Interpolate/",
+    "@docusaurus/isInternalUrl/",
+    "@docusaurus/Link/",
+    "@docusaurus/Noop/",
+    "@docusaurus/renderRoutes/",
+    "@docusaurus/router/",
+    "@docusaurus/Translate/",
+    "@docusaurus/useBaseUrl/",
+    "@docusaurus/useBrokenLinks/",
+    "@docusaurus/useDocusaurusContext/",
+    "@docusaurus/useGlobalData/",
+    "@docusaurus/useIsBrowser/",
+    "@docusaurus/useIsomorphicLayoutEffect/",
+    "@docusaurus/useRouteContext/",
 ];
 
 const DEFAULT_EXPORTS: &[&str] = &["default"];
@@ -891,6 +918,41 @@ mod tests {
             .entry_patterns
             .iter()
             .any(|entry_pattern| entry_pattern.pattern == pattern)
+    }
+
+    fn is_virtual(spec: &str) -> bool {
+        DocusaurusPlugin
+            .virtual_module_prefixes()
+            .iter()
+            .any(|prefix| crate::analyze::matches_virtual_prefix(prefix, spec))
+    }
+
+    #[test]
+    fn virtual_prefixes_cover_client_modules_and_not_scope_packages() {
+        for spec in [
+            "@docusaurus/Link",
+            "@docusaurus/router",
+            "@docusaurus/useBaseUrl",
+            "@docusaurus/ExecutionEnvironment",
+            "@theme-init/Footer",
+        ] {
+            assert!(is_virtual(spec), "{spec} is a Docusaurus client module");
+        }
+        for spec in [
+            "@docusaurus/theme-common",
+            "@docusaurus/types",
+            "@docusaurus/plugin-ideal-image",
+            "@docusaurus/routerx",
+            "@docusaurus/Linked",
+        ] {
+            assert!(!is_virtual(spec), "{spec} is an npm package name");
+        }
+        for prefix in VIRTUAL_MODULE_PREFIXES {
+            assert!(
+                prefix.ends_with('/'),
+                "{prefix} without a trailing slash also matches longer package names"
+            );
+        }
     }
 
     fn has_used_export_rule(result: &PluginResult, pattern: &str) -> bool {

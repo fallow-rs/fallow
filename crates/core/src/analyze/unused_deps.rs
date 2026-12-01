@@ -44,11 +44,11 @@ use workspace_scope::{collect_unlisted_dependencies, drop_workspace_ignored};
 /// Return `true` if a virtual-module `prefix` from the active plugin set covers
 /// `spec`. Two shapes are recognised:
 ///
-/// - **Plain prefix match** (`@docusaurus/`, `@theme/`, `#imports`, `$app/`):
+/// - **Plain prefix match** (`@theme/`, `#imports`, `$app/`):
 ///   any specifier that `starts_with(prefix)` is covered. This handles the
 ///   common case where a plugin registers an entire namespace.
-/// - **Trailing-slash exact-bare match** (`ember/`): the bare specifier `ember`
-///   also matches (via the second branch's `strip_suffix('/')` shortcut),
+/// - **Trailing-slash exact-bare match** (`ember/`, `@docusaurus/Link/`): the
+///   bare `ember` also matches (via the `strip_suffix('/')` shortcut),
 ///   while real npm packages like `ember-cli` and `ember-data` deliberately
 ///   do not. A no-slash entry would prefix-match them and silence legitimate
 ///   missing-dep reports.
