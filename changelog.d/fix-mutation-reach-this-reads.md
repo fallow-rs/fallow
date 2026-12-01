@@ -1,4 +1,0 @@
-### Fixed
-
-- **`fallow mutation --reach-selection` keeps a test file whose run can read a changed export through `this`.** A call of a member of a namespace import (`ns.run()`) gives the module object to the function as `this`, so `this.c` in that function reads the export `c`. The rule counted the call only as a read of `run`, so a new or changed export `c` could drop a test file that reads it, which gave a false survivor. The rule now counts `this` in each function that ran and that can be the called member. It also counts `this` outside each function (`exports` in a CommonJS output of the TypeScript compiler) and an import of a load function under another name (`import { createRequire as load } from 'node:module'`) as code that reads each export. The dry-run cache format goes to version 6.
-  (Refs [#5524](https://github.com/fallow-rs/fallow/issues/5524))

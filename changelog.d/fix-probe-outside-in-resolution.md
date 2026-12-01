@@ -1,6 +1,0 @@
-### Fixed
-
-- **A shell helper path that leaves the project and comes back is not followed.** A path such as `../other/../app/scripts/build.sh`, or a `cd` to such a directory, was followed only when `../other` existed. The step-by-step check applies to a path with a `..` step: each step must now stay inside the project root, so the answer no longer depends on an entry outside the project. A path without `..` in its text is checked where it ends.
-- **A tsconfig reference that leaves the project and comes back is not a workspace.** A `references` entry such as `../other/../app/pkg` became a workspace only when `../other` existed. Each step of a reference must now stay inside the project root.
-- **Override analysis reads lockfiles only inside the project.** A `pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `bun.lock`, `bun.lockb`, `yarn.lock` or `pnpm-workspace.yaml` at the root that links out of the project now counts as missing, whether its target exists or not. The read itself must stay inside the project scope.
-- **Catalog analysis reads `pnpm-workspace.yaml` only inside the project.** A `pnpm-workspace.yaml` of the root or of a nested pnpm project that links out of the project is no longer read for catalog entries or catalog overrides, so a catalog in a file outside the project gives no finding.
