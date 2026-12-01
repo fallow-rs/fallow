@@ -44,11 +44,10 @@ pub struct ShareProbes {
 }
 
 impl ShareProbes {
-    /// Joins the probes of `shares` into one share. A recheck of failed
-    /// files replaces their probes with `recheck`.
-    pub(super) fn joined(shares: Vec<Self>, recheck: Option<Self>) -> Self {
+    /// A companion can share module state across its batches.
+    pub(super) fn joined(shares: Vec<Self>) -> Self {
         let mut joined = Self::default();
-        for share in shares.into_iter().chain(recheck) {
+        for share in shares {
             joined.files.extend(share.files);
             joined.statics.extend(share.statics);
             for (file, probes) in share.entered {
@@ -59,6 +58,22 @@ impl ShareProbes {
         joined.files.sort_unstable();
         joined.files.dedup();
         joined
+    }
+
+    /// Rechecked files take their probes and completion status from the serial run.
+    /// Each other file retains the static probes of its original companion.
+    pub(super) fn after_recheck(mut shares: Vec<Self>, recheck: Self) -> Vec<Self> {
+        let replaced: FxHashSet<_> = recheck.files.iter().collect();
+        for share in &mut shares {
+            share.files.retain(|file| !replaced.contains(file));
+            share.entered.retain(|file, _| !replaced.contains(file));
+            share.failed.retain(|file| !replaced.contains(file));
+        }
+        shares.retain(|share| !share.files.is_empty());
+        if !recheck.files.is_empty() {
+            shares.push(recheck);
+        }
+        shares
     }
 }
 

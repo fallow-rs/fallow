@@ -9,7 +9,8 @@ import { CHILD_ENV, escapeRegExp, readOverlay, realPath, takeChildEnv } from "./
 
 // The bun-test adapter starts one `bun test` process for each test file with
 // `--preload` of this file. It runs before the test file loads.
-const overlay = readOverlay(takeChildEnv(CHILD_ENV.overlay));
+const overlayPath = takeChildEnv(CHILD_ENV.overlay);
+const overlay = readOverlay(overlayPath);
 const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
 const loaded = new Set();
@@ -41,6 +42,7 @@ if (overlayPaths.length > 0) {
 // A Bun hook gets no test context. The adapter joins the lines to the test
 // results by their order.
 installChildHooks({
+  overlayPath,
   active,
   beforeEach,
   afterEach,

@@ -1,3 +1,6 @@
+import { appendFileSync } from "node:fs";
+
+import { tailProbesPath } from "./child.mjs";
 import { installFallowMutation } from "./global.mjs";
 
 /**
@@ -15,10 +18,23 @@ import { installFallowMutation } from "./global.mjs";
  * test starts: `startTest()` runs before each test, and the hits that
  * `finishTest()` gives join the hits of the test.
  */
-export const installChildHooks = ({ active, beforeEach, afterEach, report, children = null }) => {
+export const installChildHooks = ({
+  active,
+  overlayPath,
+  beforeEach,
+  afterEach,
+  report,
+  children = null,
+}) => {
   const mutation = installFallowMutation();
   mutation.startFile();
   mutation.setActive(active);
+  const reported = new Set();
+  const reportLateProbe = (id) => {
+    if (reported.has(id)) return;
+    appendFileSync(tailProbesPath(overlayPath), `${id}\n`);
+    reported.add(id);
+  };
   let running = 0;
   let overlap = false;
 
@@ -33,7 +49,9 @@ export const installChildHooks = ({ active, beforeEach, afterEach, report, child
   // parameter as a hook that waits for a `done` callback.
   afterEach((...args) => {
     running = Math.max(0, running - 1);
-    const { hits, staticHits } = mutation.finishTest();
+    // Setup is already in the first test report. After that report a probe
+    // can fire in teardown or a timer without another hook to flush it.
+    const { hits, staticHits } = mutation.finishTest(active === null ? reportLateProbe : null);
     const childHits = children?.finishTest() ?? [];
     report(
       { hits: [...new Set([...hits, ...childHits])], static_hits: staticHits, overlap },

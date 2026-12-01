@@ -53,7 +53,7 @@ export const childRunnerSuite = ({
         config_path: null,
         run_dir: project.runDir,
         path_map: project.pathMap,
-        options: { env: {} },
+        options: { env: { FALLOW_FIXTURE_REACH_PROBES: "1" } },
       });
       dryRun = await request({ type: "dry_run", test_files: [FILE] });
     });
@@ -139,6 +139,12 @@ export const childRunnerSuite = ({
       assert.deepEqual(dryRun.unloaded_paths, ["src/faults.ts", "src/unused.ts"]);
       assert.deepEqual(dryRun.unhandled_errors, []);
       assert.ok(dryRun.file_setup_ms[FILE] >= 0, JSON.stringify(dryRun.file_setup_ms));
+    });
+
+    test("setup and final cleanup probes belong only to the file that ran them", async () => {
+      const result = await request({ type: "dry_run", test_files: [FILE, FAULTS] });
+      assert.deepEqual(result.file_hits, { [FILE]: ["rsetup", "rtail"] });
+      assert.deepEqual(result.static_hits, ["m3", "m7"]);
     });
 
     test("a mutant that a test detects is killed", async () => {

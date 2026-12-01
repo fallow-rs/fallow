@@ -119,11 +119,11 @@ pub(super) struct ShareFacts {
     /// The wall time of the dry run of the share.
     pub(super) took: Duration,
     /// The probe ids of the share, in a run with reach selection.
-    pub(super) probes: ShareProbes,
+    pub(super) probes: Vec<ShareProbes>,
 }
 
 impl ShareFacts {
-    fn of(files: &[String], dry: &DryRunResult, took: Duration, probes: ShareProbes) -> Self {
+    fn of(files: &[String], dry: &DryRunResult, took: Duration, probes: Vec<ShareProbes>) -> Self {
         Self {
             files: files.to_vec(),
             static_hits: dry.static_hits.clone(),
@@ -144,7 +144,8 @@ pub(super) struct DryPhase {
     /// of each file. The timeout of a later dry run scales with it.
     pub(super) serial: Duration,
     /// The facts of each share. A recheck of failed files gives one share
-    /// of each file with the merged facts.
+    /// of each file with the merged facts. Its probes keep the original
+    /// share of each passing file and add one share for the rechecked files.
     pub(super) shares: Vec<ShareFacts>,
     /// The tests whose duration comes from a test run of the project (see
     /// `StoredDryRun::from_test_run`).
@@ -212,9 +213,9 @@ fn run_companion(
     files.sort_unstable();
     let dry = merge_dry_runs(results, dry_files);
     let probes = if config.reach.is_some() {
-        ShareProbes::joined(batch_probes, None)
+        vec![ShareProbes::joined(batch_probes)]
     } else {
-        ShareProbes::default()
+        Vec::new()
     };
     let facts = ShareFacts::of(&files, &dry, took, probes);
     Ok((link, facts, dry))
@@ -245,7 +246,7 @@ pub(super) fn dry_phase(
             loaded,
             unproven: FxHashMap::default(),
         }];
-        let shares = vec![ShareFacts::of(dry_files, &result, serial, probes)];
+        let shares = vec![ShareFacts::of(dry_files, &result, serial, vec![probes])];
         return Ok(DryPhase {
             result,
             links,
@@ -316,8 +317,8 @@ pub(super) fn dry_phase(
     let result = merge_dry_runs(results, dry_files);
     if let Some((took, recheck)) = rechecked {
         serial += took;
-        let shares = facts.into_iter().map(|share| share.probes).collect();
-        let probes = ShareProbes::joined(shares, Some(recheck));
+        let shares = facts.into_iter().flat_map(|share| share.probes).collect();
+        let probes = ShareProbes::after_recheck(shares, recheck);
         facts = vec![ShareFacts::of(dry_files, &result, serial, probes)];
     }
     Ok(DryPhase {

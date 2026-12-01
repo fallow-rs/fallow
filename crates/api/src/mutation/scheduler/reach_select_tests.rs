@@ -156,3 +156,32 @@ fn a_probe_only_file_is_no_loaded_path_of_a_stored_entry() {
         .unwrap();
     assert!(c.facts.bound.is_empty(), "{c:?}");
 }
+
+#[test]
+fn a_serial_recheck_replaces_only_the_rechecked_files_probes() {
+    let plain = shard_spawner(None);
+    let spawner = FakeSpawner::new(move |index, request| match request {
+        Request::DryRun { test_files } => {
+            let failing = (index < 3).then_some(FILES[1]);
+            let mut dry = dry_of(test_files, failing);
+            dry.static_hits.push(format!("r{index}"));
+            Ok(Response::DryRun(dry))
+        }
+        other => (plain.script)(index, other),
+    });
+    let mut config = reach_config(vec![], false);
+    config.concurrency = 3;
+    let outcome = run_schedule(&spawner, &reach_plan(&IDS), &config).unwrap();
+    let shares = outcome.reach.unwrap().shares;
+    for file in FILES {
+        let records: Vec<_> = shares
+            .iter()
+            .filter(|share| share.files.iter().any(|f| f == file))
+            .collect();
+        assert_eq!(records.len(), 1);
+        let share = records[0];
+        assert_eq!(share.statics.len(), 1, "{share:?}");
+        assert_eq!(share.statics.contains("r3"), file == FILES[1]);
+        assert!(!share.failed.contains(file));
+    }
+}

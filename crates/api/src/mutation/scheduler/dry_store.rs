@@ -569,7 +569,7 @@ pub(super) fn joined_dry_phase(
         reach.shares = phase
             .shares
             .iter()
-            .map(|share| share.probes.clone())
+            .flat_map(|share| share.probes.iter().cloned())
             .collect();
     }
     let mut foreign_durations = FxHashSet::default();
