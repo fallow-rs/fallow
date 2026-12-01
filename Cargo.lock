@@ -1217,6 +1217,7 @@ dependencies = [
  "jsonc-parser",
  "miette",
  "proptest",
+ "rayon",
  "regex",
  "rustc-hash",
  "schemars",

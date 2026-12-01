@@ -393,6 +393,14 @@ impl<'a, 'c> HelperWalk<'a, 'c> {
 /// checked only where it ends. No file outside the root is read in that
 /// case.
 fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
+    // Most candidates of a command do not exist. One `lstat` call rules them
+    // out, where a resolve walks each component.
+    if path
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return None;
+    }
     let steps_up = path
         .components()
         .any(|component| component == std::path::Component::ParentDir);

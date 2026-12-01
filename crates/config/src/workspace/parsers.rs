@@ -258,10 +258,19 @@ pub(super) fn expand_workspace_glob_with_diagnostics(
 
     match crate::glob_validation::expand_disk_glob(root, expanded_pattern) {
         Some(paths) => {
+            use rayon::prelude::*;
+            // A glob such as `packages/*` matches hundreds of directories in a
+            // large monorepo. The probes of each match run in parallel, and the
+            // matches are then handled in glob order.
+            let paths: Vec<PathBuf> = paths.filter_map(Result::ok).collect();
+            let probes: Vec<GlobbedDirProbe> = paths
+                .into_par_iter()
+                .map(|path| GlobbedDirProbe::new(path, canonical_root))
+                .collect();
             let mut results = Vec::new();
-            for path in paths.filter_map(Result::ok) {
+            for probe in probes {
                 collect_globbed_workspace_dir(
-                    path,
+                    probe,
                     &mut GlobbedWorkspaceContext {
                         root,
                         raw_pattern,
@@ -277,6 +286,41 @@ pub(super) fn expand_workspace_glob_with_diagnostics(
         None => {
             tracing::warn!("invalid workspace glob pattern '{raw_pattern}'");
             Vec::new()
+        }
+    }
+}
+
+/// The file system facts of one non-recursive glob match.
+enum GlobbedDirProbe {
+    /// Not a directory, below `node_modules`, or not inside the project root.
+    Skipped,
+    /// A directory inside the project root, with its canonical path and
+    /// whether it holds a package manifest.
+    Member {
+        path: PathBuf,
+        canonical: PathBuf,
+        has_manifest: bool,
+    },
+}
+
+impl GlobbedDirProbe {
+    /// A match that does not resolve inside the project root is skipped
+    /// before a probe of its content.
+    fn new(path: PathBuf, canonical_root: &Path) -> Self {
+        if !path.is_dir() || path.components().any(|c| c.as_os_str() == "node_modules") {
+            return Self::Skipped;
+        }
+        let Some(canonical) = dunce::canonicalize(&path)
+            .ok()
+            .filter(|cp| cp.starts_with(canonical_root))
+        else {
+            return Self::Skipped;
+        };
+        let has_manifest = dir_has_package_manifest(&path);
+        Self::Member {
+            path,
+            canonical,
+            has_manifest,
         }
     }
 }
@@ -297,20 +341,19 @@ struct GlobbedWorkspaceContext<'a, 'b> {
 /// A match that does not resolve inside the project root is skipped before
 /// a probe of its content, so a match behind a link out of the project gives
 /// no diagnostic and no recovered package.
-fn collect_globbed_workspace_dir(path: PathBuf, ctx: &mut GlobbedWorkspaceContext<'_, '_>) {
-    if !path.is_dir() {
-        return;
-    }
-    if path.components().any(|c| c.as_os_str() == "node_modules") {
-        return;
-    }
-    let Some(cp) = dunce::canonicalize(&path)
-        .ok()
-        .filter(|cp| cp.starts_with(ctx.canonical_root))
+fn collect_globbed_workspace_dir(
+    probe: GlobbedDirProbe,
+    ctx: &mut GlobbedWorkspaceContext<'_, '_>,
+) {
+    let GlobbedDirProbe::Member {
+        path,
+        canonical: cp,
+        has_manifest,
+    } = probe
     else {
         return;
     };
-    if dir_has_package_manifest(&path) {
+    if has_manifest {
         ctx.results.push((path, cp));
         return;
     }
