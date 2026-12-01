@@ -1079,6 +1079,43 @@ mod tests {
         assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
     }
 
+    /// The first cast of a namespace import in `text`: `(all as T)` or
+    /// `(all0 as T)`. Each shape names its namespace import `all`, and the
+    /// setup file names it `all` with the index of its reader.
+    fn module_cast(text: &str) -> Option<&str> {
+        text.match_indices("(all").find_map(|(start, _)| {
+            let rest = &text[start + 4..];
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            rest[digits..]
+                .starts_with(" as ")
+                .then(|| &text[start..(start + 4 + digits + 4).min(text.len())])
+        })
+    }
+
+    /// The outline records a namespace import in a cast as a use of the
+    /// whole namespace (`*`), and the rule counts that use as a read of each
+    /// export. So the rule keeps the test file for each change, and the
+    /// shape cannot show a wrong drop of the rule that it tests.
+    #[test]
+    fn no_generated_file_reads_a_namespace_import_through_a_cast() {
+        assert_eq!(module_cast("x((all as Module).ready)"), Some("(all as "));
+        assert_eq!(
+            module_cast("(all0 as Record<string, any>)"),
+            Some("(all0 as ")
+        );
+        assert_eq!(module_cast("all.ready; (allowed as T)"), None);
+        for seed in 0..300 {
+            let spec = generate(seed);
+            for version in 0..2 {
+                for (path, text) in spec.files(version) {
+                    if path.starts_with("test/") {
+                        assert_eq!(module_cast(&text), None, "seed {seed}: {path}\n{text}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_change_keeps_the_test_files() {
         for seed in 0..50 {
