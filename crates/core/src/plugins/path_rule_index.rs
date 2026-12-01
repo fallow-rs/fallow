@@ -6,16 +6,16 @@
 //! index tests a path only against those rules, not against the rules of
 //! every workspace (issue #5196).
 
-use super::{CompiledPathRule, IndexGlob, PathRule, PrefixGlobIndex};
+use super::{CompiledPathRule, IndexGlob, PathRule, PrefixGlobIndex, RuleExcludes};
 
 /// Compiled path rules, each with a value. A glob index finds the rules whose
-/// include glob matches a path, and the rule itself then tests its excludes.
+/// include glob matches a path, and the excludes of the rule then apply.
 ///
 /// [`Self::matching`] gives the same values in the same order as a test of
 /// each rule in sequence.
 #[derive(Debug, Clone)]
 pub struct PathRuleIndex<T> {
-    rules: Vec<(CompiledPathRule, T)>,
+    rules: Vec<(RuleExcludes, T)>,
     includes: PrefixGlobIndex,
 }
 
@@ -41,7 +41,7 @@ impl<T> PathRuleIndex<T> {
             else {
                 continue;
             };
-            compiled_rules.push((compiled, value));
+            compiled_rules.push((compiled.into_excludes(), value));
             // The same text and options as the include of the compiled rule,
             // so an index hit proves the include match.
             globs.push(IndexGlob {
@@ -70,8 +70,8 @@ impl<T> PathRuleIndex<T> {
             .matches(path)
             .into_iter()
             .filter_map(|position| {
-                let (compiled, value) = &self.rules[position];
-                (!compiled.is_excluded(path)).then_some(value)
+                let (excludes, value) = &self.rules[position];
+                (!excludes.is_excluded(path)).then_some(value)
             })
             .collect()
     }
@@ -185,10 +185,10 @@ mod tests {
         assert_eq!(found, vec![0]);
     }
 
-    /// The glob index proves the include match, so a lookup compiles no
-    /// include regex for a rule. The excludes of the rule still apply.
+    /// The glob index matches the include glob of a rule, and the excludes
+    /// of the rule still apply.
     #[test]
-    fn a_lookup_compiles_no_include_regex() {
+    fn a_lookup_applies_the_excludes_of_an_index_hit() {
         let rules = [
             PathRule::new("packages/a/src/**/*.ts").with_excluded_globs(["packages/a/src/gen/**"]),
             PathRule::new("packages/b/src/**/*.ts"),
@@ -204,12 +204,6 @@ mod tests {
         assert!(index.matching("packages/a/src/gen/x.ts").is_empty());
         assert!(!index.any_match("packages/a/src/gen/x.ts"));
         assert!(index.any_match("packages/b/src/y.ts"));
-        assert!(
-            index
-                .rules
-                .iter()
-                .all(|(compiled, _)| !compiled.include_is_compiled())
-        );
     }
 
     #[test]

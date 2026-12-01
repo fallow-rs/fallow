@@ -173,7 +173,7 @@ fn build_plugin_glob_meta<'a>(
         let Ok(glob) = fallow_config::compile_path_glob(pattern) else {
             continue;
         };
-        let Some(path) = crate::plugins::CompiledPathRule::for_entry_rule_cached(
+        let Some(compiled) = crate::plugins::CompiledPathRule::for_entry_rule_cached(
             &crate::plugins::PathRule::new(pattern.clone()),
             "support entry pattern",
             &mut excludes,
@@ -183,8 +183,13 @@ fn build_plugin_glob_meta<'a>(
         // The rule compiles the pattern as an entry glob, and the index as a
         // path glob. Only when both give the same regex does an index hit
         // prove that the include of the rule matches.
-        let include_proven = crate::plugins::entry_rule_glob(pattern)
-            .is_ok_and(|entry_glob| entry_glob.regex() == glob.regex());
+        let path = if crate::plugins::entry_rule_glob(pattern)
+            .is_ok_and(|entry_glob| entry_glob.regex() == glob.regex())
+        {
+            EntryRuleMatch::Excludes(compiled.into_excludes())
+        } else {
+            EntryRuleMatch::Whole(compiled)
+        };
         globs.push(IndexGlob {
             text: glob.glob().to_string(),
             empty_alternates: false,
@@ -195,7 +200,6 @@ fn build_plugin_glob_meta<'a>(
             role: EntryPointRole::Support,
             production_excluded: false,
             fixture,
-            include_proven,
         });
     }
     (
@@ -362,7 +366,7 @@ pub(super) fn resolve_plugin_setup_file(root: &Path, setup_file: &Path) -> PathB
 }
 
 struct CompiledEntryRule<'a> {
-    path: crate::plugins::CompiledPathRule,
+    path: EntryRuleMatch,
     plugin_name: &'a str,
     role: EntryPointRole,
     /// A user `support` entry rule in production mode. See
@@ -370,20 +374,27 @@ struct CompiledEntryRule<'a> {
     production_excluded: bool,
     /// A plugin fixture pattern, such as `**/fixtures/**`.
     fixture: bool,
-    /// The glob of this rule in the [`PrefixGlobIndex`] has the same regex as
-    /// the include of `path`, so an index hit proves the include match.
-    include_proven: bool,
+}
+
+/// How a rule tests a path that the [`PrefixGlobIndex`] matched for it.
+enum EntryRuleMatch {
+    /// The index glob has the same regex as the include of the rule, so the
+    /// hit proves the include match and only the excludes apply. A large
+    /// monorepo has thousands of rules, so a second include regex for each
+    /// costs much memory.
+    Excludes(crate::plugins::RuleExcludes),
+    /// The index glob differs from the include of the rule, so the whole
+    /// rule tests the path.
+    Whole(crate::plugins::CompiledPathRule),
 }
 
 impl CompiledEntryRule<'_> {
     /// Whether `path`, which the [`PrefixGlobIndex`] matched for this rule,
-    /// is an entry of the rule. A large monorepo has thousands of rules, so
-    /// a second compile of each include regex costs much memory.
+    /// is an entry of the rule.
     fn matches_index_hit(&self, path: &str) -> bool {
-        if self.include_proven {
-            !self.path.is_excluded(path)
-        } else {
-            self.path.matches(path)
+        match &self.path {
+            EntryRuleMatch::Excludes(excludes) => !excludes.is_excluded(path),
+            EntryRuleMatch::Whole(rule) => rule.matches(path),
         }
     }
 }
@@ -413,12 +424,11 @@ fn compile_entry_rule<'a>(
         excludes,
     )?;
     Some(CompiledEntryRule {
-        path,
+        path: EntryRuleMatch::Excludes(path.into_excludes()),
         plugin_name,
         role,
         production_excluded: false,
         fixture: false,
-        include_proven: true,
     })
 }
 
@@ -494,7 +504,7 @@ mod tests {
         let elapsed = start.elapsed();
 
         assert_eq!(rules.len(), RULES);
-        assert!(rules[0].path.matches("spec/i0.js"));
+        assert!(rules[0].matches_index_hit("spec/i0.js"));
         assert!(
             elapsed < std::time::Duration::from_secs(3),
             "{RULES} rules took {elapsed:?}"
@@ -502,10 +512,10 @@ mod tests {
     }
 
     /// The glob index already matched the include glob of a rule, so the
-    /// match of a file compiles no second include regex for the rule. The
-    /// excludes of the rule still apply.
+    /// rule keeps only its excludes, and they still apply. A support pattern
+    /// that compiles differently as an index glob keeps the whole rule.
     #[test]
-    fn an_index_hit_compiles_no_second_include_regex() {
+    fn an_index_hit_keeps_only_the_excludes_of_the_rule() {
         let mut plugin_result = AggregatedPluginResult::default();
         plugin_result.entry_patterns.push((
             PathRule::new("packages/app/**/*.test.ts")
@@ -526,9 +536,11 @@ mod tests {
 
         assert_eq!(hit("packages/app/src/a.test.ts"), vec![0]);
         assert!(hit("packages/app/skip/a.test.ts").is_empty());
-        assert!(!rules[0].path.include_is_compiled());
-        assert!(rules[0].include_proven);
-        assert!(!rules[1].include_proven, "the patterns compile differently");
+        assert!(matches!(rules[0].path, super::EntryRuleMatch::Excludes(_)));
+        assert!(
+            matches!(rules[1].path, super::EntryRuleMatch::Whole(_)),
+            "the patterns compile differently"
+        );
         assert_eq!(hit("packages/app/setup.mts"), vec![1]);
     }
 

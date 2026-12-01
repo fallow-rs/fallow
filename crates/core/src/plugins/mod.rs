@@ -1682,7 +1682,7 @@ mod web_server_app;
 
 #[cfg(test)]
 use compiled_path_rule::matches_segment_regex;
-pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache};
+pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache, RuleExcludes};
 pub use config_dependencies::RequiredDependency;
 use config_dependencies::add_import_referenced_dependencies;
 pub use federation_source::{FederationSource, FederationSourceTarget};
