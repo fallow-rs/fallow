@@ -45,6 +45,7 @@ const start = (overlayPath) => {
   // The diagnostic of a test follows its result event, with the same file,
   // line and column. The adapter joins the two.
   installChildHooks({
+    overlayPath,
     active,
     beforeEach,
     afterEach,

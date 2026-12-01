@@ -87,6 +87,7 @@ const createRuntime = () => {
     running: 0,
     hits: new Set(),
     staticHits: new Set(),
+    lateStaticProbe: null,
     files: 0,
     loopBudget: null,
     loopSpent: 0,
@@ -200,7 +201,11 @@ const createRuntime = () => {
     },
     c: (id) => {
       try {
-        (state.running === 0 ? state.staticHits : state.hits).add(id);
+        if (state.running > 0) state.hits.add(id);
+        else {
+          state.staticHits.add(id);
+          if (state.lateStaticProbe !== null && id.startsWith("r")) state.lateStaticProbe(id);
+        }
       } catch {
         // A hit that cannot be recorded is lost. The test result stays.
       }
@@ -289,7 +294,8 @@ const createRuntime = () => {
     // A test run of the project reports it next to the hits, so a hit that
     // the attribution lost shows as facts that cannot be true. A reach probe
     // does not count: a test that lost its mutant hits can keep its probes.
-    finishTest: () => {
+    finishTest: (lateStaticProbe = null) => {
+      state.lateStaticProbe = lateStaticProbe;
       state.seen ||= hasMutantHit(state.hits) || hasMutantHit(state.staticHits);
       const result = {
         hits: [...state.hits],

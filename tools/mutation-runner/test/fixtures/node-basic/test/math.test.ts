@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { after as afterAll, before as beforeAll, describe, test } from "node:test";
 
 import { LIMIT, add, isPositive } from "../src/math.ts";
 
@@ -31,3 +31,9 @@ test.skip("skipped", () => {
 });
 
 test.todo("todo later");
+
+beforeAll(() => globalThis.__fallowMutation?.c("rsetup"));
+afterAll(async () => {
+  await Promise.resolve();
+  globalThis.__fallowMutation?.c("rtail");
+});

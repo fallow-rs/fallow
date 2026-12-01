@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import process from "node:process";
 
 import { LIMIT, add, isPositive } from "../src/math";
@@ -31,3 +31,9 @@ test.skip("skipped", () => {
 });
 
 test.todo("todo later");
+
+beforeAll(() => globalThis.__fallowMutation?.c("rsetup"));
+afterAll(async () => {
+  await Promise.resolve();
+  globalThis.__fallowMutation?.c("rtail");
+});

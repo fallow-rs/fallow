@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, globSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, matchesGlob, resolve } from "node:path";
 
 import { CompanionError } from "../protocol.mjs";
+import { tailProbesPath } from "../runtime/child.mjs";
 import { recordEntries } from "../runtime/records.mjs";
 import {
   TEST_ID_SEPARATOR,
@@ -274,7 +275,12 @@ const recordDryRunFile = (file, result, summary, directories) => {
   const entries = result.tests.map((test) => dryRunEntry(file, test, result.shared, directories));
   summary.tests.push(...entries.map((entry) => entry.report));
   for (const test of result.tests) if (test.repeated) summary.duplicates.add(test.testId);
-  addAll(summary.staticHits, result.staticHits);
+  const probes = [];
+  for (const id of result.staticHits) {
+    if (id.startsWith("r")) probes.push(id);
+    else summary.staticHits.add(id);
+  }
+  if (probes.length > 0) summary.fileHits[file] = probes.toSorted();
   addAll(summary.loaded, result.loaded);
   Object.assign(summary.hits, Object.fromEntries(attributeHits(entries)));
   summary.errors.push(...result.errors);
@@ -285,6 +291,7 @@ const emptySummary = () => ({
   tests: [],
   hits: {},
   staticHits: new Set(),
+  fileHits: Object.create(null),
   duplicates: new Set(),
   loaded: new Set(),
   setup: {},
@@ -303,7 +310,7 @@ const emptySummary = () => ({
  * in a dry run), `timeoutMs`, `pattern` (the source of a name pattern) and
  * `bail`.
  */
-const createChildProcessRunner = ({ runnerName, init, testFiles, runFile }) => {
+const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDir }) => {
   const testIndex = new Map();
   const directories = errorDirectories(init.root, init.run_dir);
 
@@ -312,20 +319,27 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile }) => {
     const files = selectTestFiles(request.test_files, testFiles, runnerName);
     const started = performance.now();
     const summary = emptySummary();
+    const tail = tailProbesPath(workDir.overlayPath);
     for (const file of files) {
+      rmSync(tail, { force: true });
       const result = await runFile(file, {
         mutantId: null,
       });
+      if (existsSync(tail)) {
+        addAll(result.staticHits, readFileSync(tail, "utf8").trimEnd().split("\n"));
+      }
       for (const test of result.tests) testIndex.set(test.testId, { file, parts: test.parts });
       recordDryRunFile(file, result, summary, directories);
     }
-    return dryRunResult({
+    const report = dryRunResult({
       started,
       summary,
       errors: summary.errors,
       pathMap: init.path_map,
       loaded: summary.loaded,
     });
+    if (Object.keys(summary.fileHits).length > 0) report.file_hits = summary.fileHits;
+    return report;
   };
 
   // A record pass runs each file again with the recorder on. Its test
@@ -395,6 +409,7 @@ export const childProcessAdapter = ({
     init,
     testFiles,
     runFile,
+    workDir,
   });
   return {
     runnerVersion: version,

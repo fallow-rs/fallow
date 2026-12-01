@@ -2733,7 +2733,10 @@ script file a copy with only the probes. The runtime records a probe like a
 mutant hit, so the dry run gives the probes of each test and the probes
 outside each test (for example while a module loads). The dry run divides
 its test files over the companions; the files of one companion are a share.
-The probes outside each test belong to each test file of the same share.
+The Bun and Node test adapters start a fresh process for each test file.
+Probes from module loads, setup, and cleanup belong to the file that ran them.
+A serial recheck replaces the records of the rechecked files and preserves the original shares of passing files.
+When an adapter reports probes without a file, each test file of the same share keeps them.
 With Vitest, a test file gets its own probes instead when the companion can
 prove that it has each probe of its run: an `aroundAll` hook of the companion
 setup file takes the probes after `runSuite`, so after the `afterAll` hooks,

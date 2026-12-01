@@ -23,6 +23,9 @@ export const HITS_DIAGNOSTIC = "fallow-mutation-hits:";
 /** The private integrity log shared by a test process and its Node children. */
 export const overlayErrorsPath = (overlayPath) => `${overlayPath}.errors`;
 
+/** The reach probes from file cleanup after the last test report. */
+export const tailProbesPath = (overlayPath) => `${overlayPath}.probes`;
+
 /** The private directory where each Node child of a test writes its hits. */
 export const childHitsPath = (overlayPath) => `${overlayPath}.hits`;
 
