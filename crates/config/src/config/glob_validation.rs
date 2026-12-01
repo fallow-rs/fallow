@@ -439,6 +439,15 @@ fn max_brace_depth(text: &str) -> usize {
     max
 }
 
+/// True when the regex of `glob` always compiles: the glob has at most
+/// [`MAX_GLOB_BYTES`] bytes and nests fewer brace groups than the check
+/// depth. Only another glob can make [`try_compile_matcher`] fail.
+#[must_use]
+pub fn always_compiles(glob: &Glob) -> bool {
+    let text = glob.glob();
+    text.len() <= MAX_GLOB_BYTES && max_brace_depth(text) < BRACE_DEPTH_CHECK
+}
+
 /// Check that the matcher of a validated glob compiles.
 ///
 /// Only deep brace nesting or a glob longer than [`MAX_GLOB_BYTES`] can
@@ -449,8 +458,7 @@ fn check_compiles(
     pattern: &str,
     field: &'static str,
 ) -> Result<Glob, GlobValidationError> {
-    let text = glob.glob();
-    if text.len() <= MAX_GLOB_BYTES && max_brace_depth(text) < BRACE_DEPTH_CHECK {
+    if always_compiles(&glob) {
         return Ok(glob);
     }
     match try_compile_matcher(&glob) {

@@ -1,6 +1,6 @@
 //! Compiled matchers of plugin path rules.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use regex::Regex;
 use rustc_hash::FxHashMap;
@@ -56,10 +56,35 @@ impl ExcludeCache {
 ///
 /// Every glob accepts an empty alternative, such as `{,m}js`, because the
 /// rewrite of an extglob `?(m)` group gives one.
+///
+/// The regex of the include glob compiles on the first match. A large
+/// monorepo gives thousands of rules, and most of them never see a candidate
+/// path: the entry point index tests a rule only for a file below the
+/// literal directory of the rule.
 #[derive(Debug, Clone)]
 pub struct CompiledPathRule {
-    include: fallow_config::PathMatcher,
+    include: LazyIncludeMatcher,
     excludes: Arc<CompiledExcludes>,
+}
+
+/// An include glob and its regex, compiled on the first match.
+///
+/// Only a glob for which [`fallow_config::always_compiles`] holds compiles
+/// late. Any other glob compiles when the rule is built, so a glob whose
+/// regex does not compile still gives a warning and no rule.
+#[derive(Debug, Clone)]
+struct LazyIncludeMatcher {
+    glob: globset::Glob,
+    matcher: OnceLock<Option<fallow_config::PathMatcher>>,
+}
+
+impl LazyIncludeMatcher {
+    fn is_match(&self, path: &str) -> bool {
+        self.matcher
+            .get_or_init(|| fallow_config::try_compile_matcher(&self.glob).ok())
+            .as_ref()
+            .is_some_and(|matcher| matcher.is_match(path))
+    }
 }
 
 impl CompiledPathRule {
@@ -73,18 +98,38 @@ impl CompiledPathRule {
         rule_kind: &str,
         cache: &mut ExcludeCache,
     ) -> Option<Self> {
-        let compiled = entry_rule_glob(&rule.pattern).map_err(|err| err.to_string());
-        let include = match compiled.and_then(|glob| {
-            fallow_config::try_compile_matcher(&glob).map_err(|err| err.to_string())
-        }) {
-            Ok(matcher) => matcher,
+        let glob = match entry_rule_glob(&rule.pattern) {
+            Ok(glob) => glob,
             Err(err) => {
                 tracing::warn!("invalid {rule_kind} '{}': {err}", rule.pattern);
                 return None;
             }
         };
+        Self::for_entry_glob_cached(rule, glob, rule_kind, cache)
+    }
+
+    /// [`Self::for_entry_rule_cached`] for a caller that already parsed the
+    /// pattern of `rule` with `entry_rule_glob`.
+    pub fn for_entry_glob_cached(
+        rule: &PathRule,
+        glob: globset::Glob,
+        rule_kind: &str,
+        cache: &mut ExcludeCache,
+    ) -> Option<Self> {
+        let matcher = OnceLock::new();
+        if !fallow_config::always_compiles(&glob) {
+            match fallow_config::try_compile_matcher(&glob) {
+                Ok(compiled) => {
+                    let _ = matcher.set(Some(compiled));
+                }
+                Err(err) => {
+                    tracing::warn!("invalid {rule_kind} '{}': {err}", rule.pattern);
+                    return None;
+                }
+            }
+        }
         Some(Self {
-            include,
+            include: LazyIncludeMatcher { glob, matcher },
             excludes: cache.excludes_of(rule, rule_kind),
         })
     }
@@ -187,4 +232,39 @@ fn compile_excluded_segment_regexes(
 pub(super) fn matches_segment_regex(path: &str, regexes: &[Regex]) -> bool {
     path.split(std::path::is_separator)
         .any(|segment| regexes.iter().any(|regex| regex.is_match(segment)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(pattern: &str) -> PathRule {
+        PathRule::new(pattern.to_string())
+    }
+
+    #[test]
+    fn a_rule_matches_its_glob_on_the_first_use() {
+        let compiled = CompiledPathRule::for_entry_rule(&rule("src/**/*.ts"), "entry pattern")
+            .expect("the glob parses");
+        assert!(compiled.matches("src/a/b.ts"));
+        assert!(!compiled.matches("lib/b.ts"));
+    }
+
+    /// The regex of a glob with 130 nested brace groups does not compile, so
+    /// the build of the rule gives no rule, as callers expect.
+    #[test]
+    fn a_rule_whose_regex_does_not_compile_is_no_rule() {
+        let pattern = format!("{}b{}", "a{".repeat(130), "}".repeat(130));
+        assert!(CompiledPathRule::for_entry_rule(&rule(&pattern), "entry pattern").is_none());
+    }
+
+    /// A deep glob whose regex compiles is compiled when the rule is built,
+    /// and it matches like any other rule.
+    #[test]
+    fn a_deep_glob_that_compiles_matches() {
+        let pattern = format!("{}b{}", "a{".repeat(40), "}".repeat(40));
+        let compiled = CompiledPathRule::for_entry_rule(&rule(&pattern), "entry pattern")
+            .expect("the regex compiles");
+        assert!(compiled.matches(&format!("{}b", "a".repeat(40))));
+    }
 }
