@@ -1,5 +1,7 @@
 //! Phase 1 (populate_edges) and Phase 2 (populate_references) of graph construction.
 
+use std::path::PathBuf;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::resolve::InlineLoaderRequest;
@@ -75,11 +77,25 @@ struct EdgeAccumulator<'a> {
     type_only_package_usage: FxHashMap<String, Vec<FileId>>,
     asset_package_usage: FxHashMap<String, Vec<FileId>>,
     eager_package_imports: FxHashMap<FileId, Vec<EagerPackageImport>>,
+    external_files: FxHashMap<FileId, Vec<PathBuf>>,
     namespace_imported: fixedbitset::FixedBitSet,
     total_capacity: usize,
 }
 
 impl EdgeAccumulator<'_> {
+    /// Records `target` of an import of `file_id` when it is a file on disk
+    /// without a graph node, for example a JSON file.
+    fn record_external_file(&mut self, file_id: FileId, target: &ResolveResult) {
+        if let ResolveResult::ExternalFile(path) = target
+            && path.is_absolute()
+        {
+            self.external_files
+                .entry(file_id)
+                .or_default()
+                .push(path.clone());
+        }
+    }
+
     /// The inline loader request that `source` resolved through to `target`,
     /// or `None` when `source` resolved as a plain path.
     fn loader_request<'s>(
@@ -220,6 +236,7 @@ fn collect_import_edge_with_kind(
             .as_ref(),
         load_kind,
     );
+    acc.record_external_file(file_id, &import.target);
     if let Some(package_name) = import.target.package_usage_name() {
         record_package_import(
             acc,
@@ -376,6 +393,7 @@ fn collect_edges_for_module(
                 .as_ref(),
             ImportLoadKind::Static,
         );
+        acc.record_external_file(file_id, &re_export.target);
         if let Some(package_name) = re_export.target.package_usage_name() {
             record_package_import(
                 acc,
@@ -693,6 +711,7 @@ impl ModuleGraph {
             type_only_package_usage: FxHashMap::default(),
             asset_package_usage: FxHashMap::default(),
             eager_package_imports: FxHashMap::default(),
+            external_files: FxHashMap::default(),
             namespace_imported: fixedbitset::FixedBitSet::with_capacity(total_capacity),
             total_capacity,
         };
@@ -738,6 +757,7 @@ impl ModuleGraph {
                 type_only_package_usage: acc.type_only_package_usage,
                 asset_package_usage: acc.asset_package_usage,
                 eager_package_imports: acc.eager_package_imports,
+                external_files: acc.external_files,
                 entry_points: entry_point_ids.clone(),
                 runtime_entry_points: runtime_entry_point_ids.clone(),
                 test_entry_points: test_entry_point_ids.clone(),
@@ -1239,15 +1259,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_non_type_only() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "react", FileId(0), false);
         assert_eq!(acc.package_usage["react"], vec![FileId(0)]);
         assert!(!acc.type_only_package_usage.contains_key("react"));
@@ -1255,15 +1267,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_type_only() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "react", FileId(1), true);
         assert_eq!(acc.package_usage["react"], vec![FileId(1)]);
         assert_eq!(acc.type_only_package_usage["react"], vec![FileId(1)]);
@@ -1271,15 +1275,7 @@ mod tests {
 
     #[test]
     fn record_package_usage_multiple_files() {
-        let mut acc = EdgeAccumulator {
-            files: &[],
-            package_usage: FxHashMap::default(),
-            type_only_package_usage: FxHashMap::default(),
-            asset_package_usage: FxHashMap::default(),
-            eager_package_imports: FxHashMap::default(),
-            namespace_imported: fixedbitset::FixedBitSet::with_capacity(4),
-            total_capacity: 4,
-        };
+        let mut acc = make_acc(4);
         record_package_usage(&mut acc, "lodash", FileId(0), false);
         record_package_usage(&mut acc, "lodash", FileId(1), true);
         assert_eq!(acc.package_usage["lodash"], vec![FileId(0), FileId(1)]);
@@ -1293,6 +1289,7 @@ mod tests {
             type_only_package_usage: FxHashMap::default(),
             asset_package_usage: FxHashMap::default(),
             eager_package_imports: FxHashMap::default(),
+            external_files: FxHashMap::default(),
             namespace_imported: fixedbitset::FixedBitSet::with_capacity(cap),
             total_capacity: cap,
         }
@@ -1452,6 +1449,26 @@ mod tests {
 
         assert!(edges.is_empty());
         assert!(acc.package_usage.is_empty());
+    }
+
+    #[test]
+    fn an_import_of_a_file_without_a_node_records_its_path() {
+        let mut acc = make_acc(4);
+        let mut edges: FxHashMap<FileId, Vec<ImportedSymbol>> = FxHashMap::default();
+        let data = std::env::temp_dir().join("project/src/data.json");
+        for target in [
+            data.clone(),
+            PathBuf::from("https://cdn.example.com/lib.js"),
+        ] {
+            let import = make_import(ImportedName::Default, ResolveResult::ExternalFile(target));
+            collect_import_edge(&import, FileId(1), &mut edges, &mut acc);
+        }
+
+        assert_eq!(
+            acc.external_files[&FileId(1)],
+            vec![data],
+            "a URL is not a file on disk"
+        );
     }
 
     #[test]

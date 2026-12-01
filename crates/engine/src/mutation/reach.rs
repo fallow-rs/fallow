@@ -6,6 +6,10 @@
 //! a superset of the files that a test loads, so a change to a replaced
 //! module also changes the key. Dynamic imports that the graph does not
 //! resolve, and files that a test reads, are not in the result.
+//!
+//! The result also holds each file inside the project that a reached module
+//! imports but that has no graph node, for example a JSON file. Such a file
+//! is an external file: the traversal does not continue from it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -25,6 +29,74 @@ use crate::source::ModuleInfo;
 pub(super) struct TestReach {
     pub(super) files: Vec<String>,
     pub(super) reach: BTreeMap<String, Vec<u32>>,
+    /// The external files of `files`, sorted.
+    pub(super) external: Vec<String>,
+}
+
+/// A sorted list of reached files, and the external files of the list.
+#[derive(Debug, Default)]
+pub(super) struct ReachedFiles {
+    pub(super) files: Vec<String>,
+    pub(super) external: Vec<String>,
+}
+
+/// The root-relative path of each external file that the modules at
+/// `indices` import. See [`key_path`] for the files that count;
+/// `canonical_root` holds the canonical root once it is needed.
+fn external_files(
+    graph: &ModuleGraph,
+    root: &Path,
+    canonical_root: &std::cell::OnceCell<Option<PathBuf>>,
+    indices: &[usize],
+) -> BTreeSet<String> {
+    indices
+        .iter()
+        .flat_map(|&index| {
+            graph.external_files_of(FileId(u32::try_from(index).unwrap_or(u32::MAX)))
+        })
+        .filter_map(|path| {
+            key_path(path, root, || {
+                canonical_root
+                    .get_or_init(|| dunce::canonicalize(root).ok())
+                    .as_deref()
+            })
+        })
+        .collect()
+}
+
+/// The root-relative path of the external file `path`, or `None` for a file
+/// outside `root` or below `node_modules`. The resolver can spell a path
+/// with the canonical root, so the root that `canonical` gives counts too.
+fn key_path<'a>(
+    path: &Path,
+    root: &Path,
+    canonical: impl FnOnce() -> Option<&'a Path>,
+) -> Option<String> {
+    let relative = path
+        .strip_prefix(root)
+        .ok()
+        .or_else(|| canonical().and_then(|canonical| path.strip_prefix(canonical).ok()))?;
+    let inside = relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(name) if name != "node_modules"));
+    (inside && !relative.as_os_str().is_empty())
+        .then(|| relative.to_string_lossy().replace('\\', "/"))
+}
+
+/// The root-relative paths of the graph modules at `indices` and their
+/// external files, sorted.
+fn with_external_files(graph: &ModuleGraph, root: &Path, indices: &[usize]) -> ReachedFiles {
+    let external = external_files(graph, root, &std::cell::OnceCell::new(), indices);
+    let mut files: BTreeSet<String> = indices
+        .iter()
+        .filter_map(|&index| graph.modules().get(index))
+        .map(|node| relative_key_path(&node.path, root))
+        .collect();
+    files.extend(external.iter().cloned());
+    ReachedFiles {
+        files: files.into_iter().collect(),
+        external: external.into_iter().collect(),
+    }
 }
 
 /// The graph indices that `starts` reach, including `starts`. `seen` must
@@ -89,21 +161,28 @@ pub(super) fn test_reach(graph: &ModuleGraph, root: &Path, test_files: &[String]
         .map(|(index, path)| (path.as_str(), index))
         .collect();
     let mut seen = vec![false; graph.module_count()];
-    let per_test: Vec<(&String, Vec<usize>)> = test_files
+    let canonical_root = std::cell::OnceCell::new();
+    let per_test: Vec<(&String, Vec<usize>, BTreeSet<String>)> = test_files
         .iter()
         .map(|test| {
-            let reach = ids.get(test.as_str()).map_or_else(Vec::new, |&index| {
-                let start = FileId(u32::try_from(index).unwrap_or(u32::MAX));
-                let mut reach = reached(graph, &[start], &mut seen);
-                reach.retain(|&other| other != index);
-                reach
-            });
-            (test, reach)
+            let Some(&index) = ids.get(test.as_str()) else {
+                return (test, Vec::new(), BTreeSet::new());
+            };
+            let start = FileId(u32::try_from(index).unwrap_or(u32::MAX));
+            let mut reach = reached(graph, &[start], &mut seen);
+            let external = external_files(graph, root, &canonical_root, &reach);
+            reach.retain(|&other| other != index);
+            (test, reach, external)
         })
+        .collect();
+    let external: BTreeSet<&str> = per_test
+        .iter()
+        .flat_map(|(_, _, external)| external.iter().map(String::as_str))
         .collect();
     let union: BTreeSet<&str> = per_test
         .iter()
-        .flat_map(|(_, reach)| reach.iter().map(|&index| paths[index].as_str()))
+        .flat_map(|(_, reach, _)| reach.iter().map(|&index| paths[index].as_str()))
+        .chain(external.iter().copied())
         .collect();
     let files: Vec<String> = union.iter().map(|&path| path.to_owned()).collect();
     let position: FxHashMap<&str, u32> = union
@@ -112,17 +191,24 @@ pub(super) fn test_reach(graph: &ModuleGraph, root: &Path, test_files: &[String]
         .map(|(position, &path)| (path, u32::try_from(position).unwrap_or(u32::MAX)))
         .collect();
     let reach = per_test
-        .into_iter()
-        .map(|(test, indices)| {
+        .iter()
+        .map(|(test, indices, external)| {
             let mut positions: Vec<u32> = indices
                 .iter()
-                .filter_map(|&index| position.get(paths[index].as_str()).copied())
+                .map(|&index| paths[index].as_str())
+                .chain(external.iter().map(String::as_str))
+                .filter_map(|path| position.get(path).copied())
                 .collect();
             positions.sort_unstable();
-            (test.clone(), positions)
+            positions.dedup();
+            ((*test).clone(), positions)
         })
         .collect();
-    TestReach { files, reach }
+    TestReach {
+        files,
+        reach,
+        external: external.into_iter().map(str::to_owned).collect(),
+    }
 }
 
 /// The graph file of a setup path: the same path, or the same path with a
@@ -155,7 +241,7 @@ pub(super) fn support_files(
     graph: &ModuleGraph,
     root: &Path,
     setup_files: &[PathBuf],
-) -> Vec<String> {
+) -> ReachedFiles {
     let mut starts: Vec<FileId> = setup_files
         .iter()
         .map(|path| {
@@ -169,19 +255,14 @@ pub(super) fn support_files(
         .collect();
     starts.extend(config_modules(graph, root));
     if starts.is_empty() {
-        return Vec::new();
+        return ReachedFiles::default();
     }
     let mut seen = vec![false; graph.module_count()];
-    let files: BTreeSet<String> = reached(graph, &starts, &mut seen)
-        .into_iter()
-        .filter_map(|index| graph.modules().get(index))
-        .map(|node| relative_key_path(&node.path, root))
-        .collect();
-    files.into_iter().collect()
+    with_external_files(graph, root, &reached(graph, &starts, &mut seen))
 }
 
 /// The runner config modules at `root` and the files that they load when
-/// the runner loads the config, sorted.
+/// the runner loads the config, with their external files, sorted.
 ///
 /// The walk follows each import except one that the TypeScript transform
 /// always removes: an `import type` or `export type` declaration, and an
@@ -222,12 +303,7 @@ pub(super) fn config_files(
             .collect()
     };
     let mut seen = vec![false; graph.module_count()];
-    let files: BTreeSet<String> = reached_through(&starts, &mut seen, loads)
-        .into_iter()
-        .filter_map(|index| graph.modules().get(index))
-        .map(|node| relative_key_path(&node.path, root))
-        .collect();
-    files.into_iter().collect()
+    with_external_files(graph, root, &reached_through(&starts, &mut seen, loads)).files
 }
 
 /// True for a symbol of an import that the TypeScript transform always
@@ -275,4 +351,38 @@ fn is_inline_type(source: &str, span: oxc_span::Span) -> bool {
             text.strip_prefix("type")
                 .is_some_and(|rest| rest.starts_with(char::is_whitespace))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::key_path;
+
+    #[test]
+    fn an_external_file_counts_only_inside_the_root_and_outside_node_modules() {
+        let root = std::env::temp_dir().join("link");
+        let canonical = std::env::temp_dir().join("real");
+        let key = |path: PathBuf| key_path(&path, &root, || Some(canonical.as_path()));
+        assert_eq!(
+            key(root.join("src").join("data.json")).as_deref(),
+            Some("src/data.json")
+        );
+        assert_eq!(
+            key(canonical.join("src").join("data.json")).as_deref(),
+            Some("src/data.json"),
+            "the resolver spells the path with the canonical root"
+        );
+        assert_eq!(
+            key(root.join("node_modules").join("pkg").join("data.json")),
+            None
+        );
+        assert_eq!(
+            key(root.join("..").join("other").join("data.json")),
+            None,
+            "a path that leaves the root"
+        );
+        assert_eq!(key(std::env::temp_dir().join("data.json")), None);
+        assert_eq!(key_path(Path::new(""), &root, || None), None);
+    }
 }

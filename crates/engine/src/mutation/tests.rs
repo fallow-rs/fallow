@@ -8,6 +8,8 @@ use crate::session::AnalysisSession;
 
 #[path = "build_tool_tests.rs"]
 mod build_tool;
+#[path = "data_file_tests.rs"]
+mod data_file;
 
 const PLANNED: MutantDisposition = MutantDisposition::Planned;
 const NO_COVERAGE: MutantDisposition = MutantDisposition::NoCoverage;

@@ -610,4 +610,6 @@ mod cancellation_tests;
 #[cfg(all(test, unix))]
 mod mutation_cache_tests;
 #[cfg(test)]
+mod mutation_data_key_tests;
+#[cfg(test)]
 mod tests;

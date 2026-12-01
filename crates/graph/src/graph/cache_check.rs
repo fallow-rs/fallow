@@ -72,6 +72,7 @@ impl ModuleGraph {
             && cycles_valid
             && escapes_valid
             && self.eager_package_imports.keys().all(in_range)
+            && self.external_files.keys().all(in_range)
             && self
                 .edges
                 .iter()
