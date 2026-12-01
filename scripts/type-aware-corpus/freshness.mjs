@@ -1,10 +1,11 @@
-// No CI job runs the type-aware corpus, so its tracked evidence can drift from
-// the analyzer without a visible failure. This check ties the evidence to the
-// workspace version: a release bump past the allowed lag fails CI until the
-// gate is regenerated or a waiver names the tracking issue and a last version.
+// The tracked corpus evidence names the analyzer version that produced it.
+// This check ties that version to the workspace version: a release bump past
+// the allowed lag fails CI until the full gate runs again. The policy has no
+// exception. Between regenerations, the `release-check` corpus command in
+// release-validation.yml checks that the evidence still matches the reviews.
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
-const ISSUE_URL = /^https:\/\/github\.com\/fallow-rs\/fallow\/issues\/\d+$/;
+const POLICY_KEYS = ["maximum_minor_lag", "schema_version"];
 const REGENERATE =
   "Run the full `npm run type-aware:corpus` gate and commit the regenerated evidence";
 
@@ -13,25 +14,15 @@ const parseVersion = (text) => {
   return match ? match.slice(1, 4).map(Number) : null;
 };
 
-const compareVersions = (left, right) =>
-  left.map((part, index) => part - right[index]).find((difference) => difference !== 0) ?? 0;
-
-const validWaiver = (waiver) =>
-  [
-    ISSUE_URL.test(String(waiver.issue ?? "")),
-    parseVersion(waiver.until_version) !== null,
-    String(waiver.reason ?? "").trim() !== "",
-  ].every(Boolean);
-
 const POLICY_RULES = [
+  [
+    (policy) => JSON.stringify(Object.keys(policy).toSorted()) === JSON.stringify(POLICY_KEYS),
+    "freshness policy accepts only schema_version and maximum_minor_lag",
+  ],
   [(policy) => policy.schema_version === 1, "freshness policy schema_version must be 1"],
   [
     (policy) => Number.isInteger(policy.maximum_minor_lag) && policy.maximum_minor_lag >= 0,
     "freshness policy maximum_minor_lag must be a non-negative integer",
-  ],
-  [
-    (policy) => policy.waiver == null || validWaiver(Object(policy.waiver)),
-    "freshness waiver needs a fallow issue URL, an until_version and a reason",
   ],
 ];
 
@@ -42,19 +33,6 @@ const staleness = (evidence, workspace, maximumMinorLag) => {
   if (evidence[0] !== workspace[0]) return "is from another major version than";
   const lag = workspace[1] - evidence[1];
   return lag > maximumMinorLag ? `is ${lag} minor releases behind` : null;
-};
-
-const waiverErrors = (waiver, stale, workspace, workspaceText) => {
-  if (!stale) {
-    return waiver == null
-      ? []
-      : [`type-aware corpus evidence is fresh; remove the waiver for ${waiver.issue}`];
-  }
-  if (waiver == null) return null;
-  if (compareVersions(workspace, parseVersion(waiver.until_version)) <= 0) return [];
-  return [
-    `type-aware corpus freshness waiver for ${waiver.issue} ended at ${waiver.until_version}; the workspace is ${workspaceText}. ${REGENERATE}, or extend the waiver with a reason.`,
-  ];
 };
 
 /**
@@ -70,10 +48,9 @@ export const evidenceFreshnessErrors = ({ evidenceVersion, workspaceVersion, pol
   if (evidence === null) return [`cannot read the evidence version "${evidenceVersion}"`];
   if (workspace === null) return [`cannot read the workspace version "${workspaceVersion}"`];
   const stale = staleness(evidence, workspace, policy.maximum_minor_lag);
-  const waived = waiverErrors(policy.waiver, stale, workspace, workspaceVersion);
-  if (waived !== null) return waived;
+  if (stale === null) return [];
   return [
-    `type-aware corpus evidence from fallow ${evidenceText} ${stale} ${workspaceVersion} (maximum lag ${policy.maximum_minor_lag}). ${REGENERATE}, or add a waiver with a tracking issue to benchmarks/type-aware-corpus-freshness.json.`,
+    `type-aware corpus evidence from fallow ${evidenceText} ${stale} ${workspaceVersion} (maximum lag ${policy.maximum_minor_lag}). ${REGENERATE}.`,
   ];
 };
 
