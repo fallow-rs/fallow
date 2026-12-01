@@ -996,6 +996,14 @@ manifest declares. Zod is the example: the `build:deno` script copies `src` to
 `deno/lib` for `deno.land/x`, so the class members in `deno/lib` are public,
 but the package `exports` do not name them.
 
+A manifest project can also set `entry` with an `entry_reason`. Both corpus
+runs then add these files as entry points, and the summary lists them with
+the reason. Use this only for entry files that a build script names and that
+no Fallow plugin reads. TypeScript is the example: `Herebyfile.mjs` bundles
+`src/tsc/tsc.ts` and the other shipped programs, and the package manifest
+names only the built `lib` output. Without these entries, no file under `src`
+is reachable, and the project reports no candidates.
+
 Feature-bucket value requires two separate candidates that are both manually
 classified as used and correctly confirmed by semantic refinement. The two
 candidates must provide explicitly adjudicated evidence for distinct buckets.

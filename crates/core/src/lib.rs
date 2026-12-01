@@ -20,6 +20,7 @@
 )]
 
 pub mod analyze;
+mod auto_import_layers;
 pub mod cache;
 pub mod discover;
 pub(crate) mod errors;
@@ -49,6 +50,7 @@ pub mod suppress;
 #[cfg(test)]
 mod test_config;
 pub mod test_side;
+pub mod trace_context;
 
 pub use fallow_graph::cache as graph_cache;
 pub use fallow_graph::graph;
@@ -2001,16 +2003,23 @@ fn analyze_hook_scripts(
     if config.production {
         return;
     }
-    let roots = std::iter::once(config.root.as_path()).chain(
-        workspaces
-            .iter()
-            .map(|ws| ws.root.as_path())
-            .filter(|root| *root != config.root.as_path()),
-    );
-    for root in roots {
-        plugin_result
-            .script_used_packages
-            .extend(scripts::hooks::analyze_hook_files(root, context));
+    let roots: Vec<&Path> = std::iter::once(config.root.as_path())
+        .chain(
+            workspaces
+                .iter()
+                .map(|ws| ws.root.as_path())
+                .filter(|root| *root != config.root.as_path()),
+        )
+        .collect();
+    // Each root probes its own hook files. The result is a set union, so the
+    // roots run in parallel.
+    let trace = trace_context::TraceContext::current();
+    let used: Vec<rustc_hash::FxHashSet<String>> = roots
+        .par_iter()
+        .map(|root| trace.run(|| scripts::hooks::analyze_hook_files(root, context)))
+        .collect();
+    for packages in used {
+        plugin_result.script_used_packages.extend(packages);
     }
 }
 
@@ -2179,7 +2188,7 @@ fn run_plugins(
     )?;
 
     if workspaces.is_empty() {
-        share_auto_imports_across_layers(&mut result, config, workspaces);
+        auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
         gate_auto_import_entry_patterns(&mut result, config, workspaces);
         record_plugin_config_diagnostics(&result, &config.root);
         return Ok(result);
@@ -2197,7 +2206,7 @@ fn run_plugins(
     );
     merge_workspace_plugin_results(&mut result, ws_results)?;
 
-    share_auto_imports_across_layers(&mut result, config, workspaces);
+    auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
     gate_auto_import_entry_patterns(&mut result, config, workspaces);
     record_plugin_config_diagnostics(&result, &config.root);
 
@@ -2342,109 +2351,6 @@ fn workspace_prefix(root: &Path, workspace_root: &Path) -> String {
         .unwrap_or(workspace_root)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-/// Make the auto-imports of a Nuxt app and of each layer it extends visible to
-/// each other, for the rules of every plugin.
-///
-/// Each plugin run scopes its rules to its own root, and a local layer inside
-/// that root is covered by it. A layer outside the root is a root of its own:
-/// one that the app names by a relative path (`extends: ['../ui']`), or a
-/// workspace that it names by its package name (`extends: ['@acme/ui']`).
-///
-/// Nuxt merges an app and its layers into one namespace. A rule of a root is
-/// therefore visible to the layers the root reaches down through `extends`
-/// (a layer layout renders a component that the app overrides) and to the
-/// apps that reach the root (the app uses the components and stores of the
-/// layer). The scope follows one direction per path: it never goes up from a
-/// layer to a second app that extends the same layer, because the two apps
-/// do not share names. See issue #2752.
-fn share_auto_imports_across_layers(
-    result: &mut plugins::AggregatedPluginResult,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-) {
-    if result.auto_imports.is_empty() || !result.active_plugins.iter().any(|name| name == "nuxt") {
-        return;
-    }
-    let links = layer_links(config, workspaces);
-    if links.is_empty() {
-        return;
-    }
-    let mut related: rustc_hash::FxHashMap<PathBuf, Vec<PathBuf>> =
-        rustc_hash::FxHashMap::default();
-    for rule in &mut result.auto_imports {
-        let declared = rule.scope.clone();
-        for root in &declared {
-            let roots = related.entry(root.clone()).or_insert_with(|| {
-                let mut roots = reachable_roots(root, &links, |(app, layer)| (app, layer));
-                roots.extend(reachable_roots(root, &links, |(app, layer)| (layer, app)));
-                roots
-            });
-            for extra in roots.iter() {
-                if !rule.scope.contains(extra) {
-                    rule.scope.push(extra.clone());
-                }
-            }
-        }
-    }
-}
-
-/// The roots that `start` reaches through `links`, following each link from
-/// the first root that `direction` returns to the second. `start` itself is
-/// not part of the result.
-fn reachable_roots<'a>(
-    start: &Path,
-    links: &'a [(PathBuf, PathBuf)],
-    direction: impl Fn(&'a (PathBuf, PathBuf)) -> (&'a PathBuf, &'a PathBuf),
-) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
-    let mut pending: Vec<&Path> = vec![start];
-    while let Some(current) = pending.pop() {
-        for link in links {
-            let (from, to) = direction(link);
-            if from.as_path() == current && to.as_path() != start && !found.contains(to) {
-                found.push(to.clone());
-                pending.push(to.as_path());
-            }
-        }
-    }
-    found
-}
-
-/// The `(app root, layer root)` pairs of every Nuxt layer outside the app
-/// root: a relative `extends` path outside the root, and a workspace named by
-/// its package name.
-fn layer_links(
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-) -> Vec<(PathBuf, PathBuf)> {
-    let roots_by_name: rustc_hash::FxHashMap<&str, &Path> = workspaces
-        .iter()
-        .map(|ws| (ws.name.as_str(), ws.root.as_path()))
-        .collect();
-    let app_roots =
-        std::iter::once(config.root.as_path()).chain(workspaces.iter().map(|ws| ws.root.as_path()));
-    let mut links: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for app in app_roots {
-        let package_layers = plugins::nuxt::package_layer_names(app)
-            .into_iter()
-            .filter_map(|name| {
-                roots_by_name
-                    .get(name.as_str())
-                    .map(|root| root.to_path_buf())
-            });
-        for layer in plugins::nuxt::outside_layer_roots(app)
-            .into_iter()
-            .chain(package_layers)
-        {
-            let link = (app.to_path_buf(), layer);
-            if link.0 != link.1 && !links.contains(&link) {
-                links.push(link);
-            }
-        }
-    }
-    links
 }
 
 /// When `autoImports` is enabled, drop the modeled Nuxt convention entry

@@ -255,3 +255,42 @@ fn outside_layer_roots_skip_a_layer_out_of_the_project_scope() {
     assert_eq!(outside_layer_roots(&app), [ui]);
     fallow_config::clear_project_scope_bases();
 }
+
+/// One walk of the local layers gives the same outside layers as
+/// `outside_layer_roots`, plus the package names of `extends`.
+#[test]
+fn extended_layers_give_the_outside_layers_and_the_package_layers() {
+    let sandbox = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(sandbox.path()).expect("canonical tempdir");
+    let app = root.join("app");
+    let ui = root.join("ui");
+    std::fs::create_dir_all(app.join("layers/local")).expect("create app layer");
+    std::fs::create_dir_all(&ui).expect("create ui");
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - app\n  - ui\n",
+    )
+    .expect("write workspace");
+    std::fs::write(
+        app.join("nuxt.config.ts"),
+        "export default defineNuxtConfig({ extends: ['../ui', '@acme/base'] })",
+    )
+    .expect("write app config");
+    std::fs::write(
+        app.join("layers/local/nuxt.config.ts"),
+        "export default defineNuxtConfig({ extends: ['@acme/theme'] })",
+    )
+    .expect("write local layer config");
+    std::fs::write(
+        ui.join("nuxt.config.ts"),
+        "export default defineNuxtConfig({})",
+    )
+    .expect("write layer config");
+
+    fallow_config::clear_project_scope_bases();
+    let (outside, package_names) = extended_layers(&app);
+    assert_eq!(outside, outside_layer_roots(&app));
+    assert_eq!(outside, [ui]);
+    assert_eq!(package_names, ["@acme/base", "@acme/theme"]);
+    fallow_config::clear_project_scope_bases();
+}

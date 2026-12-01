@@ -474,8 +474,10 @@ pub struct MutantResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<MutantTestReach>,
     /// True when the status comes from a first run and a retry in a new
-    /// companion. A `survived` or `timeout` mutant that got no retry has
-    /// `unretried` in place of this field.
+    /// companion. A `survived` or `timeout` mutant that the time budget kept
+    /// from its retry has `unretried` in place of this field. A static
+    /// `survived` mutant that ran each covering test has neither field: it
+    /// gets no retry.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retried: bool,
     /// True when the mutant is `survived` or `timeout` and got no retry,

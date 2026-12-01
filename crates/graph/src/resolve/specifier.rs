@@ -1760,6 +1760,7 @@ mod tests {
     use rustc_hash::{FxHashMap, FxHashSet};
     use tempfile::tempdir;
 
+    use crate::resolve::package_manifests::PackageManifests;
     use crate::resolve::react_native;
     use crate::resolve::types::{CanonicalizeCache, ResolveContext, TsconfigCache};
 
@@ -1913,7 +1914,6 @@ mod tests {
         let path_to_id = FxHashMap::default();
         let raw_path_to_id = FxHashMap::default();
         let workspace_roots = FxHashMap::default();
-        let package_manifests = Vec::new();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
@@ -1927,7 +1927,7 @@ mod tests {
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
             workspace_roots: &workspace_roots,
-            package_manifests: &package_manifests,
+            package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],
@@ -2526,7 +2526,6 @@ mod tests {
         let path_to_id: FxHashMap<&Path, FileId> = files.iter().copied().collect();
         let raw_path_to_id = path_to_id.clone();
         let workspace_roots = FxHashMap::default();
-        let package_manifests = Vec::new();
         let condition_names = react_native::build_condition_names(&[], &[]);
         let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
@@ -2540,7 +2539,7 @@ mod tests {
             path_to_id: &path_to_id,
             raw_path_to_id: &raw_path_to_id,
             workspace_roots: &workspace_roots,
-            package_manifests: &package_manifests,
+            package_manifests: &PackageManifests::default(),
             has_deno_import_maps: false,
             condition_names: &condition_names,
             path_aliases: &[],

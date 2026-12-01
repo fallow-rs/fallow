@@ -406,7 +406,7 @@ pub(super) struct ResolveContext<'a> {
     /// Workspace name → canonical root path.
     pub workspace_roots: &'a FxHashMap<&'a str, &'a Path>,
     /// Package manifests for the root package and workspace packages.
-    pub package_manifests: &'a [PackageManifestInfo],
+    pub package_manifests: &'a super::package_manifests::PackageManifests,
     /// Whether any package scope declared a Deno import map; false skips map
     /// lookup per import.
     pub has_deno_import_maps: bool,

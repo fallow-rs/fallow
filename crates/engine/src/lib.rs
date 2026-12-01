@@ -97,6 +97,7 @@ pub mod requested_rule_off;
 pub mod resolved_run;
 mod result_scope;
 mod results;
+mod run_beside;
 pub mod saved_file;
 pub mod search_visibility;
 mod security;

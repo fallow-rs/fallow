@@ -1,0 +1,181 @@
+//! The package manifests of a project and the lookup of the package that
+//! holds a file.
+
+use std::path::{Path, PathBuf};
+
+use rustc_hash::FxHashMap;
+
+use super::types::PackageManifestInfo;
+
+/// The package manifests of a project, with an index from each package root
+/// to its manifests.
+///
+/// A failed bare import looks up the manifest of the package that holds the
+/// importing file. A scan of every manifest for each such import cost most of
+/// the resolve stage in a monorepo with hundreds of packages. The index walks
+/// the ancestors of the file instead.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PackageManifests {
+    list: Vec<PackageManifestInfo>,
+    /// Positions in `list`, by `root` and by `canonical_root`.
+    by_root: FxHashMap<PathBuf, Vec<usize>>,
+    /// Positions of the manifests with an empty root, which holds every path.
+    empty_roots: Vec<usize>,
+}
+
+impl PackageManifests {
+    pub(super) fn new(list: Vec<PackageManifestInfo>) -> Self {
+        let mut by_root: FxHashMap<PathBuf, Vec<usize>> = FxHashMap::default();
+        let mut empty_roots = Vec::new();
+        for (position, manifest) in list.iter().enumerate() {
+            for root in [&manifest.root, &manifest.canonical_root] {
+                if root.as_os_str().is_empty() {
+                    if empty_roots.last() != Some(&position) {
+                        empty_roots.push(position);
+                    }
+                    continue;
+                }
+                let positions = by_root.entry(root.clone()).or_default();
+                if positions.last() != Some(&position) {
+                    positions.push(position);
+                }
+            }
+        }
+        Self {
+            list,
+            by_root,
+            empty_roots,
+        }
+    }
+
+    /// The manifest whose `root` or `canonical_root` holds `from_file`, with
+    /// the most components in `root`. On a tie, the manifest that comes last
+    /// in the list wins.
+    pub(super) fn nearest(&self, from_file: &Path) -> Option<&PackageManifestInfo> {
+        let mut positions: Vec<usize> = self.empty_roots.clone();
+        for dir in from_file.ancestors() {
+            if let Some(found) = self.by_root.get(dir) {
+                positions.extend_from_slice(found);
+            }
+        }
+        positions.sort_unstable();
+        positions.dedup();
+        positions
+            .into_iter()
+            .map(|position| &self.list[position])
+            .max_by_key(|manifest| manifest.root.components().count())
+    }
+}
+
+impl std::ops::Deref for PackageManifests {
+    type Target = [PackageManifestInfo];
+
+    fn deref(&self) -> &Self::Target {
+        &self.list
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{PackageManifestInfo, PackageManifests};
+
+    #[test]
+    fn nearest_package_manifest_returns_deepest_match() {
+        let root1 = PathBuf::from("/project");
+        let root2 = PathBuf::from("/project/packages/ui");
+        let m1 = PackageManifestInfo {
+            root: root1.clone(),
+            canonical_root: root1,
+            name: Some("root".to_string()),
+            package_json: fallow_config::PackageJson::default(),
+            deno_import_map: Vec::new(),
+        };
+        let m2 = PackageManifestInfo {
+            root: root2.clone(),
+            canonical_root: root2,
+            name: Some("@myorg/ui".to_string()),
+            package_json: fallow_config::PackageJson::default(),
+            deno_import_map: Vec::new(),
+        };
+        let manifests = PackageManifests::new(vec![m1, m2]);
+        let from_file = Path::new("/project/packages/ui/src/index.ts");
+        let result = manifests.nearest(from_file);
+        assert_eq!(
+            result.and_then(|m| m.name.as_deref()),
+            Some("@myorg/ui"),
+            "should pick the deepest (longest path) manifest that contains the file"
+        );
+    }
+
+    /// The index gives the manifest that a scan of every manifest gives: the
+    /// deepest `root` that holds the file through `root` or
+    /// `canonical_root`, and on a tie the last one in the list.
+    #[test]
+    fn nearest_package_manifest_matches_a_scan_of_every_manifest() {
+        let manifest = |name: &str, root: &str, canonical_root: &str| PackageManifestInfo {
+            root: PathBuf::from(root),
+            canonical_root: PathBuf::from(canonical_root),
+            name: Some(name.to_string()),
+            package_json: fallow_config::PackageJson::default(),
+            deno_import_map: Vec::new(),
+        };
+        let list = vec![
+            manifest("root", "/repo", "/repo"),
+            manifest("app", "/repo/apps/app", "/repo/apps/app"),
+            manifest("linked", "/repo/linked", "/store/real/pkg"),
+            manifest("twin-a", "/repo/libs/twin", "/repo/libs/twin"),
+            manifest("twin-b", "/repo/libs/twin", "/repo/libs/twin"),
+            manifest("empty", "", ""),
+            manifest("dotted", "/repo/./dots/", "/repo/dots"),
+        ];
+        let scan = |from_file: &Path| {
+            list.iter()
+                .filter(|manifest| {
+                    from_file.starts_with(&manifest.root)
+                        || from_file.starts_with(&manifest.canonical_root)
+                })
+                .max_by_key(|manifest| manifest.root.components().count())
+                .and_then(|manifest| manifest.name.clone())
+        };
+        let manifests = PackageManifests::new(list.clone());
+        for file in [
+            "/repo/apps/app/src/a.ts",
+            "/repo/apps/other/a.ts",
+            "/store/real/pkg/index.js",
+            "/repo/libs/twin/a.ts",
+            "/repo/dots/a.ts",
+            "/elsewhere/a.ts",
+            "relative/a.ts",
+            "/repo/apps/app/../app/a.ts",
+        ] {
+            let from_file = Path::new(file);
+            assert_eq!(
+                manifests.nearest(from_file).and_then(|m| m.name.clone()),
+                scan(from_file),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn nearest_package_manifest_no_match_returns_none() {
+        let root = PathBuf::from("/project/packages/ui");
+        let m = PackageManifestInfo {
+            root: root.clone(),
+            canonical_root: root,
+            name: Some("@myorg/ui".to_string()),
+            package_json: fallow_config::PackageJson::default(),
+            deno_import_map: Vec::new(),
+        };
+        let manifests = PackageManifests::new(vec![m]);
+        // File is outside the manifest root.
+        let from_file = Path::new("/other/project/src/index.ts");
+        let result = manifests.nearest(from_file);
+        assert!(
+            result.is_none(),
+            "file outside all manifest roots should return None"
+        );
+    }
+}
