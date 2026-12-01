@@ -8,7 +8,6 @@ use std::sync::OnceLock;
 mod prefetch;
 
 use super::{ChurnEventState, parse_git_log_events_z};
-use crate::git_env::git_command;
 
 /// Function pointer signature used by `set_spawn_hook` to intercept the
 /// `git log --numstat` subprocess. Lets the CLI route long-running git
@@ -152,7 +151,7 @@ fn churn_log_command(
     cutoff_flag: &str,
     log_output: LogOutput,
 ) -> Command {
-    let mut command = git_command(root);
+    let mut command = crate::git_env::git_command(root);
     command.arg("log").arg(revisions);
     match log_output {
         LogOutput::Numstat => {

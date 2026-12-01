@@ -15,7 +15,6 @@ use std::process::{Command, Stdio};
 use rustc_hash::FxHashSet;
 
 use super::{LogOutput, run_churn_log};
-use crate::git_env::git_command;
 
 /// Git writes this mode for a submodule entry. Its id names a commit of
 /// another repository, which the promisor remote does not hold.
@@ -58,7 +57,7 @@ pub(super) fn prefetch_window_blobs(root: &Path, cutoff_secs: Option<u64>, revis
     let Some(remote) = promisor_remote(root) else {
         return;
     };
-    let mut command = git_command(root);
+    let mut command = crate::git_env::git_command(root);
     command
         .args([
             "-c",
@@ -123,7 +122,7 @@ fn is_object_id(id: &str) -> bool {
 /// The ids in `ids` that the object store does not hold. `--missing=print`
 /// makes git report a missing object instead of a fetch of it.
 fn missing_objects(root: &Path, ids: &[String]) -> Option<Vec<String>> {
-    let mut command = git_command(root);
+    let mut command = crate::git_env::git_command(root);
     command
         .args([
             "rev-list",
@@ -150,7 +149,7 @@ fn missing_objects(root: &Path, ids: &[String]) -> Option<Vec<String>> {
 /// with `remote.<name>.promisor`, and an older Git also with
 /// `extensions.partialClone`.
 fn promisor_remote(root: &Path) -> Option<String> {
-    let mut command = git_command(root);
+    let mut command = crate::git_env::git_command(root);
     command
         .args([
             "config",
