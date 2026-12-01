@@ -18,8 +18,11 @@
 //!   with `composite`, `declaration` or `emitDeclarationOnly`, builds the
 //!   package. Its files reach the package through the entry points of the
 //!   build output.
-//! - Each pattern and file stays inside the config directory, so a project
-//!   that includes `../src` does not make the package sources entry points.
+//! - Every pattern and file stays inside the config directory. A project
+//!   that also includes `../shared` or `../src` type-checks a part of the
+//!   package source, as in `tsc -p src/node`. Fallow analyzes its files as
+//!   ordinary source. An entry point would make all of their exports public.
+//!   A type test in such a project needs an importer or its own project.
 
 use std::path::Path;
 
@@ -83,24 +86,38 @@ pub(super) fn add_project_entries(merged: &MergedTsconfig, root: &Path, result: 
     } else {
         TS_EXTENSIONS.to_owned()
     };
-    for (base, pattern) in &includes {
-        if let Some(glob) = scope.include_glob(base, pattern, &extensions) {
-            result
-                .entry_patterns
-                .push(PathRule::new(glob).with_excluded_globs(excludes.iter().cloned()));
-        }
-    }
-
-    let Some(files) = files else {
+    let Some(include_globs) = includes
+        .iter()
+        .map(|(base, pattern)| scope.include_glob(base, pattern, &extensions))
+        .collect::<Option<Vec<_>>>()
+    else {
         return;
     };
-    for file in files.strings().unwrap_or_default() {
-        if let Some(path) = merged.resolve_path(file, files.origin())
-            && let Some(relative) = scope.relative(&path)
-        {
-            result.entry_patterns.push(PathRule::new(relative));
-        }
+    let file_paths = match &files {
+        Some(files) => files
+            .strings()
+            .unwrap_or_default()
+            .iter()
+            .map(|file| {
+                merged
+                    .resolve_path(file, files.origin())
+                    .and_then(|path| scope.relative(&path))
+            })
+            .collect::<Option<Vec<_>>>(),
+        None => Some(Vec::new()),
+    };
+    let Some(file_paths) = file_paths else {
+        return;
+    };
+
+    for glob in include_globs {
+        result
+            .entry_patterns
+            .push(PathRule::new(glob).with_excluded_globs(excludes.iter().cloned()));
     }
+    result
+        .entry_patterns
+        .extend(file_paths.into_iter().map(PathRule::new));
 }
 
 /// Whether `dir` holds a `package.json` with a `name`.
