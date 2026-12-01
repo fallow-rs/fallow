@@ -31,8 +31,14 @@ pub fn run_beside<S: Send, M>(
                 }
             })
         });
-        let main_result = main();
-        let side_result = spawned.ok().map(Helper::join);
+        // A panic of `main` waits for the helper here, not in the plain join
+        // of the scope, which can starve the pool (issue #5668). The panic of
+        // `main` wins over a panic of the helper.
+        let main_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(main));
+        let side_result = spawned.ok().map(Helper::wait);
+        let main_result = main_result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let side_result = side_result
+            .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
         (side_result, main_result)
     })
 }
@@ -81,13 +87,19 @@ pub fn spawn_helper<'scope, 'env, T: Send + 'scope>(
 impl<T> Helper<'_, T> {
     /// Wait for the helper to finish, and return its result or resume its
     /// panic.
+    pub fn join(self) -> T {
+        self.wait()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
+    /// Wait for the helper to finish, and return its result or its panic.
     ///
     /// A plain join holds the slot of a pool worker. The helper can queue
     /// parallel work on the same pool, and when every worker waits like this,
     /// no worker is left to run that work (issue #5668). A pool worker
     /// therefore runs pending jobs of its pool until the helper finishes. A
     /// thread outside a pool holds no slot and blocks.
-    pub fn join(self) -> T {
+    fn wait(self) -> std::thread::Result<T> {
         while !self.finished.load(Ordering::Acquire) {
             match rayon::yield_now() {
                 Some(rayon::Yield::Executed) => {}
@@ -95,9 +107,7 @@ impl<T> Helper<'_, T> {
                 None => break,
             }
         }
-        self.handle
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        self.handle.join()
     }
 }
 
@@ -167,6 +177,30 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(30)),
             Ok((Some(2), 1)),
             "the side thread waited for a pool job that no worker ran"
+        );
+    }
+
+    /// Issue #5668: a panic of the main work still waits for the side work,
+    /// which queues a job on the only worker of the pool.
+    #[test]
+    fn a_panic_of_the_main_work_reaches_the_caller_while_the_side_work_needs_the_pool() {
+        let pool = crate::thread_pool::worker_pool_builder(1)
+            .build()
+            .expect("build a one-thread pool");
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pool.install(|| run_beside(|| pool.install(|| 2), || panic!("main work")))
+            }));
+            let message = outcome
+                .err()
+                .and_then(|panic| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()));
+            let _ = sender.send(message);
+        });
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(30)),
+            Ok(Some("main work".to_owned())),
+            "the panic of the main work did not reach the caller"
         );
     }
 }
