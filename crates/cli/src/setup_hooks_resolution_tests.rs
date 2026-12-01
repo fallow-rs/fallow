@@ -48,10 +48,15 @@ fn probe_gate_with_path_prefix(
     input: &[u8],
     path_prefix: &str,
 ) -> std::process::Output {
-    // jq is linked INTO the probe directory rather than having its own
-    // directory added to PATH: on a developer machine that directory also
-    // holds the globally installed fallow, which would satisfy the very
-    // resolution step under test.
+    link_host_jq(extra_bin);
+    let path = format!("{path_prefix}{}:/usr/bin:/bin", extra_bin.display());
+    probe_gate_with_path(script, script_path, cwd, &path, input, &[])
+}
+
+/// Links the jq of the host into `extra_bin`. The directory of the host jq
+/// does not go on PATH: on a developer machine that directory also holds the
+/// globally installed fallow, which would satisfy the resolution under test.
+fn link_host_jq(extra_bin: &Path) {
     if let Some(jq) = std::process::Command::new("sh")
         .args(["-c", "command -v jq"])
         .output()
@@ -62,8 +67,6 @@ fn probe_gate_with_path_prefix(
     {
         let _ = std::os::unix::fs::symlink(jq, extra_bin.join("jq"));
     }
-    let path = format!("{path_prefix}{}:/usr/bin:/bin", extra_bin.display());
-    probe_gate_with_path(script, script_path, cwd, &path, input, &[])
 }
 
 /// Same as [`probe_gate`], with `path` as the whole `PATH` and `envs` added
@@ -1800,4 +1803,172 @@ fn gate_reads_the_hook_input_from_a_socket() {
 
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(calls(&log).contains("path --version"), "{stderr}");
+}
+
+/// Runs the project-scope gate as [`probe_gate_resolution`] does, with
+/// `FALLOW_GATE_STRICT` set to `strict` when it is `Some`.
+fn probe_gate_strict(
+    project: &Path,
+    extra_bin: &Path,
+    strict: Option<&str>,
+    envs: &[(&str, &Path)],
+) -> std::process::Output {
+    link_host_jq(extra_bin);
+    let mut all = envs.to_vec();
+    if let Some(value) = strict {
+        all.push(("FALLOW_GATE_STRICT", Path::new(value)));
+    }
+    probe_gate_with_path(
+        &rendered_gate_script(),
+        &project.join(".claude/hooks/fallow-gate.sh"),
+        project,
+        &format!("{}:/usr/bin:/bin", extra_bin.display()),
+        br#"{"tool_input":{"command":"git commit -m test"}}"#,
+        &all,
+    )
+}
+
+/// Without a fallow install, strict mode blocks and names the install step.
+/// The default mode keeps the commit and names the strict setting.
+#[test]
+fn gate_strict_mode_blocks_when_no_launcher_exists() {
+    let tmp = tempdir().unwrap();
+    let project = tmp.path();
+    let bin = project.join("empty-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+
+    let output = probe_gate_strict(project, &bin, Some("1"), &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("fallow-gate: blocked: fallow binary not found"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("npm install"), "{stderr}");
+    assert!(stderr.contains("FALLOW_GATE_STRICT"), "{stderr}");
+
+    let output = probe_gate_strict(project, &bin, None, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("fallow binary not found"), "{stderr}");
+    assert!(stderr.contains("set FALLOW_GATE_STRICT=1"), "{stderr}");
+
+    for value in ["0", "false", "no", "off", "OFF"] {
+        let output = probe_gate_strict(project, &bin, Some(value), &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{value}: {stderr}");
+        assert!(
+            stderr.contains("set FALLOW_GATE_STRICT=1"),
+            "{value}: {stderr}"
+        );
+    }
+}
+
+/// Without a JSON reader the gate cannot read the audit report. Strict mode
+/// blocks a git write. A command with a write word that is not a git write
+/// reaches the classification and still passes.
+#[test]
+fn gate_strict_mode_blocks_when_no_json_reader_exists() {
+    for (command, strict, code) in [
+        ("git commit -m x", Some("1"), 2),
+        ("git commit -m x", None, 0),
+        ("echo commit push", Some("1"), 0),
+    ] {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let sys = system_bin_without_jq(&base);
+        let input = serde_json::json!({ "cwd": project, "tool_input": { "command": command } });
+        let strict_dir = strict.map(Path::new);
+        let envs: Vec<(&str, &Path)> = strict_dir
+            .map(|value| ("FALLOW_GATE_STRICT", value))
+            .into_iter()
+            .collect();
+
+        let output = probe_gate_with_path(
+            &rendered_gate_script(),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            &project,
+            &sys.display().to_string(),
+            input.to_string().as_bytes(),
+            &envs,
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(code), "{command}: {stderr}");
+        if command.starts_with("git") {
+            assert!(
+                stderr.contains("no native JSON reader or jq found"),
+                "{stderr}"
+            );
+            let hint = if strict.is_some() {
+                "blocked"
+            } else {
+                "set FALLOW_GATE_STRICT=1"
+            };
+            assert!(stderr.contains(hint), "{stderr}");
+        }
+    }
+}
+
+/// An audit that ends in a runtime error gives no verdict. Strict mode blocks
+/// and names the error. The default mode keeps the commit.
+#[test]
+fn gate_strict_mode_blocks_on_an_audit_runtime_error() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let project = base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    write_stale_fallow(
+        &base.join("bin/fallow"),
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'fallow 2.99.0' ;;\n  audit) echo '{\"error\":true,\"message\":\"config is broken\"}'; exit 2 ;;\n  *) exit 1 ;;\nesac\n",
+    );
+    let no_floor = [("FALLOW_GATE_MIN_VERSION", Path::new(""))];
+
+    let output = probe_gate_strict(&project, &base.join("bin"), Some("1"), &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("blocked: fallow audit runtime error (config is broken)"),
+        "{stderr}"
+    );
+
+    assert!(
+        stderr.contains("unset FALLOW_GATE_STRICT for the first commit"),
+        "{stderr}"
+    );
+
+    let output = probe_gate_strict(&project, &base.join("bin"), None, &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("set FALLOW_GATE_STRICT=1"), "{stderr}");
+}
+
+/// An audit that exits with an unexpected code gives no verdict. Strict mode
+/// blocks and names the first error line.
+#[test]
+fn gate_strict_mode_blocks_on_an_unexpected_audit_exit() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let project = base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    write_stale_fallow(
+        &base.join("bin/fallow"),
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'fallow 2.99.0' ;;\n  audit) echo 'killed by a signal' >&2; exit 3 ;;\n  *) exit 1 ;;\nesac\n",
+    );
+    let no_floor = [("FALLOW_GATE_MIN_VERSION", Path::new(""))];
+
+    let output = probe_gate_strict(&project, &base.join("bin"), Some("1"), &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("blocked: fallow audit exited 3 (killed by a signal)"),
+        "{stderr}"
+    );
+
+    let output = probe_gate_strict(&project, &base.join("bin"), None, &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("fallow audit exited 3"), "{stderr}");
 }
