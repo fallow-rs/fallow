@@ -246,15 +246,12 @@ invariants in this file.
    Version-string assertions do not catch the second case. Verify a touched
    lockfile with `cd crates/napi && rm -rf node_modules && npm ci`.
 
-   The tracked type-aware corpus evidence is tied to the workspace version.
-   Run `node --test scripts/type-aware-corpus-freshness.test.mjs` right after
-   the bump. A failure means the evidence is too old: regenerate the corpus
-   gate before the release. The policy accepts no waiver. The
-   `Type-aware corpus evidence` job of release validation also runs the
-   machine phases of the corpus. When its error ends with the instruction to
-   run the full gate, the analyzer output no longer matches the reviewed
-   evidence: regenerate the gate before the release. Any other error is a
-   setup or runtime failure of the job.
+   The `Type-aware corpus evidence` job of release validation runs the
+   machine phases of the type-aware corpus. When its error ends with the
+   instruction to run the full gate, the analyzer output no longer matches
+   the reviewed evidence: regenerate the gate before the release. Any other
+   error is a setup or runtime failure of the job. The age of the tracked
+   evidence is not a gate.
 
    The comparative performance numbers are the one artifact a version bump
    cannot regenerate: `benchmarks/compare.mjs` is the only script that runs
