@@ -44,6 +44,7 @@ fn fixture() -> Fixture {
             test_file_reach: BTreeMap::from([(A.to_owned(), vec![0]), (B.to_owned(), vec![0])]),
             support_files: Vec::new(),
             runner_projects: Vec::new(),
+            imports_root_manifest: false,
         },
     ));
     let init = InitRequest {
@@ -238,6 +239,7 @@ fn a_changed_test_file_after_the_test_run_gives_no_facts() {
             test_file_reach: BTreeMap::from([(A.to_owned(), vec![0])]),
             support_files: Vec::new(),
             runner_projects: Vec::new(),
+            imports_root_manifest: false,
         },
     ));
     let init = InitRequest {

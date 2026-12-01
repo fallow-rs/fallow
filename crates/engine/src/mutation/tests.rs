@@ -1766,3 +1766,72 @@ fn bun_preload_files_and_their_imports_are_support_files_without_bun_types() {
         "bun runs each preload file of bunfig.toml before the tests, also when no package enables the Bun plugin, so the result cache keys on each preload file and its imports"
     );
 }
+
+/// A copy of the `mutation-config-reach` fixture, with `extra` added to the
+/// end of the file at each root-relative path.
+fn config_reach_copy(extra: &[(&str, &str)]) -> tempfile::TempDir {
+    let source = fixture("mutation-config-reach");
+    let dir = tempfile::tempdir().expect("temp dir");
+    for path in [
+        "package.json",
+        "vitest.config.ts",
+        "config/environment.ts",
+        "config/shared.ts",
+        "src/index.ts",
+        "src/math.test.ts",
+        "src/math.ts",
+    ] {
+        let target = dir.path().join(path);
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("create dir");
+        std::fs::copy(source.join(path), target).expect("copy");
+    }
+    for (path, text) in extra {
+        let target = dir.path().join(path);
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("create dir");
+        let mut content = std::fs::read_to_string(&target).unwrap_or_default();
+        content.push_str(text);
+        std::fs::write(target, content).expect("write");
+    }
+    dir
+}
+
+fn imports_root_manifest(extra: &[(&str, &str)]) -> bool {
+    let dir = config_reach_copy(extra);
+    let root = dunce::canonicalize(dir.path()).expect("root");
+    let session = session(&root);
+    plan_mutations_for_session(&session, &MutationPlanRequest::new(MutationScope::All))
+        .expect("plan")
+        .imports_root_manifest
+}
+
+#[test]
+fn a_keyed_module_that_imports_the_root_manifest_sets_the_plan_fact() {
+    const IMPORT: &str =
+        "\nimport manifest from \"../package.json\";\nexport const version = manifest.version;\n";
+    assert!(
+        !imports_root_manifest(&[]),
+        "no module imports the manifest"
+    );
+    assert!(
+        imports_root_manifest(&[("src/math.ts", IMPORT)]),
+        "a file that a test file reaches"
+    );
+    assert!(
+        imports_root_manifest(&[(
+            "vitest.config.ts",
+            "\nimport manifest from \"./package.json\";\nexport const name = manifest.name;\n",
+        )]),
+        "a runner config module"
+    );
+    assert!(
+        imports_root_manifest(&[(
+            "src/math.test.ts",
+            "\nimport manifest from \"../package.json\" with { type: \"json\" };\nexport const name = manifest.name;\n",
+        )]),
+        "a test file"
+    );
+    assert!(
+        !imports_root_manifest(&[("scripts/release.ts", IMPORT)]),
+        "a file that no test file and no config reaches"
+    );
+}

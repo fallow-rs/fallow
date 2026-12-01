@@ -2189,6 +2189,22 @@ The key hashes these parts:
 - the runner config files at the root: `vitest.config.*`, `vite.config.*`,
   `vitest.workspace.*`, `bunfig.toml`, `package.json` and `tsconfig.json`. An
   absent file is also a key fact, so a new config file changes the key;
+- of the root `package.json`, only the fields that a test run can read. The
+  key leaves out `keywords`, `author`, `contributors`, `maintainers`,
+  `license`, `homepage`, `bugs`, `repository`, `funding`, `private`,
+  `publishConfig`, `files` and `scripts`, and the layout of the file. Each
+  other field stays in the key, also a field that Fallow does not know.
+  `name`, `version`, `description` and `engines` stay in the key, because a
+  CLI library can read them from the nearest manifest at run time, and the
+  key cannot see such a read. Of `scripts`, the key keeps the module loading
+  flags of the `node --test` command that the `node:test` adapter passes to
+  each test process. The key hashes the full file in three cases: the file
+  does not parse as a JSON object, an `imports` or `exports` entry maps to a
+  `package.json`, or a test file, a file that it reaches, or a support file
+  imports the root `package.json` (`MutationPlan::imports_root_manifest`).
+  The module graph has no node for a JSON file, so the reach of a test file
+  never holds the manifest. A test that reads a left-out field at run time
+  is a `file-reads` input;
 - the configs of the `extends` chain of the root `tsconfig.json`, at most 32
   files. A relative `extends` resolves to the path, or to the path with
   `.json`. A package `extends` resolves in each `node_modules` directory from
@@ -4602,8 +4618,12 @@ reads only the report of the job, never the cache.
 The digest covers `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
 `pnpm-lock.yaml`, `bun.lock` and `bun.lockb` at the root and at the top of the
 git worktree, and `vitest.config.*`, `vite.config.*`, `vitest.workspace.*`,
-`bunfig.toml`, `package.json` and `tsconfig.json` at the root. The keys of
-the entries in the file stay the authority (see [Result cache](#result-cache)).
+`bunfig.toml` and `tsconfig.json` at the root. The digest leaves out
+`package.json`, so an edit of `package.json`, for example a script change,
+keeps the CI cache. The keys of the entries in the file stay the authority
+(see [Result cache](#result-cache)): they hash the `package.json` fields that
+a test run can read, also the dependency fields of a project without a
+lockfile.
 A config that moves the cache directory moves the file out of the CI cache.
 
 ### Base ref on GitLab

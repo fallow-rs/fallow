@@ -455,6 +455,21 @@ printf 'export default {}\n' > "$W/vitest.config.ts"
 NEWER=$(cd "$W" && bash -c "source '$MUT_SCRIPTS/mutation_common.sh'; fallow_mutation_cache_digest .")
 [ "$NEWER" != "$NEW" ] && pass "mutation: the cache digest covers the runner config" \
   || fail "mutation: the cache digest covers the runner config" "digest did not change"
+printf '{"name":"app","version":"2.0.0"}\n' > "$W/package.json"
+MANIFEST=$(cd "$W" && bash -c "source '$MUT_SCRIPTS/mutation_common.sh'; fallow_mutation_cache_digest .")
+mut_assert_eq "$MANIFEST" "$NEWER" \
+  "mutation: a new package.json keeps the cache digest"
+printf '%s\n' "$MANIFEST" > "$W/.fallow/mutation/ci-cache-key"
+printf '{}\n' > "$W/.fallow/mutation/results.json"
+printf '{"name":"app","version":"3.0.0","scripts":{"build":"tsc"}}\n' > "$W/package.json"
+(
+  cd "$W" || exit 99
+  export PATH="$MUT_BIN:$PATH" MOCK_LOG="$W/mock.log" TMPDIR="$MUT_TMP"
+  export FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json"
+  bash "$MUT_SCRIPTS/mutation.sh" > /dev/null 2>&1
+)
+[ -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: an edit of package.json keeps the cache" \
+  || fail "gitlab mutation: an edit of package.json keeps the cache" "results.json was removed"
 
 # --- GitLab template wiring ---
 
