@@ -42,6 +42,14 @@ impl ShallowState {
     }
 }
 
+/// Check if the directory is inside a git repository.
+#[must_use]
+pub fn is_git_repo(root: &Path) -> bool {
+    let mut command = crate::git_env::git_command(root);
+    command.args(["rev-parse", "--git-dir"]).current_dir(root);
+    command.output().is_ok_and(|output| output.status.success())
+}
+
 /// Hash of the `.mailmap` file at the repository top level, or 0 when the
 /// file does not exist, is not a regular file, or the top level is unknown.
 /// Git does not follow a symlinked in-tree `.mailmap`, and a symlink to a

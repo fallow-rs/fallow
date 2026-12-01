@@ -6,8 +6,7 @@
 use rustc_hash::FxHashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::OnceLock;
+use std::process::Command;
 
 use fallow_types::path_guard::CacheTarget;
 use serde::Deserialize;
@@ -15,6 +14,7 @@ use serde::Deserialize;
 use crate::changed_files::git_path_from_bytes;
 use crate::churn_shallow::{ChurnCoverage, ShallowState, get_head_sha, is_ancestor};
 
+pub use crate::churn_shallow::is_git_repo;
 pub use fallow_types::churn::ChurnTrend;
 
 #[path = "churn_cache_path.rs"]
@@ -23,35 +23,10 @@ use cache_path::{path_from_cache_bytes, path_to_cache_bytes};
 #[path = "churn_walk.rs"]
 mod walk;
 use walk::analyze_churn_events;
-
-/// Function pointer signature used by `set_spawn_hook` to intercept the
-/// `git log --numstat` subprocess. Lets the CLI route long-running git
-/// log calls through its `ScopedChild` registry so SIGINT / SIGTERM
-/// reap the subprocess instead of leaving it running after the parent
-/// exits. See `crates/cli/src/signal/` and issue #477.
-pub type ChurnSpawnHook = fn(&mut Command) -> std::io::Result<Output>;
-
-static SPAWN_HOOK: OnceLock<ChurnSpawnHook> = OnceLock::new();
+pub use walk::{ChurnSpawnHook, set_spawn_hook};
 
 fn git_command(cwd: &Path) -> Command {
     crate::git_env::git_command(cwd)
-}
-
-/// Install a spawn-hook that wraps the `git log` subprocess. Idempotent;
-/// subsequent calls are no-ops. Called once from the CLI's `main()` to
-/// route through the signal registry; defaults to `Command::output`
-/// when not set so the function-pointer indirection stays free for tests
-/// and embedders that don't care.
-pub fn set_spawn_hook(hook: ChurnSpawnHook) {
-    let _ = SPAWN_HOOK.set(hook);
-}
-
-fn spawn_output(command: &mut Command) -> std::io::Result<Output> {
-    if let Some(hook) = SPAWN_HOOK.get() {
-        hook(command)
-    } else {
-        command.output()
-    }
 }
 
 /// Number of seconds in one day.
@@ -557,14 +532,6 @@ fn validate_churn_event_timestamp(
         path.display(),
         timestamp
     ))
-}
-
-/// Check if the directory is inside a git repository.
-#[must_use]
-pub fn is_git_repo(root: &Path) -> bool {
-    let mut command = git_command(root);
-    command.args(["rev-parse", "--git-dir"]).current_dir(root);
-    command.output().is_ok_and(|output| output.status.success())
 }
 
 /// Maximum size of a churn cache file (64 MB). The incremental cache stores

@@ -1,9 +1,36 @@
 //! The `git log` walk that reads churn events.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
+use std::sync::OnceLock;
 
-use super::{ChurnEventState, git_command, parse_git_log_events_z, spawn_output};
+use super::{ChurnEventState, git_command, parse_git_log_events_z};
+
+/// Function pointer signature used by `set_spawn_hook` to intercept the
+/// `git log --numstat` subprocess. Lets the CLI route long-running git
+/// log calls through its `ScopedChild` registry so SIGINT / SIGTERM
+/// reap the subprocess instead of leaving it running after the parent
+/// exits. See `crates/cli/src/signal/` and issue #477.
+pub type ChurnSpawnHook = fn(&mut Command) -> std::io::Result<Output>;
+
+static SPAWN_HOOK: OnceLock<ChurnSpawnHook> = OnceLock::new();
+
+/// Install a spawn-hook that wraps the `git log` subprocess. Idempotent;
+/// subsequent calls are no-ops. Called once from the CLI's `main()` to
+/// route through the signal registry; defaults to `Command::output`
+/// when not set so the function-pointer indirection stays free for tests
+/// and embedders that don't care.
+pub fn set_spawn_hook(hook: ChurnSpawnHook) {
+    let _ = SPAWN_HOOK.set(hook);
+}
+
+fn spawn_output(command: &mut Command) -> std::io::Result<Output> {
+    if let Some(hook) = SPAWN_HOOK.get() {
+        hook(command)
+    } else {
+        command.output()
+    }
+}
 
 /// Applies the cutoff to each commit and walks the full history. Git
 /// accepts this flag from version 2.37.
