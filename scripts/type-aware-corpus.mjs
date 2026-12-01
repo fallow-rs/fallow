@@ -72,8 +72,11 @@ import {
   corpusUsage,
   declaredEntryErrors,
   parseArgs as parseCorpusArgs,
+  selectProjects,
+  successMessage,
   validateManifest as validateCorpusManifest,
 } from "./type-aware-corpus/config.mjs";
+import { fetchFixtures, releaseCheck } from "./type-aware-corpus/release-check.mjs";
 import { recordReviews, writeReviewPackets } from "./type-aware-corpus/review.mjs";
 import {
   assertArtifactDirectoryInWorkspace,
@@ -91,6 +94,7 @@ const REPO_ROOT = resolve(SCRIPT_DIR, "..");
 const DEFAULT_MANIFEST = resolve(REPO_ROOT, "benchmarks/type-aware-corpus.json");
 const DEFAULT_ADJUDICATION = resolve(REPO_ROOT, "benchmarks/type-aware-adjudication.json");
 const DEFAULT_OUT_DIR = resolve(REPO_ROOT, "target/type-aware-corpus");
+const TRACKED_EVIDENCE = resolve(REPO_ROOT, "benchmarks/type-aware-corpus-evidence.json");
 const DEFAULT_FALLOW_BIN = cargoFallowBin(REPO_ROOT, "release");
 const SUPPLEMENTAL_VITEST_ROOT = resolve(DEFAULT_OUT_DIR, "supplemental/vitest");
 const SUPPLEMENTAL_VITEST_REPO = "https://github.com/vitest-dev/vitest.git";
@@ -202,18 +206,6 @@ const loadManifest = (path) => validateManifest(readJson(path, "corpus manifest"
 
 const safeArtifactName = (value) => value.replaceAll(/[^A-Za-z0-9_.-]/g, "_");
 
-const parsePositiveInteger = (value, name) => {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) fail(`${name} must be a positive integer`);
-  return parsed;
-};
-
-const readOptionValue = (argv, index, option) => {
-  const value = argv[index + 1];
-  if (!value) fail(`${option} requires a value`);
-  return value;
-};
-
 export const parseArgs = (argv) => {
   return parseCorpusArgs(argv, {
     commands: COMMANDS,
@@ -228,19 +220,8 @@ export const parseArgs = (argv) => {
     }),
     fail,
     helpCommands: new Set([undefined, "--help", "-h"]),
-    parsePositiveInteger,
-    readOptionValue,
     resolve,
   });
-};
-
-const selectProjects = (manifest, selectedIds) => {
-  if (selectedIds.length === 0) return manifest.projects;
-  const selected = new Set(selectedIds);
-  for (const id of selected) {
-    if (!manifest.projects.some((project) => project.id === id)) fail(`unknown project: ${id}`);
-  }
-  return manifest.projects.filter((project) => selected.has(project.id));
 };
 
 export const validatePartialOutput = (options) => {
@@ -2412,7 +2393,7 @@ const publicationEvidence = (
 
 const persistPublicationEvidence = (summary, publicationArtifact, publicationMode) => {
   if (!summary.gate.go) return;
-  const evidencePath = resolve(REPO_ROOT, "benchmarks/type-aware-corpus-evidence.json");
+  const evidencePath = TRACKED_EVIDENCE;
   const summaryPath = resolve(REPO_ROOT, "benchmarks/type-aware-corpus-summary.md");
   const summaryMarkdown = renderSummaryMarkdown(summary);
   if (publicationMode === "write") {
@@ -2688,6 +2669,22 @@ const writeRecordedReviews = (manifest, options) => {
   writeJson(DEFAULT_ADJUDICATION, decisions);
 };
 
+const runReleaseCheck = (manifest, options) => {
+  if (options.projects.length > 0)
+    fail("release-check runs the complete corpus, without --project");
+  const tracked = readJson(TRACKED_EVIDENCE, "tracked corpus evidence");
+  return releaseCheck({
+    phases: {
+      prepare: () => prepare(manifest.projects, options.outDir),
+      discover: () => discover(manifest, manifest.projects, options),
+      evidence: () => evidence(manifest, manifest.projects, options),
+      adjudicate: () => adjudicate(options.outDir),
+    },
+    trackedCandidateCount: tracked.summary.accuracy.candidate_count,
+    fail,
+  });
+};
+
 const executeCommand = async (manifest, projects, options) => {
   const handlers = {
     prepare: () => prepare(projects, options.outDir),
@@ -2703,19 +2700,10 @@ const executeCommand = async (manifest, projects, options) => {
     capabilities: () => capabilities(manifest, options),
     "review-packets": () => reviewPackets(manifest, options.outDir),
     "record-reviews": () => writeRecordedReviews(manifest, options),
+    "fetch-fixtures": () => fetchFixtures({ projects, repoRoot: REPO_ROOT, fail }),
+    "release-check": () => runReleaseCheck(manifest, options),
   };
   await handlers[options.command]();
-};
-
-const successMessage = (options) => {
-  const messages = {
-    "verify-ledger": "verify-ledger: evidence ledger is valid",
-    "verify-publication": "verify-publication: tracked evidence matches the generator",
-    supplemental: `supplemental: artifact written to ${SUPPLEMENTAL_ARTIFACT}`,
-    capabilities: `capabilities: artifact written to ${CAPABILITIES_ARTIFACT}`,
-    "record-reviews": `record-reviews: review decisions written to ${DEFAULT_ADJUDICATION}`,
-  };
-  return messages[options.command] ?? `${options.command}: artifacts written to ${options.outDir}`;
 };
 
 export const main = async (argv = process.argv.slice(2)) => {
@@ -2731,11 +2719,17 @@ export const main = async (argv = process.argv.slice(2)) => {
     return 0;
   }
   const manifest = loadManifest(options.manifest);
-  const projects = selectProjects(manifest, options.projects);
+  const projects = selectProjects(manifest, options.projects, fail);
   validatePartialOutput(options);
   mkdirSync(options.outDir, { recursive: true });
   await executeCommand(manifest, projects, options);
-  console.log(successMessage(options));
+  console.log(
+    successMessage(options, {
+      adjudication: DEFAULT_ADJUDICATION,
+      capabilities: CAPABILITIES_ARTIFACT,
+      supplemental: SUPPLEMENTAL_ARTIFACT,
+    }),
+  );
   return 0;
 };
 

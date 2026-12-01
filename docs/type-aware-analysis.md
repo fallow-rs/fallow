@@ -847,10 +847,12 @@ platform, fixture commits, and dependency provenance. Partial runs must use a
 separate output directory, so they cannot overwrite canonical publication
 artifacts.
 
-Before `prepare`, clone any missing repository at the `fixture` path from
-`benchmarks/type-aware-corpus.json` and fetch its exact `ref`. The command creates
-clean worktrees from these clones; it does not download missing repositories.
-Use the corpus manifest pins, which can differ from the general benchmark pins.
+Before `prepare`, run `npm run type-aware:corpus -- fetch-fixtures`. The
+command clones each missing repository at the `fixture` path from
+`benchmarks/type-aware-corpus.json` and fetches its exact `ref` with depth 1.
+A fixture that already holds its ref stays as it is. `prepare` creates clean
+worktrees from these clones; it does not download missing repositories. Use
+the corpus manifest pins, which can differ from the general benchmark pins.
 
 Accuracy metrics use the exact baseline class-member cohort. Discovery stores
 its decision counts in `baseline_type_aware` and validates global `type_aware`
@@ -923,12 +925,24 @@ npm run type-aware:corpus -- verify-publication \
   --sidecar-bin tools/type-aware-sidecar/fallow-type-aware.mjs
 ```
 
-No CI job runs the corpus, so the script tests check the age of the tracked
-evidence instead. `benchmarks/type-aware-corpus-freshness.json` sets the
-maximum count of minor releases between the Fallow version that produced
-`benchmarks/type-aware-corpus-evidence.json` and the workspace version. A
-release bump past that lag fails CI, and the only fix is to regenerate the
-gate. The policy accepts no waiver.
+Two checks keep the tracked evidence current between regenerations:
+
+- `release-check` runs in `release-validation.yml`, so it gates each release
+  and runs every week. It runs `prepare`, `discover`, `evidence` and
+  `adjudicate` with the release candidate on macOS arm64. It fails when the
+  confirmed and contract-preserved records no longer match the checked-in
+  reviews, when a project loses all its candidates, or when the candidate
+  count drops by more than a fifth from the tracked evidence. The reviewed
+  records name the TypeScript platform package in their contract paths, so
+  the check runs on the platform of the tracked evidence.
+- The script tests check the age of the tracked evidence.
+  `benchmarks/type-aware-corpus-freshness.json` sets the maximum count of
+  minor releases between the Fallow version that produced
+  `benchmarks/type-aware-corpus-evidence.json` and the workspace version. A
+  release bump past that lag fails CI.
+
+For both checks, the only fix is to regenerate the gate. The policy accepts
+no waiver.
 
 The runtime gate (`maximum_p95_marginal_overhead_ms`) compares the CPU time
 of the process tree, user plus system time of Fallow, the sidecar and the

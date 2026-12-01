@@ -27,6 +27,8 @@ export const COMMANDS = new Set([
   "capabilities",
   "review-packets",
   "record-reviews",
+  "fetch-fixtures",
+  "release-check",
 ]);
 
 export const corpusUsage = ({
@@ -49,12 +51,15 @@ Commands:
   verify-publication  Check tracked evidence and summary for generator drift
   supplemental   Regenerate and verify the clean public Vitest smoke
   capabilities   Prove all five semantic capabilities on Astro and Vitest
+  fetch-fixtures Clone each missing fixture at its pinned ref with depth 1
+  release-check  Run prepare, discover, evidence and adjudicate, and fail when
+                 the evidence no longer matches the tracked reviews
 
 Options:
   --manifest PATH     Default: benchmarks/type-aware-corpus.json
   --project ID        Select one project, repeatable
   --fallow-bin PATH   Default: target/release/fallow
-  --sidecar-bin PATH  Required for discover, measure, focused, evidence, summarize, verify-publication, and supplemental
+  --sidecar-bin PATH  Required for discover, measure, focused, evidence, summarize, verify-publication, supplemental, and release-check
   --out-dir PATH      Isolated artifact directory, required with --project
   --discovery-runs N  Repeated normalized discovery runs, default: ${defaultDiscoveryRuns}
   --runs N            Measured pairs per project, default: ${defaultRuns}
@@ -62,6 +67,30 @@ Options:
   --reviews DIR       Reviewer files <DIR>/<project>/<reviewer>.json for record-reviews
 
 Canonical artifacts are written below target/type-aware-corpus. Corpus projects are read-only.`;
+
+/** The manifest projects that `--project` selects, or all projects. */
+export const selectProjects = (manifest, selectedIds, fail) => {
+  if (selectedIds.length === 0) return manifest.projects;
+  const selected = new Set(selectedIds);
+  for (const id of selected) {
+    if (!manifest.projects.some((project) => project.id === id)) fail(`unknown project: ${id}`);
+  }
+  return manifest.projects.filter((project) => selected.has(project.id));
+};
+
+/** The line that a successful command prints. */
+export const successMessage = (options, artifacts) => {
+  const messages = {
+    "verify-ledger": "verify-ledger: evidence ledger is valid",
+    "verify-publication": "verify-publication: tracked evidence matches the generator",
+    supplemental: `supplemental: artifact written to ${artifacts.supplemental}`,
+    capabilities: `capabilities: artifact written to ${artifacts.capabilities}`,
+    "record-reviews": `record-reviews: review decisions written to ${artifacts.adjudication}`,
+    "fetch-fixtures": "fetch-fixtures: each fixture holds its pinned ref",
+    "release-check": "release-check: the corpus evidence matches the tracked reviews",
+  };
+  return messages[options.command] ?? `${options.command}: artifacts written to ${options.outDir}`;
+};
 
 const requireValid = (condition, message, fail) => {
   if (!condition) fail(message);
@@ -245,6 +274,18 @@ const resolvePathOption = (options, field, value, resolve) => {
   options[field] = resolve(value);
 };
 
+const positiveInteger = (fail) => (value, name) => {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) fail(`${name} must be a positive integer`);
+  return parsed;
+};
+
+const optionValue = (fail) => (argv, index, option) => {
+  const value = argv[index + 1];
+  if (!value) fail(`${option} requires a value`);
+  return value;
+};
+
 const positiveIntegerOption = (options, field, value, parsePositiveInteger, option) => {
   options[field] = parsePositiveInteger(value, option);
 };
@@ -285,7 +326,12 @@ const parseOption = (argv, index, options, handlers, dependencies) => {
   handler(options, value, option);
 };
 
-export const parseArgs = (argv, dependencies) => {
+export const parseArgs = (argv, parseDependencies) => {
+  const dependencies = {
+    parsePositiveInteger: positiveInteger(parseDependencies.fail),
+    readOptionValue: optionValue(parseDependencies.fail),
+    ...parseDependencies,
+  };
   const command = argv[0];
   if (dependencies.helpCommands.has(command)) return { command: "help" };
   requireValid(

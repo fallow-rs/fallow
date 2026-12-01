@@ -249,7 +249,10 @@ invariants in this file.
    The tracked type-aware corpus evidence is tied to the workspace version.
    Run `node --test scripts/type-aware-corpus-freshness.test.mjs` right after
    the bump. A failure means the evidence is too old: regenerate the corpus
-   gate before the release. The policy accepts no waiver.
+   gate before the release. The policy accepts no waiver. The
+   `Type-aware corpus evidence` job of release validation also runs the
+   machine phases of the corpus. When it fails, the analyzer output no longer
+   matches the reviewed evidence: regenerate the gate before the release.
 
    The comparative performance numbers are the one artifact a version bump
    cannot regenerate: `benchmarks/compare.mjs` is the only script that runs

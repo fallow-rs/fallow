@@ -1,7 +1,8 @@
 // The tracked corpus evidence names the analyzer version that produced it.
 // This check ties that version to the workspace version: a release bump past
 // the allowed lag fails CI until the full gate runs again. The policy has no
-// exception.
+// exception. Between regenerations, the `release-check` corpus command in
+// release-validation.yml checks that the evidence still matches the reviews.
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 const POLICY_KEYS = ["maximum_minor_lag", "schema_version"];
