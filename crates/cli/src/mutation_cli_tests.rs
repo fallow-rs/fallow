@@ -1556,6 +1556,7 @@ fn inspect_marks_each_line_of_a_multi_line_mutant() {
         killed_by: None,
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
+        test_reach: None,
         replay: None,
     };
     let text = plain(&render_inspect(&packet));
@@ -1707,6 +1708,7 @@ fn inspect_packet(
         killed_by: None,
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
+        test_reach: None,
         replay: None,
     }
 }
@@ -1877,6 +1879,57 @@ fn the_covered_by_line_names_the_count_and_one_shortened_test() {
     let text = run_text(&report(vec![single], Vec::new()), &OPTIONS);
     assert!(
         text.contains("      covered by 1 test: test/a.test.ts::adds\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_static_survivor_names_the_test_files_of_its_export() {
+    let reach = |tests: &[&str], class: fallow_output::TestReachClass| {
+        Some(fallow_output::MutantTestReach {
+            reach: class,
+            export_name: Some("LABEL".to_owned()),
+            tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+            mocked_targets: Vec::new(),
+        })
+    };
+    let mut named = mutant("m1", "src/a.ts", 1, MutantStatus::Survived);
+    named.static_mutant = true;
+    named.covering_tests = vec!["test/a.test.ts::adds".to_owned()];
+    named.test_reach = reach(
+        &[
+            "test/a.test.ts",
+            "test/b.test.ts",
+            "test/c.test.ts",
+            "test/d.test.ts",
+        ],
+        fallow_output::TestReachClass::Direct,
+    );
+    let mut unnamed = mutant("m2", "src/b.ts", 1, MutantStatus::Survived);
+    unnamed.static_mutant = true;
+    unnamed.test_reach = reach(&[], fallow_output::TestReachClass::Transitive);
+    let text = run_text(&report(vec![named, unnamed], Vec::new()), &OPTIONS);
+    assert!(
+        text.contains(
+            "      test files that name `LABEL`: test/a.test.ts, test/b.test.ts, test/c.test.ts, +1 more\n      covered by 1 test: test/a.test.ts::adds\n"
+        ),
+        "the note comes before the covering tests and shows at most three files: {text}"
+    );
+    assert!(
+        text.contains(
+            "      no test file names `LABEL`: tests reach it only through other modules\n"
+        ),
+        "{text}"
+    );
+
+    let mut packet = inspect_with_tests(1);
+    packet.report_status = Some(MutantStatus::Survived);
+    packet.test_reach = reach(&["test/a.test.ts"], fallow_output::TestReachClass::Direct);
+    let text = plain(&render_inspect(&packet));
+    assert!(
+        text.contains(
+            "\n\ntest files that name `LABEL`: test/a.test.ts\n\n\u{25cf} Covering tests (1)\n"
+        ),
         "{text}"
     );
 }

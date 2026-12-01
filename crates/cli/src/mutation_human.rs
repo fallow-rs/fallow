@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::report::colorize::Colorize as _;
 use fallow_api::mutation::split_control_run_failure;
 use fallow_output::{
-    DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus,
+    DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
     MutationCacheOutput, MutationCompletionStatus, MutationInspectOutput, MutationInspectStatus,
     MutationKillMatrix, MutationKillMatrixStatus, MutationKillMatrixTargetMode,
     MutationKillMatrixTargetStatus, MutationPlanDisposition, MutationPlanOutput,
@@ -380,6 +380,31 @@ fn covered_by_line(tests: &[String]) -> Option<String> {
     })
 }
 
+/// The number of test files that the note under a static survivor names.
+const MAX_EXPORT_TEST_FILES_SHOWN: usize = 3;
+
+/// The note under a `survived` static mutant with a test reach: the test
+/// files that name its export, at most `limit`. Each test that loads the
+/// module covers such a mutant, so these files show where an assertion
+/// belongs. `None` for a reach without an export.
+pub fn export_test_files_note(reach: &MutantTestReach, limit: usize) -> Option<String> {
+    let export = reach.export_name.as_deref()?;
+    if reach.tests.is_empty() {
+        return Some(if reach.reach == TestReachClass::Transitive {
+            format!("no test file names `{export}`: tests reach it only through other modules")
+        } else {
+            format!("no test file names `{export}`")
+        });
+    }
+    let shown: Vec<&str> = reach.tests.iter().take(limit).map(String::as_str).collect();
+    let mut note = format!("test files that name `{export}`: {}", shown.join(", "));
+    let hidden = reach.tests.len().saturating_sub(limit);
+    if hidden > 0 {
+        let _ = write!(note, ", +{hidden} more");
+    }
+    Some(note)
+}
+
 /// The note under a survivor with an `equivalence_hint`.
 pub const fn equivalence_hint_text(hint: MutantEquivalenceHint) -> &'static str {
     match hint {
@@ -421,6 +446,13 @@ fn render_survivors(out: &mut String, report: &MutationReport, code: Option<&Cod
                 "      {}",
                 format!("id {}", mutant.location.mutant_id).dimmed()
             );
+            if let Some(note) = mutant
+                .test_reach
+                .as_ref()
+                .and_then(|reach| export_test_files_note(reach, MAX_EXPORT_TEST_FILES_SHOWN))
+            {
+                let _ = writeln!(out, "      {}", note.dimmed());
+            }
             if let Some(line) = covered_by_line(&mutant.covering_tests) {
                 let _ = writeln!(out, "      {}", line.dimmed());
             }
@@ -1516,6 +1548,14 @@ pub fn render_inspect(packet: &MutationInspectOutput) -> String {
             );
         }
         (None, None) => {}
+    }
+    if packet.report_status == Some(MutantStatus::Survived)
+        && let Some(note) = packet
+            .test_reach
+            .as_ref()
+            .and_then(|reach| export_test_files_note(reach, MAX_INSPECT_ITEMS_SHOWN))
+    {
+        let _ = writeln!(out, "\n{note}");
     }
     if !packet.covering_tests.is_empty() {
         let tests = &packet.covering_tests;

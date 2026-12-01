@@ -159,8 +159,10 @@ pub fn plan_files(plan: &MutationPlan) -> Vec<MutationPlanFile> {
 /// `no_coverage`. A pending mutant that took the place of an uncovered
 /// planned mutant has the outcome of its run. A statically `no_coverage`
 /// mutant with an outcome is a static map miss, and the outcome of the
-/// dry-run map wins. Each `no_coverage`
-/// result gets the test reach of its plan mutant.
+/// dry-run map wins. Each `no_coverage` result gets the test reach of its
+/// plan mutant. A `survived` static mutant in a value export declaration
+/// gets it too: each test that loads the module covers such a mutant, so
+/// the test files that name the export show where an assertion belongs.
 pub fn mutant_results(plan: &MutationPlan, outcome: Option<&ScheduleOutcome>) -> Vec<MutantResult> {
     plan.mutants
         .iter()
@@ -168,6 +170,8 @@ pub fn mutant_results(plan: &MutationPlan, outcome: Option<&ScheduleOutcome>) ->
             let mut result = mutant_result(mutant, outcome);
             if result.status == MutantStatus::NoCoverage {
                 result.test_reach = test_reach(mutant);
+            } else if result.status == MutantStatus::Survived && result.static_mutant {
+                result.test_reach = test_reach(mutant).filter(|reach| reach.export_name.is_some());
             }
             if result.status == MutantStatus::Survived && mutant.constant_parameter {
                 result.equivalence_hint = Some(MutantEquivalenceHint::ConstantParameter);
@@ -894,6 +898,53 @@ mod tests {
             .map(|entry| entry.test_reach.as_ref().map(|reach| reach.reach))
             .collect();
         assert_eq!(plan_reach, vec![None, None, mocked, None]);
+    }
+
+    #[test]
+    fn a_static_survivor_in_an_export_carries_the_test_files_that_name_it() {
+        let direct = |export_name: Option<&str>| {
+            Some(fallow_engine::mutation::MutantTestReach {
+                reach: ExportTestReach::Direct,
+                export_name: export_name.map(str::to_owned),
+                tests: vec!["test/label.test.ts".to_owned()],
+                export_test_files: vec!["test/label.test.ts".to_owned()],
+                mocked_targets: Vec::new(),
+            })
+        };
+        let mut in_export = planned("m1", Some(1), MutantDisposition::Planned, None);
+        in_export.test_reach = direct(Some("LABEL"));
+        let mut outside = planned("m2", Some(2), MutantDisposition::Planned, None);
+        outside.test_reach = direct(None);
+        let mut in_function = planned("m3", Some(3), MutantDisposition::Planned, None);
+        in_function.test_reach = direct(Some("LABEL"));
+        let mut killed = planned("m4", Some(4), MutantDisposition::Planned, None);
+        killed.test_reach = direct(Some("LABEL"));
+        let plan = plan(vec![in_export, outside, in_function, killed], 0);
+        let mut outcome = outcome(&[
+            ("m1", MutantStatus::Survived),
+            ("m2", MutantStatus::Survived),
+            ("m3", MutantStatus::Survived),
+            ("m4", MutantStatus::Killed),
+        ]);
+        for id in ["m1", "m2", "m4"] {
+            if let Some(result) = outcome.results.get_mut(id) {
+                result.static_mutant = true;
+            }
+        }
+        let results = mutant_results(&plan, Some(&outcome));
+        let value = serde_json::to_value(&results[0]).expect("serializes");
+        assert_eq!(value["test_reach"]["reach"], "direct");
+        assert_eq!(value["test_reach"]["export_name"], "LABEL");
+        assert_eq!(
+            value["test_reach"]["tests"],
+            serde_json::json!(["test/label.test.ts"])
+        );
+        assert!(
+            results[1..]
+                .iter()
+                .all(|result| result.test_reach.is_none()),
+            "a static survivor outside each export, a survivor that runs in a test and a killed mutant get no test reach"
+        );
     }
 
     #[test]

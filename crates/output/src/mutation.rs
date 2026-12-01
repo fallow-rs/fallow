@@ -469,8 +469,10 @@ pub struct MutantResult {
     /// retry reports the retry. Each other status reports the first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
-    /// How tests reach the code of the mutant in the module graph. Only a
-    /// `no_coverage` mutant has this field.
+    /// How tests reach the code of the mutant in the module graph. A
+    /// `no_coverage` mutant has this field. A `survived` static mutant in a
+    /// value export declaration has it too, so a reader can see which test
+    /// files name the export. The other mutants do not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<MutantTestReach>,
     /// True when the status comes from a first run and a retry in a new
@@ -599,8 +601,10 @@ impl MutantFailureKind {
     }
 }
 
-/// How tests reach the code of one mutant in the module graph. The class
-/// gives a static reason why no test covers the mutant.
+/// How tests reach the code of one mutant in the module graph. On a
+/// `no_coverage` mutant, the class gives a static reason why no test covers
+/// the mutant. On a `survived` static mutant, `tests` names the test files
+/// that reference the export.
 ///
 /// A mutant in the top-level statement that declares a value export gets the
 /// class of that export. A mutant outside each such statement gets the class
@@ -616,8 +620,9 @@ pub struct MutantTestReach {
     /// outside each value export declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_name: Option<String>,
-    /// For `mocked-only`: the test files whose references a mock removed,
-    /// sorted.
+    /// The test files that name the export, sorted. For `direct`, the test
+    /// files whose references a test covers. For `mocked-only`, the test
+    /// files whose references a mock removed. Absent for the other classes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<String>,
     /// For `mocked-only`: the mocked modules on the reference paths, sorted.
@@ -1450,8 +1455,10 @@ pub struct MutationPlanMutant {
     /// no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_reason: Option<String>,
-    /// How tests reach the code of the mutant in the module graph. Only a
-    /// `no_coverage` mutant has this field.
+    /// How tests reach the code of the mutant in the module graph. A
+    /// `no_coverage` mutant has this field. A `survived` static mutant in a
+    /// value export declaration has it too, so a reader can see which test
+    /// files name the export. The other mutants do not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<MutantTestReach>,
 }
@@ -1623,6 +1630,11 @@ pub struct MutationInspectOutput {
     pub killing_tests: Vec<String>,
     /// True only for exact requested membership with terminal pass or fail results.
     pub kill_matrix_complete: bool,
+    /// The test reach of the mutant in the report. Present only when the
+    /// report has it: on a `no_coverage` mutant, and on a `survived` static
+    /// mutant in a value export declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_reach: Option<MutantTestReach>,
     /// The replay of the mutant. Present only with `--replay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<MutationReplayOutput>,

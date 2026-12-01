@@ -119,8 +119,12 @@ pub struct SavedMutant {
     /// The witness reference of a `--record-args values` run. A witness
     /// with a verdict that this build does not know reads as absent, so the
     /// rest of a report of a later version still reads.
-    #[serde(default, deserialize_with = "lenient_witness")]
+    #[serde(default, deserialize_with = "lenient")]
     pub witness: Option<SavedWitness>,
+    /// The test reach of the mutant. A reach with a class that this build
+    /// does not know reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub test_reach: Option<fallow_output::MutantTestReach>,
     #[serde(default)]
     pub prune_reason: Option<String>,
     #[serde(default)]
@@ -135,9 +139,9 @@ pub struct SavedMutant {
     pub type_error_codes: Vec<u32>,
 }
 
-fn lenient_witness<'de, D: serde::Deserializer<'de>>(
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     deserializer: D,
-) -> Result<Option<SavedWitness>, D::Error> {
+) -> Result<Option<T>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
@@ -486,6 +490,7 @@ pub fn inspect(
         killed_by: mutant.killed_by.clone(),
         killing_tests,
         kill_matrix_complete: mutant.kill_matrix_complete,
+        test_reach: mutant.test_reach.clone(),
         replay: None,
     })
 }
@@ -560,7 +565,10 @@ mod tests {
                 "mutant_id": id, "file": "src/math.ts", "line": 2, "column": 10,
                 "span": [span.0, span.1], "operator": "arithmetic-operator",
                 "function": "add", "function_line": 1, "rank": 1, "status": "survived",
-                "covering_tests": ["test/math.test.ts::b", "test/math.test.ts::a"]
+                "covering_tests": ["test/math.test.ts::b", "test/math.test.ts::a"],
+                "static_mutant": true,
+                "test_reach": { "reach": "direct", "export_name": "add",
+                                "tests": ["test/math.test.ts"] }
             }],
             "files": [{ "path": "src/math.ts", "source_sha256": sha,
                         "static_test_files": ["test/math.test.ts"] }]
@@ -596,6 +604,11 @@ mod tests {
         assert_eq!(code.original_lines, "  return a + b;");
         assert_eq!(code.mutated_lines, "  return a - b;");
         assert_eq!(packet.report_status, Some(MutantStatus::Survived));
+        assert_eq!(
+            packet.test_reach.as_ref().map(|reach| reach.tests.clone()),
+            Some(vec!["test/math.test.ts".to_owned()]),
+            "inspect keeps the test reach of the report"
+        );
         assert_eq!(
             packet.covering_tests,
             vec![

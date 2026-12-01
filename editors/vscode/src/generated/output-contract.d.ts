@@ -23155,8 +23155,10 @@ static_mutant?: boolean
  */
 duration_ms?: (number | null)
 /**
- * How tests reach the code of the mutant in the module graph. Only a
- * `no_coverage` mutant has this field.
+ * How tests reach the code of the mutant in the module graph. A
+ * `no_coverage` mutant has this field. A `survived` static mutant in a
+ * value export declaration has it too, so a reader can see which test
+ * files name the export. The other mutants do not have it.
  */
 test_reach?: (MutantTestReach | null)
 /**
@@ -23239,8 +23241,10 @@ from: string
 to: string
 }
 /**
- * How tests reach the code of one mutant in the module graph. The class
- * gives a static reason why no test covers the mutant.
+ * How tests reach the code of one mutant in the module graph. On a
+ * `no_coverage` mutant, the class gives a static reason why no test covers
+ * the mutant. On a `survived` static mutant, `tests` names the test files
+ * that reference the export.
  *
  * A mutant in the top-level statement that declares a value export gets the
  * class of that export. A mutant outside each such statement gets the class
@@ -23256,8 +23260,9 @@ reach: TestReachClass
  */
 export_name?: (string | null)
 /**
- * For `mocked-only`: the test files whose references a mock removed,
- * sorted.
+ * The test files that name the export, sorted. For `direct`, the test
+ * files whose references a test covers. For `mocked-only`, the test
+ * files whose references a mock removed. Absent for the other classes.
  */
 tests?: string[]
 /**
@@ -23952,8 +23957,10 @@ prune_reason?: (string | null)
  */
 pending_reason?: (string | null)
 /**
- * How tests reach the code of the mutant in the module graph. Only a
- * `no_coverage` mutant has this field.
+ * How tests reach the code of the mutant in the module graph. A
+ * `no_coverage` mutant has this field. A `survived` static mutant in a
+ * value export declaration has it too, so a reader can see which test
+ * files name the export. The other mutants do not have it.
  */
 test_reach?: (MutantTestReach | null)
 }
@@ -24094,6 +24101,12 @@ killing_tests: string[]
  * True only for exact requested membership with terminal pass or fail results.
  */
 kill_matrix_complete: boolean
+/**
+ * The test reach of the mutant in the report. Present only when the
+ * report has it: on a `no_coverage` mutant, and on a `survived` static
+ * mutant in a value export declaration.
+ */
+test_reach?: (MutantTestReach | null)
 /**
  * The replay of the mutant. Present only with `--replay`.
  */
@@ -24345,6 +24358,14 @@ stale_reason?: (MutationStaleReason | null)
  * test ids and the static test files of one mutant.
  */
 covering_test_files: string[]
+/**
+ * The test reach of the mutant in the report. A `survived` static
+ * mutant runs while a module loads, so each test that loads the module
+ * covers it. For such a mutant, `test_reach.tests` names the test files
+ * that reference the export: a test there can assert the value. Absent
+ * when the report has no test reach for the mutant.
+ */
+test_reach?: (MutantTestReach | null)
 /**
  * The witness of the task: a recorded input that shows a difference, with
  * the results of both sides. Present only after a `--record-args

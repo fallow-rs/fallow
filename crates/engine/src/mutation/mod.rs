@@ -325,8 +325,9 @@ pub struct MutantTestReach {
     /// The export whose declaration holds the mutant. `None` for a mutant
     /// outside each value export declaration.
     pub export_name: Option<String>,
-    /// For `mocked-only`: the test files whose references a mock removed,
-    /// sorted.
+    /// The test files that name the export, sorted: the covered test
+    /// references for `direct`, the test references that a mock removed for
+    /// `mocked-only`. Empty for the other classes.
     pub tests: Vec<String>,
     /// Static test-file reach for this exported declaration. Internal plan
     /// evidence only. This is not per-test runtime export coverage.

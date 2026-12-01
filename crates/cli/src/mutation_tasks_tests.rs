@@ -431,3 +431,43 @@ fn tasks_of_a_narrow_report_say_that_a_test_can_already_detect_a_survivor() {
     );
     assert!(render_markdown(&narrow).contains(note));
 }
+
+#[test]
+fn a_static_survivor_task_names_the_test_files_of_its_export() {
+    let plus = find(SOURCE, "+", "-");
+    let greater = find(SOURCE, ">", ">=");
+    let mut survivor = entry(
+        &plus,
+        "add",
+        "survived",
+        &["test/a.test.ts::loads", "test/math.test.ts::adds"],
+    );
+    survivor["static_mutant"] = serde_json::json!(true);
+    survivor["test_reach"] = serde_json::json!({
+        "reach": "direct", "export_name": "add", "tests": ["test/math.test.ts"],
+    });
+    let mut unknown = entry(&greater, "isPositive", "survived", &["test/a.test.ts::x"]);
+    unknown["test_reach"] = serde_json::json!({ "reach": "a-later-class" });
+    let report = report(&[survivor, unknown], "complete");
+    let dir = project(SOURCE);
+
+    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+
+    let reach = batch.tasks[0].test_reach.as_ref().unwrap();
+    assert_eq!(reach.tests, ["test/math.test.ts"]);
+    assert!(
+        batch.tasks[1].test_reach.is_none(),
+        "a reach class of a later version reads as absent"
+    );
+    let value = serde_json::to_value(&batch).unwrap();
+    assert_eq!(
+        value["tasks"][0]["test_reach"]["tests"],
+        serde_json::json!(["test/math.test.ts"])
+    );
+    assert!(value["tasks"][1].get("test_reach").is_none());
+    let text = render_text(&batch);
+    assert!(
+        text.contains("test files that name `add`: test/math.test.ts\n"),
+        "{text}"
+    );
+}

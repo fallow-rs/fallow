@@ -916,7 +916,7 @@ fn attach_test_reach(
                 |export| MutantTestReach {
                     reach: export.reach,
                     export_name: Some(export.export_name.clone()),
-                    tests: mocked_only_files(export.reach, &export.tests),
+                    tests: export.tests.clone(),
                     export_test_files: export.tests.clone(),
                     mocked_targets: mocked_only_files(export.reach, &export.mocked_targets),
                 },
