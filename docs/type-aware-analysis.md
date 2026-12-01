@@ -925,24 +925,21 @@ npm run type-aware:corpus -- verify-publication \
   --sidecar-bin tools/type-aware-sidecar/fallow-type-aware.mjs
 ```
 
-Two checks keep the tracked evidence current between regenerations:
+`release-check` keeps the tracked evidence current between regenerations. It
+runs in `release-validation.yml`, so it gates each release and runs every
+week. It runs `prepare`, `discover`, `evidence` and `adjudicate` with the
+release candidate on macOS arm64. It fails when the confirmed and
+contract-preserved records no longer match the checked-in reviews, when a
+project loses all its candidates, or when the candidate count drops by more
+than a fifth from the tracked evidence. The reviewed records name the
+TypeScript platform package in their contract paths, so the check runs on the
+platform of the tracked evidence. The only fix for a drift failure is to
+regenerate the gate.
 
-- `release-check` runs in `release-validation.yml`, so it gates each release
-  and runs every week. It runs `prepare`, `discover`, `evidence` and
-  `adjudicate` with the release candidate on macOS arm64. It fails when the
-  confirmed and contract-preserved records no longer match the checked-in
-  reviews, when a project loses all its candidates, or when the candidate
-  count drops by more than a fifth from the tracked evidence. The reviewed
-  records name the TypeScript platform package in their contract paths, so
-  the check runs on the platform of the tracked evidence.
-- The script tests check the age of the tracked evidence.
-  `benchmarks/type-aware-corpus-freshness.json` sets the maximum count of
-  minor releases between the Fallow version that produced
-  `benchmarks/type-aware-corpus-evidence.json` and the workspace version. A
-  release bump past that lag fails CI.
-
-For both checks, the only fix is to regenerate the gate. The policy accepts
-no waiver.
+The age of the evidence is not a gate. Evidence from an older Fallow version
+stays valid while `release-check` passes.
+`benchmarks/type-aware-corpus-freshness.json` holds only `schema_version`,
+and the script tests reject any other key, such as an age limit or a waiver.
 
 The runtime gate (`maximum_p95_marginal_overhead_ms`) compares the CPU time
 of the process tree, user plus system time of Fallow, the sidecar and the

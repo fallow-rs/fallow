@@ -140,11 +140,35 @@ impl CompiledPathRule {
 
     #[must_use]
     pub fn matches(&self, path: &str) -> bool {
-        let excludes = &self.excludes;
-        self.include.is_match(path)
-            && !excludes.globs.iter().any(|glob| glob.is_match(path))
-            && !excludes.regexes.iter().any(|regex| regex.is_match(path))
-            && !matches_segment_regex(path, &excludes.segment_regexes)
+        self.include.is_match(path) && !self.excludes.is_excluded(path)
+    }
+
+    /// The excludes of the rule, for a caller that matches the include glob
+    /// itself, for example in a glob set. The include glob and its regex are
+    /// dropped: a large monorepo has thousands of rules.
+    #[must_use]
+    pub fn into_excludes(self) -> RuleExcludes {
+        RuleExcludes(self.excludes)
+    }
+}
+
+/// The excludes of a path rule whose include glob a glob index matches.
+#[derive(Debug, Clone)]
+pub struct RuleExcludes(Arc<CompiledExcludes>);
+
+impl RuleExcludes {
+    /// Whether an exclude of the rule matches `path`.
+    #[must_use]
+    pub fn is_excluded(&self, path: &str) -> bool {
+        self.0.is_excluded(path)
+    }
+}
+
+impl CompiledExcludes {
+    fn is_excluded(&self, path: &str) -> bool {
+        self.globs.iter().any(|glob| glob.is_match(path))
+            || self.regexes.iter().any(|regex| regex.is_match(path))
+            || matches_segment_regex(path, &self.segment_regexes)
     }
 }
 
