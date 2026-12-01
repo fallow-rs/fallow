@@ -34723,6 +34723,17 @@
           "type": "boolean",
           "description": "True only for exact requested membership with terminal pass or fail results."
         },
+        "test_reach": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantTestReach"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The test reach of the mutant in the report. Present only when the\nreport has it: on a `no_coverage` mutant, and on a `survived` static\nmutant in a value export declaration."
+        },
         "replay": {
           "anyOf": [
             {
@@ -35308,7 +35319,7 @@
               "type": "null"
             }
           ],
-          "description": "How tests reach the code of the mutant in the module graph. Only a\n`no_coverage` mutant has this field."
+          "description": "How tests reach the code of the mutant in the module graph. A\n`no_coverage` mutant has this field. A `survived` static mutant in a\nvalue export declaration has it too, so a reader can see which test\nfiles name the export. The other mutants do not have it."
         },
         "retried": {
           "type": "boolean",
@@ -36028,7 +36039,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For `mocked-only`: the test files whose references a mock removed,\nsorted."
+          "description": "The test files that name the export, sorted. For `direct`, the test\nfiles whose references a test covers. For `mocked-only`, the test\nfiles whose references a mock removed. Absent for the other classes."
         },
         "mocked_targets": {
           "type": "array",
@@ -36041,7 +36052,7 @@
       "required": [
         "reach"
       ],
-      "description": "How tests reach the code of one mutant in the module graph. The class\ngives a static reason why no test covers the mutant.\n\nA mutant in the top-level statement that declares a value export gets the\nclass of that export. A mutant outside each such statement gets the class\nof its file: `none-file` when no test loads the file, `mocked-only` when no\ntest loads the file and a mock explains an export of the file, and `none`\nwhen a test loads the file."
+      "description": "How tests reach the code of one mutant in the module graph. On a\n`no_coverage` mutant, the class gives a static reason why no test covers\nthe mutant. On a `survived` static mutant, `tests` names the test files\nthat reference the export.\n\nA mutant in the top-level statement that declares a value export gets the\nclass of that export. A mutant outside each such statement gets the class\nof its file: `none-file` when no test loads the file, `mocked-only` when no\ntest loads the file and a mock explains an export of the file, and `none`\nwhen a test loads the file."
     },
     "MutationCacheOutput": {
       "type": "object",
@@ -37980,6 +37991,17 @@
             "type": "string"
           },
           "description": "The test files of the tests that reached the mutant in the dry run,\nsorted. Empty for `no_coverage`. `fallow mutation inspect` gives the\ntest ids and the static test files of one mutant."
+        },
+        "test_reach": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantTestReach"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The test reach of the mutant in the report. A `survived` static\nmutant runs while a module loads, so each test that loads the module\ncovers it. For such a mutant, `test_reach.tests` names the test files\nthat reference the export: a test there can assert the value. Absent\nwhen the report has no test reach for the mutant."
         },
         "witness": {
           "anyOf": [

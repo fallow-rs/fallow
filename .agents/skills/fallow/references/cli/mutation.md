@@ -50,6 +50,15 @@ Use this mode to check whether specific tests are redundant without a full kill 
 - A target with kills and no `unique_kills` is a candidate. With `target_only_kills`, it stays redundant only while one of the sharing targets stays. Do not remove all sharing targets together.
 - The evidence covers the planned scope only. A unique kill outside the scope is not visible.
 
+## Static survivors: Find the test file for an assertion
+
+A mutant with `static_mutant: true` runs while a module loads, for example in `export const LABEL = "x"`. Each test that loads the module covers it, so `covering_tests` can list hundreds of tests. Do not read `covering_tests` to choose a test file for such a survivor. Read `test_reach` in the run report, in `fallow mutation tasks` or in `fallow mutation inspect`:
+
+- `test_reach.tests` lists the test files that reference the export in `test_reach.export_name`. Add the assertion of the value to one of these files.
+- `reach: "transitive"` with no `tests` means that no test file names the export. A test reaches it only through other modules. Assert the value through the module that uses it, or import the export in a test.
+- `reach: "none"` with no `tests` means that tests load the file, but no test file names the export. Import the export in a test and assert the value.
+- A static survivor outside each value export declaration has no `test_reach`.
+
 ## `mutation inspect --replay`: Find a test input for a survivor
 
 ```bash
