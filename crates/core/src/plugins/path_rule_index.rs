@@ -6,30 +6,24 @@
 //! index tests a path only against those rules, not against the rules of
 //! every workspace (issue #5196).
 
-use rustc_hash::FxHashMap;
+use super::{CompiledPathRule, IndexGlob, PathRule, PrefixGlobIndex};
 
-use super::{CompiledPathRule, PathRule};
-
-/// Characters that start glob syntax. A backslash is an escape, so the text
-/// after it is not a plain literal either.
-const GLOB_SYNTAX: &[char] = &['*', '?', '[', ']', '{', '}', '\\'];
-
-/// Compiled path rules, each with a value, grouped by the literal directory
-/// that every path the rule matches must start with.
+/// Compiled path rules, each with a value. A glob index finds the rules whose
+/// include glob matches a path, and the rule itself then tests its excludes.
 ///
 /// [`Self::matching`] gives the same values in the same order as a test of
 /// each rule in sequence.
 #[derive(Debug, Clone)]
 pub struct PathRuleIndex<T> {
     rules: Vec<(CompiledPathRule, T)>,
-    by_dir: FxHashMap<Box<str>, Vec<usize>>,
+    includes: PrefixGlobIndex,
 }
 
 impl<T> Default for PathRuleIndex<T> {
     fn default() -> Self {
         Self {
             rules: Vec::new(),
-            by_dir: FxHashMap::default(),
+            includes: PrefixGlobIndex::default(),
         }
     }
 }
@@ -38,7 +32,8 @@ impl<T> PathRuleIndex<T> {
     /// Compile each rule and index it. A rule with an invalid glob matches no
     /// file, so the index drops it.
     pub fn build<'r>(rules: impl IntoIterator<Item = (&'r PathRule, T)>, rule_kind: &str) -> Self {
-        let mut index = Self::default();
+        let mut compiled_rules = Vec::new();
+        let mut globs = Vec::new();
         let mut excludes = super::ExcludeCache::default();
         for (rule, value) in rules {
             let Some(compiled) =
@@ -46,15 +41,18 @@ impl<T> PathRuleIndex<T> {
             else {
                 continue;
             };
-            let position = index.rules.len();
-            index.rules.push((compiled, value));
-            index
-                .by_dir
-                .entry(literal_dir(&rule.pattern).into())
-                .or_default()
-                .push(position);
+            compiled_rules.push((compiled, value));
+            // The same text and options as the include of the compiled rule,
+            // so an index hit proves the include match.
+            globs.push(IndexGlob {
+                text: rule.pattern.clone(),
+                empty_alternates: true,
+            });
         }
-        index
+        Self {
+            rules: compiled_rules,
+            includes: PrefixGlobIndex::build(globs, rule_kind),
+        }
     }
 
     /// Whether the index holds no rule.
@@ -65,69 +63,27 @@ impl<T> PathRuleIndex<T> {
     /// The values of the rules that match the project-relative `path`, in the
     /// order of [`Self::build`].
     pub fn matching(&self, path: &str) -> Vec<&T> {
-        let mut positions = self.candidates(path);
-        positions.sort_unstable();
-        positions
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        self.includes
+            .matches(path)
             .into_iter()
             .filter_map(|position| {
                 let (compiled, value) = &self.rules[position];
-                compiled.matches(path).then_some(value)
+                (!compiled.is_excluded(path)).then_some(value)
             })
             .collect()
     }
 
     /// Whether a rule matches the project-relative `path`.
     pub fn any_match(&self, path: &str) -> bool {
-        self.candidates(path)
-            .into_iter()
-            .any(|position| self.rules[position].0.matches(path))
-    }
-
-    /// The positions of the rules whose literal directory is `path` itself
-    /// or a directory of `path`. The path itself counts because a glob such
-    /// as `src/**` can also match `src`.
-    fn candidates(&self, path: &str) -> Vec<usize> {
-        let mut positions = Vec::new();
-        if self.rules.is_empty() {
-            return positions;
-        }
-        let normalized = normalize_separators(path);
-        let mut push = |dir: &str| {
-            if let Some(found) = self.by_dir.get(dir) {
-                positions.extend_from_slice(found);
-            }
-        };
-        push("");
-        for (end, _) in normalized.match_indices('/') {
-            if end > 0 {
-                push(&normalized[..end]);
-            }
-        }
-        if !normalized.is_empty() {
-            push(&normalized);
-        }
-        positions
-    }
-}
-
-/// The directory part of the literal text before the first glob syntax of
-/// `pattern`. Each path that `pattern` matches starts with this directory and
-/// a `/`, or is the directory itself. A pattern with no literal directory
-/// gives the empty string, which every path looks up.
-fn literal_dir(pattern: &str) -> &str {
-    let literal = pattern
-        .find(GLOB_SYNTAX)
-        .map_or(pattern, |end| &pattern[..end]);
-    literal.rfind('/').map_or("", |end| &literal[..end])
-}
-
-/// The glob matcher reads a backslash in a candidate path as a separator on
-/// Windows only, so the lookup does the same.
-fn normalize_separators(path: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) && path.contains('\\') {
-        std::borrow::Cow::Owned(path.replace('\\', "/"))
-    } else {
-        std::borrow::Cow::Borrowed(path)
+        !self.rules.is_empty()
+            && self
+                .includes
+                .matches(path)
+                .into_iter()
+                .any(|position| !self.rules[position].0.is_excluded(path))
     }
 }
 
@@ -155,22 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn literal_dir_stops_at_glob_syntax() {
-        assert_eq!(
-            literal_dir("packages/web/app/**/page.tsx"),
-            "packages/web/app"
-        );
-        assert_eq!(literal_dir("packages/web/src/x.ts"), "packages/web/src");
-        assert_eq!(literal_dir("packages/w*/x.ts"), "packages");
-        assert_eq!(literal_dir("packages/{a,b}/x.ts"), "packages");
-        assert_eq!(literal_dir("mocks/[[]exact[]].js"), "mocks");
-        assert_eq!(literal_dir("pkg\\*/x.ts"), "");
-        assert_eq!(literal_dir("**/page.tsx"), "");
-        assert_eq!(literal_dir("next.config.ts"), "");
-        assert_eq!(literal_dir("/abs/x/*.ts"), "/abs/x");
-    }
-
-    #[test]
     fn matches_the_same_rules_in_the_same_order_as_a_linear_scan() {
         let patterns = [
             "**/*.ts",
@@ -190,6 +130,7 @@ mod tests {
             "packages/a/../a/src/m1.ts",
             "packages//a/src/m1.ts",
             "packages\\a/src/m1.ts",
+            "packages/a/**/",
         ];
         let (mut rules, _) = index(&patterns);
         rules.push(
@@ -225,8 +166,7 @@ mod tests {
             .collect();
         let refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
         let (_, index) = index(&refs);
-        assert_eq!(index.candidates("packages/pkg07/app/x/page.tsx"), vec![7]);
-        assert!(index.candidates("packages/pkg07/src/m.ts").is_empty());
+        assert!(index.matching("packages/pkg07/src/m.ts").is_empty());
         let found: Vec<usize> = index
             .matching("packages/pkg07/app/x/page.tsx")
             .into_iter()
@@ -243,6 +183,33 @@ mod tests {
         let found: Vec<usize> = index.matching(path).into_iter().copied().collect();
         assert_eq!(found, linear(&rules, path));
         assert_eq!(found, vec![0]);
+    }
+
+    /// The glob index proves the include match, so a lookup compiles no
+    /// include regex for a rule. The excludes of the rule still apply.
+    #[test]
+    fn a_lookup_compiles_no_include_regex() {
+        let rules = [
+            PathRule::new("packages/a/src/**/*.ts").with_excluded_globs(["packages/a/src/gen/**"]),
+            PathRule::new("packages/b/src/**/*.ts"),
+        ];
+        let index = PathRuleIndex::build(rules.iter().zip(0..), "test pattern");
+
+        let found: Vec<usize> = index
+            .matching("packages/a/src/x.ts")
+            .into_iter()
+            .copied()
+            .collect();
+        assert_eq!(found, vec![0]);
+        assert!(index.matching("packages/a/src/gen/x.ts").is_empty());
+        assert!(!index.any_match("packages/a/src/gen/x.ts"));
+        assert!(index.any_match("packages/b/src/y.ts"));
+        assert!(
+            index
+                .rules
+                .iter()
+                .all(|(compiled, _)| !compiled.include_is_compiled())
+        );
     }
 
     #[test]

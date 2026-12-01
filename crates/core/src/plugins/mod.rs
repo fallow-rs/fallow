@@ -1666,6 +1666,7 @@ pub mod manifest_entries;
 mod mise;
 mod osls;
 mod path_rule_index;
+pub(crate) mod prefix_glob_index;
 mod project_glob;
 mod railway;
 pub mod registry;
@@ -1687,6 +1688,7 @@ use config_dependencies::add_import_referenced_dependencies;
 pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;
+pub(crate) use prefix_glob_index::{IndexGlob, PrefixGlobIndex};
 pub(crate) use registry::module_specifiers;
 pub use registry::{
     AggregatedPluginResult, CheckedAliasPrefix, PluginRegistry, PluginToolingDependencies,

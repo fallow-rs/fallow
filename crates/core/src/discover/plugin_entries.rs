@@ -8,10 +8,11 @@ use fallow_config::{EntryPointRole, ResolvedConfig};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use super::super::walk::SOURCE_EXTENSIONS;
 use super::{CategorizedEntryPoints, relative_paths_for};
+use crate::plugins::{IndexGlob, PrefixGlobIndex};
 
 impl CategorizedEntryPoints {
     pub(crate) fn extend_runtime<I>(&mut self, entries: I)
@@ -144,17 +145,18 @@ const INTERNAL_ENTRY_SOURCES: &[&str] = &["scripts", "script-tests"];
 fn build_plugin_glob_meta<'a>(
     plugin_result: &'a crate::plugins::AggregatedPluginResult,
     production_skip: Option<&FxHashSet<&str>>,
-) -> (PluginGlobIndex, Vec<CompiledEntryRule<'a>>) {
-    let mut globs: Vec<(String, globset::Glob)> = Vec::new();
+) -> (PrefixGlobIndex, Vec<CompiledEntryRule<'a>>) {
+    let mut globs: Vec<IndexGlob> = Vec::new();
     let mut glob_meta: Vec<CompiledEntryRule<'a>> = Vec::new();
     let mut excludes = crate::plugins::ExcludeCache::default();
     for (rule, pname) in plugin_result.unique_entry_patterns() {
-        if let Some((include, mut compiled)) =
-            compile_entry_rule(rule, pname, plugin_result, &mut excludes)
-        {
+        if let Some(mut compiled) = compile_entry_rule(rule, pname, plugin_result, &mut excludes) {
             compiled.production_excluded = compiled.role == EntryPointRole::Support
                 && production_skip.is_some_and(|names| names.contains(pname.as_str()));
-            globs.push((rule.pattern.clone(), include));
+            globs.push(IndexGlob {
+                text: rule.pattern.clone(),
+                empty_alternates: true,
+            });
             glob_meta.push(compiled);
         }
     }
@@ -178,150 +180,34 @@ fn build_plugin_glob_meta<'a>(
         ) else {
             continue;
         };
-        globs.push((pattern.clone(), glob));
+        // The rule compiles the pattern as an entry glob, and the index as a
+        // path glob. Only when both give the same regex does an index hit
+        // prove that the include of the rule matches.
+        let include_proven = crate::plugins::entry_rule_glob(pattern)
+            .is_ok_and(|entry_glob| entry_glob.regex() == glob.regex());
+        globs.push(IndexGlob {
+            text: glob.glob().to_string(),
+            empty_alternates: false,
+        });
         glob_meta.push(CompiledEntryRule {
             path,
             plugin_name: pname,
             role: EntryPointRole::Support,
             production_excluded: false,
             fixture,
+            include_proven,
         });
     }
-    (PluginGlobIndex::build(globs), glob_meta)
-}
-
-/// Plugin entry globs, grouped by the literal directory prefix of each glob.
-///
-/// Plugins of a workspace package give globs with the package directory as
-/// prefix. One glob set for all globs of a large monorepo exceeds the NFA size
-/// limit of `globset`, and then no plugin entry point applies. A set per
-/// prefix stays small, and a file is matched only against the groups of its
-/// ancestor directories.
-#[derive(Default)]
-struct PluginGlobIndex {
-    groups: FxHashMap<String, Vec<GlobChunk>>,
-}
-
-/// One compiled glob set and the positions of its globs in the rule list.
-struct GlobChunk {
-    set: globset::GlobSet,
-    rule_indexes: Vec<usize>,
-}
-
-impl PluginGlobIndex {
-    fn build(globs: Vec<(String, globset::Glob)>) -> Self {
-        let mut grouped: FxHashMap<String, Vec<(usize, globset::Glob)>> = FxHashMap::default();
-        for (idx, (pattern, glob)) in globs.into_iter().enumerate() {
-            grouped
-                .entry(literal_dir_prefix(&pattern).to_string())
-                .or_default()
-                .push((idx, glob));
-        }
-        // A monorepo gives one group per workspace, and each group compiles
-        // its own regex set, so the groups compile in parallel. A worker keeps
-        // the tracing dispatcher of the caller, which can silence warnings.
-        let dispatch = tracing::dispatcher::get_default(Clone::clone);
-        let groups = grouped
-            .into_par_iter()
-            .filter_map(|(prefix, members)| {
-                let mut chunks = Vec::new();
-                tracing::dispatcher::with_default(&dispatch, || {
-                    build_glob_chunks(&members, &mut chunks);
-                });
-                (!chunks.is_empty()).then_some((prefix, chunks))
-            })
-            .collect();
-        Self { groups }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-    }
-
-    /// Positions of the globs that match `rel`, in rule order.
-    ///
-    /// On Windows, `rel` can contain `\` separators. `globset` matches them as
-    /// `/`, so the ancestor prefixes must also be found at `\`.
-    fn matches(&self, rel: &str) -> Vec<usize> {
-        let normalized;
-        let rel = if rel.contains(|c: char| c != '/' && std::path::is_separator(c)) {
-            normalized = rel.replace(std::path::is_separator, "/");
-            normalized.as_str()
-        } else {
-            rel
-        };
-        let mut hits = Vec::new();
-        let mut collect = |prefix: &str| {
-            if let Some(chunks) = self.groups.get(prefix) {
-                for chunk in chunks {
-                    for hit in chunk.set.matches(rel) {
-                        hits.push(chunk.rule_indexes[hit]);
-                    }
-                }
-            }
-        };
-        collect("");
-        for (pos, byte) in rel.bytes().enumerate() {
-            if byte == b'/' {
-                collect(&rel[..pos]);
-            }
-        }
-        hits.sort_unstable();
-        hits
-    }
-}
-
-/// Compile `members` into one glob set, or split them in halves until each
-/// part compiles. A glob that does not compile alone is dropped with a warning.
-fn build_glob_chunks(members: &[(usize, globset::Glob)], chunks: &mut Vec<GlobChunk>) {
-    if members.is_empty() {
-        return;
-    }
-    let mut builder = globset::GlobSetBuilder::new();
-    for (_, glob) in members {
-        builder.add(glob.clone());
-    }
-    match builder.build() {
-        Ok(set) => chunks.push(GlobChunk {
-            set,
-            rule_indexes: members.iter().map(|(idx, _)| *idx).collect(),
-        }),
-        Err(err) if members.len() == 1 => {
-            tracing::warn!(
-                "plugin entry pattern '{}' could not be compiled: {err}",
-                members[0].1.glob()
-            );
-        }
-        Err(_) => {
-            let (left, right) = members.split_at(members.len() / 2);
-            build_glob_chunks(left, chunks);
-            build_glob_chunks(right, chunks);
-        }
-    }
-}
-
-/// The leading directories of `pattern` that contain no glob syntax, such as
-/// `packages/app` for `packages/app/src/**/*.ts`. A file can match the pattern
-/// only when this prefix is one of its ancestor directories.
-fn literal_dir_prefix(pattern: &str) -> &str {
-    const GLOB_META: &[char] = &['*', '?', '[', ']', '{', '}', '\\'];
-    let mut start = 0;
-    let mut end = 0;
-    for (pos, _) in pattern.match_indices('/') {
-        let segment = &pattern[start..pos];
-        if segment.is_empty() || segment == "." || segment == ".." || segment.contains(GLOB_META) {
-            break;
-        }
-        end = pos;
-        start = pos + 1;
-    }
-    &pattern[..end]
+    (
+        PrefixGlobIndex::build(globs, "plugin entry pattern"),
+        glob_meta,
+    )
 }
 
 /// Match each file against the compiled plugin glob index, categorizing hits by role.
 fn match_plugin_entry_files(
     entries: &mut CategorizedEntryPoints,
-    glob_index: &PluginGlobIndex,
+    glob_index: &PrefixGlobIndex,
     glob_meta: &[CompiledEntryRule<'_>],
     relative_paths: &[String],
     files: &[DiscoveredFile],
@@ -331,7 +217,7 @@ fn match_plugin_entry_files(
         .enumerate()
         .filter_map(|(idx, rel)| {
             let mut matches = glob_index.matches(rel);
-            matches.retain(|match_idx| glob_meta[*match_idx].matches(rel));
+            matches.retain(|match_idx| glob_meta[*match_idx].matches_index_hit(rel));
             (!matches.is_empty()).then_some((idx, matches))
         })
         .collect();
@@ -484,11 +370,21 @@ struct CompiledEntryRule<'a> {
     production_excluded: bool,
     /// A plugin fixture pattern, such as `**/fixtures/**`.
     fixture: bool,
+    /// The glob of this rule in the [`PrefixGlobIndex`] has the same regex as
+    /// the include of `path`, so an index hit proves the include match.
+    include_proven: bool,
 }
 
 impl CompiledEntryRule<'_> {
-    fn matches(&self, path: &str) -> bool {
-        self.path.matches(path)
+    /// Whether `path`, which the [`PrefixGlobIndex`] matched for this rule,
+    /// is an entry of the rule. A large monorepo has thousands of rules, so
+    /// a second compile of each include regex costs much memory.
+    fn matches_index_hit(&self, path: &str) -> bool {
+        if self.include_proven {
+            !self.path.is_excluded(path)
+        } else {
+            self.path.matches(path)
+        }
     }
 }
 
@@ -497,7 +393,7 @@ fn compile_entry_rule<'a>(
     plugin_name: &'a str,
     plugin_result: &'a crate::plugins::AggregatedPluginResult,
     excludes: &mut crate::plugins::ExcludeCache,
-) -> Option<(globset::Glob, CompiledEntryRule<'a>)> {
+) -> Option<CompiledEntryRule<'a>> {
     let include = match crate::plugins::entry_rule_glob(&rule.pattern) {
         Ok(glob) => glob,
         Err(err) => {
@@ -512,20 +408,18 @@ fn compile_entry_rule<'a>(
         .unwrap_or(EntryPointRole::Support);
     let path = crate::plugins::CompiledPathRule::for_entry_glob_cached(
         rule,
-        include.clone(),
+        include,
         "entry pattern",
         excludes,
     )?;
-    Some((
-        include,
-        CompiledEntryRule {
-            path,
-            plugin_name,
-            role,
-            production_excluded: false,
-            fixture: false,
-        },
-    ))
+    Some(CompiledEntryRule {
+        path,
+        plugin_name,
+        role,
+        production_excluded: false,
+        fixture: false,
+        include_proven: true,
+    })
 }
 
 #[cfg(test)]
@@ -535,48 +429,9 @@ mod tests {
     use fallow_config::{EntryPointRole, FallowConfig, OutputFormat, ResolvedConfig};
     use fallow_types::discover::{DiscoveredFile, FileId};
 
-    use super::{PluginGlobIndex, discover_plugin_entry_point_sets, literal_dir_prefix};
+    use super::discover_plugin_entry_point_sets;
+    use crate::plugins::prefix_glob_index::tests::{MANY_WORKSPACES, WORKSPACE_PATTERNS};
     use crate::plugins::{AggregatedPluginResult, PathRule};
-
-    /// Enough workspace packages to make one glob set for all of them exceed
-    /// the NFA size limit of `globset`.
-    const MANY_WORKSPACES: u32 = 200;
-
-    /// The entry globs that the Astro, Vite, Vitest, ESLint, Prettier and
-    /// Tailwind plugins give for one workspace package.
-    const WORKSPACE_PATTERNS: &[&str] = &[
-        "src/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}",
-        "src/layouts/**/*.astro",
-        "src/content/**/*.{ts,js,mts,mjs,cts,cjs,md,mdx}",
-        "src/middleware.{js,ts,mjs,mts,cjs,cts}",
-        "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
-        "src/actions/index.{js,ts,mjs,mts,cjs,cts}",
-        "src/main.{ts,tsx,js,jsx}",
-        "src/index.{ts,tsx,js,jsx}",
-        "index.html",
-        "**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
-        "**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
-        "**/*.{bench,benchmark}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
-        "astro.config.{ts,js,mjs}",
-        "src/content/config.{js,ts,mjs,mts,cjs,cts}",
-        "src/content.config.{js,ts,mjs,mts,cjs,cts}",
-        "vite.config.{ts,js,mts,mjs}",
-        "vite.config.*.{ts,js,mts,mjs}",
-        "vitest.config.{ts,js,mts,mjs,cts,cjs}",
-        "vitest.setup.{ts,js}",
-        "vitest.workspace.{ts,js}",
-        "**/src/setupTests.{ts,tsx,js,jsx}",
-        "**/src/test-setup.{ts,tsx,js,jsx}",
-        "eslint.config.{js,mjs,cjs,ts,mts,cts}",
-        ".eslintrc.{js,cjs,mjs,json,yaml,yml}",
-        ".prettierrc.{js,cjs,mjs,json,yaml,yml}",
-        "prettier.config.{js,mjs,cjs,ts}",
-        ".lintstagedrc.{js,cjs,mjs,json}",
-        "lint-staged.config.{js,mjs,cjs}",
-        "tailwind.config.{ts,js,cjs,mjs}",
-        "**/__fixtures__/**/*.{ts,tsx,js,jsx,json}",
-        "**/fixtures/**/*.{ts,tsx,js,jsx,json}",
-    ];
 
     fn config_for(root: &Path) -> ResolvedConfig {
         FallowConfig::default().resolve(
@@ -646,27 +501,35 @@ mod tests {
         );
     }
 
+    /// The glob index already matched the include glob of a rule, so the
+    /// match of a file compiles no second include regex for the rule. The
+    /// excludes of the rule still apply.
     #[test]
-    fn glob_index_splits_a_prefix_group_that_is_too_large() {
-        let globs: Vec<(String, globset::Glob)> = (0..MANY_WORKSPACES)
-            .flat_map(|ws| {
-                WORKSPACE_PATTERNS
-                    .iter()
-                    .map(move |pattern| format!("{{packages,apps}}/p{ws}/{pattern}"))
-            })
-            .map(|pattern| {
-                let glob = crate::plugins::entry_rule_glob(&pattern).expect("valid glob");
-                (pattern, glob)
-            })
-            .collect();
+    fn an_index_hit_compiles_no_second_include_regex() {
+        let mut plugin_result = AggregatedPluginResult::default();
+        plugin_result.entry_patterns.push((
+            PathRule::new("packages/app/**/*.test.ts")
+                .with_excluded_globs(vec!["packages/app/skip/**".to_string()]),
+            "vitest".to_string(),
+        ));
+        plugin_result.always_used.push((
+            "packages/app/setup.{,m}ts".to_string(),
+            "vitest".to_string(),
+        ));
+        let (index, rules) = super::build_plugin_glob_meta(&plugin_result, None);
 
-        let index = PluginGlobIndex::build(globs);
+        let hit = |path: &str| {
+            let mut matches = index.matches(path);
+            matches.retain(|idx| rules[*idx].matches_index_hit(path));
+            matches
+        };
 
-        assert!(index.groups[""].len() > 1, "the group is split");
-        for ws in 0..MANY_WORKSPACES {
-            let path = format!("packages/p{ws}/src/a.test.ts");
-            assert!(!index.matches(&path).is_empty(), "no match for {path}");
-        }
+        assert_eq!(hit("packages/app/src/a.test.ts"), vec![0]);
+        assert!(hit("packages/app/skip/a.test.ts").is_empty());
+        assert!(!rules[0].path.include_is_compiled());
+        assert!(rules[0].include_proven);
+        assert!(!rules[1].include_proven, "the patterns compile differently");
+        assert_eq!(hit("packages/app/setup.mts"), vec![1]);
     }
 
     #[test]
@@ -696,97 +559,6 @@ mod tests {
             &entries.all[0].source,
             fallow_types::discover::EntryPointSource::Plugin { name } if name == "first"
         ));
-    }
-
-    #[test]
-    fn literal_dir_prefix_stops_at_glob_syntax() {
-        assert_eq!(
-            literal_dir_prefix("packages/app/src/**/*.ts"),
-            "packages/app/src"
-        );
-        assert_eq!(
-            literal_dir_prefix("packages/app/index.html"),
-            "packages/app"
-        );
-        assert_eq!(literal_dir_prefix("packages/{a,b}/index.ts"), "packages");
-        assert_eq!(literal_dir_prefix("**/*.test.ts"), "");
-        assert_eq!(literal_dir_prefix("index.ts"), "");
-        assert_eq!(literal_dir_prefix("./src/index.ts"), "");
-        assert_eq!(literal_dir_prefix("/abs/index.ts"), "");
-        assert_eq!(literal_dir_prefix("src/\\*.ts"), "src");
-    }
-
-    #[test]
-    fn glob_index_matches_like_one_glob_set() {
-        let mut patterns: Vec<String> = vec![
-            "**/*.test.ts".to_string(),
-            "src/index.ts".to_string(),
-            "{packages,apps}/*/src/main.ts".to_string(),
-            "packages/*/vite.config.ts".to_string(),
-        ];
-        for ws in ["packages/a", "packages/a/nested", "apps/b"] {
-            patterns.extend(WORKSPACE_PATTERNS.iter().map(|p| format!("{ws}/{p}")));
-        }
-        let paths = [
-            "src/index.ts",
-            "src/a.test.ts",
-            "packages/a/src/a.test.ts",
-            "packages/a/src/main.ts",
-            "packages/a/vite.config.ts",
-            "packages/a/index.html",
-            "packages/a/nested/src/pages/x.astro",
-            "packages/a/nested/eslint.config.js",
-            "packages/ab/src/index.ts",
-            "apps/b/src/pages/index.astro",
-            "apps/b/src/main.ts",
-            "apps/b/fixtures/data.json",
-            "apps/c/src/index.ts",
-        ];
-        let globs: Vec<(String, globset::Glob)> = patterns
-            .iter()
-            .map(|p| {
-                (
-                    p.clone(),
-                    crate::plugins::entry_rule_glob(p).expect("valid glob"),
-                )
-            })
-            .collect();
-        let mut builder = globset::GlobSetBuilder::new();
-        for (_, glob) in &globs {
-            builder.add(glob.clone());
-        }
-        let single = builder.build().expect("small set builds");
-        let index = PluginGlobIndex::build(globs);
-
-        for path in paths {
-            let mut expected = single.matches(path);
-            expected.sort_unstable();
-            assert_eq!(index.matches(path), expected, "matches for {path}");
-            // On Windows, the walker gives relative paths with `\` separators.
-            let native = path.replace('/', std::path::MAIN_SEPARATOR_STR);
-            let mut expected = single.matches(&native);
-            expected.sort_unstable();
-            assert_eq!(index.matches(&native), expected, "matches for {native}");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn glob_index_matches_backslash_paths() {
-        let globs: Vec<(String, globset::Glob)> =
-            ["packages/app/**/*.test.ts", "src/main.{ts,tsx}"]
-                .iter()
-                .map(|p| {
-                    (
-                        (*p).to_string(),
-                        crate::plugins::entry_rule_glob(p).expect("valid glob"),
-                    )
-                })
-                .collect();
-        let index = PluginGlobIndex::build(globs);
-
-        assert_eq!(index.matches(r"packages\app\src\a.test.ts"), vec![0]);
-        assert_eq!(index.matches(r"src\main.tsx"), vec![1]);
     }
 
     /// A setup file out of the project is not an entry point, whether it

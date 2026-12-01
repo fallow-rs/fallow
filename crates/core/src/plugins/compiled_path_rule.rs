@@ -140,11 +140,24 @@ impl CompiledPathRule {
 
     #[must_use]
     pub fn matches(&self, path: &str) -> bool {
+        self.include.is_match(path) && !self.is_excluded(path)
+    }
+
+    /// Whether the include regex of the rule has compiled.
+    #[cfg(test)]
+    pub(crate) fn include_is_compiled(&self) -> bool {
+        self.include.matcher.get().is_some()
+    }
+
+    /// Whether an exclude of the rule matches `path`. A caller that already
+    /// matched the include glob, for example in a glob set, needs only this
+    /// test, and the include regex then never compiles.
+    #[must_use]
+    pub fn is_excluded(&self, path: &str) -> bool {
         let excludes = &self.excludes;
-        self.include.is_match(path)
-            && !excludes.globs.iter().any(|glob| glob.is_match(path))
-            && !excludes.regexes.iter().any(|regex| regex.is_match(path))
-            && !matches_segment_regex(path, &excludes.segment_regexes)
+        excludes.globs.iter().any(|glob| glob.is_match(path))
+            || excludes.regexes.iter().any(|regex| regex.is_match(path))
+            || matches_segment_regex(path, &excludes.segment_regexes)
     }
 }
 
