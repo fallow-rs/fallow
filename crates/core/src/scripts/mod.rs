@@ -26,8 +26,10 @@ mod config_tasks;
 mod file_target_tools;
 mod flag_credits;
 pub mod hooks;
+mod manager_prefix;
 mod node_test;
 pub mod nx_targets;
+use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
 mod pnpm_flags;
 use pnpm_flags::skip_pnpm_flags;
 mod resolve;
@@ -2170,41 +2172,6 @@ impl PackageManagerRun<'_> {
     }
 }
 
-/// A package manager, the index of its subcommand after the flags and the
-/// workspace selection that precede it, and where the subcommand runs.
-struct ManagerPrefix<'a> {
-    manager: &'a str,
-    subcmd_idx: usize,
-    location: RunLocation,
-}
-
-/// Parse the package manager at `idx` and the flags before its subcommand:
-/// `pnpm -r --filter web`, `npm -w web`, `yarn workspace web`,
-/// `yarn workspaces foreach -A`, or `yarn --cwd docs`.
-fn package_manager_prefix<'a>(tokens: &[&'a str], idx: usize) -> Option<ManagerPrefix<'a>> {
-    let mut location = RunLocation::Here;
-    if yarn_run::is_shell_run(tokens, idx) {
-        return Some(ManagerPrefix {
-            manager: "yarn",
-            subcmd_idx: idx,
-            location,
-        });
-    }
-    let manager = *tokens.get(idx)?;
-    let subcmd_idx = match manager {
-        "pnpm" => skip_pnpm_flags(tokens, idx + 1, &mut location),
-        "npm" => skip_npm_flags(tokens, idx + 1, &mut location),
-        "yarn" => skip_yarn_selection(tokens, idx + 1, &mut location),
-        "bun" | "vp" | vite_plus::VPR => idx + 1,
-        _ => return None,
-    };
-    Some(ManagerPrefix {
-        manager,
-        subcmd_idx,
-        location,
-    })
-}
-
 fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageManagerRun<'a>> {
     let ManagerPrefix {
         manager,
@@ -2421,37 +2388,6 @@ fn skip_yarn_foreach_flags(tokens: &[&str], mut idx: usize, location: &mut RunLo
 /// `npm run -s lint`.
 fn skip_npm_config_flags(tokens: &[&str], idx: usize) -> usize {
     skip_npm_flags(tokens, idx, &mut RunLocation::Here)
-}
-
-/// Return the binary index of an explicit package-manager exec form, and
-/// where the binary runs: `pnpm [flags] exec|dlx [flags] [--] <binary>`,
-/// `npm [flags] exec|x [flags] [--] <binary>`, and
-/// `yarn [selection] exec|dlx <binary>`. The flags include the workspace
-/// selection, such as `pnpm -r`, `npm -w web`, and
-/// `yarn workspaces foreach -A`.
-fn package_manager_exec_binary(tokens: &[&str], idx: usize) -> Option<(usize, RunLocation)> {
-    let ManagerPrefix {
-        manager,
-        subcmd_idx,
-        mut location,
-    } = package_manager_prefix(tokens, idx)?;
-    let subcmd = *tokens.get(subcmd_idx)?;
-    let mut next = match (manager, subcmd) {
-        ("pnpm", "exec" | "dlx") => skip_pnpm_flags(tokens, subcmd_idx + 1, &mut location),
-        ("npm", "exec" | "x") => {
-            let next = skip_npm_flags(tokens, subcmd_idx + 1, &mut location);
-            npm_include_workspace_root(&tokens[idx + 1..next], &mut location);
-            next
-        }
-        ("yarn", "exec" | "dlx") => subcmd_idx + 1,
-        // `yarn node <file>` runs Node.js with the yarn environment.
-        ("yarn", "node") => return Some((subcmd_idx, location)),
-        _ => return None,
-    };
-    if tokens.get(next) == Some(&"--") {
-        next += 1;
-    }
-    (next < tokens.len()).then_some((next, location))
 }
 
 /// Return the command that a segment invokes, after environment assignments,
