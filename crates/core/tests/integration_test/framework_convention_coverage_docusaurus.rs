@@ -198,3 +198,47 @@ fn docusaurus_site_in_an_undeclared_nested_project_is_framework_used() {
         );
     }
 }
+
+#[test]
+fn docusaurus_scope_packages_are_not_virtual_client_modules() {
+    let root = fixture_path("docusaurus-client-modules");
+    let config = create_config(root);
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unlisted: Vec<&str> = results
+        .unlisted_dependencies
+        .iter()
+        .map(|finding| finding.dep.package_name.as_str())
+        .collect();
+    for package in ["@docusaurus/theme-common", "@docusaurus/types"] {
+        assert!(
+            unlisted.contains(&package),
+            "{package} is an npm package that the site does not list, unlisted: {unlisted:?}"
+        );
+    }
+    for client_module in [
+        "@docusaurus/Link",
+        "@docusaurus/Head",
+        "@docusaurus/BrowserOnly",
+        "@docusaurus/ExecutionEnvironment",
+        "@docusaurus/Translate",
+        "@docusaurus/useBaseUrl",
+        "@docusaurus/useDocusaurusContext",
+        "@docusaurus/router",
+        "@theme-init/Footer",
+    ] {
+        assert!(
+            !unlisted.contains(&client_module),
+            "{client_module} is a Docusaurus build-time module, unlisted: {unlisted:?}"
+        );
+    }
+    let unresolved: Vec<&str> = results
+        .unresolved_imports
+        .iter()
+        .map(|finding| finding.import.specifier.as_str())
+        .collect();
+    assert!(
+        unresolved.is_empty(),
+        "a Docusaurus build-time module is not an unresolved import: {unresolved:?}"
+    );
+}
