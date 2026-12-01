@@ -329,10 +329,6 @@ pub struct MutantTestReach {
     /// references for `direct`, the test references that a mock removed for
     /// `mocked-only`. Empty for the other classes.
     pub tests: Vec<String>,
-    /// Static test-file reach for this exported declaration. Internal plan
-    /// evidence only. This is not per-test runtime export coverage.
-    #[serde(skip)]
-    pub export_test_files: Vec<String>,
     /// For `mocked-only`: the mocked modules on the reference paths, sorted.
     pub mocked_targets: Vec<String>,
 }

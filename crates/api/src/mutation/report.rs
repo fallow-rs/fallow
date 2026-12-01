@@ -611,7 +611,6 @@ mod tests {
                 reach: ExportTestReach::MockedOnly,
                 export_name: Some("add".to_owned()),
                 tests: vec!["test/a.test.ts".to_owned()],
-                export_test_files: Vec::new(),
                 mocked_targets: vec!["src/a.ts".to_owned()],
             }),
         }
@@ -907,7 +906,6 @@ mod tests {
                 reach: ExportTestReach::Direct,
                 export_name: export_name.map(str::to_owned),
                 tests: vec!["test/label.test.ts".to_owned()],
-                export_test_files: vec!["test/label.test.ts".to_owned()],
                 mocked_targets: Vec::new(),
             })
         };

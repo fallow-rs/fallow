@@ -274,8 +274,8 @@ fn notes(
         .filter_map(|mutant| mutant.test_reach.as_ref())
         .any(|reach| {
             reach.export_name.is_some()
-                && reach.export_test_files.len() == 1
-                && reach.export_test_files[0] == file
+                && reach.tests.len() == 1
+                && reach.tests[0] == file
                 && matches!(
                     reach.reach,
                     fallow_engine::module_graph::ExportTestReach::Direct
@@ -289,11 +289,7 @@ fn notes(
         .iter()
         .filter_map(|mutant| mutant.test_reach.as_ref())
         .any(|reach| {
-            reach.export_name.is_some()
-                && reach
-                    .export_test_files
-                    .iter()
-                    .any(|test_file| test_file == file)
+            reach.export_name.is_some() && reach.tests.iter().any(|test_file| test_file == file)
         })
     {
         notes.insert("static-export-reach-unavailable".to_owned());
