@@ -231,6 +231,8 @@ mod n8n_plugin;
 mod nested_local_path_dependency;
 #[path = "integration_test/nesting_too_deep_diagnostic.rs"]
 mod nesting_too_deep_diagnostic;
+#[path = "integration_test/nub_script_commands.rs"]
+mod nub_script_commands;
 #[path = "integration_test/nx_project_json.rs"]
 mod nx_project_json;
 #[path = "integration_test/opentelemetry_plugin.rs"]

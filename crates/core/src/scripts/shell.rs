@@ -711,7 +711,7 @@ pub(super) fn downloads_its_command(segment: &str) -> bool {
     // subcommand is the first token that is not a flag or a flag value.
     let mut subcommands = tokens.filter(|token| !token.starts_with('-'));
     match manager {
-        "npx" | "pnpx" | "bunx" => true,
+        "npx" | "pnpx" | "bunx" | "nubx" => true,
         "pnpm" | "yarn" => subcommands.any(|token| token == "dlx"),
         // `npm x` and `bun x` are the aliases of `npm exec` and `bunx`.
         "npm" | "bun" => subcommands.next().is_some_and(|token| token == "x"),
@@ -809,6 +809,16 @@ pub fn advance_past_package_manager(tokens: &[&str], mut idx: usize) -> Option<u
     // `run <name>` in a Yarn 2+ script is `yarn run <name>`.
     if super::yarn_run::is_shell_run(tokens, idx) {
         return None;
+    }
+    // `nub exec <binary>` and `nubx <binary>` run a binary, `nub run <name>`
+    // calls a script, and `nub <file>` runs a file with Node.js.
+    if matches!(token, "nub" | "nubx") {
+        if let Some((binary_idx, _)) = super::package_manager_exec_binary(tokens, idx) {
+            return Some(binary_idx);
+        }
+        if super::package_manager_run(tokens, idx).is_some() {
+            return None;
+        }
     }
     if matches!(token, "npx" | "pnpx" | "bunx") {
         idx += 1;

@@ -26,8 +26,12 @@ mod config_tasks;
 mod file_target_tools;
 mod flag_credits;
 pub mod hooks;
+mod manager_prefix;
 mod node_test;
 pub mod nx_targets;
+use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
+mod pnpm_flags;
+use pnpm_flags::skip_pnpm_flags;
 mod resolve;
 mod shell;
 mod shell_helpers;
@@ -612,41 +616,6 @@ const YARN_FOREACH_VALUE_FLAGS: &[&str] = &["-j", "--jobs", "--include", "--excl
 /// packages (`turbo run lint -- src/a.ts`), so no argument is an entry
 /// point here.
 const TASK_RUNNERS: &[&str] = &["turbo", "nx", "lerna"];
-
-/// pnpm flags that select other workspace packages and take a value
-/// (`pnpm --filter web lint`).
-const PNPM_FILTER_FLAGS: &[&str] = &["--filter", "-F", "--filter-prod"];
-
-/// Boolean pnpm flags that select workspace packages or set how a command
-/// runs. They can appear before and after `exec`
-/// (`pnpm -r exec prettier --check src`).
-const PNPM_EXEC_BOOLEAN_FLAGS: &[&str] = &[
-    "--silent",
-    "-s",
-    "-r",
-    "--recursive",
-    "--parallel",
-    "--stream",
-    "-w",
-    "--workspace-root",
-    "--include-workspace-root",
-    "--no-bail",
-    "--sequential",
-    "--reverse",
-    "--report-summary",
-];
-
-/// pnpm flags that select workspace packages or a directory and take a value
-/// (`pnpm --filter web exec eslint src`).
-const PNPM_EXEC_VALUE_FLAGS: &[&str] = &[
-    "--filter",
-    "-F",
-    "--filter-prod",
-    "-C",
-    "--dir",
-    "--workspace-concurrency",
-    "--resume-from",
-];
 
 /// Package manager subcommands that never name a package.json script, even when
 /// a script with the same name exists. `yarn install` runs the installer, not a
@@ -2203,41 +2172,6 @@ impl PackageManagerRun<'_> {
     }
 }
 
-/// A package manager, the index of its subcommand after the flags and the
-/// workspace selection that precede it, and where the subcommand runs.
-struct ManagerPrefix<'a> {
-    manager: &'a str,
-    subcmd_idx: usize,
-    location: RunLocation,
-}
-
-/// Parse the package manager at `idx` and the flags before its subcommand:
-/// `pnpm -r --filter web`, `npm -w web`, `yarn workspace web`,
-/// `yarn workspaces foreach -A`, or `yarn --cwd docs`.
-fn package_manager_prefix<'a>(tokens: &[&'a str], idx: usize) -> Option<ManagerPrefix<'a>> {
-    let mut location = RunLocation::Here;
-    if yarn_run::is_shell_run(tokens, idx) {
-        return Some(ManagerPrefix {
-            manager: "yarn",
-            subcmd_idx: idx,
-            location,
-        });
-    }
-    let manager = *tokens.get(idx)?;
-    let subcmd_idx = match manager {
-        "pnpm" => skip_pnpm_flags(tokens, idx + 1, &mut location),
-        "npm" => skip_npm_flags(tokens, idx + 1, &mut location),
-        "yarn" => skip_yarn_selection(tokens, idx + 1, &mut location),
-        "bun" | "vp" | vite_plus::VPR => idx + 1,
-        _ => return None,
-    };
-    Some(ManagerPrefix {
-        manager,
-        subcmd_idx,
-        location,
-    })
-}
-
 fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageManagerRun<'a>> {
     let ManagerPrefix {
         manager,
@@ -2245,8 +2179,8 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
         mut location,
     } = package_manager_prefix(tokens, idx)?;
     let subcmd = *tokens.get(next)?;
-    // `yarn node` is a yarn command that runs Node.js, not a script call.
-    if manager == "yarn" && subcmd == "node" {
+    // `yarn node` runs Node.js, and `nubx <binary>` runs a binary: neither calls a script.
+    if (manager == "yarn" && subcmd == "node") || manager == "nubx" {
         return None;
     }
 
@@ -2259,7 +2193,7 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
                 npm_include_workspace_root(&tokens[idx + 1..], &mut location);
                 skip_npm_config_flags(tokens, next + 1)
             }
-            "pnpm" => skip_pnpm_flags(tokens, next + 1, &mut location),
+            "pnpm" | "nub" => skip_pnpm_flags(manager, tokens, next + 1, &mut location),
             "yarn" => yarn_run::skip_run_flags(tokens, next + 1),
             "vp" => vite_plus::skip_run_flags(tokens, next + 1, &mut location),
             _ => next + 1,
@@ -2284,53 +2218,6 @@ fn package_manager_run<'a>(tokens: &'a [&'a str], idx: usize) -> Option<PackageM
         explicit,
         location,
     })
-}
-
-/// Return the index of the first token from `idx` that is not a pnpm
-/// selection or output flag (or the value of such a flag), and record in
-/// `location` the packages or the directory that the flags select.
-fn skip_pnpm_flags(tokens: &[&str], mut idx: usize, location: &mut RunLocation) -> usize {
-    let mut include_root = false;
-    while let Some(&token) = tokens.get(idx) {
-        if PNPM_EXEC_BOOLEAN_FLAGS.contains(&token) {
-            match token {
-                "-r" | "--recursive" => location.select_all_packages(),
-                "-w" | "--workspace-root" => location.select_package(PackageSelector::root()),
-                "--include-workspace-root" => include_root = true,
-                _ => {}
-            }
-            idx += 1;
-            continue;
-        }
-        let (flag, value, width) = if PNPM_EXEC_VALUE_FLAGS.contains(&token) {
-            (token, tokens.get(idx + 1).copied(), 2)
-        } else if let Some((flag, value)) = token.split_once('=')
-            && PNPM_EXEC_VALUE_FLAGS.contains(&flag)
-        {
-            (flag, Some(value), 1)
-        } else {
-            break;
-        };
-        if PNPM_FILTER_FLAGS.contains(&flag) {
-            location.select_package(value.map_or_else(
-                || PackageSelector::pnpm_filter(""),
-                PackageSelector::pnpm_filter,
-            ));
-        } else if matches!(flag, "-C" | "--dir")
-            && let Some(dir) = value
-        {
-            location.select_directory(dir);
-        }
-        idx += width;
-    }
-    // `--include-workspace-root` adds the root package to a selection of
-    // every package: `-r`, or a filter that only excludes packages. An
-    // including filter keeps the root out (`--filter web`), and
-    // `WorkspacePackages::select` applies that rule.
-    if include_root && matches!(location, RunLocation::Packages(_)) {
-        location.select_package(PackageSelector::include_root());
-    }
-    idx.min(tokens.len())
 }
 
 /// Return the index of the first token from `idx` that is not an npm config
@@ -2501,37 +2388,6 @@ fn skip_yarn_foreach_flags(tokens: &[&str], mut idx: usize, location: &mut RunLo
 /// `npm run -s lint`.
 fn skip_npm_config_flags(tokens: &[&str], idx: usize) -> usize {
     skip_npm_flags(tokens, idx, &mut RunLocation::Here)
-}
-
-/// Return the binary index of an explicit package-manager exec form, and
-/// where the binary runs: `pnpm [flags] exec|dlx [flags] [--] <binary>`,
-/// `npm [flags] exec|x [flags] [--] <binary>`, and
-/// `yarn [selection] exec|dlx <binary>`. The flags include the workspace
-/// selection, such as `pnpm -r`, `npm -w web`, and
-/// `yarn workspaces foreach -A`.
-fn package_manager_exec_binary(tokens: &[&str], idx: usize) -> Option<(usize, RunLocation)> {
-    let ManagerPrefix {
-        manager,
-        subcmd_idx,
-        mut location,
-    } = package_manager_prefix(tokens, idx)?;
-    let subcmd = *tokens.get(subcmd_idx)?;
-    let mut next = match (manager, subcmd) {
-        ("pnpm", "exec" | "dlx") => skip_pnpm_flags(tokens, subcmd_idx + 1, &mut location),
-        ("npm", "exec" | "x") => {
-            let next = skip_npm_flags(tokens, subcmd_idx + 1, &mut location);
-            npm_include_workspace_root(&tokens[idx + 1..next], &mut location);
-            next
-        }
-        ("yarn", "exec" | "dlx") => subcmd_idx + 1,
-        // `yarn node <file>` runs Node.js with the yarn environment.
-        ("yarn", "node") => return Some((subcmd_idx, location)),
-        _ => return None,
-    };
-    if tokens.get(next) == Some(&"--") {
-        next += 1;
-    }
-    (next < tokens.len()).then_some((next, location))
 }
 
 /// Return the command that a segment invokes, after environment assignments,
