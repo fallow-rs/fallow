@@ -455,6 +455,7 @@ fn join(
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     });
     let mut loaded: FxHashSet<&str> = FxHashSet::default();
     for (file, facts) in stored {

@@ -233,6 +233,7 @@ fn standard_dry() -> DryRunResult {
         unloaded_paths: vec!["src/c.ts".to_owned()],
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     }
 }
 
@@ -1312,6 +1313,7 @@ fn baseline_failures_never_decide_a_mutant() {
             unloaded_paths: Vec::new(),
             file_setup_ms: BTreeMap::new(),
             duplicate_test_ids: Vec::new(),
+            incomplete_files: Vec::new(),
         },
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
     ));
@@ -2085,6 +2087,7 @@ fn a_covering_test_that_fails_in_a_respawned_dry_run_is_a_baseline_failure() {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     let spawner = FakeSpawner::new(script(dry, |_, run| {
         match run.mutant_id.as_deref().unwrap_or_default() {
@@ -2172,6 +2175,7 @@ fn a_respawned_dry_run_failure_keeps_the_error_of_the_test() {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     let spawner = FakeSpawner::new(script(dry, |_, run| {
         match run.mutant_id.as_deref().unwrap_or_default() {
@@ -2229,6 +2233,7 @@ fn a_first_dry_run_failure_keeps_the_error_of_the_test() {
             unloaded_paths: Vec::new(),
             file_setup_ms: BTreeMap::new(),
             duplicate_test_ids: Vec::new(),
+            incomplete_files: Vec::new(),
         },
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
     ));
@@ -2277,6 +2282,7 @@ fn a_survivor_without_a_dropped_covering_test_is_not_a_runtime_error() {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     let spawner = FakeSpawner::new(script(dry, |_, run| {
         match run.mutant_id.as_deref().unwrap_or_default() {
@@ -2345,6 +2351,7 @@ fn a_dropped_test_cannot_be_the_killer() {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     let spawner = FakeSpawner::new(script(dry, |_, run| {
         match run.mutant_id.as_deref().unwrap_or_default() {

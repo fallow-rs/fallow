@@ -177,8 +177,18 @@ const recordArgs = inject(RECORD_ARGS_KEY) === true;
 if (recordArgs) mutation.startRecording(encodeArgs, RECORD_LIMIT);
 else mutation.stopRecording();
 const requireHook = await installRequireHook();
-shareWithChildProcesses(requireHook.hooksReady, activeMutant(), null);
-const childCoverage = await loadChildCoverage(requireHook.hooksReady);
+// Only a dry run reads hits, so a mutant run gives the children no token.
+const childCoverage =
+  activeMutant() === null ? await loadChildCoverage(requireHook.hooksReady) : null;
+// Outside each test, a Node child gets the file token (see `child-coverage.mjs`).
+// A mutant run gives no token.
+const shareChildToken = (active) =>
+  shareWithChildProcesses(
+    requireHook.hooksReady,
+    active,
+    active === null ? (childCoverage?.childToken() ?? null) : null,
+  );
+shareChildToken(activeMutant());
 
 let pollutedAtStart = null;
 
@@ -190,9 +200,8 @@ beforeEach(() => {
   const active = activeMutant();
   mutation.setActive(active);
   mutation.setLoopBudget(inject(LOOP_BUDGET_KEY));
-  // Only a dry run reads hits, so a mutant run gives the children no token.
-  const token = childCoverage?.startTest() ?? null;
-  shareWithChildProcesses(requireHook.hooksReady, active, active === null ? token : null);
+  childCoverage?.startTest();
+  shareChildToken(active);
   mutation.startTest();
 });
 
@@ -202,6 +211,7 @@ beforeEach(() => {
 afterEach(({ task }) => {
   const { hits, staticHits, seen } = mutation.finishTest();
   const children = childCoverage?.finishTest() ?? { hits: [], loaded: [] };
+  shareChildToken(activeMutant());
   // `repeats` runs the hooks and the test again on the same task, so each
   // repetition adds to the values of the earlier ones.
   const merged = (key, values) => [...new Set([...metaValues(task, key), ...values])];
@@ -237,6 +247,16 @@ if (typeof vitest.aroundAll === "function" && activeMutant() === null) {
     await runSuite();
     if (suite?.meta === undefined) return;
     suite.meta.fallowTailProbes = mutation.takeStaticProbes();
+    // The Node children outside each test, and the children that exit after
+    // their test, give their hits to the file. A child that left no hits
+    // makes the record of the file incomplete.
+    const children = childCoverage?.finishFile();
+    if (children !== undefined) {
+      suite.meta.fallowTailProbes.push(...children.hits.filter((id) => id.startsWith("r")));
+      suite.meta.fallowChildStatics = children.hits.filter((id) => !id.startsWith("r"));
+      suite.meta.fallowChildLoaded = children.loaded;
+      suite.meta.fallowChildLost = children.lost;
+    }
     // A runtime that saw another test file before this one can keep modules
     // across files, so the module loads of this file can be missing.
     if (mutation.filesSeen() > 1) suite.meta.fallowSharedState = true;

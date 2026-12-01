@@ -31,6 +31,7 @@ fn dry_of(files: &[String]) -> DryRunResult {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     for file in files {
         let rank = FILES.iter().position(|known| known == file).unwrap_or(0);
