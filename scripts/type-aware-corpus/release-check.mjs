@@ -12,6 +12,19 @@ const MAXIMUM_CANDIDATE_DROP = 0.2;
 const REGENERATE =
   "The tracked type-aware corpus evidence no longer matches the analyzer. Run the full `npm run type-aware:corpus` gate from docs/type-aware-analysis.md and commit the regenerated evidence before the release.";
 
+const DRIFT = Symbol("type-aware corpus drift");
+
+/**
+ * Throws an error that marks a difference between the analyzer output and
+ * the reviewed evidence. Only these errors make `release-check` ask for a
+ * regeneration; a setup or runtime failure keeps its own message.
+ */
+export const failDrift = (message) => {
+  throw Object.assign(new Error(message), { [DRIFT]: true });
+};
+
+const isDrift = (error) => Boolean(error?.[DRIFT]);
+
 const NAME = /^[A-Za-z0-9_.-]+$/u;
 const REF = /^[A-Za-z0-9_.@/-]+$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -55,7 +68,11 @@ const fetchFixture = (project, repoRoot, remoteUrl, fail) => {
     return { id: project.id, fetched: false };
   }
   const fetched = runGit(root, fetchArgs(project.ref));
-  if (!fetched.ok) fail(`${project.id} could not fetch ${project.ref}: ${fetched.stderr}`);
+  if (!fetched.ok) {
+    fail(
+      `${project.id} could not fetch ${project.ref}, which must be a tag or a full commit: ${fetched.stderr}`,
+    );
+  }
   return { id: project.id, fetched: true };
 };
 
@@ -75,23 +92,21 @@ export const candidateCountErrors = ({ candidateCount, trackedCandidateCount }) 
   ];
 };
 
-const messageOf = (error) => (error instanceof Error ? error.message : String(error));
-
 /**
  * Runs the machine phases of the corpus and checks the result against the
- * tracked evidence and the checked-in reviews. A failure after `prepare`
- * means that the analyzer output moved away from the reviewed evidence, so
- * the message names the regeneration.
+ * tracked evidence and the checked-in reviews. A drift failure names the
+ * regeneration; any other failure keeps its own message.
  */
 export const releaseCheck = async ({ phases, trackedCandidateCount, fail }) => {
-  phases.prepare();
   let ledger;
   try {
+    phases.prepare();
     await phases.discover();
     await phases.evidence();
     ledger = phases.adjudicate();
   } catch (error) {
-    fail(`${messageOf(error)}\n${REGENERATE}`);
+    if (!isDrift(error)) throw error;
+    fail(`${error.message}\n${REGENERATE}`);
   }
   const errors = candidateCountErrors({
     candidateCount: ledger.candidates.length,

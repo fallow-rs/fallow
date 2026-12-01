@@ -76,7 +76,7 @@ import {
   successMessage,
   validateManifest as validateCorpusManifest,
 } from "./type-aware-corpus/config.mjs";
-import { fetchFixtures, releaseCheck } from "./type-aware-corpus/release-check.mjs";
+import { failDrift, fetchFixtures, releaseCheck } from "./type-aware-corpus/release-check.mjs";
 import { recordReviews, writeReviewPackets } from "./type-aware-corpus/review.mjs";
 import {
   assertArtifactDirectoryInWorkspace,
@@ -542,12 +542,12 @@ const executeFallow = async ({ project, fallowBin, sidecarBin, refined, rawPath,
 
 const validateCandidateExpectation = (project, count, refinedCount = 0) => {
   if (project.candidate_expectation === "zero" && (count !== 0 || refinedCount !== 0)) {
-    fail(
+    failDrift(
       `${project.id} zero-candidate control emitted ${count} baseline and ${refinedCount} refined candidates`,
     );
   }
   if ([project.candidate_expectation === "nonzero", count === 0].every(Boolean)) {
-    fail(`${project.id} accuracy-core project emitted no candidates`);
+    failDrift(`${project.id} accuracy-core project emitted no candidates`);
   }
 };
 
@@ -2128,10 +2128,13 @@ export const independentReviewErrors = (allEntries, reviews) => {
 
 const validateDecisionReferences = (decisions, entriesByKey) => {
   Object.keys(Object(decisions.known_unused)).forEach((key) => {
-    if (!entriesByKey.has(key)) fail(`adjudication references unknown unused candidate ${key}`);
+    if (!entriesByKey.has(key))
+      failDrift(`adjudication references unknown unused candidate ${key}`);
   });
   Object.keys(Object(decisions.feature_overrides)).forEach((key) => {
-    if (!entriesByKey.has(key)) fail(`adjudication references unknown feature candidate ${key}`);
+    if (!entriesByKey.has(key)) {
+      failDrift(`adjudication references unknown feature candidate ${key}`);
+    }
   });
 };
 
@@ -2193,7 +2196,7 @@ const adjudicate = (outDir) => {
   const entriesByKey = new Map(ledger.candidates.map((entry) => [entry.key, entry]));
   validateDecisionReferences(decisions, entriesByKey);
   const reviewErrors = independentReviewErrors(ledger.candidates, decisions.independent_reviews);
-  if (reviewErrors.length > 0) fail(reviewErrors.join("\n"));
+  if (reviewErrors.length > 0) failDrift(reviewErrors.join("\n"));
   ledger.candidates.forEach((entry) => adjudicateEntry(entry, decisions));
   ledger.adjudication = {
     decisions_sha256: sha256File(DEFAULT_ADJUDICATION),

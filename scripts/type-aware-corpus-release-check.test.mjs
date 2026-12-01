@@ -7,6 +7,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import {
   candidateCountErrors,
+  failDrift,
   fetchFixtures,
   releaseCheck,
 } from "./type-aware-corpus/release-check.mjs";
@@ -99,7 +100,7 @@ test("the release check runs the phases in order and passes on matching evidence
 
 test("the release check names the regeneration when the reviews no longer match", async () => {
   const phases = phasesFor([], {
-    adjudicate: () => fail("independent review does not match confirmed evidence for vite"),
+    adjudicate: () => failDrift("independent review does not match confirmed evidence for vite"),
   });
   await assert.rejects(
     releaseCheck({ phases, trackedCandidateCount: 441, fail }),
@@ -115,11 +116,29 @@ test("the release check fails a sharp drop of the candidate count", async () => 
   );
 });
 
-test("the release check does not blame the evidence for a setup failure", async () => {
-  const phases = phasesFor([], { prepare: () => fail("svelte fixture is missing") });
-  await assert.rejects(releaseCheck({ phases, trackedCandidateCount: 441, fail }), (error) => {
-    assert.match(error.message, /svelte fixture is missing/);
-    assert.doesNotMatch(error.message, /npm run type-aware:corpus/);
-    return true;
+test("the release check names the regeneration when a project loses its candidates", async () => {
+  const phases = phasesFor([], {
+    discover: async () => failDrift("vite accuracy-core project emitted no candidates"),
   });
+  await assert.rejects(
+    releaseCheck({ phases, trackedCandidateCount: 441, fail }),
+    /vite accuracy-core project emitted no candidates[\s\S]*npm run type-aware:corpus/,
+  );
+});
+
+test("the release check does not blame the evidence for a setup failure", async () => {
+  for (const overrides of [
+    { prepare: () => fail("svelte fixture is missing") },
+    { discover: async () => fail("release fallow binary not found: target/release/fallow") },
+    { evidence: async () => fail("sidecar exited with signal SIGKILL") },
+    { adjudicate: () => fail("evidence ledger not found") },
+  ]) {
+    await assert.rejects(
+      releaseCheck({ phases: phasesFor([], overrides), trackedCandidateCount: 441, fail }),
+      (error) => {
+        assert.doesNotMatch(error.message, /npm run type-aware:corpus/);
+        return true;
+      },
+    );
+  }
 });
