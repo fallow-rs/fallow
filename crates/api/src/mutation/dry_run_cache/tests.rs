@@ -38,6 +38,7 @@ fn result_cache(root: &Path) -> Arc<ResultCache> {
             test_file_reach: BTreeMap::from([(TEST.to_owned(), vec![0, 1])]),
             support_files: vec!["test/setup.ts".to_owned()],
             runner_projects: Vec::new(),
+            imports_root_manifest: false,
         },
     ))
 }

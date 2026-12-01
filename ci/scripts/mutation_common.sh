@@ -110,7 +110,9 @@ fallow_mutation_sha256() {
 
 # Prints a 16-character digest of the lockfiles and the runner config files
 # of a project root. The CI cache key of the mutation result cache uses it, so
-# a dependency or runner config change starts a new cache.
+# a dependency or runner config change starts a new cache. The digest leaves
+# out package.json, so a script edit keeps the cache. The entry keys hash the
+# fields of package.json that a test run reads.
 fallow_mutation_cache_digest() {
   local root=${1:-.}
   local top dir name path
@@ -123,7 +125,7 @@ fallow_mutation_cache_digest() {
       done
     done
     for path in "$root"/vitest.config.* "$root"/vite.config.* "$root"/vitest.workspace.* \
-        "$root/bunfig.toml" "$root/package.json" "$root/tsconfig.json"; do
+        "$root/bunfig.toml" "$root/tsconfig.json"; do
       [ -f "$path" ] && printf 'config %s %s\n' "${path##*/}" "$(fallow_mutation_sha256 < "$path")"
     done
     true

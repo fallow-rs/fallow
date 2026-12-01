@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::database_write;
 use super::layout::Layout;
+use super::manifest_import::imports_root_manifest;
 use super::sampling::RankEntry;
 use super::{
     FunctionFacts, MutantDisposition, MutantTestReach, MutationPlan, MutationPlanCounts,
@@ -129,6 +130,15 @@ struct FileOutcome {
     skipped: Option<SkippedFile>,
 }
 
+/// The static test files of `files`, sorted and without duplicates.
+fn plan_test_files(files: &[PlannedFile]) -> Vec<String> {
+    let test_files: BTreeSet<String> = files
+        .iter()
+        .flat_map(|file| file.static_test_files.iter().cloned())
+        .collect();
+    test_files.into_iter().collect()
+}
+
 pub(super) fn build(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
@@ -205,14 +215,11 @@ pub(super) fn build(
         .map(|entry| entry.file.as_str())
         .collect();
     files.retain(|file| runnable.contains(file.path.as_str()));
-    let test_files: BTreeSet<String> = files
-        .iter()
-        .flat_map(|file| file.static_test_files.iter().cloned())
-        .collect();
-
-    let test_files: Vec<String> = test_files.into_iter().collect();
+    let test_files = plan_test_files(&files);
     let reach = super::reach::test_reach(graph, inputs.root, &test_files);
     let support_files = super::reach::support_files(graph, inputs.root, inputs.setup_files);
+    let imports_root_manifest =
+        imports_root_manifest(inputs, [&reach.files, &test_files, &support_files]);
     let workers: [&[String]; 2] = [&reach.files, &support_files];
     let (probes, config_support_files) = probes_of(
         request.probes,
@@ -223,6 +230,7 @@ pub(super) fn build(
     MutationPlan {
         probes,
         config_support_files,
+        imports_root_manifest,
         files,
         counts: count(&mutants),
         mutants,

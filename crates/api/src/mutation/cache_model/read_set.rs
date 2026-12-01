@@ -8,7 +8,7 @@
 //! hits cannot pass the oracle.
 
 use super::project::{Project, available_runners, vitest_package};
-use super::template::{Runner, append_neutral_edit};
+use super::template::{Runner, append_neutral_edit, swap};
 use super::trace::trace;
 
 /// The files that each trace must hold. A missing file means that the trace
@@ -81,6 +81,21 @@ fn check_read_set(runner: Runner) {
         (unread.hits, unread.dry_run_hits),
         (first.stored, control.dry_run_hits),
         "an edit of a file that the runner does not read keeps each stored result and dry run, so a key that hashes the whole tree fails this oracle"
+    );
+
+    // The manifest fields that no test run reads are not key parts, so a
+    // license and a script edit keep each stored result and dry run.
+    swap(
+        &project.root,
+        "package.json",
+        "\"private\":true,",
+        "\"private\":true,\"license\":\"MIT\",\"scripts\":{\"build\":\"tsc\"},",
+    );
+    let metadata = project.run(true);
+    assert_eq!(
+        (metadata.hits, metadata.dry_run_hits),
+        (first.stored, control.dry_run_hits),
+        "an edit of the license and the scripts of package.json keeps each stored result and dry run"
     );
 
     // A traced file that only one test file reads changes the dry-run key of
