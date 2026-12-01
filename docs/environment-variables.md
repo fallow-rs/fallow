@@ -168,6 +168,7 @@ The agent gate script that `fallow agent install` writes reads these variables. 
 | `FALLOW_GATE_OUTPUT` | Set to `json` to print the full JSON report on stderr instead of the compact block message. | unset (compact message) | `FALLOW_GATE_OUTPUT=json` |
 | `FALLOW_GATE_MIN_VERSION` | Lowest fallow version that the gate accepts. Set it to the empty string to disable the check. | `2.85.0` | `FALLOW_GATE_MIN_VERSION=` |
 | `FALLOW_GATE_DEBUG` | Set to a non-empty value to log each command that the gate skips because it is not a git commit or push. | unset (off) | `FALLOW_GATE_DEBUG=1` |
+| `FALLOW_GATE_STRICT` | Set to `1` to block a git commit or push when the gate cannot run the audit, for example when it finds no fallow binary. The values `0`, `false`, `no` and `off` (in any letter case) keep the default. Any other non-empty value turns on strict mode. A fresh clone without an install of the project dependencies then blocks, and the block message names the install step. The first commit of a repository with no commit also blocks, because the audit finds no base branch. | unset (fail open) | `FALLOW_GATE_STRICT=1` |
 
 ## Editor
 

@@ -452,6 +452,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         None,
         "Agent gate script of fallow agent install: set to a non-empty value to log each command that the gate skips because it is not a git commit or push. The fallow binary does not read it.",
     ),
+    var(
+        "FALLOW_GATE_STRICT",
+        COMMIT_GATE,
+        None,
+        "Agent gate script of fallow agent install: set to 1 to block a git commit or push when the gate cannot run the audit, for example when it finds no fallow binary. The values 0, false, no and off keep the fail-open default. The fallow binary does not read it.",
+    ),
 ];
 
 #[cfg(test)]

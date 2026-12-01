@@ -8147,7 +8147,8 @@
     "FALLOW_GATE_REPORT": "Agent gate script of fallow agent install: path of the full JSON report that the gate writes on a block (default .fallow/gate-report.json). The fallow binary does not read it.",
     "FALLOW_GATE_OUTPUT": "Agent gate script of fallow agent install: set to json to print the full JSON report on stderr instead of the compact block message. The fallow binary does not read it.",
     "FALLOW_GATE_MIN_VERSION": "Agent gate script of fallow agent install: lowest fallow version that the gate accepts. Set it to the empty string to disable the check. The fallow binary does not read it.",
-    "FALLOW_GATE_DEBUG": "Agent gate script of fallow agent install: set to a non-empty value to log each command that the gate skips because it is not a git commit or push. The fallow binary does not read it."
+    "FALLOW_GATE_DEBUG": "Agent gate script of fallow agent install: set to a non-empty value to log each command that the gate skips because it is not a git commit or push. The fallow binary does not read it.",
+    "FALLOW_GATE_STRICT": "Agent gate script of fallow agent install: set to 1 to block a git commit or push when the gate cannot run the audit, for example when it finds no fallow binary. The values 0, false, no and off keep the fail-open default. The fallow binary does not read it."
   },
   "severity_levels": [
     "error",
