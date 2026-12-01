@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "fallow",
-  "version": "3.51.0",
+  "version": "3.52.0",
   "about": "Codebase analyzer for TypeScript/JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundary violations",
   "usage": "fallow [OPTIONS] [PATH] [COMMAND]",
   "root_command": {
@@ -9362,7 +9362,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry each survivor. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
+          "help": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry the survivors as in normal mode. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -10478,7 +10478,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry each survivor. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
+              "help": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry the survivors as in normal mode. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

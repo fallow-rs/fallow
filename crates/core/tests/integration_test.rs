@@ -277,6 +277,8 @@ mod svelte_dead_event;
 mod symlink_root_containment;
 #[path = "integration_test/tool_convention_entries.rs"]
 mod tool_convention_entries;
+#[path = "integration_test/tsc_project_entries.rs"]
+mod tsc_project_entries;
 #[path = "integration_test/tsconfig_paths_into_node_modules.rs"]
 mod tsconfig_paths_into_node_modules;
 #[path = "integration_test/tsconfig_solution_owner_paths.rs"]
@@ -588,6 +590,8 @@ mod issue_5386_vite_plus_build_inputs;
 mod issue_5565_vite_plus_config_exports;
 #[path = "integration_test/issue_5566_vitest_projects_conditional_spread.rs"]
 mod issue_5566_vitest_projects_conditional_spread;
+#[path = "integration_test/issue_5626_nested_manifest_source.rs"]
+mod issue_5626_nested_manifest_source;
 #[path = "integration_test/issue_604_vite_rollup_path_helpers.rs"]
 mod issue_604_vite_rollup_path_helpers;
 #[path = "integration_test/issue_605_new_class_member.rs"]

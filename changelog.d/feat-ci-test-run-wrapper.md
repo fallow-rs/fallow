@@ -1,4 +1,0 @@
-### Added
-
-- **The GitHub Action and the GitLab template can run the test command of the project with the test-run facts.** Set the `mutation-test-command` input of the Action, or the `FALLOW_MUTATION_TEST_COMMAND` variable of the template, for example to `npx vitest run`. The job then runs that command through `fallow mutation test-run` with the scope of the mutation step, before the mutation step, so the tests of the job run one time. The command runs in the root directory, with the event rules and the environment of the mutation step. A failed command fails the job with its exit code. The Vitest config must load `fallowMutation()` from `fallow/vitest`. The job summary of the Action and the job log of the template show a `Test run:` line with the use of the facts, or the reason why the mutation step did its own dry run.
-  (Closes [#5555](https://github.com/fallow-rs/fallow/issues/5555))

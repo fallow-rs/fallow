@@ -1,4 +1,0 @@
-### Performance
-
-- **`fallow mutation --reach-selection` no longer keeps each test file for a change that the runner config imports only as a type.** The record held each file that the runner config reaches, so a change of such a file kept each test file in the dry run (`runner-config-changed`), and the file got no probes. Now the record holds only the files that the config loads. The walk leaves out an `import type` or `export type` declaration, because the TypeScript transform always removes it. An import with only inline `type` names still counts, because `verbatimModuleSyntax` keeps its module. A file that the config reaches only through type imports gets probes in the test workers, so the rule checks it like each other file.
-  (Refs [#5502](https://github.com/fallow-rs/fallow/issues/5502))

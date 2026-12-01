@@ -220,7 +220,7 @@ pub fn failing_test_files(root: &Path) -> usize {
 }
 
 /// Replaces `a` with `b` in `path`, or `b` with `a` when `a` is absent.
-fn swap(root: &Path, path: &str, a: &str, b: &str) {
+pub fn swap(root: &Path, path: &str, a: &str, b: &str) {
     let target = root.join(path);
     let text = fs::read_to_string(&target).expect("read");
     let next = if text.contains(a) {
@@ -316,8 +316,17 @@ pub fn apply(root: &Path, step: Step) {
 }
 
 /// An edit of `path` that changes its bytes and keeps its meaning: a
-/// comment, or white space in a JSON file.
+/// comment, or white space in a JSON file. The key reads the fields of a
+/// `package.json`, not its bytes, so the edit of a manifest adds a field
+/// that no runner reads.
 pub fn append_neutral_edit(root: &Path, path: &str) {
+    if Path::new(path)
+        .file_name()
+        .is_some_and(|name| name == "package.json")
+    {
+        swap(root, path, "{", "{\"resultCacheModelEdit\":true,");
+        return;
+    }
     let suffix = match Path::new(path).extension().and_then(|ext| ext.to_str()) {
         Some("ts" | "mts" | "cts" | "tsx" | "js" | "mjs" | "cjs" | "jsx") => {
             "\n// result cache model edit\n"

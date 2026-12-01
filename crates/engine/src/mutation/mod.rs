@@ -22,6 +22,7 @@ mod constant_condition;
 mod database_write;
 mod function_scope;
 mod layout;
+mod manifest_import;
 mod plan;
 mod probes;
 mod reach;
@@ -501,6 +502,11 @@ pub struct MutationPlan {
     /// removes such an import. Filled only when the request asked for probes.
     #[serde(skip)]
     pub config_support_files: Vec<String>,
+    /// True when a test file, a file that it reaches, or a support file
+    /// imports the root `package.json`. The result cache key then hashes
+    /// the full manifest, not only the fields that a test run reads.
+    #[serde(skip)]
+    pub imports_root_manifest: bool,
     /// The selected files that the plan did not instrument, sorted by path.
     pub skipped_files: Vec<SkippedFile>,
     /// The paths of a `Paths` scope that select no source file, sorted by

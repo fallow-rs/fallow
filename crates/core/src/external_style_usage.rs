@@ -24,17 +24,6 @@ pub fn augment_external_style_package_usage(
 
     for module in resolved_modules {
         let mut synthetic_packages = FxHashSet::default();
-        let declared_packages = declared_packages_for_module(&module.path, &dependency_scopes);
-        let existing_packages: FxHashSet<String> = module
-            .all_resolved_imports()
-            .filter_map(|import| match &import.target {
-                ResolveResult::NpmPackage(name) | ResolveResult::CommonJsNpmPackage(name) => {
-                    Some(name.clone())
-                }
-                _ => None,
-            })
-            .collect();
-
         for import in module.all_resolved_imports() {
             let ResolveResult::ExternalFile(path) = &import.target else {
                 continue;
@@ -52,7 +41,22 @@ pub fn augment_external_style_package_usage(
 
             synthetic_packages.extend(scanner.scan(path));
         }
+        // Most modules import no external stylesheet. The scope lookup below
+        // tests the module path against each workspace root.
+        if synthetic_packages.is_empty() {
+            continue;
+        }
 
+        let declared_packages = declared_packages_for_module(&module.path, &dependency_scopes);
+        let existing_packages: FxHashSet<String> = module
+            .all_resolved_imports()
+            .filter_map(|import| match &import.target {
+                ResolveResult::NpmPackage(name) | ResolveResult::CommonJsNpmPackage(name) => {
+                    Some(name.clone())
+                }
+                _ => None,
+            })
+            .collect();
         for package_name in synthetic_packages {
             if existing_packages.contains(package_name.as_str()) {
                 continue;

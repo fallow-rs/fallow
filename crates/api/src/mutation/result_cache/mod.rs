@@ -14,7 +14,8 @@
 //!   file that the run selects;
 //! - the lockfile;
 //! - the runner config files at the root, and the configs that the root
-//!   `tsconfig.json` extends.
+//!   `tsconfig.json` extends. The root `package.json` gives only the fields
+//!   that a test run can read (see [`manifest`]).
 //!
 //! Dynamic imports that the module graph does not resolve, and files that a
 //! test or a config reads, are not in the key. Each entry records this limit in
@@ -37,6 +38,9 @@ use sha2::{Digest, Sha256};
 
 use super::protocol::Ready;
 use super::scheduler::{CachedResult, ResultLookup, ScheduleOutcome, ScheduledMutant};
+use manifest::{MANIFEST, manifest_hash};
+
+mod manifest;
 
 /// The file name of the cache below `<cache dir>/mutation`.
 pub const RESULT_CACHE_FILE: &str = "results.json";
@@ -47,7 +51,7 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 7;
+const FORMAT_VERSION: u32 = 8;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
@@ -68,7 +72,7 @@ const LOCKFILES: [&str; 6] = [
 /// [`RUNNER_CONFIG_MODULES`], a file that is absent also is a key fact, so a
 /// new config file changes the key. The files that a config module reaches
 /// through static imports are in [`KeyFiles::support_files`].
-const RUNNER_CONFIG_DATA: [&str; 4] = ["vitest.workspace.json", BUNFIG, "package.json", TSCONFIG];
+const RUNNER_CONFIG_DATA: [&str; 4] = ["vitest.workspace.json", BUNFIG, MANIFEST, TSCONFIG];
 
 /// The Bun test config. `bun test` reads it from its working folder, and
 /// the Bun adapter runs a test file from the folder of the nearest one. The
@@ -137,11 +141,17 @@ fn package_folders(test_file: &str) -> impl Iterator<Item = &str> {
 
 /// The runner config digest of the files at `root`, and of the configs that
 /// the root `tsconfig.json` extends.
-fn runner_config_digest(root: &Path) -> String {
+fn runner_config_digest(root: &Path, imports_root_manifest: bool) -> String {
     let mut hasher = Sha256::new();
     for name in RUNNER_CONFIG_MODULES.iter().chain(&RUNNER_CONFIG_DATA) {
         feed(&mut hasher, name);
-        feed(&mut hasher, &file_hash(&root.join(name)));
+        let path = root.join(name);
+        let hash = if *name == MANIFEST && !imports_root_manifest {
+            manifest_hash(&path)
+        } else {
+            file_hash(&path)
+        };
+        feed(&mut hasher, &hash);
     }
     feed_tsconfig_extends(&mut hasher, &root.join(TSCONFIG));
     hex(&hasher.finalize())
@@ -275,6 +285,9 @@ pub struct KeyFiles {
     /// same test ids, for example one project each, while each project has
     /// its own setup, so the key holds the selection.
     pub runner_projects: Vec<String>,
+    /// True when a keyed module imports the root `package.json`. The key
+    /// then hashes the full manifest.
+    pub imports_root_manifest: bool,
 }
 
 impl KeyFiles {
@@ -286,6 +299,7 @@ impl KeyFiles {
             test_file_reach: plan.test_file_reach.clone(),
             support_files: plan.support_files.clone(),
             runner_projects: Vec::new(),
+            imports_root_manifest: plan.imports_root_manifest,
         }
     }
 }
@@ -353,7 +367,10 @@ impl ResultCache {
         feed(&mut hasher, env!("CARGO_PKG_VERSION"));
         feed(&mut hasher, runner);
         feed(&mut hasher, &lockfile_digest(root));
-        feed(&mut hasher, &runner_config_digest(root));
+        feed(
+            &mut hasher,
+            &runner_config_digest(root, files.imports_root_manifest),
+        );
         let env_shared = {
             let mut env = hasher.clone();
             if !files.runner_projects.is_empty() {

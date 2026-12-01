@@ -753,3 +753,100 @@ fn pattern_dir_behind_a_link_out_of_the_project_is_never_missing() {
         );
     }
 }
+
+/// A root with `packages/*`, a `site` directory with its own `package.json`
+/// and lockfile, and a `tools/legacy` package without a lockfile.
+fn write_lockfile_project_fixture(root: &Path, lockfile: &str) {
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    write_package(&root.join("packages/core"), r#"{"name":"@demo/core"}"#);
+    write_package(
+        &root.join("site"),
+        r#"{"name":"site","private":true,"dependencies":{"@docusaurus/core":"3.10.0"}}"#,
+    );
+    std::fs::write(root.join("site").join(lockfile), "").unwrap();
+    write_package(&root.join("site/plugin"), r#"{"name":"site-plugin"}"#);
+    write_package(&root.join("tools/legacy"), r#"{"name":"legacy"}"#);
+}
+
+#[test]
+fn nested_lockfile_project_is_registered_with_diagnostic() {
+    for lockfile in [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+    ] {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        write_lockfile_project_fixture(dir.path(), lockfile);
+
+        let (workspaces, diagnostics) =
+            discover_workspaces_with_diagnostics(dir.path(), &crate::IgnorePatternSet::empty())
+                .expect("valid root");
+
+        assert!(
+            workspaces.iter().any(|ws| ws.name == "site"),
+            "{lockfile}: {workspaces:?}"
+        );
+        let nested = diagnostics_of_kind(&diagnostics, "nested-project-root");
+        let [diagnostic] = nested.as_slice() else {
+            panic!("{lockfile}: expected one nested-project-root diagnostic: {diagnostics:?}");
+        };
+        assert_eq!(diagnostic.path, dir.path().join("site"));
+
+        let undeclared = find_undeclared_workspaces(dir.path(), &workspaces);
+        let undeclared: Vec<&Path> = undeclared.iter().map(|d| d.path.as_path()).collect();
+        assert_eq!(
+            undeclared,
+            vec![dir.path().join("tools/legacy").as_path()],
+            "{lockfile}: a package without a lockfile stays undeclared, and the \
+             children of the nested project belong to it"
+        );
+    }
+}
+
+#[test]
+fn nested_lockfile_project_honors_ignore_patterns() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    write_lockfile_project_fixture(dir.path(), "yarn.lock");
+    let (workspaces, diagnostics) =
+        discover_workspaces_with_diagnostics(dir.path(), &build_globset(&["site/**"]))
+            .expect("valid root");
+
+    assert!(
+        !workspaces.iter().any(|ws| ws.name == "site"),
+        "{workspaces:?}"
+    );
+    assert!(
+        diagnostics_of_kind(&diagnostics, "nested-project-root").is_empty(),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn declared_member_with_a_lockfile_is_not_a_nested_project() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    write_lockfile_project_fixture(dir.path(), "yarn.lock");
+    std::fs::write(dir.path().join("packages/core/package-lock.json"), "{}").unwrap();
+
+    let (workspaces, diagnostics) =
+        discover_workspaces_with_diagnostics(dir.path(), &crate::IgnorePatternSet::empty())
+            .expect("valid root");
+
+    assert_eq!(
+        workspaces
+            .iter()
+            .filter(|ws| ws.name == "@demo/core")
+            .count(),
+        1,
+        "{workspaces:?}"
+    );
+    let nested = diagnostics_of_kind(&diagnostics, "nested-project-root");
+    let paths: Vec<&Path> = nested.iter().map(|d| d.path.as_path()).collect();
+    assert_eq!(paths, vec![dir.path().join("site").as_path()]);
+}

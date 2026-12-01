@@ -6,8 +6,6 @@
 use rustc_hash::FxHashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::OnceLock;
 
 use fallow_types::path_guard::CacheTarget;
 use serde::Deserialize;
@@ -15,6 +13,7 @@ use serde::Deserialize;
 use crate::changed_files::git_path_from_bytes;
 use crate::churn_shallow::{ChurnCoverage, ShallowState, get_head_sha, is_ancestor};
 
+pub use crate::churn_shallow::is_git_repo;
 pub use fallow_types::churn::ChurnTrend;
 
 #[path = "churn_cache_path.rs"]
@@ -22,37 +21,8 @@ mod cache_path;
 use cache_path::{path_from_cache_bytes, path_to_cache_bytes};
 #[path = "churn_walk.rs"]
 mod walk;
-use walk::analyze_churn_events;
-
-/// Function pointer signature used by `set_spawn_hook` to intercept the
-/// `git log --numstat` subprocess. Lets the CLI route long-running git
-/// log calls through its `ScopedChild` registry so SIGINT / SIGTERM
-/// reap the subprocess instead of leaving it running after the parent
-/// exits. See `crates/cli/src/signal/` and issue #477.
-pub type ChurnSpawnHook = fn(&mut Command) -> std::io::Result<Output>;
-
-static SPAWN_HOOK: OnceLock<ChurnSpawnHook> = OnceLock::new();
-
-fn git_command(cwd: &Path) -> Command {
-    crate::git_env::git_command(cwd)
-}
-
-/// Install a spawn-hook that wraps the `git log` subprocess. Idempotent;
-/// subsequent calls are no-ops. Called once from the CLI's `main()` to
-/// route through the signal registry; defaults to `Command::output`
-/// when not set so the function-pointer indirection stays free for tests
-/// and embedders that don't care.
-pub fn set_spawn_hook(hook: ChurnSpawnHook) {
-    let _ = SPAWN_HOOK.set(hook);
-}
-
-fn spawn_output(command: &mut Command) -> std::io::Result<Output> {
-    if let Some(hook) = SPAWN_HOOK.get() {
-        hook(command)
-    } else {
-        command.output()
-    }
-}
+pub use walk::{ChurnSpawnHook, set_spawn_hook};
+use walk::{WalkRepo, analyze_churn_events};
 
 /// Number of seconds in one day.
 const SECS_PER_DAY: f64 = 86_400.0;
@@ -559,14 +529,6 @@ fn validate_churn_event_timestamp(
     ))
 }
 
-/// Check if the directory is inside a git repository.
-#[must_use]
-pub fn is_git_repo(root: &Path) -> bool {
-    let mut command = git_command(root);
-    command.args(["rev-parse", "--git-dir"]).current_dir(root);
-    command.output().is_ok_and(|output| output.status.success())
-}
-
 /// Maximum size of a churn cache file (64 MB). The incremental cache stores
 /// per-commit events, so it needs more headroom than the old aggregate rows.
 const MAX_CHURN_CACHE_SIZE: u64 = 64 * 1024 * 1024;
@@ -755,23 +717,25 @@ pub fn analyze_churn_cached_with_history(
         since
     };
     let files_cutoff = since.window.cutoff_secs(&clock);
+    let (shallow, pack_dir) = ShallowState::read_with_pack_dir(root);
+    let repo = WalkRepo::new(root, pack_dir.as_deref());
     let wanted = ChurnCoverage {
         root_key: xxhash_rust::xxh3::xxh3_64(&path_to_cache_bytes(root)),
         head_sha,
-        shallow: ShallowState::read(root),
+        shallow,
         mailmap: crate::churn_shallow::mailmap_fingerprint(root),
         earliest_cutoff_secs: history.window.cutoff_secs(&clock),
     };
     let shallow_clone = wanted.shallow.shallow;
 
-    if !no_cache && let Some(state) = try_reuse_churn_cache(root, cache_dir, &wanted, &clock) {
+    if !no_cache && let Some(state) = try_reuse_churn_cache(repo, cache_dir, &wanted, &clock) {
         return Some((
             build_windowed_churn_result(state, files_cutoff, shallow_clone, clock),
             true,
         ));
     }
 
-    let state = analyze_fresh_churn(root, history, cache_dir, no_cache, &wanted, &clock)?;
+    let state = analyze_fresh_churn(repo, history, cache_dir, no_cache, &wanted, &clock)?;
     Some((
         build_windowed_churn_result(state, files_cutoff, shallow_clone, clock),
         false,
@@ -779,12 +743,12 @@ pub fn analyze_churn_cached_with_history(
 }
 
 fn try_reuse_churn_cache(
-    root: &Path,
+    repo: WalkRepo<'_>,
     cache_dir: &Path,
     wanted: &ChurnCoverage,
     clock: &crate::clock::AnalysisClock,
 ) -> Option<ChurnEventState> {
-    let cache = read_churn_cache(CacheTarget::new(root, cache_dir))?;
+    let cache = read_churn_cache(CacheTarget::new(repo.root, cache_dir))?;
     let have = cache.coverage();
     // A fetch that unshallows or deepens the clone adds history below the
     // cached commits. An extend scan never reaches that history, so only a
@@ -795,7 +759,7 @@ fn try_reuse_churn_cache(
     if have.head_sha == wanted.head_sha {
         return Some(cache.into_event_state(wanted.earliest_cutoff_secs));
     }
-    if !is_ancestor(root, &have.head_sha, &wanted.head_sha) {
+    if !is_ancestor(repo.root, &have.head_sha, &wanted.head_sha) {
         return None;
     }
     // Extend the entry over its own window, so a narrower request does not
@@ -805,13 +769,13 @@ fn try_reuse_churn_cache(
     if !extended.covers(wanted) {
         return None;
     }
-    let mut state = extend_churn_cache(root, &cached_since, cache_dir, &extended, cache, clock)?;
+    let mut state = extend_churn_cache(repo, &cached_since, cache_dir, &extended, cache, clock)?;
     state.retain_window(wanted.earliest_cutoff_secs);
     Some(state)
 }
 
 fn extend_churn_cache(
-    root: &Path,
+    repo: WalkRepo<'_>,
     since: &SinceDuration,
     cache_dir: &Path,
     coverage: &ChurnCoverage,
@@ -820,11 +784,11 @@ fn extend_churn_cache(
 ) -> Option<ChurnEventState> {
     let cutoff = since.window.cutoff_secs(clock);
     let range = format!("{}..{}", cache.last_indexed_sha, coverage.head_sha);
-    let delta = analyze_churn_events(root, cutoff, &range, clock)?;
+    let delta = analyze_churn_events(repo, cutoff, &range, clock)?;
     let mut state = cache.into_event_state(cutoff);
     merge_churn_states(&mut state, delta);
     save_churn_cache(
-        CacheTarget::new(root, cache_dir),
+        CacheTarget::new(repo.root, cache_dir),
         &since.window.cache_token(),
         &state,
         coverage,
@@ -833,7 +797,7 @@ fn extend_churn_cache(
 }
 
 fn analyze_fresh_churn(
-    root: &Path,
+    repo: WalkRepo<'_>,
     since: &SinceDuration,
     cache_dir: &Path,
     no_cache: bool,
@@ -841,14 +805,14 @@ fn analyze_fresh_churn(
     clock: &crate::clock::AnalysisClock,
 ) -> Option<ChurnEventState> {
     let state = analyze_churn_events(
-        root,
+        repo,
         coverage.earliest_cutoff_secs,
         &coverage.head_sha,
         clock,
     )?;
     if !no_cache {
         save_churn_cache(
-            CacheTarget::new(root, cache_dir),
+            CacheTarget::new(repo.root, cache_dir),
             &since.window.cache_token(),
             &state,
             coverage,
@@ -1362,9 +1326,10 @@ mod tests {
     #[cfg(unix)]
     fn analyze_churn(root: &Path, since: &SinceDuration) -> Option<ChurnResult> {
         let clock = crate::clock::AnalysisClock::for_repo(root);
-        let shallow = ShallowState::read(root).shallow;
+        let shallow = ShallowState::read_with_pack_dir(root).0.shallow;
         let head = get_head_sha(root)?;
-        let state = analyze_churn_events(root, since.window.cutoff_secs(&clock), &head, &clock)?;
+        let repo = walk::WalkRepo::new(root, None);
+        let state = analyze_churn_events(repo, since.window.cutoff_secs(&clock), &head, &clock)?;
         Some(build_churn_result(state, shallow, clock))
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "fallow",
-  "version": "3.51.0",
+  "version": "3.52.0",
   "manifest_version": "1",
   "description": "Codebase analyzer for TypeScript/JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundary violations",
   "global_flags": [
@@ -1493,7 +1493,7 @@
           "name": "--kill-matrix-full",
           "type": "bool",
           "required": false,
-          "description": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry each survivor. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
+          "description": "With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry the survivors as in normal mode. Each mutant then gets a normal status, and the run has a score. Without this flag, the run has no score and `--min-score` is an error. Slower",
           "possible_values": [
             "true",
             "false"

@@ -43,6 +43,11 @@ pub fn node_test_args(root: &Path) -> Vec<String> {
     let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Vec::new();
     };
+    manifest_node_test_args(&manifest)
+}
+
+/// The Node flags of [`node_test_args`] for a parsed `package.json`.
+pub fn manifest_node_test_args(manifest: &serde_json::Value) -> Vec<String> {
     let Some(scripts) = manifest.get("scripts").and_then(|value| value.as_object()) else {
         return Vec::new();
     };

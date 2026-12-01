@@ -33,6 +33,7 @@ fn key_files() -> KeyFiles {
         test_file_reach: BTreeMap::from([("test/a.test.ts".to_owned(), vec![0, 1])]),
         support_files: vec!["test/setup.ts".to_owned()],
         runner_projects: Vec::new(),
+        imports_root_manifest: false,
     }
 }
 
@@ -114,6 +115,171 @@ fn a_file_change_in_each_key_part_changes_the_key() {
         edit(dir.path(), path);
         assert_ne!(before, key(dir.path()), "{part} ({path})");
     }
+}
+
+/// A root manifest with each field that the key keeps and each field that
+/// it leaves out.
+const MANIFEST: &str = r##"{
+  "name": "fixture",
+  "version": "1.0.0",
+  "description": "A fixture.",
+  "keywords": ["fixture"],
+  "author": "A. Author",
+  "contributors": ["B. Author"],
+  "maintainers": ["C. Author"],
+  "license": "MIT",
+  "homepage": "https://example.com",
+  "bugs": "https://example.com/issues",
+  "repository": "https://example.com/repo.git",
+  "funding": "https://example.com/fund",
+  "private": true,
+  "publishConfig": { "access": "public" },
+  "files": ["dist"],
+  "engines": { "node": ">=20" },
+  "scripts": { "build": "tsc", "test": "node --import tsx --test" },
+  "type": "module",
+  "main": "./dist/index.js",
+  "imports": { "#lib": "./src/a.ts" },
+  "exports": { ".": "./src/a.ts" },
+  "dependencies": { "left-pad": "1.0.0" },
+  "devDependencies": { "vitest": "4.0.0" },
+  "workspaces": ["packages/*"],
+  "jest": { "testTimeout": 1000 }
+}
+"##;
+
+/// Replaces `from` with `to` in the root manifest.
+fn edit_manifest(root: &Path, from: &str, to: &str) {
+    let text = fs::read_to_string(root.join("package.json")).unwrap();
+    assert!(text.contains(from), "the manifest has {from}");
+    fs::write(root.join("package.json"), text.replacen(from, to, 1)).unwrap();
+}
+
+#[test]
+fn an_edit_of_a_manifest_field_that_no_test_run_reads_keeps_the_key() {
+    for (field, from, to) in [
+        ("keywords", r#"["fixture"]"#, r#"["fixture", "test"]"#),
+        ("author", "A. Author", "D. Author"),
+        ("contributors", "B. Author", "E. Author"),
+        ("maintainers", "C. Author", "F. Author"),
+        ("license", "MIT", "ISC"),
+        ("homepage", "https://example.com\"", "https://example.org\""),
+        ("bugs", "example.com/issues", "example.org/issues"),
+        ("repository", "example.com/repo.git", "example.org/repo.git"),
+        ("funding", "example.com/fund", "example.org/fund"),
+        ("private", "true", "false"),
+        ("publishConfig", r#""public""#, r#""restricted""#),
+        ("files", r#"["dist"]"#, r#"["dist", "lib"]"#),
+        (
+            "a script that runs no node --test",
+            r#""tsc""#,
+            r#""tsc -b""#,
+        ),
+        ("the layout", "\n  \"type\"", "\n\n    \"type\""),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        write(dir.path(), "package.json", MANIFEST);
+        let before = key(dir.path());
+        edit_manifest(dir.path(), from, to);
+        assert_eq!(before, key(dir.path()), "an edit of {field}");
+    }
+}
+
+#[test]
+fn an_edit_of_a_manifest_field_that_a_test_run_reads_changes_the_key() {
+    for (field, from, to) in [
+        ("name", r#""fixture""#, r#""renamed""#),
+        ("version", r#""1.0.0""#, r#""1.0.1""#),
+        ("description", "A fixture.", "Another fixture."),
+        ("engines", ">=20", ">=22"),
+        ("type", r#""module""#, r#""commonjs""#),
+        ("main", "./dist/index.js", "./dist/main.js"),
+        ("imports", r##""#lib""##, r##""#util""##),
+        (
+            "exports",
+            r#"{ ".": "./src/a.ts" }"#,
+            r#"{ ".": "./src/b.ts" }"#,
+        ),
+        ("dependencies", r#""1.0.0" }"#, r#""1.0.1" }"#),
+        ("devDependencies", r#""4.0.0""#, r#""4.0.1""#),
+        ("workspaces", r#""packages/*""#, r#""apps/*""#),
+        ("jest", "1000", "2000"),
+        ("the flags of node --test", "--import tsx", "--import jiti"),
+        ("a new field", r#""type""#, r#""ava": {}, "type""#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        write(dir.path(), "package.json", MANIFEST);
+        let before = key(dir.path());
+        edit_manifest(dir.path(), from, to);
+        assert_ne!(before, key(dir.path()), "an edit of {field}");
+    }
+}
+
+#[test]
+fn a_new_left_out_field_between_kept_fields_keeps_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"a","private":true,"type":"module","devDependencies":{},"dependencies":{}}"#,
+    );
+    let before = key(dir.path());
+    edit_manifest(
+        dir.path(),
+        r#""private":true,"#,
+        r#""private":true,"license":"MIT","#,
+    );
+    assert_eq!(before, key(dir.path()));
+}
+
+#[test]
+fn a_keyed_module_that_imports_the_manifest_keeps_each_field_in_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(dir.path(), "package.json", MANIFEST);
+    let key = |root: &Path| {
+        let files = KeyFiles {
+            imports_root_manifest: true,
+            ..key_files()
+        };
+        ResultCache::open(&root.join(".fallow/mutation"), root, "vitest", files).key(
+            &ready("5.0.4", "v24.0.0"),
+            &mutant("m1"),
+            &["test/a.test.ts::adds".to_owned()],
+            &["test/a.test.ts".to_owned()],
+        )
+    };
+    let before = key(dir.path());
+    edit_manifest(dir.path(), r#""MIT""#, r#""ISC""#);
+    assert_ne!(before, key(dir.path()));
+}
+
+#[test]
+fn a_manifest_that_maps_an_import_to_itself_keeps_each_field_in_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(dir.path(), "package.json", MANIFEST);
+    edit_manifest(
+        dir.path(),
+        r##""#lib": "./src/a.ts""##,
+        r##""#lib": "./src/a.ts", "#pkg": { "default": "./package.json" }"##,
+    );
+    let before = key(dir.path());
+    edit_manifest(dir.path(), r#""MIT""#, r#""ISC""#);
+    assert_ne!(before, key(dir.path()));
+}
+
+#[test]
+fn a_manifest_that_does_not_parse_keys_on_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(dir.path(), "package.json", "{ \"version\": \"1.0.0\",\n");
+    let before = key(dir.path());
+    edit_manifest(dir.path(), "1.0.0", "1.0.1");
+    assert_ne!(before, key(dir.path()));
 }
 
 #[test]

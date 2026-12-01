@@ -3566,20 +3566,67 @@ fn a_kill_by_a_new_test_that_fails_its_control_run_stays_survived() {
 }
 
 #[test]
-fn a_static_survivor_retry_keeps_its_tests() {
+fn a_static_survivor_that_ran_each_covering_test_gets_no_retry() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
             static_hits: vec!["m1".to_owned()],
-            hits: BTreeMap::new(),
+            hits: BTreeMap::from([(tid("t1"), vec!["m2".to_owned()])]),
             ..standard_dry()
         },
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
-    let runs = spawner.runs();
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].1.test_ids, runs[1].1.test_ids);
+    let journal = Arc::new(FakeJournal::default());
+    let mut config = config(1);
+    config.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config).expect("run");
+
+    let static_runs = |id: &str| {
+        spawner
+            .runs()
+            .iter()
+            .filter(|(_, run)| run.mutant_id.as_deref() == Some(id))
+            .count()
+    };
+    let m1 = &outcome.results["m1"];
+    assert!(m1.static_mutant);
+    assert_eq!(m1.status, MutantStatus::Survived);
+    assert!(
+        !m1.retried,
+        "the retry would run the same tests in a new companion"
+    );
+    assert_eq!(static_runs("m1"), 1);
+    assert!(
+        outcome.unretried.is_empty(),
+        "the survivor is final, not cut by a budget"
+    );
+    assert!(
+        journal.ids().contains(&"m1".to_owned()),
+        "the first run of a static survivor is final, so the journal keeps it"
+    );
+    assert!(
+        outcome.results["m2"].retried,
+        "a survivor of a function still gets its retry"
+    );
+    assert_eq!(static_runs("m2"), 2);
+}
+
+#[test]
+fn a_static_survivor_with_a_dropped_test_keeps_its_retry() {
+    let job = Job {
+        static_mutant: true,
+        ..load_kill_job()
+    };
+    let survived = Attempt::decided(MutantStatus::Survived, None, Some(5));
+    assert_eq!(retry_of(false, &job, &survived), Retry::None);
+    let dropped = Attempt {
+        dropped_tests: vec![tid("t2")],
+        ..survived
+    };
+    assert_eq!(
+        retry_of(false, &job, &dropped),
+        Retry::Confirmation,
+        "a new companion of the retry can run the dropped test"
+    );
 }
 
 /// A cache that holds a kill of `m1` by t2, a test of the confirmation set.

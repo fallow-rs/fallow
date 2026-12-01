@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use fallow_config::{EntryPointRole, ResolvedConfig};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::walk::SOURCE_EXTENSIONS;
@@ -216,15 +217,21 @@ impl PluginGlobIndex {
                 .or_default()
                 .push((idx, glob));
         }
-        let mut index = Self::default();
-        for (prefix, members) in grouped {
-            let mut chunks = Vec::new();
-            build_glob_chunks(&members, &mut chunks);
-            if !chunks.is_empty() {
-                index.groups.insert(prefix, chunks);
-            }
-        }
-        index
+        // A monorepo gives one group per workspace, and each group compiles
+        // its own regex set, so the groups compile in parallel. A worker keeps
+        // the tracing dispatcher of the caller, which can silence warnings.
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let groups = grouped
+            .into_par_iter()
+            .filter_map(|(prefix, members)| {
+                let mut chunks = Vec::new();
+                tracing::dispatcher::with_default(&dispatch, || {
+                    build_glob_chunks(&members, &mut chunks);
+                });
+                (!chunks.is_empty()).then_some((prefix, chunks))
+            })
+            .collect();
+        Self { groups }
     }
 
     fn is_empty(&self) -> bool {
@@ -319,12 +326,16 @@ fn match_plugin_entry_files(
     relative_paths: &[String],
     files: &[DiscoveredFile],
 ) {
-    for (idx, rel) in relative_paths.iter().enumerate() {
-        let mut matches = glob_index.matches(rel);
-        matches.retain(|match_idx| glob_meta[*match_idx].matches(rel));
-        if matches.is_empty() {
-            continue;
-        }
+    let file_matches: Vec<(usize, Vec<usize>)> = relative_paths
+        .par_iter()
+        .enumerate()
+        .filter_map(|(idx, rel)| {
+            let mut matches = glob_index.matches(rel);
+            matches.retain(|match_idx| glob_meta[*match_idx].matches(rel));
+            (!matches.is_empty()).then_some((idx, matches))
+        })
+        .collect();
+    for (idx, matches) in file_matches {
         let name = glob_meta[matches[0]].plugin_name;
         let entry = EntryPoint {
             path: files[idx].path.clone(),
@@ -499,14 +510,16 @@ fn compile_entry_rule<'a>(
         .get(plugin_name)
         .copied()
         .unwrap_or(EntryPointRole::Support);
+    let path = crate::plugins::CompiledPathRule::for_entry_glob_cached(
+        rule,
+        include.clone(),
+        "entry pattern",
+        excludes,
+    )?;
     Some((
         include,
         CompiledEntryRule {
-            path: crate::plugins::CompiledPathRule::for_entry_rule_cached(
-                rule,
-                "entry pattern",
-                excludes,
-            )?,
+            path,
             plugin_name,
             role,
             production_excluded: false,

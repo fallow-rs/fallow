@@ -54,11 +54,11 @@ const TREE = `0paste v1.0.15 (proc-macro)
 2fallow-similar-code-sidecar v3.18.0 (/fixture)`;
 
 test("temporary paste allowlist is narrow and time bounded", () => {
-  const policy = validatePolicy(loadPolicy(), "2026-08-26");
+  const policy = validatePolicy(loadPolicy(), "2026-12-01");
 
   assert.equal(policy.advisories[0].id, "RUSTSEC-2024-0436");
   assert.equal(policy.advisories[0].approved_chains.length, 2);
-  assert.throws(() => validatePolicy(policy, "2026-12-01"), /expired/);
+  assert.throws(() => validatePolicy(policy, "2027-03-02"), /expired/);
 });
 
 /** Returns the flag lines of every multi-line `cargo audit` call in a workflow. */
@@ -93,12 +93,12 @@ test("release audit ignores exactly the advisories that the allowlist owns", () 
 test("temporary paste evidence pins released crates and current official revisions", () => {
   const invalidChecksum = structuredClone(loadPolicy());
   invalidChecksum.advisories[0].upstream_evidence.gemm_upstream.release_checksum = "unknown";
-  assert.throws(() => validatePolicy(invalidChecksum, "2026-08-26"), /release checksum/);
+  assert.throws(() => validatePolicy(invalidChecksum, "2026-12-01"), /release checksum/);
 
   const invalidRevision = structuredClone(loadPolicy());
   invalidRevision.advisories[0].upstream_evidence.tokenizers_upstream.main_source =
     "https://github.com/huggingface/tokenizers/blob/main/tokenizers/Cargo.toml";
-  assert.throws(() => validatePolicy(invalidRevision, "2026-08-26"), /source revisions/);
+  assert.throws(() => validatePolicy(invalidRevision, "2026-12-01"), /source revisions/);
 });
 
 test("temporary paste allowlist fails when dependency ownership changes", () => {
@@ -122,7 +122,7 @@ test("temporary paste allowlist rejects an adversarial third reverse dependency 
 test("policy check uses the actual cargo dependency tree contract", () => {
   const inspected = [];
   const policy = checkPolicy({
-    today: "2026-08-26",
+    today: "2026-12-01",
     run: (_command, args) => {
       assert.ok(
         args.includes("tools/similar-code-sidecar/Cargo.toml") ||

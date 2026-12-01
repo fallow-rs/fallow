@@ -890,6 +890,15 @@ Package entries (`main`, `bin`, `exports`) resolve through
 `probe_source_file`: the exact file, or the path with its extension replaced
 by any source extension, then the directory index.
 
+Before that probe, `output_entry_to_source_path_where` in
+`crates/graph/src/resolve/output_entry.rs` maps build output to source. Entry
+discovery, the plugin entry mapping and the public API entry set use it. The
+first rule reads the nearest `package.json` with a `source` field between the
+package root and the entry. When that manifest names the entry in `main` or
+`module`, the entry maps to its `source` file (issue #5626). A sub-path package such as `preact/compat` keeps such a
+manifest without being a workspace member. The other rules map `dist/x.js` to
+`src/x.<ext>` and a missing `lib/` file to `src/`.
+
 Formatters and linters (`file_target_tools.rs`) and the built-in test
 runners (`node --test`, `bun test`, `deno test`, `borp`) keep their own
 rules.
@@ -1264,17 +1273,25 @@ merges these sources and keeps the first entry for each canonical directory:
    source 1 or 2 found. A target path is relative to the declaring manifest.
 4. The shallow scan of two directory levels. This source runs only when no
    workspace pattern exists.
-5. Nested independent pnpm projects. This source runs only when a root
-   manifest declares a workspace pattern. A directory up to two levels deep
-   that holds both `package.json` and `pnpm-workspace.yaml`, and that no root
-   manifest pattern declares, is registered as a workspace with a
-   `nested-project-root` diagnostic (`collect_nested_project_workspaces`).
+5. Nested independent projects. This source runs only when a root manifest
+   declares a workspace pattern. A directory up to two levels deep that holds
+   `package.json` and also `pnpm-workspace.yaml` or a lockfile
+   (`is_nested_project`, with the lockfile names of
+   `PackageManager::from_lockfile`), and that no root manifest pattern
+   declares, is registered as a workspace with a `nested-project-root`
+   diagnostic (`collect_nested_project_workspaces`). Framework plugins then
+   activate from its dependencies, for example a Docusaurus site in `docs/`
+   with its own `yarn.lock`. A workspace member that the root forgot to
+   declare usually has no lockfile of its own, so it still gets
+   `undeclared-workspace`. The unlisted-binaries check skips the uses of such
+   a project while it has no `node_modules` of its own, because the root
+   install does not link its binaries.
    `ignorePatterns` excludes it. The undeclared-workspace scan does not look
    inside such a directory. The `packages` entries of its
    `pnpm-workspace.yaml` declare more workspaces, read relative to the nested
    project (`nested_member_patterns`). An entry `.`, an absolute entry, and an
-   entry with a `..` segment give no member. Only pnpm gets this source: the
-   nested `workspaces` of npm and yarn are not read.
+   entry with a `..` segment give no member. Only pnpm declares members of
+   a nested project: the nested `workspaces` of npm and yarn are not read.
 
 Four more rules keep the workspace diagnostics and the catalog checks
 consistent:

@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow mutation` gives a wide mutant the same status in each run of the same change.** The mutant time cap compared an estimate from the dry-run durations with `--mutant-time-cap`. These durations grow with host load and with the worker count, so a mutant near the cap was `survived` in one run and `pending` in the next. A mutant whose estimate is over the cap now runs its covering tests in stages, and the cap compares the measured time of these stages. A mutant whose real run ends well inside the cap gets its full status. A capped mutant states the cap in the new `time_cap_ms` field, next to `estimated_test_ms` and the measured `duration_ms`. (Closes [#5538](https://github.com/fallow-rs/fallow/issues/5538))
