@@ -1,0 +1,4 @@
+### Fixed
+
+- **An `overrides` entry for `coverage-gaps` now applies to the files that it matches.** Before, `fallow health` read only the top-level `coverage-gaps` severity, so an override did nothing and gave no message. Now `off` removes the file gap and the export gaps of a matched file, and the file leaves the file coverage ratio, as with `// fallow-ignore-file coverage-gaps`. `warn` keeps the gaps in the report and out of the `health-coverage-gaps` gate. `error` puts the gaps in the gate, also when the top-level rule is `warn`. When the top-level rule is `off`, an override of `warn` or `error` cannot start the detector, and fallow reports it as an `override-rule-ineffective` entry with `reason: base-rule-off`. Thanks [@michaelevans-carwow](https://github.com/michaelevans-carwow) for the report.
+  (Closes [#5664](https://github.com/fallow-rs/fallow/issues/5664))

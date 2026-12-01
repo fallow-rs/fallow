@@ -1248,7 +1248,7 @@ fn combined_gate_outcomes(
         health_coverage_gaps: health_result.and_then(|result| {
             result
                 .should_fail_on_coverage_gaps
-                .then_some(result.coverage_gaps_has_findings)
+                .then_some(result.coverage_gaps_has_error_findings)
         }),
         parse_error: combined_parse_error_outcome(check_result, health_result),
         fail_on_issues: flags.fail_on_issues,
@@ -1571,6 +1571,7 @@ mod tests {
                 ..Default::default()
             }),
             coverage_gaps_has_findings: false,
+            coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
         };

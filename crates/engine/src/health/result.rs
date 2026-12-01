@@ -20,6 +20,7 @@ pub(super) struct HealthOutputParts {
     pub(super) grouping: Option<HealthGrouping>,
     pub(super) timings: Option<HealthTimings>,
     pub(super) coverage_gaps_has_findings: bool,
+    pub(super) coverage_gaps_has_error_findings: bool,
 }
 
 struct HealthReportSideEffectsInput<'a> {
@@ -61,6 +62,7 @@ struct HealthResultInput<R> {
     elapsed: Duration,
     timings: Option<HealthTimings>,
     coverage_gaps_has_findings: bool,
+    coverage_gaps_has_error_findings: bool,
     should_fail_on_coverage_gaps: bool,
     workspace_diagnostics: Vec<WorkspaceDiagnostic>,
 }
@@ -86,6 +88,7 @@ pub(super) fn finalize_health_result<R>(
         grouping,
         timings,
         coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -136,6 +139,7 @@ pub(super) fn finalize_health_result<R>(
         elapsed,
         timings,
         coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         workspace_diagnostics,
     })
@@ -1297,6 +1301,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         elapsed,
         timings,
         coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         workspace_diagnostics,
     } = input;
@@ -1312,6 +1317,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         elapsed,
         timings,
         coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         changed_files_analyzed: None,
     }

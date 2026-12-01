@@ -328,6 +328,46 @@ fn resolve_rules_for_path_with_matching_override() {
 }
 
 #[test]
+fn override_severity_for_path_tells_an_off_override_from_a_top_level_off() {
+    let config = FallowConfig {
+        overrides: vec![
+            ConfigOverride {
+                files: vec!["src/**".to_string()],
+                rules: PartialRulesConfig {
+                    coverage_gaps: Some(Severity::Error),
+                    ..Default::default()
+                },
+            },
+            ConfigOverride {
+                files: vec!["src/gen/**".to_string()],
+                rules: PartialRulesConfig {
+                    coverage_gaps: Some(Severity::Off),
+                    unused_files: Some(Severity::Warn),
+                    ..Default::default()
+                },
+            },
+        ],
+        ..Default::default()
+    };
+    let resolved = config.resolve(
+        PathBuf::from("/project"),
+        OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    let rule = |path: &str| {
+        resolved.override_severity_for_path(Path::new(path), |rules| rules.coverage_gaps)
+    };
+
+    assert_eq!(resolved.rules.coverage_gaps, Severity::Off);
+    assert_eq!(rule("/project/src/a.ts"), Some(Severity::Error));
+    assert_eq!(rule("/project/src/gen/a.ts"), Some(Severity::Off));
+    assert_eq!(rule("/project/lib/a.ts"), None);
+}
+
+#[test]
 fn resolve_rules_for_path_later_override_wins() {
     let config = FallowConfig {
         schema: None,

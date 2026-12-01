@@ -780,7 +780,7 @@ fn health_gate_outcomes(
         }),
         coverage_gaps: result
             .should_fail_on_coverage_gaps
-            .then_some(result.coverage_gaps_has_findings),
+            .then_some(result.coverage_gaps_has_error_findings),
         runtime_coverage: result
             .report
             .runtime_coverage
@@ -850,7 +850,7 @@ fn health_exit_code(result: &HealthResult, options: HealthPrintOptions<'_>) -> u
         ),
         gate_failed_exit_code(
             GateName::HealthCoverageGaps,
-            result.should_fail_on_coverage_gaps && result.coverage_gaps_has_findings,
+            result.should_fail_on_coverage_gaps && result.coverage_gaps_has_error_findings,
         ),
         gate_failed_exit_code(GateName::ParseError, parse_error_failed),
     ]
@@ -1213,6 +1213,7 @@ mod tests {
             timings: None,
             type_aware_meta: None,
             coverage_gaps_has_findings: false,
+            coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
         };
@@ -1415,6 +1416,7 @@ mod tests {
             timings: None,
             type_aware_meta: None,
             coverage_gaps_has_findings: false,
+            coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
         };
