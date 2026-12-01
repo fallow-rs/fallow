@@ -420,6 +420,7 @@ enum QueryTarget {
     ClassMember(usize),
     UnusedExport(usize),
     UnusedType(usize),
+    TestOnlyExport(usize),
     ApiSurface { unrequested_candidate_count: usize },
     TypeCoupling,
 }
@@ -2092,15 +2093,6 @@ fn record_candidate_decision(
     }
 }
 
-fn retain_unconfirmed<T>(items: &mut Vec<T>, confirmed: &BTreeSet<usize>) {
-    let mut index = 0_usize;
-    items.retain(|_| {
-        let keep = !confirmed.contains(&index);
-        index += 1;
-        keep
-    });
-}
-
 fn query_summary(result: &SemanticQueryResponse) -> SemanticQuerySummary {
     SemanticQuerySummary {
         query_id: result.query_id,
@@ -2402,6 +2394,7 @@ fn digest_hex(bytes: impl AsRef<[u8]>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::reconcile::retain_unconfirmed;
     use std::fs;
 
     use serde_json::json;

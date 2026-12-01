@@ -14237,7 +14237,9 @@ file_reachable: boolean
  */
 is_entry_point: boolean
 /**
- * Whether the export is considered used.
+ * Whether the export is considered used. With type-aware analysis, a
+ * checker-backed read in a reachable file also sets it, and then
+ * `direct_references` can be empty. `reason` names that source.
  */
 is_used: boolean
 /**
