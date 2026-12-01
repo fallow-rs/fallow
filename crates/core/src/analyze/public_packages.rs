@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{
@@ -199,37 +200,54 @@ fn candidate_diagnostics(
         return Vec::new();
     }
     let builder = SurfaceBuilder::new(graph, config);
+    // Each package reads its manifest and walks its own surface, so the
+    // packages run in parallel. The sort below fixes the order. A worker
+    // keeps the tracing dispatcher of the caller, which can silence warnings.
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
     let mut diagnostics: Vec<WorkspaceDiagnostic> = workspaces
-        .iter()
+        .par_iter()
         .filter(|workspace| {
             !fallow_config::workspace_is_public(&workspace.name, &config.public_packages)
                 && has_finding_under(&findings, &workspace.root)
         })
         .filter_map(|workspace| {
-            let pkg = fallow_config::load_dir_package_json(&workspace.root)?;
-            if !looks_published(&pkg) {
-                return None;
-            }
-            let mut entry_points = FxHashSet::default();
-            builder.add_entry_points(&mut entry_points, &workspace.root, &pkg);
-            if entry_points.is_empty() {
-                return None;
-            }
-            let count = builder.surface(entry_points).count_on_surface(&findings);
-            (count > 0).then(|| {
-                WorkspaceDiagnostic::new(
-                    &config.root,
-                    workspace.root.clone(),
-                    WorkspaceDiagnosticKind::PublicPackageCandidate {
-                        package: workspace.name.clone(),
-                        findings: u32::try_from(count).unwrap_or(u32::MAX),
-                    },
-                )
+            tracing::dispatcher::with_default(&dispatch, || {
+                candidate_diagnostic(&builder, config, workspace, &findings)
             })
         })
         .collect();
     diagnostics.sort_by(|a, b| a.path.cmp(&b.path));
     diagnostics
+}
+
+/// The `public-package-candidate` hint of one workspace package, or `None`
+/// when the package does not look published or has no finding on its surface.
+fn candidate_diagnostic(
+    builder: &SurfaceBuilder<'_>,
+    config: &ResolvedConfig,
+    workspace: &WorkspaceInfo,
+    findings: &[SurfaceFinding<'_>],
+) -> Option<WorkspaceDiagnostic> {
+    let pkg = fallow_config::load_dir_package_json(&workspace.root)?;
+    if !looks_published(&pkg) {
+        return None;
+    }
+    let mut entry_points = FxHashSet::default();
+    builder.add_entry_points(&mut entry_points, &workspace.root, &pkg);
+    if entry_points.is_empty() {
+        return None;
+    }
+    let count = builder.surface(entry_points).count_on_surface(findings);
+    (count > 0).then(|| {
+        WorkspaceDiagnostic::new(
+            &config.root,
+            workspace.root.clone(),
+            WorkspaceDiagnosticKind::PublicPackageCandidate {
+                package: workspace.name.clone(),
+                findings: u32::try_from(count).unwrap_or(u32::MAX),
+            },
+        )
+    })
 }
 
 /// Whether the manifest is not `"private": true` and names an entry in

@@ -53,13 +53,13 @@ impl VirtualModuleProviderRule {
     /// narrower than the unresolved-import filter.
     #[must_use]
     pub fn matches(&self, root: &Path, path: &Path, specifier: &str) -> bool {
-        if !self.scope.is_empty() && !path.starts_with(root.join(&self.scope)) {
-            return false;
-        }
-        match &self.matcher {
+        // The specifier test is a string compare. The scope test joins and
+        // walks two paths, so it runs only for the rare matched specifier.
+        let names_module = match &self.matcher {
             VirtualModuleMatch::Prefix(prefix) => names_virtual_module(prefix, specifier),
             VirtualModuleMatch::Generated(pattern) => names_generated_module(pattern, specifier),
-        }
+        };
+        names_module && (self.scope.is_empty() || path.starts_with(root.join(&self.scope)))
     }
 }
 

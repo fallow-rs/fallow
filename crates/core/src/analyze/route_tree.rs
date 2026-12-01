@@ -218,6 +218,9 @@ fn join_url(parts: &[&str]) -> String {
 /// URL and so must never be reported as a collision).
 #[must_use]
 pub fn classify_route_file<'a>(path: &'a Path, pkg_roots: &[&Path]) -> Option<ClassifiedRoute<'a>> {
+    // Most files are no route file. The file name test is cheap, and the
+    // package root lookup in `app_router_path` walks every root.
+    classify_filename(path.file_name()?.to_str()?)?;
     let AppRouterPath {
         pkg_root,
         app_root_suffix,
@@ -309,9 +312,12 @@ const ENTRY_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx"];
 /// under a private `_folder` segment is an entry file too.
 #[must_use]
 pub fn app_router_entry_stem<'a>(path: &'a Path, pkg_roots: &[&Path]) -> Option<&'a str> {
-    let AppRouterPath { comps, .. } = app_router_path(path, pkg_roots)?;
-    let (stem, ext) = comps.last()?.rsplit_once('.')?;
-    (ENTRY_STEMS.contains(&stem) && ENTRY_EXTENSIONS.contains(&ext)).then_some(stem)
+    let (stem, ext) = path.file_name()?.to_str()?.rsplit_once('.')?;
+    if !(ENTRY_STEMS.contains(&stem) && ENTRY_EXTENSIONS.contains(&ext)) {
+        return None;
+    }
+    app_router_path(path, pkg_roots)?;
+    Some(stem)
 }
 
 /// The package roots that anchor App Router dirs: the project root and each
