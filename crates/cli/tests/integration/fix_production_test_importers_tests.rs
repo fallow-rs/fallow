@@ -389,14 +389,16 @@ fn the_scan_finishes_when_it_starts_on_every_pool_worker() {
             &common,
         ]
         .concat();
-        assert!(
-            exit_code_within_a_minute(root, &audit).is_some(),
-            "audit with {threads} threads did not finish"
+        assert_eq!(
+            exit_code_within_a_minute(root, &audit),
+            Some(0),
+            "audit with {threads} threads did not finish with exit code 0"
         );
     }
     let combined = [&["--threads", "1"][..], &common].concat();
-    assert!(
-        exit_code_within_a_minute(root, &combined).is_some(),
-        "the combined run with one thread did not finish"
+    assert_eq!(
+        exit_code_within_a_minute(root, &combined),
+        Some(0),
+        "the combined run with one thread did not finish with exit code 0"
     );
 }
