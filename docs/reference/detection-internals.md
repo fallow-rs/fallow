@@ -890,6 +890,15 @@ Package entries (`main`, `bin`, `exports`) resolve through
 `probe_source_file`: the exact file, or the path with its extension replaced
 by any source extension, then the directory index.
 
+Before that probe, `output_entry_to_source_path_where` in
+`crates/graph/src/resolve/output_entry.rs` maps build output to source. Entry
+discovery, the plugin entry mapping and the public API entry set use it. The
+first rule reads the nearest `package.json` with a `source` field between the
+package root and the entry. When that manifest names the entry in `main` or
+`module`, the entry maps to its `source` file (issue #5626). A sub-path package such as `preact/compat` keeps such a
+manifest without being a workspace member. The other rules map `dist/x.js` to
+`src/x.<ext>` and a missing `lib/` file to `src/`.
+
 Formatters and linters (`file_target_tools.rs`) and the built-in test
 runners (`node --test`, `bun test`, `deno test`, `borp`) keep their own
 rules.
