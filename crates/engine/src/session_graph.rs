@@ -1,5 +1,6 @@
 //! What a dead-code run of an [`AnalysisSession`] keeps of its module graph.
 
+use fallow_config::ResolvedConfig;
 use fallow_types::cache_rejection::CacheRejection;
 use fallow_types::extract::ModuleInfo;
 
@@ -7,6 +8,7 @@ use crate::EngineResult;
 use crate::core_backend;
 use crate::module_graph::RetainedModuleGraph;
 use crate::results::{DeadCodeAnalysisArtifacts, SharedDeadCodeAnalysisArtifacts};
+use crate::run_beside::run_beside;
 use crate::session::{AnalysisSession, SharedParsedModules};
 
 /// What a dead-code run keeps of its module graph.
@@ -87,7 +89,7 @@ impl AnalysisSession {
 /// that paid for a multi-megabyte decode and reused none of it is the case the
 /// perf table exists to explain, and every engine-backed command reaches the
 /// pipeline through here.
-pub fn resolve_or_build_dead_code_graph(
+fn resolve_or_build_dead_code_graph(
     prelude: &core_backend::DeadCodeBackendPrelude,
     entry_points: &core_backend::DeadCodeEntryPoints,
     modules: &[ModuleInfo],
@@ -106,6 +108,74 @@ pub fn resolve_or_build_dead_code_graph(
     let graph =
         core_backend::build_dead_code_graph(prelude, &mut resolved.project, entry_points, modules);
     (resolved, graph, rejection)
+}
+
+/// The entry points, the trace provenance and the module graph of one run.
+pub struct EntryPointsAndGraph {
+    pub entry_points: core_backend::DeadCodeEntryPoints,
+    pub trace_provenance: fallow_types::trace::TraceProvenance,
+    pub resolved: core_backend::DeadCodeResolvedModules,
+    pub graph: core_backend::DeadCodeGraphRun,
+    pub graph_cache_rejection: Option<CacheRejection>,
+}
+
+/// Discover the entry points, resolve the imports and build the module graph.
+///
+/// The import resolution does not read the entry points, and the entry-point
+/// discovery does not read the resolved imports. Without a graph cache, the
+/// two stages therefore run at the same time. The graph cache manifest
+/// includes the entry points, so a run with a cache discovers them first.
+///
+/// The import resolution stays on the calling thread, because it records
+/// workspace diagnostics.
+pub fn discover_entry_points_and_graph(
+    config: &ResolvedConfig,
+    prelude: &core_backend::DeadCodeBackendPrelude<'_>,
+    modules: &[ModuleInfo],
+    retain_traces: bool,
+) -> EntryPointsAndGraph {
+    let provenance = |entry_points: &core_backend::DeadCodeEntryPoints| {
+        prelude.trace_provenance(modules, retain_traces, entry_points)
+    };
+    if config.no_cache {
+        let entry_side = || {
+            let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+            let trace_provenance = provenance(&entry_points);
+            (entry_points, trace_provenance)
+        };
+        let (side, mut resolved) = run_beside(entry_side, || {
+            core_backend::resolve_dead_code_imports(prelude, modules)
+        });
+        let (entry_points, trace_provenance) = side.unwrap_or_else(entry_side);
+        let graph = core_backend::build_dead_code_graph(
+            prelude,
+            &mut resolved.project,
+            &entry_points,
+            modules,
+        );
+        return EntryPointsAndGraph {
+            entry_points,
+            trace_provenance,
+            resolved,
+            graph,
+            graph_cache_rejection: None,
+        };
+    }
+
+    let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+    // The trace provenance reads only the prelude, the modules and the entry
+    // points, so it runs beside the import resolution.
+    let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
+        || provenance(&entry_points),
+        || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+    );
+    EntryPointsAndGraph {
+        trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
+        entry_points,
+        resolved,
+        graph,
+        graph_cache_rejection,
+    }
 }
 
 /// The content hash of each parsed file, by path.
