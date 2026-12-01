@@ -1,7 +1,7 @@
 {
   "$schema": "fallow-similar-code-audit-allowlist/v1",
   "owner": "tools/similar-code-sidecar",
-  "review_by": "2026-11-30",
+  "review_by": "2027-03-01",
   "release_binary_max_bytes": 12582912,
   "advisories": [
     {
@@ -9,23 +9,23 @@
       "package": "paste",
       "version": "1.0.15",
       "kind": "unmaintained",
-      "reason": "The production Candle and tokenizers dependency chains still require paste, and neither current released dependency nor either official upstream main branch removes both chains.",
+      "reason": "The production Candle and tokenizers dependency chains still require paste. The released Candle, gemm and tokenizers versions keep both chains, and official Candle main still selects gemm 0.19.0.",
       "removal_condition": "Remove this allowlist as soon as released Candle, gemm, and tokenizers versions compatible with the production JinaBERT implementation remove every paste edge. Re-run F32 conformance, the release platform matrix, cargo audit, license checks, and the release binary size gate before accepting that update.",
       "approved_chains": [
         "candle-core 0.11.1 -> gemm 0.19.0 -> paste 1.0.15",
         "tokenizers 0.23.2 -> paste 1.0.15"
       ],
       "upstream_evidence": {
-        "checked_on": "2026-08-26",
+        "checked_on": "2026-12-01",
         "candle_release": {
-          "version": "0.11.0",
-          "release_revision": "31f35b147389700ed2a178ee66a91c3cc25cc80d",
-          "main_revision": "81f247a8985e0b5b6c7c7c5b35c07dc685e005e9",
-          "release_checksum": "5ecb245093b0f791b89d3420c3df9c6d49c60ab63ba54db896bf8a3baf486706",
+          "version": "0.11.1",
+          "release_revision": "59f8e903ca80a32ea7f8514b39748fc979e69e82",
+          "main_revision": "9c1fcffaf956fcfd629fdddc9fc25adefb95c052",
+          "release_checksum": "d11c8be87cfbaef9ebb62fb3f850d1fc8e00cc1d11d393fdbe55a4d5c2cdb325",
           "crates_io_source": "https://crates.io/api/v1/crates/candle-core",
-          "release_source": "https://github.com/huggingface/candle/blob/31f35b147389700ed2a178ee66a91c3cc25cc80d/Cargo.toml",
-          "main_source": "https://github.com/huggingface/candle/blob/81f247a8985e0b5b6c7c7c5b35c07dc685e005e9/Cargo.toml",
-          "observation": "The latest crates.io release and current official main still select gemm 0.19.0 and tokenizers 0.22.0."
+          "release_source": "https://github.com/huggingface/candle/blob/59f8e903ca80a32ea7f8514b39748fc979e69e82/Cargo.toml",
+          "main_source": "https://github.com/huggingface/candle/blob/9c1fcffaf956fcfd629fdddc9fc25adefb95c052/Cargo.toml",
+          "observation": "The latest crates.io release and current official main still select gemm 0.19.0 and tokenizers 0.23.1."
         },
         "gemm_upstream": {
           "latest_release": "0.19.0",
@@ -33,17 +33,17 @@
           "release_checksum": "aa0673db364b12263d103b68337a68fbecc541d6f6b61ba72fe438654709eacb",
           "crates_io_source": "https://crates.io/api/v1/crates/gemm",
           "main_source": "https://github.com/sarah-ek/gemm/blob/86102c5b712737978371ac9ef7a11982f686d7bc/Cargo.toml",
-          "observation": "The latest release and current official main manifest still depend on paste."
+          "observation": "The latest release 0.19.0 and current official main manifest of gemm-common still depend on paste."
         },
         "tokenizers_upstream": {
-          "latest_release": "0.23.1",
-          "release_revision": "7f1623b90b5adfb9bc327d4c3468d2f70bbce262",
-          "main_revision": "d5827816baedcbf1cb5b452dea8048150b6872df",
-          "release_checksum": "44e5bea67576e04b6ff8564c5d9e09c2ef0cf476502245f2f120e497769d3112",
+          "latest_release": "0.23.2",
+          "release_revision": "88a4498ad4ea1a9487b0a9b0ff881383fd5a06a3",
+          "main_revision": "68b03f9882c3332be34f971e2076a3173fb58482",
+          "release_checksum": "7afbf6e88718afcc138bad01d6ccc3051dbbc3b2ce9793d8b8a3aeb610969cfc",
           "crates_io_source": "https://crates.io/api/v1/crates/tokenizers",
-          "release_source": "https://github.com/huggingface/tokenizers/blob/7f1623b90b5adfb9bc327d4c3468d2f70bbce262/tokenizers/Cargo.toml",
-          "main_source": "https://github.com/huggingface/tokenizers/blob/d5827816baedcbf1cb5b452dea8048150b6872df/tokenizers/Cargo.toml",
-          "observation": "The latest release and current official main manifest still depend on paste."
+          "release_source": "https://github.com/huggingface/tokenizers/blob/88a4498ad4ea1a9487b0a9b0ff881383fd5a06a3/tokenizers/Cargo.toml",
+          "main_source": "https://github.com/huggingface/tokenizers/blob/68b03f9882c3332be34f971e2076a3173fb58482/tokenizers/Cargo.toml",
+          "observation": "The latest stable release 0.23.2 depends on paste. Official main and the 1.0.0 release candidates drop paste, but Candle requires tokenizers 0.23."
         }
       }
     }
