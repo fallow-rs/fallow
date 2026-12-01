@@ -100,19 +100,6 @@ pub(super) fn credit_factory_return_class_member(
 ///   4. the resolved export is a class with members.
 ///
 /// See issue #1441 (Part A).
-/// The free-function factory-return member facts of `resolved`.
-fn factory_fn_member_accesses(
-    resolved: &ResolvedModule,
-) -> impl Iterator<Item = &FactoryFnMemberAccessFact> {
-    resolved
-        .semantic_facts
-        .iter()
-        .filter_map(|fact| match fact {
-            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => Some(access),
-            _ => None,
-        })
-}
-
 pub(super) fn propagate_factory_fn_accesses(
     graph: &ModuleGraph,
     resolved_modules: &[ResolvedModule],
@@ -153,6 +140,19 @@ pub(super) fn propagate_factory_fn_accesses(
             }
         }
     }
+}
+
+/// The free-function factory-return member facts of `resolved`.
+fn factory_fn_member_accesses(
+    resolved: &ResolvedModule,
+) -> impl Iterator<Item = &FactoryFnMemberAccessFact> {
+    resolved
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => Some(access),
+            _ => None,
+        })
 }
 
 /// Credit member accesses produced by cross-module OBJECT-LITERAL factory bindings
