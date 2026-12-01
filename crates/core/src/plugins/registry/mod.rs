@@ -841,7 +841,11 @@ impl PluginRegistry {
         let mut dirs = Vec::new();
 
         for plugin in &self.plugins {
-            if !plugin.is_enabled_with_deps(&all_deps, root) {
+            // Most plugins declare no hidden dir, and an enable check can
+            // read config files, so the cheap test goes first.
+            if plugin.discovery_hidden_dirs().is_empty()
+                || !plugin.is_enabled_with_deps(&all_deps, root)
+            {
                 continue;
             }
             for dir in plugin.discovery_hidden_dirs() {
@@ -1476,24 +1480,26 @@ fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_
                 .then_some(abs_path)
         })
         .collect();
-    for abs_path in plugin_hits {
-        let Some(source) =
-            crate::discover::project_read::read_project_file(input.project_root, abs_path)
-        else {
-            continue;
-        };
-        let plugin_result =
-            crate::discover::project_read::with_project_root(input.project_root, || {
-                input.plugin.resolve_config_in_project(
-                    abs_path,
-                    &source,
-                    input.root,
-                    input.project_root,
-                )
-            });
-        if plugin_result.is_empty() {
-            continue;
-        }
+    // The root run of a monorepo matches the configs of every workspace. The
+    // reads and parses run in parallel, and the merge keeps the file order.
+    let plugin = input.plugin;
+    let (project_root, root) = (input.project_root, input.root);
+    let trace = crate::trace_context::TraceContext::current();
+    let resolved: Vec<(&PathBuf, PluginResult)> = plugin_hits
+        .into_par_iter()
+        .filter_map(|abs_path| {
+            trace.run(|| {
+                let source =
+                    crate::discover::project_read::read_project_file(project_root, abs_path)?;
+                let plugin_result =
+                    crate::discover::project_read::with_project_root(project_root, || {
+                        plugin.resolve_config_in_project(abs_path, &source, root, project_root)
+                    });
+                (!plugin_result.is_empty()).then_some((abs_path, plugin_result))
+            })
+        })
+        .collect();
+    for (abs_path, plugin_result) in resolved {
         input.resolved_plugins.insert(input.plugin.name());
         process_resolved_plugin_config(ResolvedPluginConfigInput {
             plugin: input.plugin,

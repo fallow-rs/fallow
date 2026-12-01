@@ -110,7 +110,14 @@ pub fn pipeline_span_tree(input: SpanTreeInput<'_>) -> Vec<PipelineSpan> {
 
     tree.push("workspaces", config_parent, t.workspaces_ms);
     tree.push("discover_files", analysis_parent, t.discover_files_ms);
-    tree.push("parse_extract", analysis_parent, t.parse_extract_ms);
+    // The parse runs beside plugin detection and script analysis, which the
+    // `pipeline` span holds, so the parse time overlaps that span.
+    tree.spans.push(PipelineSpan {
+        name: "parse_extract",
+        parent: analysis_parent,
+        ms: t.parse_extract_ms,
+        concurrent: true,
+    });
     tree.push(
         "parse_cache_load",
         Some("parse_extract"),
@@ -264,7 +271,10 @@ mod tests {
         }
         assert_eq!(parent_of(&tree, "parse_cache_load"), Some("parse_extract"));
         assert_eq!(parent_of(&tree, "plugin_glob_match"), Some("plugin_globs"));
-        assert!(tree.iter().all(|span| !span.concurrent));
+        assert!(
+            tree.iter()
+                .all(|span| span.concurrent == (span.name == "parse_extract"))
+        );
         assert!(tree.iter().all(|span| span.name != "duplication"));
     }
 

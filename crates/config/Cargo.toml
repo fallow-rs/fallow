@@ -32,6 +32,7 @@ glob = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
 miette = { workspace = true }
+rayon = { workspace = true }
 regex = { workspace = true }
 rustc-hash = { workspace = true }
 tempfile = { workspace = true }

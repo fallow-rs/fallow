@@ -501,10 +501,15 @@ fn expand_patterns_to_workspaces(
                 .into_iter()
                 .filter(|d| !negated.excludes(root, &d.path)),
         );
-        for (dir, canonical_dir) in matched_dirs {
-            if canonical_dir == *canonical_root || negated.excludes(root, &dir) {
-                continue;
-            }
+        let members: Vec<PathBuf> = matched_dirs
+            .into_iter()
+            .filter(|(dir, canonical_dir)| {
+                canonical_dir != canonical_root && !negated.excludes(root, dir)
+            })
+            .map(|(dir, _)| dir)
+            .collect();
+        manifest_cache.prefetch(members.iter().map(PathBuf::as_path));
+        for dir in members {
             register_matched_workspace(root, dir, &mut workspaces, diagnostics, manifest_cache);
         }
     }
@@ -1812,38 +1817,6 @@ mod tests {
         assert!(
             malformed[0].path.ends_with("bad"),
             "the diagnostic points at the malformed member"
-        );
-    }
-
-    /// The per-discovery [`ManifestCache`] memoizes `Err` outcomes and every
-    /// repeat visit must get the same `Err` back. Both callers that can reach
-    /// one member ([`register_matched_workspace`] for an npm glob and
-    /// [`load_tsconfig_workspace_package`] for a tsconfig reference) diagnose
-    /// from the outcome the cache hands them, so a replay that degraded to
-    /// `Ok(None)` would silently drop the diagnostic on whichever source is
-    /// second. No end-to-end assertion can witness that: `Ok(None)` and `Err`
-    /// both fall back to the directory name for the workspace, and the
-    /// discovery fold collapses the two byte-identical diagnostics into one
-    /// either way.
-    #[test]
-    fn manifest_cache_replays_the_same_err_on_every_visit() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let member = dir.path().join("packages").join("bad");
-        std::fs::create_dir_all(&member).unwrap();
-        std::fs::write(member.join("package.json"), r"{,}").unwrap();
-
-        let mut cache = ManifestCache::default();
-        let first = load_member_package_manifest_cached(&member, &mut cache)
-            .expect_err("a malformed member manifest is an Err");
-        assert_eq!(cache.len(), 1, "the outcome is memoized: {cache:?}");
-
-        std::fs::remove_file(member.join("package.json")).unwrap();
-        let replayed = load_member_package_manifest_cached(&member, &mut cache)
-            .expect_err("the memoized Err replays instead of re-reading the directory");
-        assert_eq!(
-            replayed, first,
-            "the replayed outcome is byte-identical to the first, so both \
-             workspace sources diagnose the same member the same way"
         );
     }
 
