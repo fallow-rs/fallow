@@ -481,6 +481,26 @@ impl<'a> ModuleInfoExtractor {
         }
     }
 
+    /// `const w = new Widget()` binds `w` to `Widget`.
+    fn record_new_instance_binding(
+        &mut self,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+            return;
+        };
+        if let Some(class_name) = constructed_class_name(init) {
+            self.insert_class_binding_target(id.name.to_string(), class_name.to_string());
+            if let Expression::NewExpression(expression) = unwrap_static_expr(init)
+                && let Expression::Identifier(reference) = &expression.callee
+            {
+                self.record_binding_class_proof(id.name.as_str(), class_name, Some(reference.span));
+                self.retain_new_constructor(id.name.as_str(), reference);
+            }
+        }
+    }
+
     /// Record `binding_target_names` / factory-call candidates from an
     /// initialized declarator: a `new Class()` RHS, a Svelte `$derived(new ...)`,
     /// a factory `[svc] = wrap(...)` array destructure, a `useMemo(() => new ...)`
@@ -512,17 +532,7 @@ impl<'a> ModuleInfoExtractor {
             self.insert_class_binding_target(id.name.to_string(), type_name);
         }
 
-        if let BindingPattern::BindingIdentifier(id) = &declarator.id
-            && let Some(class_name) = constructed_class_name(init)
-        {
-            self.insert_class_binding_target(id.name.to_string(), class_name.to_string());
-            if let Expression::NewExpression(expression) = unwrap_static_expr(init)
-                && let Expression::Identifier(reference) = &expression.callee
-            {
-                self.record_binding_class_proof(id.name.as_str(), class_name, Some(reference.span));
-                self.retain_new_constructor(id.name.as_str(), reference);
-            }
-        }
+        self.record_new_instance_binding(declarator, init);
 
         if let BindingPattern::BindingIdentifier(id) = &declarator.id
             && let Some(class_name) = Self::svelte_derived_new_class(init)
@@ -982,6 +992,36 @@ impl<'a> ModuleInfoExtractor {
             && let BindingPattern::BindingIdentifier(id) = &declarator.id
         {
             self.promise_import_bindings.insert(id.name.to_string());
+        }
+    }
+
+    /// The class of a `new` expression: a plain identifier that is not a
+    /// builtin constructor, or a `ns.Class` path whose root is an unshadowed
+    /// namespace import.
+    pub(super) fn direct_new_expression_class_name(
+        &self,
+        expression: &NewExpression<'_>,
+    ) -> Option<String> {
+        match &expression.callee {
+            Expression::Identifier(callee) => {
+                if super::super::helpers::is_builtin_constructor(callee.name.as_str()) {
+                    return None;
+                }
+                Some(callee.name.to_string())
+            }
+            callee => {
+                let path =
+                    super::visit_object_bindings::direct_object_binding_expression_path(callee)?;
+                let (namespace_local, export_name) = path.split_once('.')?;
+                (self.namespace_import_locals.contains(namespace_local)
+                    && !export_name.contains('.')
+                    && !self
+                        .scoped_direct_object_binding_roots
+                        .iter()
+                        .any(|roots| roots.contains(namespace_local))
+                    && !self.namespace_like_binding_is_shadowed(namespace_local))
+                .then_some(path)
+            }
         }
     }
 }
