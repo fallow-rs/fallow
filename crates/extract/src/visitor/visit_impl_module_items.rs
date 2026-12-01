@@ -481,7 +481,9 @@ impl<'a> ModuleInfoExtractor {
         }
     }
 
-    /// `const w = new Widget()` binds `w` to `Widget`.
+    /// `const w = new Widget()` binds `w` to `Widget`. `const w = new
+    /// ns.Widget()` binds `w` to `ns.Widget`, and the analysis resolves that
+    /// path through the namespace import (issue #5619).
     fn record_new_instance_binding(
         &mut self,
         declarator: &VariableDeclarator<'_>,
@@ -498,6 +500,11 @@ impl<'a> ModuleInfoExtractor {
                 self.record_binding_class_proof(id.name.as_str(), class_name, Some(reference.span));
                 self.retain_new_constructor(id.name.as_str(), reference);
             }
+        } else if let Expression::NewExpression(expression) = unwrap_static_expr(init)
+            && matches!(expression.callee, Expression::StaticMemberExpression(_))
+            && let Some(class_path) = self.direct_new_expression_class_name(expression)
+        {
+            self.insert_class_binding_target(id.name.to_string(), class_path);
         }
     }
 

@@ -114,3 +114,20 @@ fn namespace_qualified_new_instance_member_call_credits_only_called_methods() {
         );
     }
 }
+
+/// A local binding that holds `new ns.Class()` credits the methods called
+/// on it. A parameter that shadows the namespace name gives no credit
+/// (issue #5619).
+#[test]
+fn namespace_new_instance_bound_to_a_local_is_credited() {
+    let root = fixture_path("namespace-new-instance-binding");
+    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+
+    let unused: Vec<String> = results
+        .unused_class_members
+        .iter()
+        .map(|m| format!("{}.{}", m.member.parent_name, m.member.member_name))
+        .collect();
+
+    assert_eq!(unused, ["Gizmo.rest"]);
+}

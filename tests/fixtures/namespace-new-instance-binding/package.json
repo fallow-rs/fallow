@@ -1,0 +1,4 @@
+{
+  "name": "namespace-new-instance-binding-fixture",
+  "main": "src/app.ts"
+}
