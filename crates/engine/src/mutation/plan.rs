@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use super::database_write;
 use super::layout::Layout;
 use super::manifest_import::imports_root_manifest;
+use super::reach::{ReachedFiles, TestReach};
 use super::sampling::RankEntry;
 use super::{
     FunctionFacts, MutantDisposition, MutantTestReach, MutationPlan, MutationPlanCounts,
@@ -217,16 +218,16 @@ pub(super) fn build(
     files.retain(|file| runnable.contains(file.path.as_str()));
     let test_files = plan_test_files(&files);
     let reach = super::reach::test_reach(graph, inputs.root, &test_files);
-    let support_files = super::reach::support_files(graph, inputs.root, inputs.setup_files);
+    let support = super::reach::support_files(graph, inputs.root, inputs.setup_files);
     let imports_root_manifest =
-        imports_root_manifest(inputs, [&reach.files, &test_files, &support_files]);
-    let workers: [&[String]; 2] = [&reach.files, &support_files];
+        imports_root_manifest(inputs, [&reach.files, &test_files, &support.files]);
     let (probes, config_support_files) = probes_of(
         request.probes,
         inputs,
         (probed, &runnable),
-        (&files, &workers),
+        (&files, &reach, &support),
     );
+    let support_files = support.files;
     MutationPlan {
         probes,
         config_support_files,
@@ -246,6 +247,24 @@ pub(super) fn build(
     }
 }
 
+/// The files of the test reach and of the support files that get a probed
+/// copy. An external file has no graph node, so it gets no copy.
+fn worker_files(reach: &TestReach, support: &ReachedFiles) -> Vec<String> {
+    let external: FxHashSet<&str> = reach
+        .external
+        .iter()
+        .chain(&support.external)
+        .map(String::as_str)
+        .collect();
+    reach
+        .files
+        .iter()
+        .chain(&support.files)
+        .filter(|path| !external.contains(path.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// The probed files of a plan with probes (`enabled`), and the runner
 /// config modules with their reach. `probed` holds the probed code of each
 /// file with a mutant; only the files in `runnable` stay.
@@ -256,7 +275,7 @@ fn probes_of(
         std::collections::BTreeMap<String, super::ProbedFile>,
         &FxHashSet<&str>,
     ),
-    (files, workers): (&[PlannedFile], &[&[String]]),
+    (files, reach, support): (&[PlannedFile], &TestReach, &ReachedFiles),
 ) -> (Option<super::PlanProbes>, Vec<String>) {
     if !enabled {
         return (None, Vec::new());
@@ -267,7 +286,8 @@ fn probes_of(
         .into_iter()
         .filter(|(path, _)| runnable.contains(path.as_str()))
         .collect();
-    let probes = plan_probes(root, probed, (files, &config), workers);
+    let workers = worker_files(reach, support);
+    let probes = plan_probes(root, probed, (files, &config), &[&workers]);
     (Some(probes), config)
 }
 

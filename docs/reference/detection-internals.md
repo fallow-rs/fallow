@@ -1391,6 +1391,12 @@ pass matches each such target with a source extension against the production
 patterns and attributes it to the first matching pattern in built-in order. It
 reads no dropped file and runs no second analysis.
 
+The graph build keeps the absolute path of each `ExternalFile` target for
+each module (`ModuleGraph::external_files_of`). The mutation plan reads them:
+a JSON file that a test imports has no `FileId`, and the result cache key of
+the test must still hash it. A URL target is not a path on disk, so the graph
+does not keep it.
+
 An import of a workspace package resolves to `NpmPackage` or to a fallback
 `InternalModule`, so its result keeps no file path. For an import whose
 specifier names a workspace package, the pass reads the entry fields of that

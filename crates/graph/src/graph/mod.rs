@@ -31,7 +31,7 @@ mod support_reach;
 mod test_reach;
 pub mod types;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fixedbitset::FixedBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -192,6 +192,10 @@ pub struct ModuleGraph {
     /// value (no `import()`, no type-only import). Read by the startup weight
     /// report to list the packages on the startup path of an entry.
     pub eager_package_imports: FxHashMap<FileId, Vec<EagerPackageImport>>,
+    /// The absolute paths of the files that each module imports, re-exports,
+    /// requires or dynamically imports, and that resolve to a file without a
+    /// graph node, for example a JSON file. One entry per import.
+    external_files: FxHashMap<FileId, Vec<PathBuf>>,
     /// All entry point `FileId`s.
     pub entry_points: FxHashSet<FileId>,
     /// Runtime/application entry point `FileId`s.
@@ -1446,6 +1450,14 @@ impl ModuleGraph {
     pub fn has_namespace_import(&self, file_id: FileId) -> bool {
         // `FixedBitSet::contains` is false for an index past the end.
         self.namespace_imported.contains(file_id.0 as usize)
+    }
+
+    /// The files without a graph node that `file_id` imports, re-exports,
+    /// requires or dynamically imports, as absolute paths. A path can be
+    /// outside the project or below `node_modules`.
+    #[must_use]
+    pub fn external_files_of(&self, file_id: FileId) -> &[PathBuf] {
+        self.external_files.get(&file_id).map_or(&[], Vec::as_slice)
     }
 
     /// Get the target `FileId`s of all outgoing edges for a module.

@@ -2195,8 +2195,13 @@ The key hashes these parts:
   tests of the retry;
 - the content of the covering test files, and of the files that they reach
   through static imports in the module graph (`MutationPlan::test_file_reach`).
-  The run computes one digest for each test file and its reach, and each
-  mutant key combines the digests of its covering test files;
+  The reach also holds each file inside the project that a test file or a
+  reached module imports, re-exports, requires or dynamically imports, but
+  that has no node in the module graph, for example a JSON fixture. The
+  resolver finds such a file also through a `tsconfig` path alias. A file
+  below `node_modules` is not in the reach. The run computes one digest for
+  each test file and its reach, and each mutant key combines the digests of
+  its covering test files;
 - the content of the runner setup files (Vitest `setupFiles`, the `preload`
   files of the root `bunfig.toml`, also when no `@types/bun` or `bun-types`
   package enables the Bun plugin. A Vitest run keys on them too, because a
@@ -2204,8 +2209,9 @@ The key hashes these parts:
   preload first. A Vitest project with such a file gets more misses, never a
   stale hit), of the runner config modules at the root
   (`vitest.config.*`, `vite.config.*` and `vitest.workspace.*`), and of the
-  files that they reach through static imports (`MutationPlan::support_files`).
-  A change to a config fragment that the runner config imports changes the
+  files that they reach through static imports (`MutationPlan::support_files`),
+  with the files without a graph node that these files import. A change to a
+  config fragment or a JSON file that the runner config imports changes the
   key. A runner config that `--runner-config` or `mutation.runnerConfig`
   selects is a support file too, so a change to it changes the key. The key
   does not hash the files that a selected config imports. The selected
@@ -2230,9 +2236,9 @@ The key hashes these parts:
   does not parse as a JSON object, an `imports` or `exports` entry maps to a
   `package.json`, or a test file, a file that it reaches, or a support file
   imports the root `package.json` (`MutationPlan::imports_root_manifest`).
-  The module graph has no node for a JSON file, so the reach of a test file
-  never holds the manifest. A test that reads a left-out field at run time
-  is a `file-reads` input;
+  An import that resolves to the root manifest also puts the manifest in the
+  reach, so the digest of the test file hashes the full file. A test that
+  reads a left-out field at run time is a `file-reads` input;
 - the configs of the `extends` chain of the root `tsconfig.json`, at most 32
   files. A relative `extends` resolves to the path, or to the path with
   `.json`. A package `extends` resolves in each `node_modules` directory from
@@ -2244,7 +2250,9 @@ The reach ignores `vi.mock`, so a replaced module is still in the key. This
 gives more misses, never a stale hit.
 
 Known limit: dynamic imports that the module graph does not resolve, and files
-that a test or a runner config reads, are not in the key. Runner configs and
+that a test or a runner config reads, are not in the key. A file that a test
+reads through `fs`, and a snapshot file that the runner reads for a test (for
+example `__snapshots__/*.snap`), are such files. Runner configs and
 tsconfig files below the root, for example in a workspace package, are not in
 the key. A change to them does not invalidate a stored result. Each cache entry records this limit in `not_keyed`, and the
 report repeats it in `cache.not_keyed`.
