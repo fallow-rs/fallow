@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
 use rustc_hash::FxHashSet;
 
 use super::super::{ModuleInfoExtractor, SemanticFact};
@@ -82,6 +83,31 @@ pub(super) fn is_member_call(expr: &Expression<'_>) -> bool {
             ChainElement::CallExpression(call) if call.callee.is_member_expression()
         ),
         _ => false,
+    }
+}
+
+/// Walk the arguments of the `new` expression at the root of a receiver
+/// chain. A visitor that records the receiver as one name and stops there
+/// still reads the arguments, for example `pages.other` in
+/// `new pages.Page(pages.other).go()`.
+pub(super) fn walk_receiver_new_arguments<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    receiver: &Expression<'a>,
+) {
+    let mut current = receiver;
+    loop {
+        current = match unwrap_static_expr(current) {
+            Expression::StaticMemberExpression(member) => &member.object,
+            Expression::ComputedMemberExpression(member) => &member.object,
+            Expression::CallExpression(call) => &call.callee,
+            Expression::NewExpression(new_expr) => {
+                for argument in &new_expr.arguments {
+                    visitor.visit_argument(argument);
+                }
+                return;
+            }
+            _ => return,
+        };
     }
 }
 

@@ -1,0 +1,6 @@
+{
+  "name": "playwright-fixture-new-receiver-arguments",
+  "devDependencies": {
+    "@playwright/test": "^1.0.0"
+  }
+}
