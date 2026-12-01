@@ -1505,12 +1505,12 @@ fn engine_owns_churn_without_core_adapter() {
             "engine churn must not route through legacy backend path {forbidden}"
         );
     }
-    // Every engine-owned git spawn, churn and the run clock too, uses `git_env`.
-    for source in ["crates/engine/src/churn.rs", "crates/engine/src/clock.rs"] {
-        let text = read_source_without_line_comments(source).expect("read engine git source");
+    for name in ["churn_walk", "churn_prefetch", "churn_shallow", "clock"] {
+        let source = format!("crates/engine/src/{name}.rs");
+        let text = read_source_without_line_comments(&source).expect("read engine git source");
         assert!(
             text.contains("crate::git_env::git_command("),
-            "{source} git subprocesses must go through the git_env wrapper"
+            "{source}: every engine-owned git subprocess must go through the git_env wrapper"
         );
     }
 }
