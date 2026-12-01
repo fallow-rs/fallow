@@ -111,7 +111,7 @@ const PASTE_RULES = [
     message: () => "similar-code audit allowlist must name both approved paste chains",
   },
   {
-    test: checkedOn("2026-08-26"),
+    test: checkedOn("2026-12-01"),
     message: () => "similar-code audit upstream evidence date is missing or changed",
   },
   {
