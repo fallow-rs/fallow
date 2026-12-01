@@ -1,6 +1,8 @@
 //! Two pieces of work at once, with the first one on the calling thread.
 
-use std::thread::ScopedJoinHandle;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{Scope, ScopedJoinHandle, Thread};
 use std::time::Duration;
 
 use crate::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
@@ -20,48 +22,96 @@ pub fn run_beside<S: Send, M>(
     let scratch = fallow_types::diagnostic_scope::is_scratch_run();
     let trace = TraceContext::current();
     std::thread::scope(|scope| {
-        let spawned = std::thread::Builder::new()
-            .name("fallow-beside".to_string())
-            .stack_size(WORKER_STACK_SIZE)
-            .spawn_scoped(scope, move || {
-                register_thread_stack(WORKER_STACK_SIZE);
-                trace.run(|| {
-                    if scratch {
-                        fallow_types::diagnostic_scope::with_scratch_diagnostics(side)
-                    } else {
-                        side()
-                    }
-                })
-            });
+        let spawned = spawn_helper(scope, "fallow-beside", move || {
+            trace.run(|| {
+                if scratch {
+                    fallow_types::diagnostic_scope::with_scratch_diagnostics(side)
+                } else {
+                    side()
+                }
+            })
+        });
         let main_result = main();
-        let side_result = spawned.ok().map(join_scoped);
+        let side_result = spawned.ok().map(Helper::join);
         (side_result, main_result)
     })
 }
 
-/// How long a pool worker sleeps in [`join_scoped`] when the pool has no
-/// pending job.
+/// How long a waiting pool worker parks when its pool has no pending job.
+/// The helper wakes the worker when it finishes, so the limit only bounds how
+/// late the worker sees a job that the helper queues on the pool.
 const IDLE_POLL: Duration = Duration::from_millis(1);
 
-/// Wait for a scoped thread to finish, and return its result or resume its
-/// panic.
+/// A scoped helper thread from [`spawn_helper`].
+#[must_use = "a helper must be joined with `Helper::join`"]
+pub struct Helper<'scope, T> {
+    handle: ScopedJoinHandle<'scope, T>,
+    finished: Arc<AtomicBool>,
+}
+
+/// Start `work` on a scoped helper thread named `name`, with the stack size
+/// of a pool worker. The calling thread must be the thread that joins the
+/// helper, because the helper wakes that thread when it finishes.
 ///
-/// A plain join holds the slot of a pool worker. The scoped thread can queue
-/// parallel work on the same pool, and when every worker waits like this, no
-/// worker is left to run that work (issue #5668). A pool worker therefore
-/// runs pending jobs of its pool until the thread finishes. A thread outside
-/// a pool holds no slot and blocks.
-pub fn join_scoped<T>(handle: ScopedJoinHandle<'_, T>) -> T {
-    while !handle.is_finished() {
-        match rayon::yield_now() {
-            Some(rayon::Yield::Executed) => {}
-            Some(rayon::Yield::Idle) => std::thread::sleep(IDLE_POLL),
-            None => break,
+/// # Errors
+///
+/// Returns the error of the thread start.
+pub fn spawn_helper<'scope, 'env, T: Send + 'scope>(
+    scope: &'scope Scope<'scope, 'env>,
+    name: &str,
+    work: impl FnOnce() -> T + Send + 'scope,
+) -> std::io::Result<Helper<'scope, T>> {
+    let finished = Arc::new(AtomicBool::new(false));
+    let signal = FinishSignal {
+        finished: Arc::clone(&finished),
+        waiter: std::thread::current(),
+    };
+    let handle = std::thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(WORKER_STACK_SIZE)
+        .spawn_scoped(scope, move || {
+            // Dropped after `work` returns or panics.
+            let _signal = signal;
+            register_thread_stack(WORKER_STACK_SIZE);
+            work()
+        })?;
+    Ok(Helper { handle, finished })
+}
+
+impl<T> Helper<'_, T> {
+    /// Wait for the helper to finish, and return its result or resume its
+    /// panic.
+    ///
+    /// A plain join holds the slot of a pool worker. The helper can queue
+    /// parallel work on the same pool, and when every worker waits like this,
+    /// no worker is left to run that work (issue #5668). A pool worker
+    /// therefore runs pending jobs of its pool until the helper finishes. A
+    /// thread outside a pool holds no slot and blocks.
+    pub fn join(self) -> T {
+        while !self.finished.load(Ordering::Acquire) {
+            match rayon::yield_now() {
+                Some(rayon::Yield::Executed) => {}
+                Some(rayon::Yield::Idle) => std::thread::park_timeout(IDLE_POLL),
+                None => break,
+            }
         }
+        self.handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
-    handle
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Marks a helper finished and wakes its waiter when dropped.
+struct FinishSignal {
+    finished: Arc<AtomicBool>,
+    waiter: Thread,
+}
+
+impl Drop for FinishSignal {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Release);
+        self.waiter.unpark();
+    }
 }
 
 /// The tracing dispatcher and span of the thread that creates it.
