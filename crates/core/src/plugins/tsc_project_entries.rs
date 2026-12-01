@@ -23,6 +23,14 @@
 //!   package source, as in `tsc -p src/node`. Fallow analyzes its files as
 //!   ordinary source. An entry point would make all of their exports public.
 //!   A type test in such a project needs an importer or its own project.
+//!
+//! A project that stays in its config directory can still hold program
+//! source, such as `tsc -p scripts` over a release script that imports a
+//! helper file. Each entry rule of the project is therefore
+//! [`PathRule::fixture_like`]: a project file that a module from outside the
+//! project imports by name is a module of the program, and its exports need
+//! an importer (issue #5673). A type test that only another type test
+//! imports keeps public exports, as a fixture file does.
 
 use std::path::Path;
 
@@ -111,13 +119,17 @@ pub(super) fn add_project_entries(merged: &MergedTsconfig, root: &Path, result: 
     };
 
     for glob in include_globs {
-        result
-            .entry_patterns
-            .push(PathRule::new(glob).with_excluded_globs(excludes.iter().cloned()));
+        result.entry_patterns.push(
+            PathRule::new(glob)
+                .with_excluded_globs(excludes.iter().cloned())
+                .into_fixture_like(),
+        );
     }
-    result
-        .entry_patterns
-        .extend(file_paths.into_iter().map(PathRule::new));
+    result.entry_patterns.extend(
+        file_paths
+            .into_iter()
+            .map(|path| PathRule::new(path).into_fixture_like()),
+    );
 }
 
 /// Whether `dir` holds a `package.json` with a `name`.

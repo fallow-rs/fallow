@@ -751,6 +751,12 @@ pub struct PathRule {
     /// prefix then applies also to a pattern that starts with the prefix text,
     /// such as `docs/js/x.js` in a workspace package named `docs`.
     pub package_relative: bool,
+    /// Whether a matched file is seeded like a plugin fixture file: its
+    /// exports need a consumer once a module that no fixture-like rule seeds
+    /// imports a name from the file. The `tsc -p` project reader sets it: a
+    /// file of such a project that only another project file imports, such
+    /// as a type test, keeps public exports.
+    pub fixture_like: bool,
 }
 
 impl PathRule {
@@ -763,6 +769,7 @@ impl PathRule {
             exclude_segment_regexes: Vec::new(),
             parent_relative: false,
             package_relative: false,
+            fixture_like: false,
         }
     }
 
@@ -794,6 +801,14 @@ impl PathRule {
             .filter_map(|pattern| fallow_config::extglob::rewrite_exclude(pattern.as_ref()))
             .collect();
         self.with_excluded_globs(excluded)
+    }
+
+    /// Seed a matched file like a plugin fixture file. See
+    /// [`Self::fixture_like`].
+    #[must_use]
+    const fn into_fixture_like(mut self) -> Self {
+        self.fixture_like = true;
+        self
     }
 
     #[must_use]
@@ -855,6 +870,7 @@ impl PathRule {
             exclude_segment_regexes: self.exclude_segment_regexes.clone(),
             parent_relative: false,
             package_relative: false,
+            fixture_like: self.fixture_like,
         }
     }
 }
