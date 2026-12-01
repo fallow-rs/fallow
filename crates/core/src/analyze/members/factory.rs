@@ -100,34 +100,56 @@ pub(super) fn credit_factory_return_class_member(
 ///   4. the resolved export is a class with members.
 ///
 /// See issue #1441 (Part A).
+/// The free-function factory-return member facts of `resolved`.
+fn factory_fn_member_accesses(
+    resolved: &ResolvedModule,
+) -> impl Iterator<Item = &FactoryFnMemberAccessFact> {
+    resolved
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => Some(access),
+            _ => None,
+        })
+}
+
 pub(super) fn propagate_factory_fn_accesses(
     graph: &ModuleGraph,
     resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
+    // A file reads many members of one factory call, and many files call the
+    // same factory. The classes depend only on the seed key and the use, so
+    // each pair walks the re-export chain one time.
+    let mut classes_by_use: FxHashMap<(&ExportKey, bool, bool), Vec<ExportKey>> =
+        FxHashMap::default();
     for resolved in resolved_modules {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
         for access in factory_fn_member_accesses(resolved) {
             let Some(seed_keys) = local_to_export_keys.get(access.callee_name.as_str()) else {
                 continue;
             };
-            let classes = seed_keys.iter().flat_map(|seed_key| {
-                factory_return_classes_for_callee(
-                    graph,
-                    indexes,
-                    seed_key,
-                    FactoryResultUse {
-                        awaited: access.awaited,
-                        element: access.element,
-                    },
-                )
-            });
-            for class_origin in classes {
-                accessed_members
-                    .entry(class_origin)
-                    .or_default()
-                    .insert(access.member.clone());
+            for seed_key in seed_keys {
+                let classes = classes_by_use
+                    .entry((seed_key, access.awaited, access.element))
+                    .or_insert_with(|| {
+                        factory_return_classes_for_callee(
+                            graph,
+                            indexes,
+                            seed_key,
+                            FactoryResultUse {
+                                awaited: access.awaited,
+                                element: access.element,
+                            },
+                        )
+                    });
+                for class_origin in classes.iter() {
+                    accessed_members
+                        .entry(class_origin.clone())
+                        .or_default()
+                        .insert(access.member.clone());
+                }
             }
         }
     }
