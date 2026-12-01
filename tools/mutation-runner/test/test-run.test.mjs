@@ -117,6 +117,12 @@ const vitest = await startVitest("test", [], { config, run: true, watch: false, 
 await vitest?.close();
 process.exit(0);
 `,
+  "vitest.test-run-child-outside.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
+export default {
+  plugins: [fallowMutation()],
+  test: { include: ["child-outside/*.test.ts"] },
+};
+`,
   "vitest.test-run-parallel-projects.config.mjs": `import { fallowMutation } from ${JSON.stringify(ENTRY)};
 export default {
   plugins: [fallowMutation()],
@@ -280,6 +286,16 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const { facts, output } = run([MATH]);
       assert.ok(facts, output);
       assert.equal(facts.files[MATH].own_probes, true, output);
+    });
+
+    test("the Node children outside each test give their hits to the file", () => {
+      const { facts, output } = run([], { config: "vitest.test-run-child-outside.config.mjs" });
+      assert.ok(facts, output);
+      const file = (name) => facts.files[`child-outside/${name}.test.ts`];
+      assert.deepEqual(file("before").static_hits, ["b1", "rbefore"], output);
+      assert.deepEqual(file("late").static_hits, ["rlate"], output);
+      assert.equal(file("plain").own_probes, true, output);
+      assert.equal(file("killed").own_probes, false, "a lost child leaves the record incomplete");
     });
 
     test("a root setting for parallel setup files takes the probes of an inline project", () => {

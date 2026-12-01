@@ -396,6 +396,7 @@ fn without_files(dry: &mut DryRunResult, files: &BTreeSet<String>, all: bool) {
     dry.duplicate_test_ids
         .retain(|test| !removed.contains(test));
     dry.file_setup_ms.retain(|file, _| !files.contains(file));
+    dry.incomplete_files.retain(|file| !files.contains(file));
     if let Some(file_hits) = &mut dry.file_hits {
         file_hits.retain(|file, _| !files.contains(file));
     }
@@ -423,6 +424,7 @@ fn merge_dry_runs(results: Vec<DryRunResult>, dry_files: &[String]) -> DryRunRes
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     let mut unloaded: Option<BTreeSet<String>> = None;
     for dry in results {
@@ -438,6 +440,7 @@ fn merge_dry_runs(results: Vec<DryRunResult>, dry_files: &[String]) -> DryRunRes
         merged.unhandled_errors.extend(dry.unhandled_errors);
         merged.file_setup_ms.extend(dry.file_setup_ms);
         merged.duplicate_test_ids.extend(dry.duplicate_test_ids);
+        merged.incomplete_files.extend(dry.incomplete_files);
         let paths: BTreeSet<String> = dry.unloaded_paths.into_iter().collect();
         unloaded = Some(match unloaded {
             None => paths,
@@ -456,6 +459,8 @@ fn merge_dry_runs(results: Vec<DryRunResult>, dry_files: &[String]) -> DryRunRes
     merged.static_hits.dedup();
     merged.duplicate_test_ids.sort_unstable();
     merged.duplicate_test_ids.dedup();
+    merged.incomplete_files.sort_unstable();
+    merged.incomplete_files.dedup();
     merged.unloaded_paths = unloaded.unwrap_or_default().into_iter().collect();
     merged
 }

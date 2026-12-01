@@ -28,6 +28,7 @@ pub(super) fn dry_of(files: &[String], failing: Option<&str>) -> DryRunResult {
         unloaded_paths: vec!["src/never.ts".to_owned()],
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     };
     for file in files {
         let (id, hits): (&str, &[&str]) = match file.as_str() {

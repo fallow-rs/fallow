@@ -2074,6 +2074,8 @@ mutants that the child reaches
 - Before each test of a dry run, the test process sets a new token in the
   URL of the subprocess preload in `NODE_OPTIONS`. Tests that run at the
   same time share one token, as they share the hits of the test process.
+  Outside each test (for example in a `before` hook), the preload has the
+  file token of the test process.
 - At exit, a child with a token writes its hits and its loaded paths to one
   file in `<overlay file>.hits/` of the private work directory. The child
   writes under a temporary name and renames the file, so the test process
@@ -2083,10 +2085,21 @@ mutants that the child reaches
   that only a child loads is not in `unloaded_paths`.
 - All hits of a child count as test hits, also its module-scope hits,
   because the child runs for the test.
+- The hits of a child with the file token, and of a child that exits after
+  the end of its test, belong to the test file. They count like the hits of
+  the test process outside each test: a mutant id is a static hit, and a
+  reach probe joins the record of the file. The `node:test` preload takes
+  these files when the test process exits, and the Vitest setup file takes
+  them in its `aroundAll` hook. Each takes only the files of its own tokens.
 - A mutant run gives no token, so a child writes no file.
-- A child that a signal ends, or that runs after the end of its test, gives
-  no hits to the test. `bun test` has no subprocess preload, so its children
-  give no hits.
+- At start, a child with a token writes a run marker, and it removes the
+  marker after its hits file. The test process also tracks the Node children
+  that it starts itself. The record of the test file is not complete when a
+  marker stays, when a child still runs at the end of the file, or when a
+  signal ended a child. The dry run then lists the file in
+  `incomplete_files`, and reach selection keeps the file. The hits of such a
+  child are lost.
+- `bun test` has no subprocess preload, so its children give no hits.
 
 ### Type tests
 
@@ -2795,7 +2808,8 @@ outside each test (for example while a module loads). The dry run divides
 its test files over the companions; the files of one companion are a share.
 The Bun and Node test adapters start a fresh process for each test file.
 Probes that the test process runs in module loads, setup, and cleanup belong to the file that ran them.
-A probe in a child process outside a test is not recorded.
+The probes of a Node child process outside a test belong to the file that started it (see "Child process coverage").
+A file with a child that ended without its hits gets no record.
 A serial recheck replaces the records of the rechecked files and preserves the original shares of passing files.
 When an adapter reports probes without a file, each test file of the same share keeps them.
 With Vitest, a test file gets its own probes instead when the companion can

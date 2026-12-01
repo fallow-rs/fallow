@@ -1176,6 +1176,10 @@ export const createAdapter = async (init) => {
       summary.tests.push(index === undefined ? entry.report : { ...entry.report, index });
     }
     for (const id of fileStaticProbes(testModule, entries)) summary.staticHits.add(id);
+    const meta = testModule.meta();
+    for (const id of metaList(meta, "fallowChildStatics")) summary.staticHits.add(id);
+    for (const source of metaList(meta, "fallowChildLoaded")) loaded.add(source);
+    if (meta.fallowChildLost === true) summary.incomplete.add(file);
     Object.assign(summary.hits, Object.fromEntries(attributeHits(entries)));
     summary.setup[file] = (summary.setup[file] ?? 0) + moduleSetupMs(testModule, entries);
   };
@@ -1194,19 +1198,22 @@ export const createAdapter = async (init) => {
       hits: {},
       staticHits: new Set(),
       duplicates: new Set(),
+      incomplete: new Set(),
       setup: {},
     };
     for (const testModule of result.testModules) {
       const file = fileByModule.get(moduleKey(testModule.project, testModule.moduleId));
       recordDryRunModule(testModule, file, summary);
     }
-    return dryRunResult({
+    const report = dryRunResult({
       started,
       summary,
       errors: runErrors(result, root),
       pathMap: init.path_map,
       loaded,
     });
+    if (summary.incomplete.size > 0) report.incomplete_files = [...summary.incomplete].toSorted();
+    return report;
   };
 
   /**

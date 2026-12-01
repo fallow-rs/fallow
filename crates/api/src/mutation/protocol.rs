@@ -290,6 +290,12 @@ pub struct DryRunResult {
     /// these ids is not reliable. An older companion leaves it out.
     #[serde(default)]
     pub duplicate_test_ids: Vec<String>,
+    /// The test files whose reach probes are not complete, in sorted order.
+    /// A Node child process of such a file ended without its hits, for
+    /// example after a signal. Reach selection keeps these files. An older
+    /// companion leaves it out.
+    #[serde(default)]
+    pub incomplete_files: Vec<String>,
 }
 
 /// The body of an `adopted` response.
