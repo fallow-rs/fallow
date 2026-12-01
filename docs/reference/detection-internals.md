@@ -297,7 +297,7 @@ error by suppressing a downstream detector.
 - A plugin fixture pattern (`fixture_patterns`, for example `**/fixtures/**`
   of Vitest, Jest and Playwright) seeds each matching file as a support entry
   point, so the file is never an unused file. Discovery records the files that
-  only a fixture pattern seeds in `CategorizedEntryPoints::fixture_only`, and
+  only a fixture pattern seeds in `FixtureSeeds::fixture_only`, and
   drops a file when a directory between it and its outermost fixture
   directory holds a `package.json`. The graph build (`graph_build::imported_fixture_entries`)
   marks such a file consumer-checked, like an entry point that
@@ -308,6 +308,16 @@ error by suppressing a downstream detector.
   pattern or `require()` loads stays unmarked, and so do the files that only
   it imports (`graph::untracked_load_targets`). The default export of a checked fixture file stays used, because a
   tool can also load the file by path (issue #5082).
+- A `tsc -p <dir>` project that type-checks its own files in place seeds
+  them with `PathRule::fixture_like` rules. Discovery records a file that
+  only such rules seed in `FixtureSeeds::fixture_like_only`. A file that a
+  fixture pattern also seeds stays in `FixtureSeeds::fixture_only`, so its
+  default export stays used. The graph build checks it with
+  the fixture rule above: a module that is not such a file imports a binding
+  from it, or a checked file does. A type test that only another type test
+  imports keeps public exports. The default export of a checked fixture-like
+  file needs an importer, because no tool loads the file by path
+  (issue #5673).
 - Keep issue identity and ordering deterministic. Baselines, audits, editor
   diagnostics, and review comments depend on stable keys.
 - A name supplied by two different `export *` sources is not exported by the

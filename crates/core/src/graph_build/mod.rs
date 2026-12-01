@@ -4,7 +4,7 @@
 pub mod import_elision_configs;
 mod visibility_scope;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -55,14 +55,18 @@ pub fn consumer_checked_entries(
     entry_ids.chain(declaration_ids).collect()
 }
 
-/// The fixture-only entry files whose exports need a consumer: a module
-/// outside the fixture directories imports a name from the file, or a fixture
-/// file that is already in the set does.
+/// The fixture-only and fixture-like entry files whose exports need a
+/// consumer: a module outside the fixture directories that is not such an
+/// entry file imports a name from the file, or a file that is already in the
+/// set does.
 ///
 /// A plugin fixture pattern makes each file below `fixtures/` an entry point,
 /// so a test can load it by path. A file that no module imports is such input
 /// data, and each export of it stays used. A file that a test imports by name
 /// is a module of the project, so an export of it with no importer is unused.
+/// A `tsc -p` project seeds its files in the same way (issue #5673): a type
+/// test that only another type test imports keeps public exports.
+///
 /// Only a static ES import that names a binding and a re-export count. A
 /// side-effect import names no export. A file that a dynamic import, an
 /// import pattern or a `require()` loads is left out, together with the
@@ -75,7 +79,8 @@ pub fn imported_fixture_entries(
     files: &[DiscoveredFile],
 ) -> FxHashSet<FileId> {
     let fixture_paths = entry_points.fixture_only();
-    if fixture_paths.is_empty() {
+    let fixture_like_paths = entry_points.fixture_like_only();
+    if fixture_paths.is_empty() && fixture_like_paths.is_empty() {
         return FxHashSet::default();
     }
     let path_to_id: FxHashMap<&Path, FileId> = files
@@ -85,6 +90,7 @@ pub fn imported_fixture_entries(
     let untracked = crate::graph::untracked_load_targets(&project.modules);
     let fixtures: FxHashSet<FileId> = fixture_paths
         .iter()
+        .chain(fixture_like_paths)
         .filter_map(|path| path_to_id.get(path.as_path()).copied())
         .filter(|id| !untracked.contains(id))
         .collect();
@@ -118,6 +124,29 @@ pub fn imported_fixture_entries(
         }
     }
     checked
+}
+
+/// The members of `checked` that only a plugin fixture pattern seeds. A tool
+/// can load such a file by path, so its default export counts as used. A
+/// fixture-like file has no such loader.
+fn fixture_only_ids(
+    checked: &FxHashSet<FileId>,
+    entry_points: &CategorizedEntryPoints,
+    files: &[DiscoveredFile],
+) -> FxHashSet<FileId> {
+    if entry_points.fixture_like_only().is_empty() {
+        return checked.clone();
+    }
+    let fixture_only: FxHashSet<&Path> = entry_points
+        .fixture_only()
+        .iter()
+        .map(PathBuf::as_path)
+        .collect();
+    files
+        .iter()
+        .filter(|file| checked.contains(&file.id) && fixture_only.contains(file.path.as_path()))
+        .map(|file| file.id)
+        .collect()
 }
 
 /// The project files that `module` imports a binding from with a static ES
@@ -166,7 +195,7 @@ pub fn build_module_graph(
         files,
         unseeded_declaration_files,
     );
-    graph.set_fixture_entries(&fixtures);
+    graph.set_fixture_entries(&fixture_only_ids(&fixtures, entry_points, files));
     import_elision_configs::read_decorator_metadata_options(&mut graph, &config.root);
     graph
 }

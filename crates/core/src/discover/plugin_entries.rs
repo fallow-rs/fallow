@@ -96,6 +96,7 @@ pub fn discover_plugin_entry_point_sets_timed(
 
     push_plugin_setup_files(&mut entries, &config.root, plugin_result);
     entries
+        .fixture_seeds
         .fixture_only
         .retain(|path| !is_in_fixture_project(path, &config.root));
 
@@ -164,12 +165,12 @@ fn build_plugin_glob_meta<'a>(
         .discovered_always_used
         .iter()
         .chain(plugin_result.always_used.iter())
-        .map(|rule| (rule, false));
+        .map(|rule| (rule, ExportCheck::Public));
     let fixture_patterns = plugin_result
         .fixture_patterns
         .iter()
-        .map(|rule| (rule, true));
-    for ((pattern, pname), fixture) in support_patterns.chain(fixture_patterns) {
+        .map(|rule| (rule, ExportCheck::Fixture));
+    for ((pattern, pname), export_check) in support_patterns.chain(fixture_patterns) {
         let Ok(glob) = fallow_config::compile_path_glob(pattern) else {
             continue;
         };
@@ -199,7 +200,7 @@ fn build_plugin_glob_meta<'a>(
             plugin_name: pname,
             role: EntryPointRole::Support,
             production_excluded: false,
-            fixture,
+            export_check,
         });
     }
     (
@@ -251,11 +252,20 @@ fn categorize_plugin_match(
         entries.production_excluded.push(entry.path);
         return;
     }
-    if matches
-        .iter()
-        .all(|&match_idx| glob_meta[match_idx].fixture)
-    {
-        entries.fixture_only.push(entry.path.clone());
+    let has_check = |kind: ExportCheck| {
+        matches
+            .iter()
+            .any(|&match_idx| glob_meta[match_idx].export_check == kind)
+    };
+    // A file that a fixture pattern also seeds stays a fixture file, so a
+    // tool can still load its default export by path.
+    if !has_check(ExportCheck::Public) {
+        let seeds = &mut entries.fixture_seeds;
+        if has_check(ExportCheck::Fixture) {
+            seeds.fixture_only.push(entry.path.clone());
+        } else {
+            seeds.fixture_like_only.push(entry.path.clone());
+        }
     }
     let mut has_runtime = false;
     let mut has_test = false;
@@ -372,8 +382,20 @@ struct CompiledEntryRule<'a> {
     /// A user `support` entry rule in production mode. See
     /// [`production_skipped_plugins`].
     production_excluded: bool,
-    /// A plugin fixture pattern, such as `**/fixtures/**`.
-    fixture: bool,
+    export_check: ExportCheck,
+}
+
+/// When the exports of a file that an entry rule seeds need a consumer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportCheck {
+    /// Never: each export of the entry point is public.
+    Public,
+    /// A plugin fixture pattern, such as `**/fixtures/**`: when a module
+    /// outside the fixture directories imports a name from the file.
+    Fixture,
+    /// A [`PathRule::fixture_like`](crate::plugins::PathRule::fixture_like)
+    /// rule: as for a fixture, but a tool loads no default export by path.
+    FixtureLike,
 }
 
 /// How a rule tests a path that the [`PrefixGlobIndex`] matched for it.
@@ -428,7 +450,11 @@ fn compile_entry_rule<'a>(
         plugin_name,
         role,
         production_excluded: false,
-        fixture: false,
+        export_check: if rule.fixture_like {
+            ExportCheck::FixtureLike
+        } else {
+            ExportCheck::Public
+        },
     })
 }
 

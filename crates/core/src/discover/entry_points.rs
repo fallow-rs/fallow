@@ -124,8 +124,8 @@ pub struct CategorizedEntryPoints {
     /// like a test file in production mode. `dedup` drops each path that a
     /// different entry source also seeds.
     pub(crate) production_excluded: Vec<PathBuf>,
-    /// Files that only a plugin fixture pattern seeds. See `entry_dedup`.
-    pub(crate) fixture_only: Vec<PathBuf>,
+    /// Files that only fixture and fixture-like rules seed. See `entry_dedup`.
+    pub(crate) fixture_seeds: entry_dedup::FixtureSeeds,
 }
 
 impl CategorizedEntryPoints {
@@ -162,7 +162,7 @@ impl CategorizedEntryPoints {
         self.test.extend(other.test);
         self.support.extend(other.support);
         self.production_excluded.extend(other.production_excluded);
-        self.fixture_only.extend(other.fixture_only);
+        self.fixture_seeds.extend(other.fixture_seeds);
     }
 
     /// Files that production mode leaves out of the analysis. See

@@ -181,6 +181,7 @@ fn plugin_result_with_patterns(
                 exclude_segment_regexes: Vec::new(),
                 parent_relative: false,
                 package_relative: false,
+                fixture_like: false,
             };
             (rule, format!("bench-plugin-{index}"))
         })

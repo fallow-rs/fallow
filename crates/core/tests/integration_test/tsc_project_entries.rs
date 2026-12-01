@@ -76,3 +76,63 @@ fn tsc_project_of_package_source_adds_no_entry_points() {
         "an export of package source that no module imports must report: {unused_exports:?}"
     );
 }
+
+/// A file of a `tsc -p` project that a module from outside the project
+/// imports by name is a module of the program, so its unused exports and
+/// class members report (issue #5673). Unlike a fixture file, its default
+/// export also needs an importer. A file that such a checked file imports by
+/// name reports too. A file that a fixture pattern also seeds keeps its
+/// default export used, as a fixture file does. A project file that no module
+/// imports, a file that only another file of the project imports, and a
+/// file that only a dynamic import loads keep public exports.
+#[test]
+fn tsc_project_file_with_a_named_importer_checks_its_exports() {
+    let root = fixture_path("tsc-project-imported-files");
+    let config = create_config(root);
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let mut unused_exports: Vec<String> = results
+        .unused_exports
+        .iter()
+        .map(|finding| &finding.export)
+        .chain(results.unused_types.iter().map(|finding| &finding.export))
+        .map(|export| {
+            let path = export
+                .path
+                .strip_prefix(&config.root)
+                .unwrap_or(&export.path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            format!("{path}:{}", export.export_name)
+        })
+        .collect();
+    unused_exports.sort();
+    assert_eq!(
+        unused_exports,
+        vec![
+            "scripts/format.ts:unusedFormatFlag",
+            "scripts/releaseUtils.ts:default",
+            "scripts/releaseUtils.ts:unusedReleaseHelper",
+            "scripts/types.ts:UnusedReleaseType",
+        ],
+        "a project file with a named importer outside the project must report \
+         its unused exports; a project file with no importer, with only an \
+         importer of the project, or with a dynamic importer keeps public exports"
+    );
+
+    let unused_members: Vec<(&str, &str)> = results
+        .unused_class_members
+        .iter()
+        .map(|m| (m.member.parent_name.as_str(), m.member.member_name.as_str()))
+        .collect();
+    assert_eq!(
+        unused_members,
+        vec![("Releaser", "unusedStep")],
+        "a class of an imported project file must report its unused members"
+    );
+    assert!(
+        results.unused_files.is_empty(),
+        "every project file stays reachable: {:?}",
+        results.unused_files
+    );
+}
