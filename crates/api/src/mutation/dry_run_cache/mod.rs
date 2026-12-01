@@ -8,7 +8,8 @@
 //! - the key format and each part of the result cache key that a test file
 //!   gives: the Fallow version, the runner, the lockfile, the runner config
 //!   and setup files, the selected Vitest projects, and the content of the
-//!   test file and of each file that it reaches through static imports;
+//!   test file, of its default snapshot file and of each file that it
+//!   reaches through static imports;
 //! - the runner version, the runtime version and the runner capabilities;
 //!   they come last, on top of the hash of the other parts (the plan part),
 //!   so that a test run of the project can carry the plan part of each test
@@ -50,7 +51,7 @@ pub use reach::ReachFacts;
 pub const DRY_RUN_CACHE_FILE: &str = "dry-runs.json";
 /// The version of the key and of the file format. A change to the key parts
 /// or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 9;
+const FORMAT_VERSION: u32 = 10;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 
