@@ -325,3 +325,78 @@ fn every_import_form_of_a_test_counts() {
         .unwrap();
     assert_eq!(type_finding["actions"][0]["auto_fixable"], false);
 }
+
+/// Run `args` in `root` and return the exit code, or `None` when the run does
+/// not finish within a minute.
+fn exit_code_within_a_minute(root: &Path, args: &[&str]) -> Option<i32> {
+    let stdout = tempfile::tempfile().unwrap();
+    let mut child = crate::common::fallow_command()
+        .current_dir(root)
+        .args(args)
+        .stdout(stdout)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// Issue #5668: a dead-code pass that runs on a pool worker, beside another
+/// pass, starts the test-side scan. With one or two pool threads, each worker
+/// waited for a scan that needed a free worker of the same pool.
+#[test]
+fn the_scan_finishes_when_it_starts_on_every_pool_worker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"issue-5668","private":true,"version":"1.0.0"}"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"production":{"deadCode":true}}"#,
+    );
+    write(
+        root,
+        "a.ts",
+        "import type { T } from \"./b\";\nexport type B = T;\n",
+    );
+    write(root, "b.ts", "export type T = number;\n");
+    crate::common::git(root, &["init", "-b", "main"]);
+    crate::common::commit_all(root, "base");
+    crate::common::git(root, &["checkout", "-b", "head"]);
+    write(
+        root,
+        "package.json",
+        r#"{"name":"issue-5668","private":true,"version":"1.0.1"}"#,
+    );
+    crate::common::commit_all(root, "bump the version");
+
+    let common = ["--no-cache", "--format", "json", "--quiet"];
+    for threads in ["1", "2"] {
+        let audit = [
+            &["audit", "--base", "main", "--threads", threads][..],
+            &common,
+        ]
+        .concat();
+        assert!(
+            exit_code_within_a_minute(root, &audit).is_some(),
+            "audit with {threads} threads did not finish"
+        );
+    }
+    let combined = [&["--threads", "1"][..], &common].concat();
+    assert!(
+        exit_code_within_a_minute(root, &combined).is_some(),
+        "the combined run with one thread did not finish"
+    );
+}

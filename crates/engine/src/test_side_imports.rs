@@ -22,6 +22,7 @@ use rustc_hash::FxHashMap;
 
 use crate::EngineResult;
 use crate::core_backend::TestSideMatcher;
+use crate::run_beside::join_scoped;
 use crate::session::AnalysisSession;
 use crate::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
 
@@ -95,9 +96,7 @@ pub fn scan(
                 "failed to start the test-side import scan: {error}"
             ))
         })?;
-        handle
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        join_scoped(handle)
     })
 }
 
