@@ -17,6 +17,11 @@ use super::{
 
 pub(super) struct PeerDependencyResolver {
     cache: FxHashMap<(PathBuf, String), Vec<InstalledPeer>>,
+    /// Whether `<dir>/node_modules` is a directory, by `<dir>`. Each lookup
+    /// walks the same ancestors, and a directory without `node_modules`
+    /// holds no installed manifest, so one check per directory replaces a
+    /// check per package.
+    node_modules_dirs: FxHashMap<PathBuf, bool>,
     /// The project scope base that an installed manifest must resolve in.
     scope: PathBuf,
 }
@@ -37,6 +42,7 @@ impl PeerDependencyResolver {
     pub(super) fn new(project_root: &Path) -> Self {
         Self {
             cache: FxHashMap::default(),
+            node_modules_dirs: FxHashMap::default(),
             scope: fallow_config::project_scope_base(project_root),
         }
     }
@@ -94,22 +100,43 @@ impl PeerDependencyResolver {
             return cached.clone();
         }
 
-        let peer_dependencies: Vec<InstalledPeer> =
-            find_installed_package_json(package_root, package_name)
-                .and_then(|path| PackageJson::load_in_scope(&self.scope, &path).ok())
-                .map(|pkg| {
-                    pkg.peer_dependency_names()
-                        .into_iter()
-                        .map(|name| InstalledPeer {
-                            optional: pkg.peer_dependency_is_optional(&name),
-                            name,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+        let peer_dependencies: Vec<InstalledPeer> = self
+            .find_installed_package_json(package_root, package_name)
+            .and_then(|path| PackageJson::load_in_scope(&self.scope, &path).ok())
+            .map(|pkg| {
+                pkg.peer_dependency_names()
+                    .into_iter()
+                    .map(|name| InstalledPeer {
+                        optional: pkg.peer_dependency_is_optional(&name),
+                        name,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         self.cache.insert(key, peer_dependencies.clone());
         peer_dependencies
+    }
+
+    fn find_installed_package_json(
+        &mut self,
+        package_root: &Path,
+        package_name: &str,
+    ) -> Option<PathBuf> {
+        for base in fallow_types::audit_snapshot::lookup_ancestors(package_root) {
+            let has_node_modules = *self
+                .node_modules_dirs
+                .entry(base.to_path_buf())
+                .or_insert_with(|| base.join("node_modules").is_dir());
+            if !has_node_modules {
+                continue;
+            }
+            let candidate = node_modules_package_json(base, package_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
     }
 }
 
@@ -202,16 +229,6 @@ pub fn peer_dependency_hosts(
     hosts
 }
 
-fn find_installed_package_json(package_root: &Path, package_name: &str) -> Option<PathBuf> {
-    for base in fallow_types::audit_snapshot::lookup_ancestors(package_root) {
-        let candidate = node_modules_package_json(base, package_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
     let mut path = base.join("node_modules");
     for segment in package_name.split('/') {
@@ -273,5 +290,45 @@ impl<'a> PeerSeedInput<'_, 'a> {
             .iter()
             .chain(self.manifest.into_iter().flatten())
             .copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A package root without `node_modules` skips its own lookup, and the
+    /// lookup finds the manifest in an ancestor `node_modules`.
+    #[test]
+    fn an_installed_manifest_is_found_above_a_package_without_node_modules() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let package_root = root.join("packages/app");
+        let installed = root.join("node_modules/@scope/lib");
+        std::fs::create_dir_all(&package_root).expect("create package");
+        std::fs::create_dir_all(&installed).expect("create installed package");
+        std::fs::write(
+            installed.join("package.json"),
+            r#"{"name":"@scope/lib","peerDependencies":{"react":"*"}}"#,
+        )
+        .expect("write manifest");
+
+        let mut resolver = PeerDependencyResolver::new(&root);
+        assert_eq!(
+            resolver.find_installed_package_json(&package_root, "@scope/lib"),
+            Some(installed.join("package.json"))
+        );
+        assert_eq!(
+            resolver.find_installed_package_json(&package_root, "absent"),
+            None
+        );
+        let peers = resolver.peer_dependencies_for(&package_root, "@scope/lib");
+        assert_eq!(
+            peers
+                .iter()
+                .map(|peer| peer.name.as_str())
+                .collect::<Vec<_>>(),
+            ["react"]
+        );
     }
 }

@@ -30,6 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{PackageJson, WorkspaceInfo};
@@ -74,16 +75,7 @@ pub(super) fn collect_implicit_package_credits<'a>(
         return Vec::new();
     }
     let rules = fallow_graph::resolve::compile_jsx_rules(&plugin_result.jsx_package_credits);
-    let mut manifests = ManifestChain::new(root, workspaces);
-    let mut credited: FxHashSet<(PathBuf, String)> = FxHashSet::default();
-    for module in modules
-        .into_iter()
-        .filter(|module| module.jsx_runtime_from_config || has_virtual_module_providers)
-    {
-        let Some(node) = graph.module(module.file_id) else {
-            continue;
-        };
-        let path = node.path.as_path();
+    let packages_of = |module: &ModuleInfo, path: &Path| -> FxHashSet<&str> {
         let mut packages: FxHashSet<&str> = FxHashSet::default();
         if module.jsx_runtime_from_config {
             if uses_default_runtime(plugin_result, &framework_dirs, path) {
@@ -113,6 +105,25 @@ pub(super) fn collect_implicit_package_credits<'a>(
                 );
             }
         }
+        packages
+    };
+    let candidates: Vec<&ModuleInfo> = modules
+        .into_iter()
+        .filter(|module| module.jsx_runtime_from_config || has_virtual_module_providers)
+        .collect();
+    // The packages of each module come from read-only rules, so the modules
+    // run in parallel. The manifest lookup below keeps a cache and runs in
+    // order, and the result is a sorted set.
+    let module_packages: Vec<(&Path, FxHashSet<&str>)> = candidates
+        .par_iter()
+        .filter_map(|module| {
+            let path = graph.module(module.file_id)?.path.as_path();
+            Some((path, packages_of(module, path)))
+        })
+        .collect();
+    let mut manifests = ManifestChain::new(root, workspaces);
+    let mut credited: FxHashSet<(PathBuf, String)> = FxHashSet::default();
+    for (path, packages) in module_packages {
         for package in packages {
             let manifest = manifests.credited_manifest(path, package);
             credited.insert((manifest, package.to_string()));
