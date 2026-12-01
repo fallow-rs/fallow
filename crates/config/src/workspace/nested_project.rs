@@ -1,4 +1,4 @@
-//! Independent pnpm projects nested below the workspace root.
+//! Independent projects nested below the workspace root.
 
 use std::path::{Path, PathBuf};
 
@@ -9,10 +9,19 @@ use super::{
     undeclared::{is_ignored_scan_dir, is_undeclared_scan_skip_dir},
 };
 
-/// Whether `dir` holds both a `package.json` and a `pnpm-workspace.yaml`, so
-/// pnpm treats it as the root of its own project.
-pub(super) fn is_nested_project_dir(dir: &Path) -> bool {
-    dir.join("package.json").is_file() && dir.join(PNPM_WORKSPACE_FILE).is_file()
+/// Whether `dir` is the root of its own project: it holds a `package.json`
+/// and also a `pnpm-workspace.yaml` or a lockfile.
+///
+/// pnpm treats a directory with a `pnpm-workspace.yaml` as the root of its
+/// own project. A directory with its own lockfile installs its dependencies
+/// apart from the root, for example a documentation site in `docs/`. A
+/// workspace member that the root forgot to declare usually has no lockfile
+/// of its own, so the undeclared-workspace diagnostic still reports it.
+#[must_use]
+pub fn is_nested_project(dir: &Path) -> bool {
+    dir.join("package.json").is_file()
+        && (dir.join(PNPM_WORKSPACE_FILE).is_file()
+            || crate::PackageManager::from_lockfile(dir).is_some())
 }
 
 const PNPM_WORKSPACE_FILE: &str = "pnpm-workspace.yaml";
@@ -102,20 +111,20 @@ pub(super) struct NestedProjectScan<'a> {
     pub(super) ignore_patterns: &'a crate::IgnorePatternSet,
 }
 
-/// Directories up to two levels below the root that are independent pnpm
+/// Directories up to two levels below the root that are independent
 /// projects, in sorted order. The scan skips the same directories as the
 /// undeclared-workspace scan, skips directories that `ignore_patterns`
 /// excludes, and does not look inside a project it found.
 fn nested_project_roots(scan: &NestedProjectScan<'_>) -> Vec<PathBuf> {
     let matcher = ManifestPatternMatcher::load(scan.root);
     let is_candidate = |dir: &Path| {
-        is_nested_project_dir(dir)
+        is_nested_project(dir)
             && !matcher.declares(scan.root, dir)
             && !is_ignored_scan_dir(scan.root, dir, scan.ignore_patterns)
     };
     let mut roots = Vec::new();
     for top in scan_dirs(scan.root) {
-        if is_nested_project_dir(&top) {
+        if is_nested_project(&top) {
             if is_candidate(&top) {
                 roots.push(top);
             }
@@ -144,7 +153,7 @@ fn scan_dirs(parent: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Register each independent pnpm project below the root as a workspace, with
+/// Register each independent project below the root as a workspace, with
 /// one `nested-project-root` diagnostic, and register the members that the
 /// `packages` list of its `pnpm-workspace.yaml` declares.
 ///

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::{
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo, collect_declared_patterns,
     deno_json::manifest_declares_package, dir_has_package_manifest, negation::NegatedPatterns,
-    nested_project::is_nested_project_dir,
+    nested_project::is_nested_project,
 };
 
 /// Find directories containing `package.json` that are not declared as workspaces.
@@ -71,8 +71,8 @@ pub fn find_undeclared_workspaces_with_ignores(
             undeclared: &mut undeclared,
         };
         check_undeclared(&path, &mut input);
-        // The children of an independent pnpm project belong to that project.
-        if !is_nested_project_dir(&path) {
+        // The children of an independent nested project belong to that project.
+        if !is_nested_project(&path) {
             scan_child_dirs_for_undeclared(&path, &mut input);
         }
     }

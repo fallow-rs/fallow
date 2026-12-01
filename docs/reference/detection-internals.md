@@ -1273,17 +1273,25 @@ merges these sources and keeps the first entry for each canonical directory:
    source 1 or 2 found. A target path is relative to the declaring manifest.
 4. The shallow scan of two directory levels. This source runs only when no
    workspace pattern exists.
-5. Nested independent pnpm projects. This source runs only when a root
-   manifest declares a workspace pattern. A directory up to two levels deep
-   that holds both `package.json` and `pnpm-workspace.yaml`, and that no root
-   manifest pattern declares, is registered as a workspace with a
-   `nested-project-root` diagnostic (`collect_nested_project_workspaces`).
+5. Nested independent projects. This source runs only when a root manifest
+   declares a workspace pattern. A directory up to two levels deep that holds
+   `package.json` and also `pnpm-workspace.yaml` or a lockfile
+   (`is_nested_project`, with the lockfile names of
+   `PackageManager::from_lockfile`), and that no root manifest pattern
+   declares, is registered as a workspace with a `nested-project-root`
+   diagnostic (`collect_nested_project_workspaces`). Framework plugins then
+   activate from its dependencies, for example a Docusaurus site in `docs/`
+   with its own `yarn.lock`. A workspace member that the root forgot to
+   declare usually has no lockfile of its own, so it still gets
+   `undeclared-workspace`. The unlisted-binaries check skips the uses of such
+   a project while it has no `node_modules` of its own, because the root
+   install does not link its binaries.
    `ignorePatterns` excludes it. The undeclared-workspace scan does not look
    inside such a directory. The `packages` entries of its
    `pnpm-workspace.yaml` declare more workspaces, read relative to the nested
    project (`nested_member_patterns`). An entry `.`, an absolute entry, and an
-   entry with a `..` segment give no member. Only pnpm gets this source: the
-   nested `workspaces` of npm and yarn are not read.
+   entry with a `..` segment give no member. Only pnpm declares members of
+   a nested project: the nested `workspaces` of npm and yarn are not read.
 
 Four more rules keep the workspace diagnostics and the catalog checks
 consistent:

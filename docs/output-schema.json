@@ -13660,7 +13660,7 @@
           "required": [
             "kind"
           ],
-          "description": "A directory has its own `package.json` and `pnpm-workspace.yaml`, and\nno workspace pattern of the root manifests declares it. pnpm installs\nit as an independent project. Fallow analyzes it as a workspace, so its\n`package.json` owns its files and dependencies. The members that the\n`packages` list of its `pnpm-workspace.yaml` declares are workspaces\ntoo. The `catalog:` references of the project and its members resolve\nagainst its own catalog, not against the root catalog.\n\nInformation only: nothing is lost from the analysis, so\n`degrades_analysis` is false."
+          "description": "A directory has its own `package.json` and also a `pnpm-workspace.yaml`\nor a lockfile, and no workspace pattern of the root manifests declares\nit. The package manager installs it as an independent project. Fallow\nanalyzes it as a workspace, so its `package.json` owns its files and\ndependencies, and framework plugins activate from its dependencies.\nThe members that the `packages` list of its `pnpm-workspace.yaml`\ndeclares are workspaces too. The `catalog:` references of the project\nand its members resolve against its own catalog, not against the root\ncatalog.\n\nInformation only: nothing is lost from the analysis, so\n`degrades_analysis` is false."
         },
         {
           "type": "object",

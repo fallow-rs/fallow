@@ -283,9 +283,20 @@ struct Provision {
     bin_map: FxHashMap<String, String>,
     declared: FxHashSet<String>,
     own_bins: FxHashSet<String>,
+    /// Independent projects below the root that have no `node_modules`: each
+    /// has its own lockfile or `pnpm-workspace.yaml`, and no root workspace
+    /// pattern declares it. The root install does not link their binaries,
+    /// so the check cannot judge their uses.
+    uninstalled_projects: Vec<PathBuf>,
 }
 
 impl Provision {
+    fn is_uninstalled(&self, package_dir: &Path) -> bool {
+        self.uninstalled_projects
+            .iter()
+            .any(|project| package_dir.starts_with(project))
+    }
+
     fn provides(&self, binary: &str, package_dir: &Path) -> bool {
         self.own_bins.contains(binary)
             || scripts::resolve_known_dependency_binary(
@@ -348,7 +359,9 @@ fn is_skipped_binary(binary: &str, config: &ResolvedConfig) -> bool {
 ///
 /// The check needs an installed dependency tree to tell a missing binary from
 /// one that an install would link, so a project without a root
-/// `node_modules` reports nothing.
+/// `node_modules` reports nothing. The same holds for an independent project
+/// below the root (see [`fallow_config::is_nested_project`]) without its
+/// own `node_modules`: its uses are not judged.
 pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBinary> {
     let root = &input.config.root;
     if !root.join("node_modules").is_dir() {
@@ -363,6 +376,9 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
     let mut provided: FxHashMap<(String, PathBuf), bool> = FxHashMap::default();
     let mut record = |binary: &str, package_dir: &Path, site: BinaryUseSite| {
         if is_skipped_binary(binary, input.config) {
+            return;
+        }
+        if provision.is_uninstalled(package_dir) {
             return;
         }
         let is_provided = *provided
@@ -442,11 +458,34 @@ fn build_provision(input: &UnlistedBinaryInput<'_>, manifests: &[Manifest<'_>]) 
         .iter()
         .flat_map(|pkg| scripts::package_bin_names(pkg))
         .collect();
+    let root = input.config.root.as_path();
+    let candidates: Vec<&Path> = manifests
+        .iter()
+        .map(|m| m.dir.as_path())
+        .filter(|dir| {
+            *dir != root
+                && !dir.join("node_modules").is_dir()
+                && fallow_config::is_nested_project(dir)
+        })
+        .collect();
+    // The root install covers a member that a root pattern declares, also
+    // when the member holds a stray lockfile.
+    let uninstalled_projects = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        let matcher = fallow_config::ManifestPatternMatcher::load(root);
+        candidates
+            .into_iter()
+            .filter(|dir| !matcher.declares(root, dir))
+            .map(Path::to_path_buf)
+            .collect()
+    };
     Provision {
         root: input.config.root.clone(),
         bin_map,
         declared,
         own_bins,
+        uninstalled_projects,
     }
 }
 

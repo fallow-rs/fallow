@@ -139,7 +139,10 @@ impl PackageManager {
         }
     }
 
-    fn from_lockfile(root: &Path) -> Option<Self> {
+    /// The package manager of the lockfile in `root`, without the
+    /// `packageManager` field. A directory with its own lockfile installs its
+    /// dependencies apart from any ancestor project.
+    pub(crate) fn from_lockfile(root: &Path) -> Option<Self> {
         const LOCKFILES: [(&str, PackageManager); 6] = [
             ("bun.lockb", PackageManager::Bun),
             ("bun.lock", PackageManager::Bun),
