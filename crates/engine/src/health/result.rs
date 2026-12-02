@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use fallow_config::ResolvedConfig;
+use fallow_config::{PartialRulesConfig, ResolvedConfig, Severity};
 use fallow_output::{HealthGrouping, HealthReport, HealthTimings};
 use fallow_types::discover::DiscoveredFile;
 use fallow_types::workspace::WorkspaceDiagnostic;
@@ -218,8 +218,53 @@ fn build_styling_findings(
     append_css_selector_complexity_findings(&mut findings, &ctx);
     append_css_dead_surface_findings(&mut findings, &ctx, dead_code_results);
     append_css_broken_reference_findings(&mut findings, &ctx);
+    apply_styling_rule_overrides(&mut findings, config);
 
     findings
+}
+
+/// The `overrides[].rules` field of the rule that owns a styling finding
+/// `code`.
+fn styling_override_rule(code: &str) -> Option<fn(&PartialRulesConfig) -> Option<Severity>> {
+    match code {
+        "css-token-drift" => Some(|rules| rules.css_token_drift),
+        "css-duplicate-block" => Some(|rules| rules.css_duplicate_block),
+        "css-selector-complexity" => Some(|rules| rules.css_selector_complexity),
+        "css-dead-surface" => Some(|rules| rules.css_dead_surface),
+        "css-broken-reference" => Some(|rules| rules.css_broken_reference),
+        _ => None,
+    }
+}
+
+/// Resolve `overrides[].rules` for the path of each styling finding. `off`
+/// removes the finding. `warn` and `error` set its `effective_severity`.
+///
+/// A duplicate block finding resolves for the path of the occurrence that it
+/// names, as the suppression comment does.
+///
+/// When the top-level rule is `off`, the finding builder adds no finding of
+/// the rule, so an override cannot raise one. Fallow reports such an
+/// override as `override-rule-ineffective` with the `base-rule-off` reason.
+fn apply_styling_rule_overrides(
+    findings: &mut Vec<fallow_output::StylingFinding>,
+    config: &ResolvedConfig,
+) {
+    if config.overrides.is_empty() {
+        return;
+    }
+    findings.retain_mut(|finding| {
+        let Some(rule) = styling_override_rule(&finding.code) else {
+            return true;
+        };
+        match config.override_severity_for_path(std::path::Path::new(&finding.path), rule) {
+            None => true,
+            Some(Severity::Off) => false,
+            Some(severity) => {
+                finding.effective_severity = styling_finding_severity(severity);
+                true
+            }
+        }
+    });
 }
 
 struct StylingSuppressionIndex<'a> {
@@ -1320,5 +1365,116 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         changed_files_analyzed: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fallow_config::{ConfigOverride, FallowConfig, PartialRulesConfig};
+    use fallow_output::{StylingFinding, StylingFindingInternal, StylingFindingSeverity};
+
+    use super::apply_styling_rule_overrides;
+
+    const CODES: [&str; 5] = [
+        "css-token-drift",
+        "css-duplicate-block",
+        "css-selector-complexity",
+        "css-dead-surface",
+        "css-broken-reference",
+    ];
+
+    fn finding(code: &str, path: &str) -> StylingFinding {
+        StylingFinding {
+            internal: StylingFindingInternal::default(),
+            code: code.to_owned(),
+            sub_kind: String::new(),
+            path: path.to_owned(),
+            line: 1,
+            value: String::new(),
+            effective_severity: StylingFindingSeverity::Warn,
+            blast_radius: None,
+            confidence: None,
+            agent_disposition: None,
+            nearest_token: None,
+            fix_hint: None,
+            actions: Vec::new(),
+        }
+    }
+
+    fn config(code: &str, severity: &str) -> fallow_config::ResolvedConfig {
+        let rules: PartialRulesConfig =
+            serde_json::from_value(serde_json::json!({ code: severity })).expect("rule key");
+        FallowConfig {
+            overrides: vec![ConfigOverride {
+                files: vec!["src/**".to_owned()],
+                rules,
+            }],
+            ..FallowConfig::default()
+        }
+        .resolve(
+            "/project".into(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        )
+    }
+
+    /// Each `css-*` rule resolves its own override for the path of the
+    /// finding, and leaves the other rules and paths as they are.
+    #[test]
+    fn each_css_rule_resolves_its_own_override() {
+        for code in CODES {
+            let other = CODES.iter().find(|other| **other != code).expect("other");
+            let findings = || {
+                vec![
+                    finding(code, "src/a.css"),
+                    finding(code, "lib/a.css"),
+                    finding(other, "src/a.css"),
+                ]
+            };
+            let severities = |findings: &[StylingFinding]| {
+                findings
+                    .iter()
+                    .map(|f| (f.code.clone(), f.path.clone(), f.effective_severity))
+                    .collect::<Vec<_>>()
+            };
+
+            let mut off = findings();
+            apply_styling_rule_overrides(&mut off, &config(code, "off"));
+            assert_eq!(
+                severities(&off),
+                severities(&findings()[1..]),
+                "{code}: off removes the matched finding only"
+            );
+
+            let mut raised = findings();
+            apply_styling_rule_overrides(&mut raised, &config(code, "error"));
+            let mut expected = findings();
+            expected[0].effective_severity = StylingFindingSeverity::Error;
+            assert_eq!(severities(&raised), severities(&expected), "{code}: error");
+
+            let mut lowered: Vec<StylingFinding> = findings()
+                .into_iter()
+                .map(|mut f| {
+                    f.effective_severity = StylingFindingSeverity::Error;
+                    f
+                })
+                .collect();
+            apply_styling_rule_overrides(&mut lowered, &config(code, "warn"));
+            assert_eq!(
+                lowered
+                    .iter()
+                    .map(|f| f.effective_severity)
+                    .collect::<Vec<_>>(),
+                [
+                    StylingFindingSeverity::Warn,
+                    StylingFindingSeverity::Error,
+                    StylingFindingSeverity::Error,
+                ],
+                "{code}: warn"
+            );
+        }
     }
 }

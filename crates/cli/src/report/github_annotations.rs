@@ -205,7 +205,7 @@ pub(crate) fn collect_annotations(
             collect_section(envelope, "dead_code", pm, &mut out, collect_check);
             collect_value_section(envelope, "complexity", &mut out, collect_health);
             collect_value_section(envelope, "complexity", &mut out, collect_audit_styling);
-            collect_value_section(envelope, "duplication", &mut out, collect_dupes);
+            collect_audit_dupes(envelope, &mut out);
             collect_value_section(envelope, "diff_risk", &mut out, collect_diff_risk);
         }
         EnvelopeKind::Combined => {
@@ -1364,9 +1364,40 @@ fn short_path(path: &str) -> String {
 }
 
 fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
-    for group in arr(env, "clone_groups") {
+    collect_clone_groups(env, &[], out);
+    collect_range_marker_problems(env, out);
+    collect_check_suppressions(env, out);
+}
+
+/// The duplication section of an audit. Each clone instance takes the level
+/// of the audit grade, the same grade as the audit SARIF output: `error`,
+/// `warning` or `notice`.
+fn collect_audit_dupes(envelope: &Value, out: &mut Vec<Annotation>) {
+    let Some(section) = envelope
+        .get("duplication")
+        .filter(|section| !section.is_null())
+    else {
+        return;
+    };
+    let grades = super::sarif::audit_clone_sarif_grades_of(envelope);
+    collect_clone_groups(section, &grades, out);
+    collect_range_marker_problems(section, out);
+    collect_check_suppressions(section, out);
+}
+
+/// One annotation per clone instance. `grades` holds the audit grade of each
+/// clone group. Without a grade of this report, each instance is a warning.
+fn collect_clone_groups(
+    env: &Value,
+    grades: &[fallow_output::CloneGroupSarifGrade],
+    out: &mut Vec<Annotation>,
+) {
+    let groups: Vec<&Value> = arr(env, "clone_groups").collect();
+    let grades = (grades.len() == groups.len()).then_some(grades);
+    for (group_index, group) in groups.into_iter().enumerate() {
         let instances: Vec<&Value> = arr(group, "instances").collect();
-        for instance in &instances {
+        let levels = grades.and_then(|grades| grades.get(group_index));
+        for (position, instance) in instances.iter().enumerate() {
             // jq removes every instance deep-equal to the current one, so
             // identical duplicates drop out of their own "Also in" list.
             let others = instances
@@ -1383,8 +1414,13 @@ fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
                     );
                     acc
                 });
+            let level = match levels.and_then(|grade| grade.levels.get(position)) {
+                Some(&"error") => AnnotationLevel::Error,
+                Some(&"note") => AnnotationLevel::Notice,
+                _ => AnnotationLevel::Warning,
+            };
             out.push(Annotation {
-                level: AnnotationLevel::Warning,
+                level,
                 path: s(instance, "file").to_owned(),
                 line: Some(u(instance, "start_line")),
                 end_line: Some(u(instance, "end_line")),
@@ -1400,8 +1436,6 @@ fn collect_dupes(env: &Value, out: &mut Vec<Annotation>) {
             });
         }
     }
-    collect_range_marker_problems(env, out);
-    collect_check_suppressions(env, out);
 }
 
 /// One annotation per `fallow-ignore-start` / `fallow-ignore-end` marker with

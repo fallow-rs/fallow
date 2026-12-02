@@ -70,7 +70,7 @@ fn forward_slash_path(path: &Path) -> std::borrow::Cow<'_, str> {
 /// [`ModulePathLookup::matching`] returns the same indexes, in graph order, as
 /// [`matching_module_indexes`]. A single lookup does not need this index; a
 /// loop over many references would otherwise scan every module per reference.
-struct ModulePathLookup<'g> {
+pub(super) struct ModulePathLookup<'g> {
     graph: &'g ModuleGraph,
     root: &'g Path,
     canonical_root: Option<PathBuf>,
@@ -81,7 +81,7 @@ struct ModulePathLookup<'g> {
 }
 
 impl<'g> ModulePathLookup<'g> {
-    fn new(graph: &'g ModuleGraph, root: &'g Path) -> Self {
+    pub(super) fn new(graph: &'g ModuleGraph, root: &'g Path) -> Self {
         let mut by_path: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         let mut by_file_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         for (index, module) in graph.modules().iter().enumerate() {
@@ -105,7 +105,7 @@ impl<'g> ModulePathLookup<'g> {
         }
     }
 
-    fn matching(&self, user_path: &str) -> Vec<usize> {
+    pub(super) fn matching(&self, user_path: &str) -> Vec<usize> {
         let normalized = user_path.replace('\\', "/");
         let joined = self.root.join(&normalized);
         let mut targets = vec![path_key(Path::new(&normalized)), path_key(&joined)];

@@ -26,6 +26,9 @@ export const overlayErrorsPath = (overlayPath) => `${overlayPath}.errors`;
 /** The reach probes from file cleanup after the last test report. */
 export const tailProbesPath = (overlayPath) => `${overlayPath}.probes`;
 
+/** The child hits of a test file outside its tests: `{ hits, loaded, lost }`. */
+export const fileChildHitsPath = (overlayPath) => `${overlayPath}.children`;
+
 /** The private directory where each Node child of a test writes its hits. */
 export const childHitsPath = (overlayPath) => `${overlayPath}.hits`;
 

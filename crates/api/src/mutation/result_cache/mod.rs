@@ -8,7 +8,8 @@
 //! - the runner version and the runtime version;
 //! - the mutant id and the content of the mutated source file;
 //! - the covering test ids;
-//! - the content of the covering test files, of the files that they reach
+//! - the content of the covering test files, of their default snapshot
+//!   files (also an absent one), of the files that they reach
 //!   through static imports, and of the runner setup files, the runner
 //!   config modules at the root, and their reach, and of the runner config
 //!   file that the run selects;
@@ -51,7 +52,7 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 8;
+const FORMAT_VERSION: u32 = 9;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
@@ -137,6 +138,17 @@ fn package_folders(test_file: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(test_file.rsplit_once('/').map(|(dir, _)| dir), |dir| {
         dir.rsplit_once('/').map(|(parent, _)| parent)
     })
+}
+
+/// The root-relative path of the default snapshot file of the root-relative
+/// `test_file`: `__snapshots__/<file name>.snap` in the folder of the file.
+/// Vitest, Jest and Bun write snapshots to this path. A path that a
+/// `resolveSnapshotPath` or `snapshotResolver` option gives is a file read.
+fn snapshot_path(test_file: &str) -> String {
+    match test_file.rsplit_once('/') {
+        Some((dir, name)) => format!("{dir}/__snapshots__/{name}.snap"),
+        None => format!("__snapshots__/{test_file}.snap"),
+    }
 }
 
 /// The runner config digest of the files at `root`, and of the configs that
@@ -415,13 +427,7 @@ impl ResultCache {
             return digest.clone();
         }
         let mut hasher = Sha256::new();
-        feed(&mut hasher, test_file);
-        feed(&mut hasher, &self.hash_of(test_file));
-        for dir in package_folders(test_file) {
-            let bunfig = format!("{dir}/{BUNFIG}");
-            feed(&mut hasher, &bunfig);
-            feed(&mut hasher, &self.hash_of(&bunfig));
-        }
+        self.feed_own_files(&mut hasher, test_file);
         let reach = self.files.test_file_reach.get(test_file);
         hasher.update((reach.map_or(0, Vec::len) as u64).to_le_bytes());
         for path in reach
@@ -452,20 +458,32 @@ impl ResultCache {
 
     /// The key part of `test_file` without the content of the files that it
     /// or the support files reach: the shared part of the key without the
-    /// support files, the path and content of the test file, and the Bun
-    /// configs of its folders. The reach record of a test
-    /// file (see `dry_run_cache`) checks the reached files one by one.
+    /// support files, the path and content of the test file and of its
+    /// default snapshot file, and the Bun configs of its folders. The reach
+    /// record of a test file (see `dry_run_cache`) checks the reached files
+    /// one by one.
     pub fn test_env_part(&self, test_file: &str) -> String {
         let mut hasher = Sha256::new();
         feed(&mut hasher, &self.env_shared);
-        feed(&mut hasher, test_file);
-        feed(&mut hasher, &self.hash_of(test_file));
+        self.feed_own_files(&mut hasher, test_file);
+        hex(&hasher.finalize())
+    }
+
+    /// Adds the path and the content of `test_file`, of its default snapshot
+    /// file, and of the Bun configs of its folders to `hasher`. An absent
+    /// snapshot file is a key part too, because a new snapshot file can
+    /// change the result of the test.
+    fn feed_own_files(&self, hasher: &mut Sha256, test_file: &str) {
+        feed(hasher, test_file);
+        feed(hasher, &self.hash_of(test_file));
+        let snapshot = snapshot_path(test_file);
+        feed(hasher, &snapshot);
+        feed(hasher, &self.hash_of(&snapshot));
         for dir in package_folders(test_file) {
             let bunfig = format!("{dir}/{BUNFIG}");
-            feed(&mut hasher, &bunfig);
-            feed(&mut hasher, &self.hash_of(&bunfig));
+            feed(hasher, &bunfig);
+            feed(hasher, &self.hash_of(&bunfig));
         }
-        hex(&hasher.finalize())
     }
 
     /// The digest of the path and the content of each of `files`.

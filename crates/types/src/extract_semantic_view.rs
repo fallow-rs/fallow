@@ -140,13 +140,6 @@ impl<'a> SemanticFactView<'a> {
             .collect()
     }
 
-    /// Collect free-function factory-return member facts.
-    pub fn factory_fn_member_accesses(self) -> Vec<FactoryFnMemberAccessFact> {
-        factory_fn_member_access_facts(self.semantic_facts)
-            .cloned()
-            .collect()
-    }
-
     /// Collect factory-return whole-object consumption facts.
     pub fn factory_fn_whole_objects(self) -> Vec<FactoryFnWholeObjectFact> {
         factory_fn_whole_object_facts(self.semantic_facts)
@@ -387,19 +380,6 @@ fn factory_call_member_access_facts(
 ) -> impl Iterator<Item = &FactoryCallMemberAccessFact> {
     semantic_facts.iter().filter_map(|fact| {
         if let SemanticFact::FactoryCallMemberAccess(access) = fact {
-            Some(access)
-        } else {
-            None
-        }
-    })
-}
-
-/// Iterate typed free-function factory-return member facts.
-fn factory_fn_member_access_facts(
-    semantic_facts: &[SemanticFact],
-) -> impl Iterator<Item = &FactoryFnMemberAccessFact> {
-    semantic_facts.iter().filter_map(|fact| {
-        if let SemanticFact::FactoryFnMemberAccess(access) = fact {
             Some(access)
         } else {
             None

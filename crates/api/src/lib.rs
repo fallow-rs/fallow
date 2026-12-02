@@ -114,7 +114,7 @@ pub use dupes_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneDemotionReason,
     CloneFamilyFinding, CloneGroupFinding, CloneRegionFinding, CloneRegionGrade, CloneRegionSpan,
     CombinedDupesSection, DupesReportPayload, DuplicationGroup, DuplicationGrouping,
-    build_duplication_codeclimate, set_duplication_audit_attribution,
+    build_duplication_codeclimate, set_duplication_audit_attribution, set_duplication_audit_grades,
 };
 pub use editor::{
     ChangedFilesError, EditorAnalysisOutput, EditorAnalysisResults, EditorAnalysisSession,

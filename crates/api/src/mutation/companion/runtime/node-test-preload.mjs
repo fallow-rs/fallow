@@ -1,9 +1,10 @@
 // Generated from tools/mutation-runner/src/runtime/node-test-preload.mjs. Do not edit.
+import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach } from "node:test";
 
 import { createChildCoverage } from "./child-coverage.mjs";
 import { installChildHooks } from "./child-hooks.mjs";
-import { CHILD_ENV, HITS_DIAGNOSTIC, takeChildEnv } from "./child.mjs";
+import { CHILD_ENV, HITS_DIAGNOSTIC, fileChildHitsPath, takeChildEnv } from "./child.mjs";
 import { installFallowMutation } from "./global.mjs";
 import { serveOverlay } from "./overlay-hook.mjs";
 import { RECORD_LIMIT, encodeArgs } from "./replay-value.mjs";
@@ -14,15 +15,33 @@ const SUBPROCESS_PRELOAD = new URL("./node-subprocess-preload.mjs", import.meta.
 /**
  * Gives the child coverage of a dry run to the test hooks. Before each test,
  * the subprocess preload in NODE_OPTIONS gets the token of the test, so the
- * Node children of the test give their hits to it. The paths that a child
- * loads join `loaded`. A mutant run reads no hits, so it needs none.
+ * Node children of the test give their hits to it. Outside each test, the
+ * preload gets the file token. At exit, after the `after` hooks, the process
+ * writes the reports of the file token and the late reports of its test
+ * tokens to one file, and the adapter reads it. The paths that a child loads
+ * join `loaded`. A mutant run reads no hits, so it needs none.
  */
 const childHooks = (preload, overlayPath, loaded) => {
   const coverage = createChildCoverage(overlayPath);
+  const share = () => setSubprocessPreload(preload, { test: coverage.childToken() });
+  share();
+  process.on("exit", () => {
+    const children = coverage.finishFile();
+    if (children.hits.length === 0 && children.loaded.length === 0 && !children.lost) return;
+    try {
+      writeFileSync(fileChildHitsPath(overlayPath), JSON.stringify(children));
+    } catch {
+      // The exit code of the test file stays as it is.
+    }
+  });
   return {
-    startTest: () => setSubprocessPreload(preload, { test: coverage.startTest() }),
+    startTest: () => {
+      coverage.startTest();
+      share();
+    },
     finishTest: () => {
       const children = coverage.finishTest();
+      share();
       for (const source of children.loaded) loaded.add(source);
       return children.hits;
     },

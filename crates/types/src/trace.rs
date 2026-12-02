@@ -42,7 +42,9 @@ pub struct ExportTrace {
     pub file_reachable: bool,
     /// Whether the file is an entry point.
     pub is_entry_point: bool,
-    /// Whether the export is considered used.
+    /// Whether the export is considered used. With type-aware analysis, a
+    /// checker-backed read in a reachable file also sets it, and then
+    /// `direct_references` can be empty. `reason` names that source.
     pub is_used: bool,
     /// Files that reference this export directly.
     pub direct_references: Vec<ExportReference>,
@@ -898,6 +900,9 @@ pub struct EntryPointSpans {
     pub dynamic_ms: f64,
     /// Sorting and deduplicating the merged entry set.
     pub dedup_ms: f64,
+    /// True when the entry-point stage ran at the same time as the import
+    /// resolution. The two stage times then overlap.
+    pub beside_resolve_imports: bool,
 }
 
 /// Deterministic work counts for one dead-code pipeline run.

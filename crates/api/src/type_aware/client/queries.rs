@@ -151,11 +151,36 @@ fn append_symbol_use_queries(
         targets.insert(id, QueryTarget::UnusedType(index));
     }
 
+    let remaining = remaining - type_count;
+    let test_only_count = results.test_only_exports.len().min(remaining);
+    for (index, finding) in results
+        .test_only_exports
+        .iter()
+        .take(test_only_count)
+        .enumerate()
+    {
+        let export = &finding.export;
+        let id = queries.len();
+        queries.push(SemanticQuery::SymbolUse {
+            id,
+            symbol: declared_export_symbol(
+                protocol_path(root, &export.path)?,
+                &export.export_name,
+                (export.line, export.col),
+                SemanticNamespace::Value,
+            ),
+            framework_contracts: Vec::new(),
+        });
+        targets.insert(id, QueryTarget::TestOnlyExport(index));
+    }
+
     Ok(
         results.unused_class_members.len() - class_count + results.unused_exports.len()
             - export_count
             + results.unused_types.len()
-            - type_count,
+            - type_count
+            + results.test_only_exports.len()
+            - test_only_count,
     )
 }
 
@@ -164,16 +189,30 @@ fn export_symbol(
     export: &fallow_types::results::UnusedExport,
     namespace: SemanticNamespace,
 ) -> Result<SemanticSymbol, TypeAwareError> {
-    Ok(SemanticSymbol {
-        path: protocol_path(root, &export.path)?,
+    Ok(declared_export_symbol(
+        protocol_path(root, &export.path)?,
+        &export.export_name,
+        (export.line, export.col),
+        namespace,
+    ))
+}
+
+fn declared_export_symbol(
+    path: PathBuf,
+    export_name: &str,
+    (line, col): (u32, u32),
+    namespace: SemanticNamespace,
+) -> SemanticSymbol {
+    SemanticSymbol {
+        path,
         namespace,
         declaration_kind: "export".to_string(),
-        exported_name: export.export_name.clone(),
-        local_name: export.export_name.clone(),
+        exported_name: export_name.to_string(),
+        local_name: export_name.to_string(),
         owner: None,
-        line: export.line,
-        col: export.col,
-    })
+        line,
+        col,
+    }
 }
 
 const fn member_kind_name(kind: MemberKind) -> &'static str {

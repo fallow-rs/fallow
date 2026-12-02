@@ -81,6 +81,31 @@ fn local_redirect_and_replace_functions_do_not_fire() {
 }
 
 #[test]
+fn aliased_import_of_a_redirect_helper_fires() {
+    // `import { redirect as go }` binds the imported name to a local alias
+    // (#5597). The row matches the imported name. The evidence names the
+    // callee as the code writes it.
+    let results = analyze_fixture("security-react-router-open-redirect");
+    assert_one_candidate(&results, "app/routes/aliased.tsx", "go");
+}
+
+#[test]
+fn aliased_import_does_not_make_a_local_helper_fire() {
+    // `redirect` is a local function. The import binds only `go`, so the
+    // local call is not a React Router redirect.
+    let results = analyze_fixture("security-react-router-open-redirect");
+    assert!(findings_on(&results, "app/routes/aliased-local.tsx").is_empty());
+}
+
+#[test]
+fn alias_with_a_pattern_name_for_another_export_does_not_fire() {
+    // `import { href as redirect }` calls `href`, which builds a path and
+    // does not redirect. The row matches the imported name, not the alias.
+    let results = analyze_fixture("security-react-router-open-redirect");
+    assert!(findings_on(&results, "app/routes/aliased-other-export.tsx").is_empty());
+}
+
+#[test]
 fn react_router_dom_imports_fire_with_a_non_literal_target() {
     // `react-router-dom` 7 re-exports `react-router` (#5594).
     let results = analyze_fixture("security-react-router-dom-open-redirect");

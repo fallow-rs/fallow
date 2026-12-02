@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, matchesGlob, resolve } from "node:path";
 
 import { CompanionError } from "../protocol.mjs";
-import { tailProbesPath } from "../runtime/child.mjs";
+import { fileChildHitsPath, tailProbesPath } from "../runtime/child.mjs";
 import { recordEntries } from "../runtime/records.mjs";
 import {
   TEST_ID_SEPARATOR,
@@ -288,11 +288,26 @@ const recordDryRunFile = (file, result, summary, directories) => {
   summary.setup[file] = setupMs(result);
 };
 
+const strings = (values) =>
+  Array.isArray(values) ? values.filter((value) => typeof value === "string") : [];
+
+/** Reads the child hits of one test file process, or none without the file. */
+const readFileChildHits = (path) => {
+  if (!existsSync(path)) return { hits: [], loaded: [], lost: false };
+  try {
+    const { hits, loaded, lost } = JSON.parse(readFileSync(path, "utf8"));
+    return { hits: strings(hits), loaded: strings(loaded), lost: lost === true };
+  } catch {
+    return { hits: [], loaded: [], lost: true };
+  }
+};
+
 const emptySummary = () => ({
   tests: [],
   hits: {},
   staticHits: new Set(),
   fileHits: Object.create(null),
+  incomplete: new Set(),
   duplicates: new Set(),
   loaded: new Set(),
   setup: {},
@@ -321,14 +336,24 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDi
     const started = performance.now();
     const summary = emptySummary();
     const tail = tailProbesPath(workDir.overlayPath);
+    const childFile = fileChildHitsPath(workDir.overlayPath);
     for (const file of files) {
       rmSync(tail, { force: true });
+      rmSync(childFile, { force: true });
       const result = await runFile(file, {
         mutantId: null,
       });
       if (existsSync(tail)) {
         addAll(result.staticHits, readFileSync(tail, "utf8").trimEnd().split("\n"));
       }
+      // The Node children outside each test (for example in a `before` hook)
+      // and the children that exit after their test give their hits to the
+      // file. A child that left no hits makes the record of the file
+      // incomplete.
+      const children = readFileChildHits(childFile);
+      addAll(result.staticHits, children.hits);
+      addAll(result.loaded, children.loaded);
+      if (children.lost) summary.incomplete.add(file);
       for (const test of result.tests) testIndex.set(test.testId, { file, parts: test.parts });
       recordDryRunFile(file, result, summary, directories);
     }
@@ -340,6 +365,7 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDi
       loaded: summary.loaded,
     });
     if (Object.keys(summary.fileHits).length > 0) report.file_hits = summary.fileHits;
+    if (summary.incomplete.size > 0) report.incomplete_files = [...summary.incomplete].toSorted();
     return report;
   };
 

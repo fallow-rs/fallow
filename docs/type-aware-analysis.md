@@ -678,8 +678,10 @@ The fallback depends on `typeAware.require` and on the cause:
 "No sidecar found" means that discovery found no file: no sibling next to the
 active Fallow executable, or a `FALLOW_TYPE_AWARE_BIN` path where no file
 exists. The kinds that the pass can disprove are `unused-export`,
-`unused-type`, `unused-class-member` and `private-type-leak`. The symbol-use
-query removes the first three when the checker finds a use. The API-surface
+`unused-type`, `unused-class-member`, `test-only-export` and
+`private-type-leak`. The symbol-use query removes the first four when the
+checker finds a use. For `test-only-export`, only a use in a reachable file
+that is not test-side removes the finding. The API-surface
 query keeps only the leak candidates that the checker confirms. The project
 asked for the type-aware result, so a finding that the pass could remove does
 not fail the `error-severity-findings` gate. The run lowers each `error` rule

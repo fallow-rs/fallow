@@ -132,7 +132,10 @@ mod visit_this_assignments;
 
 pub(super) use visit_chain_names::jsx_member_object_name;
 pub use visit_chain_names::push_member_tag_accesses;
-use visit_chain_names::{call_receiver_name, static_member_object_name, type_name_member_path};
+use visit_chain_names::{
+    call_receiver_name, static_member_object_name, type_name_member_path,
+    walk_receiver_new_arguments,
+};
 pub(super) use visit_dynamic_imports::{ComponentLoaderImport, NewUrlContext};
 use visit_factory_returns::{
     FactoryReturnFunctionInput, classify_factory_assigned_value, collect_self_scope_assignments,

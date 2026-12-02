@@ -9456,7 +9456,7 @@
         {
           "type": "string",
           "const": "info",
-          "description": "Informational. Only the advisory shallow directories section of\nhealth output produces it."
+          "description": "Informational. An advisory finding, or a finding that does not count\nfor the verdict, for example the old copy of an audit clone group."
         },
         {
           "type": "string",
@@ -26081,7 +26081,7 @@
         },
         "is_used": {
           "type": "boolean",
-          "description": "Whether the export is considered used."
+          "description": "Whether the export is considered used. With type-aware analysis, a\nchecker-backed read in a reachable file also sets it, and then\n`direct_references` can be empty. `reason` names that source."
         },
         "direct_references": {
           "type": "array",

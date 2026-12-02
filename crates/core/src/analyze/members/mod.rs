@@ -25,6 +25,7 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 mod cloudflare_runtime;
 mod entry_surface;
+mod export_aliases;
 mod external_override;
 mod factory;
 mod fluent_chain;
@@ -45,6 +46,7 @@ use lifecycle::{
 use cloudflare_runtime::{
     build_cloudflare_runtime_subclass_handlers, is_cloudflare_runtime_handler,
 };
+use export_aliases::ClassExportAliases;
 use external_override::credit_external_override_members;
 use factory::*;
 use fluent_chain::*;
@@ -646,11 +648,6 @@ fn factory_call_member_accesses(resolved: &ResolvedModule) -> Vec<FactoryCallMem
     view.factory_call_member_accesses()
 }
 
-fn factory_fn_member_accesses(resolved: &ResolvedModule) -> Vec<FactoryFnMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.factory_fn_member_accesses()
-}
-
 fn factory_fn_whole_objects(resolved: &ResolvedModule) -> Vec<FactoryFnWholeObjectFact> {
     let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
     view.factory_fn_whole_objects()
@@ -900,6 +897,7 @@ pub(super) struct UnusedMemberScanInput<'a> {
 
 struct PreparedMemberScan<'a> {
     ambiguity: AmbiguityParticipants,
+    class_aliases: ClassExportAliases,
     heritage_context: MemberHeritageContext<'a>,
     effective_heritage_by_export: FxHashMap<ExportKey, (Vec<String>, Vec<String>)>,
     accessed_members: FxHashMap<ExportKey, FxHashSet<String>>,
@@ -1018,10 +1016,11 @@ impl MemberReportContext<'_, '_> {
         }
 
         let export_key = ExportKey::new(module.file_id, export_name.clone());
-        if self
-            .prepared
-            .whole_object_used_exports
-            .contains(&export_key)
+        if self.reported_under_other_alias(module, &export_key, store_only_scan)
+            || self
+                .prepared
+                .whole_object_used_exports
+                .contains(&export_key)
         {
             return;
         }
@@ -1198,14 +1197,22 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         &parent_to_children,
     );
 
+    let class_aliases = ClassExportAliases::build(input.resolved_modules);
     let MemberAccessCollections {
         accessed_members,
         self_accessed_members,
         whole_object_used_exports,
-    } = collect_propagated_member_accesses(input, &heritage_context, &parent_to_children, &indexes);
+    } = collect_propagated_member_accesses(
+        input,
+        &heritage_context,
+        &parent_to_children,
+        &indexes,
+        &class_aliases,
+    );
 
-    let public_class_exports =
+    let mut public_class_exports =
         entry_surface::public_declaration_keys(input.graph, input.public_api_entry_points);
+    class_aliases.unify_keys(&mut public_class_exports);
     let public_enums = entry_surface::public_member_entries(
         input.graph,
         input.public_api_entry_points,
@@ -1229,6 +1236,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
 
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
+        class_aliases,
         heritage_context,
         effective_heritage_by_export,
         accessed_members,
@@ -1303,6 +1311,7 @@ fn collect_propagated_member_accesses(
     heritage_context: &MemberHeritageContext<'_>,
     parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
     indexes: &MemberPassIndexes<'_>,
+    class_aliases: &ClassExportAliases,
 ) -> MemberAccessCollections {
     let MemberAccessCollections {
         mut accessed_members,
@@ -1349,11 +1358,17 @@ fn collect_propagated_member_accesses(
         &mut self_accessed_members,
     );
 
+    // Before the inheritance pass, so each name of a class passes the same
+    // accesses to its subclasses. After it, so an inherited credit reaches
+    // each name of the class.
+    class_aliases.unify_accesses(&mut accessed_members);
+    class_aliases.unify_keys(&mut whole_object_used_exports);
     propagate_class_inheritance(
         parent_to_children,
         &mut accessed_members,
         &mut self_accessed_members,
     );
+    class_aliases.unify_accesses(&mut accessed_members);
 
     MemberAccessCollections {
         accessed_members,

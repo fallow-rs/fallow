@@ -6,6 +6,8 @@ impl AnalysisResults {
         crate::shared_state::merge_inventory(&mut self.shared_state, parts.shared_state);
         self.semantic_reachable_files
             .extend(parts.semantic_reachable_files);
+        self.semantic_test_side_files
+            .extend(parts.semantic_test_side_files);
         self.feature_flags.extend(parts.feature_flags);
         self.security_findings.extend(parts.security_findings);
         self.suppressed_security_findings

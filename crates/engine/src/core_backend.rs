@@ -81,6 +81,7 @@ pub struct DeadCodePreludeTimings {
 
 pub struct DeadCodeEntryPoints {
     inner: fallow_core::DeadCodeEntryPoints,
+    beside_resolve_imports: bool,
 }
 
 impl DeadCodeEntryPoints {
@@ -93,7 +94,16 @@ impl DeadCodeEntryPoints {
     }
 
     pub fn spans(&self) -> fallow_types::trace::EntryPointSpans {
-        self.inner.spans()
+        fallow_types::trace::EntryPointSpans {
+            beside_resolve_imports: self.beside_resolve_imports,
+            ..self.inner.spans()
+        }
+    }
+
+    /// Record that the discovery ran at the same time as the import
+    /// resolution, so that the two stage times overlap.
+    pub fn mark_beside_resolve_imports(&mut self) {
+        self.beside_resolve_imports = true;
     }
 
     /// Every entry point the analysis uses, deduplicated.
@@ -257,15 +267,7 @@ pub fn prepare_dead_code_backend_prelude<'a>(
     config: &'a ResolvedConfig,
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
-    let core_discovery = fallow_core::AnalysisDiscovery::from_parts(
-        discovery.files().to_vec(),
-        discovery.workspaces().to_vec(),
-        discovery.root_pkg().cloned(),
-        discovery.config_candidates().to_vec(),
-        discovery.discover_ms(),
-        discovery.workspaces_ms(),
-    );
-    fallow_core::prepare_dead_code_backend_prelude(config, core_discovery)
+    fallow_core::prepare_dead_code_backend_prelude(config, core_discovery(discovery))
         .map(|inner| DeadCodeBackendPrelude {
             inner,
             root: &config.root,
@@ -273,11 +275,43 @@ pub fn prepare_dead_code_backend_prelude<'a>(
         .map_err(engine_error)
 }
 
+/// Prepare the same prelude as [`prepare_dead_code_backend_prelude`], with
+/// the script stage on a helper thread beside plugin detection.
+pub fn prepare_dead_code_backend_prelude_beside<'a>(
+    config: &'a ResolvedConfig,
+    discovery: &'a AnalysisDiscovery,
+) -> EngineResult<DeadCodeBackendPrelude<'a>> {
+    fallow_core::prepare_dead_code_backend_prelude_beside(
+        config,
+        core_discovery(discovery),
+        &|side, main| {
+            crate::run_beside::run_beside(side, main);
+        },
+    )
+    .map(|inner| DeadCodeBackendPrelude {
+        inner,
+        root: &config.root,
+    })
+    .map_err(engine_error)
+}
+
+fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscovery {
+    fallow_core::AnalysisDiscovery::from_parts(
+        discovery.files().to_vec(),
+        discovery.workspaces().to_vec(),
+        discovery.root_pkg().cloned(),
+        discovery.config_candidates().to_vec(),
+        discovery.discover_ms(),
+        discovery.workspaces_ms(),
+    )
+}
+
 pub fn discover_dead_code_entry_points(
     prelude: &DeadCodeBackendPrelude<'_>,
 ) -> DeadCodeEntryPoints {
     DeadCodeEntryPoints {
         inner: fallow_core::discover_dead_code_entry_points(&prelude.inner),
+        beside_resolve_imports: false,
     }
 }
 

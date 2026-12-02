@@ -1758,6 +1758,7 @@ mod tests {
                 config_shape: telemetry::ConfigShape::Default,
                 output_destination: telemetry::OutputDestination::Stdout,
                 analysis_mode: mode,
+                audit_mode: None,
             },
         }
     }

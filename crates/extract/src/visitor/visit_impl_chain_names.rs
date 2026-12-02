@@ -3,9 +3,11 @@
 use std::borrow::Cow;
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
 use rustc_hash::FxHashSet;
 
 use super::super::{ModuleInfoExtractor, SemanticFact};
+use super::unwrap_static_expr;
 use super::visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 use super::visit_source_paths::join_member_path;
 use crate::js_text::JsText;
@@ -59,6 +61,7 @@ pub(super) fn receiver_root_span(expr: &Expression<'_>) -> Option<oxc_span::Span
             Expression::ComputedMemberExpression(member) => &member.object,
             Expression::PrivateFieldExpression(member) => &member.object,
             Expression::CallExpression(call) => &call.callee,
+            Expression::NewExpression(new_expr) => &new_expr.callee,
             Expression::ChainExpression(chain) => match &chain.expression {
                 ChainElement::CallExpression(call) => &call.callee,
                 ChainElement::StaticMemberExpression(member) => &member.object,
@@ -80,6 +83,31 @@ pub(super) fn is_member_call(expr: &Expression<'_>) -> bool {
             ChainElement::CallExpression(call) if call.callee.is_member_expression()
         ),
         _ => false,
+    }
+}
+
+/// Walk the arguments of the `new` expression at the root of a receiver
+/// chain. A visitor that records the receiver as one name and stops there
+/// still reads the arguments, for example `pages.other` in
+/// `new pages.Page(pages.other).go()`.
+pub(super) fn walk_receiver_new_arguments<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    receiver: &Expression<'a>,
+) {
+    let mut current = receiver;
+    loop {
+        current = match unwrap_static_expr(current) {
+            Expression::StaticMemberExpression(member) => &member.object,
+            Expression::ComputedMemberExpression(member) => &member.object,
+            Expression::CallExpression(call) => &call.callee,
+            Expression::NewExpression(new_expr) => {
+                for argument in &new_expr.arguments {
+                    visitor.visit_argument(argument);
+                }
+                return;
+            }
+            _ => return,
+        };
     }
 }
 
@@ -125,10 +153,15 @@ fn member_chain_name(expr: &Expression<'_>, allow_call_arguments: bool) -> Optio
                 links.push(ChainLink::Call);
                 current = &call.callee;
             }
-            Expression::NewExpression(new_expr) => match &new_expr.callee {
-                Expression::Identifier(callee) => break callee.name.as_str(),
-                _ => return None,
-            },
+            Expression::NewExpression(new_expr) => {
+                let callee = unwrap_static_expr(&new_expr.callee);
+                match callee {
+                    Expression::Identifier(_) | Expression::StaticMemberExpression(_) => {
+                        current = callee;
+                    }
+                    _ => return None,
+                }
+            }
             Expression::ChainExpression(chain) => match &chain.expression {
                 ChainElement::CallExpression(call) if is_call_link(call) => {
                     links.push(ChainLink::Call);

@@ -39,6 +39,7 @@ fn dry() -> DryRunResult {
         unloaded_paths: Vec::new(),
         file_setup_ms: BTreeMap::new(),
         duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
     }
 }
 

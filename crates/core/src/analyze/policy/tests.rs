@@ -439,6 +439,48 @@ fn banned_effect_matches_catalogue_effect() {
 }
 
 #[test]
+fn banned_effect_matches_the_exported_name_of_an_aliased_import() {
+    // A provenance row matches the exported name of an aliased named import
+    // (#5597). `load` calls `unserialize`; the local `unserialize` calls
+    // `serialize`, which has no effect.
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_effect(
+            "no-process",
+            &[EffectKind::Process],
+        )])],
+        Severity::Warn,
+    );
+    let graph = build_graph(&root, &["src/app.ts"]);
+    let modules = vec![module(
+        0,
+        vec![callee("load", 0), callee("unserialize", 10)],
+        vec![
+            import(
+                "node-serialize",
+                ImportedName::Named("unserialize".to_owned()),
+                "load",
+                false,
+            ),
+            import(
+                "node-serialize",
+                ImportedName::Named("serialize".to_owned()),
+                "unserialize",
+                false,
+            ),
+        ],
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
+    assert_eq!(matched, vec!["process: load"]);
+}
+
+#[test]
 fn banned_effect_honors_rule_zone_scope() {
     let root = PathBuf::from("/tmp/policy-test");
     let mut rule = banned_effect("pure-domain", &[EffectKind::Network]);

@@ -1,0 +1,11 @@
+{
+  "name": "script-config-path-alias",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run --config vitest.unit.ts"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.4"
+  }
+}

@@ -6,7 +6,7 @@
 //! name such as `get` never counts as `https.get` in a module that does not
 //! import `node:https`.
 
-use fallow_types::extract::ModuleInfo;
+use fallow_types::extract::{ImportedName, ModuleInfo};
 
 use crate::Matcher;
 
@@ -101,6 +101,69 @@ impl Matcher {
         by_require
             || (bindings == ProvenanceBindings::ReleasedModule
                 && !binds_locally(module, leading_ident))
+    }
+
+    /// The callee path that the row's callee patterns match.
+    ///
+    /// When `alias` comes from an import of the row's provenance source, the
+    /// patterns match the exported name (see [`AliasedCallee`]). Otherwise
+    /// they match the path as written. [`Self::provenance_satisfied`] still
+    /// takes the path as written, because the binding trace compares local
+    /// names.
+    #[must_use]
+    pub fn pattern_callee_path<'a>(
+        &self,
+        callee_path: &'a str,
+        alias: Option<&'a AliasedCallee<'_>>,
+    ) -> &'a str {
+        match (alias, &self.import_provenance) {
+            (Some(alias), Some(spec)) if import_source_matches(alias.source, spec) => {
+                &alias.exported_path
+            }
+            _ => callee_path,
+        }
+    }
+}
+
+/// A callee path whose leading identifier a named ES import binds under
+/// another local name, such as `go` in
+/// `import { redirect as go } from "react-router"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliasedCallee<'m> {
+    source: &'m str,
+    /// The callee path with the exported name in place of the alias:
+    /// `go.x` becomes `redirect.x`.
+    exported_path: String,
+}
+
+impl<'m> AliasedCallee<'m> {
+    /// Find the aliased import that binds the leading identifier of
+    /// `callee_path`. A default import (also `{ default as x }`), a
+    /// namespace import, a type-only import and an import without a rename
+    /// give `None`. Look this up once per call site, then pass it to
+    /// [`Matcher::pattern_callee_path`] for each row.
+    #[must_use]
+    pub fn find(module: &'m ModuleInfo, callee_path: &str) -> Option<Self> {
+        let (leading_ident, rest) = callee_path
+            .find('.')
+            .map_or((callee_path, ""), |dot| callee_path.split_at(dot));
+        module.imports.iter().find_map(|import| {
+            if import.local_name != leading_ident || import.is_type_only {
+                return None;
+            }
+            match &import.imported_name {
+                // The extractor records `{ default as x }` as a named
+                // `default`. The local name stays the only name of the
+                // binding, as for a default import.
+                ImportedName::Named(name) if name != leading_ident && name != "default" => {
+                    Some(Self {
+                        source: &import.source,
+                        exported_path: format!("{name}{rest}"),
+                    })
+                }
+                _ => None,
+            }
+        })
     }
 }
 
@@ -210,6 +273,65 @@ mod tests {
             require_calls: requires,
             ..ModuleInfo::empty(FileId(0))
         }
+    }
+
+    fn aliased(source: &str, imported: &str, local: &str) -> ImportInfo {
+        ImportInfo {
+            imported_name: ImportedName::Named(imported.to_owned()),
+            ..import(source, local)
+        }
+    }
+
+    fn pattern_path(matcher: &Matcher, module: &ModuleInfo, callee_path: &str) -> String {
+        let alias = AliasedCallee::find(module, callee_path);
+        matcher
+            .pattern_callee_path(callee_path, alias.as_ref())
+            .to_owned()
+    }
+
+    #[test]
+    fn an_aliased_import_from_the_source_maps_to_the_imported_name() {
+        let rr = row("react-router-open-redirect", SinkShape::Call, "redirect");
+        let renamed = module(vec![aliased("react-router", "redirect", "go")], Vec::new());
+        assert_eq!(pattern_path(rr, &renamed, "go"), "redirect");
+        assert_eq!(pattern_path(rr, &renamed, "go.x"), "redirect.x");
+        assert_eq!(pattern_path(rr, &renamed, "redirect"), "redirect");
+        assert!(rr.provenance_satisfied(&renamed, "go", ProvenanceBindings::Imports));
+    }
+
+    #[test]
+    fn an_alias_from_another_source_keeps_the_written_path() {
+        let rr = row("react-router-open-redirect", SinkShape::Call, "redirect");
+        let other = module(vec![aliased("./nav", "redirect", "go")], Vec::new());
+        assert_eq!(pattern_path(rr, &other, "go"), "go");
+        let plain = module(vec![import("react-router", "redirect")], Vec::new());
+        assert_eq!(AliasedCallee::find(&plain, "redirect"), None);
+        assert_eq!(pattern_path(rr, &plain, "redirect"), "redirect");
+        let path_join = row("path-traversal", SinkShape::MemberCall, "path.join");
+        let unscoped = module(vec![aliased("./nav", "redirect", "go")], Vec::new());
+        assert_eq!(pattern_path(path_join, &unscoped, "go"), "go");
+    }
+
+    #[test]
+    fn a_default_specifier_keeps_the_written_path() {
+        // `import { default as axios } from "axios"` binds the default export.
+        let ssrf = row("ssrf", SinkShape::Call, "axios");
+        let renamed = module(vec![aliased("axios", "default", "axios")], Vec::new());
+        assert_eq!(AliasedCallee::find(&renamed, "axios"), None);
+        assert_eq!(pattern_path(ssrf, &renamed, "axios"), "axios");
+        assert!(ssrf.admits_callee(SinkShape::Call, &pattern_path(ssrf, &renamed, "axios")));
+    }
+
+    #[test]
+    fn an_alias_with_a_pattern_name_maps_to_the_other_export() {
+        let rr = row("react-router-open-redirect", SinkShape::Call, "redirect");
+        let renamed = module(
+            vec![aliased("react-router", "href", "redirect")],
+            Vec::new(),
+        );
+        let path = pattern_path(rr, &renamed, "redirect");
+        assert_eq!(path, "href");
+        assert!(!rr.admits_callee(SinkShape::Call, &path));
     }
 
     #[test]

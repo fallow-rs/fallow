@@ -14,6 +14,8 @@ mod trace_export_reason;
 mod trace_export_references;
 #[path = "trace_impl.rs"]
 pub(crate) mod trace_impl;
+#[path = "trace_semantic_credit.rs"]
+mod trace_semantic_credit;
 #[path = "trace_usage_impl.rs"]
 mod trace_usage_impl;
 
@@ -52,6 +54,16 @@ pub fn reconcile_semantic_trace_reachability(
         target_reachable,
         trace,
     );
+}
+
+/// Credit an export whose only use is a checker-backed read in a reachable
+/// file. Call after [`reconcile_semantic_trace_reachability`].
+pub fn credit_semantic_export_use(
+    graph: &RetainedModuleGraph,
+    root: &Path,
+    trace: &mut ExportTrace,
+) {
+    trace_semantic_credit::credit_semantic_export_use(graph.as_graph(), root, trace);
 }
 
 /// Resolve the source identity for an exact semantic export query.

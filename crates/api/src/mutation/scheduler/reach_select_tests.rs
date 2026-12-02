@@ -105,6 +105,25 @@ fn probe_ids_leave_the_mutant_facts_as_without_probes() {
 }
 
 #[test]
+fn a_file_with_a_lost_child_process_gets_no_record() {
+    let plain = shard_spawner(None);
+    let spawner = FakeSpawner::new(move |index, request| match request {
+        Request::DryRun { test_files } => {
+            let mut dry = probed_dry(test_files);
+            dry.incomplete_files = vec!["test/b.test.ts".to_owned()];
+            Ok(Response::DryRun(dry))
+        }
+        other => (plain.script)(index, other),
+    });
+    let outcome = run_schedule(&spawner, &reach_plan(&IDS), &reach_config(vec![], false))
+        .expect("an incomplete file is no error");
+    let reach = outcome.reach.expect("reach outcome");
+    let share = &reach.shares[0];
+    assert_eq!(share.failed, BTreeSet::from(["test/b.test.ts".to_owned()]));
+    assert!(share.entered["test/a.test.ts"].contains("rkey.0"));
+}
+
+#[test]
 fn a_dropped_file_does_not_dry_run_and_a_check_run_keeps_it() {
     let dry_files = |check: bool| {
         let spawner = probe_spawner();

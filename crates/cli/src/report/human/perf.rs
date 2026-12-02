@@ -196,8 +196,14 @@ fn push_analysis_stage_lines(lines: &mut Vec<String>, t: &PipelineTimings) {
     push_dimmed(
         lines,
         &format!(
-            "│  entry points:     {:>8.1}ms  ({} entries)",
-            t.entry_points_ms, t.entry_point_count
+            "│  entry points:     {:>8.1}ms  ({} entries){}",
+            t.entry_points_ms,
+            t.entry_point_count,
+            if t.entry_point_spans.beside_resolve_imports {
+                "  (beside resolve imports)"
+            } else {
+                ""
+            }
         ),
     );
     push_entry_point_span_lines(lines, t.entry_points_ms, t.entry_point_spans);
@@ -292,7 +298,11 @@ fn displayed_stage_sum(t: &PipelineTimings) -> f64 {
         + t.script_analysis_ms
         + t.parse_extract_ms
         + t.cache_update_ms
-        + t.entry_points_ms
+        + if t.entry_point_spans.beside_resolve_imports {
+            0.0
+        } else {
+            t.entry_points_ms
+        }
         + t.resolve_imports_ms
         + t.build_graph_ms
         + t.analyze_ms
@@ -802,6 +812,7 @@ mod tests {
             // `breakdown_rows_below_the_floor_fold_into_their_other_row` covers.
             dynamic_ms: 0.5,
             dedup_ms: 2.0,
+            beside_resolve_imports: false,
         };
 
         let text = plain(&build_performance_human_lines(&timings));
@@ -838,6 +849,7 @@ mod tests {
             infrastructure_ms: 1.0,
             dynamic_ms: 0.0,
             dedup_ms: 2.0,
+            beside_resolve_imports: false,
         };
 
         let plain_sum = displayed_stage_sum(&without);
@@ -867,6 +879,7 @@ mod tests {
             infrastructure_ms: 2.0,
             dynamic_ms: 0.0,
             dedup_ms: 1.0,
+            beside_resolve_imports: false,
         };
 
         let text = plain(&build_performance_human_lines(&timings));
@@ -898,6 +911,7 @@ mod tests {
             infrastructure_ms: 0.0,
             dynamic_ms: 0.0,
             dedup_ms: 0.0,
+            beside_resolve_imports: false,
         };
 
         let text = plain(&build_performance_human_lines(&timings));
@@ -1052,6 +1066,7 @@ mod tests {
             infrastructure_ms: 0.0,
             dynamic_ms: 0.0,
             dedup_ms: 0.0,
+            beside_resolve_imports: false,
         };
 
         let text = plain(&build_performance_human_lines(&timings));
@@ -1105,6 +1120,23 @@ mod tests {
             total_ms: 200.0,
             counters: PipelineCounters::default(),
         }
+    }
+
+    #[test]
+    fn an_entry_point_stage_beside_the_resolution_is_marked_and_not_summed() {
+        let mut t = pipeline_timings_with_parse(20.0, 20.0);
+        t.total_ms = 50.0;
+        t.entry_points_ms = 30.0;
+        t.entry_point_spans.beside_resolve_imports = true;
+        let text = plain(&build_performance_human_lines(&t));
+        assert!(
+            text.contains("(5 entries)  (beside resolve imports)"),
+            "the entry-point row must say that it overlaps the resolution: {text}"
+        );
+        assert!(
+            text.contains("│  (other):               3.5ms"),
+            "(other) must leave out the overlapped entry-point time: {text}"
+        );
     }
 
     #[test]

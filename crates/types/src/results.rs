@@ -548,6 +548,12 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub semantic_reachable_files: rustc_hash::FxHashSet<PathBuf>,
+    /// Reachable test-side files, captured only when a type-aware run has
+    /// `test-only-export` findings. A use in one of these files does not
+    /// refute a `test-only-export` finding.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub semantic_test_side_files: rustc_hash::FxHashSet<PathBuf>,
     /// Plugin-owned framework contracts carried only into the optional
     /// semantic reconciliation pass.
     #[serde(skip)]
@@ -724,6 +730,7 @@ struct AnalysisResultsMetadataMergeParts {
     render_fan_in: Option<RenderFanInMetric>,
     react_component_intel: Vec<ReactComponentIntel>,
     semantic_reachable_files: rustc_hash::FxHashSet<PathBuf>,
+    semantic_test_side_files: rustc_hash::FxHashSet<PathBuf>,
     semantic_framework_contracts: Vec<crate::semantic::SemanticFrameworkContract>,
     constant_parameter_candidates: ConstantParameterCandidates,
 }

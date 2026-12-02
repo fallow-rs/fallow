@@ -50,6 +50,9 @@
 # When import_provenance is set and the module has no matching import, the
 # matcher is skipped (the one place we trade a potential false-negative for
 # false-positive reduction on same-named locals).
+# When a named import from the provenance source binds the callee under an
+# alias (`import { redirect as go }`), callee_patterns match the exported name
+# (`redirect`), and the evidence {callee} keeps the written name (`go`).
 #
 # Optional `enabler` gates a row on the ACTIVE FRAMEWORK (issue #861): a package
 # name that must appear in the project's declared dependency set for the row to
