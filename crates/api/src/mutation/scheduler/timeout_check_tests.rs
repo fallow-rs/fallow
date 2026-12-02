@@ -144,6 +144,33 @@ fn a_watchdog_timeout_runs_no_control_and_gets_the_doubled_retry() {
 }
 
 #[test]
+fn a_watchdog_timeout_in_each_run_marks_each_attempt() {
+    let spawner = FakeSpawner::new(script(|_| standard_dry(), |_, _| Err(LinkFault::Timeout)));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+    let result = &outcome.results["m1"];
+    assert_eq!(result.status, MutantStatus::Timeout);
+    let marks: Vec<bool> = result
+        .attempts
+        .iter()
+        .map(|attempt| attempt.watchdog)
+        .collect();
+    assert_eq!(marks, [true, true]);
+}
+
+#[test]
+fn a_test_timeout_of_the_runner_is_no_watchdog_timeout() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Timeout, None)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+    let result = &outcome.results["m1"];
+    assert_eq!(result.status, MutantStatus::Timeout);
+    assert!(result.retried);
+    assert!(result.attempts.iter().all(|attempt| !attempt.watchdog));
+}
+
+#[test]
 fn a_timeout_in_the_retry_phase_runs_no_control() {
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),

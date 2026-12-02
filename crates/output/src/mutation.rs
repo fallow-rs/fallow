@@ -572,6 +572,12 @@ pub struct MutantAttempt {
     /// The first line of the reason of a `runtime_error` run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// True when the watchdog stopped this run before the runner gave a
+    /// result. A test timeout of the runner leaves it false. A mutant whose
+    /// tests are more than twice as slow as in the dry run, for example on
+    /// a host with high load, can get a watchdog timeout in each run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watchdog: bool,
 }
 
 /// How a run detected a mutant.
@@ -1927,6 +1933,7 @@ mod tests {
             killed_by: None,
             failure_kind,
             detail: None,
+            watchdog: false,
         };
         let result = MutantResult {
             location: MutantLocation {

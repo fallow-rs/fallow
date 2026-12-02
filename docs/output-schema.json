@@ -36401,6 +36401,10 @@
             "null"
           ],
           "description": "The first line of the reason of a `runtime_error` run."
+        },
+        "watchdog": {
+          "type": "boolean",
+          "description": "True when the watchdog stopped this run before the runner gave a\nresult. A test timeout of the runner leaves it false. A mutant whose\ntests are more than twice as slow as in the dry run, for example on\na host with high load, can get a watchdog timeout in each run."
         }
       },
       "required": [
