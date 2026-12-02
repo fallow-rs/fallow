@@ -330,6 +330,22 @@ impl AuditOutcome {
     }
 }
 
+/// Compare the split facts of the base snapshot with the head run. `None`
+/// without a base snapshot, or when the change cleared no complexity finding.
+#[must_use]
+pub fn cleared_complexity(
+    base: Option<&AuditKeySnapshot>,
+    head: &fallow_engine::health::SplitFactsByFile,
+    root: &Path,
+) -> Option<fallow_output::ClearedComplexityReport> {
+    let base = base.filter(|base| !base.split_facts.is_empty())?;
+    let report = fallow_output::ClearedComplexityReport::compare(
+        &base.split_facts,
+        &split_facts_keys(head, root),
+    );
+    (!report.functions.is_empty()).then_some(report)
+}
+
 /// The base snapshot of the typed audit output. When the head keys stood in
 /// for the base, the head keys are the base snapshot, so this keeps them.
 pub(crate) fn programmatic_base_snapshot(

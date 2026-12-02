@@ -197,7 +197,7 @@ pub fn serialize_audit_programmatic_json(
             duplication,
             complexity,
             diff_risk: output.diff_risk,
-            cleared_complexity: None,
+            cleared_complexity: output.cleared_complexity,
             workspace_diagnostics: crate::audit_run_notices(
                 [
                     output
@@ -624,6 +624,7 @@ pub fn serialize_health_programmatic_json(
         grouping,
         root,
         elapsed,
+        split_facts: _,
         explain,
         workspace_diagnostics,
         next_steps,
@@ -749,6 +750,7 @@ mod tests {
             grouping: None,
             root: root.to_path_buf(),
             elapsed: Duration::ZERO,
+            split_facts: rustc_hash::FxHashMap::default(),
             explain: false,
             workspace_diagnostics,
             next_steps: Vec::new(),

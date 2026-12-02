@@ -19,15 +19,12 @@ const MAX_BRIEF_FUNCTIONS: usize = 2;
 /// Compare the split facts of the base snapshot with the head run. `None`
 /// without a base snapshot, or when the change cleared no complexity finding.
 pub fn report(result: &AuditResult) -> Option<ClearedComplexityReport> {
-    let base = result.base_snapshot.as_ref()?;
     let health = result.health.as_ref()?;
-    if base.split_facts.is_empty() {
-        return None;
-    }
-    let head =
-        fallow_api::audit_run::split_facts_keys(&health.split_facts_by_file, &health.config.root);
-    let report = ClearedComplexityReport::compare(&base.split_facts, &head);
-    (!report.functions.is_empty()).then_some(report)
+    fallow_api::audit_run::cleared_complexity(
+        result.base_snapshot.as_ref(),
+        &health.split_facts_by_file,
+        &health.config.root,
+    )
 }
 
 /// The score of the function alone.

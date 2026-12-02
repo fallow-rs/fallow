@@ -16,6 +16,8 @@ use rustc_hash::FxHashSet;
 
 mod audit;
 mod audit_base_ref;
+#[cfg(test)]
+mod audit_cleared_complexity_tests;
 mod combined;
 mod config_baselines;
 mod dead_code;
@@ -184,6 +186,9 @@ pub struct ProgrammaticHealthAnalysis {
     pub root: PathBuf,
     /// Analysis wall time.
     pub elapsed: std::time::Duration,
+    /// Split facts per absolute file path, for the audit comparison of a
+    /// cleared complexity finding.
+    pub split_facts: rustc_hash::FxHashMap<PathBuf, fallow_types::extract::FileSplitFacts>,
 }
 
 impl ProgrammaticHealthAnalysis {
@@ -195,6 +200,7 @@ impl ProgrammaticHealthAnalysis {
             report: analysis.report,
             grouping: analysis.grouping,
             elapsed: analysis.elapsed,
+            split_facts: analysis.split_facts_by_file,
         }
     }
 }
@@ -595,6 +601,7 @@ fn assemble_health_programmatic_output(
         grouping: analysis.grouping,
         root,
         elapsed: analysis.elapsed,
+        split_facts: analysis.split_facts,
         explain: options.analysis.explain,
         workspace_diagnostics,
         next_steps,

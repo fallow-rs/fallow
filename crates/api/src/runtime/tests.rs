@@ -33,6 +33,7 @@ impl ProgrammaticHealthRunner for FakeHealthRunner {
                 grouping: None,
                 root: self.root.clone(),
                 elapsed: std::time::Duration::ZERO,
+                split_facts: rustc_hash::FxHashMap::default(),
             },
             workspace_diagnostics: vec![WorkspaceDiagnostic::new(
                 &self.root,
