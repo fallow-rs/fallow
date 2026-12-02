@@ -206,6 +206,77 @@ a(1);",
 }
 
 #[test]
+fn a_helper_on_a_call_cycle_is_not_read_inline() {
+    // Each function has one call site, and no function has an outside caller.
+    let units = analyze(
+        "
+function a(x) { if (x) { b(x); } }
+function b(x) { if (x) { c(x); } }
+function c(x) { if (x) { a(x); } }",
+    );
+    for name in ["a", "b", "c"] {
+        let facts = facts(&units, name);
+        assert_eq!(facts.expanded_cognitive, 1, "{name}");
+        assert!(!facts.single_use, "{name}");
+        assert_eq!(facts.inlined_helpers, 0, "{name}");
+    }
+}
+
+#[test]
+fn a_long_chain_of_helpers_is_read_in_one_pass() {
+    use std::fmt::Write as _;
+    let count = 20_000;
+    let mut source = String::new();
+    for index in 0..count {
+        writeln!(
+            source,
+            "function f{index}(x) {{ if (x) {{ f{}(x); }} }}",
+            index + 1
+        )
+        .unwrap();
+    }
+    writeln!(source, "function f{count}(x) {{ return x; }}").unwrap();
+    let started = std::time::Instant::now();
+    let units = analyze(&source);
+    let first = facts(&units, "f0");
+    assert_eq!(first.inlined_helpers, 20_000);
+    // Helper `k` is read at depth `k`: the sum of 1..=20_000.
+    assert_eq!(first.expanded_cognitive, 20_000 * 20_001 / 2);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "a quadratic read of the chain takes minutes"
+    );
+}
+
+#[test]
+fn a_frame_with_many_bindings_classifies_its_writes() {
+    use std::fmt::Write as _;
+    let mut source = String::from("function big(target) {\n");
+    for index in 0..200 {
+        writeln!(source, "  let v{index} = 0; v{index} += 1;").unwrap();
+    }
+    source.push_str("}\nfunction arg(target) {\n");
+    for index in 0..200 {
+        writeln!(source, "  let v{index} = 0;").unwrap();
+    }
+    source.push_str("  target.done = true;\n}\nfunction outer(target) {\n");
+    for index in 0..200 {
+        writeln!(source, "  let v{index} = 0;").unwrap();
+    }
+    source.push_str(
+        "  shared.done = true;\n  const inner = () => { let own = 1; own += 1; };\n  v3 += 1;\n}\n",
+    );
+    let units = analyze(&source);
+    let big = facts(&units, "big");
+    assert!(!big.writes_to_argument && !big.writes_to_outer_binding);
+    let arg = facts(&units, "arg");
+    assert!(arg.writes_to_argument && !arg.writes_to_outer_binding);
+    let outer = facts(&units, "outer");
+    assert!(!outer.writes_to_argument && outer.writes_to_outer_binding);
+    assert!(!facts(&units, "inner").writes_to_outer_binding);
+}
+
+#[test]
 fn a_method_call_on_this_counts_as_a_call_site() {
     let units = analyze(
         "
@@ -253,14 +324,16 @@ function count(value) { total += value; }
 function step() { total++; }
 function remember(value) { seen.add(value); }
 function field(value) { state.last = value; }
+function swap(pair) { [total, state.last] = pair; }
+function unpack(pair) { let first; let second; [first, second] = pair; return first + second; }
 function local(value) { let sum = 0; sum += value; const own = []; own.push(sum); return own; }
 function caught() { try { run(); } catch (error) { error.handled = true; } }
 class Box { set(value) { this.value = value; } }",
     );
-    for name in ["count", "step", "remember", "field"] {
+    for name in ["count", "step", "remember", "field", "swap"] {
         assert!(facts(&units, name).writes_to_outer_binding, "{name}");
     }
-    for name in ["local", "caught", "set"] {
+    for name in ["unpack", "local", "caught", "set"] {
         assert!(!facts(&units, name).writes_to_outer_binding, "{name}");
     }
 }
@@ -281,6 +354,33 @@ const arrow = (a) => 1;",
     for name in ["same", "flag", "mixed", "arrow"] {
         assert!(!facts(&units, name).status_code_return, "{name}");
     }
+}
+
+#[test]
+fn a_call_on_an_object_is_not_a_call_of_a_plain_function() {
+    let units = analyze(
+        "
+function parse(a) { if (a) { get(a); } }
+function get(value) { if (value) { use(value); } }
+function other(map) { return map.get(1); }
+class Reader {
+    run(a) { if (a) { step(a); } }
+    step(a) { if (a) { use(a); } }
+}",
+    );
+    let get = facts(&units, "get");
+    assert_eq!(get.call_sites, 1, "`map.get(1)` is no call of `get`");
+    assert!(
+        !get.single_use,
+        "`map.get` is a second reference to the name"
+    );
+    assert_eq!(facts(&units, "parse").inlined_helpers, 0);
+    assert_eq!(
+        facts(&units, "step").call_sites,
+        0,
+        "`step(a)` is no call of the method `step`"
+    );
+    assert_eq!(facts(&units, "run").inlined_helpers, 0);
 }
 
 #[test]

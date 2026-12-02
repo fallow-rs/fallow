@@ -3,7 +3,7 @@
 - **`fallow audit` reports facts about each complexity finding that a change cleared.**
   A split into helpers always lowers the score of a function, so the score cannot
   show how a finding was cleared. The audit JSON and the review brief now have a
-  `cleared_complexity` object. For each cleared finding it gives the cognitive
+  `cleared_complexity` object. For each function in its `functions` list it gives the cognitive
   total of the function with its single-use helpers read inline, on the base and
   on the head revision, and the data coupling of each new helper: the parameter
   count, a write to an argument, a write to an outer binding and a status code

@@ -392,8 +392,11 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
   return, and the same-file callees. The recorder stores spans during the walk
   and resolves the names one time per file, with no allocation per function.
   Names are matched as text without scope analysis. A second reference to a
-  helper name stops the inline read, so a shadowed name costs precision and
-  never adds an inline read. Only `fallow audit` reads the facts. The measured
+  helper name stops the inline read. A call `name()` counts only for a
+  function declaration or binding, and a call `this.name()` or `object.name()`
+  only for a class member or an object property. A helper on a call cycle is
+  not read inline, so the inline reads form a forest and the resolution is
+  linear in the functions, calls and references of the file. Only `fallow audit` reads the facts. The measured
   cost on public TypeScript projects is inside the noise of the extraction
   time, and about 10 to 15 bytes of parse cache per function with facts.
 

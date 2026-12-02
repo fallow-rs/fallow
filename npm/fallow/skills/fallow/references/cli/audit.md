@@ -72,15 +72,15 @@ A complexity finding in a test file does not gate the audit verdict, under eithe
 
 ## Cleared complexity findings
 
-When a change clears a complexity finding, the JSON has a top-level `cleared_complexity` object. Each entry of `findings` names a function (`path`, `name`, `line`) that was over the cyclomatic or the cognitive threshold on the base and is under it on the head. The entry gives facts about how the finding was cleared:
+When a change clears a complexity finding, the JSON has a top-level `cleared_complexity` object. Each entry of `functions` names a function (`path`, `name`, `line`) that was over the cyclomatic or the cognitive threshold on the base and is under it on the head. The entry gives facts about how the finding was cleared:
 
 - `cognitive`: the score of the function alone, as `previous` and `current`.
 - `expanded_cognitive`: the cognitive total with the single-use helpers and the inline callbacks of the function read inline, as `previous` and `current`. Code in a helper gets the nesting depth of its call site. `inlined_helpers` counts the helpers in the head total.
-- `new_helpers`: each new function that the function reaches, with `call_sites`, `parameters`, `writes_to_argument`, `writes_to_outer_binding` and `status_code_return`.
+- `new_helpers`: each new function that the function reaches, with `call_sites`, `parameters`, `read_inline`, `writes_to_argument`, `writes_to_outer_binding` and `status_code_return`.
 - `flat_total`: the head total is `flat_total_percent` (90) percent or more of the base total.
 - `coupled_helper`: a new helper has `coupled_helper_parameters` (4) or more parameters, or one of the three coupling facts.
 
-These are facts and not findings. Both flags are also true for good refactors: a parser that becomes two passes keeps its total. The object does not change the verdict or the exit code, and it needs no action by itself. It is absent when the audit has no base, or when the change cleared no complexity finding. The comparison reads one file and matches names as text.
+These are facts and not findings. Both flags are also true for good refactors: a parser that becomes two passes keeps its total. The object does not change the verdict or the exit code, and it needs no action by itself. It is absent when the audit has no base, or when the change cleared no complexity finding. The comparison reads one file and matches names as text. A function that shares its name with another function of its file is not in `functions`; `not_compared` counts such functions.
 
 ## JSON contract: which fields are severity-aware
 

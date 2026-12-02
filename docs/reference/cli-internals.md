@@ -500,7 +500,8 @@ line states exit code 0.
   so the base snapshot cache stays small. A function is cleared when the base
   lists it as over the limit, the head does not, and its cognitive score
   fell. The last condition excludes a finding that a suppression comment or a
-  threshold change removed. The JSON holds every cleared function. The human
+  threshold change removed. The JSON holds every cleared function, and
+  `not_compared` counts the functions without facts on one revision. The human
   output and the brief show one only when it has a new helper and `flat_total`
   or `coupled_helper` is true. The text states numbers and gives no verdict
   and no instruction: in the research of issue #5247, a text that told the

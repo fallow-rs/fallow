@@ -8,17 +8,20 @@
 //!
 //! Names are matched as text, in one file, without scope analysis. A second
 //! reference to the name of a helper, of any kind, stops the inline read of
-//! that helper, so a shadowed or aliased name costs precision and never adds
-//! an inline read.
+//! that helper, so a shadowed or aliased name usually costs an inline read.
+//! The match can also add one: a call `other.step()` on another object counts
+//! as the call of a method `step` of the file.
+//!
+//! The work after the walk is linear in the number of functions, calls and
+//! references of the file.
 
 use fallow_types::extract::{FunctionComplexity, FunctionSplitFacts};
 use oxc_ast::ast::{
-    Argument, ArrowFunctionExpression, AssignmentTarget, BindingPattern, CallExpression,
-    Declaration, Expression, FormalParameters, Function, SimpleAssignmentTarget, UnaryOperator,
-    VariableDeclarator,
+    Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Declaration, Expression,
+    FormalParameters, Function, SimpleAssignmentTarget, UnaryOperator, VariableDeclarator,
 };
 use oxc_span::Span;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 
 use crate::complexity_names::is_placeholder_name;
@@ -26,12 +29,18 @@ use crate::complexity_names::is_placeholder_name;
 /// Unit index of a frame that is not a function: the module body.
 pub const NO_UNIT: u32 = u32::MAX;
 
+/// Number of bindings of one frame above which a write looks its name up in
+/// a hash index. Below it, a scan of the bindings is faster.
+const INDEXED_FRAME_BINDINGS: usize = 48;
+
 const OWN_NAME: u8 = 1;
 const INLINE_ARGUMENT: u8 = 1 << 1;
 const EXPORTED: u8 = 1 << 2;
 const WRITES_ARGUMENT: u8 = 1 << 3;
 const WRITES_OUTER: u8 = 1 << 4;
 const STATUS_CODE: u8 = 1 << 5;
+/// The name of the unit is a class member key or an object property key.
+const MEMBER: u8 = 1 << 6;
 
 /// One function frame of the file.
 struct Unit {
@@ -58,6 +67,8 @@ struct CallSite {
     unit: u32,
     name: Span,
     nesting: u16,
+    /// The callee is a member: `this.name()` or `object.name()`.
+    member: bool,
 }
 
 /// A resolved call from one unit to a function with a unique name.
@@ -65,6 +76,22 @@ struct Edge {
     caller: u32,
     target: u32,
     nesting: u16,
+}
+
+/// Hash index of the bindings of one large frame.
+struct FrameIndex {
+    unit: u32,
+    /// Number of entries of `SplitRecorder::bindings` that the index holds.
+    indexed: usize,
+    params: FxHashSet<u64>,
+    locals: FxHashSet<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    Parameter,
+    Local,
+    Outer,
 }
 
 /// Records the split facts of one file during the complexity walk.
@@ -78,8 +105,11 @@ pub struct SplitRecorder {
     /// Parameters and locals of the open function frames. Each unit owns the
     /// range from its `bindings_start` to the end while it is the top frame.
     bindings: Vec<Span>,
-    /// Function spans with flags, set by the parent node of the function.
-    pending: Vec<(Span, u8)>,
+    /// Indexes of the open frames with many bindings, innermost last.
+    frame_indexes: Vec<FrameIndex>,
+    /// Flags of the functions that the walk reaches next, by the start of
+    /// the function span. The parent node of a function sets them.
+    pending: FxHashMap<u32, u8>,
     skip_identifier: Option<Span>,
     skip_member: Option<Span>,
     type_depth: u32,
@@ -97,14 +127,7 @@ impl SplitRecorder {
     ) -> u32 {
         let mut flags = if has_own_id { OWN_NAME } else { 0 };
         if !self.pending.is_empty() {
-            self.pending.retain(|(pending_span, pending_flags)| {
-                if *pending_span == span {
-                    flags |= pending_flags;
-                    false
-                } else {
-                    true
-                }
-            });
+            flags |= self.pending.remove(&span.start).unwrap_or(0);
         }
         let bindings_start = to_u32(self.bindings.len());
         for item in &params.items {
@@ -136,6 +159,13 @@ impl SplitRecorder {
         entry.cognitive = cognitive;
         entry.penalized = penalized;
         self.bindings.truncate(entry.bindings_start as usize);
+        if self
+            .frame_indexes
+            .last()
+            .is_some_and(|index| index.unit == unit)
+        {
+            self.frame_indexes.pop();
+        }
     }
 
     fn bind_pattern(&mut self, pattern: &BindingPattern<'_>) {
@@ -175,26 +205,33 @@ impl SplitRecorder {
         }
     }
 
+    fn mark(&mut self, span: Span, flags: u8) {
+        *self.pending.entry(span.start).or_insert(0) |= flags;
+    }
+
     /// A declarator binds its names, and gives its own name to a function
     /// that it initializes directly.
     pub fn declarator(&mut self, unit: u32, declarator: &VariableDeclarator<'_>) {
         self.bind_local(unit, &declarator.id);
-        if matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
-            self.own_name(declarator.init.as_ref());
+        if matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+            && let Some(span) = declarator.init.as_ref().and_then(function_span)
+        {
+            self.mark(span, OWN_NAME);
         }
     }
 
-    /// Mark `value` as a function with a name of its own, when it is one.
-    pub fn own_name(&mut self, value: Option<&Expression<'_>>) {
+    /// Mark the value of a class property or an object property as a function
+    /// with a member name of its own, when it is a function.
+    pub fn own_member_name(&mut self, value: Option<&Expression<'_>>) {
         if let Some(span) = value.and_then(function_span) {
-            self.pending.push((span, OWN_NAME));
+            self.mark(span, OWN_NAME | MEMBER);
         }
     }
 
-    /// Mark the body of a method as a function with a name of its own.
+    /// Mark the body of a method as a function with a member name of its own.
     pub fn own_name_method(&mut self, method: &Function<'_>) {
         if method.body.is_some() {
-            self.pending.push((method.span, OWN_NAME));
+            self.mark(method.span, OWN_NAME | MEMBER);
         }
     }
 
@@ -205,7 +242,7 @@ impl SplitRecorder {
             Declaration::VariableDeclaration(variables) => {
                 for declarator in &variables.declarations {
                     if let Some(span) = declarator.init.as_ref().and_then(function_span) {
-                        self.pending.push((span, EXPORTED));
+                        self.mark(span, EXPORTED);
                     }
                 }
             }
@@ -216,7 +253,7 @@ impl SplitRecorder {
     /// Mark a function declaration of an `export` or `export default`.
     pub fn exported_function(&mut self, function: &Function<'_>) {
         if function.body.is_some() {
-            self.pending.push((function.span, EXPORTED));
+            self.mark(function.span, EXPORTED);
         }
     }
 
@@ -230,6 +267,7 @@ impl SplitRecorder {
                     unit,
                     name: callee.span,
                     nesting,
+                    member: false,
                 });
             }
             Expression::StaticMemberExpression(member) => {
@@ -239,6 +277,7 @@ impl SplitRecorder {
                         unit,
                         name: member.property.span,
                         nesting,
+                        member: true,
                     });
                 }
                 if unit == NO_UNIT {
@@ -251,7 +290,7 @@ impl SplitRecorder {
                 if method == "assign"
                     && matches!(&member.object, Expression::Identifier(object) if object.name == "Object")
                     && let Some(Argument::Identifier(target)) = call.arguments.first()
-                    && self.is_parameter(unit, target.span, source)
+                    && self.classify(unit, target.span, source) == Binding::Parameter
                 {
                     self.flag(unit, WRITES_ARGUMENT);
                 }
@@ -262,6 +301,7 @@ impl SplitRecorder {
                     unit,
                     name: member.field.span,
                     nesting,
+                    member: true,
                 });
             }
             _ => {}
@@ -272,41 +312,24 @@ impl SplitRecorder {
     pub fn inline_arguments(&mut self, arguments: &[Argument<'_>]) {
         for argument in arguments {
             if let Some(span) = argument.as_expression().and_then(function_span) {
-                self.pending.push((span, INLINE_ARGUMENT));
+                self.mark(span, INLINE_ARGUMENT);
             }
         }
     }
 
-    /// Record a write of an assignment.
-    pub fn assignment(&mut self, unit: u32, target: &AssignmentTarget<'_>, source: &str) {
-        if unit == NO_UNIT {
-            return;
-        }
-        match target {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                self.write_binding(unit, id.span, source);
-            }
-            AssignmentTarget::StaticMemberExpression(member) => {
-                self.write_through(unit, &member.object, source);
-            }
-            AssignmentTarget::ComputedMemberExpression(member) => {
-                self.write_through(unit, &member.object, source);
-            }
-            AssignmentTarget::PrivateFieldExpression(member) => {
-                self.write_through(unit, &member.object, source);
-            }
-            _ => {}
-        }
-    }
-
-    /// Record a write of `++` or `--`.
-    pub fn update(&mut self, unit: u32, target: &SimpleAssignmentTarget<'_>, source: &str) {
+    /// Record the write of an assignment, of `++` or `--`, or of one target
+    /// in a destructuring assignment.
+    pub fn write_target(&mut self, unit: u32, target: &SimpleAssignmentTarget<'_>, source: &str) {
         if unit == NO_UNIT {
             return;
         }
         match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                self.write_binding(unit, id.span, source);
+                if !self.has_flag(unit, WRITES_OUTER)
+                    && self.classify(unit, id.span, source) == Binding::Outer
+                {
+                    self.flag(unit, WRITES_OUTER);
+                }
             }
             SimpleAssignmentTarget::StaticMemberExpression(member) => {
                 self.write_through(unit, &member.object, source);
@@ -321,42 +344,86 @@ impl SplitRecorder {
         }
     }
 
-    /// A write to the binding `name` itself. A parameter or a local of the
-    /// unit is its own data.
-    fn write_binding(&mut self, unit: u32, name: Span, source: &str) {
-        if !self.is_parameter(unit, name, source) && !self.is_local(unit, name, source) {
-            self.flag(unit, WRITES_OUTER);
-        }
-    }
-
     /// A write to a member of `object`, or a mutating call on it.
     fn write_through(&mut self, unit: u32, object: &Expression<'_>, source: &str) {
+        if self.has_flag(unit, WRITES_ARGUMENT | WRITES_OUTER) {
+            return;
+        }
         let Some(root) = root_identifier(object) else {
             return;
         };
-        if self.is_parameter(unit, root, source) {
-            self.flag(unit, WRITES_ARGUMENT);
-        } else if !self.is_local(unit, root, source) {
-            self.flag(unit, WRITES_OUTER);
+        match self.classify(unit, root, source) {
+            Binding::Parameter => self.flag(unit, WRITES_ARGUMENT),
+            Binding::Outer => self.flag(unit, WRITES_OUTER),
+            Binding::Local => {}
         }
     }
 
-    fn is_parameter(&self, unit: u32, name: Span, source: &str) -> bool {
+    /// Whether `name` is a parameter of `unit`, a local of it, or neither.
+    /// `unit` is the innermost open frame.
+    fn classify(&mut self, unit: u32, name: Span, source: &str) -> Binding {
         let Some(entry) = self.units.get(unit as usize) else {
-            return false;
+            return Binding::Outer;
         };
-        binds(
-            &self.bindings[entry.bindings_start as usize..entry.params_end as usize],
-            name,
-            source,
-        )
+        let Some(text) = slice(source, name) else {
+            return Binding::Outer;
+        };
+        let start = entry.bindings_start as usize;
+        let params_end = entry.params_end as usize;
+        if self.bindings.len() - start <= INDEXED_FRAME_BINDINGS {
+            let bound = |bindings: &[Span]| {
+                bindings
+                    .iter()
+                    .any(|binding| slice(source, *binding) == Some(text))
+            };
+            return if bound(&self.bindings[start..params_end]) {
+                Binding::Parameter
+            } else if bound(&self.bindings[params_end..]) {
+                Binding::Local
+            } else {
+                Binding::Outer
+            };
+        }
+        if self
+            .frame_indexes
+            .last()
+            .is_none_or(|index| index.unit != unit)
+        {
+            self.frame_indexes.push(FrameIndex {
+                unit,
+                indexed: start,
+                params: FxHashSet::default(),
+                locals: FxHashSet::default(),
+            });
+        }
+        let Some(index) = self.frame_indexes.last_mut() else {
+            return Binding::Outer;
+        };
+        for (position, binding) in self.bindings.iter().enumerate().skip(index.indexed) {
+            let Some(bound) = slice(source, *binding) else {
+                continue;
+            };
+            if position < params_end {
+                index.params.insert(text_digest(bound));
+            } else {
+                index.locals.insert(text_digest(bound));
+            }
+        }
+        index.indexed = self.bindings.len();
+        let digest = text_digest(text);
+        if index.params.contains(&digest) {
+            Binding::Parameter
+        } else if index.locals.contains(&digest) {
+            Binding::Local
+        } else {
+            Binding::Outer
+        }
     }
 
-    fn is_local(&self, unit: u32, name: Span, source: &str) -> bool {
-        let Some(entry) = self.units.get(unit as usize) else {
-            return false;
-        };
-        binds(&self.bindings[entry.params_end as usize..], name, source)
+    fn has_flag(&self, unit: u32, flags: u8) -> bool {
+        self.units
+            .get(unit as usize)
+            .is_some_and(|entry| entry.flags & flags == flags)
     }
 
     fn flag(&mut self, unit: u32, flag: u8) {
@@ -472,7 +539,7 @@ impl<'a> Resolver<'a> {
 
         let filter = NameFilter::new(by_name.keys().copied());
         let lookup = |span: Span| -> Option<u32> {
-            let text = source.get(span.start as usize..span.end as usize)?;
+            let text = slice(source, span)?;
             if !filter.may_contain(text) {
                 return None;
             }
@@ -480,11 +547,19 @@ impl<'a> Resolver<'a> {
         };
 
         let mut call_sites = vec![0u32; unit_count];
+        let mut other_refs = vec![false; unit_count];
         let mut edges = Vec::new();
         for call in &recorder.calls {
             let Some(target) = lookup(call.name) else {
                 continue;
             };
+            // `object.name()` is no call of a plain function `name`, and
+            // `name()` is no call of a member `name`. Each is a reference to
+            // the name all the same.
+            if call.member != (recorder.units[target as usize].flags & MEMBER != 0) {
+                other_refs[target as usize] = true;
+                continue;
+            }
             call_sites[target as usize] += 1;
             if call.unit != NO_UNIT && call.unit != target {
                 edges.push(Edge {
@@ -494,13 +569,12 @@ impl<'a> Resolver<'a> {
                 });
             }
         }
-        let mut other_refs = vec![false; unit_count];
         for span in &recorder.value_refs {
             if let Some(target) = lookup(*span) {
                 other_refs[target as usize] = true;
             }
         }
-        let single_use = (0..unit_count)
+        let mut single_use: Vec<bool> = (0..unit_count)
             .map(|unit| {
                 named[unit]
                     && call_sites[unit] == 1
@@ -508,6 +582,7 @@ impl<'a> Resolver<'a> {
                     && recorder.units[unit].flags & EXPORTED == 0
             })
             .collect();
+        exclude_call_cycles(recorder, &edges, &named, &mut single_use);
 
         edges.sort_by_key(|edge| edge.caller);
         let edge_start = group_starts(unit_count, edges.iter().map(|edge| edge.caller));
@@ -553,39 +628,82 @@ impl<'a> Resolver<'a> {
     /// The facts of each named unit, with the index of its function in the
     /// complexity results.
     fn facts(&self) -> Vec<(usize, FunctionSplitFacts)> {
-        let mut seen = vec![NO_UNIT; self.recorder.units.len()];
+        let expanded = self.expand_all();
         let mut out = Vec::new();
         for (index, unit) in self.recorder.units.iter().enumerate() {
             if !self.named[index] {
                 continue;
             }
-            let root = to_u32(index);
-            let expanded = self.expand(root, root, &mut seen);
+            let total = expanded[index];
             out.push((
                 unit.result as usize,
                 FunctionSplitFacts {
                     cognitive: unit.cognitive,
-                    expanded_cognitive: expanded.cognitive,
-                    inlined_helpers: u16::try_from(expanded.helpers).unwrap_or(u16::MAX),
+                    expanded_cognitive: total.cognitive,
+                    inlined_helpers: u16::try_from(total.helpers).unwrap_or(u16::MAX),
                     call_sites: u16::try_from(self.call_sites[index]).unwrap_or(u16::MAX),
+                    single_use: self.single_use[index],
                     writes_to_argument: unit.flags & WRITES_ARGUMENT != 0,
                     writes_to_outer_binding: unit.flags & WRITES_OUTER != 0,
                     status_code_return: unit.flags & STATUS_CODE != 0,
-                    callees: self.callees(root),
+                    callees: self.callees(to_u32(index)),
                 },
             ));
         }
         out
     }
 
-    /// Cognitive total of `unit` with its single-use helpers and its inline
-    /// callbacks read inline. `seen` holds the root of the last walk that
-    /// reached each unit, so a call cycle ends.
-    fn expand(&self, unit: u32, root: u32, seen: &mut [u32]) -> Expanded {
-        if seen[unit as usize] == root {
-            return Expanded::default();
+    /// Cognitive total of each unit with its single-use helpers and its
+    /// inline callbacks read inline.
+    ///
+    /// A single-use helper has one call site and an inline callback has one
+    /// parent, so the inline reads form a forest once
+    /// [`exclude_call_cycles`] ran. Each unit is therefore read one time, and
+    /// an explicit stack keeps a long chain of helpers off the call stack.
+    fn expand_all(&self) -> Vec<Expanded> {
+        let unit_count = self.recorder.units.len();
+        let mut totals = vec![Expanded::default(); unit_count];
+        let mut visited = vec![false; unit_count];
+        let mut stack: Vec<(u32, bool)> = Vec::new();
+        for root in 0..to_u32(unit_count) {
+            if visited[root as usize] {
+                continue;
+            }
+            visited[root as usize] = true;
+            stack.push((root, false));
+            while let Some((unit, children_done)) = stack.pop() {
+                if children_done {
+                    totals[unit as usize] = self.total_of(unit, &totals);
+                    continue;
+                }
+                stack.push((unit, true));
+                let helpers = self
+                    .edges_of(unit)
+                    .iter()
+                    .filter(|edge| self.single_use[edge.target as usize])
+                    .map(|edge| edge.target);
+                let callbacks = self
+                    .children_of(unit)
+                    .iter()
+                    .copied()
+                    .filter(|child| self.is_inline_callback(*child));
+                for inner in helpers.chain(callbacks) {
+                    if !visited[inner as usize] {
+                        visited[inner as usize] = true;
+                        stack.push((inner, false));
+                    }
+                }
+            }
         }
-        seen[unit as usize] = root;
+        totals
+    }
+
+    fn is_inline_callback(&self, unit: u32) -> bool {
+        self.recorder.units[unit as usize].flags & INLINE_ARGUMENT != 0
+    }
+
+    /// The total of `unit` from the finished totals of its inline reads.
+    fn total_of(&self, unit: u32, totals: &[Expanded]) -> Expanded {
         let own = &self.recorder.units[unit as usize];
         let mut total = Expanded {
             cognitive: u32::from(own.cognitive),
@@ -593,20 +711,16 @@ impl<'a> Resolver<'a> {
             helpers: 0,
         };
         for edge in self.edges_of(unit) {
-            if !self.single_use[edge.target as usize] {
-                continue;
+            if self.single_use[edge.target as usize] {
+                total.add(totals[edge.target as usize], edge.nesting);
+                total.helpers = total.helpers.saturating_add(1);
             }
-            let inner = self.expand(edge.target, root, seen);
-            total.add(inner, edge.nesting);
-            total.helpers += 1;
         }
         for child in self.children_of(unit) {
-            let callback = &self.recorder.units[*child as usize];
-            if callback.flags & INLINE_ARGUMENT == 0 {
-                continue;
+            if self.is_inline_callback(*child) {
+                let nesting = self.recorder.units[*child as usize].inline_nesting;
+                total.add(totals[*child as usize], nesting);
             }
-            let inner = self.expand(*child, root, seen);
-            total.add(inner, callback.inline_nesting);
         }
         total
     }
@@ -631,6 +745,60 @@ impl<'a> Resolver<'a> {
         names.sort_unstable();
         names.dedup();
         names.into_iter().map(str::to_owned).collect()
+    }
+}
+
+/// Clear `single_use` for each helper on a call cycle.
+///
+/// The unit that reads a helper inline is the caller of its one call site, or
+/// the parent of a callback. Each unit has at most one such reader, so a walk
+/// along the readers either ends or returns to a unit of the same walk. A
+/// helper on such a cycle has no outside caller, and its total would depend
+/// on the function that the walk started from.
+fn exclude_call_cycles(
+    recorder: &SplitRecorder,
+    edges: &[Edge],
+    named: &[bool],
+    single_use: &mut [bool],
+) {
+    /// Mark of a unit whose walk is complete.
+    const DONE: u32 = NO_UNIT - 1;
+    let unit_count = recorder.units.len();
+    let mut reader = vec![NO_UNIT; unit_count];
+    for (index, unit) in recorder.units.iter().enumerate() {
+        if unit.flags & INLINE_ARGUMENT != 0 && !named[index] {
+            reader[index] = unit.parent;
+        }
+    }
+    for edge in edges {
+        if single_use[edge.target as usize] {
+            reader[edge.target as usize] = edge.caller;
+        }
+    }
+    // The start of the walk that reached each unit first, and `DONE` after
+    // that walk.
+    let mut walk = vec![NO_UNIT; unit_count];
+    for start in 0..to_u32(unit_count) {
+        let mut current = start;
+        while current != NO_UNIT && walk[current as usize] == NO_UNIT {
+            walk[current as usize] = start;
+            current = reader[current as usize];
+        }
+        if current != NO_UNIT && walk[current as usize] == start {
+            let first = current;
+            loop {
+                single_use[current as usize] = false;
+                current = reader[current as usize];
+                if current == first || current == NO_UNIT {
+                    break;
+                }
+            }
+        }
+        let mut current = start;
+        while current != NO_UNIT && walk[current as usize] == start {
+            walk[current as usize] = DONE;
+            current = reader[current as usize];
+        }
     }
 }
 
@@ -698,13 +866,14 @@ fn group_starts(groups: usize, sorted: impl Iterator<Item = u32>) -> Vec<u32> {
     starts
 }
 
-fn binds(bindings: &[Span], name: Span, source: &str) -> bool {
-    let Some(text) = source.get(name.start as usize..name.end as usize) else {
-        return false;
-    };
-    bindings
-        .iter()
-        .any(|binding| source.get(binding.start as usize..binding.end as usize) == Some(text))
+fn slice(source: &str, span: Span) -> Option<&str> {
+    source.get(span.start as usize..span.end as usize)
+}
+
+fn text_digest(text: &str) -> u64 {
+    let mut hasher = FxHasher::default();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The span of `expression` when it is a function with a body.
@@ -752,12 +921,7 @@ fn root_identifier(expression: &Expression<'_>) -> Option<Span> {
             Expression::StaticMemberExpression(member) => &member.object,
             Expression::ComputedMemberExpression(member) => &member.object,
             Expression::PrivateFieldExpression(member) => &member.object,
-            Expression::ChainExpression(chain) => {
-                return chain
-                    .expression
-                    .as_member_expression()
-                    .and_then(|member| root_identifier(member.object()));
-            }
+            Expression::ChainExpression(chain) => chain.expression.as_member_expression()?.object(),
             _ => return None,
         };
     }

@@ -13816,9 +13816,17 @@ security_without_reason: boolean
 export interface ClearedComplexityReport {
 /**
  * The functions whose complexity finding the change cleared, sorted by
- * path and line. Empty when the change cleared none.
+ * path and line. The entries are facts and not findings.
  */
-findings: ClearedComplexity[]
+functions: ClearedComplexity[]
+/**
+ * Number of functions that this list does not describe: a function that
+ * was over the limit on base, has no such finding on head, and has no
+ * facts on one of the revisions. Such a function shares its name with
+ * another function of its file, has no name of its own, or is not in
+ * the file on head.
+ */
+not_compared: number
 /**
  * Threshold of `flat_total`, in percent of the base total. Published so
  * that a consumer can reproduce the flag.
@@ -13836,6 +13844,11 @@ coupled_helper_parameters: number
  * on base, has no such finding on head, and has a lower cognitive score on
  * head. A function that shares its name with another function of the file,
  * on base or on head, is not reported.
+ *
+ * `cognitive` is the score of the function alone. `expanded_cognitive` is
+ * the total with the single-use helpers and the inline callbacks of the
+ * function read inline, which stays comparable when code moves between the
+ * function and its helpers.
  *
  * Every cognitive number here excludes the prop-count and hook-density
  * increments of a React component, so it can be lower than the cognitive
@@ -13911,6 +13924,12 @@ call_sites: number
  * Number of parameters of the helper.
  */
 parameters: number
+/**
+ * The expanded total of the caller reads this helper inline: the file
+ * calls its name one time and has no other reference to its name, its
+ * declaration has no `export` keyword, and it is not on a call cycle.
+ */
+read_inline: boolean
 /**
  * The helper assigns to a member of a parameter, calls a mutating method
  * on a parameter, or passes a parameter as the target of `Object.assign`.

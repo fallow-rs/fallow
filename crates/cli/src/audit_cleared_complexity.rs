@@ -27,7 +27,7 @@ pub fn report(result: &AuditResult) -> Option<ClearedComplexityReport> {
     let head =
         fallow_api::audit_run::split_facts_keys(&health.split_facts_by_file, &health.config.root);
     let report = ClearedComplexityReport::compare(&base.split_facts, &head);
-    (!report.findings.is_empty()).then_some(report)
+    (!report.functions.is_empty()).then_some(report)
 }
 
 /// The score of the function alone.
@@ -38,75 +38,83 @@ fn score_phrase(finding: &ClearedComplexity) -> String {
     )
 }
 
-/// The total with the single-use helpers read inline.
-fn total_phrase(finding: &ClearedComplexity) -> String {
+/// The total counted with the single-use helpers of the function. `None`
+/// when the head total counts no helper: it then repeats the score.
+fn total_phrase(finding: &ClearedComplexity) -> Option<String> {
     let total = finding.expanded_cognitive;
-    if finding.inlined_helpers == 0 {
-        return format!(
-            "{} with no single-use helper to read inline (was {})",
-            total.current, total.previous
-        );
-    }
-    format!(
-        "{} with its {} single-use helper{} read inline (was {})",
-        total.current,
-        finding.inlined_helpers,
-        plural(finding.inlined_helpers as usize),
-        total.previous
-    )
+    (finding.inlined_helpers > 0).then(|| {
+        format!(
+            "{} -> {} counted with its {} single-use helper{}",
+            total.previous,
+            total.current,
+            finding.inlined_helpers,
+            plural(finding.inlined_helpers as usize),
+        )
+    })
 }
+
+/// Helpers that a coupling phrase names before it gives only the count.
+const MAX_NAMED_HELPERS: usize = 3;
+
+/// One coupling fact of a helper, with its verb phrase for one helper and
+/// for several helpers.
+type CouplingFact<'a> = (
+    &'a dyn Fn(&fallow_output::NewHelper) -> bool,
+    String,
+    String,
+);
 
 /// One phrase for each coupling fact that a new helper has.
 fn coupling_phrases(finding: &ClearedComplexity, parameters: u32) -> Vec<String> {
-    let count = |fact: &dyn Fn(&fallow_output::NewHelper) -> bool| {
-        finding
+    let facts: [CouplingFact<'_>; 4] = [
+        (
+            &|helper| helper.parameters >= parameters,
+            format!("takes {parameters} or more parameters"),
+            format!("take {parameters} or more parameters"),
+        ),
+        (
+            &|helper| helper.writes_to_argument,
+            "changes an object it receives".to_string(),
+            "change an object they receive".to_string(),
+        ),
+        (
+            &|helper| helper.writes_to_outer_binding,
+            "changes a variable outside itself".to_string(),
+            "change a variable outside themselves".to_string(),
+        ),
+        (
+            &|helper| helper.status_code_return,
+            "returns two or more different literals".to_string(),
+            "return two or more different literals".to_string(),
+        ),
+    ];
+    let mut phrases = Vec::new();
+    for (fact, one, several) in facts {
+        let names: Vec<&str> = finding
             .new_helpers
             .iter()
             .filter(|helper| fact(helper))
-            .count()
-    };
-    let verb = |count: usize, singular: &'static str, plural: &'static str| {
-        if count == 1 { singular } else { plural }
-    };
-    let mut phrases = Vec::new();
-    let wide = count(&|helper| helper.parameters >= parameters);
-    if wide > 0 {
-        phrases.push(format!(
-            "{wide} new helper{} {} {parameters} or more parameters",
-            plural(wide),
-            verb(wide, "takes", "take"),
-        ));
-    }
-    let argument = count(&|helper| helper.writes_to_argument);
-    if argument > 0 {
-        phrases.push(format!(
-            "{argument} new helper{} {} to an argument",
-            plural(argument),
-            verb(argument, "writes", "write"),
-        ));
-    }
-    let outer = count(&|helper| helper.writes_to_outer_binding);
-    if outer > 0 {
-        phrases.push(format!(
-            "{outer} new helper{} {} to an outer binding",
-            plural(outer),
-            verb(outer, "writes", "write"),
-        ));
-    }
-    let status = count(&|helper| helper.status_code_return);
-    if status > 0 {
-        phrases.push(format!(
-            "{status} new helper{} {} a status code",
-            plural(status),
-            verb(status, "returns", "return"),
-        ));
+            .map(|helper| helper.name.as_str())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        let count = names.len();
+        let verb = if count == 1 { one } else { several };
+        let named = if count <= MAX_NAMED_HELPERS {
+            format!(" ({})", names.join(", "))
+        } else {
+            String::new()
+        };
+        phrases.push(format!("{count} new helper{} {verb}{named}", plural(count)));
     }
     phrases
 }
 
 /// The row of one function in the human audit output.
 fn human_row(finding: &ClearedComplexity, parameters: u32) -> String {
-    let mut facts = vec![score_phrase(finding), total_phrase(finding)];
+    let mut facts = vec![score_phrase(finding)];
+    facts.extend(total_phrase(finding));
     facts.extend(coupling_phrases(finding, parameters));
     format!(
         "  {}:{} {}  {}",
@@ -141,9 +149,9 @@ pub(super) fn print_section(result: &AuditResult, show_headers: bool) {
     }
     super::output::print_audit_section_header(
         show_headers,
-        "── Cleared complexity findings ────────────────────",
+        "── Complexity cleared by this change ──────────────",
     );
-    outln!("  Facts about the change. They are not findings and do not gate.");
+    outln!("  Facts about the change. They are not findings, do not gate, and need no action.");
     for row in rows {
         outln!("{row}");
     }
@@ -165,7 +173,7 @@ fn brief_lines(report: Option<&ClearedComplexityReport>) -> Vec<String> {
     if reportable.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec!["  cleared complexity: facts, not findings".to_string()];
+    let mut lines = vec!["  cleared complexity: facts, no action needed".to_string()];
     for finding in reportable.iter().take(MAX_BRIEF_FUNCTIONS) {
         let location = format!("{}:{}", finding.path, finding.line);
         lines.push(format!(
@@ -174,9 +182,11 @@ fn brief_lines(report: Option<&ClearedComplexityReport>) -> Vec<String> {
             elide_right(&finding.name, 28)
         ));
         lines.push(format!("           {}", score_phrase(finding)));
-        lines.push(format!("           {}", total_phrase(finding)));
-        for phrase in coupling_phrases(finding, report.coupled_helper_parameters) {
-            lines.push(format!("           {phrase}"));
+        for phrase in total_phrase(finding)
+            .into_iter()
+            .chain(coupling_phrases(finding, report.coupled_helper_parameters))
+        {
+            lines.push(format!("           {}", elide_right(&phrase, 68)));
         }
     }
     let remaining = reportable.len().saturating_sub(MAX_BRIEF_FUNCTIONS);
@@ -222,6 +232,7 @@ mod tests {
             writes_to_argument: false,
             writes_to_outer_binding: false,
             status_code_return: false,
+            read_inline: true,
         }
     }
 
@@ -247,7 +258,8 @@ mod tests {
 
     fn report_of(findings: Vec<ClearedComplexity>) -> ClearedComplexityReport {
         ClearedComplexityReport {
-            findings,
+            functions: findings,
+            not_compared: 0,
             flat_total_percent: 90,
             coupled_helper_parameters: 4,
         }
@@ -264,8 +276,8 @@ mod tests {
         assert_eq!(
             human_rows(&report),
             ["  src/parse.ts:12 parse  cognitive 59 -> 12; \
-              60 with its 6 single-use helpers read inline (was 59); \
-              3 new helpers take 4 or more parameters"]
+              59 -> 60 counted with its 6 single-use helpers; \
+              3 new helpers take 4 or more parameters (a, b, c)"]
         );
     }
 
@@ -279,20 +291,31 @@ mod tests {
         assert_eq!(
             coupling_phrases(&finding(vec![writer, outer]), 4),
             [
-                "1 new helper writes to an argument",
-                "1 new helper writes to an outer binding",
-                "1 new helper returns a status code",
+                "1 new helper changes an object it receives (a)",
+                "1 new helper changes a variable outside itself (b)",
+                "1 new helper returns two or more different literals (b)",
             ]
         );
     }
 
     #[test]
-    fn a_total_without_inlined_helpers_says_so() {
+    fn a_total_that_counts_no_helper_is_left_out() {
         let mut shared = finding(vec![helper("a", 4)]);
         shared.inlined_helpers = 0;
+        assert_eq!(total_phrase(&shared), None);
         assert_eq!(
-            total_phrase(&shared),
-            "60 with no single-use helper to read inline (was 59)"
+            human_rows(&report_of(vec![shared])),
+            ["  src/parse.ts:12 parse  cognitive 59 -> 12; \
+              1 new helper takes 4 or more parameters (a)"]
+        );
+    }
+
+    #[test]
+    fn more_than_three_helpers_with_a_fact_get_a_count_and_no_names() {
+        let helpers = ["a", "b", "c", "d"].map(|name| helper(name, 4)).to_vec();
+        assert_eq!(
+            coupling_phrases(&finding(helpers), 4),
+            ["4 new helpers take 4 or more parameters"]
         );
     }
 
@@ -330,7 +353,8 @@ mod tests {
             "undo",
             "revert",
             "restore",
-            "inline it",
+            "inline",
+            "status code",
             "merge",
             "instead",
             "consider",

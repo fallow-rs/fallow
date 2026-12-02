@@ -194,9 +194,9 @@ fn audit_json(dir: &Path, extra: &[&str]) -> serde_json::Value {
     parse_json(&output)
 }
 
-/// The one cleared finding of a run.
+/// The one cleared function of a run.
 fn cleared(json: &serde_json::Value) -> &serde_json::Value {
-    let findings = json["cleared_complexity"]["findings"]
+    let findings = json["cleared_complexity"]["functions"]
         .as_array()
         .unwrap_or_else(|| panic!("no cleared_complexity: {json:#}"));
     assert_eq!(findings.len(), 1, "{json:#}");
@@ -229,6 +229,8 @@ fn a_split_with_a_flat_total_reports_the_same_total_and_the_coupling() {
     assert_eq!(helpers[0]["name"], "readA");
     assert_eq!(helpers[0]["call_sites"], 1);
     assert_eq!(helpers[0]["parameters"], 2);
+    assert_eq!(helpers[0]["read_inline"], true);
+    assert_eq!(json["cleared_complexity"]["not_compared"], 0);
     assert_eq!(
         helpers[0]["writes_to_argument"], true,
         "`out.push` writes to the argument `out`"
@@ -261,8 +263,8 @@ fn a_split_that_removes_nesting_reports_a_lower_total() {
 
     let human = run_fallow_raw(&audit_args(tmp.path(), &["--no-cache"]));
     assert!(
-        !human.stdout.contains("Cleared complexity")
-            && !human.stderr.contains("Cleared complexity"),
+        !human.stdout.contains("Complexity cleared")
+            && !human.stderr.contains("Complexity cleared"),
         "a finding without a true flag has no line:\n{}\n{}",
         human.stdout,
         human.stderr
@@ -281,6 +283,7 @@ fn a_helper_with_two_call_sites_is_not_read_inline() {
     let helper = &finding["new_helpers"][0];
     assert_eq!(helper["name"], "read");
     assert_eq!(helper["call_sites"], 2);
+    assert_eq!(helper["read_inline"], false);
     assert_eq!(helper["writes_to_argument"], true);
     assert_eq!(finding["coupled_helper"], true);
 }
@@ -315,13 +318,13 @@ fn the_human_output_states_the_facts_without_a_verdict() {
     assert!(
         text.contains(
             "src/index.js:1 parse  cognitive 25 -> 5; \
-             25 with its 2 single-use helpers read inline (was 25); \
-             2 new helpers write to an argument"
+             25 -> 25 counted with its 2 single-use helpers; \
+             2 new helpers change an object they receive (readA, readB)"
         ),
         "{text}"
     );
     assert!(
-        text.contains("They are not findings and do not gate."),
+        text.contains("They are not findings, do not gate, and need no action."),
         "{text}"
     );
 }
@@ -336,10 +339,10 @@ fn the_review_brief_carries_the_same_facts() {
     assert!(
         human
             .stderr
-            .contains("cleared complexity: facts, not findings")
+            .contains("cleared complexity: facts, no action needed")
             && human
                 .stderr
-                .contains("25 with its 2 single-use helpers read inline (was 25)"),
+                .contains("25 -> 25 counted with its 2 single-use helpers"),
         "{}",
         human.stderr
     );

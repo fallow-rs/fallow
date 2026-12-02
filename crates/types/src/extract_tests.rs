@@ -1043,3 +1043,32 @@ fn byte_offset_to_line_col_does_not_panic_on_malformed_line_offsets() {
     assert_eq!(byte_offset_to_line_col(&[], 5), (1, 5));
     assert_eq!(byte_offset_to_line_col(&[5, 10], 2), (1, 0));
 }
+
+#[test]
+fn split_facts_of_a_file_drop_a_name_that_repeats_across_script_blocks() {
+    let unit = |name: &str, line: u32| FunctionComplexity {
+        name: name.to_string(),
+        is_private_member: false,
+        context_named: None,
+        line,
+        col: 0,
+        cyclomatic: 1,
+        cognitive: 0,
+        line_count: 1,
+        param_count: 0,
+        react_hook_count: 0,
+        react_jsx_max_depth: 0,
+        react_prop_count: 0,
+        source_hash: None,
+        contributions: Vec::new(),
+        split_facts: Some(Box::default()),
+    };
+    let mut callback = unit("<arrow>", 9);
+    callback.split_facts = None;
+
+    let facts =
+        FileSplitFacts::from_units(&[unit("init", 20), unit("run", 12), unit("init", 3), callback]);
+
+    let names: Vec<&str> = facts.functions.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["run"]);
+}

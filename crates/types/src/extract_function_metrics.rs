@@ -237,15 +237,21 @@ pub struct FunctionSplitFacts {
     /// nesting penalty also gets the nesting depth of its call site.
     ///
     /// A helper is read inline when it has these facts, the file calls its
-    /// name one time, the file has no other reference to its name, and its
-    /// declaration has no `export` keyword. A helper of a helper is read
-    /// inline in the same way. A callback is read inline when it is an
-    /// argument of a call.
+    /// name one time, the file has no other reference to its name, its
+    /// declaration has no `export` keyword, and it is not on a call cycle. A
+    /// helper of a helper is read inline in the same way. A callback is read
+    /// inline when it is an argument of a call.
     pub expanded_cognitive: u32,
     /// Number of helpers that `expanded_cognitive` reads inline.
     pub inlined_helpers: u16,
-    /// Number of calls of the function name in the file.
+    /// Number of calls of the function name in the file. A call `name()`
+    /// counts for a function declaration or a function binding, and a call
+    /// `this.name()` or `object.name()` counts for a class member or an
+    /// object property.
     pub call_sites: u16,
+    /// The expanded total of the one caller of this function reads the
+    /// function inline.
+    pub single_use: bool,
     /// The function assigns to a member of a parameter, calls a mutating
     /// method on a parameter, or passes a parameter as the target of
     /// `Object.assign`.
@@ -299,6 +305,18 @@ impl FileSplitFacts {
                 })
             })
             .collect();
+        // The script blocks of one component file are walked one by one, so
+        // a name that is unique in its block can repeat in the file.
+        let mut seen: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
+        for function in &functions {
+            *seen.entry(function.name.as_str()).or_insert(0) += 1;
+        }
+        let repeated: rustc_hash::FxHashSet<String> = seen
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        functions.retain(|function| !repeated.contains(&function.name));
         functions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
         Self {
             functions,

@@ -799,7 +799,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         } else if let PropertyKey::PrivateIdentifier(private) = &prop.key {
             self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
         }
-        self.split.own_name(prop.value.as_ref());
+        self.split.own_member_name(prop.value.as_ref());
         walk::walk_property_definition(self, prop);
         self.pending_identity = None;
     }
@@ -808,7 +808,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         if let Some(name) = prop.key.static_name() {
             self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
         }
-        self.split.own_name(Some(&prop.value));
+        self.split.own_member_name(Some(&prop.value));
         walk::walk_object_property(self, prop);
         self.pending_identity = None;
     }
@@ -973,13 +973,12 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         ) {
             self.inc_cyclomatic(expr.span, ComplexityContributionKind::LogicalAssignment);
         }
-        self.split.assignment(self.unit(), &expr.left, self.source);
         walk::walk_assignment_expression(self, expr);
     }
 
-    fn visit_update_expression(&mut self, expr: &UpdateExpression<'ast>) {
-        self.split.update(self.unit(), &expr.argument, self.source);
-        walk::walk_update_expression(self, expr);
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'ast>) {
+        self.split.write_target(self.unit(), target, self.source);
+        walk::walk_simple_assignment_target(self, target);
     }
 
     fn visit_new_expression(&mut self, expr: &NewExpression<'ast>) {

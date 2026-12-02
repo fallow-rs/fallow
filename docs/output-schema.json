@@ -41498,12 +41498,16 @@
     "ClearedComplexityReport": {
       "type": "object",
       "properties": {
-        "findings": {
+        "functions": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/ClearedComplexity"
           },
-          "description": "The functions whose complexity finding the change cleared, sorted by\npath and line. Empty when the change cleared none."
+          "description": "The functions whose complexity finding the change cleared, sorted by\npath and line. The entries are facts and not findings."
+        },
+        "not_compared": {
+          "type": "integer",
+          "description": "Number of functions that this list does not describe: a function that\nwas over the limit on base, has no such finding on head, and has no\nfacts on one of the revisions. Such a function shares its name with\nanother function of its file, has no name of its own, or is not in\nthe file on head."
         },
         "flat_total_percent": {
           "type": "integer",
@@ -41515,7 +41519,8 @@
         }
       },
       "required": [
-        "findings",
+        "functions",
+        "not_compared",
         "flat_total_percent",
         "coupled_helper_parameters"
       ],
@@ -41541,7 +41546,7 @@
           "$ref": "#/definitions/ClearedComplexityMetric"
         },
         "expanded_cognitive": {
-          "description": "Cognitive complexity with the single-use helpers and the inline\ncallbacks of the function read inline. A helper is read inline when it\nis in the same file, the file calls its name one time and has no other\nreference to its name, and its declaration has no `export` keyword. An\nincrement of a helper that carries a nesting penalty also gets the\nnesting depth of the call site.",
+          "description": "Cognitive complexity with the single-use helpers and the inline\ncallbacks of the function read inline. `NewHelper::read_inline` gives\nthe conditions for a helper. An increment of a helper that carries a\nnesting penalty also gets the nesting depth of the call site.",
           "$ref": "#/definitions/ClearedComplexityMetric"
         },
         "inlined_helpers": {
@@ -41575,7 +41580,7 @@
         "flat_total",
         "coupled_helper"
       ],
-      "description": "One function whose complexity finding the change cleared.\n\nThe function had a finding over the cyclomatic or the cognitive threshold\non base, has no such finding on head, and has a lower cognitive score on\nhead. A function that shares its name with another function of the file,\non base or on head, is not reported.\n\nEvery cognitive number here excludes the prop-count and hook-density\nincrements of a React component, so it can be lower than the cognitive\nscore that the complexity finding reported."
+      "description": "One function whose complexity finding the change cleared.\n\nThe function had a finding over the cyclomatic or the cognitive threshold\non base, has no such finding on head, and has a lower cognitive score on\nhead. A function that shares its name with another function of the file,\non base or on head, is not reported.\n\n`cognitive` is the score of the function alone. `expanded_cognitive` is\nthe total with the single-use helpers and the inline callbacks of the\nfunction read inline, which stays comparable when code moves between the\nfunction and its helpers.\n\nEvery cognitive number here excludes the prop-count and hook-density\nincrements of a React component, so it can be lower than the cognitive\nscore that the complexity finding reported."
     },
     "ClearedComplexityMetric": {
       "type": "object",
@@ -41614,6 +41619,10 @@
           "type": "integer",
           "description": "Number of parameters of the helper."
         },
+        "read_inline": {
+          "type": "boolean",
+          "description": "The expanded total of the caller reads this helper inline: the file\ncalls its name one time and has no other reference to its name, its\ndeclaration has no `export` keyword, and it is not on a call cycle."
+        },
         "writes_to_argument": {
           "type": "boolean",
           "description": "The helper assigns to a member of a parameter, calls a mutating method\non a parameter, or passes a parameter as the target of `Object.assign`."
@@ -41632,6 +41641,7 @@
         "line",
         "call_sites",
         "parameters",
+        "read_inline",
         "writes_to_argument",
         "writes_to_outer_binding",
         "status_code_return"

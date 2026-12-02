@@ -2673,6 +2673,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                             expanded_cognitive: 41,
                             inlined_helpers: 2,
                             call_sites: 1,
+                            single_use: true,
                             writes_to_argument: true,
                             writes_to_outer_binding: false,
                             status_code_return: true,
