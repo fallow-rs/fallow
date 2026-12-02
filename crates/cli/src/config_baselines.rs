@@ -295,7 +295,7 @@ impl crate::DispatchContext<'_> {
 
     /// The baseline of each request for this run. A config that does not
     /// load gives no config baseline here; the run reports that error.
-    pub(crate) fn effective_baselines<const N: usize>(
+    fn effective_baselines<const N: usize>(
         &self,
         pending: &crate::cli_production::PendingRun,
         requests: [BaselineRequest<'_>; N],
