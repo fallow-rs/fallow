@@ -80,21 +80,22 @@ impl<'de> Deserialize<'de> for ScopedUsedClassMemberRule {
 }
 
 impl ScopedUsedClassMemberRule {
-    /// Whether a class with the given heritage clause is in this rule's scope.
+    /// Whether a class whose resolved project heritage contains `super_classes`
+    /// and `implemented_interfaces` is in this rule's scope.
     ///
     /// An unset `extends` / `implements` filter matches any class; a set
-    /// filter requires exact name equality (`implements` matches when any one
-    /// implemented interface equals it). Both set filters must match.
+    /// filter requires exact name equality anywhere in the resolved heritage
+    /// chain. Both set filters must match.
     #[must_use]
     pub fn matches_heritage(
         &self,
-        super_class: Option<&str>,
+        super_classes: &[String],
         implemented_interfaces: &[String],
     ) -> bool {
         let extends_matches = self
             .extends
             .as_deref()
-            .is_none_or(|expected| super_class == Some(expected));
+            .is_none_or(|expected| super_classes.iter().any(|name| name == expected));
         let implements_matches = self
             .implements
             .as_deref()
@@ -139,11 +140,30 @@ mod tests {
         };
 
         assert!(rule.matches_heritage(
-            Some("BaseCommand"),
+            &["BaseCommand".to_string()],
             &["Runnable".to_string(), "Disposable".to_string()]
         ));
-        assert!(!rule.matches_heritage(Some("OtherBase"), &["Runnable".to_string()]));
-        assert!(!rule.matches_heritage(Some("BaseCommand"), &["Other".to_string()]));
+        assert!(!rule.matches_heritage(&["OtherBase".to_string()], &["Runnable".to_string()]));
+        assert!(!rule.matches_heritage(&["BaseCommand".to_string()], &["Other".to_string()]));
+    }
+
+    #[test]
+    fn scoped_rule_matches_heritage_chain_across_ancestors() {
+        let rule = ScopedUsedClassMemberRule {
+            extends: Some("BaseCommand".to_string()),
+            implements: Some("Runnable".to_string()),
+            members: vec!["execute".to_string()],
+        };
+
+        assert!(rule.matches_heritage(
+            &["IntermediateCommand".to_string(), "BaseCommand".to_string()],
+            &["Disposable".to_string(), "Runnable".to_string()],
+        ));
+        assert!(!rule.matches_heritage(
+            &["IntermediateCommand".to_string()],
+            &["Runnable".to_string()],
+        ));
+        assert!(!rule.matches_heritage(&["BaseCommand".to_string()], &["Disposable".to_string()]));
     }
 
     #[test]
