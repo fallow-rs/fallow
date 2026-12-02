@@ -124,13 +124,29 @@ fn read_command_lines(path: &Path) -> Option<CommandLines> {
     Some(script_file_commands(&String::from_utf8_lossy(&bytes)).into())
 }
 
+/// Analyze each of `commands` and the project-local shell helpers it runs
+/// into `result`. The commands share one [`HelperRoots`].
+pub(super) fn accumulate_commands<'a>(
+    commands: impl IntoIterator<Item = &'a String>,
+    root: &Path,
+    bin_map: &FxHashMap<String, String>,
+    context: &ScriptCommandContext<'_>,
+    result: &mut ScriptAnalysis,
+) {
+    let roots = helper_roots(root, context);
+    for command in commands {
+        accumulate_command_and_helpers(command, root, bin_map, context, roots.as_ref(), result);
+    }
+}
+
 /// Analyze `command` into `result`, then read and analyze the project-local
 /// shell helpers that it runs.
-pub(super) fn accumulate_command_and_helpers(
+fn accumulate_command_and_helpers(
     command: &str,
     root: &Path,
     bin_map: &FxHashMap<String, String>,
     context: &ScriptCommandContext<'_>,
+    roots: Option<&HelperRoots>,
     result: &mut ScriptAnalysis,
 ) {
     let parsed = parse_script_with_context(command, root, bin_map, context);
@@ -140,7 +156,7 @@ pub(super) fn accumulate_command_and_helpers(
         .workspaces
         .as_deref()
         .map_or(&local_files, |workspaces| workspaces.shell_helpers());
-    let walk = HelperWalk::new(root, bin_map, context, files);
+    let walk = roots.map(|roots| HelperWalk::new(root, bin_map, context, files, roots));
     let helpers: Vec<PathBuf> = match &walk {
         Some(walk) if !changes_directory(command) => parsed
             .iter()
@@ -175,33 +191,51 @@ struct HelperWalk<'a, 'c> {
     visited: FxHashMap<(PathBuf, PathBuf), usize>,
 }
 
+/// The canonical project root and the canonical directory of the commands
+/// of one script analysis. The commands of one analysis share them, so the
+/// analysis resolves them once and not once for each command.
+struct HelperRoots {
+    project_root: PathBuf,
+    base: PathBuf,
+}
+
+/// The [`HelperRoots`] of the commands that `context` analyzes in `root`.
+/// `None` when the helper walk does not apply: the directory of the commands
+/// is unknown, or it does not resolve inside the project root.
+fn helper_roots(root: &Path, context: &ScriptCommandContext<'_>) -> Option<HelperRoots> {
+    let project_root = context
+        .scripts
+        .workspaces
+        .as_deref()
+        .and_then(|workspaces| workspaces.shell_helpers().project_root.clone())
+        .or_else(|| root.canonicalize().ok())?;
+    let dir = match &context.scripts.helper_base {
+        HelperBase::Package => context.scripts.package_dir.as_str(),
+        HelperBase::Directory(dir) => dir.as_str(),
+        HelperBase::Unknown => return None,
+    };
+    let base = canonical_inside(&project_root, &project_root.join(dir))?;
+    Some(HelperRoots { project_root, base })
+}
+
 impl<'a, 'c> HelperWalk<'a, 'c> {
     fn new(
         root: &'a Path,
         bin_map: &'a FxHashMap<String, String>,
         context: &'a ScriptCommandContext<'c>,
         files: &'a ShellHelperFiles,
-    ) -> Option<Self> {
-        let project_root = files
-            .project_root
-            .clone()
-            .or_else(|| root.canonicalize().ok())?;
-        let dir = match &context.scripts.helper_base {
-            HelperBase::Package => context.scripts.package_dir.as_str(),
-            HelperBase::Directory(dir) => dir.as_str(),
-            HelperBase::Unknown => return None,
-        };
-        let base = canonical_inside(&project_root, &project_root.join(dir))?;
-        Some(Self {
+        roots: &HelperRoots,
+    ) -> Self {
+        Self {
             root,
             bin_map,
             context,
             files,
-            project_root,
-            base,
+            project_root: roots.project_root.clone(),
+            base: roots.base.clone(),
             stack: Vec::new(),
             visited: FxHashMap::default(),
-        })
+        }
     }
 
     /// Analyze the commands of `helper`, which runs in `cwd`.
