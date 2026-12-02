@@ -648,11 +648,6 @@ fn factory_call_member_accesses(resolved: &ResolvedModule) -> Vec<FactoryCallMem
     view.factory_call_member_accesses()
 }
 
-fn factory_fn_member_accesses(resolved: &ResolvedModule) -> Vec<FactoryFnMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.factory_fn_member_accesses()
-}
-
 fn factory_fn_whole_objects(resolved: &ResolvedModule) -> Vec<FactoryFnWholeObjectFact> {
     let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
     view.factory_fn_whole_objects()
