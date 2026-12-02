@@ -23305,6 +23305,13 @@ failure_kind?: (MutantFailureKind | null)
  * The first line of the reason of a `runtime_error` run.
  */
 detail?: (string | null)
+/**
+ * True when the watchdog stopped this run before the runner gave a
+ * result. A test timeout of the runner leaves it false. A hang and
+ * high host load can both cause a watchdog stop. Only a retried
+ * mutant has `attempts`, so a mutant with no retry has no marker.
+ */
+watchdog?: boolean
 }
 /**
  * The replay of a recorded input against a survived or uncovered mutant,

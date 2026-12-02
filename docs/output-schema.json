@@ -36401,6 +36401,10 @@
             "null"
           ],
           "description": "The first line of the reason of a `runtime_error` run."
+        },
+        "watchdog": {
+          "type": "boolean",
+          "description": "True when the watchdog stopped this run before the runner gave a\nresult. A test timeout of the runner leaves it false. A hang and\nhigh host load can both cause a watchdog stop. Only a retried\nmutant has `attempts`, so a mutant with no retry has no marker."
         }
       },
       "required": [

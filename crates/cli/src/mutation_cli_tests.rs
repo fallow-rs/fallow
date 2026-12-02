@@ -2728,3 +2728,6 @@ mod time_cap;
 
 #[path = "mutation_cli_reach_tests.rs"]
 mod reach_line;
+
+#[path = "mutation_cli_watchdog_tests.rs"]
+mod watchdog_note;

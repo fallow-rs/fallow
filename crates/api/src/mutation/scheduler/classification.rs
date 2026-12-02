@@ -101,6 +101,7 @@ pub(super) fn attempt_record(attempt: &Attempt) -> MutantAttempt {
         killed_by: attempt.killed_by.clone(),
         failure_kind: attempt.failure_kind,
         detail,
+        watchdog: attempt.no_result,
     }
 }
 

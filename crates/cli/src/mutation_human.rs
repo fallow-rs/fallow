@@ -797,6 +797,9 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
             ),
         };
     }
+    if let Some(line) = watchdog_line(report) {
+        out.push_str(&line);
+    }
     if let Some(cache) = report.cache.as_ref() {
         let _ = cache_line(out, cache);
         if let Some(line) = cache.reach_selection.as_ref().and_then(reach_line) {
@@ -812,6 +815,37 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
     if report.retry_scope.is_some() {
         out.push_str(NARROW_RETRY_NOTE);
     }
+}
+
+/// The line of a run with `timeout` mutants that the watchdog stopped in
+/// each run, also in the retry with the doubled window. High host load can
+/// cause that as well as a hang (issue #5561). No line when there is none.
+fn watchdog_line(report: &MutationReport) -> Option<String> {
+    let count = report
+        .mutants
+        .iter()
+        .filter(|mutant| {
+            mutant.status == MutantStatus::Timeout
+                && !mutant.attempts.is_empty()
+                && mutant.attempts.iter().all(|attempt| attempt.watchdog)
+        })
+        .count();
+    let parallel = report
+        .runner
+        .as_ref()
+        .is_some_and(|runner| runner.concurrency > 1);
+    (count > 0).then(|| {
+        format!(
+            "Watchdog: {count} {} no result before the watchdog in each run. High host load can cause this. Run again {} to confirm {}.\n",
+            plural(count, "timeout got", "timeouts got"),
+            if parallel {
+                "with a lower --concurrency"
+            } else {
+                "on a host with less load"
+            },
+            if count == 1 { "it" } else { "them" }
+        )
+    })
 }
 
 /// The note of a run that confirmed each survivor with the tests of its

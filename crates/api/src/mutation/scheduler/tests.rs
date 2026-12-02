@@ -1059,6 +1059,7 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 killed_by: None,
                 failure_kind: Some(MutantFailureKind::Timeout),
                 detail: None,
+                watchdog: true,
             },
             MutantAttempt {
                 status: MutantStatus::Survived,
@@ -1068,6 +1069,7 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 killed_by: None,
                 failure_kind: None,
                 detail: None,
+                watchdog: false,
             },
         ]
     );
@@ -1082,6 +1084,7 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 killed_by: None,
                 failure_kind: None,
                 detail: None,
+                watchdog: false,
             },
             MutantAttempt {
                 status: MutantStatus::Killed,
@@ -1091,6 +1094,7 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 killed_by: Some(tid("t1")),
                 failure_kind: Some(MutantFailureKind::Assertion),
                 detail: None,
+                watchdog: false,
             },
         ]
     );
@@ -1113,6 +1117,7 @@ fn a_timeout_from_the_companion_keeps_its_failure_kind() {
             killed_by: None,
             failure_kind: Some(MutantFailureKind::Timeout),
             detail: None,
+            watchdog: false,
         }),
         "a runner timeout carries the duration of the run result"
     );
