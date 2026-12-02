@@ -10,11 +10,11 @@ use fallow_api::{
     serialize_architecture_programmatic_json,
 };
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 
 use super::{
     api_runtime::{
-        call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
+        call_cancellation, run_api_blocking, shared_params, typed_tool_result,
         workspace_patterns_from_param,
     },
     fallback_policy::{baseline_requested, filled, grouped_requested},
@@ -43,12 +43,12 @@ pub async fn run_architecture(
     let result = run_api_blocking("check_architecture", cancellation, move || {
         run_api_architecture(&options).and_then(serialize_architecture_programmatic_json)
     })
-    .await?
-    .map_or_else(
-        |err| CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
-        |value| json_success("check_architecture", &value),
-    );
-    Ok(result)
+    .await?;
+    if let Some(result) = typed_tool_result("check_architecture", result) {
+        return Ok(result);
+    }
+    let args = build_architecture_args(&params);
+    run_tool(binary, "check_architecture", &args).await
 }
 
 /// Build CLI arguments for the `check_architecture` tool.
@@ -139,6 +139,8 @@ pub(super) fn architecture_options_from_params(
 
 #[cfg(test)]
 mod tests {
+    use rmcp::model::ContentBlock;
+
     use super::*;
 
     /// The typed route reports only an explicit selector, and the root
@@ -268,6 +270,23 @@ mod tests {
         );
         assert!(options.boundaries && !options.cycles && !options.policy);
         assert!(options.analysis.explain);
+    }
+
+    /// `baselines.deadCode` makes `fallow architecture` hide the findings of
+    /// that file. The typed route does not apply it, so the tool runs the CLI.
+    #[tokio::test]
+    async fn config_dead_code_baseline_falls_back_to_the_cli() {
+        use super::super::api_runtime::{
+            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, baselines_config_project,
+        };
+        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
+        let params = ArchitectureParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..ArchitectureParams::default()
+        };
+        assert!(!requires_cli_fallback(&params));
+        assert_cli_fallback_ran(run_architecture(MISSING_FALLBACK_BINARY, params).await);
     }
 }
 

@@ -89,6 +89,7 @@ mod combined_coverage_tests;
 mod combined_health_duplication_tests;
 mod command_production_rule_tests;
 mod complexity_gate_tests;
+mod config_baselines_tests;
 mod config_load_cli_tests;
 mod config_pattern_parity_tests;
 mod config_resolved_tests;

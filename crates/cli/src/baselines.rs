@@ -50,25 +50,19 @@ impl BaselineTargets {
 /// The files to prune: each flag wins over the config key of that kind.
 pub fn prune_targets(
     root: &Path,
-    audit: &fallow_config::AuditConfig,
+    keys: crate::config_baselines::BaselineConfigKeys<'_>,
     [dead_code, health, dupes]: [&Option<PathBuf>; 3],
 ) -> BaselineTargets {
+    let target = |flag: &Option<PathBuf>, kind| {
+        flag.as_deref().map_or_else(
+            || crate::config_baselines::configured_baseline(root, kind, keys),
+            |flag| crate::resolve_audit_baseline_path(root, Some(flag), None),
+        )
+    };
     BaselineTargets {
-        dead_code: crate::resolve_audit_baseline_path(
-            root,
-            dead_code.as_deref(),
-            audit.dead_code_baseline.as_deref(),
-        ),
-        health: crate::resolve_audit_baseline_path(
-            root,
-            health.as_deref(),
-            audit.health_baseline.as_deref(),
-        ),
-        dupes: crate::resolve_audit_baseline_path(
-            root,
-            dupes.as_deref(),
-            audit.dupes_baseline.as_deref(),
-        ),
+        dead_code: target(dead_code, BaselineKind::DeadCode),
+        health: target(health, BaselineKind::Health),
+        dupes: target(dupes, BaselineKind::Dupes),
     }
 }
 

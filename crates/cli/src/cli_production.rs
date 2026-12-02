@@ -207,6 +207,11 @@ pub struct PendingRun {
 }
 
 impl PendingRun {
+    /// The resolved config, when the run resolved.
+    pub(crate) fn config(&self) -> Option<&fallow_config::FallowConfig> {
+        self.result.as_ref().ok().map(ResolvedRun::config)
+    }
+
     const fn new(result: Result<ResolvedRun, ResolveError>) -> Self {
         Self {
             result,

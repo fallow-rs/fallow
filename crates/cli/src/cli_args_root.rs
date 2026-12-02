@@ -294,6 +294,19 @@ pub struct Cli {
     )]
     pub save_baseline: Option<PathBuf>,
 
+    /// Ignore the baseline files that the `baselines` config section names
+    /// (and `audit.*Baseline` on `fallow audit`) for this run, so the report
+    /// shows every finding. A baseline file flag cannot be given together
+    /// with it. Not the same as `--no-package-baselines`, which ignores the
+    /// per-package Git refs of `workspaces.changedSince`
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        help_heading = "Baselines"
+    )]
+    pub no_baseline: bool,
+
     /// Production mode: exclude test/story/dev files, only start/build scripts,
     /// report type-only dependencies
     #[arg(long, global = true, help_heading = "Scope")]

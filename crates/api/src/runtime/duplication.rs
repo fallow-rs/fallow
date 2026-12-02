@@ -34,6 +34,14 @@ pub fn run_duplication(
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let run = resolve_programmatic_run(&options.analysis, &ProgrammaticEntry::Duplication)?;
+        super::config_baselines::reject_config_baselines(
+            &run.config().baselines,
+            super::config_baselines::BaselineReaders {
+                dead_code: false,
+                health: false,
+                dupes: true,
+            },
+        )?;
         run_duplication_inner(options, &resolved, &run, true)
     })
 }

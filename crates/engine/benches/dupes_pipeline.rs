@@ -66,6 +66,7 @@ fn make_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         overrides: vec![],
         regression: None,
         audit: fallow_config::AuditConfig::default(),
+        baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
         public_packages: vec![],
         flags: fallow_config::FlagsConfig::default(),

@@ -40,31 +40,62 @@ pub(super) fn resolve_audit_inputs(
     let analyses = audit_selection(plan, args, duplicates_off_in_config);
     // A skipped sub-analysis reads no baseline. An explicit flag for one is a
     // mistake; a configured one is dropped so the baseline gates do not see it.
-    let baseline = |enabled: bool, flag: &str, cli_path: Option<&Path>, cfg_path: Option<&str>| {
+    let keys = crate::config_baselines::BaselineConfigKeys {
+        baselines: &config.baselines,
+        audit: Some(&audit_cfg),
+    };
+    let baseline = |enabled: bool,
+                    kind: fallow_engine::baseline::BaselineKind,
+                    flag_name: &'static str,
+                    flag: Option<&Path>| {
         if enabled {
-            return Ok(resolve_audit_baseline_path(root, cli_path, cfg_path));
+            let request = crate::config_baselines::BaselineRequest {
+                kind,
+                flag_name,
+                flag,
+                skip_config: false,
+            };
+            return crate::config_baselines::effective_baseline(
+                root,
+                request,
+                dispatch.cli.no_baseline,
+                keys,
+            )
+            .map(|baseline| {
+                baseline.and_then(|baseline| {
+                    resolve_audit_baseline_path(root, Some(&baseline.path), None)
+                })
+            })
+            .map_err(|message| emit_input_error(&message, output));
         }
-        if cli_path.is_some() {
+        if flag.is_some() {
             return Err(emit_input_error(
                 &format!(
-                    "{flag} has no effect: this audit skips that sub-analysis (--only, --skip or the audit config)"
+                    "{flag_name} has no effect: this audit skips that sub-analysis (--only, --skip or the audit config)"
                 ),
                 output,
             ));
         }
         Ok(None)
     };
+    if !dispatch.quiet {
+        for warning in
+            crate::config_baselines::conflicting_audit_keys(&config.baselines, &audit_cfg)
+        {
+            eprintln!("warning: {warning}");
+        }
+    }
     let resolved_dead_code_baseline = baseline(
         analyses.dead_code,
+        fallow_engine::baseline::BaselineKind::DeadCode,
         "--dead-code-baseline",
         args.dead_code_baseline.as_deref(),
-        audit_cfg.dead_code_baseline.as_deref(),
     )?;
     let resolved_health_baseline = baseline(
         analyses.health,
+        fallow_engine::baseline::BaselineKind::Health,
         "--health-baseline",
         args.health_baseline.as_deref(),
-        audit_cfg.health_baseline.as_deref(),
     )?;
     // `duplicates.enabled: false` alone turns the sub-analysis off here. A
     // `--dupes-baseline` flag is then no mistake of this command line: the
@@ -76,11 +107,11 @@ pub(super) fn resolve_audit_inputs(
     }
     let resolved_dupes_baseline = baseline(
         analyses.dupes,
+        fallow_engine::baseline::BaselineKind::Dupes,
         "--dupes-baseline",
         args.dupes_baseline
             .as_deref()
             .filter(|_| !dupes_off_by_duplicates_enabled),
-        audit_cfg.dupes_baseline.as_deref(),
     )?;
     let coverage_inputs = resolve_coverage_inputs(
         args.coverage.as_deref(),

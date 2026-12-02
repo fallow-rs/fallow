@@ -316,7 +316,7 @@ When the config sets `health.thresholdOverrides`, audit complexity findings use 
     ToolGuideSection {
         topic: "baselines",
         summary: "How saved baselines keep old issues out of the verdict.",
-        detail: r"Set dead_code_baseline, health_baseline, and dupes_baseline to the baseline files that `fallow dead-code|health|dupes --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` config keys apply, as in `fallow audit`. A parameter wins over the config key.
+        detail: r"Set dead_code_baseline, health_baseline, and dupes_baseline to the baseline files that `fallow dead-code|health|dupes --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `baselines.deadCode`, `baselines.health`, and `baselines.dupes` config keys apply, then the older `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` keys, as in `fallow audit`. A parameter wins over the config key.
 
 Set include_entry_exports=true to also report unused exports in entry files. This finds typos in framework exports, such as `meatdata` for `metadata`. The flag ORs with the `includeEntryExports` config value. explain_skipped only changes the human-format note about skipped default ignores; MCP JSON responses do not change.",
     },

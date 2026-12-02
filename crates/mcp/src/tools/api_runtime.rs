@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use fallow_api::run::{EnvSnapshot, EnvVar};
 use fallow_api::{
-    AUDIT_CONFIG_BASELINE_UNSUPPORTED, AnalysisOptions, CoverageInputs, ProgrammaticError,
-    TYPE_AWARE_CONFIG_UNSUPPORTED, load_health_config, resolve_coverage_inputs,
+    AUDIT_CONFIG_BASELINE_UNSUPPORTED, AnalysisOptions, CONFIG_BASELINE_UNSUPPORTED,
+    CoverageInputs, ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED, load_health_config,
+    resolve_coverage_inputs,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -331,11 +332,16 @@ pub(super) fn typed_type_aware(param: Option<bool>) -> fallow_api::TypeAwareOpti
 
 /// The typed route refused a run that only the CLI reproduces: the
 /// environment or the project config turns on type-aware analysis, or the
-/// config sets an `audit` baseline key. The tool then runs the CLI.
+/// config sets a `baselines` or an `audit` baseline key. The tool then runs
+/// the CLI.
 pub(super) fn typed_error_needs_cli(error: &ProgrammaticError) -> bool {
     matches!(
         error.code.as_deref(),
-        Some(TYPE_AWARE_CONFIG_UNSUPPORTED | AUDIT_CONFIG_BASELINE_UNSUPPORTED)
+        Some(
+            TYPE_AWARE_CONFIG_UNSUPPORTED
+                | AUDIT_CONFIG_BASELINE_UNSUPPORTED
+                | CONFIG_BASELINE_UNSUPPORTED
+        )
     )
 }
 
@@ -398,6 +404,26 @@ pub(super) fn assert_cli_fallback_ran(result: Result<CallToolResult, McpError>) 
 }
 
 /// Write a project config that turns on type-aware analysis.
+/// A project whose config holds the `baselines` section `baselines`.
+#[cfg(test)]
+pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
+    let project = tempfile::tempdir().expect("project");
+    std::fs::write(
+        project.path().join("package.json"),
+        r#"{"name":"fixture","type":"module","main":"src/index.ts"}"#,
+    )
+    .expect("write package");
+    std::fs::create_dir(project.path().join("src")).expect("create src");
+    std::fs::write(project.path().join("src/index.ts"), "export const a = 1;\n")
+        .expect("write source");
+    std::fs::write(
+        project.path().join(".fallowrc.json"),
+        format!(r#"{{"baselines":{baselines}}}"#),
+    )
+    .expect("write config");
+    project
+}
+
 #[cfg(test)]
 pub(super) fn write_type_aware_config(root: &std::path::Path, config: &str) {
     std::fs::write(root.join(".fallowrc.json"), config).expect("write type-aware config");

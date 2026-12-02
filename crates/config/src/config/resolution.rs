@@ -437,6 +437,7 @@ const NON_DETECTION_CONFIG_KEYS: &[&str] = &[
     "codeowners",
     "regression",
     "audit",
+    "baselines",
     "failOnParseError",
     "cache",
 ];

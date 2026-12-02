@@ -922,6 +922,27 @@ mod tests {
         assert!(args.contains(&"--no-type-aware".to_string()), "{args:?}");
         assert!(!args.contains(&"--type-aware".to_string()), "{args:?}");
     }
+
+    /// `baselines.deadCode` makes `fallow dead-code` hide the findings of
+    /// that file. The typed route does not apply it, so the tool runs the CLI
+    /// for every family.
+    #[tokio::test]
+    async fn config_dead_code_baseline_falls_back_to_the_cli() {
+        use super::super::api_runtime::{
+            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, baselines_config_project,
+        };
+        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
+
+        for issue_types in [None, Some(vec!["circular-deps".to_string()])] {
+            let params = AnalyzeParams {
+                root: Some(project.path().display().to_string()),
+                issue_types,
+                no_cache: Some(true),
+                ..AnalyzeParams::default()
+            };
+            assert_cli_fallback_ran(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+        }
+    }
 }
 
 #[cfg(test)]

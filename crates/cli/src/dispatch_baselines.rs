@@ -41,14 +41,24 @@ pub(super) fn dispatch_baselines_command(
         Err(code) => return code,
     };
     let config = run.config();
+    if !dispatch.quiet {
+        for warning in
+            crate::config_baselines::conflicting_audit_keys(&config.baselines, &config.audit)
+        {
+            eprintln!("warning: {warning}");
+        }
+    }
     let targets = baselines::prune_targets(
         root,
-        &config.audit,
+        crate::config_baselines::BaselineConfigKeys {
+            baselines: &config.baselines,
+            audit: Some(&config.audit),
+        },
         [dead_code_baseline, health_baseline, dupes_baseline],
     );
     if targets.dead_code.is_none() && targets.health.is_none() && targets.dupes.is_none() {
         return emit_input_error(
-            "no baseline to prune. Set `audit.deadCodeBaseline`, `audit.healthBaseline` or `audit.dupesBaseline` in the config, or pass --dead-code-baseline, --health-baseline or --dupes-baseline",
+            "no baseline to prune. Set `baselines.deadCode`, `baselines.health` or `baselines.dupes` in the config, or pass --dead-code-baseline, --health-baseline or --dupes-baseline",
             output,
         );
     }

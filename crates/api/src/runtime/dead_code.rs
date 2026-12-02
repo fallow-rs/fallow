@@ -68,8 +68,25 @@ pub fn run_dead_code_with_baseline(
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let run = resolve_dead_code_run_refusing_type_aware(options, &resolved)?;
+        reject_config_dead_code_baseline(&run, baseline.is_none())?;
         run_dead_code_in_context(options, baseline, &resolved, &run)
     })
+}
+
+/// Refuse `baselines.deadCode` when the caller passed no baseline: `fallow
+/// dead-code` and `fallow architecture` apply that key.
+fn reject_config_dead_code_baseline(
+    run: &ResolvedRun,
+    reads_config: bool,
+) -> ProgrammaticResult<()> {
+    super::config_baselines::reject_config_baselines(
+        &run.config().baselines,
+        super::config_baselines::BaselineReaders {
+            dead_code: reads_config,
+            health: false,
+            dupes: false,
+        },
+    )
 }
 
 /// The run of a dead-code route, with the `include_entry_exports` option of
@@ -306,6 +323,7 @@ pub fn run_architecture(
         let start = Instant::now();
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let run = resolve_dead_code_run(&dead_code, &ProgrammaticEntry::DeadCode)?;
+        reject_config_dead_code_baseline(&run, true)?;
         let session = load_dead_code_session(&dead_code, &resolved, &run)?;
         resolve_package_map_before_analysis(&resolved, &session)?;
         let mut output = run_dead_code_with_changed_files(
@@ -354,6 +372,7 @@ fn run_dead_code_inner(
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
     let run = resolve_dead_code_run_refusing_type_aware(options, resolved)?;
+    reject_config_dead_code_baseline(&run, true)?;
     let session = load_dead_code_session(options, resolved, &run)?;
     resolve_package_map_before_analysis(resolved, &session)?;
     run_dead_code_with_session(options, resolved, &session, None, post_filter, start)
