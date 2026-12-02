@@ -49,6 +49,7 @@ mod route_tree;
 mod security;
 mod semantic_scope;
 mod server_only;
+mod setup_detect;
 mod test_only_export_detector;
 use parallel_detector_results::collect_parallel_dead_code_detector_results;
 mod thin_wrapper;
@@ -128,6 +129,7 @@ use re_export_cycles::find_re_export_cycles;
 use react_intel::compute_react_component_intel;
 use render_fan_in::compute_render_fan_in;
 use route_collision::find_route_collisions;
+use setup_detect::{SetupAndDetectInput, build_dead_code_run_context, run_setup_and_detect};
 use unprovided_inject::{UnprovidedInjectInput, find_unprovided_injects};
 use unrendered_component::{
     LitUnrenderedInput, find_unrendered_angular_components, find_unrendered_components,
@@ -614,42 +616,6 @@ fn run_export_usages_collector(
     }
 }
 
-struct DeadCodeRunContext<'a> {
-    suppressions: SuppressionContext<'a>,
-    line_offsets_by_file: LineOffsetsMap<'a>,
-    pkg: Option<PackageJson>,
-    public_api_entry_points: FxHashSet<FileId>,
-    declared_deps: FxHashSet<String>,
-}
-
-fn build_dead_code_run_context<'a>(
-    graph: &'a ModuleGraph,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    modules: &'a [ModuleInfo],
-) -> DeadCodeRunContext<'a> {
-    let suppressions = SuppressionContext::new(modules);
-    let line_offsets_by_file: LineOffsetsMap<'a> = modules
-        .iter()
-        .filter(|m| !m.line_offsets.is_empty())
-        .map(|m| (m.file_id, m.line_offsets.as_slice()))
-        .collect();
-
-    let pkg = fallow_config::load_dir_package_json(&config.root);
-    let public_api_entry_points =
-        public_api_package_entry_points(graph, config, pkg.as_ref(), workspaces);
-    let declared_deps =
-        package_json_utils::collect_declared_dependency_names(config, pkg.as_ref(), workspaces);
-
-    DeadCodeRunContext {
-        suppressions,
-        line_offsets_by_file,
-        pkg,
-        public_api_entry_points,
-        declared_deps,
-    }
-}
-
 /// Find all dead code, with optional resolved module data, plugin context, and workspace info.
 #[expect(
     clippy::too_many_arguments,
@@ -687,7 +653,7 @@ pub(crate) fn find_dead_code_full(
     let run_context = build_dead_code_run_context(graph, config, workspaces, modules);
     let class_member_rules = ClassMemberRules::new(config, plugin_result);
 
-    let mut results = run_setup_and_detect(&SetupAndDetectInput {
+    let detect_input = SetupAndDetectInput {
         graph,
         config,
         resolved_modules,
@@ -702,6 +668,16 @@ pub(crate) fn find_dead_code_full(
         class_member_rules: &class_member_rules,
         collect_usages,
         excluded,
+    };
+    // The override read parses the lockfile, which can take tens of
+    // milliseconds, so a pool worker runs it beside the detectors. The
+    // detectors stay on this thread, as they record diagnostics.
+    let mut override_read = None;
+    let mut results = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| {
+            override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
+        });
+        run_setup_and_detect(&detect_input)
     });
 
     populate_post_detection_findings(&mut PostDetectionInput {
@@ -718,6 +694,7 @@ pub(crate) fn find_dead_code_full(
         plugin_result,
         collect_usages,
         excluded,
+        override_read,
         results: &mut results,
     });
     public_packages::record_candidate_diagnostics(graph, config, workspaces, &results);
@@ -740,126 +717,6 @@ pub(crate) fn find_dead_code_full(
     results
 }
 
-/// Inputs to the dead-code setup-and-detect phase: the pre-run-shared context
-/// plus the raw plugin result the iconify augmentation may extend.
-struct SetupAndDetectInput<'a, 'm> {
-    graph: &'a ModuleGraph,
-    config: &'a ResolvedConfig,
-    resolved_modules: &'a [ResolvedModule],
-    plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
-    workspaces: &'a [fallow_config::WorkspaceInfo],
-    modules: &'a [ModuleInfo],
-    suppressions: &'a SuppressionContext<'m>,
-    line_offsets_by_file: &'a LineOffsetsMap<'m>,
-    pkg: Option<&'a PackageJson>,
-    public_api_entry_points: &'a FxHashSet<FileId>,
-    declared_deps: &'a FxHashSet<String>,
-    class_member_rules: &'a ClassMemberRules,
-    collect_usages: bool,
-    /// Production-mode files that take no part; they credit no package.
-    excluded: &'a FxHashSet<FileId>,
-}
-
-/// Build the plugin result augmented with Iconify, inline loader and default
-/// JSX runtime packages, derive plugin-backed slices, then run the parallel
-/// dead-code detectors.
-/// Extracted from `find_dead_code_full` to keep that orchestrator's body as
-/// setup -> detect -> populate.
-fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> AnalysisResults {
-    let credit_modules = || {
-        input
-            .modules
-            .iter()
-            .filter(|m| !input.excluded.contains(&m.file_id))
-    };
-    let iconify_referenced = iconify::collect_iconify_referenced_deps(input);
-    let loader_referenced =
-        inline_loaders::collect_inline_loader_referenced_deps(input.resolved_modules, input.graph);
-    let implicit_referenced = jsx_runtime_credits::collect_implicit_package_credits(
-        input.plugin_result,
-        credit_modules(),
-        input.graph,
-        &input.config.root,
-        input.workspaces,
-    );
-    let runtime_remotes = collect_federation_runtime_remotes(input);
-    let augmented_plugin_result;
-    let plugin_result = if iconify_referenced.is_empty()
-        && loader_referenced.is_empty()
-        && implicit_referenced.is_empty()
-        && runtime_remotes.is_empty()
-    {
-        input.plugin_result
-    } else {
-        let mut owned = input.plugin_result.cloned().unwrap_or_default();
-        owned.referenced_dependencies.extend(iconify_referenced);
-        owned.referenced_dependencies.extend(loader_referenced);
-        owned
-            .package_referenced_dependencies
-            .extend(implicit_referenced);
-        owned.provided_dependencies.extend(runtime_remotes);
-        augmented_plugin_result = owned;
-        Some(&augmented_plugin_result)
-    };
-
-    let (virtual_prefixes, generated_patterns, generated_type_prefixes) =
-        plugin_slices::derive_plugin_string_slices(plugin_result);
-
-    let detector_input = DeadCodeDetectorInput {
-        graph: input.graph,
-        config: input.config,
-        resolved_modules: input.resolved_modules,
-        workspaces: input.workspaces,
-        modules: input.modules,
-        suppressions: input.suppressions,
-        line_offsets_by_file: input.line_offsets_by_file,
-        plugin_result,
-        pkg: input.pkg,
-        user_class_members: &input.class_member_rules.user,
-        semantic_framework_candidates: &input.class_member_rules.semantic_framework_candidates,
-        public_api_entry_points: input.public_api_entry_points,
-        virtual_prefixes: &virtual_prefixes,
-        generated_patterns: &generated_patterns,
-        generated_type_prefixes: &generated_type_prefixes,
-        declared_deps: input.declared_deps,
-        collect_usages: input.collect_usages,
-    };
-    let mut results = run_parallel_dead_code_detectors(detector_input);
-    results.namespace_escapes =
-        namespace_escape_detector::run_namespace_escape_detector(detector_input);
-    results.test_only_exports =
-        test_only_export_detector::run_test_only_export_detector(detector_input);
-    semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
-    results
-}
-
-/// Read the Module Federation runtime calls that extraction recorded, record an
-/// advisory for each call whose argument is not a static literal, and return
-/// the provider rules for the remotes that literal calls name (issue #2795).
-///
-/// The facts come from `ModuleInfo`, which a warm parse cache restores, so a
-/// warm run records the same rules and advisories as a cold one.
-fn collect_federation_runtime_remotes(
-    input: &SetupAndDetectInput<'_, '_>,
-) -> Vec<crate::plugins::ProvidedDependencyRule> {
-    let included = input
-        .modules
-        .iter()
-        .filter(|m| !input.excluded.contains(&m.file_id));
-    let sources = included.filter_map(|module| {
-        let node = input.graph.module(module.file_id)?;
-        Some((node.path.as_path(), &*module.semantic_facts))
-    });
-    let remotes = crate::plugins::runtime_remotes(sources, &input.config.root, input.workspaces);
-    let diagnostics: Vec<fallow_config::WorkspaceDiagnostic> = remotes
-        .diagnostics
-        .into_iter()
-        .map(|diagnostic| diagnostic.into_workspace_diagnostic(&input.config.root))
-        .collect();
-    fallow_config::record_workspace_diagnostics(&input.config.root, diagnostics);
-    remotes.rules
-}
-
 /// Shared context for the post-detector populate sequence of `find_dead_code_full`.
 struct PostDetectionInput<'a, 'm> {
     graph: &'a ModuleGraph,
@@ -877,6 +734,7 @@ struct PostDetectionInput<'a, 'm> {
     /// intel (`react_component_intel`) off the bare `fallow` / `audit` hot path.
     collect_usages: bool,
     excluded: &'a FxHashSet<FileId>,
+    override_read: Option<unused_overrides::OverrideStateRead>,
     results: &'a mut AnalysisResults,
 }
 
@@ -931,7 +789,7 @@ fn populate_package_and_framework_findings(input: &mut PostDetectionInput<'_, '_
     // recorded consumed and not falsely reported stale. These detectors gate on
     // their own rule severity and dep presence, so they are no-ops when inactive.
     populate_pnpm_catalog_findings(input.config, input.workspaces, input.results);
-    populate_pnpm_override_findings(input.config, input.workspaces, input.results);
+    populate_pnpm_override_findings(input.config, input.override_read.take(), input.results);
     populate_framework_specific_findings(&mut FrameworkSpecificFindingsInput {
         graph: input.graph,
         modules: input.modules,

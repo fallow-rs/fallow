@@ -88,6 +88,11 @@ use super::package_manager::{
 #[path = "unused_overrides_lockfiles.rs"]
 mod lockfiles;
 use lockfiles::{collect_lockfile_packages, project_file, uses_bun};
+#[path = "unused_overrides_read.rs"]
+mod read;
+#[cfg(test)]
+use read::read_pnpm_override_state;
+pub(super) use read::{OverrideStateRead, read_override_state_if_needed};
 
 const PNPM_WORKSPACE_FILE: &str = "pnpm-workspace.yaml";
 const PNPM_LOCK_FILE: &str = "pnpm-lock.yaml";
@@ -158,27 +163,23 @@ pub struct PnpmOverrideState {
 }
 
 /// Fill the unused and misconfigured dependency override findings when their
-/// rules are on.
+/// rules are on. `read` is the result of [`read_override_state_if_needed`].
 pub(super) fn populate_pnpm_override_findings(
     config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
+    read: Option<OverrideStateRead>,
     results: &mut AnalysisResults,
 ) {
-    let need_unused = config.rules.unused_dependency_overrides != Severity::Off;
-    let need_misconfigured = config.rules.misconfigured_dependency_overrides != Severity::Off;
-    let Some(state) = ((need_unused || need_misconfigured)
-        .then(|| gather_pnpm_override_state(config, workspaces)))
-    .flatten() else {
+    let Some(state) = read.and_then(|read| read.record(config)) else {
         return;
     };
 
-    if need_unused {
+    if config.rules.unused_dependency_overrides != Severity::Off {
         results.unused_dependency_overrides = find_unused_dependency_overrides(&state, config)
             .into_iter()
             .map(UnusedDependencyOverrideFinding::with_actions)
             .collect();
     }
-    if need_misconfigured {
+    if config.rules.misconfigured_dependency_overrides != Severity::Off {
         results.misconfigured_dependency_overrides =
             find_misconfigured_dependency_overrides(&state, config)
                 .into_iter()
@@ -190,118 +191,13 @@ pub(super) fn populate_pnpm_override_findings(
 /// Read every override source and walk workspace `package.json` files to
 /// build shared analysis state. Returns `None` when no source carries any
 /// entries; callers should skip both override detectors in that case.
+#[cfg(test)]
 #[must_use]
-pub fn gather_pnpm_override_state(
+fn gather_pnpm_override_state(
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
 ) -> Option<PnpmOverrideState> {
-    let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
-    let mut workspace_yaml_data = project_file(&config.root, PNPM_WORKSPACE_FILE)
-        .and_then(|path| crate::discover::project_read::read_project_file(&config.root, &path))
-        .map(|yaml_source| {
-            parse_pnpm_workspace_overrides(&yaml_source).unwrap_or_else(|error| {
-                super::unused_catalog::report_malformed_pnpm_workspace_yaml(
-                    &config.root,
-                    &yaml_path,
-                    error,
-                );
-                PnpmOverrideData::default()
-            })
-        })
-        .unwrap_or_default();
-
-    let root_pkg_path = config.root.join(ROOT_PACKAGE_JSON);
-    let root_pkg_source = PackageJson::read_source(&root_pkg_path).ok();
-    let root_manifest: Option<serde_json::Value> = root_pkg_source
-        .as_deref()
-        .and_then(|source| serde_json::from_str(source).ok());
-    let declared = root_manifest
-        .as_ref()
-        .and_then(DeclaredPackageManager::from_manifest);
-    let declared_manager = declared.map(|declared| declared.kind);
-    if !workspace_yaml_data.entries.is_empty()
-        && let Some(cause) = root_manifest
-            .as_ref()
-            .and_then(pnpm_workspace_overrides_ignored)
-    {
-        record_override_diagnostics(
-            config,
-            vec![WorkspaceDiagnostic::new(
-                &config.root,
-                yaml_path,
-                WorkspaceDiagnosticKind::PnpmWorkspaceOverridesIgnored { cause },
-            )],
-        );
-        workspace_yaml_data = PnpmOverrideData::default();
-    }
-    // pnpm 11 and later do not read the `pnpm` field of `package.json`, so a
-    // `pnpm.overrides` entry there has no effect on the install.
-    let reads_pnpm_overrides = PackageJsonOverrideReads::for_pnpm_major(
-        declared.and_then(DeclaredPackageManager::pnpm_major),
-    )
-    .pnpm_overrides;
-    let package_json_data = root_pkg_source
-        .as_deref()
-        .filter(|_| reads_pnpm_overrides)
-        .map(parse_pnpm_package_json_overrides)
-        .unwrap_or_default();
-    let npm_package_json_data = root_pkg_source
-        .as_deref()
-        .map(parse_npm_package_json_overrides)
-        .unwrap_or_default();
-
-    // bun's `OverrideMap::parse_append` (src/install/lockfile/OverrideMap.rs)
-    // takes the `overrides` property when it exists, whatever its value, and
-    // falls through to `resolutions` only when `overrides` is absent, so a
-    // manifest with both keys is analyzed for `overrides` alone.
-    let manifest_declares_overrides = root_manifest
-        .as_ref()
-        .is_some_and(|manifest| manifest.get(OVERRIDES_KEY).is_some());
-    let uses_bun = uses_bun(declared_manager, &config.root);
-    let parsed_bun_resolutions = root_pkg_source
-        .as_deref()
-        .filter(|_| uses_bun)
-        .map(parse_bun_package_json_resolutions)
-        .unwrap_or_default();
-    let bun_resolutions_shadowed =
-        manifest_declares_overrides && !parsed_bun_resolutions.entries.is_empty();
-    if bun_resolutions_shadowed {
-        record_override_diagnostics(
-            config,
-            vec![WorkspaceDiagnostic::new(
-                &config.root,
-                root_pkg_path,
-                WorkspaceDiagnosticKind::BunResolutionsShadowedByOverrides,
-            )],
-        );
-    }
-    let bun_resolutions_data = if manifest_declares_overrides {
-        PnpmOverrideData::default()
-    } else {
-        parsed_bun_resolutions
-    };
-
-    if workspace_yaml_data.entries.is_empty()
-        && package_json_data.entries.is_empty()
-        && npm_package_json_data.entries.is_empty()
-        && bun_resolutions_data.entries.is_empty()
-    {
-        return None;
-    }
-
-    let declared_packages = collect_declared_packages(config, workspaces);
-    let lockfile_resolution = collect_lockfile_packages(config, declared_manager);
-
-    Some(PnpmOverrideState {
-        workspace_yaml_data,
-        package_json_data,
-        npm_package_json_data,
-        bun_resolutions_data,
-        declared_packages,
-        lockfile_packages: lockfile_resolution.packages,
-        unreadable_lockfiles: lockfile_resolution.unreadable_lockfiles,
-        transitive_hint: lockfile_resolution.transitive_hint,
-    })
+    read_pnpm_override_state(config, workspaces).record(config)
 }
 
 /// Walk every workspace `package.json` (root + members) and collect every

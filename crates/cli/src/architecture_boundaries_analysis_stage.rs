@@ -20,6 +20,7 @@ fn analysis_stage_diagnostics_are_recorded_only_from_the_dead_code_analyze_pass(
     let expected = [
         "crates/core/src/analyze/mod.rs",
         "crates/core/src/analyze/public_packages.rs",
+        "crates/core/src/analyze/setup_detect.rs",
         "crates/core/src/analyze/unconfigured_check.rs",
         "crates/core/src/analyze/unused_catalog/mod.rs",
         "crates/core/src/analyze/unused_overrides.rs",
@@ -51,6 +52,7 @@ fn analysis_stage_diagnostics_are_recorded_only_from_the_dead_code_analyze_pass(
     );
     for recorder in [
         "public_packages",
+        "setup_detect",
         "unconfigured_check",
         "unused_catalog",
         "unused_overrides",
