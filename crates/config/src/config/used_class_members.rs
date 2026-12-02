@@ -31,11 +31,13 @@ impl From<String> for UsedClassMemberRule {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopedUsedClassMemberRule {
-    /// Only apply when the class extends this parent class name. The rule
-    /// does not apply to the parent class itself.
+    /// Only apply when the class extends this parent class name, directly or
+    /// through a chain of project classes. The rule does not apply to the
+    /// parent class itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    /// Only apply when the class implements this interface name.
+    /// Only apply when the class implements this interface name, directly or
+    /// through a project ancestor class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implements: Option<String>,
     /// Member names or glob patterns that should be treated as framework-used.

@@ -130,3 +130,88 @@ fn scoped_used_class_members_support_glob_patterns() {
         "scoped globs must not suppress unmatched members: {unused_members:?}"
     );
 }
+
+/// A scoped rule also matches a class whose project ancestor has the
+/// `extends` or `implements` clause (issue #5576).
+#[test]
+fn scoped_used_class_members_match_project_ancestors() {
+    let root = fixture_path("scoped-used-class-members-ancestors");
+    let mut config = create_config(root);
+    let scoped = |extends: Option<&str>, implements: Option<&str>, member: &str| {
+        UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
+            extends: extends.map(str::to_string),
+            implements: implements.map(str::to_string),
+            members: vec![member.to_string()],
+        })
+    };
+    config.used_class_members = vec![
+        scoped(Some("WorkerHost"), None, "process"),
+        scoped(None, Some("Runner"), "start"),
+        scoped(None, Some("Lifecycle"), "boot"),
+        scoped(Some("WorkerHost"), Some("Runner"), "hydrate"),
+        scoped(Some("WorkerHost"), None, "handle*"),
+    ];
+
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let unused_members: Vec<String> = results
+        .unused_class_members
+        .iter()
+        .map(|m| format!("{}.{}", m.member.parent_name, m.member.member_name))
+        .collect();
+
+    for credited in [
+        "AriProcessor.process",
+        "SameFileProcessor.process",
+        "ChildRunner.start",
+        "GrandchildRunner.start",
+        "Hooked.boot",
+        "Mixed.hydrate",
+        "BarrelProcessor.process",
+        "BarrelProcessor.handleRetry",
+        "default.process",
+    ] {
+        assert!(
+            !unused_members.contains(&credited.to_string()),
+            "{credited} should match a rule through a project ancestor: {unused_members:?}"
+        );
+    }
+    for reported in [
+        "AriProcessor.unusedHelper",
+        "NotMixed.hydrate",
+        "Plain.process",
+        "Plain.start",
+        "LoopA.process",
+        "LoopB.process",
+    ] {
+        assert!(
+            unused_members.contains(&reported.to_string()),
+            "{reported} should stay reported: {unused_members:?}"
+        );
+    }
+}
+
+/// With the type-aware pass on, a built-in framework rule waits for the
+/// semantic decision. A subclass whose project ancestor has the `implements`
+/// clause gets the same treatment as a direct implementer (issue #5576).
+#[test]
+fn semantic_framework_rules_match_project_ancestors() {
+    let root = fixture_path("scoped-used-class-members-ancestors-type-aware");
+    let mut config = create_config(root);
+    config.type_aware.enabled = true;
+
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let candidate = |name: &str| {
+        results
+            .unused_class_members
+            .iter()
+            .find(|m| format!("{}.{}", m.member.parent_name, m.member.member_name) == name)
+            .map(|m| m.semantic_only_candidate)
+    };
+
+    assert_eq!(candidate("DirectService.onModuleInit"), Some(true));
+    assert_eq!(
+        candidate("ChildService.onModuleInit"),
+        candidate("DirectService.onModuleInit"),
+        "a subclass of a project implementer should wait for the semantic decision"
+    );
+}

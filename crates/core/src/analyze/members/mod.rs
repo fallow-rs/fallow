@@ -23,6 +23,7 @@ use fallow_types::extract::{
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
+mod ancestor_heritage;
 mod cloudflare_runtime;
 mod entry_surface;
 mod export_aliases;
@@ -30,6 +31,7 @@ mod external_override;
 mod factory;
 mod fluent_chain;
 mod heritage;
+mod ignore_decorators;
 mod instance;
 mod lifecycle;
 mod member_probe;
@@ -38,6 +40,7 @@ mod playwright;
 mod required_members;
 mod typed_property;
 
+use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
     is_runtime_protocol_method,
@@ -51,6 +54,7 @@ use external_override::credit_external_override_members;
 use factory::*;
 use fluent_chain::*;
 use heritage::*;
+use ignore_decorators::IgnoreDecoratorSet;
 use instance::*;
 use member_probe::propagate_member_name_probe_accesses;
 use namespace::{
@@ -191,6 +195,9 @@ struct MemberSkipContext<'a> {
     semantic_framework_candidates: &'a ClassMemberAllowlist<'a>,
     super_class: Option<&'a str>,
     implemented_interfaces: &'a [String],
+    /// The heritage names of the project ancestors, for the scoped
+    /// `usedClassMembers` rules.
+    ancestor_heritage: Option<&'a AncestorHeritage>,
     is_public_api_class_export: bool,
     /// The namespace members of this export are never reported: the export
     /// is public API of an entry point, or the file is a declaration file.
@@ -246,6 +253,7 @@ impl<'a> ClassMemberAllowlist<'a> {
         member_name: &str,
         super_class: Option<&str>,
         implemented_interfaces: &[String],
+        ancestors: Option<&AncestorHeritage>,
     ) -> bool {
         self.global.contains(member_name)
             || self
@@ -253,14 +261,18 @@ impl<'a> ClassMemberAllowlist<'a> {
                 .iter()
                 .any(|pattern| pattern.matches(member_name))
             || self.scoped.get(member_name).is_some_and(|rules| {
-                rules
-                    .iter()
-                    .any(|rule| rule.matches_heritage(super_class, implemented_interfaces))
+                rules.iter().any(|rule| {
+                    rule_matches_class_heritage(
+                        rule,
+                        super_class,
+                        implemented_interfaces,
+                        ancestors,
+                    )
+                })
             })
-            || self
-                .scoped_patterns
-                .iter()
-                .any(|pattern| pattern.matches(member_name, super_class, implemented_interfaces))
+            || self.scoped_patterns.iter().any(|pattern| {
+                pattern.matches(member_name, super_class, implemented_interfaces, ancestors)
+            })
     }
 
     fn warn_unmatched_patterns(&self) {
@@ -304,11 +316,15 @@ impl ScopedMemberPattern<'_> {
         member_name: &str,
         super_class: Option<&str>,
         implemented_interfaces: &[String],
+        ancestors: Option<&AncestorHeritage>,
     ) -> bool {
         let matches = self.matcher.is_match(member_name)
-            && self
-                .rule
-                .matches_heritage(super_class, implemented_interfaces);
+            && rule_matches_class_heritage(
+                self.rule,
+                super_class,
+                implemented_interfaces,
+                ancestors,
+            );
         if matches {
             self.matched.store(true, Ordering::Relaxed);
         }
@@ -324,102 +340,6 @@ fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
     globset::Glob::new(member)
         .ok()
         .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
-}
-
-/// User-supplied decorator names that should not count as reflective use.
-///
-/// Dotted entries match the full path; bare entries match the leftmost
-/// segment. Unmatched entries are warned at end of run.
-struct IgnoreDecoratorSet {
-    entries: Vec<IgnoreDecoratorEntry>,
-}
-
-struct IgnoreDecoratorEntry {
-    /// Original user input, after `@` strip + trim.
-    raw: String,
-    /// Whether the entry is dotted, which means exact-path matching.
-    is_dotted: bool,
-    matched: AtomicBool,
-}
-
-impl IgnoreDecoratorSet {
-    fn from_config(ignore_decorators: &[String]) -> Self {
-        let entries = ignore_decorators
-            .iter()
-            .filter_map(|raw| {
-                let trimmed = raw.trim();
-                let normalized = trimmed.strip_prefix('@').unwrap_or(trimmed);
-                if normalized.is_empty() {
-                    return None;
-                }
-                Some(IgnoreDecoratorEntry {
-                    raw: normalized.to_string(),
-                    is_dotted: normalized.contains('.'),
-                    matched: AtomicBool::new(false),
-                })
-            })
-            .collect();
-        Self { entries }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Returns true when `decorator_path` matches any ignore-list entry.
-    /// Empty paths never match. Matching entries are marked as seen.
-    fn matches(&self, decorator_path: &str) -> bool {
-        if decorator_path.is_empty() {
-            return false;
-        }
-        let leftmost = decorator_path
-            .split_once('.')
-            .map_or(decorator_path, |(head, _)| head);
-        for entry in &self.entries {
-            let hit = if entry.is_dotted {
-                entry.raw == decorator_path
-            } else {
-                entry.raw == leftmost
-            };
-            if hit {
-                entry.matched.store(true, Ordering::Relaxed);
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Mark matching entries as seen without returning the predicate result.
-    /// Used by the pre-pass so used members do not trigger false warnings.
-    fn record_seen(&self, decorator_path: &str) {
-        if decorator_path.is_empty() {
-            return;
-        }
-        let leftmost = decorator_path
-            .split_once('.')
-            .map_or(decorator_path, |(head, _)| head);
-        for entry in &self.entries {
-            let hit = if entry.is_dotted {
-                entry.raw == decorator_path
-            } else {
-                entry.raw == leftmost
-            };
-            if hit {
-                entry.matched.store(true, Ordering::Relaxed);
-            }
-        }
-    }
-
-    fn warn_unmatched(&self) {
-        for entry in &self.entries {
-            if !entry.matched.load(Ordering::Relaxed) {
-                tracing::warn!(
-                    "ignoreDecorators entry '{}' did not match any decorator in the analyzed codebase; remove if no longer needed",
-                    entry.raw
-                );
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -910,6 +830,7 @@ struct PreparedMemberScan<'a> {
     error_subclass_keys: FxHashSet<ExportKey>,
     ol_interaction_subclass_keys: FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: FxHashMap<ExportKey, &'static [&'static str]>,
+    ancestor_heritage: FxHashMap<ExportKey, AncestorHeritage>,
 }
 
 type MemberScanBuckets = (
@@ -1101,6 +1022,7 @@ impl MemberReportContext<'_, '_> {
                     semantic_framework_candidates: self.semantic_framework_candidates,
                     super_class,
                     implemented_interfaces,
+                    ancestor_heritage: self.prepared.ancestor_heritage.get(export_key),
                     is_public_api_class_export,
                     namespace_members_exempt,
                     lit_active: self.input.lit_active,
@@ -1148,6 +1070,7 @@ impl MemberReportContext<'_, '_> {
             member.name.as_str(),
             skip_context.super_class,
             skip_context.implemented_interfaces,
+            skip_context.ancestor_heritage,
         );
         if member.is_protected {
             buckets.4.push(unused);
@@ -1230,6 +1153,17 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         &parent_to_children,
     );
 
+    let has_scoped_rule = input
+        .user_class_member_allowlist
+        .iter()
+        .chain(input.semantic_framework_candidates)
+        .any(|rule| matches!(rule, UsedClassMemberRule::Scoped(_)));
+    let ancestor_heritage = if has_scoped_rule {
+        build_ancestor_heritage(input.graph, input.modules, &indexes, &parent_to_children)
+    } else {
+        FxHashMap::default()
+    };
+
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
         class_aliases,
@@ -1242,6 +1176,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         error_subclass_keys,
         ol_interaction_subclass_keys,
         cloudflare_runtime_handlers,
+        ancestor_heritage,
     }
 }
 
@@ -1751,6 +1686,7 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
         member.name.as_str(),
         ctx.super_class,
         ctx.implemented_interfaces,
+        ctx.ancestor_heritage,
     );
     is_class_member_kind(member.kind)
         && (((is_react_lifecycle_method(&member.name)
@@ -1779,6 +1715,7 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
                 member.name.as_str(),
                 ctx.super_class,
                 ctx.implemented_interfaces,
+                ctx.ancestor_heritage,
             ))
 }
 

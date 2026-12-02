@@ -598,6 +598,8 @@ mod tests {
             generic_instance_bindings: Vec::new(),
             binding_super_class: None,
             extends_root: None,
+            local_base_extends: Vec::new(),
+            local_base_implements: Vec::new(),
         };
         let concrete_file = FileId(7);
         let parent_file = FileId(3);

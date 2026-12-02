@@ -45,4 +45,12 @@ pub struct ClassHeritageInfo {
     /// reads only the names. `None` when `super_class` is not such a base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends_root: Option<String>,
+    /// The `extends` targets of the base classes that the file declares but
+    /// does not export, in chain order from `super_class`, at any depth. The
+    /// scoped `usedClassMembers` rules match these names (issue #5576).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_base_extends: Vec<String>,
+    /// The `implements` interfaces of the same unexported local base classes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_base_implements: Vec<String>,
 }

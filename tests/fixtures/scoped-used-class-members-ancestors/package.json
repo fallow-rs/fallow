@@ -1,0 +1,7 @@
+{
+  "name": "scoped-used-class-members-ancestors",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@nestjs/bullmq": "^11.0.0"
+  }
+}

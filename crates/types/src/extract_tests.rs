@@ -460,6 +460,8 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             generic_instance_bindings: Vec::new(),
             binding_super_class: None,
             extends_root: None,
+            local_base_extends: Vec::new(),
+            local_base_implements: Vec::new(),
         }],
         exported_factory_returns: std::sync::Arc::from([FactoryReturnExport {
             export_name: "useApi".to_string(),

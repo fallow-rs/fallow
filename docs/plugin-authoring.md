@@ -327,7 +327,8 @@ Marks class members that a framework invokes without a visible source-level
 reference. A string or glob applies to every class. Use a scoped object for
 common member names that should apply only when a class extends a named base
 class or implements a named interface. A scoped rule must define `extends` or
-`implements`.
+`implements`. A scoped rule also matches a class whose project ancestor has the
+named `extends` or `implements` clause. The match follows project classes only.
 
 ```jsonc
 {

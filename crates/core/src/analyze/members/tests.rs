@@ -928,6 +928,8 @@ fn make_module_with_class_heritage(
             generic_instance_bindings: Vec::new(),
             binding_super_class: None,
             extends_root: None,
+            local_base_extends: Vec::new(),
+            local_base_implements: Vec::new(),
         }],
         ..ModuleInfo::empty(FileId(file_id))
     }
@@ -1619,7 +1621,7 @@ fn member_glob_patterns_track_whether_they_matched() {
     ];
     let allowlist = ClassMemberAllowlist::from_rules(&rules);
 
-    assert!(allowlist.matches("enterRule", None, &[]));
+    assert!(allowlist.matches("enterRule", None, &[], None));
 
     assert!(allowlist.global_patterns[0].matched.load(Ordering::Relaxed));
     assert!(!allowlist.global_patterns[1].matched.load(Ordering::Relaxed));
@@ -1971,6 +1973,8 @@ fn transitive_error_subclass_name_member_not_flagged() {
         generic_instance_bindings: Vec::new(),
         binding_super_class: None,
         extends_root: None,
+        local_base_extends: Vec::new(),
+        local_base_implements: Vec::new(),
     });
     let modules = vec![errors_module];
 
