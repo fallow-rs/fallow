@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -119,23 +120,57 @@ test(
   },
 );
 
-test("close kills a backend that stays alive after the end of its input", POSIX_ONLY, async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
-  let pid;
-  try {
-    pid = await closeStubBackend(root, { exitAtEof: false });
-    await waitFor(
-      () => !isAlive(pid),
-      10_000,
-      () => `backend ${pid} is still alive`,
-    );
-    assert.equal(readLog(root), `ready ${pid}\neof\n`);
-  } finally {
-    // A live stub holds the stderr of the test process open.
-    if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+/**
+ * A one-shot process that closes an API on a backend stub when the stub is
+ * ready, and then has no more work.
+ */
+const ONE_SHOT_CLOSE = `
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+const { createApi } = await import(process.env.BACKEND_MODULE);
+const root = process.env.STUB_ROOT;
+const log = path.join(root, "backend.log");
+const api = createApi({ cwd: root, tsserverPath: path.join(root, "backend-stub.mjs") });
+const sleep = new Int32Array(new SharedArrayBuffer(4));
+while (!(existsSync(log) && readFileSync(log, "utf8").startsWith("ready"))) {
+  Atomics.wait(sleep, 0, 0, 25);
+}
+api.close();
+`;
+
+test(
+  "a one-shot process kills a backend that stays alive after the end of its input",
+  POSIX_ONLY,
+  () => {
+    const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
+    let pid;
+    try {
+      const stub = path.join(root, "backend-stub.mjs");
+      writeFileSync(stub, backendStub({ exitAtEof: false }));
+      chmodSync(stub, 0o755);
+      const startedAt = performance.now();
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", ONE_SHOT_CLOSE], {
+        env: {
+          ...process.env,
+          BACKEND_MODULE: new URL("../src/backend.mjs", import.meta.url).href,
+          STUB_ROOT: root,
+        },
+        stdio: "ignore",
+        timeout: 20_000,
+      });
+      const elapsedMs = performance.now() - startedAt;
+      assert.equal(result.status, 0);
+      pid = Number(/^ready (\d+)$/mu.exec(readLog(root))?.[1]);
+      assert.equal(isAlive(pid), false, `backend ${pid} outlived the process that closed it`);
+      assert.equal(readLog(root), `ready ${pid}\neof\n`);
+      assert.ok(elapsedMs >= 4_000, `the kill came after ${Math.round(elapsedMs)} ms`);
+    } finally {
+      // A live stub holds the stderr of the test process open.
+      if (Number.isInteger(pid) && isAlive(pid)) process.kill(pid, "SIGKILL");
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a snapshot disposed through Symbol.dispose does not stop later updates", () => {
   withProject((api, config) => {

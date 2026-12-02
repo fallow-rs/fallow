@@ -220,8 +220,13 @@ const BACKEND_EXIT_GRACE_MS = 5_000;
  * of input alone, the backend exits 0 with no output.
  *
  * A backend that is still alive after the grace time gets SIGKILL, which it
- * cannot handle. On Windows the kill ends the process with no handler, so the
- * API keeps its own kill there.
+ * cannot handle. The timer keeps the sidecar alive until the backend exits.
+ * Fallow waits for that exit anyway, because it reads the stderr that the
+ * backend shares with the sidecar until the stderr closes.
+ *
+ * On Windows the kill ends the process with no handler, so the API keeps its
+ * own kill there. `client.channel.child` is a private field of the API of
+ * both backends. The tests of `close` fail when a backend release moves it.
  */
 const endBackendWithoutSignal = (api) => {
   const child = api.client?.channel?.child;
@@ -230,7 +235,6 @@ const endBackendWithoutSignal = (api) => {
   child.kill = () => {
     if (child.exitCode !== null || child.signalCode !== null) return false;
     const timer = setTimeout(() => kill("SIGKILL"), BACKEND_EXIT_GRACE_MS);
-    timer.unref();
     child.once("exit", () => clearTimeout(timer));
     return true;
   };
