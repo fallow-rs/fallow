@@ -128,7 +128,7 @@ pub fn is_builtin_module(name: &str) -> bool {
 }
 
 /// Dependencies that are used implicitly (not via imports).
-pub(in crate::analyze) fn is_implicit_dependency(name: &str) -> bool {
+pub fn is_implicit_dependency(name: &str) -> bool {
     if name.starts_with("@types/") {
         return true;
     }

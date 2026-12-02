@@ -14636,7 +14636,7 @@ peer_of?: string[]
  */
 sources?: TraceSource[]
 /**
- * Why the unused devDependency check credits the dependency as tooling
+ * Why the unused-dependency check credits the dependency as tooling
  * when no file imports it and no script, CI workflow or git hook runs it.
  * When present, `is_used` is `true`. Absent otherwise.
  */
@@ -14664,7 +14664,7 @@ usage?: (DependencyUsage | null)
 kind?: "trace"
 }
 /**
- * Why the unused devDependency check counts a dependency as used tooling
+ * Why the unused-dependency check counts a dependency as used tooling
  * although no source file imports it.
  */
 export interface ToolingCredit {
@@ -14672,8 +14672,12 @@ export interface ToolingCredit {
  * The evidence: `plugin-config` when the plugin that declares the
  * dependency found its own config file, `plugin-reference` when a
  * package.json script, a CI workflow or a git hook runs one of that
- * plugin's packages, `ambient-types` for a type package that declares
- * globals, `types-target` when the project declares or imports the
+ * plugin's packages, `plugin-dependency` when a manifest lists the
+ * tooling of an active plugin in `dependencies`, `implicit-dependency`
+ * for a name such as `react-dom` or an `@types/` package that the check
+ * never reports in `dependencies` or `optionalDependencies`,
+ * `ambient-types` for a type package that declares globals,
+ * `types-target` when the project declares or imports the
  * package that a `@types/` package types, `types-config` when a config
  * file, such as a tsconfig `types` entry, names the type package,
  * `known-tooling` for a library from the tooling catalogue,
@@ -14692,8 +14696,12 @@ plugin?: (string | null)
  * The config file found, relative to the project root, for
  * `plugin-config` and `known-tooling-config`. A `package.json` path when
  * the config is a package.json key. For `own-peer`, the manifest that
- * lists the dependency. For `virtual-module-import`, the first source
- * file in path order that imports one of the virtual modules.
+ * lists the dependency. For `plugin-dependency`, the first manifest,
+ * root first, that lists the dependency in `dependencies`. For
+ * `implicit-dependency`, the first manifest, root first, that lists it
+ * in `dependencies` or `optionalDependencies`. For
+ * `virtual-module-import`, the first source file in path order that
+ * imports one of the virtual modules.
  */
 config?: (string | null)
 /**

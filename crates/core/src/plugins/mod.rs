@@ -304,7 +304,7 @@ const CONFIG_ONLY_EXPORT_NAMES: &[&str] = &[
     "viewport",
 ];
 
-/// Record why the unused devDependency check credits each plugin tooling
+/// Record why the unused-dependency check credits each plugin tooling
 /// dependency, so `--trace-dependency` explains the credit instead of calling
 /// the dependency unused.
 fn push_tooling_trace_credits(
@@ -313,6 +313,68 @@ fn push_tooling_trace_credits(
     workspaces: &[fallow_config::WorkspaceInfo],
     plugin_result: &AggregatedPluginResult,
 ) {
+    let manifests = read_trace_manifests(root, workspaces);
+    push_plugin_evidence_trace_credits(provenance, root, &manifests, plugin_result);
+    push_production_tooling_trace_credits(provenance, root, &manifests, plugin_result);
+    push_types_trace_credits(provenance, plugin_result);
+    push_catalogue_trace_credits(provenance, root, &manifests, plugin_result);
+    push_implicit_trace_credits(provenance, root, &manifests);
+}
+
+/// Record the credit of each implicit dependency, such as `react-dom` or an
+/// `@types/` package, that a manifest lists in `dependencies` or
+/// `optionalDependencies`. The unused-dependency check never reports these
+/// names in those sections, so the trace names the first declaring manifest.
+fn push_implicit_trace_credits(
+    provenance: &mut fallow_types::trace::TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+) {
+    let mut seen: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+    for (path, manifest) in manifests {
+        for section in ["dependencies", "optionalDependencies"] {
+            let Some(names) = manifest.get(section).and_then(serde_json::Value::as_object) else {
+                continue;
+            };
+            for name in names.keys() {
+                if !crate::analyze::is_implicit_dependency(name) || !seen.insert(name) {
+                    continue;
+                }
+                provenance.push_tooling_credit(
+                    name.clone(),
+                    fallow_types::trace::ToolingCredit {
+                        reason: "implicit-dependency".to_owned(),
+                        plugin: None,
+                        config: Some(path.strip_prefix(root).unwrap_or(path).to_path_buf()),
+                        reference: None,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Record the credit of each plugin tooling dependency whose plugin found
+/// its own config, or whose package a script, CI workflow or git hook runs.
+///
+/// The unused-dependency check never credits plugin tooling in
+/// `optionalDependencies`, so a name that the manifests list only there gets
+/// no credit.
+fn push_plugin_evidence_trace_credits(
+    provenance: &mut fallow_types::trace::TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+    plugin_result: &AggregatedPluginResult,
+) {
+    let only_optional = |name: &str| {
+        manifests
+            .iter()
+            .any(|(_, manifest)| manifest_lists(manifest, "optionalDependencies", name))
+            && !manifests.iter().any(|(_, manifest)| {
+                manifest_lists(manifest, "dependencies", name)
+                    || manifest_lists(manifest, "devDependencies", name)
+            })
+    };
     for entry in &plugin_result.plugin_tooling {
         let Some(evidence) = entry.evidence(&plugin_result.script_used_packages) else {
             continue;
@@ -332,11 +394,48 @@ fn push_tooling_trace_credits(
             },
         };
         for dependency in &entry.dependencies {
+            if only_optional(dependency) {
+                continue;
+            }
             provenance.push_tooling_credit(dependency.clone(), credit.clone());
         }
     }
-    push_types_trace_credits(provenance, plugin_result);
-    push_catalogue_trace_credits(provenance, root, workspaces, plugin_result);
+}
+
+/// Record the credit of each plugin tooling dependency that a manifest lists
+/// in `dependencies`. The unused-dependency check credits the tooling of an
+/// active plugin in `dependencies` without a config file or a script
+/// reference, so the trace names the plugin and the first declaring manifest
+/// (issue #5250).
+fn push_production_tooling_trace_credits(
+    provenance: &mut fallow_types::trace::TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+    plugin_result: &AggregatedPluginResult,
+) {
+    let mut seen: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+    for entry in &plugin_result.plugin_tooling {
+        for dependency in &entry.dependencies {
+            if !seen.insert(dependency.as_str()) {
+                continue;
+            }
+            let Some((path, _)) = manifests
+                .iter()
+                .find(|(_, manifest)| manifest_lists(manifest, "dependencies", dependency))
+            else {
+                continue;
+            };
+            provenance.push_tooling_credit(
+                dependency.clone(),
+                fallow_types::trace::ToolingCredit {
+                    reason: "plugin-dependency".to_owned(),
+                    plugin: Some(entry.plugin.clone()),
+                    config: Some(path.strip_prefix(root).unwrap_or(path).to_path_buf()),
+                    reference: None,
+                },
+            );
+        }
+    }
 }
 
 /// Record why the unused devDependency check credits each catalogue entry in
@@ -351,10 +450,9 @@ fn push_tooling_trace_credits(
 fn push_catalogue_trace_credits(
     provenance: &mut fallow_types::trace::TraceProvenance,
     root: &Path,
-    workspaces: &[fallow_config::WorkspaceInfo],
+    manifests: &[(PathBuf, serde_json::Value)],
     plugin_result: &AggregatedPluginResult,
 ) {
-    let manifests = read_trace_manifests(root, workspaces);
     let mut names: Vec<&String> = plugin_result.dev_dependency_names.iter().collect();
     names.sort_unstable();
     for name in names {

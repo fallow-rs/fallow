@@ -1,0 +1,7 @@
+{
+  "name": "optional-plugin-tooling-with-config",
+  "private": true,
+  "optionalDependencies": {
+    "@sveltejs/kit": "^2.0.0"
+  }
+}

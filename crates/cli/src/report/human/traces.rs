@@ -746,6 +746,14 @@ fn describe_tooling_credit(credit: &fallow_types::trace::ToolingCredit) -> Strin
         ("plugin-reference", _, Some(reference)) => format!(
             "Credited as tooling of the {plugin} plugin: a package.json script, CI config or git hook runs {reference}."
         ),
+        ("plugin-dependency", Some(manifest), _) => format!(
+            "Credited as tooling of the {plugin} plugin: {} lists it in dependencies.",
+            manifest.display()
+        ),
+        ("implicit-dependency", Some(manifest), _) => format!(
+            "Credited as an implicit dependency: {} lists it, and the check never reports an implicit dependency in dependencies or optionalDependencies.",
+            manifest.display()
+        ),
         ("ambient-types", _, _) => "Credited as a type package that declares globals.".to_string(),
         ("types-target", _, Some(target)) => {
             format!(
