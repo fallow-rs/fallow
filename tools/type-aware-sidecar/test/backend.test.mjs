@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -26,6 +26,115 @@ test("a disposed snapshot handle acts as disposed", () => {
     assert.equal(snapshot.isDisposed(), true);
     assert.throws(() => snapshot.getProject(config), /disposed/u);
   });
+});
+
+/**
+ * A backend stub that writes each shutdown event to `backend.log` in its
+ * `--cwd`. After the end of its input, it waits and then exits, so a signal
+ * that follows the end of input also gets into the log. With `exitAtEof`
+ * false, it stays alive after the end of its input.
+ */
+const backendStub = ({ exitAtEof }) => `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import path from "node:path";
+const cwd = process.argv[process.argv.indexOf("--cwd") + 1];
+const log = (event) => appendFileSync(path.join(cwd, "backend.log"), event + "\\n");
+process.on("SIGTERM", () => log("SIGTERM"));
+process.stdin.on("end", () => {
+  log("eof");
+  if (${exitAtEof}) {
+    setTimeout(() => {
+      log("exit");
+      process.exit(0);
+    }, 200);
+  } else {
+    setInterval(() => {}, 1_000);
+  }
+});
+process.stdin.resume();
+log("ready " + process.pid);
+`;
+
+const POLL_MS = 25;
+
+const waitFor = async (condition, timeoutMs, message) => {
+  for (let waited = 0; waited < timeoutMs; waited += POLL_MS) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+  assert.fail(message());
+};
+
+const readLog = (root) => {
+  const file = path.join(root, "backend.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+
+const waitForLine = (root, pattern) =>
+  waitFor(
+    () =>
+      readLog(root)
+        .split("\n")
+        .some((line) => pattern.test(line)),
+    5_000,
+    () => `backend.log has no ${pattern} line: ${JSON.stringify(readLog(root))}`,
+  );
+
+const isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Start an API on a backend stub and close it when the stub is ready. */
+const closeStubBackend = async (root, stubOptions) => {
+  const stub = path.join(root, "backend-stub.mjs");
+  writeFileSync(stub, backendStub(stubOptions));
+  chmodSync(stub, 0o755);
+  const api = createApi({ cwd: root, tsserverPath: stub });
+  await waitForLine(root, /^ready \d+$/u);
+  api.close();
+  return Number(/^ready (\d+)$/mu.exec(readLog(root))[1]);
+};
+
+const POSIX_ONLY = {
+  skip: process.platform === "win32" && "a Windows backend reads a named pipe, not stdin",
+};
+
+test(
+  "close ends the backend through the end of its input without a signal",
+  POSIX_ONLY,
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
+    try {
+      const pid = await closeStubBackend(root, { exitAtEof: true });
+      await waitForLine(root, /^exit$/u);
+      assert.equal(readLog(root), `ready ${pid}\neof\nexit\n`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("close kills a backend that stays alive after the end of its input", POSIX_ONLY, async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
+  let pid;
+  try {
+    pid = await closeStubBackend(root, { exitAtEof: false });
+    await waitFor(
+      () => !isAlive(pid),
+      10_000,
+      () => `backend ${pid} is still alive`,
+    );
+    assert.equal(readLog(root), `ready ${pid}\neof\n`);
+  } finally {
+    // A live stub holds the stderr of the test process open.
+    if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a snapshot disposed through Symbol.dispose does not stop later updates", () => {

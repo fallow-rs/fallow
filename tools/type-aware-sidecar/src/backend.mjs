@@ -205,6 +205,37 @@ const resettingScope = (api, scope) =>
     },
   });
 
+/** Time that the backend gets to exit after the end of its input. */
+const BACKEND_EXIT_GRACE_MS = 5_000;
+
+/**
+ * Make `api.close()` end the backend through the end of its input, without a
+ * signal.
+ *
+ * The API close destroys the stdin of the backend and then sends SIGTERM. The
+ * native backend turns SIGTERM into a canceled context. Its request loop
+ * checks that context before each read. When the signal arrives before the
+ * loop reads the end of input, the backend writes "context canceled" to the
+ * stderr that it shares with the sidecar (fallow-rs/fallow#4325). At the end
+ * of input alone, the backend exits 0 with no output.
+ *
+ * A backend that is still alive after the grace time gets SIGKILL, which it
+ * cannot handle. On Windows the kill ends the process with no handler, so the
+ * API keeps its own kill there.
+ */
+const endBackendWithoutSignal = (api) => {
+  const child = api.client?.channel?.child;
+  if (process.platform === "win32" || typeof child?.kill !== "function") return;
+  const kill = child.kill.bind(child);
+  child.kill = () => {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    const timer = setTimeout(() => kill("SIGKILL"), BACKEND_EXIT_GRACE_MS);
+    timer.unref();
+    child.once("exit", () => clearTimeout(timer));
+    return true;
+  };
+};
+
 /**
  * Create a backend API with the TypeScript 7.0 snapshot contract. With a
  * `cwd`, the checker touches only the paths in the read scope of that root.
@@ -218,6 +249,7 @@ export const createApi = (options = {}) => {
   const scoped = scope ? withReadScope(scope, options.fs) : options.fs;
   const fs = scoped ? { ...FS_CALLBACK_DEFAULTS, ...scoped } : undefined;
   const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}) });
+  endBackendWithoutSignal(api);
   const linear = typeof api.createSnapshot === "function" ? withLinearSnapshots(api) : api;
   return scope ? resettingScope(linear, scope) : linear;
 };
