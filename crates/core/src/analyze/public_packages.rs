@@ -26,17 +26,26 @@ use crate::results::{AnalysisResults, UnusedExport, UnusedMember};
 struct PublicSurface<'a> {
     path_to_file_id: &'a FxHashMap<&'a Path, FileId>,
     entry_points: FxHashSet<FileId>,
-    declarations: FxHashSet<(FileId, String)>,
+    /// The names on the surface, by the file that declares them.
+    declarations: FxHashMap<FileId, FxHashSet<String>>,
 }
 
 impl PublicSurface<'_> {
     /// Whether the export `name` of the file at `path` is on the surface. A
     /// member is on the surface when its parent is.
     fn contains(&self, path: &Path, name: &str) -> bool {
-        self.path_to_file_id.get(path).is_some_and(|&file_id| {
-            self.entry_points.contains(&file_id)
-                || self.declarations.contains(&(file_id, name.to_owned()))
-        })
+        self.path_to_file_id
+            .get(path)
+            .is_some_and(|&file_id| self.contains_file(file_id, name))
+    }
+
+    /// Whether the export `name` of the file `file_id` is on the surface.
+    fn contains_file(&self, file_id: FileId, name: &str) -> bool {
+        self.entry_points.contains(&file_id)
+            || self
+                .declarations
+                .get(&file_id)
+                .is_some_and(|names| names.contains(name))
     }
 
     /// Drop each finding on the surface.
@@ -62,10 +71,10 @@ impl PublicSurface<'_> {
     }
 
     /// The number of `findings` on the surface.
-    fn count_on_surface(&self, findings: &[SurfaceFinding<'_>]) -> usize {
+    fn count_on_surface(&self, findings: &[(FileId, &str)]) -> usize {
         findings
             .iter()
-            .filter(|finding| self.contains(finding.path, finding.name))
+            .filter(|&&(file_id, name)| self.contains_file(file_id, name))
             .count()
     }
 }
@@ -108,14 +117,19 @@ impl<'a> SurfaceBuilder<'a> {
     }
 
     fn surface(&self, entry_points: FxHashSet<FileId>) -> PublicSurface<'_> {
-        let declarations = [ExportNamespace::Value, ExportNamespace::Type]
+        let mut declarations: FxHashMap<FileId, FxHashSet<String>> = FxHashMap::default();
+        for origin in [ExportNamespace::Value, ExportNamespace::Type]
             .into_iter()
             .flat_map(|namespace| {
                 self.graph
                     .public_export_origins_in_namespace(&entry_points, namespace)
             })
-            .map(|origin| (origin.file_id(), origin.export_name().to_owned()))
-            .collect();
+        {
+            declarations
+                .entry(origin.file_id())
+                .or_default()
+                .insert(origin.export_name().to_owned());
+        }
         PublicSurface {
             path_to_file_id: &self.path_to_file_id,
             entry_points,
@@ -200,6 +214,7 @@ fn candidate_diagnostics(
         return Vec::new();
     }
     let builder = SurfaceBuilder::new(graph, config);
+    let candidates = CandidateFindings::new(&builder, &findings);
     // Each package reads its manifest and walks its own surface, so the
     // packages run in parallel. The sort below fixes the order. A worker
     // keeps the tracing dispatcher of the caller, which can silence warnings.
@@ -208,11 +223,11 @@ fn candidate_diagnostics(
         .par_iter()
         .filter(|workspace| {
             !fallow_config::workspace_is_public(&workspace.name, &config.public_packages)
-                && has_finding_under(&findings, &workspace.root)
+                && candidates.has_finding_under(&workspace.root)
         })
         .filter_map(|workspace| {
             tracing::dispatcher::with_default(&dispatch, || {
-                candidate_diagnostic(&builder, config, workspace, &findings)
+                candidate_diagnostic(&builder, config, workspace, &candidates.by_file)
             })
         })
         .collect();
@@ -226,7 +241,7 @@ fn candidate_diagnostic(
     builder: &SurfaceBuilder<'_>,
     config: &ResolvedConfig,
     workspace: &WorkspaceInfo,
-    findings: &[SurfaceFinding<'_>],
+    findings: &[(FileId, &str)],
 ) -> Option<WorkspaceDiagnostic> {
     let pkg = fallow_config::load_dir_package_json(&workspace.root)?;
     if !looks_published(&pkg) {
@@ -257,18 +272,50 @@ fn looks_published(pkg: &PackageJson) -> bool {
         && (pkg.exports.is_some() || pkg.main.is_some() || pkg.module.is_some())
 }
 
-/// Whether a finding is in a file under the package directory `root`. A
-/// package whose entry re-exports a file outside its own directory is rare,
-/// so this check lets the hint skip the surface walk of each package with no
-/// finding.
-fn has_finding_under(findings: &[SurfaceFinding<'_>], root: &Path) -> bool {
-    let canonical = dunce::canonicalize(root).ok();
-    findings.iter().any(|finding| {
-        finding.path.starts_with(root)
-            || canonical
-                .as_deref()
-                .is_some_and(|canonical| finding.path.starts_with(canonical))
-    })
+/// The reported surface findings, indexed once for the check of each
+/// workspace package.
+struct CandidateFindings<'a> {
+    /// The paths of the findings, sorted by component and without duplicates.
+    sorted_paths: Vec<&'a Path>,
+    /// The file and the name of each finding in a graph module.
+    by_file: Vec<(FileId, &'a str)>,
+}
+
+impl<'a> CandidateFindings<'a> {
+    fn new(builder: &SurfaceBuilder<'_>, findings: &[SurfaceFinding<'a>]) -> Self {
+        let mut sorted_paths: Vec<&Path> = findings.iter().map(|finding| finding.path).collect();
+        sorted_paths.sort_unstable();
+        sorted_paths.dedup();
+        let by_file = findings
+            .iter()
+            .filter_map(|finding| {
+                let file_id = *builder.path_to_file_id.get(finding.path)?;
+                Some((file_id, finding.name))
+            })
+            .collect();
+        Self {
+            sorted_paths,
+            by_file,
+        }
+    }
+
+    /// Whether a finding is in a file under the package directory `root`. A
+    /// package whose entry re-exports a file outside its own directory is
+    /// rare, so this check lets the hint skip the surface walk of each package
+    /// with no finding.
+    fn has_finding_under(&self, root: &Path) -> bool {
+        self.has_path_under(root)
+            || dunce::canonicalize(root).is_ok_and(|canonical| self.has_path_under(&canonical))
+    }
+
+    /// The paths under `root` are one contiguous run in component order, and
+    /// `root` sorts before each of them.
+    fn has_path_under(&self, root: &Path) -> bool {
+        let start = self.sorted_paths.partition_point(|path| *path < root);
+        self.sorted_paths
+            .get(start)
+            .is_some_and(|path| path.starts_with(root))
+    }
 }
 
 /// The findings of the kinds that a public surface covers, without each
@@ -315,4 +362,35 @@ fn reported_surface_findings<'a>(
                 .filter_map(|e| member(&e.member, |rules| rules.unused_namespace_members)),
         );
     exports.chain(members).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn findings_at(paths: &[&'static str]) -> CandidateFindings<'static> {
+        let mut sorted_paths: Vec<&Path> = paths.iter().map(|path| Path::new(*path)).collect();
+        sorted_paths.sort_unstable();
+        CandidateFindings {
+            sorted_paths,
+            by_file: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn has_path_under_matches_components_not_bytes() {
+        // In byte order `a-b/` sorts between `a` and `a/`, in component order
+        // it sorts after every path under `a/`.
+        let findings = findings_at(&["/p/packages/a-b/src/x.ts", "/p/packages/c/src/y.ts"]);
+        assert!(!findings.has_path_under(Path::new("/p/packages/a")));
+        assert!(findings.has_path_under(Path::new("/p/packages/a-b")));
+        assert!(findings.has_path_under(Path::new("/p/packages/c")));
+        assert!(!findings.has_path_under(Path::new("/p/packages/b")));
+        assert!(!findings.has_path_under(Path::new("/p/packages/d")));
+
+        let findings = findings_at(&["/p/packages/a-b/src/x.ts", "/p/packages/a/src/z.ts"]);
+        assert!(findings.has_path_under(Path::new("/p/packages/a")));
+        assert!(findings.has_path_under(Path::new("/p/packages/a/src")));
+        assert!(!findings.has_path_under(Path::new("/p/packages/a/lib")));
+    }
 }
