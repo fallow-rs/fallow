@@ -422,4 +422,29 @@ mod tests {
         assert_eq!(first_hosts.get("react"), Some(&vec!["lib".to_string()]));
         assert_eq!(second_hosts, first_hosts);
     }
+
+    /// A nearer manifest that does not load stops the lookup with no peers.
+    /// The lookup does not go on to the manifest in a farther `node_modules`.
+    #[test]
+    fn a_nearer_manifest_that_does_not_load_gives_no_peers() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let package_root = root.join("packages/app");
+        let near = package_root.join("node_modules/lib");
+        let far = root.join("node_modules/lib");
+        for path in [&near, &far] {
+            std::fs::create_dir_all(path).expect("create installed package");
+        }
+        std::fs::write(near.join("package.json"), "{ not json").expect("write manifest");
+        std::fs::write(
+            far.join("package.json"),
+            r#"{"name":"lib","peerDependencies":{"react":"*"}}"#,
+        )
+        .expect("write manifest");
+
+        let resolver = PeerDependencyResolver::new(&root);
+        let hosts = resolver.peer_dependency_closure(&package_root, ["lib"], &FxHashSet::default());
+
+        assert!(hosts.is_empty());
+    }
 }
