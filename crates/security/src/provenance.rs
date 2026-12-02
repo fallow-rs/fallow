@@ -138,9 +138,10 @@ pub struct AliasedCallee<'m> {
 
 impl<'m> AliasedCallee<'m> {
     /// Find the aliased import that binds the leading identifier of
-    /// `callee_path`. A default import, a namespace import, a type-only
-    /// import and an import without a rename give `None`. Look this up once per call site, then
-    /// pass it to [`Matcher::pattern_callee_path`] for each row.
+    /// `callee_path`. A default import (also `{ default as x }`), a
+    /// namespace import, a type-only import and an import without a rename
+    /// give `None`. Look this up once per call site, then pass it to
+    /// [`Matcher::pattern_callee_path`] for each row.
     #[must_use]
     pub fn find(module: &'m ModuleInfo, callee_path: &str) -> Option<Self> {
         let (leading_ident, rest) = callee_path
@@ -151,10 +152,15 @@ impl<'m> AliasedCallee<'m> {
                 return None;
             }
             match &import.imported_name {
-                ImportedName::Named(name) if name != leading_ident => Some(Self {
-                    source: &import.source,
-                    exported_path: format!("{name}{rest}"),
-                }),
+                // The extractor records `{ default as x }` as a named
+                // `default`. The local name stays the only name of the
+                // binding, as for a default import.
+                ImportedName::Named(name) if name != leading_ident && name != "default" => {
+                    Some(Self {
+                        source: &import.source,
+                        exported_path: format!("{name}{rest}"),
+                    })
+                }
                 _ => None,
             }
         })
@@ -304,6 +310,16 @@ mod tests {
         let path_join = row("path-traversal", SinkShape::MemberCall, "path.join");
         let unscoped = module(vec![aliased("./nav", "redirect", "go")], Vec::new());
         assert_eq!(pattern_path(path_join, &unscoped, "go"), "go");
+    }
+
+    #[test]
+    fn a_default_specifier_keeps_the_written_path() {
+        // `import { default as axios } from "axios"` binds the default export.
+        let ssrf = row("ssrf", SinkShape::Call, "axios");
+        let renamed = module(vec![aliased("axios", "default", "axios")], Vec::new());
+        assert_eq!(AliasedCallee::find(&renamed, "axios"), None);
+        assert_eq!(pattern_path(ssrf, &renamed, "axios"), "axios");
+        assert!(ssrf.admits_callee(SinkShape::Call, &pattern_path(ssrf, &renamed, "axios")));
     }
 
     #[test]
