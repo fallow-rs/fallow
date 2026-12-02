@@ -312,12 +312,10 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
     // A change that breaks each loader leaves no covered mutant. The check of
     // the failing test files then gives the power. Any problem still counts
     // as a difference, so only a project with nothing to compare is vacuous.
-    if problems.is_empty()
-        && !spec.breaks
-        && !full.values().any(|mutant| !mutant.covering.is_empty())
-    {
+    if problems.is_empty() && !spec.breaks && observes_nothing(&full) {
         return Verdict::Vacuous(
-            "the full run has no covered mutant, so the oracle compares nothing".to_owned(),
+            "no test of the full run covers or kills a mutant, so the oracle compares nothing"
+                .to_owned(),
         );
     }
     if problems.is_empty() {
@@ -330,6 +328,13 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
         );
         Verdict::Differ(problems)
     }
+}
+
+/// True when no test of `full` covers or kills a mutant. A static mutant can
+/// have a killing test file and no covering test, so both sets count.
+fn observes_nothing(full: &BTreeMap<String, Mutant>) -> bool {
+    full.values()
+        .all(|mutant| mutant.covering.is_empty() && mutant.killing.is_empty())
 }
 
 /// True when two statuses give the same verdict. A timeout and a kill both
@@ -470,47 +475,67 @@ fn describe(spec: &Spec) -> String {
     text
 }
 
-/// The failure text of `spec`, or `None` when the runs agree. With
-/// `minimize`, the text of a difference also gives the smallest project that
-/// still differs. A minimization runs up to about a hundred checks. A vacuous
-/// project is a failure unless `skip_vacuous`: a named project or a PR seed
-/// that covers no mutant has lost the power it was chosen for.
-fn failure(
-    vitest: &Path,
-    name: &str,
-    spec: &Spec,
-    minimize: bool,
-    skip_vacuous: bool,
-) -> Option<String> {
-    match check(vitest, spec) {
-        Verdict::Agree { .. } => None,
-        Verdict::Vacuous(_) if skip_vacuous => None,
-        Verdict::Vacuous(reason) => Some(format!("{name}: VACUOUS: {reason}\n{}", describe(spec))),
-        Verdict::Broken(error) => Some(format!("{name}: BROKEN: {error}\n{}", describe(spec))),
-        Verdict::Differ(problems) if !minimize => Some(format!(
+/// The failure of one project, with its text.
+enum Failure {
+    /// No test observes a mutant. The wide search counts such a seed and
+    /// goes on.
+    Vacuous(String),
+    /// The runs differ, or the generator or a run failed.
+    Other(String),
+}
+
+/// The failure of `spec`, or `None` when the runs agree. With `minimize`,
+/// the text of a difference also gives the smallest project that still
+/// differs. A minimization runs up to about a hundred checks.
+fn failure(vitest: &Path, name: &str, spec: &Spec, minimize: bool) -> Option<Failure> {
+    let text = match check(vitest, spec) {
+        Verdict::Agree { .. } => return None,
+        Verdict::Vacuous(reason) => {
+            return Some(Failure::Vacuous(format!(
+                "{name}: VACUOUS: {reason}\n{}",
+                describe(spec)
+            )));
+        }
+        Verdict::Broken(error) => format!("{name}: BROKEN: {error}\n{}", describe(spec)),
+        Verdict::Differ(problems) if !minimize => format!(
             "{name}: the run with reach selection differs from the full run:\n{problems}\n{}",
             describe(spec)
-        )),
+        ),
         Verdict::Differ(problems) => {
             let small = self::minimize(vitest, spec);
             let small_problems = match check(vitest, &small) {
                 Verdict::Differ(problems) => problems,
                 other => other.summary(),
             };
-            Some(format!(
+            format!(
                 "{name}: the run with reach selection differs from the full run:\n{problems}\nThe smallest project that differs:\n{small_problems}\n{}",
                 describe(&small)
-            ))
+            )
         }
-    }
+    };
+    Some(Failure::Other(text))
 }
 
 /// Checks `spec`. A difference panics with the smallest project that
-/// still differs.
+/// still differs. A vacuous project also panics: a named project that
+/// observes no mutant has lost the power that it was chosen for.
 fn assert_agree(vitest: &Path, name: &str, spec: &Spec) {
-    if let Some(text) = failure(vitest, name, spec, true, false) {
+    if let Some(Failure::Vacuous(text) | Failure::Other(text)) = failure(vitest, name, spec, true) {
         panic!("{text}");
     }
+}
+
+/// The failure text when more than half of the seeds of a wide search are
+/// vacuous. A generator change that makes most projects vacuous then fails
+/// the search, so the search cannot lose its power without notice.
+fn vacuous_share_failure(vacuous: &[String], total: usize) -> Option<String> {
+    (vacuous.len() * 2 > total).then(|| {
+        format!(
+            "{} of {total} seeds are vacuous, so the search compares too few projects: {}",
+            vacuous.len(),
+            vacuous.join(", ")
+        )
+    })
 }
 
 /// The text of a panic payload: a `panic!` with arguments gives a
@@ -756,21 +781,28 @@ fn named_projects_give_the_verdicts_of_a_full_run_part_3() {
     run_regressions(2);
 }
 
+/// Checks each seed. With `skip_vacuous`, a vacuous seed is no failure, but
+/// more than half vacuous seeds fail the run.
 fn run_seeds(seeds: impl IntoIterator<Item = u64>, skip_vacuous: bool) {
     let Some(vitest) = vitest_package() else {
         return;
     };
     let mut failures: Vec<String> = Vec::new();
+    let mut vacuous: Vec<String> = Vec::new();
+    let mut total = 0;
     for seed in seeds {
+        total += 1;
         let spec = reach_gen::generate(seed);
         let name = format!("seed {seed:#x}");
         let minimize = failures.len() < MINIMIZED_FAILURES;
-        match std::panic::catch_unwind(|| failure(&vitest, &name, &spec, minimize, skip_vacuous)) {
+        match std::panic::catch_unwind(|| failure(&vitest, &name, &spec, minimize)) {
             Ok(None) => {}
-            Ok(Some(text)) => failures.push(text),
+            Ok(Some(Failure::Vacuous(_))) if skip_vacuous => vacuous.push(name),
+            Ok(Some(Failure::Vacuous(text) | Failure::Other(text))) => failures.push(text),
             Err(payload) => failures.push(format!("{name}: {}", panic_text(&*payload))),
         }
     }
+    failures.extend(vacuous_share_failure(&vacuous, total));
     assert!(
         failures.is_empty(),
         "{} seeds failed:\n\n{}",
@@ -839,6 +871,35 @@ fn a_dropped_file_that_covers_a_mutant_is_a_difference() {
         text.contains("dropped test file test/a.test.ts covers mutant a"),
         "{text}"
     );
+}
+
+#[test]
+fn a_killing_test_of_a_static_mutant_is_an_observation() {
+    let uncovered = BTreeMap::from([("a".to_owned(), mutant(MutantStatus::NoCoverage, &[]))]);
+    assert!(observes_nothing(&uncovered));
+    let mut killed = mutant(MutantStatus::Killed, &[]);
+    killed.at_load = true;
+    killed.killing.insert("test/a.test.ts".to_owned());
+    assert!(!observes_nothing(&BTreeMap::from([(
+        "a".to_owned(),
+        killed
+    )])));
+    let covered = BTreeMap::from([(
+        "a".to_owned(),
+        mutant(MutantStatus::Survived, &["test/a.test.ts"]),
+    )]);
+    assert!(!observes_nothing(&covered));
+}
+
+#[test]
+fn a_wide_search_fails_when_most_seeds_are_vacuous() {
+    let seeds = |count: usize| (0..count).map(|n| format!("seed {n}")).collect::<Vec<_>>();
+    assert_eq!(vacuous_share_failure(&[], 0), None);
+    assert_eq!(vacuous_share_failure(&seeds(1), 2), None);
+    let text = vacuous_share_failure(&seeds(2), 3).expect("2 of 3 vacuous seeds fail");
+    assert!(text.starts_with("2 of 3 seeds are vacuous"), "{text}");
+    assert!(text.ends_with("seed 0, seed 1"), "{text}");
+    assert!(vacuous_share_failure(&seeds(1), 1).is_some());
 }
 
 #[test]
