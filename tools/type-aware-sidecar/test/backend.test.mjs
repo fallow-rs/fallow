@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -81,13 +81,31 @@ const waitForLine = (root, pattern) =>
     () => `backend.log has no ${pattern} line: ${JSON.stringify(readLog(root))}`,
   );
 
+/**
+ * An exited process that its parent has not reaped yet is a zombie, and
+ * `kill(pid, 0)` still succeeds for it. A killed backend whose parent exited
+ * stays a zombie until init reaps it, so a zombie counts as not alive.
+ */
+const isZombie = (pid) => {
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+    } catch {
+      return false;
+    }
+  }
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  return ps.stdout.trim().startsWith("Z");
+};
+
 const isAlive = (pid) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  return !isZombie(pid);
 };
 
 /** Start an API on a backend stub and close it when the stub is ready. */
@@ -104,6 +122,33 @@ const closeStubBackend = async (root, stubOptions) => {
 const POSIX_ONLY = {
   skip: process.platform === "win32" && "a Windows backend reads a named pipe, not stdin",
 };
+
+test("a zombie process does not count as alive", POSIX_ONLY, async () => {
+  // `sleep 2` replaces the shell and never waits, so the finished `sleep 0`
+  // child stays a zombie until `sleep 2` exits.
+  const parent = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 2"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  try {
+    let output = "";
+    parent.stdout.on("data", (chunk) => (output += chunk));
+    await waitFor(
+      () => /^\d+\n/u.test(output),
+      2_000,
+      () => `no child pid: ${output}`,
+    );
+    const zombie = Number(output.trim());
+    await waitFor(
+      () => isZombie(zombie),
+      1_500,
+      () => `process ${zombie} did not become a zombie`,
+    );
+    process.kill(zombie, 0);
+    assert.equal(isAlive(zombie), false);
+  } finally {
+    parent.kill("SIGKILL");
+  }
+});
 
 test(
   "close ends the backend through the end of its input without a signal",
@@ -141,7 +186,7 @@ api.close();
 test(
   "a one-shot process kills a backend that stays alive after the end of its input",
   POSIX_ONLY,
-  () => {
+  async () => {
     const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
     let pid;
     try {
@@ -161,7 +206,11 @@ test(
       const elapsedMs = performance.now() - startedAt;
       assert.equal(result.status, 0);
       pid = Number(/^ready (\d+)$/mu.exec(readLog(root))?.[1]);
-      assert.equal(isAlive(pid), false, `backend ${pid} outlived the process that closed it`);
+      await waitFor(
+        () => !isAlive(pid),
+        2_000,
+        () => `backend ${pid} outlived the process that closed it`,
+      );
       assert.equal(readLog(root), `ready ${pid}\neof\n`);
       assert.ok(elapsedMs >= 4_000, `the kill came after ${Math.round(elapsedMs)} ms`);
     } finally {
