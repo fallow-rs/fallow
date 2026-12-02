@@ -29,22 +29,31 @@ pub(super) fn split_words(source: &str) -> Vec<ShellWord<'_>> {
 fn shell_word_end(source: &str) -> Option<usize> {
     let mut quote = None;
     let windows_path = starts_windows_path(source);
-    let mut chars = source.char_indices().peekable();
-    while let Some((index, ch)) = chars.next() {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < source.len() {
+        let ch = source[i..].chars().next()?;
         match ch {
             '\\' if quote != Some('\'') && !windows_path => {
-                chars.next()?;
+                let next = source[i + ch.len_utf8()..].chars().next()?;
+                i += ch.len_utf8() + next.len_utf8();
+                continue;
             }
             '\'' | '"' if quote.is_none() => quote = Some(ch),
             ch if Some(ch) == quote => quote = None,
             // Dynamic command substitutions can produce arbitrary argument boundaries.
             '`' if quote != Some('\'') => return None,
-            '$' if quote != Some('\'') && chars.peek().is_some_and(|(_, ch)| *ch == '(') => {
-                return None;
+            '$' if quote != Some('\'') && bytes.get(i + 1) == Some(&b'(') => return None,
+            // Keep `${...}` parameter expansions intact so spaces in operands do not split words.
+            '$' if quote != Some('\'') && bytes.get(i + 1) == Some(&b'{') => {
+                let end = closing_delimiter(bytes, i + 2, b'{', b'}', quote.is_none())?;
+                i = end + 1;
+                continue;
             }
-            ch if quote.is_none() && ch.is_whitespace() => return Some(index),
+            ch if quote.is_none() && ch.is_whitespace() => return Some(i),
             _ => {}
         }
+        i += ch.len_utf8();
     }
     quote.is_none().then_some(source.len())
 }
@@ -343,6 +352,12 @@ pub(super) fn split_shell_commands<'a>(
     while i < len {
         let b = bytes[i];
 
+        if !quotes.single
+            && let Some(end) = parameter_expansion_end(bytes, i, quotes.double)
+        {
+            i = end + 1;
+            continue;
+        }
         if let Some(next) = quotes.step(script, i, word_start) {
             i = next;
             continue;
@@ -520,14 +535,15 @@ pub fn command_substitutions(script: &str) -> Vec<&str> {
                 i = end + 1;
             }
             b'$' if bytes.get(i + 1) == Some(&b'{') => {
-                let Some(end) = closing_delimiter(bytes, i + 2, b'{', b'}') else {
+                let Some(end) = closing_delimiter(bytes, i + 2, b'{', b'}', !in_double_quote)
+                else {
                     break;
                 };
                 i = end + 1;
             }
             b'$' if bytes.get(i + 1) == Some(&b'(') => {
                 let start = i + 2;
-                let Some(end) = closing_delimiter(bytes, start, b'(', b')') else {
+                let Some(end) = closing_delimiter(bytes, start, b'(', b')', true) else {
                     break;
                 };
                 if bytes.get(start) != Some(&b'(') {
@@ -563,11 +579,28 @@ fn backtick_end(bytes: &[u8], from: usize) -> Option<usize> {
     None
 }
 
+/// Index of the closing `}` when `bytes` at `i` starts a `${...}` parameter
+/// expansion. Single quotes inside outer double quotes are literal bytes.
+fn parameter_expansion_end(bytes: &[u8], i: usize, in_double_quote: bool) -> Option<usize> {
+    if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+        closing_delimiter(bytes, i + 2, b'{', b'}', !in_double_quote)
+    } else {
+        None
+    }
+}
+
 /// Index of the `close` byte that matches an `open` byte before `from`.
 ///
 /// Quotes in the body start a new quoting context, as in the shell, so a
-/// delimiter inside quotes does not count.
-fn closing_delimiter(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<usize> {
+/// delimiter inside quotes does not count. When `allow_single_quote` is
+/// `false` (inside outer double quotes), `'` stays literal.
+fn closing_delimiter(
+    bytes: &[u8],
+    from: usize,
+    open: u8,
+    close: u8,
+    allow_single_quote: bool,
+) -> Option<usize> {
     let mut depth = 1usize;
     let mut in_double_quote = false;
     let mut i = from;
@@ -580,7 +613,7 @@ fn closing_delimiter(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<u
         if b == b'"' {
             in_double_quote = !in_double_quote;
         } else if !in_double_quote {
-            if b == b'\'' {
+            if allow_single_quote && b == b'\'' {
                 i = find_byte(bytes, i + 1, b'\'')?;
             } else if b == open {
                 depth += 1;
@@ -952,6 +985,48 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn parameter_expansion_with_spaces_or_operators_stays_one_word() {
+        for (source, expected) in [
+            (
+                "repo=${REPO:?must be a/b}",
+                vec!["repo=${REPO:?must be a/b}"],
+            ),
+            (
+                "repo=${REPO:-must be a/b} eslint src/index.ts",
+                vec!["repo=${REPO:-must be a/b}", "eslint", "src/index.ts"],
+            ),
+            (
+                "repo=${REPO:=a ${NESTED:+b c} d}",
+                vec!["repo=${REPO:=a ${NESTED:+b c} d}"],
+            ),
+            (
+                r#"repo="${REPO:?can't be "a/b"}""#,
+                vec!["repo=${REPO:?can't be a/b}"],
+            ),
+            ("repo=${REPO:?'a } b'}", vec!["repo=${REPO:?a } b}"]),
+        ] {
+            let words = split_words(source);
+            assert_eq!(
+                words
+                    .iter()
+                    .map(|word| word.value.as_ref())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{source}"
+            );
+        }
+
+        assert_eq!(
+            split_shell_operators("repo=${REPO:?must be a && b; (c)} && eslint ."),
+            vec!["repo=${REPO:?must be a && b; (c)} ", " eslint ."]
+        );
+        assert_eq!(
+            split_shell_operators(r#"repo="${REPO:?must be "a && b; (c)"}" && eslint ."#),
+            vec![r#"repo="${REPO:?must be "a && b; (c)"}" "#, " eslint ."]
+        );
     }
 
     #[test]
