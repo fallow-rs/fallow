@@ -8,7 +8,6 @@ const REQUIRED_GATES = [
   "minimum_correct_unused_retention",
   "maximum_abstention",
   "maximum_blocking_diagnostics_share",
-  "maximum_p95_marginal_overhead_ms",
   "maximum_p95_refined_rss_kb",
 ];
 

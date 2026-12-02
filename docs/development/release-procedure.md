@@ -251,7 +251,9 @@ invariants in this file.
    instruction to run the full gate, the analyzer output no longer matches
    the reviewed evidence: regenerate the gate before the release. Any other
    error is a setup or runtime failure of the job. The age of the tracked
-   evidence is not a gate.
+   evidence is not a gate. The full gate reports the runtime overhead of the
+   type-aware pass for information only, so a busy machine cannot block a
+   release.
 
    The comparative performance numbers are the one artifact a version bump
    cannot regenerate: `benchmarks/compare.mjs` is the only script that runs
