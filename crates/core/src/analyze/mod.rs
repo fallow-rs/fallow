@@ -653,7 +653,7 @@ pub(crate) fn find_dead_code_full(
     let run_context = build_dead_code_run_context(graph, config, workspaces, modules);
     let class_member_rules = ClassMemberRules::new(config, plugin_result);
 
-    let mut results = run_setup_and_detect(&SetupAndDetectInput {
+    let detect_input = SetupAndDetectInput {
         graph,
         config,
         resolved_modules,
@@ -668,6 +668,16 @@ pub(crate) fn find_dead_code_full(
         class_member_rules: &class_member_rules,
         collect_usages,
         excluded,
+    };
+    // The override read parses the lockfile, which can take tens of
+    // milliseconds, so a pool worker runs it beside the detectors. The
+    // detectors stay on this thread, as they record diagnostics.
+    let mut override_read = None;
+    let mut results = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| {
+            override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
+        });
+        run_setup_and_detect(&detect_input)
     });
 
     populate_post_detection_findings(&mut PostDetectionInput {
@@ -684,6 +694,7 @@ pub(crate) fn find_dead_code_full(
         plugin_result,
         collect_usages,
         excluded,
+        override_read,
         results: &mut results,
     });
     public_packages::record_candidate_diagnostics(graph, config, workspaces, &results);
@@ -723,6 +734,7 @@ struct PostDetectionInput<'a, 'm> {
     /// intel (`react_component_intel`) off the bare `fallow` / `audit` hot path.
     collect_usages: bool,
     excluded: &'a FxHashSet<FileId>,
+    override_read: Option<unused_overrides::OverrideStateRead>,
     results: &'a mut AnalysisResults,
 }
 
@@ -777,7 +789,7 @@ fn populate_package_and_framework_findings(input: &mut PostDetectionInput<'_, '_
     // recorded consumed and not falsely reported stale. These detectors gate on
     // their own rule severity and dep presence, so they are no-ops when inactive.
     populate_pnpm_catalog_findings(input.config, input.workspaces, input.results);
-    populate_pnpm_override_findings(input.config, input.workspaces, input.results);
+    populate_pnpm_override_findings(input.config, input.override_read.take(), input.results);
     populate_framework_specific_findings(&mut FrameworkSpecificFindingsInput {
         graph: input.graph,
         modules: input.modules,

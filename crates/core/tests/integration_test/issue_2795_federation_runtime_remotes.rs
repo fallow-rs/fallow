@@ -221,3 +221,45 @@ fn a_call_with_a_dynamic_argument_is_recorded() {
         ]
     );
 }
+
+/// A scratch analysis records no diagnostic in the process registry. The
+/// scratch flag is per thread, so the code that records the runtime-call
+/// diagnostic must stay on the calling thread, also when the analysis runs
+/// other work beside it.
+#[test]
+fn a_scratch_analysis_keeps_the_runtime_call_diagnostic_out_of_the_registry() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    let host = package("host");
+    for (path, contents) in [
+        ("package.json", ROOT_PACKAGE),
+        ("packages/host/package.json", host.as_str()),
+        (
+            "packages/host/src/index.ts",
+            "import { registerRemotes } from '@module-federation/runtime';\nregisterRemotes(remotes);\n",
+        ),
+    ] {
+        write(&root.join(path), contents);
+    }
+    let config = create_config(root.to_path_buf());
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
+                    fallow_core::analyze(&config).expect("analysis should succeed")
+                })
+            })
+            .join()
+            .expect("analysis thread");
+    });
+    let unreadable: Vec<_> = fallow_config::workspace_diagnostics_for(&config.root)
+        .into_iter()
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                WorkspaceDiagnosticKind::PluginConfigUnreadable { .. }
+            )
+        })
+        .collect();
+    assert!(unreadable.is_empty(), "got {unreadable:?}");
+}
