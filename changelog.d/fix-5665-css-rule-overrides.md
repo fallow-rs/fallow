@@ -1,4 +1,0 @@
-### Fixed
-
-- **An `overrides` entry for a `css-*` rule now applies to the files that it matches.** Before, `fallow health --css` and `fallow audit` read only the top-level severity of `css-token-drift`, `css-duplicate-block`, `css-selector-complexity`, `css-dead-surface` and `css-broken-reference`. An override did nothing and gave no message. Now `off` removes the styling findings of a matched file. `warn` and `error` set the `effective_severity` of these findings, and the audit verdict reads that severity. A duplicate block finding uses the path of the occurrence that it names, as the suppression comment does. When the top-level rule is `off`, an override of `warn` or `error` cannot start the rule, and fallow reports it as an `override-rule-ineffective` entry with `reason: base-rule-off`.
-  (Closes [#5665](https://github.com/fallow-rs/fallow/issues/5665))
