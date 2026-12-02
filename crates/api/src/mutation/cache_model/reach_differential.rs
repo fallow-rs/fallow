@@ -26,6 +26,8 @@
 //! sets the first seed number. A failing seed prints the smallest project
 //! that still fails: the minimizer removes test files and exports one at a
 //! time while the oracle still fails.
+//! A seed whose project covers no mutant after the change gives the oracle
+//! nothing to compare, so the wide search skips it.
 //!
 //! Two ignored probes print a verdict with no minimization:
 //! `reach_regression_probe` for each named project, and `reach_seed_probe`
@@ -190,6 +192,9 @@ enum Verdict {
     Differ(String),
     /// The generator or the run failed, not the rule.
     Broken(String),
+    /// The full run covers no mutant, so the runs agree on nothing that the
+    /// rule decides. The wide search skips such a seed.
+    Vacuous(String),
 }
 
 impl Verdict {
@@ -203,6 +208,7 @@ impl Verdict {
             } => format!("agree: dropped {dropped}, kept {kept:?}, first causes {kept_by:?}"),
             Self::Differ(problems) => format!("DIFFER: {problems}"),
             Self::Broken(error) => format!("BROKEN: {error}"),
+            Self::Vacuous(reason) => format!("VACUOUS: {reason}"),
         }
     }
 }
@@ -302,14 +308,18 @@ fn check(vitest: &Path, spec: &Spec) -> Verdict {
         ));
     }
     let (on, full) = (mutants(&on), mutants(&full));
+    let mut problems = problems(&dropped, &failing, &on, &full);
     // A change that breaks each loader leaves no covered mutant. The check of
-    // the failing test files then gives the power.
-    if !spec.breaks && !full.values().any(|mutant| !mutant.covering.is_empty()) {
-        return Verdict::Broken(
+    // the failing test files then gives the power. Any problem still counts
+    // as a difference, so only a project with nothing to compare is vacuous.
+    if problems.is_empty()
+        && !spec.breaks
+        && !full.values().any(|mutant| !mutant.covering.is_empty())
+    {
+        return Verdict::Vacuous(
             "the full run has no covered mutant, so the oracle compares nothing".to_owned(),
         );
     }
-    let mut problems = problems(&dropped, &failing, &on, &full);
     if problems.is_empty() {
         agree(dropped.len(), selection)
     } else {
@@ -462,10 +472,20 @@ fn describe(spec: &Spec) -> String {
 
 /// The failure text of `spec`, or `None` when the runs agree. With
 /// `minimize`, the text of a difference also gives the smallest project that
-/// still differs. A minimization runs up to about a hundred checks.
-fn failure(vitest: &Path, name: &str, spec: &Spec, minimize: bool) -> Option<String> {
+/// still differs. A minimization runs up to about a hundred checks. A vacuous
+/// project is a failure unless `skip_vacuous`: a named project or a PR seed
+/// that covers no mutant has lost the power it was chosen for.
+fn failure(
+    vitest: &Path,
+    name: &str,
+    spec: &Spec,
+    minimize: bool,
+    skip_vacuous: bool,
+) -> Option<String> {
     match check(vitest, spec) {
         Verdict::Agree { .. } => None,
+        Verdict::Vacuous(_) if skip_vacuous => None,
+        Verdict::Vacuous(reason) => Some(format!("{name}: VACUOUS: {reason}\n{}", describe(spec))),
         Verdict::Broken(error) => Some(format!("{name}: BROKEN: {error}\n{}", describe(spec))),
         Verdict::Differ(problems) if !minimize => Some(format!(
             "{name}: the run with reach selection differs from the full run:\n{problems}\n{}",
@@ -488,7 +508,7 @@ fn failure(vitest: &Path, name: &str, spec: &Spec, minimize: bool) -> Option<Str
 /// Checks `spec`. A difference panics with the smallest project that
 /// still differs.
 fn assert_agree(vitest: &Path, name: &str, spec: &Spec) {
-    if let Some(text) = failure(vitest, name, spec, true) {
+    if let Some(text) = failure(vitest, name, spec, true, false) {
         panic!("{text}");
     }
 }
@@ -736,7 +756,7 @@ fn named_projects_give_the_verdicts_of_a_full_run_part_3() {
     run_regressions(2);
 }
 
-fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
+fn run_seeds(seeds: impl IntoIterator<Item = u64>, skip_vacuous: bool) {
     let Some(vitest) = vitest_package() else {
         return;
     };
@@ -745,7 +765,7 @@ fn run_seeds(seeds: impl IntoIterator<Item = u64>) {
         let spec = reach_gen::generate(seed);
         let name = format!("seed {seed:#x}");
         let minimize = failures.len() < MINIMIZED_FAILURES;
-        match std::panic::catch_unwind(|| failure(&vitest, &name, &spec, minimize)) {
+        match std::panic::catch_unwind(|| failure(&vitest, &name, &spec, minimize, skip_vacuous)) {
             Ok(None) => {}
             Ok(Some(text)) => failures.push(text),
             Err(payload) => failures.push(format!("{name}: {}", panic_text(&*payload))),
@@ -852,7 +872,26 @@ fn each_pr_seed_keeps_its_reader_shape() {
 
 #[test]
 fn generated_projects_give_the_verdicts_of_a_full_run() {
-    run_seeds(PR_SEEDS);
+    run_seeds(PR_SEEDS, false);
+}
+
+/// The seeds of #5700, whose project covers no mutant after the change. A
+/// change of the generator that moves them must pick new seeds.
+const VACUOUS_SEEDS: [u64; 2] = [0x5eac_0aa3, 0x5eac_0acc];
+
+#[test]
+fn a_seed_that_covers_no_mutant_is_vacuous() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    for seed in VACUOUS_SEEDS {
+        let verdict = check(&vitest, &reach_gen::generate(seed));
+        assert!(
+            matches!(verdict, Verdict::Vacuous(_)),
+            "seed {seed:#x}: {}",
+            verdict.summary()
+        );
+    }
 }
 
 /// The wide search. It is too slow for PR CI.
@@ -868,7 +907,7 @@ fn reach_seed_sweep() {
     };
     let count = number("FALLOW_MUTATION_REACH_MODEL_SEEDS", 20);
     let start = number("FALLOW_MUTATION_REACH_MODEL_SEED_START", 0);
-    run_seeds((start..start + count).map(|n| 0x5eac_0000 + n));
+    run_seeds((start..start + count).map(|n| 0x5eac_0000 + n), true);
 }
 
 /// Prints the verdict of each named project, with no minimization. The
