@@ -57,8 +57,9 @@ fn write(root: &Path, path: &str, contents: &str) {
     std::fs::write(path, contents).expect("write file");
 }
 
-#[test]
-fn run_audit_reports_the_cleared_complexity_facts_on_the_typed_route() {
+/// The audit JSON of the split, with every analysis or with health alone.
+/// The two selections take different paths through the typed route.
+fn audit_json(health_only: bool) -> serde_json::Value {
     let project = tempfile::tempdir().expect("project");
     let root = project.path();
     write(
@@ -99,14 +100,17 @@ fn run_audit_reports_the_cleared_complexity_facts_on_the_typed_route() {
         },
         base: Some("HEAD".to_string()),
         gate: Some(AuditGate::NewOnly),
-        dead_code: Some(false),
+        dead_code: Some(!health_only),
         health: Some(true),
-        duplication: Some(false),
+        duplication: Some(!health_only),
         ..AuditOptions::default()
     })
     .expect("audit output");
 
-    let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
+    crate::serialize_audit_programmatic_json(output).expect("audit json")
+}
+
+fn assert_cleared_facts(json: &serde_json::Value) {
     let function = &json["cleared_complexity"]["functions"][0];
     assert_eq!(function["name"], "parse", "{json:#}");
     assert_eq!(function["path"], "src/index.js");
@@ -115,4 +119,14 @@ fn run_audit_reports_the_cleared_complexity_facts_on_the_typed_route() {
     assert_eq!(function["flat_total"], true);
     assert_eq!(function["new_helpers"][0]["name"], "readA");
     assert_eq!(json["cleared_complexity"]["flat_total_percent"], 90);
+}
+
+#[test]
+fn run_audit_reports_the_cleared_complexity_facts_on_the_typed_route() {
+    assert_cleared_facts(&audit_json(false));
+}
+
+#[test]
+fn run_audit_reports_the_cleared_complexity_facts_with_health_alone() {
+    assert_cleared_facts(&audit_json(true));
 }
