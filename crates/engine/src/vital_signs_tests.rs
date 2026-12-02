@@ -17,6 +17,7 @@ fn make_module(id: u32, cyclomatic: u16) -> crate::source::ModuleInfo {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
         ..crate::source::ModuleInfo::empty(crate::discover::FileId(id))
     }

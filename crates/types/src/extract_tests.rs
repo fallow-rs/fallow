@@ -438,6 +438,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             react_prop_count: 0,
             source_hash: Some("hash".to_string()),
             contributions: Vec::new(),
+            split_facts: None,
         }],
         flag_uses: vec![FlagUse {
             flag_name: "FEATURE_X".to_string(),

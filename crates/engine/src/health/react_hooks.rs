@@ -179,6 +179,7 @@ mod tests {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }
     }
 

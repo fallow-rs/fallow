@@ -630,6 +630,19 @@ impl std::ops::DerefMut for HealthResult {
     }
 }
 
+impl HealthResult {
+    /// The view of this result that the audit attribution reads.
+    pub fn audit_view(&self) -> fallow_api::audit_run::HealthView<'_> {
+        fallow_api::audit_run::HealthView {
+            report: &self.report,
+            root: &self.config.root,
+            rules: &self.config.rules,
+            branching: Some(&self.branching_by_file),
+            split_facts: Some(&self.split_facts_by_file),
+        }
+    }
+}
+
 /// Print health results and return appropriate exit code.
 ///
 /// When called from combined mode (`fallow --score` / `fallow --trend`),
@@ -1200,6 +1213,7 @@ mod tests {
     ) -> HealthResult {
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
+            split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
             report: fallow_output::HealthReport {
                 findings,
                 health_score: score,
@@ -1374,6 +1388,7 @@ mod tests {
     fn fx_low_traffic_runtime_result() -> HealthResult {
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
+            split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
             report: fallow_output::HealthReport {
                 runtime_coverage: Some(fallow_output::RuntimeCoverageReport {
                     cloud_context: None,

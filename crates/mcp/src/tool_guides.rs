@@ -287,6 +287,18 @@ const AUDIT_SECTIONS: &[ToolGuideSection] = &[
 Each finding carries `rule`, `path`, an optional `line`, `message`, `evidence`, `severity`, and `actions`. An `error` finding fails the verdict, and a `warn` finding turns `pass` into `warn`. `attribution.diff_risk_introduced` counts the findings. The `rules` config sets the severity of each rule, and the rule name is also the suppression token. The actions only suppress (`suppress-line`, `suppress-file`, or `suppress-in-config`); none is auto-fixable. Review the change before you suppress a finding.",
     },
     ToolGuideSection {
+        topic: "cleared_complexity",
+        summary: "Facts about each complexity finding that the change cleared.",
+        detail: r"The top-level `cleared_complexity` object holds a `findings` array. Each entry names a function (`path`, `name`, `line`) that was over the cyclomatic or the cognitive threshold on the base, is under it on the head, and has a lower cognitive score on the head. A split into helpers always lowers the score of a function, so the entry gives two facts that stay comparable across a split.
+
+- `expanded_cognitive`: the cognitive total with the single-use helpers and the inline callbacks of the function read inline, as `previous` and `current`. A helper is single-use when it is in the same file, the file calls its name one time and has no other reference to its name, and its declaration has no `export` keyword. Code in a helper gets the nesting depth of its call site. `inlined_helpers` counts the helpers in the head total. `cognitive` gives the score of the function alone.
+- `new_helpers`: each new function that the function reaches on the head, with `name`, `line`, `call_sites`, `parameters`, `writes_to_argument`, `writes_to_outer_binding` and `status_code_return`.
+
+`flat_total` is true when the head total is `flat_total_percent` percent or more of the base total. `coupled_helper` is true when a new helper has `coupled_helper_parameters` or more parameters, or one of the three coupling facts.
+
+These are facts and not findings. Both flags are also true for good refactors: a parser that becomes two passes keeps its total. The object does not change the verdict or the exit code, and it needs no action by itself. It is absent when the audit has no base, or when the change cleared no complexity finding. The comparison reads one file and matches names as text.",
+    },
+    ToolGuideSection {
         topic: "selection",
         summary: "How only and skip choose the audit sub-analyses, as bare fallow --only/--skip does.",
         detail: r"Audit runs three sub-analyses: `dead-code`, `health` and `dupes`. The config keys `audit.deadCode`, `audit.health` and `audit.dupes` turn each one off. Set skip to leave sub-analyses out of one run, or only to choose them and replace the config selection. `architecture` narrows the dead-code findings: skip=[architecture] drops cycles, boundary and policy violations, and only=[architecture] keeps only those. A skipped sub-analysis is skipped on the head and on the base snapshot. Its block is absent from the response, and `summary.dead_code_skipped`, `complexity_skipped` or `duplication_skipped` is true. Its counts are then 0, which does not mean the code is clean. Styling findings come from the health sub-analysis. A baseline for a skipped sub-analysis is an error.",

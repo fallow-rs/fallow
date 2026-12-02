@@ -2237,6 +2237,15 @@ complexity?: (HealthReport | null)
  */
 diff_risk?: (DiffRiskReport | null)
 /**
+ * Facts about each complexity finding that the change cleared: the
+ * cognitive total of the function with its single-use helpers read
+ * inline, on base and on head, and the data coupling of each new helper.
+ * Facts only: no entry is a finding, and none changes the verdict or the
+ * exit code. Absent when no base comparison ran or the change cleared no
+ * complexity finding.
+ */
+cleared_complexity?: (ClearedComplexityReport | null)
+/**
  * The run notices of the audit, such as a flag without effect or an
  * environment variable whose value the run ignores. The sub-analysis
  * sections carry the other workspace diagnostics. Absent when the run
@@ -13802,6 +13811,122 @@ reason?: (string | null)
 security_without_reason: boolean
 }
 /**
+ * The cleared complexity findings of a change.
+ */
+export interface ClearedComplexityReport {
+/**
+ * The functions whose complexity finding the change cleared, sorted by
+ * path and line. Empty when the change cleared none.
+ */
+findings: ClearedComplexity[]
+/**
+ * Threshold of `flat_total`, in percent of the base total. Published so
+ * that a consumer can reproduce the flag.
+ */
+flat_total_percent: number
+/**
+ * Threshold of the parameter count in `coupled_helper`.
+ */
+coupled_helper_parameters: number
+}
+/**
+ * One function whose complexity finding the change cleared.
+ *
+ * The function had a finding over the cyclomatic or the cognitive threshold
+ * on base, has no such finding on head, and has a lower cognitive score on
+ * head. A function that shares its name with another function of the file,
+ * on base or on head, is not reported.
+ *
+ * Every cognitive number here excludes the prop-count and hook-density
+ * increments of a React component, so it can be lower than the cognitive
+ * score that the complexity finding reported.
+ */
+export interface ClearedComplexity {
+/**
+ * Root-relative path.
+ */
+path: string
+/**
+ * Function name.
+ */
+name: string
+/**
+ * 1-based line of the function on head.
+ */
+line: number
+cognitive: ClearedComplexityMetric
+expanded_cognitive: ClearedComplexityMetric
+/**
+ * Number of helpers that `expanded_cognitive.current` reads inline.
+ */
+inlined_helpers: number
+/**
+ * The functions that the function reaches on head and that are new in
+ * the file, sorted by line.
+ */
+new_helpers: NewHelper[]
+/**
+ * `expanded_cognitive.current` is `flat_total_percent` percent or more of
+ * `expanded_cognitive.previous`.
+ */
+flat_total: boolean
+/**
+ * A new helper has `coupled_helper_parameters` or more parameters, a
+ * write to an argument, a write to an outer binding, or a status code
+ * return.
+ */
+coupled_helper: boolean
+}
+/**
+ * One number on the two revisions.
+ */
+export interface ClearedComplexityMetric {
+/**
+ * Value on the base revision.
+ */
+previous: number
+/**
+ * Value on the head revision.
+ */
+current: number
+}
+/**
+ * A function that exists on head, is reached from the function of a cleared
+ * finding, and has a name that no function of the file had on base.
+ */
+export interface NewHelper {
+/**
+ * Function name.
+ */
+name: string
+/**
+ * 1-based line of the helper on head.
+ */
+line: number
+/**
+ * Number of calls of the helper name in the file.
+ */
+call_sites: number
+/**
+ * Number of parameters of the helper.
+ */
+parameters: number
+/**
+ * The helper assigns to a member of a parameter, calls a mutating method
+ * on a parameter, or passes a parameter as the target of `Object.assign`.
+ */
+writes_to_argument: boolean
+/**
+ * The helper assigns to a binding that it does not declare, assigns to a
+ * member of such a binding, or calls a mutating method on one.
+ */
+writes_to_outer_binding: boolean
+/**
+ * The helper returns two or more distinct string or number literals.
+ */
+status_code_return: boolean
+}
+/**
  * Envelope emitted by `fallow explain <issue-type> --format json`.
  *
  * Standalone rule explanation. This command does not run project analysis
@@ -20059,6 +20184,15 @@ complexity?: (HealthReport | null)
  */
 branching?: (BranchingReport | null)
 /**
+ * Facts about each complexity finding that the change cleared: the
+ * cognitive total of the function with its single-use helpers read
+ * inline, on base and on head, and the data coupling of each new helper.
+ * Facts only: no entry is a finding, and none changes the verdict or the
+ * exit code. Absent when no base comparison ran or the change cleared no
+ * complexity finding.
+ */
+cleared_complexity?: (ClearedComplexityReport | null)
+/**
  * How tests reach the value exports that the diff changes. Advisory,
  * never gates. Absent when the diff changes no value export or no diff
  * is known.
@@ -21265,6 +21399,15 @@ decisions: DecisionSurface
  * never had a base snapshot.
  */
 branching?: (BranchingReport | null)
+/**
+ * Facts about each complexity finding that the change cleared: the
+ * cognitive total of the function with its single-use helpers read
+ * inline, on base and on head, and the data coupling of each new helper.
+ * Facts only: no entry is a finding, and none changes the verdict or the
+ * exit code. Absent when no base comparison ran or the change cleared no
+ * complexity finding.
+ */
+cleared_complexity?: (ClearedComplexityReport | null)
 /**
  * How tests reach the value exports that the diff changes. Advisory,
  * never gates. Absent when the diff changes no value export or no diff

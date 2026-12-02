@@ -412,6 +412,8 @@ fn build_partition_facts(result: &AuditResult) -> PartitionFacts {
     }
 }
 
+#[path = "audit_brief_branching.rs"]
+mod branching;
 #[path = "audit_brief_focus.rs"]
 mod focus;
 use focus::build_focus_map;
@@ -450,7 +452,8 @@ pub fn build_brief_output_with_diff(
     let impact_closure = build_impact_closure_facts(result, diff_index);
     let focus = build_focus_map(result, &deltas, diff_index);
     ReviewBriefOutput {
-        branching: build_branching_report(result),
+        branching: branching::report(result),
+        cleared_complexity: crate::audit::cleared_complexity::report(result),
         test_reach: build_test_reach_facts(result, diff_index),
         schema_version: ReviewBriefSchemaVersion::default(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -466,37 +469,6 @@ pub fn build_brief_output_with_diff(
         ownership: result.ownership.clone(),
         decisions: result.decision_surface.clone().unwrap_or_default(),
     }
-}
-
-/// Compare branching across the accounting set, or `None` when there is no
-/// base to compare against.
-///
-/// Both sides are restricted to the changed files before comparing. The base
-/// pass analyzes the whole base worktree, so an unrestricted comparison would
-/// describe the repository rather than the changeset.
-fn build_branching_report(result: &AuditResult) -> Option<fallow_output::BranchingReport> {
-    let base = result.base_snapshot.as_ref()?;
-    let health = result.health.as_ref()?;
-    let root = health.config.root.as_path();
-    let accounting: rustc_hash::FxHashSet<String> = result
-        .changed_files
-        .iter()
-        .map(|path| crate::audit::keys::relative_key_path(path, root))
-        .collect();
-    let restrict = |source: &fallow_output::BranchingSnapshot| -> fallow_output::BranchingSnapshot {
-        source
-            .iter()
-            .filter(|(path, _)| accounting.contains(path.as_str()))
-            .map(|(path, totals)| (path.clone(), *totals))
-            .collect()
-    };
-    let head = crate::audit::branching_keys(&health.branching_by_file, root);
-    Some(fallow_output::BranchingReport::compare(
-        &restrict(&base.branching),
-        &restrict(&head),
-        fallow_output::DEFAULT_BRANCHING_TOLERANCE,
-        &|path| fallow_engine::test_paths::is_test_path_str(root, path),
-    ))
 }
 
 /// Build the reused "subtract" section (dead-code / duplication / complexity)
@@ -604,6 +576,7 @@ fn print_brief_human(
             );
         }
         print_branching_human(brief.branching.as_ref());
+        crate::audit::cleared_complexity::print_brief(brief.cleared_complexity.as_ref());
         print_partition_human(&brief.partition);
         print_impact_closure_human(&brief.impact_closure);
         for line in test_reach_lines(brief.test_reach.as_ref()) {

@@ -1539,6 +1539,7 @@ mod tests {
     fn health_result_with_incomplete_type_aware_meta() -> crate::health::HealthResult {
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
+            split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
             report: fallow_output::HealthReport::default(),
             grouping: None,
             group_resolver: None,

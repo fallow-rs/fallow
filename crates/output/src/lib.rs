@@ -23,6 +23,7 @@
 mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
+mod audit_cleared_complexity;
 mod audit_decision_surface;
 mod audit_diff_risk;
 mod audit_focus;
@@ -128,6 +129,10 @@ pub use audit_brief::{
     SearchGapFacts, StandardReviewBriefOutput, build_review_brief_json_output,
     serialize_decision_surface_json_output, serialize_review_brief_json_output,
     serialize_walkthrough_guide_json_output, serialize_walkthrough_validation_json_output,
+};
+pub use audit_cleared_complexity::{
+    ClearedComplexity, ClearedComplexityMetric, ClearedComplexityReport,
+    DEFAULT_COUPLED_HELPER_PARAMETERS, DEFAULT_FLAT_TOTAL_PERCENT, NewHelper, SplitSnapshot,
 };
 pub use audit_decision_surface::{
     DECISION_SURFACE_SCHEMA_VERSION, Decision, DecisionAction, DecisionActionType,

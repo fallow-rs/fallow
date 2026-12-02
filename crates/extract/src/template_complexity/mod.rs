@@ -435,6 +435,7 @@ fn build_unit_complexity(
         react_prop_count: 0,
         source_hash: None,
         contributions,
+        split_facts: None,
     })
 }
 

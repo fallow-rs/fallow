@@ -43,6 +43,7 @@ fn guide_with_question(file: &str, question: &str) -> StandardWalkthroughGuide {
     };
     let digest = StandardReviewBriefOutput {
         branching: None,
+        cleared_complexity: None,
         test_reach: None,
         schema_version: ReviewBriefSchemaVersion::default(),
         version: "test".to_string(),

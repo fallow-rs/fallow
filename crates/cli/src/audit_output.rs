@@ -447,6 +447,12 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         quiet::print_quiet_empty_state(output);
     }
 
+    // Outside the findings sections: the common case is a change that
+    // cleared its only finding, which leaves no section to print.
+    if !quiet {
+        super::cleared_complexity::print_section(result, show_headers);
+    }
+
     if !has_dupe_groups && let Some(ref dupes) = result.dupes {
         crate::dupes::print_default_ignore_note(dupes, quiet);
         crate::dupes::print_audit_min_occurrences_note(dupes, quiet);
@@ -970,7 +976,7 @@ fn print_audit_explain_tip(show_headers: bool) {
 }
 
 /// Emit a blank line followed by a section header when headers are enabled.
-fn print_audit_section_header(show_headers: bool, header: &str) {
+pub(super) fn print_audit_section_header(show_headers: bool, header: &str) {
     if show_headers {
         eprintln!();
         eprintln!("{header}");
@@ -1272,6 +1278,7 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
             duplication,
             complexity,
             diff_risk: result.diff_risk.clone(),
+            cleared_complexity: super::cleared_complexity::report(result),
             workspace_diagnostics: crate::report::notices::audit_run_notices(result),
             next_steps: audit_next_steps(result),
         },

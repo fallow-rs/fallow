@@ -77,6 +77,7 @@ mod shared_state;
 pub mod similar_code;
 mod sink_identity;
 mod source_map;
+mod split_facts;
 mod stack;
 mod style_tokens;
 pub mod suppress;

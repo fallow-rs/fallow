@@ -55,7 +55,7 @@ pub use scope::{
     scope_dependency_findings, scope_unchanged_unused_code,
 };
 pub use snapshot::{
-    AuditKeySnapshot, branching_keys, type_aware_attribution_degrade_reason,
+    AuditKeySnapshot, branching_keys, split_facts_keys, type_aware_attribution_degrade_reason,
     type_aware_degrade_warning, type_aware_gap_signature,
 };
 
@@ -112,6 +112,8 @@ pub struct HealthView<'a> {
     pub rules: &'a RulesConfig,
     /// Branching totals per file, when the surface computed them.
     pub branching: Option<&'a fallow_engine::health::BranchingByFile>,
+    /// Split facts per file, when the surface computed them.
+    pub split_facts: Option<&'a fallow_engine::health::SplitFactsByFile>,
 }
 
 /// The analyses of one audit side. An analysis the surface did not run is

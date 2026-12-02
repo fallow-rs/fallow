@@ -1414,6 +1414,7 @@ fn module_to_cached_roundtrip_complexity() {
                         literal_membership: false,
                     },
                 ],
+                split_facts: None,
             },
             FunctionComplexity {
                 name: "simple".to_string(),
@@ -1430,6 +1431,7 @@ fn module_to_cached_roundtrip_complexity() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
         ],
         ..ModuleInfo::empty(FileId(0))

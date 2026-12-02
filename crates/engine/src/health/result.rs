@@ -57,6 +57,7 @@ struct HealthResultInput<R> {
     config: ResolvedConfig,
     report: HealthReport,
     branching_by_file: super::BranchingByFile,
+    split_facts_by_file: super::SplitFactsByFile,
     grouping: Option<HealthGrouping>,
     group_resolver: Option<R>,
     elapsed: Duration,
@@ -130,10 +131,13 @@ pub(super) fn finalize_health_result<R>(
         styling_artifacts,
     });
 
+    let split_facts_by_file =
+        super::split_facts_by_file(files, modules, scope.changed_files.as_ref(), &report);
     build_health_result(HealthResultInput {
         config,
         report,
         branching_by_file: super::branching_by_file(files, modules),
+        split_facts_by_file,
         grouping,
         group_resolver: scope.group_resolver,
         elapsed,
@@ -1341,6 +1345,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         config,
         report,
         branching_by_file,
+        split_facts_by_file,
         grouping,
         group_resolver,
         elapsed,
@@ -1355,6 +1360,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         report,
         type_aware_meta: None,
         branching_by_file,
+        split_facts_by_file,
         grouping,
         group_resolver,
         config,

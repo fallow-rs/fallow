@@ -2660,6 +2660,30 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ]
         .into_iter()
         .collect(),
+        split_facts: [("src/z.ts", "late"), ("src/a.ts", "early")]
+            .into_iter()
+            .map(|(path, name)| {
+                let facts = fallow_types::extract::FileSplitFacts {
+                    functions: vec![fallow_types::extract::SplitFunction {
+                        name: name.to_string(),
+                        line: 4,
+                        parameters: 2,
+                        facts: fallow_types::extract::FunctionSplitFacts {
+                            cognitive: 30,
+                            expanded_cognitive: 41,
+                            inlined_helpers: 2,
+                            call_sites: 1,
+                            writes_to_argument: true,
+                            writes_to_outer_binding: false,
+                            status_code_return: true,
+                            callees: vec!["helper".to_string()],
+                        },
+                    }],
+                    over_limit: vec![name.to_string()],
+                };
+                (path.to_string(), facts)
+            })
+            .collect(),
         type_aware_identity: Some(identity_with_hash("hash-roundtrip")),
         type_aware_gap_signature: vec!["SymbolUse:None:".to_string()],
         syntactic_dead_code: Some(
@@ -2742,11 +2766,23 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         vec!["src/a.ts", "src/z.ts"],
         "the cached payload is sorted, so identical input encodes to identical bytes"
     );
+    assert_eq!(
+        cached
+            .split_facts
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["src/a.ts", "src/z.ts"],
+    );
 
     let decoded = snapshot_from_cached(cached).expect("cached snapshot should decode");
     assert_eq!(
         decoded.branching, snapshot.branching,
         "branching totals survive the cache round trip"
+    );
+    assert_eq!(
+        decoded.split_facts, snapshot.split_facts,
+        "split facts survive the cache round trip"
     );
     assert_eq!(decoded.type_aware_identity, snapshot.type_aware_identity);
     assert_eq!(
@@ -3250,6 +3286,7 @@ fn audit_base_snapshot_cache_roundtrips_from_disk() {
     };
     let snapshot = AuditKeySnapshot {
         branching: rustc_hash::FxHashMap::default(),
+        split_facts: rustc_hash::FxHashMap::default(),
         type_aware_identity: None,
         type_aware_gap_signature: Vec::new(),
         syntactic_dead_code: None,
@@ -3353,6 +3390,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
     };
     let cached = CachedAuditKeySnapshot {
         branching: Vec::new(),
+        split_facts: Vec::new(),
         accepted_dupe_groups: Vec::new(),
         dupe_groups: Vec::new(),
         version: AUDIT_BASE_SNAPSHOT_CACHE_VERSION,

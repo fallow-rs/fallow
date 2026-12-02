@@ -90,6 +90,7 @@ mod tests {
                 usize::from(branches),
             )
             .collect(),
+            split_facts: None,
         }
     }
 

@@ -384,6 +384,18 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
   conservation count it, while findings, large functions, CRAP, the component
   rollup, the runtime-coverage static payload, and the editor code lens all
   exclude it.
+- Split facts: the complexity walk also drives `SplitRecorder`
+  (`crates/extract/src/split_facts.rs`). It attaches a `FunctionSplitFacts` to
+  each function that has a unique name of its own in the file: the cognitive
+  total with single-use helpers and inline callbacks read inline, the call
+  site count, the writes to an argument or an outer binding, a status code
+  return, and the same-file callees. The recorder stores spans during the walk
+  and resolves the names one time per file, with no allocation per function.
+  Names are matched as text without scope analysis. A second reference to a
+  helper name stops the inline read, so a shadowed name costs precision and
+  never adds an inline read. Only `fallow audit` reads the facts. The measured
+  cost on public TypeScript projects is inside the noise of the extraction
+  time, and about 10 to 15 bytes of parse cache per function with facts.
 
 A callback returning a dynamic import reads only `default` when its callee has a
 proven component-loader contract: React `lazy`, Vue `defineAsyncComponent`, or
