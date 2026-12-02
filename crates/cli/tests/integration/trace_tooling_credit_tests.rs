@@ -18,6 +18,8 @@ const CATALOGUE_WORKSPACES_FIXTURE: &str = "catalogue-cli-credit-workspaces";
 const OWN_PEER_FIXTURE: &str = "dev-dependency-listed-as-own-peer";
 const NEAREST_MANIFEST_FIXTURE: &str = "root-dependency-nearest-manifest-credit";
 const TYPE_AWARE_FIXTURE: &str = "type-aware-backend-credit";
+const PRODUCTION_FIXTURE: &str = "production-dependency-trace-credit";
+const OPTIONAL_FIXTURE: &str = "optional-plugin-tooling-with-config";
 
 fn trace(package: &str) -> Value {
     trace_in(FIXTURE, package)
@@ -229,38 +231,120 @@ fn assert_trace_agrees_with_report(fixture: &str) {
         &root,
         &["--format", "json", "--quiet", "--no-cache"],
     ));
-    let reported: Vec<&str> = report["unused_dev_dependencies"]
-        .as_array()
-        .expect("unused_dev_dependencies array")
-        .iter()
-        .map(|dep| dep["package_name"].as_str().expect("package name"))
-        .collect();
     let manifest: Value = serde_json::from_str(
         &std::fs::read_to_string(root.join("package.json")).expect("read package.json"),
     )
     .expect("parse package.json");
-    let declared = manifest["devDependencies"]
-        .as_object()
-        .expect("devDependencies object");
-    assert!(!reported.is_empty(), "the fixture must report something");
-    for name in declared.keys() {
-        let traced = trace_in(fixture, name);
-        assert_eq!(
-            traced["is_used"].as_bool(),
-            Some(!reported.contains(&name.as_str())),
-            "trace and report disagree on {name} in {fixture}: reported {reported:?}, trace {traced:#}"
-        );
+    let mut any_reported = false;
+    for (section, findings) in [
+        ("dependencies", "unused_dependencies"),
+        ("devDependencies", "unused_dev_dependencies"),
+        ("optionalDependencies", "unused_optional_dependencies"),
+    ] {
+        let reported: Vec<&str> = report[findings]
+            .as_array()
+            .expect("findings array")
+            .iter()
+            .map(|dep| dep["package_name"].as_str().expect("package name"))
+            .collect();
+        any_reported |= !reported.is_empty();
+        let Some(declared) = manifest[section].as_object() else {
+            continue;
+        };
+        for name in declared.keys() {
+            let traced = trace_in(fixture, name);
+            assert_eq!(
+                traced["is_used"].as_bool(),
+                Some(!reported.contains(&name.as_str())),
+                "trace and report disagree on {name} in {section} of {fixture}: reported {reported:?}, trace {traced:#}"
+            );
+        }
     }
+    assert!(any_reported, "the fixture must report something");
 }
 
-/// Every declared devDependency traces as unused exactly when the report
-/// flags it.
+/// Every declared dependency, devDependency and optional dependency traces as
+/// unused exactly when the report flags it.
 #[test]
-fn the_trace_agrees_with_the_report_for_every_dev_dependency() {
+fn the_trace_agrees_with_the_report_for_every_declared_dependency() {
     assert_trace_agrees_with_report(FIXTURE);
     assert_trace_agrees_with_report(TYPES_FIXTURE);
     assert_trace_agrees_with_report(CATALOGUE_FIXTURE);
     assert_trace_agrees_with_report(OWN_PEER_FIXTURE);
+    assert_trace_agrees_with_report(PRODUCTION_FIXTURE);
+    assert_trace_agrees_with_report(OPTIONAL_FIXTURE);
+}
+
+/// The report flags a plain package in `dependencies` that no file imports,
+/// so the production credits do not cover every name in that section.
+#[test]
+fn a_plain_unused_production_dependency_traces_as_unused() {
+    let left_pad = trace_in(PRODUCTION_FIXTURE, "left-pad");
+    assert_eq!(left_pad["is_used"], false, "{left_pad:#}");
+    assert!(left_pad.get("tooling_credit").is_none(), "{left_pad:#}");
+}
+
+/// The report never credits plugin tooling in `optionalDependencies`, also
+/// when the plugin finds its own config, so the trace gives no credit there.
+#[test]
+fn plugin_tooling_only_in_optional_dependencies_traces_as_unused() {
+    let kit = trace_in(OPTIONAL_FIXTURE, "@sveltejs/kit");
+    assert_eq!(kit["is_used"], false, "{kit:#}");
+    assert!(kit.get("tooling_credit").is_none(), "{kit:#}");
+}
+
+/// The report credits the tooling of an active plugin in `dependencies`
+/// without a config file or a script reference, so the trace names that
+/// credit and the declaring manifest (issue #5250).
+#[test]
+fn a_production_plugin_tooling_dependency_traces_as_used() {
+    let kit = trace_in(PRODUCTION_FIXTURE, "@sveltejs/kit");
+    assert_eq!(kit["is_used"], true, "{kit:#}");
+    assert_eq!(
+        kit["tooling_credit"],
+        json!({
+            "reason": "plugin-dependency",
+            "plugin": "sveltekit",
+            "config": "package.json"
+        }),
+        "{kit:#}"
+    );
+}
+
+/// The report never flags an implicit dependency, such as `react-dom` or an
+/// `@types/` package, in `dependencies`, so the trace names that credit.
+#[test]
+fn an_implicit_production_dependency_traces_as_used() {
+    for package in ["react-dom", "@types/node"] {
+        let traced = trace_in(PRODUCTION_FIXTURE, package);
+        assert_eq!(traced["is_used"], true, "{package}: {traced:#}");
+        assert_eq!(
+            traced["tooling_credit"],
+            json!({ "reason": "implicit-dependency", "config": "package.json" }),
+            "{package}: {traced:#}"
+        );
+    }
+}
+
+#[test]
+fn the_human_trace_explains_a_production_plugin_tooling_credit() {
+    let output = run_fallow(
+        "dead-code",
+        PRODUCTION_FIXTURE,
+        &[
+            "--trace-dependency",
+            "@sveltejs/kit",
+            "--quiet",
+            "--no-cache",
+        ],
+    );
+    assert!(
+        output.stderr.contains(
+            "Credited as tooling of the sveltekit plugin: package.json lists it in dependencies."
+        ),
+        "{}",
+        output.stderr
+    );
 }
 
 /// Fallow loads the type-aware backend packages at run time. No script or
