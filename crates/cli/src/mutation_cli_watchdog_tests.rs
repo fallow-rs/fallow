@@ -19,9 +19,13 @@ fn attempt(watchdog: bool) -> MutantAttempt {
 }
 
 fn timeout_report(last_watchdog: bool) -> MutationReport {
+    timeout_report_of(true, last_watchdog)
+}
+
+fn timeout_report_of(first_watchdog: bool, last_watchdog: bool) -> MutationReport {
     let mut timeout = mutant("m1", "src/a.ts", 1, MutantStatus::Timeout);
     timeout.retried = true;
-    timeout.attempts = vec![attempt(true), attempt(last_watchdog)];
+    timeout.attempts = vec![attempt(first_watchdog), attempt(last_watchdog)];
     report(
         vec![timeout, mutant("m2", "src/a.ts", 2, MutantStatus::Killed)],
         Vec::new(),
@@ -74,5 +78,11 @@ fn a_retry_that_ended_in_a_test_timeout_gives_no_note() {
     let report = timeout_report(false);
     let json = serde_json::to_value(&report).unwrap();
     assert!(json["mutants"][0]["attempts"][1].get("watchdog").is_none());
+    assert!(!run_text(&report, &OPTIONS).contains("Watchdog:"));
+}
+
+#[test]
+fn a_first_run_that_ended_in_a_test_timeout_gives_no_note() {
+    let report = with_workers(timeout_report_of(false, true), 4);
     assert!(!run_text(&report, &OPTIONS).contains("Watchdog:"));
 }

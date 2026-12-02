@@ -573,9 +573,9 @@ pub struct MutantAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// True when the watchdog stopped this run before the runner gave a
-    /// result. A test timeout of the runner leaves it false. A mutant whose
-    /// tests are more than twice as slow as in the dry run, for example on
-    /// a host with high load, can get a watchdog timeout in each run.
+    /// result. A test timeout of the runner leaves it false. A hang and
+    /// high host load can both cause a watchdog stop. Only a retried
+    /// mutant has `attempts`, so a mutant with no retry has no marker.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog: bool,
 }

@@ -36404,7 +36404,7 @@
         },
         "watchdog": {
           "type": "boolean",
-          "description": "True when the watchdog stopped this run before the runner gave a\nresult. A test timeout of the runner leaves it false. A mutant whose\ntests are more than twice as slow as in the dry run, for example on\na host with high load, can get a watchdog timeout in each run."
+          "description": "True when the watchdog stopped this run before the runner gave a\nresult. A test timeout of the runner leaves it false. A hang and\nhigh host load can both cause a watchdog stop. Only a retried\nmutant has `attempts`, so a mutant with no retry has no marker."
         }
       },
       "required": [

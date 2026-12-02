@@ -171,6 +171,12 @@ impl Split {
             settled: attempts
                 .iter()
                 .any(|(_, attempt)| same_status(attempt) && attempt.settled),
+            // A part that the watchdog stopped gave no result, so a timeout
+            // of the whole job keeps the doubled retry and the marker.
+            no_result: decisive.status == MutantStatus::Timeout
+                && attempts
+                    .iter()
+                    .any(|(_, attempt)| same_status(attempt) && attempt.no_result),
             ..decisive
         }
     }
@@ -622,6 +628,24 @@ mod tests {
             .end("c::t", Some(of(MutantStatus::NoCoverage)), started)
             .expect("ended");
         assert_eq!(merged.status, MutantStatus::NoCoverage);
+    }
+
+    #[test]
+    fn a_timeout_keeps_the_watchdog_stop_of_any_part() {
+        let watchdog = Attempt {
+            no_result: true,
+            ..of(MutantStatus::Timeout)
+        };
+        let (split, started) = split_of(2);
+        assert!(split.end("c::t", Some(watchdog), started).is_none());
+        let (_, merged, _) = split
+            .end("a::t", Some(of(MutantStatus::Timeout)), started)
+            .expect("ended");
+        assert_eq!(merged.status, MutantStatus::Timeout);
+        assert!(
+            merged.no_result,
+            "the part that the watchdog stopped gave no result"
+        );
     }
 
     #[test]

@@ -1223,13 +1223,13 @@ exception (see [Timeouts](#timeouts)).
   timeout of the runner has no `watchdog` field. A mutant without a retry,
   and a `cached` mutant, have no `attempts`. No fingerprint or baseline
   comparison uses the field.
-- A `timeout` mutant whose retry also ended at the watchdog was more than
-  twice as slow as its tests in the dry run, in each run. A hang or high
-  host load can cause this, and the run cannot tell them apart. The human
-  output then gives a `Watchdog:` line with the count. Run the mutants
-  again with a lower `--concurrency`, or on a host with less load, to
-  confirm them. Both statuses count
-  as detected, so the score does not change (issue #5561).
+- When the watchdog stopped a `timeout` mutant in each run, also in the
+  retry with the doubled window, the human output gives a `Watchdog:` line
+  with the count. A hang or high host load can cause this, and the run
+  cannot tell them apart. Run the mutants again with a lower
+  `--concurrency`, or on a host with less load, to confirm them. `timeout`
+  and `killed` both count as detected, so the score does not change
+  (issue #5561).
 - A real infinite loop through instrumented code gets no retry when its
   covering tests take 200 ms or less. Else its retry costs twice
   `loop_budget_ms`. A retry of another infinite loop costs two more

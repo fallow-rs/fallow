@@ -817,20 +817,17 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
     }
 }
 
-/// The line of a run with `timeout` mutants whose last run ended at the
-/// watchdog. The retry doubles the window, so these mutants were more than
-/// twice as slow as in the dry run in each run. High host load can cause
-/// that as well as a hang (issue #5561). No line when there is none.
+/// The line of a run with `timeout` mutants that the watchdog stopped in
+/// each run, also in the retry with the doubled window. High host load can
+/// cause that as well as a hang (issue #5561). No line when there is none.
 fn watchdog_line(report: &MutationReport) -> Option<String> {
     let count = report
         .mutants
         .iter()
         .filter(|mutant| {
             mutant.status == MutantStatus::Timeout
-                && mutant
-                    .attempts
-                    .last()
-                    .is_some_and(|attempt| attempt.watchdog)
+                && !mutant.attempts.is_empty()
+                && mutant.attempts.iter().all(|attempt| attempt.watchdog)
         })
         .count();
     let parallel = report
