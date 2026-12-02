@@ -613,6 +613,15 @@ error by suppressing a downstream detector.
   (`ModuleInfo::env_reads`) in three forms: `process.env.X` (also
   `import.meta.env.X`), `process.env['X']` with a static key, and
   `const { X } = process.env`. A read inside a dead range does not count.
+- A module loads a server-only module through a static import, a re-export
+  or an `import()`. `analyze::server_only::server_only_loads` lists the three
+  forms. The analysis releases `ModuleInfo::dynamic_imports` after
+  resolution, so the security scan reads the `import()` loads from
+  `ResolvedModule::resolved_dynamic_imports`. The `mixed-client-server-barrel`
+  check uses the same list without these edges, so it counts only the static
+  imports and the re-exports of an origin module. Each load carries the
+  `import_span` start of its graph edge. A re-export edge starts at 0. A route
+  split and the `next/dynamic` `ssr: false` set skip a load by this offset.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
   `loader`, `action`, `middleware` or `headers`. Every other sink gets the

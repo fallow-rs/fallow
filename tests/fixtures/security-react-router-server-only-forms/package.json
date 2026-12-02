@@ -1,0 +1,1 @@
+{ "name": "security-react-router-server-only-forms", "private": true, "type": "module", "dependencies": { "react": "^19.0.0", "react-router": "^8.5.3" }, "devDependencies": { "@react-router/dev": "^8.5.3" } }

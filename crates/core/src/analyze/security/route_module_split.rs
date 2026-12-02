@@ -41,7 +41,7 @@ const BOM: char = '\u{FEFF}';
 
 /// The `import_span` start that the graph gives to the edge symbol of every
 /// re-export (`export { x } from './y'`) and of every dynamic import pattern.
-const RE_EXPORT_SPAN_START: u32 = 0;
+const RE_EXPORT_SPAN_START: u32 = crate::analyze::server_only::RE_EXPORT_EDGE_SPAN_START;
 
 /// What the client build of one route module drops.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

@@ -164,6 +164,7 @@ pub type LineOffsetsMap<'a> = FxHashMap<FileId, &'a [u32]>;
 struct SecurityDetectionContext<'a, 'm> {
     graph: &'a ModuleGraph,
     modules: &'a [ModuleInfo],
+    resolved_modules: &'a [ResolvedModule],
     config: &'a ResolvedConfig,
     suppressions: &'a crate::suppress::SuppressionContext<'m>,
     line_offsets_by_file: &'a LineOffsetsMap<'m>,
@@ -904,18 +905,14 @@ fn populate_post_detection_findings(input: &mut PostDetectionInput<'_, '_>) {
 }
 
 fn populate_configured_security_findings(input: &mut PostDetectionInput<'_, '_>) {
-    let request_receivers = input
-        .config
-        .security
-        .request_receivers
-        .iter()
-        .cloned()
-        .collect::<FxHashSet<_>>();
+    let receivers = &input.config.security.request_receivers;
+    let request_receivers: FxHashSet<String> = receivers.iter().cloned().collect();
 
     populate_security_findings(
         &SecurityDetectionContext {
             graph: input.graph,
             modules: input.modules,
+            resolved_modules: input.resolved_modules,
             config: input.config,
             suppressions: input.suppressions,
             line_offsets_by_file: input.line_offsets_by_file,
