@@ -11,7 +11,9 @@
 //! A Deno project keeps each import, because Deno does not read
 //! `tsconfig.json`.
 
+use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -45,7 +47,18 @@ const DEFAULTS: ImportElision = ImportElision::RemoveUnread(DecoratorMetadata::O
 pub struct ImportElisionConfigs {
     root: PathBuf,
     by_dir: FxHashMap<PathBuf, ImportElision>,
+    /// The elision of each config file. The `references` of several
+    /// folders can name one config.
+    by_config: FxHashMap<PathBuf, ImportElision>,
+    /// The parsed content of each config file that a merge read. Many
+    /// configs of a monorepo extend one shared config, so each file is read
+    /// and parsed once.
+    sources: ConfigSources,
 }
+
+/// The parsed content of each config file, or `None` when the file does not
+/// read or parse.
+type ConfigSources = RefCell<FxHashMap<PathBuf, Option<Arc<serde_json::Value>>>>;
 
 /// Read the compiler options that decide whether the decorator metadata of
 /// each module of `graph` reads its imports. The persisted graph does not
@@ -60,6 +73,8 @@ impl ImportElisionConfigs {
         Self {
             root: root.to_path_buf(),
             by_dir: FxHashMap::default(),
+            by_config: FxHashMap::default(),
+            sources: RefCell::default(),
         }
     }
 
@@ -106,7 +121,7 @@ impl ImportElisionConfigs {
     /// The strictest [`ImportElision`] of `tsconfig.json` in `dir`, the
     /// `tsconfig.*.json` files next to it, and the configs that its
     /// `references` name.
-    fn dir_configs_elision(&self, dir: &Path) -> ImportElision {
+    fn dir_configs_elision(&mut self, dir: &Path) -> ImportElision {
         let config = dir.join(TSCONFIG);
         let Some(references) = self.references(&config) else {
             return UNKNOWN;
@@ -121,11 +136,25 @@ impl ImportElisionConfigs {
                     .and_then(|name| name.to_str())
                     .is_some_and(is_sibling_config)
             });
-        std::iter::once(config)
+        let configs: Vec<PathBuf> = std::iter::once(config)
             .chain(siblings)
             .chain(references)
-            .map(|config| config_elision(&config))
+            .collect();
+        configs
+            .iter()
+            .map(|config| self.config_elision(config))
             .fold(DEFAULTS, stricter)
+    }
+
+    /// The elision of one config and its `extends` chain, read once per
+    /// config file.
+    fn config_elision(&mut self, config: &Path) -> ImportElision {
+        if let Some(&elision) = self.by_config.get(config) {
+            return elision;
+        }
+        let elision = config_elision(config, &self.sources);
+        self.by_config.insert(config.to_path_buf(), elision);
+        elision
     }
 
     /// The config files inside the project root that the `references` of
@@ -133,9 +162,10 @@ impl ImportElisionConfigs {
     /// a folder names the `tsconfig.json` in it. A reference outside the
     /// root is another project, so it does not decide for this file.
     fn references(&self, config: &Path) -> Option<Vec<PathBuf>> {
-        let source = std::fs::read_to_string(config).ok()?;
-        let value: serde_json::Value =
-            fallow_config::jsonc::parse_to_value(source.trim_start_matches('\u{FEFF}')).ok()?;
+        let value = match load_config(&self.sources, config) {
+            Some(value) => value,
+            None => Arc::new(parse_config(&std::fs::read_to_string(config).ok()?)?),
+        };
         let dir = config.parent()?;
         let paths = value
             .get("references")
@@ -209,8 +239,9 @@ const fn stricter(a: ImportElision, b: ImportElision) -> ImportElision {
 /// does not resolve keeps imports: a framework can generate the parent at
 /// build time (SvelteKit `$app/tsconfig`), and that parent can set
 /// `verbatimModuleSyntax`.
-fn config_elision(config: &Path) -> ImportElision {
-    let Some(merged) = fallow_config::MergedTsconfig::read(config) else {
+fn config_elision(config: &Path, sources: &ConfigSources) -> ImportElision {
+    let load = |path: &Path| load_config(sources, path);
+    let Some(merged) = fallow_config::MergedTsconfig::read_with_loader(config, &load) else {
         return UNKNOWN;
     };
     if !merged.is_complete() {
@@ -244,6 +275,30 @@ fn config_elision(config: &Path) -> ImportElision {
     }
 }
 
+/// The parsed content of the config file `path`, read and parsed on the
+/// first call. The read and the parse are the same as the default read of
+/// [`fallow_config::MergedTsconfig::read`].
+fn load_config(sources: &ConfigSources, path: &Path) -> Option<Arc<serde_json::Value>> {
+    if let Some(source) = sources.borrow().get(path) {
+        return source.clone();
+    }
+    let source = fallow_types::read_guard::read_to_string_bounded(
+        path,
+        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()
+    .and_then(|content| parse_config(&content))
+    .map(Arc::new);
+    sources
+        .borrow_mut()
+        .insert(path.to_path_buf(), source.clone());
+    source
+}
+
+fn parse_config(source: &str) -> Option<serde_json::Value> {
+    fallow_config::jsonc::parse_to_value(source.trim_start_matches('\u{FEFF}')).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +318,68 @@ mod tests {
         );
         let mut configs = ImportElisionConfigs::new(tmp.path());
         assert_eq!(configs.elision_of(&tmp.path().join("src/a.ts")), DEFAULTS);
+    }
+
+    /// The configs of a monorepo extend one shared config. Each run reads
+    /// and parses that config once, not once for each folder.
+    #[test]
+    fn a_shared_parent_config_is_read_once_per_run() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write(
+            tmp.path(),
+            "tsconfig.base.json",
+            r#"{ "compilerOptions": { "verbatimModuleSyntax": true } }"#,
+        );
+        for package in ["a", "b"] {
+            write(
+                &tmp.path().join(package),
+                TSCONFIG,
+                r#"{ "extends": "../tsconfig.base.json" }"#,
+            );
+        }
+        let mut configs = ImportElisionConfigs::new(tmp.path());
+        assert_eq!(configs.elision_of(&tmp.path().join("a/x.ts")), UNKNOWN);
+
+        write(tmp.path(), "tsconfig.base.json", "{}");
+        assert_eq!(
+            configs.elision_of(&tmp.path().join("b/x.ts")),
+            UNKNOWN,
+            "the second folder reuses the parsed parent"
+        );
+        assert_eq!(
+            ImportElisionConfigs::new(tmp.path()).elision_of(&tmp.path().join("b/x.ts")),
+            DEFAULTS,
+            "a new run reads the parent again"
+        );
+    }
+
+    /// Two folders whose solution configs reference one shared config both
+    /// get its elision, and a config that does not parse keeps imports in
+    /// each folder that reads it.
+    #[test]
+    fn a_referenced_config_decides_for_each_folder_that_names_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write(
+            &tmp.path().join("shared"),
+            "tsconfig.lib.json",
+            r#"{ "compilerOptions": { "emitDecoratorMetadata": true, "strict": true } }"#,
+        );
+        for package in ["a", "b"] {
+            write(
+                &tmp.path().join(package),
+                TSCONFIG,
+                r#"{ "files": [], "references": [{ "path": "../shared/tsconfig.lib.json" }] }"#,
+            );
+        }
+        write(&tmp.path().join("c"), TSCONFIG, "{ broken");
+        let mut configs = ImportElisionConfigs::new(tmp.path());
+        let metadata = ImportElision::RemoveUnread(DecoratorMetadata::On {
+            strict_null_checks: true,
+        });
+        assert_eq!(configs.elision_of(&tmp.path().join("a/x.ts")), metadata);
+        assert_eq!(configs.elision_of(&tmp.path().join("b/x.ts")), metadata);
+        assert_eq!(configs.elision_of(&tmp.path().join("c/x.ts")), UNKNOWN);
+        assert_eq!(configs.elision_of(&tmp.path().join("c/y.ts")), UNKNOWN);
     }
 
     #[test]
