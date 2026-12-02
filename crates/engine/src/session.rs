@@ -15,6 +15,7 @@ use fallow_types::workspace::{WorkspaceDiagnostic, merge_workspace_diagnostics};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::run_beside::run_beside;
+use crate::session_graph::{EntryPointsAndGraph, discover_entry_points_and_graph};
 pub use crate::session_reuse::SessionParseCounts;
 use crate::session_reuse::{
     MAX_INCREMENTAL_REPARSE_FILES, ParseCountCells, changed_file_indices, merge_reparsed_modules,
@@ -1267,18 +1268,13 @@ fn run_engine_owned_dead_code_pipeline(
     };
     let prelude_timings = prelude.timings();
     stopped("dead-code entry-point discovery")?;
-    let crate::session_graph::EntryPointsAndGraph {
+    let EntryPointsAndGraph {
         entry_points,
         mut trace_provenance,
         resolved,
         graph,
         graph_cache_rejection,
-    } = crate::session_graph::discover_entry_points_and_graph(
-        config,
-        &prelude,
-        &modules,
-        retention.traces(),
-    );
+    } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
     stopped("the dead-code detectors")?;
 
     let mut detector = core_backend::run_dead_code_detectors(

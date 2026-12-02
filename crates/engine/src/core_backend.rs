@@ -81,6 +81,7 @@ pub struct DeadCodePreludeTimings {
 
 pub struct DeadCodeEntryPoints {
     inner: fallow_core::DeadCodeEntryPoints,
+    beside_resolve_imports: bool,
 }
 
 impl DeadCodeEntryPoints {
@@ -93,7 +94,16 @@ impl DeadCodeEntryPoints {
     }
 
     pub fn spans(&self) -> fallow_types::trace::EntryPointSpans {
-        self.inner.spans()
+        fallow_types::trace::EntryPointSpans {
+            beside_resolve_imports: self.beside_resolve_imports,
+            ..self.inner.spans()
+        }
+    }
+
+    /// Record that the discovery ran at the same time as the import
+    /// resolution, so that the two stage times overlap.
+    pub fn mark_beside_resolve_imports(&mut self) {
+        self.beside_resolve_imports = true;
     }
 
     /// Every entry point the analysis uses, deduplicated.
@@ -278,6 +288,7 @@ pub fn discover_dead_code_entry_points(
 ) -> DeadCodeEntryPoints {
     DeadCodeEntryPoints {
         inner: fallow_core::discover_dead_code_entry_points(&prelude.inner),
+        beside_resolve_imports: false,
     }
 }
 

@@ -152,7 +152,12 @@ pub fn pipeline_span_tree(input: SpanTreeInput<'_>) -> Vec<PipelineSpan> {
 
 fn push_entry_point_spans(tree: &mut TreeBuilder, t: &PipelineTimings) {
     let spans = t.entry_point_spans;
-    tree.push("entry_points", Some("pipeline"), t.entry_points_ms);
+    tree.spans.push(PipelineSpan {
+        name: "entry_points",
+        parent: Some("pipeline"),
+        ms: t.entry_points_ms,
+        concurrent: spans.beside_resolve_imports,
+    });
     tree.push("entry_points_root", Some("entry_points"), spans.root_ms);
     tree.push(
         "entry_points_workspaces",
@@ -331,5 +336,25 @@ mod tests {
             assert_eq!(duplication.concurrent, concurrent);
             assert!(tree.iter().all(|span| span.name != "output"));
         }
+    }
+
+    /// The entry-point stage overlaps the import resolution when it ran
+    /// beside it. Its sections stay sequential parts of the stage.
+    #[test]
+    fn an_entry_point_stage_beside_the_resolution_is_concurrent() {
+        let mut timings = timings(None);
+        timings.entry_point_spans.beside_resolve_imports = true;
+        let tree = pipeline_span_tree(SpanTreeInput {
+            timings: &timings,
+            process: None,
+            duplication_concurrent: false,
+        });
+        assert_well_formed(&tree);
+        let concurrent: Vec<&str> = tree
+            .iter()
+            .filter(|span| span.concurrent)
+            .map(|span| span.name)
+            .collect();
+        assert_eq!(concurrent, ["parse_extract", "entry_points"]);
     }
 }
