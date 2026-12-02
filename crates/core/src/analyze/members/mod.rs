@@ -30,6 +30,7 @@ mod external_override;
 mod factory;
 mod fluent_chain;
 mod heritage;
+mod ignore_decorators;
 mod instance;
 mod lifecycle;
 mod member_probe;
@@ -51,6 +52,7 @@ use external_override::credit_external_override_members;
 use factory::*;
 use fluent_chain::*;
 use heritage::*;
+use ignore_decorators::IgnoreDecoratorSet;
 use instance::*;
 use member_probe::propagate_member_name_probe_accesses;
 use namespace::{
@@ -324,102 +326,6 @@ fn compile_member_pattern(member: &str) -> Option<PathMatcher> {
     globset::Glob::new(member)
         .ok()
         .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
-}
-
-/// User-supplied decorator names that should not count as reflective use.
-///
-/// Dotted entries match the full path; bare entries match the leftmost
-/// segment. Unmatched entries are warned at end of run.
-struct IgnoreDecoratorSet {
-    entries: Vec<IgnoreDecoratorEntry>,
-}
-
-struct IgnoreDecoratorEntry {
-    /// Original user input, after `@` strip + trim.
-    raw: String,
-    /// Whether the entry is dotted, which means exact-path matching.
-    is_dotted: bool,
-    matched: AtomicBool,
-}
-
-impl IgnoreDecoratorSet {
-    fn from_config(ignore_decorators: &[String]) -> Self {
-        let entries = ignore_decorators
-            .iter()
-            .filter_map(|raw| {
-                let trimmed = raw.trim();
-                let normalized = trimmed.strip_prefix('@').unwrap_or(trimmed);
-                if normalized.is_empty() {
-                    return None;
-                }
-                Some(IgnoreDecoratorEntry {
-                    raw: normalized.to_string(),
-                    is_dotted: normalized.contains('.'),
-                    matched: AtomicBool::new(false),
-                })
-            })
-            .collect();
-        Self { entries }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Returns true when `decorator_path` matches any ignore-list entry.
-    /// Empty paths never match. Matching entries are marked as seen.
-    fn matches(&self, decorator_path: &str) -> bool {
-        if decorator_path.is_empty() {
-            return false;
-        }
-        let leftmost = decorator_path
-            .split_once('.')
-            .map_or(decorator_path, |(head, _)| head);
-        for entry in &self.entries {
-            let hit = if entry.is_dotted {
-                entry.raw == decorator_path
-            } else {
-                entry.raw == leftmost
-            };
-            if hit {
-                entry.matched.store(true, Ordering::Relaxed);
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Mark matching entries as seen without returning the predicate result.
-    /// Used by the pre-pass so used members do not trigger false warnings.
-    fn record_seen(&self, decorator_path: &str) {
-        if decorator_path.is_empty() {
-            return;
-        }
-        let leftmost = decorator_path
-            .split_once('.')
-            .map_or(decorator_path, |(head, _)| head);
-        for entry in &self.entries {
-            let hit = if entry.is_dotted {
-                entry.raw == decorator_path
-            } else {
-                entry.raw == leftmost
-            };
-            if hit {
-                entry.matched.store(true, Ordering::Relaxed);
-            }
-        }
-    }
-
-    fn warn_unmatched(&self) {
-        for entry in &self.entries {
-            if !entry.matched.load(Ordering::Relaxed) {
-                tracing::warn!(
-                    "ignoreDecorators entry '{}' did not match any decorator in the analyzed codebase; remove if no longer needed",
-                    entry.raw
-                );
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
