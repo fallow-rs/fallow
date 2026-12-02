@@ -235,6 +235,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   These versions fix the advisories GHSA-cf2h-pxjq-68xw and
   GHSA-qxr8-q827-836c.
 
+- **The lockfiles use `pin-project-lite` 0.2.19.**
+  Version 0.2.17 was yanked from crates.io.
+
 ### Performance
 
 - **The first health run on a blobless partial clone no longer stalls in the git churn step.** In a clone that `git clone --filter=blob:none` made, `git log --numstat` fetched the missing file contents of each commit in a separate network request. Fallow now fetches all missing file contents of the churn window in one request before the walk. On a clone of a public library with 109 commits in the window, the churn step took 72 seconds before this change. A full clone runs no extra git process. (Closes [#5623](https://github.com/fallow-rs/fallow/issues/5623))
