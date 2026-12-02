@@ -213,14 +213,16 @@ fn compute_relative_files(
     discovered_files: &[PathBuf],
     root: &Path,
 ) -> Vec<(PathBuf, String)> {
-    use rayon::prelude::*;
     let needs_relative_files =
         !config_matchers.is_empty() || active.iter().any(|p| p.package_json_config_key().is_some());
     if !needs_relative_files {
         return Vec::new();
     }
+    // The root run calls this on a thread outside the pool while the parse
+    // runs on the pool. A parallel map would wait for the parse to end, and
+    // the work needs well under a millisecond.
     discovered_files
-        .par_iter()
+        .iter()
         .map(|f| {
             let rel = f
                 .strip_prefix(root)
@@ -1440,22 +1442,36 @@ fn load_workspace_filesystem_configs(input: &mut WorkspaceFsConfigInput<'_>) {
 }
 
 fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
+    use rayon::prelude::*;
+
     if input.config_matchers.is_empty() {
         return;
     }
 
+    // The root run starts on a thread outside the pool while the parse runs
+    // on the pool, and a pool worker takes a job from outside the pool only
+    // when no parse work is left. One job for the configs of all plugins
+    // waits once, not once for each plugin. The merge keeps the plugin order
+    // and the file order.
+    let trace = crate::trace_context::TraceContext::current();
+    let root = input.root;
+    let relative_files = input.relative_files;
+    let per_plugin: Vec<Vec<(&PathBuf, PluginResult)>> = input
+        .config_matchers
+        .par_iter()
+        .map(|(plugin, matchers)| {
+            resolve_matching_files(*plugin, matchers, relative_files, (root, root), &trace)
+        })
+        .collect();
     let mut resolved_plugins: FxHashSet<&str> = FxHashSet::default();
-    for (plugin, matchers) in input.config_matchers {
-        resolve_plugin_matching_files(&mut PluginMatchingFilesInput {
-            plugin: *plugin,
-            matchers,
-            relative_files: input.relative_files,
-            root: input.root,
-            project_root: input.root,
-            result: input.result,
-            regex_errors: input.regex_errors,
-            resolved_plugins: &mut resolved_plugins,
-        });
+    for ((plugin, _), resolved) in input.config_matchers.iter().zip(per_plugin) {
+        merge_matching_files(
+            *plugin,
+            resolved,
+            input.result,
+            input.regex_errors,
+            &mut resolved_plugins,
+        );
     }
 
     let json_configs = discover_config_files(
@@ -1465,14 +1481,29 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
         input.production_mode,
         input.candidate_index,
     );
-    for (abs_path, plugin) in &json_configs {
-        resolve_plugin_filesystem_config(
-            *plugin,
+    let fs_results: Vec<Option<PluginResult>> = json_configs
+        .par_iter()
+        .map(|(abs_path, plugin)| {
+            trace.run(|| resolve_plugin_filesystem_config(*plugin, abs_path, root))
+        })
+        .collect();
+    for ((abs_path, plugin), plugin_result) in json_configs.iter().zip(fs_results) {
+        let Some(plugin_result) = plugin_result else {
+            continue;
+        };
+        let rel = abs_path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy())
+            .unwrap_or_default();
+        process_resolved_plugin_config(ResolvedPluginConfigInput {
+            plugin: *plugin,
             abs_path,
-            input.root,
-            input.result,
-            input.regex_errors,
-        );
+            plugin_result,
+            result: input.result,
+            regex_errors: input.regex_errors,
+            message: "resolved config (filesystem fallback)",
+            config_display: rel,
+        });
     }
 }
 
@@ -1488,25 +1519,46 @@ struct PluginMatchingFilesInput<'plugins, 'data, 'state> {
 }
 
 fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_>) {
+    let trace = crate::trace_context::TraceContext::current();
+    let resolved = resolve_matching_files(
+        input.plugin,
+        input.matchers,
+        input.relative_files,
+        (input.root, input.project_root),
+        &trace,
+    );
+    merge_matching_files(
+        input.plugin,
+        resolved,
+        input.result,
+        input.regex_errors,
+        input.resolved_plugins,
+    );
+}
+
+/// Read and resolve each file of `relative_files` that a matcher of `plugin`
+/// matches. The root run of a monorepo matches the configs of every
+/// workspace, so the reads and parses run in parallel. The result keeps the
+/// file order.
+fn resolve_matching_files<'f>(
+    plugin: &dyn Plugin,
+    matchers: &[fallow_config::PathMatcher],
+    relative_files: &'f [(PathBuf, String)],
+    (root, project_root): (&Path, &Path),
+    trace: &crate::trace_context::TraceContext,
+) -> Vec<(&'f PathBuf, PluginResult)> {
     use rayon::prelude::*;
 
-    let plugin_hits: Vec<&PathBuf> = input
-        .relative_files
+    let plugin_hits: Vec<&PathBuf> = relative_files
         .par_iter()
         .filter_map(|(abs_path, rel_path)| {
-            input
-                .matchers
+            matchers
                 .iter()
                 .any(|m| m.is_match(rel_path.as_str()))
                 .then_some(abs_path)
         })
         .collect();
-    // The root run of a monorepo matches the configs of every workspace. The
-    // reads and parses run in parallel, and the merge keeps the file order.
-    let plugin = input.plugin;
-    let (project_root, root) = (input.project_root, input.root);
-    let trace = crate::trace_context::TraceContext::current();
-    let resolved: Vec<(&PathBuf, PluginResult)> = plugin_hits
+    plugin_hits
         .into_par_iter()
         .filter_map(|abs_path| {
             trace.run(|| {
@@ -1519,31 +1571,39 @@ fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_
                 (!plugin_result.is_empty()).then_some((abs_path, plugin_result))
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Merge the results of [`resolve_matching_files`] in their order.
+fn merge_matching_files<'p>(
+    plugin: &'p dyn Plugin,
+    resolved: Vec<(&PathBuf, PluginResult)>,
+    result: &mut AggregatedPluginResult,
+    regex_errors: &mut Vec<PluginRegexValidationError>,
+    resolved_plugins: &mut FxHashSet<&'p str>,
+) {
     for (abs_path, plugin_result) in resolved {
-        input.resolved_plugins.insert(input.plugin.name());
+        resolved_plugins.insert(plugin.name());
         process_resolved_plugin_config(ResolvedPluginConfigInput {
-            plugin: input.plugin,
+            plugin,
             abs_path,
             plugin_result,
-            result: input.result,
-            regex_errors: input.regex_errors,
+            result,
+            regex_errors,
             message: "resolved config",
             config_display: abs_path.display(),
         });
     }
 }
 
+/// Read and resolve a config file that the filesystem fallback found.
+/// Returns `None` for an unreadable file or an empty result.
 fn resolve_plugin_filesystem_config(
     plugin: &dyn Plugin,
     abs_path: &Path,
     root: &Path,
-    result: &mut AggregatedPluginResult,
-    regex_errors: &mut Vec<PluginRegexValidationError>,
-) {
-    let Some(source) = crate::discover::project_read::read_project_file(root, abs_path) else {
-        return;
-    };
+) -> Option<PluginResult> {
+    let source = crate::discover::project_read::read_project_file(root, abs_path)?;
     // A warning that a parser emits for this file, such as a YAML file that
     // the alias budget refuses, then names the file.
     let config_span = tracing::warn_span!(
@@ -1555,22 +1615,7 @@ fn resolve_plugin_filesystem_config(
             plugin.resolve_config(abs_path, &source, root)
         })
     });
-    if plugin_result.is_empty() {
-        return;
-    }
-    let rel = abs_path
-        .strip_prefix(root)
-        .map(|p| p.to_string_lossy())
-        .unwrap_or_default();
-    process_resolved_plugin_config(ResolvedPluginConfigInput {
-        plugin,
-        abs_path,
-        plugin_result,
-        result,
-        regex_errors,
-        message: "resolved config (filesystem fallback)",
-        config_display: rel,
-    });
+    (!plugin_result.is_empty()).then_some(plugin_result)
 }
 
 struct ResolvedPluginConfigInput<'a, D> {
@@ -1851,5 +1896,7 @@ fn script_activation_packages(
 mod absorb_script_stage_tests;
 #[cfg(test)]
 mod entry_pattern_tests;
+#[cfg(test)]
+mod root_config_order_tests;
 #[cfg(test)]
 mod tests;
