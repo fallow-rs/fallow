@@ -238,6 +238,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_program_module_require_names(program);
         self.record_program_spy_api_locals(program);
         self.record_program_type_aliases(program);
+        self.record_react_router_href_bindings(program);
         self.record_program_prologue(program);
         self.record_program_function_facts(program);
         self.record_local_function_return_types(program);
