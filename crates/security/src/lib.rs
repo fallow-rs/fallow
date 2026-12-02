@@ -28,7 +28,7 @@ mod stable_id;
 
 pub use call_forms::{ArgumentSelector, CallForms};
 pub use identity::stamp_security_finding_ids;
-pub use provenance::{ProvenanceBindings, import_source_matches};
+pub use provenance::{AliasedCallee, ProvenanceBindings, import_source_matches};
 pub use rules::{
     enable_security_rules, resolve_security_finding_severity, retain_enabled_security_findings,
     security_rules_can_error,

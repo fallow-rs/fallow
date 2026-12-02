@@ -33,7 +33,7 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
 use crate::suppress::SuppressionContext;
-use fallow_security::{CalleePattern, Matcher, ProvenanceBindings, catalogue};
+use fallow_security::{AliasedCallee, CalleePattern, Matcher, ProvenanceBindings, catalogue};
 
 /// The inline suppression kind token for the tainted-sink catalogue rule. ONE
 /// token covers every catalogue category.
@@ -206,11 +206,12 @@ fn candidate_url_shape(category: &str, sink: &SinkSite) -> Option<SecurityUrlSha
 fn tainted_sink_evidence(
     matcher: &Matcher,
     sink: &SinkSite,
+    pattern_path: &str,
     source_title: Option<&str>,
     url_shape: Option<SecurityUrlShape>,
 ) -> String {
     let pattern = matcher
-        .first_matching_pattern(&sink.callee_path)
+        .first_matching_pattern(pattern_path)
         .map_or("", CalleePattern::raw);
     // The `{callee}` / `{pattern}` tokens are catalogue placeholders, not Rust
     // format args; the clippy lint misreads the literal.
@@ -325,7 +326,12 @@ fn sink_sources<'t>(
 
 type TaintedSinkSource<'a> = (&'a str, &'a str, Option<u32>);
 
-fn matcher_admits_sink(matcher: &Matcher, sink: &SinkSite, source: Option<(&str, &str)>) -> bool {
+fn matcher_admits_sink(
+    matcher: &Matcher,
+    sink: &SinkSite,
+    pattern_path: &str,
+    source: Option<(&str, &str)>,
+) -> bool {
     matcher.admits_sink_shape(sink.sink_shape)
         && matcher.admits_arg_index(sink.arg_index)
         && (sink.arg_is_non_literal || matcher.is_literal_aware())
@@ -345,7 +351,7 @@ fn matcher_admits_sink(matcher: &Matcher, sink: &SinkSite, source: Option<(&str,
         // source, not request input.
         && (matcher.requires_source_kinds.is_empty()
             || source.is_some_and(|(id, _)| matcher.requires_source_kinds.iter().any(|k| k == id)))
-        && matcher.admits_callee(sink.sink_shape, &sink.callee_path)
+        && matcher.admits_callee(sink.sink_shape, pattern_path)
 }
 
 /// The catalogue id of the secret-to-network exfil category (issue #890). The
@@ -470,6 +476,7 @@ struct TaintedSinkFindingInput<'a> {
     matcher: &'a Matcher,
     sink: &'a SinkSite,
     node: &'a ModuleNode,
+    module: &'a ModuleInfo,
     source: Option<(&'a str, &'a str, Option<u32>)>,
     sink_line_col: (u32, u32),
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
@@ -486,8 +493,15 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
     let (line, col) = input.sink_line_col;
     let url_shape = candidate_url_shape(&matcher.id, sink);
     let source_backed = source.is_some();
-    let evidence =
-        tainted_sink_evidence(matcher, sink, source.map(|(_, title, _)| title), url_shape);
+    let alias = AliasedCallee::find(input.module, &sink.callee_path);
+    let pattern_path = matcher.pattern_callee_path(&sink.callee_path, alias.as_ref());
+    let evidence = tainted_sink_evidence(
+        matcher,
+        sink,
+        pattern_path,
+        source.map(|(_, title, _)| title),
+        url_shape,
+    );
     let source_read = tainted_sink_source_read(input);
 
     // Slot 1 (source kind) is the stable catalogue source id; slot 2
@@ -779,13 +793,23 @@ fn match_tainted_sink<'a>(
         run.declared_deps,
         run.context.request_receivers,
     );
+    // Most sinks reach no row with an import provenance, so the import scan
+    // runs only on the first such row.
+    let alias = std::cell::OnceCell::new();
     run.active.iter().copied().find_map(|m| {
         let source = sources
             .iter()
             .copied()
             .find(|(id, _, _)| matcher_accepts_source_kind(m, id));
         let source_id = source.map(|(id, title, _)| (id, title));
-        (matcher_admits_sink(m, sink, source_id)
+        let pattern_path = if m.import_provenance.is_some() && m.admits_sink_shape(sink.sink_shape)
+        {
+            let alias = alias.get_or_init(|| AliasedCallee::find(module, &sink.callee_path));
+            m.pattern_callee_path(&sink.callee_path, alias.as_ref())
+        } else {
+            &sink.callee_path
+        };
+        (matcher_admits_sink(m, sink, pattern_path, source_id)
             && module_source_satisfied(run, m, source, module_kinds)
             && m.provenance_satisfied(module, &sink.callee_path, ProvenanceBindings::Imports))
         .then_some((m, source))
@@ -900,6 +924,7 @@ fn collect_module_tainted_sinks(
             matcher,
             sink,
             node,
+            module,
             source,
             sink_line_col: (line, col),
             line_offsets_by_file: run.line_offsets_by_file,

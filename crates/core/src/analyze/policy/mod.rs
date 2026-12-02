@@ -717,9 +717,12 @@ fn effect_for_callee(
     callee_path: &str,
     declared_deps: &FxHashSet<String>,
 ) -> Option<EffectKind> {
+    let alias = fallow_security::AliasedCallee::find(module, callee_path);
     let written = catalogue_matchers()
         .iter()
-        .find(|matcher| matcher_matches_callee(matcher, module, callee_path, declared_deps))
+        .find(|matcher| {
+            matcher_matches_callee(matcher, module, callee_path, alias.as_ref(), declared_deps)
+        })
         .map(|matcher| matcher.effect);
     if written.is_some() {
         return written;
@@ -733,7 +736,7 @@ fn effect_for_callee(
     .find_map(|path| {
         catalogue_matchers()
             .iter()
-            .find(|matcher| matcher_matches_callee(matcher, module, &path, declared_deps))
+            .find(|matcher| matcher_matches_callee(matcher, module, &path, None, declared_deps))
             .map(|matcher| matcher.effect)
     })
 }
@@ -797,6 +800,7 @@ fn matcher_matches_callee(
     matcher: &super::security::Matcher,
     module: &ModuleInfo,
     callee_path: &str,
+    alias: Option<&fallow_security::AliasedCallee<'_>>,
     declared_deps: &FxHashSet<String>,
 ) -> bool {
     matcher.enabler_satisfied(declared_deps)
@@ -805,7 +809,9 @@ fn matcher_matches_callee(
             callee_path,
             fallow_security::ProvenanceBindings::ImportsAndRequires,
         )
-        && matcher.first_matching_pattern(callee_path).is_some()
+        && matcher
+            .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
+            .is_some()
 }
 
 /// Segment-aware raw-specifier match: the pattern matches exactly or at a

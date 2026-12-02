@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow security` reports a sink that the code calls through an aliased import.** A catalogue row with an import source matched only the local name of the callee. So `import { redirect as go } from "react-router"` and a call `go(next)` gave no `react-router-open-redirect` candidate. The row now matches the exported name of the import. The evidence names the callee as the code writes it (`go()`). An alias with a pattern name for another export, such as `import { href as redirect }`, no longer gives a false candidate. The policy effect lookup and the side-effect check of `fallow mutation` use the same match. (Closes [#5597](https://github.com/fallow-rs/fallow/issues/5597))

@@ -1014,6 +1014,7 @@ fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool {
     {
         return false;
     }
+    let alias = fallow_security::AliasedCallee::find(module, &site.callee_path);
     fallow_security::catalogue()
         .matchers()
         .iter()
@@ -1021,7 +1022,10 @@ fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool {
             matcher.admits_sink_shape(site.sink_shape)
                 && SIDE_EFFECTS.contains(&matcher.effect)
                 && !RESPONSE_SHAPING_ROWS.contains(&matcher.id.as_str())
-                && matcher.admits_callee(site.sink_shape, &site.callee_path)
+                && matcher.admits_callee(
+                    site.sink_shape,
+                    matcher.pattern_callee_path(&site.callee_path, alias.as_ref()),
+                )
                 && matcher.provenance_satisfied(
                     module,
                     &site.callee_path,
@@ -1370,6 +1374,60 @@ fn count(mutants: &[PlannedMutant]) -> MutationPlanCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn call_site(callee_path: &str) -> SinkSite {
+        SinkSite {
+            sink_shape: fallow_types::extract::SinkShape::Call,
+            callee_path: callee_path.to_owned(),
+            arg_index: 0,
+            arg_is_non_literal: true,
+            arg_kind: fallow_types::extract::SinkArgKind::Other,
+            arg_literal: None,
+            regex_pattern: None,
+            object_properties: Vec::new(),
+            object_property_keys: Vec::new(),
+            object_property_keys_complete: false,
+            arg_idents: Vec::new(),
+            arg_source_paths: Vec::new(),
+            span_start: 0,
+            span_end: 1,
+            url_arg_literal: None,
+            url_shape: None,
+            call_options: None,
+        }
+    }
+
+    fn aliased_import(
+        source: &str,
+        imported: &str,
+        local: &str,
+    ) -> fallow_types::extract::ImportInfo {
+        fallow_types::extract::ImportInfo {
+            source: source.to_owned(),
+            imported_name: fallow_types::extract::ImportedName::Named(imported.to_owned()),
+            local_name: local.to_owned(),
+            is_type_only: false,
+            is_type_only_star: false,
+            from_style: false,
+            span: oxc_span::Span::default(),
+            source_span: oxc_span::Span::default(),
+        }
+    }
+
+    #[test]
+    fn a_side_effect_sink_matches_through_an_aliased_import() {
+        // `import { axios as http } from "axios"` (#5597): the `axios` row
+        // matches the exported name, not the local alias.
+        let module = ModuleInfo {
+            imports: vec![
+                aliased_import("axios", "axios", "http"),
+                aliased_import("axios", "isAxiosError", "axios"),
+            ],
+            ..ModuleInfo::empty(FileId(0))
+        };
+        assert!(is_side_effect_sink(&module, &call_site("http")));
+        assert!(!is_side_effect_sink(&module, &call_site("axios")));
+    }
 
     #[test]
     fn a_bench_file_with_a_test_marker_stays_a_test_file() {
