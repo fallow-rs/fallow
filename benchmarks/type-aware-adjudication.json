@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-01",
+  "reviewed_on": "2026-12-02",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,12 +10,6 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
-    "tac_85ce40576e33bb0c5140": [
-      "framework-runtime"
-    ],
-    "tac_f59f6b05ea2fe9011dab": [
-      "framework-runtime"
-    ],
     "tac_71d52168787dffda875a": [
       "callback-inference"
     ],
@@ -32,9 +26,6 @@
       "callback-inference"
     ],
     "tac_cb573da83a058bd610e6": [
-      "callback-inference"
-    ],
-    "tac_ed9172eea61047d43104": [
       "callback-inference"
     ]
   },
@@ -59,18 +50,18 @@
     },
     {
       "project_id": "typescript",
-      "candidate_count": 74,
-      "candidate_set_sha256": "bb9a3d9822393f596327cc8d5dcfe2f627d3295c92011e3911cb6ca51358d543",
-      "evidence_sha256": "1b22718975075a3145d6bbc8b332417edd7bf60b5732f4acdc093a9dc3209c3a",
+      "candidate_count": 73,
+      "candidate_set_sha256": "024ff506045ea306893669dc0e971a8ed3ec891c7f1877c80a3ba4029a5683ba",
+      "evidence_sha256": "838ac6e4c40a42599a0974e5b45c2ed72c7f9c50deab7bc44d0393fa830040c1",
       "reviewer": "independent-source-review-typescript",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
     },
     {
       "project_id": "next.js",
-      "candidate_count": 68,
-      "candidate_set_sha256": "bf3ab15341f9234199c3666d073218edb231032b158d583c291e13ebf617cb2a",
-      "evidence_sha256": "0f58fb8e935bb88211e9605c3d43d983811d484addbe3299a636db4cd0bc9c6d",
+      "candidate_count": 67,
+      "candidate_set_sha256": "5a77405dca3f326c80a22aab3397a0feecf95dad1da40a738c1f09e1e14668b9",
+      "evidence_sha256": "cc8a7c06a9354e3a3ada2cd3652306eb0333c4702530f4a48827bb38e27b0232",
       "reviewer": "independent-source-review-next.js",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"

@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "ef061c425d2ee572770b158da43cc92c4734546f7cd02dc3f86e90362a6183d7",
-    "sidecar_sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464"
+    "fallow_sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e",
+    "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230"
   },
   "coverage": {
     "capability_ids": [
@@ -10312,23 +10312,23 @@
       "capabilities": {
         "dead-code-refinement": {
           "assertion": "confirmed-used",
-          "confirmed_used_count": 2,
+          "confirmed_used_count": 1,
           "candidate": {
-            "key": "tac_041123ca03d568a0ee03",
-            "path": "test/core/test/fixtures/hello-mock.ts",
-            "parent_name": "HelloWorld",
-            "member_name": "hello",
+            "key": "tac_450262bf63d01041442b",
+            "path": "test/test-utils/cli.ts",
+            "parent_name": "Cli",
+            "member_name": "write",
             "kind": "class_method",
-            "line": 2,
+            "line": 48,
             "col": 2
           },
           "reviewed": true,
           "source_evidence": [
             {
-              "path": "test/core/test/fixtures/hello-mock.ts",
-              "line": 2,
+              "path": "test/test-utils/cli.ts",
+              "line": 48,
               "col": 2,
-              "excerpt": "hello() {"
+              "excerpt": "write(data: string) {"
             }
           ]
         },

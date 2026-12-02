@@ -29,39 +29,39 @@
     }
   },
   "artifacts": {
-    "fallow_sha256": "ef061c425d2ee572770b158da43cc92c4734546f7cd02dc3f86e90362a6183d7",
-    "sidecar_sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464",
+    "fallow_sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e",
+    "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230",
     "source_runs": [
       {
         "mode": "baseline",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline.json",
-        "normalized_sha256": "791e9a56e3edabbbc0f8b25daf54291434d52001177c9d1b04bed8d827e2ac70"
+        "normalized_sha256": "879c863f1dab9949ab60ba9556e007ed9d0da17deec61654f6873ed860c48e48"
       },
       {
         "mode": "baseline",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline-2.json",
-        "normalized_sha256": "791e9a56e3edabbbc0f8b25daf54291434d52001177c9d1b04bed8d827e2ac70"
+        "normalized_sha256": "879c863f1dab9949ab60ba9556e007ed9d0da17deec61654f6873ed860c48e48"
       },
       {
         "mode": "refined",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-refined.json",
-        "normalized_sha256": "6945f8ba4d9b6337541df83999674ec0bcdbb5e987a4f39d47c908f2cb473a56"
+        "normalized_sha256": "2f29e9ed22447d5e5ac6c3d266e70a63dc0776d971a58d0525a5bbaa4bcae1f0"
       },
       {
         "mode": "refined",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-refined-2.json",
-        "normalized_sha256": "6945f8ba4d9b6337541df83999674ec0bcdbb5e987a4f39d47c908f2cb473a56"
+        "normalized_sha256": "2f29e9ed22447d5e5ac6c3d266e70a63dc0776d971a58d0525a5bbaa4bcae1f0"
       }
     ]
   },
   "result": {
-    "baseline_candidates": 8,
+    "baseline_candidates": 7,
     "refined_candidates": 6,
-    "confirmed_used": 2,
+    "confirmed_used": 1,
     "contract_preserved": 0,
     "no_static_references": 0,
     "fix_eligible": 0,
@@ -70,9 +70,8 @@
     "added_candidates": 0,
     "normalized_runs": 2,
     "deterministic": true,
-    "confirmed_candidate_set_sha256": "8930d900c738946f660126d72b2e952fa296788696df71c9dff46d68c9731218",
+    "confirmed_candidate_set_sha256": "8a6f2ca47c5421b976d82c0ff45b90474fa3deb3216193700114dd1a27087afd",
     "confirmed_candidate_keys": [
-      "tac_041123ca03d568a0ee03",
       "tac_450262bf63d01041442b"
     ]
   },

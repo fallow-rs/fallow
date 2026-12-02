@@ -2,29 +2,29 @@
 
 Gate: GO
 
-- Candidates: 441
+- Candidates: 429
 - Confirmation precision: 1
-- Confirmed as used: 171 of 441 candidates (confirmation yield 0.387755)
-- Checked confirmation yield (gate): 0.398601 over 429 checked candidates
+- Confirmed as used: 169 of 429 candidates (confirmation yield 0.393939)
+- Checked confirmation yield (gate): 0.403341 over 419 checked candidates
 - Contract-preserved false positives: 72
-- Combined safe-resolution yield: 0.55102
-- Independently adjudicated truth coverage: 0.555556
+- Combined safe-resolution yield: 0.561772
+- Independently adjudicated truth coverage: 0.566434
 - Correct-unused retention: 1
-- Abstention: 0.367347
-- Candidates behind blocking diagnostics: 12 (share 0.027211)
-- Candidates without type evidence (abstained or unresolved): 198 (share 0.44898)
-- Median marginal CPU overhead: 690 ms
-- P95 marginal CPU overhead (gate): 4350.5 ms
-- P95 marginal wall overhead: 2644.193 ms
+- Abstention: 0.358974
+- Candidates behind blocking diagnostics: 10 (share 0.02331)
+- Candidates without type evidence (abstained or unresolved): 188 (share 0.438228)
+- Median marginal CPU overhead: 790 ms
+- P95 marginal CPU overhead (information, not a gate): 7578 ms
+- P95 marginal wall overhead: 11640.761 ms
 - Independent repositories with confirmed value: 7
-- Semantic buckets with confirmed value: callback-inference, exact-cross-file-symbol-use, framework-runtime
+- Semantic buckets with confirmed value: callback-inference, exact-cross-file-symbol-use
 
 No corpus-wide recall is claimed. Indeterminate candidates are excluded from adjudicated accuracy metrics.
 
 Blocking diagnostics come from missing dependencies, which the corpus does not install, and from TypeScript 7 configuration incompatibility. Candidates in a program with blocking diagnostics have no type evidence and are excluded from the checked confirmation yield:
 
 - astro: 5 blocked candidates; `packages/astro/tsconfig.test.json` (1 diagnostics), `packages/language-tools/language-server/tsconfig.build.json` (1 diagnostics)
-- next.js: 6 blocked candidates; `tsconfig.json` (2 diagnostics)
+- next.js: 4 blocked candidates; `tsconfig.json` (2 diagnostics)
 - preact: 1 blocked candidates; `<inferred>` (1 diagnostics), `demo/tsconfig.json` (2 diagnostics)
 
 Paths that both corpus runs ignore:
