@@ -17,7 +17,7 @@ use crate::cli_args::{
     CiTemplateCli, Cli, Command, CoverageCli, EffortFilter, EmailModeArg, HealthSeverityCli,
     LicenseCli, RulePackCli, SecuritySubcommand, TypeAwareRequireArg,
 };
-use crate::cli_hooks::run_hooks_command;
+use crate::cli_hooks::{run_hooks_command, run_setup_hooks_command};
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
 use crate::cli_production::{DeadCodeRun, ProductionModes};
 use crate::dupes::{DupesOptions, DupesOverrides};
@@ -29,8 +29,7 @@ use crate::{
     baseline_gate, baseline_growth, baselines, check, ci, ci_template, cli_report, combined,
     config, coverage, dupes, explain, fix, flags, guard, health, init, json_style, license, list,
     migrate, onboarding, plugin_check, regression, report, resolve_audit_baseline_path, rule_pack,
-    security, setup_hooks, suppressions, trace_chain, trace_dependency, trace_error, trace_path,
-    viz, watch,
+    security, suppressions, trace_chain, trace_dependency, trace_error, trace_path, viz, watch,
 };
 use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 use fallow_config::PlannedAnalysis;
@@ -242,7 +241,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
         Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
         setup_hooks @ Command::SetupHooks { .. } => {
-            dispatch_setup_hooks_command(&setup_hooks, dispatch)
+            run_setup_hooks_command(&setup_hooks, dispatch.root)
         }
     }
 }
@@ -929,34 +928,6 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         scope,
     };
     dispatch_health(dispatch, &args)
-}
-
-fn dispatch_setup_hooks_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::SetupHooks {
-        agent,
-        dry_run,
-        force,
-        user,
-        gitignore_claude,
-        uninstall,
-    } = command
-    else {
-        unreachable!("setup-hooks dispatcher only handles setup-hooks commands");
-    };
-
-    eprintln!(
-        "warning: `fallow setup-hooks` is deprecated and will be removed in the next major; use `fallow agent install` or `fallow hooks install --target agent`."
-    );
-    setup_hooks::run_setup_hooks(&setup_hooks::SetupHooksOptions {
-        root: dispatch.root,
-        agent: *agent,
-        dry_run: *dry_run,
-        force: *force,
-        user: *user,
-        home: None,
-        gitignore_claude: *gitignore_claude,
-        uninstall: *uninstall,
-    })
 }
 
 fn dispatch_audit_cache_command(

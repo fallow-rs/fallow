@@ -26,6 +26,8 @@ Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-
 | `--approve` | `install` | Pre-approve the project MCP server for yourself in `.claude/settings.local.json`; refused when that file is tracked by git, and skipped when `.mcp.json` has no fallow-managed `fallow` entry |
 | `--user` | `install`, `uninstall` | Skill, MCP config, and gate under `$HOME` (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.claude/hooks`, `~/.codex/hooks.json`); the guide step and the `AGENTS.md` routing block are skipped, and Claude Code prints the `claude mcp add --scope user` command instead of editing `~/.claude.json` |
 | `--gitignore-claude` | `install` | Append `.claude/` to `.gitignore` |
+| `--strict` | `install` | Write strict mode into the gate script: the gate blocks a git commit or push when it cannot run the audit. Commit the script to turn on strict mode for each user of the repository. A reinstall without `--strict` or `--no-strict` keeps the value of the script. With `--user`, strict mode applies to each repository that the user gate audits. Refused with `--without hooks` |
+| `--no-strict` | `install` | Turn off the strict mode that `--strict` wrote into the gate script |
 
 Root: the git toplevel of the current directory unless `--root` is passed explicitly, so a run from a monorepo package still writes where the harnesses read. The chosen root is the first line of output and `root` in JSON.
 

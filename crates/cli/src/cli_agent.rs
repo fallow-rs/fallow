@@ -47,6 +47,18 @@ pub enum AgentCli {
         /// Append `.claude/` to the project's `.gitignore`.
         #[arg(long, help_heading = "Scope")]
         gitignore_claude: bool,
+
+        /// Write strict mode into the gate script: the gate then blocks a git
+        /// commit or push when it cannot run the audit. Commit the script to
+        /// turn on strict mode for each user of the repository. A reinstall
+        /// without this flag keeps the value of the script. With `--user`,
+        /// strict mode applies to each repository that the user gate audits.
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_strict")]
+        strict: bool,
+
+        /// Turn off the strict mode that `--strict` wrote into the gate script.
+        #[arg(long, help_heading = "Gates")]
+        no_strict: bool,
     },
 
     /// Show which agent surfaces are installed, stale, absent, or foreign.
@@ -83,6 +95,17 @@ pub fn run_agent_command(
 ) -> ExitCode {
     match subcommand {
         AgentCli::Install {
+            without,
+            strict,
+            no_strict,
+            ..
+        } if (strict || no_strict) && without.contains(&Step::Hooks) => {
+            crate::error::emit_input_error(
+                "--strict and --no-strict set the gate script, so they need the hooks step; remove --without hooks",
+                output,
+            )
+        }
+        AgentCli::Install {
             harness,
             user,
             without,
@@ -90,6 +113,8 @@ pub fn run_agent_command(
             force,
             approve,
             gitignore_claude,
+            strict,
+            no_strict,
         } => run_agent_install(
             &AgentInstallOptions {
                 root,
@@ -101,6 +126,7 @@ pub fn run_agent_command(
                 force,
                 approve,
                 gitignore_claude,
+                strict: crate::setup_hooks::strict_choice(strict, no_strict),
             },
             output,
             json_style,

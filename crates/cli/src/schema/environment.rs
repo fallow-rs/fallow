@@ -456,7 +456,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_GATE_STRICT",
         COMMIT_GATE,
         None,
-        "Agent gate script of fallow agent install: set to 1 to block a git commit or push when the gate cannot run the audit, for example when it finds no fallow binary. The values 0, false, no and off keep the fail-open default. The fallow binary does not read it.",
+        "Agent gate script of fallow agent install: set to 1 to block a git commit or push when the gate cannot run the audit, for example when it finds no fallow binary. The values 0, false, no and off keep the fail-open default. A non-empty value overrides the strict mode that fallow agent install --strict wrote into the gate script. The fallow binary does not read it.",
     ),
 ];
 
