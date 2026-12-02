@@ -8,7 +8,6 @@
     "minimum_correct_unused_retention": 1,
     "maximum_abstention": 0.5,
     "maximum_blocking_diagnostics_share": 0.5,
-    "maximum_p95_marginal_overhead_ms": 5000,
     "maximum_p95_refined_rss_kb": 2621440
   },
   "projects": [

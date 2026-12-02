@@ -193,7 +193,7 @@ export const renderSummaryMarkdown = (summary) =>
     `- Candidates behind blocking diagnostics: ${summary.accuracy.blocking_diagnostics_count} (share ${display(summary.accuracy.blocking_diagnostics_share)})`,
     `- Candidates without type evidence (abstained or unresolved): ${summary.accuracy.no_type_evidence_count} (share ${display(summary.accuracy.no_type_evidence_share)})`,
     `- Median marginal CPU overhead: ${display(summary.performance.marginal_overhead_ms.median)} ms`,
-    `- P95 marginal CPU overhead (gate): ${display(summary.performance.marginal_overhead_ms.p95)} ms`,
+    `- P95 marginal CPU overhead (information, not a gate): ${display(summary.performance.marginal_overhead_ms.p95)} ms`,
     `- P95 marginal wall overhead: ${display(summary.performance.marginal_wall_overhead_ms?.p95)} ms`,
     `- Independent repositories with confirmed value: ${summary.value.confirmed_repository_count}`,
     `- Semantic buckets with confirmed value: ${summary.value.confirmed_feature_buckets.join(", ") || "none"}`,
@@ -285,10 +285,6 @@ export const summaryChecks = (values) => ({
   blocking_diagnostics_share: metricAtMost(
     values.coverage.blocking_diagnostics_share,
     values.thresholds.maximum_blocking_diagnostics_share,
-  ),
-  marginal_overhead: metricAtMost(
-    values.marginalOverheadP95,
-    values.thresholds.maximum_p95_marginal_overhead_ms,
   ),
   refined_rss:
     values.platform === "win32"

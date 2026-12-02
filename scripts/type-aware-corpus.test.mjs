@@ -1467,6 +1467,17 @@ test("resolution counts sum abstained, unresolved and blocked candidates", () =>
   );
 });
 
+test("the marginal CPU overhead is reported, not gated", () => {
+  const checks = summaryChecks({
+    coverage: {},
+    featureBucketValue: {},
+    isObject: () => true,
+    marginalOverheadP95: 60_000,
+    thresholds: { maximum_p95_marginal_overhead_ms: 5000 },
+  });
+  assert.equal(Object.hasOwn(checks, "marginal_overhead"), false);
+});
+
 test("type-evidence gates fail on a high blocked share or too few checked candidates", () => {
   const checks = (coverage) =>
     summaryChecks({
