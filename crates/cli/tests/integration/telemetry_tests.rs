@@ -1292,3 +1292,51 @@ fn off_allowlist_mcp_tool_is_dropped() {
         "an off-allowlist FALLOW_MCP_TOOL value must be dropped, never echoed"
     );
 }
+
+#[test]
+fn audit_mode_tells_each_audit_entry_point_apart() {
+    let dir = tempfile::tempdir().expect("temp project");
+    init_audit_repo(dir.path());
+    fs::write(
+        dir.path().join("src/orphan.ts"),
+        "export const orphaned = 'nobody';\n",
+    )
+    .expect("write orphan");
+    commit_all(dir.path(), "add orphan");
+    let judgments = dir.path().join("judgments.json");
+    fs::write(&judgments, "{}\n").expect("write judgments");
+    let judgments = judgments.to_string_lossy().into_owned();
+
+    let cases: [(&[&str], &str); 7] = [
+        (&["audit"], "gate"),
+        (&["audit", "--brief"], "brief"),
+        (&["review"], "brief"),
+        (&["audit", "--walkthrough-guide"], "walkthrough_guide"),
+        (&["review", "--walkthrough"], "walkthrough"),
+        (
+            &["audit", "--walkthrough-file", &judgments],
+            "walkthrough_validate",
+        ),
+        (&["decision-surface"], "decision_surface"),
+    ];
+    for (command, expected) in cases {
+        let mut args = command.to_vec();
+        args.extend(["--base", "HEAD~1", "--format", "json", "--quiet"]);
+        let event = inspect_event(dir.path(), &args, &[]);
+        assert_eq!(event["workflow"].as_str(), Some("audit"), "{command:?}");
+        assert_eq!(event["audit_mode"].as_str(), Some(expected), "{command:?}");
+        let raw = event.to_string();
+        assert!(
+            !raw.contains("judgments"),
+            "{command:?} leaked a path: {raw}"
+        );
+    }
+}
+
+#[test]
+fn audit_mode_is_absent_off_the_audit_workflow() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_clean_project(dir.path());
+    let event = inspect_event(dir.path(), &["dupes", "--format", "json", "--quiet"], &[]);
+    assert!(event.get("audit_mode").is_none(), "{event}");
+}
