@@ -21,7 +21,7 @@
 use fallow_config::{PackageJson, WorkspaceInfo};
 use rustc_hash::FxHashSet;
 
-use super::SetupAndDetectInput;
+use super::setup_detect::SetupAndDetectInput;
 use crate::discover::FileId;
 use crate::extract::ModuleInfo;
 use crate::plugins::unplugin_icons::ICON_IMPORT_PREFIXES;
