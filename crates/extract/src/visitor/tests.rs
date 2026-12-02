@@ -13841,6 +13841,47 @@ fn member_access_on_new_expression_records_class_name() {
 }
 
 #[test]
+fn member_access_on_namespace_new_expression_records_and_respects_shadowing() {
+    let info = parse(
+        r"
+        import * as m from './mod'
+        import * as shadowedNs from './other'
+        new m.Widget().used()
+        new (m.Widget)().parenUsed()
+        new m.Widget<number>().typedUsed()
+        function f(shadowedNs: { Widget: new () => { shadowedMethod(): void } }) {
+            new shadowedNs.Widget().shadowedMethod()
+        }
+        function dynamicCall() {
+            new (makeFactory())().ignored()
+        }
+        ",
+    );
+    for member in ["used", "parenUsed", "typedUsed"] {
+        assert!(
+            info.member_accesses
+                .iter()
+                .any(|a| a.object == "m.Widget" && a.member == member),
+            "expected m.Widget.{member} in member_accesses: {:#?}",
+            info.member_accesses
+        );
+    }
+    assert!(
+        !info
+            .member_accesses
+            .iter()
+            .any(|a| a.object == "shadowedNs.Widget" && a.member == "shadowedMethod"),
+        "shadowed namespace parameter must not credit shadowedNs.Widget.shadowedMethod: {:#?}",
+        info.member_accesses
+    );
+    assert!(
+        !info.member_accesses.iter().any(|a| a.member == "ignored"),
+        "call-callee new expression must not credit method: {:#?}",
+        info.member_accesses
+    );
+}
+
+#[test]
 fn member_access_on_chain_expression_records_member() {
     // `obj?.getValue()` is a ChainExpression containing a CallExpression.
     // `static_member_object_name` must handle ChainExpression -> CallExpression.

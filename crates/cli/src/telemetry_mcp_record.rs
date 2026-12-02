@@ -16,8 +16,8 @@ use std::time::Duration;
 use fallow_config::OutputFormat;
 
 use super::{
-    AnalysisMode, ConfigShape, EffectiveMode, FailureReason, IntegrationSurface, OutputDestination,
-    RunScope, SPOOL_FILE_NAME, Workflow, WorkflowContext, WorkflowRecord,
+    AnalysisMode, AuditMode, ConfigShape, EffectiveMode, FailureReason, IntegrationSurface,
+    OutputDestination, RunScope, SPOOL_FILE_NAME, Workflow, WorkflowContext, WorkflowRecord,
     build_workflow_event_with, drain_spool_file, effective_config, exit_codes, integration_surface,
     mcp_tool, note_result_count, parent_run_context, post_telemetry_payload, print_event_to_stderr,
     resolve_install_id_for_send, snapshot_run_accumulators, spool_event, spool_file,
@@ -93,6 +93,7 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
             config_shape: ConfigShape::Unknown,
             output_destination: OutputDestination::Unknown,
             analysis_mode,
+            audit_mode: audit_mode_for_mcp_tool(tool),
         },
     };
     // This process runs no analysis, so the count from the server is the
@@ -140,6 +141,16 @@ fn workflow_for_mcp_tool(tool: &str) -> (Workflow, AnalysisMode) {
         _ => return (Workflow::Unknown, AnalysisMode::Unknown),
     };
     (workflow, AnalysisMode::Static)
+}
+
+/// The audit mode of the CLI command that does the same work as the tool. The
+/// `audit` tool has no brief option, so it always runs the gate.
+fn audit_mode_for_mcp_tool(tool: &str) -> Option<AuditMode> {
+    match tool {
+        "audit" => Some(AuditMode::Gate),
+        "decision_surface" => Some(AuditMode::DecisionSurface),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

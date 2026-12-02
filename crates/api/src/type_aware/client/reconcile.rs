@@ -27,6 +27,7 @@ struct DeadCodeResponsePlan {
     remove_class: BTreeSet<usize>,
     remove_exports: BTreeSet<usize>,
     remove_types: BTreeSet<usize>,
+    remove_test_only: BTreeSet<usize>,
     api_surface: Option<ApiSurfaceMutation>,
     outcome: SemanticDeadCodeOutcome,
 }
@@ -48,6 +49,7 @@ impl DeadCodeResponsePlan {
         retain_unconfirmed(&mut results.unused_class_members, &self.remove_class);
         retain_unconfirmed(&mut results.unused_exports, &self.remove_exports);
         retain_unconfirmed(&mut results.unused_types, &self.remove_types);
+        retain_unconfirmed(&mut results.test_only_exports, &self.remove_test_only);
         self.outcome
     }
 }
@@ -60,6 +62,7 @@ struct CandidateResponsePlan {
     confirmed_class: BTreeSet<usize>,
     confirmed_exports: BTreeSet<usize>,
     confirmed_types: BTreeSet<usize>,
+    confirmed_test_only: BTreeSet<usize>,
     candidate_decisions: Vec<SemanticCandidateDecision>,
     decision_stats: CandidateDecisionStats,
 }
@@ -129,6 +132,41 @@ impl CandidateResponsePlan {
         Ok(())
     }
 
+    /// Records the checker decision of a `test-only-export` finding. The
+    /// finding goes away only when the checker found a read in production
+    /// code: a use in a test-side file is what the finding reports.
+    ///
+    /// A `confirmed-used` or `contract-preserved` decision without such a read
+    /// is not recorded: in the metadata, these decisions mean that the pass
+    /// removed the finding.
+    fn record_test_only(
+        &mut self,
+        results: &AnalysisResults,
+        index: usize,
+        decision: SemanticCandidateDecision,
+        production_files: &BTreeSet<PathBuf>,
+    ) -> Result<(), TypeAwareError> {
+        results.test_only_exports.get(index).ok_or_else(|| {
+            TypeAwareError::from("type-aware test-only export target no longer exists".to_string())
+        })?;
+        let removes = production_use_found(&decision, production_files);
+        let retained_kind = matches!(
+            decision.decision,
+            SemanticCandidateDecisionKind::ConfirmedUsed
+                | SemanticCandidateDecisionKind::ContractPreserved
+        );
+        if retained_kind && !removes {
+            return Ok(());
+        }
+        let mut removed = BTreeSet::new();
+        record_candidate_decision(&decision, index, &mut removed, &mut self.decision_stats);
+        if removes {
+            self.confirmed_test_only.insert(index);
+        }
+        self.candidate_decisions.push(decision);
+        Ok(())
+    }
+
     fn hide_unverified_class_candidates(&mut self, results: &AnalysisResults) {
         let planned_class_decisions = self
             .class_decisions
@@ -179,6 +217,7 @@ fn build_dead_code_response_plan(
         remove_class: planned.candidates.confirmed_class,
         remove_exports: planned.candidates.confirmed_exports,
         remove_types: planned.candidates.confirmed_types,
+        remove_test_only: planned.candidates.confirmed_test_only,
         api_surface: planned.api_surface_mutation,
         outcome: SemanticDeadCodeOutcome {
             type_aware,
@@ -207,6 +246,7 @@ fn plan_response_results(
         .iter()
         .filter_map(|path| protocol_path(root, path).ok())
         .collect::<BTreeSet<_>>();
+    let production_files = production_files(root, results, &reachable_files);
 
     for result in &response.results {
         let Some(target) = targets.get(&result.query_id) else {
@@ -223,53 +263,40 @@ fn plan_response_results(
                 ))
             })?;
         let mut summary = query_summary(result);
+        let mut decode = |fix_supported: bool| {
+            decode_candidate_decision(
+                root,
+                &scope,
+                query,
+                result,
+                fix_supported,
+                &mut source_cache,
+            )
+        };
         match target {
             QueryTarget::ClassMember(index) => {
                 let fix_supported = query_supports_guarded_fix(query)
                     && supports_guarded_fix(&response.backend, &response.backend_version);
                 let decision = retain_non_crediting_evidence(
-                    decode_candidate_decision(
-                        root,
-                        &scope,
-                        query,
-                        result,
-                        fix_supported,
-                        &mut source_cache,
-                    )?,
+                    decode(fix_supported)?,
                     &reachable_files,
                     &mut summary,
                 );
                 candidates.record_class(results, *index, decision)?;
             }
             QueryTarget::UnusedExport(index) => {
-                let decision = retain_non_crediting_evidence(
-                    decode_candidate_decision(
-                        root,
-                        &scope,
-                        query,
-                        result,
-                        false,
-                        &mut source_cache,
-                    )?,
-                    &reachable_files,
-                    &mut summary,
-                );
+                let decision =
+                    retain_non_crediting_evidence(decode(false)?, &reachable_files, &mut summary);
                 candidates.record_export(results, *index, decision)?;
             }
             QueryTarget::UnusedType(index) => {
-                let decision = retain_non_crediting_evidence(
-                    decode_candidate_decision(
-                        root,
-                        &scope,
-                        query,
-                        result,
-                        false,
-                        &mut source_cache,
-                    )?,
-                    &reachable_files,
-                    &mut summary,
-                );
+                let decision =
+                    retain_non_crediting_evidence(decode(false)?, &reachable_files, &mut summary);
                 candidates.record_type(results, *index, decision)?;
+            }
+            QueryTarget::TestOnlyExport(index) => {
+                let decision = decode(false)?;
+                candidates.record_test_only(results, *index, decision, &production_files)?;
             }
             QueryTarget::ApiSurface {
                 unrequested_candidate_count,
@@ -294,6 +321,38 @@ fn plan_response_results(
         type_coupling,
         query_summaries,
     })
+}
+
+/// The reachable files that are not test-side. Only a use in one of these
+/// files refutes a `test-only-export` finding.
+fn production_files(
+    root: &Path,
+    results: &AnalysisResults,
+    reachable_files: &BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
+    // Without the test-side files, a read in a test would count as a
+    // production read, so nothing may refute a finding.
+    if results.test_only_exports.is_empty() || results.semantic_test_side_files.is_empty() {
+        return BTreeSet::new();
+    }
+    let test_side = results
+        .semantic_test_side_files
+        .iter()
+        .filter_map(|path| protocol_path(root, path).ok())
+        .collect::<BTreeSet<_>>();
+    reachable_files.difference(&test_side).cloned().collect()
+}
+
+/// Whether the checker found a read of a test-only export in production
+/// code. A re-export declaration is not a read.
+fn production_use_found(
+    decision: &SemanticCandidateDecision,
+    production_files: &BTreeSet<PathBuf>,
+) -> bool {
+    decision.decision == SemanticCandidateDecisionKind::ConfirmedUsed
+        && decision.evidence.iter().any(|evidence| {
+            production_files.contains(&evidence.path) && !evidence.role.contains("re-export")
+        })
 }
 
 fn apply_symbol_capacity(planned: &mut PlannedResponse, local_capacity: LocalCapacity) {
@@ -568,6 +627,15 @@ pub(super) const fn semantic_only_candidate_stays_hidden(
         )
 }
 
+pub(super) fn retain_unconfirmed<T>(items: &mut Vec<T>, confirmed: &BTreeSet<usize>) {
+    let mut index = 0_usize;
+    items.retain(|_| {
+        let keep = !confirmed.contains(&index);
+        index += 1;
+        keep
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +676,93 @@ mod tests {
             truncated: false,
             omissions: Vec::new(),
         }
+    }
+
+    /// Issue #5689: only a read in a reachable file that is not test-side
+    /// refutes a `test-only-export` finding.
+    #[test]
+    fn test_only_export_needs_a_production_read() {
+        let production = BTreeSet::from([PathBuf::from("src/main.ts")]);
+        assert!(production_use_found(
+            &confirmed_used("src/main.ts"),
+            &production
+        ));
+        assert!(
+            !production_use_found(&confirmed_used("src/api.test.ts"), &production),
+            "a read in a test-side file is the finding itself"
+        );
+        let mut re_export = confirmed_used("src/main.ts");
+        re_export.evidence[0].role = "re-export".to_string();
+        assert!(
+            !production_use_found(&re_export, &production),
+            "a re-export declaration is not a read"
+        );
+        let mut unresolved = confirmed_used("src/main.ts");
+        unresolved.decision = SemanticCandidateDecisionKind::RetainedUnresolved;
+        assert!(!production_use_found(&unresolved, &production));
+    }
+
+    fn results_with_test_only_export(test_side: &[&str]) -> AnalysisResults {
+        let export = fallow_types::results::TestOnlyExport {
+            path: PathBuf::from("src/api.ts"),
+            export_name: "helper".to_string(),
+            line: 1,
+            col: 13,
+            test_importers: fallow_types::output_dead_code::TestImporters::from_files(vec![
+                PathBuf::from("src/api.test.ts"),
+            ])
+            .expect("one importer"),
+            colocated_only: true,
+        };
+        AnalysisResults {
+            test_only_exports: vec![
+                fallow_types::output_dead_code::TestOnlyExportFinding::with_actions(export),
+            ],
+            semantic_test_side_files: test_side.iter().map(PathBuf::from).collect(),
+            ..AnalysisResults::default()
+        }
+    }
+
+    #[test]
+    fn production_files_leave_out_test_side_files_and_fail_closed_without_them() {
+        let reachable = BTreeSet::from([
+            PathBuf::from("src/main.ts"),
+            PathBuf::from("src/api.test.ts"),
+        ]);
+        let root = Path::new("project");
+        assert_eq!(
+            production_files(
+                root,
+                &results_with_test_only_export(&["src/api.test.ts"]),
+                &reachable
+            ),
+            BTreeSet::from([PathBuf::from("src/main.ts")])
+        );
+        assert!(
+            production_files(root, &results_with_test_only_export(&[]), &reachable).is_empty(),
+            "without the test-side files, a test read could pass as a production read"
+        );
+    }
+
+    #[test]
+    fn test_only_decision_counts_only_when_it_removes_the_finding() {
+        let results = results_with_test_only_export(&["src/api.test.ts"]);
+        let production = BTreeSet::from([PathBuf::from("src/main.ts")]);
+
+        let mut kept = CandidateResponsePlan::default();
+        kept.record_test_only(&results, 0, confirmed_used("src/api.test.ts"), &production)
+            .expect("target exists");
+        assert!(kept.confirmed_test_only.is_empty());
+        assert_eq!(kept.decision_stats.confirmed_used, 0);
+        assert!(kept.candidate_decisions.is_empty());
+
+        let mut removed = CandidateResponsePlan::default();
+        removed
+            .record_test_only(&results, 0, confirmed_used("src/main.ts"), &production)
+            .expect("target exists");
+        assert_eq!(removed.confirmed_test_only, BTreeSet::from([0]));
+        assert_eq!(removed.decision_stats.confirmed_used, 1);
+        assert_eq!(removed.candidate_decisions.len(), 1);
     }
 
     fn summary() -> SemanticQuerySummary {

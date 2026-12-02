@@ -26081,7 +26081,7 @@
         },
         "is_used": {
           "type": "boolean",
-          "description": "Whether the export is considered used."
+          "description": "Whether the export is considered used. With type-aware analysis, a\nchecker-backed read in a reachable file also sets it, and then\n`direct_references` can be empty. `reason` names that source."
         },
         "direct_references": {
           "type": "array",

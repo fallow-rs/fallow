@@ -105,6 +105,11 @@ pub(super) fn handle_type_aware_trace_output(
                     let exit =
                         semantic_completeness_exit(config.type_aware.require, semantic.status);
                     trace.semantic = Some(semantic);
+                    fallow_engine::trace::credit_semantic_export_use(
+                        graph,
+                        &config.root,
+                        &mut trace,
+                    );
                     report::print_semantic_export_trace(&trace, config.output, explain, json_style);
                     return Some(exit);
                 }

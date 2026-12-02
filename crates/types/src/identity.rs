@@ -524,6 +524,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         render_fan_in: _,
         react_component_intel: _,
         semantic_reachable_files: _,
+        semantic_test_side_files: _,
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
     } = results;

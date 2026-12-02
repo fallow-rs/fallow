@@ -19,6 +19,12 @@ pub(super) fn attach(
         .map(|module| module.path.clone())
         .collect();
     if config.type_aware.enabled {
+        if !results.test_only_exports.is_empty() {
+            results.semantic_test_side_files = crate::test_side::test_side_files(graph, config)
+                .into_iter()
+                .filter_map(|file| graph.module(file).map(|module| module.path.clone()))
+                .collect();
+        }
         results.semantic_framework_contracts = plugins.map_or_else(Vec::new, |plugins| {
             plugins.framework_class_member_contracts.clone()
         });

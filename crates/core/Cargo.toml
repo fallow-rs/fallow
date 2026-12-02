@@ -34,6 +34,7 @@ oxc_syntax = { workspace = true }
 
 # Parallelism
 rayon = { workspace = true }
+dashmap = { workspace = true }
 
 # File system
 dunce = { workspace = true }

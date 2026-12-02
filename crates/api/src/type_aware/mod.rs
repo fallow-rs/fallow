@@ -269,7 +269,8 @@ fn dead_code_capability_scope(
         include_symbol_use: include_all
             || filters.unused_exports
             || filters.unused_types
-            || filters.unused_class_members,
+            || filters.unused_class_members
+            || filters.test_only_exports,
         include_api_surface: filters.private_type_leaks
             || (include_all && rules.private_type_leaks != fallow_config::Severity::Off),
     }
