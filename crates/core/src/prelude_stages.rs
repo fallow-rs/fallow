@@ -5,9 +5,17 @@ use std::time::Instant;
 use fallow_config::ResolvedConfig;
 
 use crate::{
-    AnalysisDiscovery, DeadCodeBackendPrelude, FallowError, PluginScriptInput,
-    load_workspace_packages, new_analysis_progress, run_plugins_and_scripts,
+    AnalysisDiscovery, DeadCodeBackendPrelude, FallowError, PluginScriptInput, analyze_all_scripts,
+    load_workspace_packages, new_analysis_progress, plugins, run_plugins, run_plugins_and_scripts,
 };
+
+/// Runs the first job on a helper thread while the calling thread runs the
+/// second job. When the helper thread does not start, the first job does not
+/// run, and the caller runs it.
+///
+/// The engine owns the helper threads, so it gives them to the prelude.
+pub type RunBeside<'r> =
+    dyn for<'job> Fn(Box<dyn FnOnce() + Send + 'job>, Box<dyn FnOnce() + 'job>) + 'r;
 
 /// Prepare plugin and script context for engine-owned dead-code orchestration.
 ///
@@ -41,4 +49,84 @@ pub fn prepare_dead_code_backend_prelude(
         plugins_ms,
         scripts_ms,
     })
+}
+
+/// Prepare the same context as [`prepare_dead_code_backend_prelude`], with
+/// the script stage beside plugin detection.
+///
+/// The script stage reads no output of plugin detection, and it only adds
+/// to the plugin result. It runs on an empty plugin result, and the prelude
+/// then adds that result to the result of plugin detection. Plugin detection
+/// stays on the calling thread, because it records workspace diagnostics.
+///
+/// # Errors
+///
+/// Returns an error if plugin detection fails.
+pub fn prepare_dead_code_backend_prelude_beside<'a>(
+    config: &'a ResolvedConfig,
+    discovery: AnalysisDiscovery,
+    run_beside: &RunBeside<'_>,
+) -> Result<DeadCodeBackendPrelude<'a>, FallowError> {
+    let progress = new_analysis_progress(config);
+    let pipeline_start = Instant::now();
+    let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
+    let script_stage = || {
+        let t = Instant::now();
+        let mut scripts = plugins::AggregatedPluginResult::default();
+        analyze_all_scripts(
+            config,
+            &discovery.workspaces,
+            discovery.root_pkg.as_ref(),
+            &workspace_pkgs,
+            &mut scripts,
+        );
+        (scripts, t.elapsed().as_secs_f64() * 1000.0)
+    };
+    let plugin_input = PluginScriptInput {
+        config,
+        progress: &progress,
+        files: discovery.files(),
+        workspaces: &discovery.workspaces,
+        root_pkg: discovery.root_pkg.as_ref(),
+        workspace_pkgs: &workspace_pkgs,
+        config_candidates: &discovery.config_candidates,
+    };
+    let mut scripts = None;
+    let mut plugins = None;
+    run_beside(
+        Box::new(|| scripts = Some(script_stage())),
+        Box::new(|| plugins = Some(run_plugin_stage(&plugin_input))),
+    );
+    let (scripts, scripts_ms) = scripts.unwrap_or_else(script_stage);
+    let plugins = plugins.unwrap_or_else(|| run_plugin_stage(&plugin_input));
+    let (mut plugin_result, plugins_ms) = plugins?;
+    plugin_result.absorb_script_stage(scripts);
+
+    Ok(DeadCodeBackendPrelude {
+        config,
+        pipeline_start,
+        progress,
+        discovery,
+        workspace_pkgs,
+        plugin_result,
+        plugins_ms,
+        scripts_ms,
+    })
+}
+
+/// Run plugin detection, returning the plugin result and its time.
+pub fn run_plugin_stage(
+    input: &PluginScriptInput<'_>,
+) -> Result<(plugins::AggregatedPluginResult, f64), FallowError> {
+    let t = Instant::now();
+    input.progress.set_stage("detecting plugins...");
+    let plugin_result = run_plugins(
+        input.config,
+        input.files,
+        input.workspaces,
+        input.root_pkg,
+        input.workspace_pkgs,
+        input.config_candidates,
+    )?;
+    Ok((plugin_result, t.elapsed().as_secs_f64() * 1000.0))
 }

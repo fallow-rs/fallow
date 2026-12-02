@@ -267,20 +267,43 @@ pub fn prepare_dead_code_backend_prelude<'a>(
     config: &'a ResolvedConfig,
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
-    let core_discovery = fallow_core::AnalysisDiscovery::from_parts(
+    fallow_core::prepare_dead_code_backend_prelude(config, core_discovery(discovery))
+        .map(|inner| DeadCodeBackendPrelude {
+            inner,
+            root: &config.root,
+        })
+        .map_err(engine_error)
+}
+
+/// Prepare the same prelude as [`prepare_dead_code_backend_prelude`], with
+/// the script stage on a helper thread beside plugin detection.
+pub fn prepare_dead_code_backend_prelude_beside<'a>(
+    config: &'a ResolvedConfig,
+    discovery: &'a AnalysisDiscovery,
+) -> EngineResult<DeadCodeBackendPrelude<'a>> {
+    fallow_core::prepare_dead_code_backend_prelude_beside(
+        config,
+        core_discovery(discovery),
+        &|side, main| {
+            crate::run_beside::run_beside(side, main);
+        },
+    )
+    .map(|inner| DeadCodeBackendPrelude {
+        inner,
+        root: &config.root,
+    })
+    .map_err(engine_error)
+}
+
+fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscovery {
+    fallow_core::AnalysisDiscovery::from_parts(
         discovery.files().to_vec(),
         discovery.workspaces().to_vec(),
         discovery.root_pkg().cloned(),
         discovery.config_candidates().to_vec(),
         discovery.discover_ms(),
         discovery.workspaces_ms(),
-    );
-    fallow_core::prepare_dead_code_backend_prelude(config, core_discovery)
-        .map(|inner| DeadCodeBackendPrelude {
-            inner,
-            root: &config.root,
-        })
-        .map_err(engine_error)
+    )
 }
 
 pub fn discover_dead_code_entry_points(
