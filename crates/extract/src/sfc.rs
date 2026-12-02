@@ -398,6 +398,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     let mut shared_scope_references = SharedScopeReferences::default();
     let mut script_binding_context = crate::template_usage::ScriptBindingContext::default();
     let has_setup_script = scripts.iter().any(|script| script.is_setup);
+    let mut html_template_assets = Vec::new();
 
     for script in &scripts {
         merge_script_into_module(&mut SfcScriptMergeInput {
@@ -412,6 +413,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             props_return_binding: &mut props_return_binding,
             emit_return_binding: &mut emit_return_binding,
             script_binding_context: &mut script_binding_context,
+            html_template_assets: &mut html_template_assets,
             need_complexity,
             gates,
         });
@@ -471,7 +473,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             crate::sfc_template::collect_svelte_listened_events(source);
     }
 
-    append_template_asset_imports(source, &mut combined);
+    append_template_asset_imports(source, &html_template_assets, &mut combined);
     dedup_import_binding_lists(&mut combined);
     if gates.component_contracts {
         apply_component_contracts(kind, source, &mut combined);
@@ -499,24 +501,6 @@ fn append_template_complexity(kind: SfcKind, source: &str, combined: &mut Module
         SfcKind::Svelte => combined
             .complexity
             .extend(crate::template_complexity::compute_svelte_template_complexity(source)),
-    }
-}
-
-/// Turn static relative asset references in markup (`<img src="./logo.png">`)
-/// into `SideEffect` imports so a genuinely-missing asset surfaces as
-/// `unresolved-import` (existing assets resolve to `ExternalFile`, no finding).
-fn append_template_asset_imports(source: &str, combined: &mut ModuleInfo) {
-    for (specifier, span) in collect_template_asset_refs(source) {
-        combined.imports.push(ImportInfo {
-            source: specifier,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span,
-            source_span: span,
-        });
     }
 }
 
@@ -582,12 +566,15 @@ fn empty_sfc_module(file_id: FileId, source: &str, content_hash: u64) -> ModuleI
 mod component_contracts_apply;
 #[path = "sfc_script_merge.rs"]
 mod script_merge;
+#[path = "sfc_template_asset_imports.rs"]
+mod template_asset_imports;
 use component_contracts_apply::apply_component_contracts;
 pub(crate) use script_merge::translate_script_complexity;
 use script_merge::{
     SfcScriptMergeInput, SharedScopeReferences, credit_shared_scope_references,
     merge_script_into_module,
 };
+use template_asset_imports::append_template_asset_imports;
 
 /// Compute and merge this script's import-binding usage (unused / type- and
 /// value-referenced) plus auto-import candidates into `combined`. A

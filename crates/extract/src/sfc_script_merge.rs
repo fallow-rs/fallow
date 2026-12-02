@@ -15,6 +15,8 @@ pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) emit_return_binding: &'a mut Option<String>,
     /// The script bindings that the markup of the component can call.
     pub(super) script_binding_context: &'a mut crate::template_usage::ScriptBindingContext,
+    /// The asset links of the `` html`...` `` templates of all merged blocks.
+    pub(super) html_template_assets: &'a mut Vec<(String, crate::html::AssetRefKind)>,
     pub(super) need_complexity: bool,
     pub(super) gates: crate::module_parse::ExtractionGates,
 }
@@ -118,6 +120,9 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // source via the script byte offset so the finding line/col points at the
     // real `dispatch(...)` call, not a body-relative position.
     let dispatch_base = input.combined.svelte_dispatched_events.len();
+    input
+        .html_template_assets
+        .append(&mut extractor.take_html_template_assets());
     extractor.merge_into(input.combined);
     crate::visitor::mark_template_callers(input.combined);
     for event in &mut input.combined.svelte_dispatched_events[dispatch_base..] {

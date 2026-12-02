@@ -10,6 +10,7 @@ mod linear_cost;
 mod long_static_literals;
 mod markup_events;
 mod markup_parity;
+mod markup_runtime_stylesheets;
 mod mdx;
 mod metadata_hits;
 mod nesting;
