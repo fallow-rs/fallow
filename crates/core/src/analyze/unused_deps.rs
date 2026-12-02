@@ -35,7 +35,9 @@ mod required;
 mod unresolved_filters;
 #[path = "unused_deps_workspace_scope.rs"]
 mod workspace_scope;
-use peer_closure::{PeerDependencyResolver, PeerSeedInput, peer_closure_shared_seeds};
+use peer_closure::{
+    PeerDependencyResolver, PeerSeedInput, closure_listed_names, peer_closure_shared_seeds,
+};
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
 use unresolved_filters::{UnresolvedImportFilters, unresolved_spec_is_silenced};
@@ -801,7 +803,7 @@ impl<'a> RootImporters<'a> {
                 .extend(manifest.runtime_hosts.iter().map(String::as_str));
         }
         let mut peers = FxHashSet::default();
-        let mut resolver = PeerDependencyResolver::new(&config.root);
+        let resolver = PeerDependencyResolver::new(&config.root);
         for (owner, seeds) in seeds_by_owner {
             let package_root = owner
                 .and_then(|index| self.manifests.get(index))
@@ -1260,6 +1262,7 @@ impl<'a> UnusedDependencyScan<'a> {
             package_workspace_usage: &self.usage.package_workspace_usage,
             root_flagged,
             closure_listed: &self.usage.closure_listed,
+            peer_resolver: &self.usage.peer_resolver,
         }
     }
 }
@@ -1335,29 +1338,8 @@ struct DependencyUsageIndices<'a> {
     root_peer_used: FxHashMap<String, Vec<String>>,
     /// Names that turn on an optional peer, see [`closure_listed_names`].
     closure_listed: FxHashSet<String>,
-}
-
-/// Names that turn on an optional peer in a peer closure.
-///
-/// The project has one shared install. The root `package.json` or any
-/// workspace `package.json` that lists an optional peer turns it on for that
-/// install. Thus the root closure, every workspace closure and
-/// [`peer_dependency_hosts`] use the root names together with the names of
-/// every workspace manifest that `ignorePatterns` does not hide.
-///
-/// A manifest lists a name when it declares it in any dependency field, peers
-/// included. A package that declares the optional peer of a used package as
-/// its own peer expects the consumer to install it, so that peer counts as
-/// turned on.
-fn closure_listed_names<'a>(
-    root_declared: &'a [String],
-    workspace_declared: impl IntoIterator<Item = &'a String>,
-) -> FxHashSet<String> {
-    root_declared
-        .iter()
-        .chain(workspace_declared)
-        .cloned()
-        .collect()
+    /// The resolver of the root closure, shared with every workspace closure.
+    peer_resolver: PeerDependencyResolver,
 }
 
 fn collect_dependency_usage_indices<'a>(
@@ -1375,7 +1357,8 @@ fn collect_dependency_usage_indices<'a>(
             .iter()
             .flat_map(|manifest| manifest.declared.iter()),
     );
-    let root_peer_used = PeerDependencyResolver::new(&config.root).peer_dependency_closure(
+    let peer_resolver = PeerDependencyResolver::new(&config.root);
+    let root_peer_used = peer_resolver.peer_dependency_closure(
         &config.root,
         used_packages.iter().copied().chain(root_peer_seeds.iter()),
         &closure_listed,
@@ -1405,6 +1388,7 @@ fn collect_dependency_usage_indices<'a>(
         used_packages,
         root_peer_used,
         closure_listed,
+        peer_resolver,
     }
 }
 
@@ -1528,6 +1512,7 @@ struct WorkspaceUnusedDependencyInputs<'a> {
     package_workspace_usage: &'a FxHashMap<String, Vec<PathBuf>>,
     root_flagged: &'a FxHashSet<String>,
     closure_listed: &'a FxHashSet<String>,
+    peer_resolver: &'a PeerDependencyResolver,
 }
 
 fn collect_workspace_unused_dependencies<'a>(
@@ -1569,7 +1554,7 @@ fn collect_workspace_unused_dependencies<'a>(
         .flatten()
         .copied()
         .collect();
-    let ws_peer_used = PeerDependencyResolver::new(&inputs.config.root).peer_dependency_closure(
+    let ws_peer_used = inputs.peer_resolver.peer_dependency_closure(
         ws_root,
         ws_used_packages.iter().copied().chain(ws_peer_seeds.iter()),
         inputs.closure_listed,
