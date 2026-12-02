@@ -36,6 +36,7 @@ mod package_assets;
 mod package_credits;
 mod parse_cache;
 pub mod plugins;
+mod prelude_stages;
 mod production_scope;
 pub(crate) mod progress;
 mod resolution_inputs;
@@ -56,6 +57,7 @@ pub use fallow_graph::cache as graph_cache;
 pub use fallow_graph::graph;
 pub use fallow_graph::project;
 pub use fallow_graph::resolve;
+pub use prelude_stages::prepare_dead_code_backend_prelude;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -646,18 +648,7 @@ struct PluginScriptInput<'a> {
 fn run_plugins_and_scripts(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
-    let t = Instant::now();
-    input.progress.set_stage("detecting plugins...");
-    let mut plugin_result = run_plugins(
-        input.config,
-        input.files,
-        input.workspaces,
-        input.root_pkg,
-        input.workspace_pkgs,
-        input.config_candidates,
-    )?;
-    let plugins_ms = t.elapsed().as_secs_f64() * 1000.0;
-
+    let (mut plugin_result, plugins_ms) = run_plugin_stage(input)?;
     let t = Instant::now();
     analyze_all_scripts(
         input.config,
@@ -669,6 +660,23 @@ fn run_plugins_and_scripts(
     let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
 
     Ok((plugin_result, plugins_ms, scripts_ms))
+}
+
+/// Run plugin detection, returning the plugin result and its time.
+fn run_plugin_stage(
+    input: &PluginScriptInput<'_>,
+) -> Result<(plugins::AggregatedPluginResult, f64), FallowError> {
+    let t = Instant::now();
+    input.progress.set_stage("detecting plugins...");
+    let plugin_result = run_plugins(
+        input.config,
+        input.files,
+        input.workspaces,
+        input.root_pkg,
+        input.workspace_pkgs,
+        input.config_candidates,
+    )?;
+    Ok((plugin_result, t.elapsed().as_secs_f64() * 1000.0))
 }
 
 /// Timings captured by the dead-code backend prelude.
@@ -800,40 +808,6 @@ pub struct DeadCodeGraphRun {
 pub struct DeadCodeDetectorRun {
     pub results: AnalysisResults,
     pub elapsed_ms: f64,
-}
-
-/// Prepare plugin and script context for engine-owned dead-code orchestration.
-///
-/// # Errors
-///
-/// Returns an error if plugin detection fails.
-pub fn prepare_dead_code_backend_prelude(
-    config: &ResolvedConfig,
-    discovery: AnalysisDiscovery,
-) -> Result<DeadCodeBackendPrelude<'_>, FallowError> {
-    let progress = new_analysis_progress(config);
-    let pipeline_start = Instant::now();
-    let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
-    let (plugin_result, plugins_ms, scripts_ms) = run_plugins_and_scripts(&PluginScriptInput {
-        config,
-        progress: &progress,
-        files: discovery.files(),
-        workspaces: &discovery.workspaces,
-        root_pkg: discovery.root_pkg.as_ref(),
-        workspace_pkgs: &workspace_pkgs,
-        config_candidates: &discovery.config_candidates,
-    })?;
-
-    Ok(DeadCodeBackendPrelude {
-        config,
-        pipeline_start,
-        progress,
-        discovery,
-        workspace_pkgs,
-        plugin_result,
-        plugins_ms,
-        scripts_ms,
-    })
 }
 
 /// Discover entry points for an engine-owned dead-code pipeline.
