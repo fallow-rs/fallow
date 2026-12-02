@@ -810,6 +810,27 @@ impl AggregatedPluginResult {
         push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
         push_missing(&mut self.config_diagnostics, config_diagnostics);
     }
+
+    /// Add the result of a script stage that ran on an empty result.
+    ///
+    /// The sum equals the result of the script stage when it runs on `self`:
+    /// plugin detection writes none of the script fields, the script stage
+    /// sets them, and it only adds to the other fields. The script fields move
+    /// as they are, so a hash set keeps the order in which the script stage
+    /// filled it.
+    pub(crate) fn absorb_script_stage(&mut self, mut scripts: Self) {
+        debug_assert!(
+            self.script_used_packages.is_empty() && self.dev_dependency_names.is_empty(),
+            "plugin detection writes no script field"
+        );
+        let script_used_packages = std::mem::take(&mut scripts.script_used_packages);
+        let dev_dependency_names = std::mem::take(&mut scripts.dev_dependency_names);
+        let dependency_binaries = std::mem::take(&mut scripts.dependency_binaries);
+        self.merge_into(scripts);
+        self.script_used_packages = script_used_packages;
+        self.dev_dependency_names = dev_dependency_names;
+        self.dependency_binaries = dependency_binaries;
+    }
 }
 
 impl PluginRegistry {
@@ -1826,6 +1847,8 @@ fn script_activation_packages(
     .used_packages
 }
 
+#[cfg(test)]
+mod absorb_script_stage_tests;
 #[cfg(test)]
 mod entry_pattern_tests;
 #[cfg(test)]

@@ -221,6 +221,7 @@ mod saved_file_read_tests;
 mod schema_conformance;
 mod schema_tests;
 mod scope_path_tests;
+mod script_config_alias_tests;
 mod search_visibility_tests;
 mod security_cache_tests;
 mod security_env_read_location_tests;

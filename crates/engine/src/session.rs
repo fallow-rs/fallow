@@ -790,11 +790,11 @@ impl AnalysisSession {
         retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
-        // The prelude (plugin detection, script analysis) reads only the
-        // discovery, so the parse runs beside it.
+        // The prelude reads only the discovery, so the parse runs beside it.
+        // The prelude runs its script stage beside plugin detection.
         let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
         let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude(&self.config, &self.discovery)
+            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
         });
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         // The parse loop no-ops the files it has not reached yet, so a token
