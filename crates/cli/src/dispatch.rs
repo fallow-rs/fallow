@@ -1474,7 +1474,6 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
 }
 
 fn dispatch_check(dispatch: &DispatchContext<'_>, args: &CheckDispatchArgs) -> ExitCode {
-    let cli = dispatch.cli;
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
@@ -1482,14 +1481,11 @@ fn dispatch_check(dispatch: &DispatchContext<'_>, args: &CheckDispatchArgs) -> E
     if let Some(code) = validate_type_aware_check_options(dispatch, args) {
         return code;
     }
-    let growth_targets = baseline_growth::targets(&[(
-        cli.baseline.as_deref(),
+    dispatch.gated_command_run(
+        &pending,
         fallow_engine::baseline::BaselineKind::DeadCode,
-    )]);
-    baseline_growth::run_gated(
-        &dispatch.growth_ctx(baseline_growth::GrowthOwner::DeadCode),
-        &growth_targets,
-        || dispatch.with_run(&pending, |run| dispatch_check_run(dispatch, args, run)),
+        baseline_growth::GrowthOwner::DeadCode,
+        |run, baseline| dispatch_check_run(dispatch, args, run, baseline),
     )
 }
 
@@ -1497,6 +1493,7 @@ fn dispatch_check_run(
     dispatch: &DispatchContext<'_>,
     args: &CheckDispatchArgs,
     run: &ResolvedRun,
+    baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
     let production = *run.production(PlannedAnalysis::DeadCode).value();
@@ -1518,7 +1515,7 @@ fn dispatch_check_run(
         no_package_baselines: cli.no_package_baselines,
         diff_index: None,
         use_shared_diff_index: true,
-        baseline: cli.baseline.as_deref(),
+        baseline,
         baseline_flag: "--baseline",
         bare_run: false,
         save_baseline: cli.save_baseline.as_deref(),
@@ -1586,19 +1583,15 @@ struct DupesDispatchArgs {
 }
 
 fn dispatch_dupes(dispatch: &DispatchContext<'_>, args: &DupesDispatchArgs) -> ExitCode {
-    let cli = dispatch.cli;
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
-    let growth_targets = baseline_growth::targets(&[(
-        cli.baseline.as_deref(),
+    dispatch.gated_command_run(
+        &pending,
         fallow_engine::baseline::BaselineKind::Dupes,
-    )]);
-    baseline_growth::run_gated(
-        &dispatch.growth_ctx(baseline_growth::GrowthOwner::Dupes),
-        &growth_targets,
-        || dispatch.with_run(&pending, |run| dispatch_dupes_run(dispatch, args, run)),
+        baseline_growth::GrowthOwner::Dupes,
+        |run, baseline| dispatch_dupes_run(dispatch, args, run, baseline),
     )
 }
 
@@ -1606,6 +1599,7 @@ fn dispatch_dupes_run(
     dispatch: &DispatchContext<'_>,
     args: &DupesDispatchArgs,
     run: &ResolvedRun,
+    baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
     let production = *run.production(PlannedAnalysis::Duplication).value();
@@ -1621,7 +1615,7 @@ fn dispatch_dupes_run(
         allow_remote_extends: cli.allow_remote_extends,
         overrides: args.overrides,
         top: args.top,
-        baseline_path: cli.baseline.as_deref(),
+        baseline_path: baseline,
         baseline_flag: "--baseline",
         save_baseline_path: cli.save_baseline.as_deref(),
         fail_on_stale_baseline: cli.fail_on_stale_baseline,
@@ -2060,6 +2054,11 @@ fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>
         Ok(inputs) => inputs,
         Err(code) => return code,
     };
+    let baseline =
+        match dispatch.command_baseline(&pending, fallow_engine::baseline::BaselineKind::Health) {
+            Ok(baseline) => baseline,
+            Err(code) => return code,
+        };
     let run = derive_health_dispatch_run(args, output, &coverage_inputs, runtime_coverage);
     let resolved = ResolvedHealthDispatch { run };
     // `--report-only` is a request never to fail, so the gate stands down and
@@ -2070,11 +2069,11 @@ fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>
             "health --report-only never fails a run",
         );
         return dispatch.with_run(&pending, |run| {
-            run_health_dispatch(dispatch, args, resolved, run)
+            run_health_dispatch(dispatch, args, resolved, run, baseline.as_deref())
         });
     }
     let growth_targets = baseline_growth::targets(&[(
-        cli.baseline.as_deref(),
+        baseline.as_deref(),
         fallow_engine::baseline::BaselineKind::Health,
     )]);
     baseline_growth::run_gated(
@@ -2082,7 +2081,7 @@ fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>
         &growth_targets,
         || {
             dispatch.with_run(&pending, |run| {
-                run_health_dispatch(dispatch, args, resolved, run)
+                run_health_dispatch(dispatch, args, resolved, run, baseline.as_deref())
             })
         },
     )
@@ -2174,6 +2173,7 @@ fn run_health_dispatch(
     args: &HealthDispatchArgs<'_>,
     resolved: ResolvedHealthDispatch<'_>,
     resolved_run: &ResolvedRun,
+    baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
     let (output, quiet, fail_on_issues) =
@@ -2202,7 +2202,7 @@ fn run_health_dispatch(
             use_shared_diff_index: true,
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
-            baseline: cli.baseline.as_deref(),
+            baseline,
             save_baseline: cli.save_baseline.as_deref(),
             baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
             baseline_mode_explicit: cli.baseline_mode.is_some(),

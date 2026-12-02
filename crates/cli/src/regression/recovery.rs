@@ -189,6 +189,9 @@ fn append_scope(
     if let Some(path) = &cli.baseline {
         append_path(command, "--baseline", path);
     }
+    if cli.no_baseline {
+        command.push_str(" --no-baseline");
+    }
     if matches!(
         baseline,
         BaselineCommand::Check {

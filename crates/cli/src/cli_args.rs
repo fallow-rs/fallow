@@ -1721,8 +1721,10 @@ pub enum Command {
 pub enum BaselinesCli {
     /// Remove the baseline entries that match no current finding.
     ///
-    /// Reads the files that `audit.deadCodeBaseline`, `audit.healthBaseline`
-    /// and `audit.dupesBaseline` name, runs one analysis over the whole project,
+    /// Reads the files that `baselines.deadCode`, `baselines.health` and
+    /// `baselines.dupes` name (or the older `audit.deadCodeBaseline`,
+    /// `audit.healthBaseline` and `audit.dupesBaseline` when the matching
+    /// `baselines` key is not set), runs one analysis over the whole project,
     /// in production mode with --production or config, and removes each entry
     /// that `--baseline` would no longer match. Prune never adds an entry. To
     /// record new findings on purpose, use `fallow <kind> --save-baseline`.
@@ -1736,15 +1738,15 @@ pub enum BaselinesCli {
         #[arg(long)]
         check: bool,
 
-        /// The dead-code baseline to prune. Overrides `audit.deadCodeBaseline`.
+        /// The dead-code baseline to prune. Overrides `baselines.deadCode`.
         #[arg(long, value_name = "PATH")]
         dead_code_baseline: Option<PathBuf>,
 
-        /// The health baseline to prune. Overrides `audit.healthBaseline`.
+        /// The health baseline to prune. Overrides `baselines.health`.
         #[arg(long, value_name = "PATH")]
         health_baseline: Option<PathBuf>,
 
-        /// The duplication baseline to prune. Overrides `audit.dupesBaseline`.
+        /// The duplication baseline to prune. Overrides `baselines.dupes`.
         #[arg(long, value_name = "PATH")]
         dupes_baseline: Option<PathBuf>,
 

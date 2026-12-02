@@ -303,7 +303,7 @@ fn prune_without_a_configured_baseline_exits_2() {
     let (output, _) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.stdout.contains("audit.deadCodeBaseline"),
+        output.stdout.contains("baselines.deadCode"),
         "{}",
         output.stdout
     );

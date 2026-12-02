@@ -48,6 +48,7 @@ mod cli_impact;
 mod cli_production;
 mod cli_report;
 mod cli_startup;
+mod config_baselines;
 pub use fallow_engine::codeowners;
 mod combined;
 mod config;
@@ -961,28 +962,17 @@ fn run_bare_combined(
         Ok(scope) => scope.map(|resolved| resolved.absolute),
         Err(code) => return code,
     };
-    let growth_targets = baseline_growth::targets(&[
-        (
-            cli.baseline.as_deref().filter(|_| analyses.run_check),
-            fallow_engine::baseline::BaselineKind::DeadCode,
-        ),
-        (
-            cli.dupes_baseline.as_deref().filter(|_| analyses.run_dupes),
-            fallow_engine::baseline::BaselineKind::Dupes,
-        ),
-        (
-            cli.health_baseline
-                .as_deref()
-                .filter(|_| analyses.run_health),
-            fallow_engine::baseline::BaselineKind::Health,
-        ),
-    ]);
+    let baselines = match dispatch.bare_run_baselines(pending, analyses) {
+        Ok(baselines) => baselines,
+        Err(code) => return code,
+    };
+    let growth_targets = baselines.growth_targets(analyses);
     baseline_growth::run_gated(
         &dispatch.growth_ctx(baseline_growth::GrowthOwner::Combined),
         &growth_targets,
         || {
             dispatch.with_run(pending, |run| {
-                run_combined_scoped(dispatch, run, coverage_inputs, analyses, scope)
+                run_combined_scoped(dispatch, run, coverage_inputs, analyses, scope, &baselines)
             })
         },
     )
@@ -994,6 +984,7 @@ fn run_combined_scoped(
     coverage_inputs: &ResolvedHealthCoverageInputs,
     analyses: combined::BareAnalyses,
     scope: Option<PathBuf>,
+    baselines: &config_baselines::BareRunBaselines,
 ) -> ExitCode {
     let cli = dispatch.cli;
     let (output, quiet, fail_on_issues) =
@@ -1017,10 +1008,10 @@ fn run_combined_scoped(
         changed_since: cli.changed_since.as_deref(),
         no_package_baselines: cli.no_package_baselines,
         churn_file: cli.churn_file.as_deref(),
-        baseline: cli.baseline.as_deref(),
+        baseline: baselines.dead_code.as_deref(),
         save_baseline: cli.save_baseline.as_deref(),
-        dupes_baseline: cli.dupes_baseline.as_deref(),
-        health_baseline: cli.health_baseline.as_deref(),
+        dupes_baseline: baselines.dupes.as_deref(),
+        health_baseline: baselines.health.as_deref(),
         health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
         health_baseline_mode_explicit: cli.baseline_mode.is_some(),
         fail_on_stale_baseline: cli.fail_on_stale_baseline,

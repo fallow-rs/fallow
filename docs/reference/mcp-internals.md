@@ -476,7 +476,12 @@ gets the skill of the same version as the tools, with no separate install.
   section after it loads the config, so an unset `AuditOptions` field means
   "use the config". The baseline keys of the section are CLI-only: on a
   non-empty changeset the API returns `FALLOW_AUDIT_BASELINE_UNSUPPORTED` and
-  the tool runs the CLI. The
+  the tool runs the CLI. The keys of the top-level `baselines` section are
+  CLI-only too: the dead-code, circular-dependency, boundary, architecture,
+  health, duplication, combined and audit runners return
+  `FALLOW_CONFIG_BASELINE_UNSUPPORTED` when the section names a baseline for
+  an analysis of the run. Each MCP tool on a typed route passes that code to
+  `typed_tool_result`, which runs the CLI instead. The
   drift case `i5_audit_config_section_agrees_across_surfaces` holds both
   routes to the CLI result.
 - The typed routes run type-aware analysis only when the caller sets

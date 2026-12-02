@@ -1612,6 +1612,12 @@
     },
     {
       "section": "flags:global",
+      "row": "--no-baseline",
+      "column": "Description",
+      "seed": "Ignore the baseline files that the `baselines` config section names (and `audit.*Baseline` on `fallow audit`) for this run, so the report shows every finding. A baseline file flag cannot be given together with it. Not the same as `--no-package-baselines`, which ignores the per-package Git refs of `workspaces.changedSince`"
+    },
+    {
+      "section": "flags:global",
       "row": "--no-cache",
       "column": "Description",
       "seed": "Disable incremental caching"

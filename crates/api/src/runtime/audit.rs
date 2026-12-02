@@ -80,6 +80,14 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
     }
 
     reject_config_baselines(&config.audit, options)?;
+    super::config_baselines::reject_config_baselines(
+        &run.config().baselines,
+        super::config_baselines::BaselineReaders {
+            dead_code: options.dead_code != Some(false),
+            health: options.health != Some(false),
+            dupes: options.duplication != Some(false),
+        },
+    )?;
     type_aware_config::reject_config_type_aware(
         &options.analysis.type_aware,
         &run,

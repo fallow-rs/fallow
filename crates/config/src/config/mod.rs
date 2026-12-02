@@ -1,3 +1,4 @@
+mod baselines_config;
 mod boundaries;
 mod config_regex;
 mod dependency_ignore;
@@ -31,6 +32,7 @@ mod similar_code;
 mod used_class_members;
 mod workspace_settings;
 
+pub use baselines_config::BaselinesConfig;
 pub use boundaries::{
     AuthoredRule, BoundaryCallsConfig, BoundaryConfig, BoundaryCoverageConfig, BoundaryPreset,
     BoundaryRule, BoundaryZone, DEEP_MODULES_ROOT_CANDIDATES, ForbiddenCallRule, ForbiddenCallee,
@@ -714,9 +716,13 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regression: Option<RegressionConfig>,
 
-    /// Sets in-repo defaults for `fallow audit` (the changed-files quality gate) so CLI flags need not repeat per run. Set to pin audit behavior; the object holds `gate` (`new-only` or `all`, which findings drive the verdict), `css`/`cssDeep` (booleans toggling styling analysis and the project-wide CSS reachability pass), `deadCodeBaseline`/`healthBaseline`/`dupesBaseline` (per-sub-analysis baseline file paths), and `cacheMaxAgeDays` (the age in days after which fallow removes an entry of the reusable base-snapshot worktree cache). The matching CLI flag overrides each field.
+    /// Sets in-repo defaults for `fallow audit` (the changed-files quality gate) so CLI flags need not repeat per run. Set to pin audit behavior; the object holds `gate` (`new-only` or `all`, which findings drive the verdict), `css`/`cssDeep` (booleans toggling styling analysis and the project-wide CSS reachability pass), `deadCodeBaseline`/`healthBaseline`/`dupesBaseline` (deprecated per-sub-analysis baseline file paths; use the top-level `baselines` section), and `cacheMaxAgeDays` (the age in days after which fallow removes an entry of the reusable base-snapshot worktree cache). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
+
+    /// Sets the baseline file of each analysis in one place, so every command that accepts that baseline reads it without a flag. The object holds `deadCode`, `health` and `dupes`, each a path relative to the project root. A baseline flag overrides the matching key for one run, and `--no-baseline` turns all of them off for one run. These keys replace `audit.deadCodeBaseline`, `audit.healthBaseline` and `audit.dupesBaseline`, which `fallow audit` and `fallow baselines prune` still read when the matching key here is not set. Older fallow versions reject this key as unknown, so pair it with `minimumVersion` set to the release that added it.
+    #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
+    pub baselines: BaselinesConfig,
 
     /// When true, restricts this config's extends entries to file-relative paths that resolve inside the config file's own directory; any https:// URL, npm: package, or relative path escaping that directory is rejected at load with a hard error. Boolean, defaults to false (URL, npm, and any-relative extends are permitted); set it to true to harden a config against pulling in remote or out-of-tree bases.
     #[serde(default)]
@@ -1032,15 +1038,15 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_deep: Option<bool>,
 
-    /// Path to a saved dead-code baseline file (produced by `fallow dead-code --save-baseline`) that the audit's dead-code sub-analysis compares against, suppressing pre-existing dead-code issues. The `--dead-code-baseline` CLI flag overrides it and both resolve relative to the project root; each sub-analysis uses a distinct baseline format, so this is separate from `healthBaseline` and `dupesBaseline`.
+    /// Deprecated: use `baselines.deadCode`, which every command reads. Path to a saved dead-code baseline file (produced by `fallow dead-code --save-baseline`) that the audit's dead-code sub-analysis compares against, suppressing pre-existing dead-code issues. The `--dead-code-baseline` CLI flag overrides it and both resolve relative to the project root; each sub-analysis uses a distinct baseline format, so this is separate from `healthBaseline` and `dupesBaseline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code_baseline: Option<String>,
 
-    /// Path to a saved health/complexity baseline file (produced by `fallow health --save-baseline`) that the audit's health sub-analysis compares against, suppressing pre-existing complexity/health findings. The `--health-baseline` CLI flag overrides it and both resolve relative to the project root; its baseline format is distinct from the dead-code and dupes baselines.
+    /// Deprecated: use `baselines.health`, which every command reads. Path to a saved health/complexity baseline file (produced by `fallow health --save-baseline`) that the audit's health sub-analysis compares against, suppressing pre-existing complexity/health findings. The `--health-baseline` CLI flag overrides it and both resolve relative to the project root; its baseline format is distinct from the dead-code and dupes baselines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health_baseline: Option<String>,
 
-    /// Path to a saved duplication baseline file (produced by `fallow dupes --save-baseline`) that the audit's duplication sub-analysis compares clone groups against, suppressing pre-existing duplicate clones. The `--dupes-baseline` CLI flag overrides it and both resolve relative to the project root; its baseline format is distinct from the dead-code and health baselines.
+    /// Deprecated: use `baselines.dupes`, which every command reads. Path to a saved duplication baseline file (produced by `fallow dupes --save-baseline`) that the audit's duplication sub-analysis compares clone groups against, suppressing pre-existing duplicate clones. The `--dupes-baseline` CLI flag overrides it and both resolve relative to the project root; its baseline format is distinct from the dead-code and health baselines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dupes_baseline: Option<String>,
 

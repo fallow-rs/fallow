@@ -13,8 +13,8 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use super::{
     VALID_DUPES_MODES,
     api_runtime::{
-        call_cancellation, json_success, non_empty_string, programmatic_error_body,
-        run_api_blocking, shared_params, workspace_patterns_from_param,
+        call_cancellation, non_empty_string, run_api_blocking, shared_params, typed_tool_result,
+        workspace_patterns_from_param,
     },
     duplication_mode_from_param,
     fallback_policy::{baseline_requested, duplication_needs_cli},
@@ -49,12 +49,14 @@ pub async fn run_find_dupes(
     let result = run_api_blocking("find_dupes", cancellation, move || {
         run_duplication(&options).and_then(serialize_duplication_programmatic_json)
     })
-    .await?
-    .map_or_else(
-        |err| CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
-        |value| json_success("find_dupes", &value),
-    );
-    Ok(result)
+    .await?;
+    if let Some(result) = typed_tool_result("find_dupes", result) {
+        return Ok(result);
+    }
+    match build_find_dupes_args(&params) {
+        Ok(args) => run_tool(binary, "find_dupes", &args).await,
+        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    }
 }
 
 /// Build CLI arguments for the `find_dupes` tool.
@@ -413,6 +415,23 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(text).expect("json");
         assert_eq!(json["kind"], "dupes");
         assert!(json["clone_groups"].is_array());
+    }
+
+    /// `baselines.dupes` makes `fallow dupes` hide the clone groups of that
+    /// file. The typed route does not apply it, so the tool runs the CLI.
+    #[tokio::test]
+    async fn config_dupes_baseline_falls_back_to_the_cli() {
+        use super::super::api_runtime::{
+            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, baselines_config_project,
+        };
+        let project = baselines_config_project(r#"{"dupes":"x.json"}"#);
+        let params = FindDupesParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..FindDupesParams::default()
+        };
+        assert!(!requires_cli_fallback(&params));
+        assert_cli_fallback_ran(run_find_dupes(MISSING_FALLBACK_BINARY, params).await);
     }
 }
 

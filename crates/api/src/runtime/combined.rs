@@ -93,6 +93,14 @@ pub fn run_combined(options: &CombinedOptions) -> ProgrammaticResult<CombinedPro
             resolve()?
         };
         let options = &options_with_run_plan(options, &run);
+        super::config_baselines::reject_config_baselines(
+            &run.config().baselines,
+            super::config_baselines::BaselineReaders {
+                dead_code: options.dead_code,
+                health: options.health,
+                dupes: options.duplication,
+            },
+        )?;
         let production_modes = run.production_modes();
         let prepared = prepare_combined_options(options, production_modes);
         let changed_files = changed_files_for_run(&resolved)?;

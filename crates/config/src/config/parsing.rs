@@ -1550,7 +1550,7 @@ impl FallowConfig {
     }
 
     /// The config keys that name one file, with their values.
-    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 5] {
+    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 8] {
         let coverage = self
             .health
             .coverage
@@ -1565,6 +1565,9 @@ impl FallowConfig {
             ),
             (self.audit.health_baseline.clone(), "audit.healthBaseline"),
             (self.audit.dupes_baseline.clone(), "audit.dupesBaseline"),
+            (self.baselines.dead_code.clone(), "baselines.deadCode"),
+            (self.baselines.health.clone(), "baselines.health"),
+            (self.baselines.dupes.clone(), "baselines.dupes"),
         ]
     }
 

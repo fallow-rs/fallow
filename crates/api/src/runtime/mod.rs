@@ -17,6 +17,7 @@ use rustc_hash::FxHashSet;
 mod audit;
 mod audit_base_ref;
 mod combined;
+mod config_baselines;
 mod dead_code;
 mod decision_surface;
 mod duplication;
@@ -53,6 +54,7 @@ pub use audit::{AUDIT_CONFIG_BASELINE_UNSUPPORTED, run_audit};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::run_combined;
+pub use config_baselines::CONFIG_BASELINE_UNSUPPORTED;
 pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,
     run_dead_code_with_baseline,
@@ -272,6 +274,14 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
             } else {
                 resolve()?
             };
+            config_baselines::reject_config_baselines(
+                &run.config().baselines,
+                config_baselines::BaselineReaders {
+                    dead_code: false,
+                    health: true,
+                    dupes: false,
+                },
+            )?;
             run_programmatic_health_on_engine(&resolved, options, &run, true)
         })
     }

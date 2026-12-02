@@ -1322,7 +1322,7 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with `audit.*Baseline` in the config.",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
             "command": "baselines"
           },
           {
@@ -1503,12 +1503,89 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with `audit.*Baseline` in the config.",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
             "command": "baselines"
           },
           {
             "status": "rejected",
             "message": "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_baseline",
+      "long": "--no-baseline",
+      "short": null,
+      "aliases": [],
+      "value_name": null,
+      "value_names": [],
+      "value_optional": false,
+      "action": "set-true",
+      "takes_value": false,
+      "multiple": false,
+      "possible_values": [],
+      "default": null,
+      "env": null,
+      "help": "Ignore the baseline files that the `baselines` config section names (and `audit.*Baseline` on `fallow audit`) for this run, so the report shows every finding. A baseline file flag cannot be given together with it. Not the same as `--no-package-baselines`, which ignores the per-package Git refs of `workspaces.changedSince`",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": true,
+      "global": true,
+      "help_heading": "Baselines",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "supported",
             "command": "audit"
           },
           {
@@ -2919,7 +2996,7 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with `audit.*Baseline` in the config.",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
             "command": "baselines"
           },
           {
@@ -2998,7 +3075,7 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with `audit.*Baseline` in the config.",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
             "command": "baselines"
           },
           {
@@ -13603,7 +13680,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Remove the baseline entries that match no current finding",
-          "long_about": "Remove the baseline entries that match no current finding.\n\nReads the files that `audit.deadCodeBaseline`, `audit.healthBaseline` and `audit.dupesBaseline` name, runs one analysis over the whole project, in production mode with --production or config, and removes each entry that `--baseline` would no longer match. Prune never adds an entry. To record new findings on purpose, use `fallow <kind> --save-baseline`.\n\nExit codes: 0 when the files are pruned or have nothing to prune, 1 with `--check` when an entry can be pruned, and 2 when a file cannot be read or pruned. A file with an older key form or another mode (`--production`, `--include-entry-exports`) is skipped with the command to use.",
+          "long_about": "Remove the baseline entries that match no current finding.\n\nReads the files that `baselines.deadCode`, `baselines.health` and `baselines.dupes` name (or the older `audit.deadCodeBaseline`, `audit.healthBaseline` and `audit.dupesBaseline` when the matching `baselines` key is not set), runs one analysis over the whole project, in production mode with --production or config, and removes each entry that `--baseline` would no longer match. Prune never adds an entry. To record new findings on purpose, use `fallow <kind> --save-baseline`.\n\nExit codes: 0 when the files are pruned or have nothing to prune, 1 with `--check` when an entry can be pruned, and 2 when a file cannot be read or pruned. A file with an older key form or another mode (`--production`, `--include-entry-exports`) is skipped with the command to use.",
           "hidden": false,
           "usage": "fallow baselines prune [OPTIONS]",
           "always_json": false,
@@ -13651,7 +13728,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "The dead-code baseline to prune. Overrides `audit.deadCodeBaseline`",
+              "help": "The dead-code baseline to prune. Overrides `baselines.deadCode`",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -13678,7 +13755,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "The health baseline to prune. Overrides `audit.healthBaseline`",
+              "help": "The health baseline to prune. Overrides `baselines.health`",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -13705,7 +13782,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "The duplication baseline to prune. Overrides `audit.dupesBaseline`",
+              "help": "The duplication baseline to prune. Overrides `baselines.dupes`",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

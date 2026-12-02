@@ -171,6 +171,16 @@
       "description": "Save the current results as a baseline file. Used by bare `fallow`, `dead-code`, `architecture`, `dupes` and `health`; other subcommands reject it. On bare `fallow` it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
     },
     {
+      "name": "--no-baseline",
+      "type": "bool",
+      "required": false,
+      "description": "Ignore the baseline files that the `baselines` config section names (and `audit.*Baseline` on `fallow audit`) for this run, so the report shows every finding. A baseline file flag cannot be given together with it. Not the same as `--no-package-baselines`, which ignores the per-package Git refs of `workspaces.changedSince`",
+      "possible_values": [
+        "true",
+        "false"
+      ]
+    },
+    {
       "name": "--production",
       "type": "bool",
       "required": false,

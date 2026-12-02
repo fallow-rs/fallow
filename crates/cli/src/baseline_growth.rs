@@ -235,7 +235,8 @@ pub fn run_gated(
             ctx,
             "--fail-on-baseline-growth needs a baseline to compare. Pass --baseline (on bare \
              `fallow`: --baseline, --dupes-baseline or --health-baseline; on `fallow audit`: \
-             --dead-code-baseline, --health-baseline or --dupes-baseline), or remove the flag.",
+             --dead-code-baseline, --health-baseline or --dupes-baseline), set the `baselines` \
+             section of the config, or remove the flag.",
         );
     }
     let gate = match judge(ctx.root, flags, targets) {

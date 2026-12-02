@@ -1,0 +1,203 @@
+//! The `baselines` config section names the baseline file of each analysis.
+//! Every command that accepts that baseline reads it when no flag is given,
+//! and `--no-baseline` turns it off for one run.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests and benches use unwrap and expect to keep fixture setup concise"
+)]
+
+use crate::common::{CommandOutput, parse_json, run_fallow_raw};
+use tempfile::TempDir;
+
+fn project(config: &str) -> TempDir {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"config-baselines","version":"1.0.0","private":true,"main":"src/index.js"}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        root.join("src/index.js"),
+        "import { used } from './lib.js';\nconsole.log(used);\n",
+    )
+    .expect("entry");
+    std::fs::write(
+        root.join("src/lib.js"),
+        "export const used = 1;\nexport const unused = 2;\n",
+    )
+    .expect("lib");
+    std::fs::write(root.join(".fallowrc.json"), config).expect("config");
+    dir
+}
+
+fn run(dir: &TempDir, command: &[&str]) -> CommandOutput {
+    let root = dir.path().to_str().expect("UTF-8 path");
+    let mut args: Vec<&str> = command.to_vec();
+    args.extend(["--root", root, "--format", "json", "--quiet"]);
+    run_fallow_raw(&args)
+}
+
+fn save(dir: &TempDir, command: &str, name: &str) {
+    let path = dir.path().join(name);
+    let path = path.to_str().expect("UTF-8 path");
+    let output = run(dir, &[command, "--save-baseline", path]);
+    assert!(output.code <= 1, "{command} save: {}", output.stderr);
+    assert!(dir.path().join(name).exists(), "{command} saved no file");
+}
+
+fn unused_export_count(json: &serde_json::Value) -> usize {
+    json["unused_exports"].as_array().map_or(0, Vec::len)
+}
+
+#[test]
+fn dead_code_reads_the_dead_code_baseline_from_the_config() {
+    let dir = project(r#"{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}"#);
+    std::fs::create_dir_all(dir.path().join("fallow-baselines")).expect("baseline dir");
+    save(&dir, "dead-code", "fallow-baselines/dead-code.json");
+
+    let output = run(&dir, &["dead-code"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(unused_export_count(&json), 0, "{json}");
+    assert!(json["baseline_staleness"].is_object(), "{json}");
+
+    let output = run(&dir, &["dead-code", "--no-baseline"]);
+    let json = parse_json(&output);
+    assert_eq!(unused_export_count(&json), 1, "{json}");
+    assert!(json.get("baseline_staleness").is_none(), "{json}");
+}
+
+#[test]
+fn health_and_dupes_read_their_baselines_from_the_config() {
+    let dir = project(r#"{"baselines":{"health":"health.json","dupes":"dupes.json"}}"#);
+    save(&dir, "health", "health.json");
+    save(&dir, "dupes", "dupes.json");
+
+    let json = parse_json(&run(&dir, &["health"]));
+    assert!(json["summary"]["baseline_staleness"].is_object(), "{json}");
+    let json = parse_json(&run(&dir, &["dupes"]));
+    assert!(json["baseline_staleness"].is_object(), "{json}");
+
+    let json = parse_json(&run(&dir, &["health", "--no-baseline"]));
+    assert!(
+        json["summary"].get("baseline_staleness").is_none(),
+        "{json}"
+    );
+}
+
+#[test]
+fn the_bare_run_reads_every_section_baseline_from_the_config() {
+    let dir = project(
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","dupes":"dupes.json"}}"#,
+    );
+    save(&dir, "dead-code", "dead-code.json");
+    save(&dir, "health", "health.json");
+    save(&dir, "dupes", "dupes.json");
+
+    let output = run(&dir, &[]);
+    let json = parse_json(&output);
+    assert_eq!(unused_export_count(&json["check"]), 0, "{json}");
+    assert!(json["check"]["baseline_staleness"].is_object(), "{json}");
+    assert!(json["dupes"]["baseline_staleness"].is_object(), "{json}");
+    assert!(
+        json["health"]["summary"]["baseline_staleness"].is_object(),
+        "{json}"
+    );
+}
+
+#[test]
+fn a_missing_config_baseline_fails_with_the_save_command() {
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
+    let output = run(&dir, &["dead-code"]);
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    let json = parse_json(&output);
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("baselines.deadCode names dead-code.json")
+            && message.contains("fallow dead-code --save-baseline dead-code.json"),
+        "{json}"
+    );
+}
+
+#[test]
+fn a_save_run_does_not_read_the_config_baseline() {
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
+    save(&dir, "dead-code", "dead-code.json");
+    // A second save writes every current finding again. A run that read the
+    // config baseline first would write a file without the unused export.
+    save(&dir, "dead-code", "dead-code.json");
+    let saved = std::fs::read_to_string(dir.path().join("dead-code.json")).expect("saved");
+    assert!(saved.contains("unused"), "{saved}");
+}
+
+#[test]
+fn no_baseline_and_a_baseline_flag_conflict() {
+    let dir = project("{}");
+    let output = run(
+        &dir,
+        &["dead-code", "--no-baseline", "--baseline", "b.json"],
+    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    let json = parse_json(&output);
+    assert!(
+        json["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("--no-baseline and --baseline cannot be used together"),
+        "{json}"
+    );
+}
+
+#[test]
+fn dead_code_does_not_read_the_audit_baseline_keys() {
+    let dir = project(r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#);
+    let output = run(&dir, &["dead-code"]);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(unused_export_count(&json), 1, "{json}");
+}
+
+#[test]
+fn the_regression_recovery_command_keeps_no_baseline() {
+    let dir = project("{}");
+    let output = run(
+        &dir,
+        &[
+            "dead-code",
+            "--no-baseline",
+            "--regression-baseline",
+            "missing.json",
+            "--fail-on-regression",
+        ],
+    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    let json = parse_json(&output);
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("--save-regression-baseline") && message.contains("--no-baseline"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_skipped_analysis_does_not_read_its_missing_config_baseline() {
+    let dir = project(r#"{"baselines":{"health":"missing-health.json"}}"#);
+    let output = run(&dir, &["--skip", "health"]);
+    assert_ne!(output.code, 2, "{}", output.stdout);
+    let output = run(&dir, &[]);
+    assert_eq!(output.code, 2, "{}", output.stdout);
+}
+
+#[test]
+fn baselines_prune_reads_the_baselines_section() {
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
+    save(&dir, "dead-code", "dead-code.json");
+    let output = run(&dir, &["baselines", "prune", "--check"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["files"][0]["path"], "dead-code.json", "{json}");
+}
