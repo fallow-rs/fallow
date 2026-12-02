@@ -370,6 +370,7 @@ fn root_absolute_stylesheet_link_is_a_runtime_url() {
         unresolved,
         [
             "./missing.css",
+            "./sfc-missing.css",
             "./template-missing.css",
             "/inline-only.css",
             "/missing-entry.js",
@@ -377,7 +378,8 @@ fn root_absolute_stylesheet_link_is_a_runtime_url() {
             "/shared.css",
         ],
         "a root-absolute stylesheet link that no file holds is served at \
-         runtime; relative links, module scripts, modulepreload links and \
+         runtime, also from a template in an SFC script block or an inline \
+         script; relative links, module scripts, modulepreload links and \
          inline imports must still resolve"
     );
 

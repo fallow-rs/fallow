@@ -83,21 +83,14 @@ impl ModuleInfoExtractor {
     /// HTML page. A URL that another import of the module also names, such
     /// as `import "/theme.css"`, is not in the list.
     pub(crate) fn html_template_runtime_stylesheet_urls(&self) -> Vec<String> {
-        let mut urls = crate::html::runtime_stylesheet_urls(&self.html_template_assets);
-        urls.retain(|url| {
-            let links = self
-                .html_template_assets
-                .iter()
-                .filter(|(source, _)| source == url)
-                .count();
-            let imports = self
-                .imports
-                .iter()
-                .filter(|import| import.source == *url)
-                .count();
-            links == imports
-        });
-        urls
+        crate::html::runtime_stylesheet_urls_of_links(&self.html_template_assets, &self.imports)
+    }
+
+    /// Move out the asset links of the `` html`...` `` templates. A host file
+    /// that merges this script block computes its
+    /// `ModuleInfo::runtime_stylesheet_urls` from the links of all its blocks.
+    pub(crate) fn take_html_template_assets(&mut self) -> Vec<(String, crate::html::AssetRefKind)> {
+        std::mem::take(&mut self.html_template_assets)
     }
 }
 

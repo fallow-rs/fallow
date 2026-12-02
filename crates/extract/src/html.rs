@@ -396,7 +396,7 @@ fn parse_html_to_module(file_id: FileId, source: &str, content_hash: u64) -> Mod
 struct HtmlModuleParts {
     imports: Vec<ImportInfo>,
     /// See `ModuleInfo::runtime_stylesheet_urls`. `html_module_info` removes
-    /// the URLs that an inline script imports.
+    /// the URLs that an inline script also names.
     runtime_stylesheet_urls: Vec<String>,
     /// The facts of the inline scripts. Their imports are in `imports`.
     inline_scripts: InlineScriptFacts,
@@ -506,6 +506,29 @@ pub fn runtime_stylesheet_urls(asset_refs: &[(String, AssetRefKind)]) -> Vec<Str
     urls
 }
 
+/// The root-absolute stylesheet URLs of `links` that no other import of the
+/// file names, sorted and without duplicates.
+///
+/// `links` holds every asset link of the file that also gives an import in
+/// `imports`. A URL stays in the list only when each import of the URL comes
+/// from a stylesheet link. A script `src`, a `modulepreload` link or an ESM
+/// import of the same URL needs the file at build time.
+pub fn runtime_stylesheet_urls_of_links(
+    links: &[(String, AssetRefKind)],
+    imports: &[ImportInfo],
+) -> Vec<String> {
+    let mut urls = runtime_stylesheet_urls(links);
+    urls.retain(|url| {
+        let link_count = links.iter().filter(|(source, _)| source == url).count();
+        let import_count = imports
+            .iter()
+            .filter(|import| import.source == *url)
+            .count();
+        link_count == import_count
+    });
+    urls
+}
+
 /// Parse an HTML file and optionally compute Angular template complexity.
 pub fn parse_html_to_module_with_complexity(
     file_id: FileId,
@@ -535,7 +558,7 @@ fn html_module_info(
 ) -> ModuleInfo {
     let HtmlModuleParts {
         imports,
-        mut runtime_stylesheet_urls,
+        runtime_stylesheet_urls,
         inline_scripts,
         member_accesses,
         semantic_facts,
@@ -573,15 +596,17 @@ fn html_module_info(
         has_dynamic_component_render,
         ..ModuleInfo::empty(file_id)
     };
-    let asset_import_count = info.imports.len();
-    for extractor in inline_scripts.extractors {
+    // The page gives one import per URL, so each page stylesheet URL counts
+    // as one link. The links of the inline-script templates follow.
+    let mut links: Vec<(String, AssetRefKind)> = runtime_stylesheet_urls
+        .into_iter()
+        .map(|url| (url, AssetRefKind::Stylesheet))
+        .collect();
+    for mut extractor in inline_scripts.extractors {
+        links.append(&mut extractor.take_html_template_assets());
         extractor.merge_into(&mut info);
     }
-    // An inline module script that imports the same URL needs the file at
-    // build time, so that import must still resolve.
-    let inline_imports = &info.imports[asset_import_count..];
-    runtime_stylesheet_urls.retain(|url| inline_imports.iter().all(|import| import.source != *url));
-    info.runtime_stylesheet_urls = runtime_stylesheet_urls;
+    info.runtime_stylesheet_urls = runtime_stylesheet_urls_of_links(&links, &info.imports);
     let contracts = crate::sfc_template::component_contracts::collect(
         source,
         &info.imports,

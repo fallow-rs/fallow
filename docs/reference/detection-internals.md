@@ -1581,11 +1581,20 @@ A root-absolute `<link rel="stylesheet">` URL of an HTML document that
 resolves to no file is a runtime URL: the build keeps it and the server serves
 it. The HTML extractor and the `` html`...` `` template visitor record these
 URLs in `ModuleInfo::runtime_stylesheet_urls`, and the resolver drops their
-unresolved edges (`drop_runtime_stylesheet_urls`). A URL that another import
-of the same file names stays an import that must resolve. A URL that a script
-`src`, a `modulepreload` link or an inline module import also names is not in
-the list, because the build bundles those and fails on a missing file. A
-relative stylesheet `href` stays an import that must resolve.
+unresolved edges (`drop_runtime_stylesheet_urls`).
+
+A host file that merges script blocks or markup expressions collects the
+template links of all of them. The hosts are a Vue or Svelte SFC, an HTML page
+with inline scripts, and an Astro file with inline scripts or `{ ... }`
+expressions. The host computes the list after the last merge, against all
+imports of the file (`runtime_stylesheet_urls_of_links` in
+`crates/extract/src/html.rs`).
+
+A URL that another import of the same file names stays an import that must
+resolve. A URL that a script `src`, a `modulepreload` link or an inline module
+import also names is not in the list, because the build bundles those and
+fails on a missing file. A relative stylesheet `href` stays an import that
+must resolve.
 
 Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include

@@ -82,6 +82,9 @@ pub struct MarkupFactSink {
     /// changes nothing there, but a fact list such as the dispatched events
     /// must get each snippet once.
     absorbed: FxHashSet<(u32, String)>,
+    /// The asset links of the `` html`...` `` templates of the snippets. See
+    /// `ModuleInfo::runtime_stylesheet_urls`.
+    html_template_assets: Vec<(String, crate::html::AssetRefKind)>,
 }
 
 impl MarkupFactSink {
@@ -104,11 +107,19 @@ impl MarkupFactSink {
         let anchor = self.anchor;
         extractor.remap_spans_with(|_| oxc_span::Span::new(anchor, anchor));
         let dispatch_base = self.module.svelte_dispatched_events.len();
+        self.html_template_assets
+            .append(&mut extractor.take_html_template_assets());
         extractor.merge_into(&mut self.module);
         for event in &mut self.module.svelte_dispatched_events[dispatch_base..] {
             event.span_start = anchor;
         }
     }
+}
+
+/// The component module that [`TemplateUsage::take_markup_module`] gives back.
+pub struct MarkupModule {
+    pub module: ModuleInfo,
+    pub html_template_assets: Vec<(String, crate::html::AssetRefKind)>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -133,6 +144,7 @@ impl TemplateUsage {
                 module: Box::new(module),
                 anchor: 0,
                 absorbed: FxHashSet::default(),
+                html_template_assets: Vec::new(),
             })),
             ..Self::default()
         }
@@ -160,9 +172,13 @@ impl TemplateUsage {
             .is_some_and(|sink| sink.context.model_ref_events.contains_key(name))
     }
 
-    /// Give back the component module with the markup snippet facts merged.
-    pub(crate) fn take_markup_module(&mut self) -> Option<ModuleInfo> {
-        self.markup.take().map(|sink| *sink.module)
+    /// Give back the component module with the markup snippet facts merged,
+    /// and the asset links of the `` html`...` `` templates of the snippets.
+    pub(crate) fn take_markup_module(&mut self) -> Option<MarkupModule> {
+        self.markup.take().map(|sink| MarkupModule {
+            module: *sink.module,
+            html_template_assets: sink.html_template_assets,
+        })
     }
 
     pub(crate) fn merge(&mut self, mut other: Self) {

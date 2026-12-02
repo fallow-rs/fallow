@@ -398,6 +398,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     let mut shared_scope_references = SharedScopeReferences::default();
     let mut script_binding_context = crate::template_usage::ScriptBindingContext::default();
     let has_setup_script = scripts.iter().any(|script| script.is_setup);
+    let mut html_template_assets = Vec::new();
 
     for script in &scripts {
         merge_script_into_module(&mut SfcScriptMergeInput {
@@ -412,6 +413,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             props_return_binding: &mut props_return_binding,
             emit_return_binding: &mut emit_return_binding,
             script_binding_context: &mut script_binding_context,
+            html_template_assets: &mut html_template_assets,
             need_complexity,
             gates,
         });
@@ -456,6 +458,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
         props_return_binding: props_return_binding.as_deref(),
         credit_load_data: kind == SfcKind::Svelte && is_sveltekit_route_data_component(path),
         combined: &mut combined,
+        html_template_assets: &mut html_template_assets,
     });
 
     if need_complexity {
@@ -471,7 +474,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             crate::sfc_template::collect_svelte_listened_events(source);
     }
 
-    append_template_asset_imports(source, &mut combined);
+    append_template_asset_imports(source, &html_template_assets, &mut combined);
     dedup_import_binding_lists(&mut combined);
     if gates.component_contracts {
         apply_component_contracts(kind, source, &mut combined);
@@ -499,24 +502,6 @@ fn append_template_complexity(kind: SfcKind, source: &str, combined: &mut Module
         SfcKind::Svelte => combined
             .complexity
             .extend(crate::template_complexity::compute_svelte_template_complexity(source)),
-    }
-}
-
-/// Turn static relative asset references in markup (`<img src="./logo.png">`)
-/// into `SideEffect` imports so a genuinely-missing asset surfaces as
-/// `unresolved-import` (existing assets resolve to `ExternalFile`, no finding).
-fn append_template_asset_imports(source: &str, combined: &mut ModuleInfo) {
-    for (specifier, span) in collect_template_asset_refs(source) {
-        combined.imports.push(ImportInfo {
-            source: specifier,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span,
-            source_span: span,
-        });
     }
 }
 
@@ -582,12 +567,18 @@ fn empty_sfc_module(file_id: FileId, source: &str, content_hash: u64) -> ModuleI
 mod component_contracts_apply;
 #[path = "sfc_script_merge.rs"]
 mod script_merge;
+#[path = "sfc_template_asset_imports.rs"]
+mod template_asset_imports;
+#[path = "sfc_template_usage_apply.rs"]
+mod template_usage_apply;
 use component_contracts_apply::apply_component_contracts;
 pub(crate) use script_merge::translate_script_complexity;
 use script_merge::{
     SfcScriptMergeInput, SharedScopeReferences, credit_shared_scope_references,
     merge_script_into_module,
 };
+use template_asset_imports::append_template_asset_imports;
+use template_usage_apply::{TemplateUsageInput, apply_template_usage};
 
 /// Compute and merge this script's import-binding usage (unused / type- and
 /// value-referenced) plus auto-import candidates into `combined`. A
@@ -940,69 +931,6 @@ fn build_generic_attr_probe_source(script: &SfcScript) -> Option<String> {
         script.body, constraint,
     );
     (!constraint.is_empty() && crate::nesting::fragment_within_limits(&probe)).then_some(probe)
-}
-
-struct TemplateUsageInput<'a> {
-    kind: SfcKind,
-    source: &'a str,
-    script_binding_context: crate::template_usage::ScriptBindingContext,
-    template_visible_imports: FxHashSet<String>,
-    template_visible_bound_targets: FxHashMap<String, String>,
-    template_visible_iterable_types: &'a FxHashMap<String, String>,
-    props_return_binding: Option<&'a str>,
-    credit_load_data: bool,
-    combined: &'a mut ModuleInfo,
-}
-
-fn apply_template_usage(input: TemplateUsageInput<'_>) {
-    let TemplateUsageInput {
-        kind,
-        source,
-        script_binding_context,
-        template_visible_imports,
-        template_visible_bound_targets,
-        template_visible_iterable_types,
-        props_return_binding,
-        credit_load_data,
-        combined,
-    } = input;
-    let credited = build_template_credited_set(
-        template_visible_imports,
-        props_return_binding,
-        credit_load_data,
-        combined,
-    );
-    let file_id = combined.file_id;
-    let seed = crate::template_usage::TemplateUsage::with_markup_sink(
-        script_binding_context,
-        std::mem::replace(combined, ModuleInfo::empty(file_id)),
-    );
-    let mut template_visible_bound_targets = template_visible_bound_targets;
-    if credit_load_data {
-        template_visible_bound_targets.remove("data");
-    }
-    let mut template_usage = compute_template_usage(
-        kind,
-        source,
-        &credited,
-        &template_visible_bound_targets,
-        template_visible_iterable_types,
-        seed,
-    );
-    let module = template_usage.take_markup_module();
-    debug_assert!(
-        module.is_some(),
-        "the template scan gives back the component module of its markup sink"
-    );
-    if let Some(module) = module {
-        *combined = module;
-    }
-    // A route component that passes the whole `data` prop in markup
-    // (`{data}`, `data={data}`, `{...data}`, `fn(data)`) lets a child read any
-    // load key, so the unused-load-data-key detector must abstain.
-    combined.has_load_data_whole_use |= credit_load_data && template_usage.uses_whole("data");
-    apply_prop_template_credit(&template_usage, props_return_binding, combined);
-    merge_template_usage_into_combined(template_usage, combined);
 }
 
 /// Build the set of template-credited names: the template-visible imports plus
