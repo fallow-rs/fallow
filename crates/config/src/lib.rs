@@ -44,6 +44,7 @@ mod ignore_files;
 /// JSONC parsing helpers pinning the dialect fallow accepts.
 pub mod jsonc;
 pub mod levenshtein;
+mod manifest_pass;
 mod package_manager;
 mod parse_error;
 #[doc(hidden)]
@@ -75,6 +76,7 @@ pub use ignore_files::{
     IgnoreFileSources, WalkKind, checked_global_gitignore, checked_walk_builder,
     readable_ignore_file,
 };
+pub use manifest_pass::{ManifestReadPass, begin_manifest_read_pass};
 pub use package_manager::PackageManager;
 #[doc(hidden)]
 pub use permutation::{PermutationSite, sort_permuted};
