@@ -1295,6 +1295,52 @@ fn gate_blocks_a_possible_write_when_no_trusted_reader_can_read_the_input() {
     }
 }
 
+/// When jq cannot read a long hook input, the gate gives the same notice and
+/// exit code as for a fallow reader that cannot read it. Without the guard,
+/// `set -e` ends the gate with the exit code of jq, which a harness treats
+/// as a hook error that does not block (issue #5616). Strict mode blocks an
+/// input that can hold a git write.
+#[test]
+fn gate_skips_an_input_that_jq_cannot_read() {
+    for (command, strict, code) in [
+        ("git commit -m x", "", 0),
+        ("ls", "", 0),
+        ("git commit -m x", "1", 2),
+        ("ls", "1", 0),
+    ] {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let sys = system_bin_without_jq(&base);
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        link_host_jq(&bin);
+        let input = format!(
+            r#"{{"tool_input":{{"command":"{command} # {}"}}"#,
+            "x".repeat(9000)
+        );
+
+        let output = probe_gate_with_path(
+            &rendered_gate_script(),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            &project,
+            &format!("{}:{}", bin.display(), sys.display()),
+            input.as_bytes(),
+            &[("FALLOW_GATE_STRICT", Path::new(strict))],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(code), "{command}: {stderr}");
+        let notice = if code == 2 {
+            "fallow-gate: blocked: invalid tool input"
+        } else {
+            "fallow-gate: invalid tool input, skipping audit."
+        };
+        assert!(stderr.contains(notice), "{command}: {stderr}");
+    }
+}
+
 /// A nested `cwd` key can come before the `cwd` of the session. The gate
 /// removes the tree of every `cwd` value from PATH before a reader runs.
 #[test]
