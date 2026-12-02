@@ -303,20 +303,20 @@ fn add_package_public_api_entry_points(
 }
 
 fn is_source_index_under_package(path: &std::path::Path, package_root: &std::path::Path) -> bool {
+    // The stem check is cheaper than the component walk of `strip_prefix`,
+    // and it rejects almost every module, so it runs first.
+    if path.file_stem().and_then(|stem| stem.to_str()) != Some("index") {
+        return false;
+    }
+
     let Ok(relative) = path.strip_prefix(package_root) else {
         return false;
     };
 
-    if !matches!(
+    matches!(
         relative.components().next(),
         Some(std::path::Component::Normal(segment)) if segment == "src"
-    ) {
-        return false;
-    }
-
-    path.file_stem()
-        .and_then(|stem| stem.to_str())
-        .is_some_and(|stem| stem == "index")
+    )
 }
 
 fn add_exportless_package_source_indexes(
