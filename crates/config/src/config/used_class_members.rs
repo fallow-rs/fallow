@@ -31,11 +31,13 @@ impl From<String> for UsedClassMemberRule {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopedUsedClassMemberRule {
-    /// Only apply when the class extends this parent class name. The rule
-    /// does not apply to the parent class itself.
+    /// Only apply when the class extends this parent class name, directly or
+    /// through a chain of project classes. The rule does not apply to the
+    /// parent class itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    /// Only apply when the class implements this interface name.
+    /// Only apply when the class implements this interface name, directly or
+    /// through a project ancestor class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implements: Option<String>,
     /// Member names or glob patterns that should be treated as framework-used.
@@ -80,22 +82,21 @@ impl<'de> Deserialize<'de> for ScopedUsedClassMemberRule {
 }
 
 impl ScopedUsedClassMemberRule {
-    /// Whether a class whose resolved project heritage contains `super_classes`
-    /// and `implemented_interfaces` is in this rule's scope.
+    /// Whether a class with the given heritage clause is in this rule's scope.
     ///
     /// An unset `extends` / `implements` filter matches any class; a set
-    /// filter requires exact name equality anywhere in the resolved heritage
-    /// chain. Both set filters must match.
+    /// filter requires exact name equality (`implements` matches when any one
+    /// implemented interface equals it). Both set filters must match.
     #[must_use]
     pub fn matches_heritage(
         &self,
-        super_classes: &[String],
+        super_class: Option<&str>,
         implemented_interfaces: &[String],
     ) -> bool {
         let extends_matches = self
             .extends
             .as_deref()
-            .is_none_or(|expected| super_classes.iter().any(|name| name == expected));
+            .is_none_or(|expected| super_class == Some(expected));
         let implements_matches = self
             .implements
             .as_deref()
@@ -140,30 +141,11 @@ mod tests {
         };
 
         assert!(rule.matches_heritage(
-            &["BaseCommand".to_string()],
+            Some("BaseCommand"),
             &["Runnable".to_string(), "Disposable".to_string()]
         ));
-        assert!(!rule.matches_heritage(&["OtherBase".to_string()], &["Runnable".to_string()]));
-        assert!(!rule.matches_heritage(&["BaseCommand".to_string()], &["Other".to_string()]));
-    }
-
-    #[test]
-    fn scoped_rule_matches_heritage_chain_across_ancestors() {
-        let rule = ScopedUsedClassMemberRule {
-            extends: Some("BaseCommand".to_string()),
-            implements: Some("Runnable".to_string()),
-            members: vec!["execute".to_string()],
-        };
-
-        assert!(rule.matches_heritage(
-            &["IntermediateCommand".to_string(), "BaseCommand".to_string()],
-            &["Disposable".to_string(), "Runnable".to_string()],
-        ));
-        assert!(!rule.matches_heritage(
-            &["IntermediateCommand".to_string()],
-            &["Runnable".to_string()],
-        ));
-        assert!(!rule.matches_heritage(&["BaseCommand".to_string()], &["Disposable".to_string()]));
+        assert!(!rule.matches_heritage(Some("OtherBase"), &["Runnable".to_string()]));
+        assert!(!rule.matches_heritage(Some("BaseCommand"), &["Other".to_string()]));
     }
 
     #[test]

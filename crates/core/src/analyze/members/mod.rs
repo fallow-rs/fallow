@@ -23,6 +23,7 @@ use fallow_types::extract::{
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
+mod ancestor_heritage;
 mod cloudflare_runtime;
 mod entry_surface;
 mod export_aliases;
@@ -39,6 +40,7 @@ mod playwright;
 mod required_members;
 mod typed_property;
 
+use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
     is_runtime_protocol_method,
@@ -191,8 +193,11 @@ struct MemberSkipContext<'a> {
     cloudflare_runtime_handlers: &'a FxHashMap<ExportKey, &'static [&'static str]>,
     allowlist: &'a ClassMemberAllowlist<'a>,
     semantic_framework_candidates: &'a ClassMemberAllowlist<'a>,
-    super_classes: &'a [String],
+    super_class: Option<&'a str>,
     implemented_interfaces: &'a [String],
+    /// The heritage names of the project ancestors, for the scoped
+    /// `usedClassMembers` rules.
+    ancestor_heritage: Option<&'a AncestorHeritage>,
     is_public_api_class_export: bool,
     /// The namespace members of this export are never reported: the export
     /// is public API of an entry point, or the file is a declaration file.
@@ -246,8 +251,9 @@ impl<'a> ClassMemberAllowlist<'a> {
     fn matches(
         &self,
         member_name: &str,
-        super_classes: &[String],
+        super_class: Option<&str>,
         implemented_interfaces: &[String],
+        ancestors: Option<&AncestorHeritage>,
     ) -> bool {
         self.global.contains(member_name)
             || self
@@ -255,14 +261,18 @@ impl<'a> ClassMemberAllowlist<'a> {
                 .iter()
                 .any(|pattern| pattern.matches(member_name))
             || self.scoped.get(member_name).is_some_and(|rules| {
-                rules
-                    .iter()
-                    .any(|rule| rule.matches_heritage(super_classes, implemented_interfaces))
+                rules.iter().any(|rule| {
+                    rule_matches_class_heritage(
+                        rule,
+                        super_class,
+                        implemented_interfaces,
+                        ancestors,
+                    )
+                })
             })
-            || self
-                .scoped_patterns
-                .iter()
-                .any(|pattern| pattern.matches(member_name, super_classes, implemented_interfaces))
+            || self.scoped_patterns.iter().any(|pattern| {
+                pattern.matches(member_name, super_class, implemented_interfaces, ancestors)
+            })
     }
 
     fn warn_unmatched_patterns(&self) {
@@ -304,13 +314,17 @@ impl ScopedMemberPattern<'_> {
     fn matches(
         &self,
         member_name: &str,
-        super_classes: &[String],
+        super_class: Option<&str>,
         implemented_interfaces: &[String],
+        ancestors: Option<&AncestorHeritage>,
     ) -> bool {
         let matches = self.matcher.is_match(member_name)
-            && self
-                .rule
-                .matches_heritage(super_classes, implemented_interfaces);
+            && rule_matches_class_heritage(
+                self.rule,
+                super_class,
+                implemented_interfaces,
+                ancestors,
+            );
         if matches {
             self.matched.store(true, Ordering::Relaxed);
         }
@@ -805,7 +819,6 @@ struct PreparedMemberScan<'a> {
     ambiguity: AmbiguityParticipants,
     class_aliases: ClassExportAliases,
     heritage_context: MemberHeritageContext<'a>,
-    effective_heritage_by_export: FxHashMap<ExportKey, (Vec<String>, Vec<String>)>,
     accessed_members: FxHashMap<ExportKey, FxHashSet<String>>,
     self_accessed_members: FxHashMap<FileId, FxHashSet<String>>,
     whole_object_used_exports: FxHashSet<ExportKey>,
@@ -817,6 +830,7 @@ struct PreparedMemberScan<'a> {
     error_subclass_keys: FxHashSet<ExportKey>,
     ol_interaction_subclass_keys: FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: FxHashMap<ExportKey, &'static [&'static str]>,
+    ancestor_heritage: FxHashMap<ExportKey, AncestorHeritage>,
 }
 
 type MemberScanBuckets = (
@@ -983,12 +997,13 @@ impl MemberReportContext<'_, '_> {
             is_entry_point_public_class_export(module, export, &self.prepared.public_class_exports);
         let namespace_members_exempt = crate::graph::is_declaration_file_path(&module.path)
             || self.prepared.public_class_exports.contains(export_key);
-        let (super_classes, implemented_interfaces) = self
+        let (super_class, implemented_interfaces) = self
             .prepared
-            .effective_heritage_by_export
+            .heritage_context
+            .class_heritage_by_export
             .get(export_key)
-            .map_or((&[][..], &[][..]), |(super_classes, interfaces)| {
-                (super_classes.as_slice(), interfaces.as_slice())
+            .map_or((None, &[][..]), |(super_class, interfaces)| {
+                (super_class.as_deref(), interfaces.as_slice())
             });
 
         for member in &export.members {
@@ -1005,8 +1020,9 @@ impl MemberReportContext<'_, '_> {
                     cloudflare_runtime_handlers: &self.prepared.cloudflare_runtime_handlers,
                     allowlist: self.allowlist,
                     semantic_framework_candidates: self.semantic_framework_candidates,
-                    super_classes,
+                    super_class,
                     implemented_interfaces,
+                    ancestor_heritage: self.prepared.ancestor_heritage.get(export_key),
                     is_public_api_class_export,
                     namespace_members_exempt,
                     lit_active: self.input.lit_active,
@@ -1052,8 +1068,9 @@ impl MemberReportContext<'_, '_> {
         };
         let semantic_only = skip_context.semantic_framework_candidates.matches(
             member.name.as_str(),
-            skip_context.super_classes,
+            skip_context.super_class,
             skip_context.implemented_interfaces,
+            skip_context.ancestor_heritage,
         );
         if member.is_protected {
             buckets.4.push(unused);
@@ -1098,10 +1115,6 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         build_member_heritage_context(input.graph, input.resolved_modules, input.modules, &indexes);
     let parent_to_children =
         build_parent_to_children(input.graph, input.resolved_modules, &indexes);
-    let effective_heritage_by_export = build_effective_heritage_by_export(
-        &heritage_context.class_heritage_by_export,
-        &parent_to_children,
-    );
 
     let class_aliases = ClassExportAliases::build(input.resolved_modules);
     let MemberAccessCollections {
@@ -1140,11 +1153,21 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         &parent_to_children,
     );
 
+    let has_scoped_rule = input
+        .user_class_member_allowlist
+        .iter()
+        .chain(input.semantic_framework_candidates)
+        .any(|rule| matches!(rule, UsedClassMemberRule::Scoped(_)));
+    let ancestor_heritage = if has_scoped_rule {
+        build_ancestor_heritage(input.graph, input.modules, &indexes, &parent_to_children)
+    } else {
+        FxHashMap::default()
+    };
+
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
         class_aliases,
         heritage_context,
-        effective_heritage_by_export,
         accessed_members,
         self_accessed_members,
         whole_object_used_exports,
@@ -1153,6 +1176,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         error_subclass_keys,
         ol_interaction_subclass_keys,
         cloudflare_runtime_handlers,
+        ancestor_heritage,
     }
 }
 
@@ -1662,6 +1686,7 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
         member.name.as_str(),
         ctx.super_class,
         ctx.implemented_interfaces,
+        ctx.ancestor_heritage,
     );
     is_class_member_kind(member.kind)
         && (((is_react_lifecycle_method(&member.name)
@@ -1688,8 +1713,9 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
             )
             || ctx.allowlist.matches(
                 member.name.as_str(),
-                ctx.super_classes,
+                ctx.super_class,
                 ctx.implemented_interfaces,
+                ctx.ancestor_heritage,
             ))
 }
 

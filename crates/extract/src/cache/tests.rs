@@ -784,6 +784,8 @@ fn module_to_cached_roundtrip_dynamic_imports() {
             generic_instance_bindings: Vec::new(),
             binding_super_class: None,
             extends_root: None,
+            local_base_extends: Vec::new(),
+            local_base_implements: Vec::new(),
         }],
         ..ModuleInfo::empty(FileId(0))
     };

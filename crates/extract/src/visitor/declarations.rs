@@ -213,6 +213,8 @@ impl ModuleInfoExtractor {
                 generic_instance_bindings: extract_class_generic_instance_bindings(class),
                 binding_super_class: None,
                 extends_root: None,
+                local_base_extends: Vec::new(),
+                local_base_implements: Vec::new(),
             });
         }
         self.exports.push(ExportInfo {

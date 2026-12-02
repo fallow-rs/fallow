@@ -435,65 +435,6 @@ pub(super) fn build_parent_to_children(
     parent_to_children
 }
 
-/// Propagate `super_class` and `implements` clauses downward along resolved
-/// `parent_to_children` edges so a subclass inherits its project ancestors'
-/// heritage clauses for scoped `usedClassMembers` matching (issue #5576).
-pub(super) fn build_effective_heritage_by_export(
-    class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
-    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
-) -> FxHashMap<ExportKey, (Vec<String>, Vec<String>)> {
-    let mut effective: FxHashMap<ExportKey, (Vec<String>, Vec<String>)> = class_heritage_by_export
-        .iter()
-        .map(|(key, (super_class, interfaces))| {
-            (
-                key.clone(),
-                (super_class.iter().cloned().collect(), interfaces.clone()),
-            )
-        })
-        .collect();
-
-    if parent_to_children.is_empty() {
-        return effective;
-    }
-
-    for (parent_key, (super_class, interfaces)) in class_heritage_by_export {
-        if super_class.is_none() && interfaces.is_empty() {
-            continue;
-        }
-        if !parent_to_children.contains_key(parent_key) {
-            continue;
-        }
-
-        let mut visited: FxHashSet<ExportKey> = FxHashSet::default();
-        visited.insert(parent_key.clone());
-        let mut stack: Vec<ExportKey> = vec![parent_key.clone()];
-        while let Some(current) = stack.pop() {
-            let Some(children) = parent_to_children.get(&current) else {
-                continue;
-            };
-            for child in children {
-                if !visited.insert(child.clone()) {
-                    continue;
-                }
-                let (child_supers, child_ifaces) = effective.entry(child.clone()).or_default();
-                if let Some(super_name) = super_class
-                    && !child_supers.contains(super_name)
-                {
-                    child_supers.push(super_name.clone());
-                }
-                for iface in interfaces {
-                    if !child_ifaces.contains(iface) {
-                        child_ifaces.push(iface.clone());
-                    }
-                }
-                stack.push(child.clone());
-            }
-        }
-    }
-
-    effective
-}
-
 /// Most passes of one closure. A class chain is rarely deeper than a handful of
 /// levels; the bound only stops a cyclic `extends` graph, which the type checker
 /// rejects.

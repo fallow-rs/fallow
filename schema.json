@@ -840,14 +840,14 @@
       "type": "object",
       "properties": {
         "extends": {
-          "description": "Only apply when the class extends this parent class name. The rule\ndoes not apply to the parent class itself.",
+          "description": "Only apply when the class extends this parent class name, directly or\nthrough a chain of project classes. The rule does not apply to the\nparent class itself.",
           "type": [
             "string",
             "null"
           ]
         },
         "implements": {
-          "description": "Only apply when the class implements this interface name.",
+          "description": "Only apply when the class implements this interface name, directly or\nthrough a project ancestor class.",
           "type": [
             "string",
             "null"

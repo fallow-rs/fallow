@@ -1,0 +1,8 @@
+{
+  "name": "scoped-used-class-members-ancestors-type-aware",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0"
+  }
+}

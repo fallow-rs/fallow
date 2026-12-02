@@ -1340,3 +1340,55 @@ fn extends_root_passes_unexported_and_generic_local_bases() {
     assert_eq!(root("OverExported"), None);
     assert_eq!(root("Cycle"), None);
 }
+
+/// `local_base_extends` and `local_base_implements` keep the heritage clauses
+/// of the base classes that the file declares but does not export, so a
+/// scoped `usedClassMembers` rule can match them (issue #5576).
+#[test]
+fn local_base_names_keep_unexported_base_heritage() {
+    let info = parse_source(
+        r"
+            import { WorkerHost } from 'queue';
+            interface Lifecycle {}
+            interface Retry {}
+            abstract class Hooked implements Lifecycle {}
+            abstract class Retrying extends Hooked implements Retry {}
+            abstract class Local extends WorkerHost {}
+            export class Deep extends Retrying {}
+            export class Queue extends Local {}
+            export class Shared {}
+            export class OverExported extends Shared {}
+            class Loop extends Loop2 implements Lifecycle {}
+            class Loop2 extends Loop {}
+            export class Cycle extends Loop {}
+        ",
+    );
+    let names = |name: &str| {
+        info.class_heritage
+            .iter()
+            .find(|heritage| heritage.export_name == name)
+            .map(|heritage| {
+                (
+                    heritage.local_base_extends.clone(),
+                    heritage.local_base_implements.clone(),
+                )
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        names("Deep"),
+        (
+            vec!["Hooked".to_string()],
+            vec!["Retry".to_string(), "Lifecycle".to_string()]
+        )
+    );
+    assert_eq!(names("Queue"), (vec!["WorkerHost".to_string()], vec![]));
+    assert_eq!(names("OverExported"), (vec![], vec![]));
+    assert_eq!(
+        names("Cycle"),
+        (
+            vec!["Loop2".to_string(), "Loop".to_string()],
+            vec!["Lifecycle".to_string()]
+        )
+    );
+}

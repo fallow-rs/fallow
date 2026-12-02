@@ -74,6 +74,8 @@ impl ModuleInfoExtractor {
                     generic_instance_bindings: local_class.generic_instance_bindings.clone(),
                     binding_super_class: None,
                     extends_root: None,
+                    local_base_extends: Vec::new(),
+                    local_base_implements: Vec::new(),
                 });
             }
         }
@@ -112,6 +114,12 @@ impl ModuleInfoExtractor {
         for heritage in &mut self.class_heritage {
             heritage.extends_root = extends_root(
                 heritage.super_class.as_deref(),
+                &self.local_class_exports,
+                &exported_locals,
+                &imported_locals,
+            );
+            collect_local_base_names(
+                heritage,
                 &self.local_class_exports,
                 &exported_locals,
                 &imported_locals,
@@ -241,6 +249,37 @@ fn inherit_base_bindings(heritage: &mut ClassHeritageInfo, base_bindings: &[(Str
                 .instance_bindings
                 .push((field.clone(), type_name.clone()));
         }
+    }
+}
+
+/// Record the `extends` and `implements` names of each base class that the
+/// file declares but does not export, from `super_class` up the chain. The
+/// walk stops at the first other name and at a cycle.
+fn collect_local_base_names(
+    heritage: &mut ClassHeritageInfo,
+    local_classes: &FxHashMap<String, LocalClassExportInfo>,
+    exported_locals: &FxHashSet<&str>,
+    imported_locals: &FxHashSet<&str>,
+) {
+    let mut visited: FxHashSet<&str> = FxHashSet::default();
+    let mut current = heritage.super_class.as_deref();
+    while let Some(name) = current {
+        if exported_locals.contains(name) || imported_locals.contains(name) {
+            break;
+        }
+        let Some(base) = local_classes.get(name) else {
+            break;
+        };
+        if !visited.insert(name) {
+            break;
+        }
+        heritage
+            .local_base_implements
+            .extend(base.implemented_interfaces.iter().cloned());
+        if let Some(next) = &base.super_class {
+            heritage.local_base_extends.push(next.clone());
+        }
+        current = base.super_class.as_deref();
     }
 }
 
