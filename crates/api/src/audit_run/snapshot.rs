@@ -65,6 +65,9 @@ pub struct AuditKeySnapshot {
     /// suppression-blind, so a threshold override or an ignore comment cannot
     /// move the head-versus-base comparison.
     pub branching: FxHashMap<String, fallow_types::extract::FileBranching>,
+    /// Split facts per root-relative path, for the files that this side can
+    /// compare: the changed files and the files with a complexity finding.
+    pub split_facts: FxHashMap<String, fallow_types::extract::FileSplitFacts>,
     /// Complexity findings of the inherited bases (see
     /// [`AuditKeySnapshot::absorb_inherited`]). A head finding is introduced
     /// only when it is introduced against `health` and against each of these.
@@ -109,6 +112,11 @@ impl AuditKeySnapshot {
             snapshot.branching = health.branching.map_or_else(FxHashMap::default, |by_file| {
                 branching_keys(by_file, health.root)
             });
+            snapshot.split_facts = health
+                .split_facts
+                .map_or_else(FxHashMap::default, |by_file| {
+                    split_facts_keys(by_file, health.root)
+                });
         }
         if let Some(duplication) = view.duplication.as_ref() {
             snapshot.dupes = duplication
@@ -172,8 +180,8 @@ impl AuditKeySnapshot {
     /// merged. A key set takes the union, so a key that either side has is not
     /// introduced. Complexity findings keep one baseline per side, because
     /// their match rule pairs each base finding with at most one head finding.
-    /// The clone locations, the branching totals and the type-aware identity
-    /// stay those of the primary base. When the type-aware identity or the
+    /// The clone locations, the branching totals, the split facts and the
+    /// type-aware identity stay those of the primary base. When the type-aware identity or the
     /// query gaps differ, the refined dead-code keys stay out. `inherited`
     /// must already use head paths.
     pub fn absorb_inherited(&mut self, inherited: Self) {
@@ -239,7 +247,8 @@ impl AuditKeySnapshot {
     /// Relocate the keys of renamed files onto their head paths.
     ///
     /// Applies to every path-keyed family (dead code, complexity, styling,
-    /// duplication, cycles, public API, branching). Boundary-edge keys are
+    /// duplication, cycles, public API, branching, split facts). Boundary-edge
+    /// keys are
     /// zone-pair keys without a path, and the type-aware identity has no path,
     /// so they stay as they are. The syntactic dead-code keys of the degraded
     /// type-aware path also stay as they are.
@@ -275,6 +284,14 @@ impl AuditKeySnapshot {
                 None => (path, totals),
             })
             .collect();
+        self.split_facts = self
+            .split_facts
+            .drain()
+            .map(|(path, facts)| match rename_map.get(&path) {
+                Some(renamed) => (renamed.clone(), facts),
+                None => (path, facts),
+            })
+            .collect();
     }
 
     /// The public key snapshot of the programmatic audit output. Its health
@@ -301,6 +318,19 @@ pub fn branching_keys(
     by_file
         .iter()
         .map(|(path, totals)| (relative_key_path(path, root), *totals))
+        .collect()
+}
+
+/// Re-key absolute split-fact paths into the root-relative key space of the
+/// audit, as [`branching_keys`] does.
+#[must_use]
+pub fn split_facts_keys(
+    by_file: &fallow_engine::health::SplitFactsByFile,
+    root: &Path,
+) -> FxHashMap<String, fallow_types::extract::FileSplitFacts> {
+    by_file
+        .iter()
+        .map(|(path, facts)| (relative_key_path(path, root), facts.clone()))
         .collect()
 }
 

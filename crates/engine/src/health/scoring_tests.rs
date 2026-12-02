@@ -484,6 +484,7 @@ fn aggregate_complexity_single_function() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
         ..crate::source::ModuleInfo::empty(crate::discover::FileId(0))
     };
@@ -515,6 +516,7 @@ fn aggregate_complexity_multiple_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
             fallow_types::extract::FunctionComplexity {
                 name: "b".into(),
@@ -531,6 +533,7 @@ fn aggregate_complexity_multiple_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
         ],
         ..crate::source::ModuleInfo::empty(crate::discover::FileId(0))
@@ -1185,6 +1188,7 @@ fn compute_file_scores_single_file_with_function() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -1322,6 +1326,7 @@ fn compute_file_scores_changed_since_filter() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
         make_module_info(
@@ -1342,6 +1347,7 @@ fn compute_file_scores_changed_since_filter() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
     ];
@@ -1430,6 +1436,7 @@ fn compute_file_scores_sorted_by_triage_concern() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
         make_module_info(
@@ -1450,6 +1457,7 @@ fn compute_file_scores_sorted_by_triage_concern() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
     ];
@@ -1533,6 +1541,7 @@ fn compute_file_scores_with_unused_file_populates_evidence() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -1617,6 +1626,7 @@ fn compute_file_scores_tracks_top_complex_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
             fallow_types::extract::FunctionComplexity {
                 name: "medium".into(),
@@ -1633,6 +1643,7 @@ fn compute_file_scores_tracks_top_complex_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
             fallow_types::extract::FunctionComplexity {
                 name: "low".into(),
@@ -1649,6 +1660,7 @@ fn compute_file_scores_tracks_top_complex_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
             fallow_types::extract::FunctionComplexity {
                 name: "trivial".into(),
@@ -1665,6 +1677,7 @@ fn compute_file_scores_tracks_top_complex_functions() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             },
         ],
     )];
@@ -1759,6 +1772,7 @@ fn compute_file_scores_with_circular_deps() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
         make_module_info(
@@ -1779,6 +1793,7 @@ fn compute_file_scores_with_circular_deps() {
                 react_prop_count: 0,
                 source_hash: None,
                 contributions: Vec::new(),
+                split_facts: None,
             }],
         ),
     ];
@@ -1899,6 +1914,7 @@ fn compute_file_scores_analysis_counts_unused_exports_and_types() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     );
     module.exports = vec![
@@ -2087,6 +2103,7 @@ fn total_exports_counts_graph_modules_not_extraction_modules() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     );
     module.exports = vec![
@@ -2202,6 +2219,7 @@ fn compute_file_scores_module_not_in_file_paths_skipped() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -2266,6 +2284,7 @@ fn compute_file_scores_mi_rounded_to_one_decimal() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -2375,6 +2394,7 @@ fn compute_file_scores_value_export_counts_tracked() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -2440,6 +2460,7 @@ fn compute_file_scores_top_complex_fns_zero_cognitive_excluded() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
 
@@ -2486,6 +2507,7 @@ pub(super) fn make_fn_complexity(cyclomatic: u16) -> fallow_types::extract::Func
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     }
 }
 
@@ -2509,6 +2531,7 @@ fn make_named_fn_complexity(
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     }
 }
 

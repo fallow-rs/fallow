@@ -211,6 +211,14 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// the change has no diff-risk finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_risk: Option<crate::DiffRiskReport>,
+    /// Facts about each complexity finding that the change cleared: the
+    /// cognitive total of the function with its single-use helpers read
+    /// inline, on base and on head, and the data coupling of each new helper.
+    /// Facts only: no entry is a finding, and none changes the verdict or the
+    /// exit code. Absent when no base comparison ran or the change cleared no
+    /// complexity finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_complexity: Option<crate::ClearedComplexityReport>,
     /// The run notices of the audit, such as a flag without effect or an
     /// environment variable whose value the run ignores. The sub-analysis
     /// sections carry the other workspace diagnostics. Absent when the run
@@ -665,6 +673,7 @@ mod tests {
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
+                cleared_complexity: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
             },

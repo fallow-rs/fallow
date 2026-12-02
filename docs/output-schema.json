@@ -263,6 +263,17 @@
           ],
           "description": "Diff-risk findings: facts about the change itself, such as weakened\ntests or added suppressions. Every finding is introduced. Absent when\nthe change has no diff-risk finding."
         },
+        "cleared_complexity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClearedComplexityReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Facts about each complexity finding that the change cleared: the\ncognitive total of the function with its single-use helpers read\ninline, on base and on head, and the data coupling of each new helper.\nFacts only: no entry is a finding, and none changes the verdict or the\nexit code. Absent when no base comparison ran or the change cleared no\ncomplexity finding."
+        },
         "workspace_diagnostics": {
           "type": "array",
           "items": {
@@ -21513,6 +21524,17 @@
           ],
           "description": "Branching conservation across the changeset: total branching against\nthe number of functions now holding it. Absent when no base comparison\nran, which keeps the wire shape byte-identical for a consumer that\nnever had a base snapshot."
         },
+        "cleared_complexity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClearedComplexityReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Facts about each complexity finding that the change cleared: the\ncognitive total of the function with its single-use helpers read\ninline, on base and on head, and the data coupling of each new helper.\nFacts only: no entry is a finding, and none changes the verdict or the\nexit code. Absent when no base comparison ran or the change cleared no\ncomplexity finding."
+        },
         "test_reach": {
           "anyOf": [
             {
@@ -24353,6 +24375,17 @@
             }
           ],
           "description": "Branching conservation across the changeset. Absent when no base\ncomparison ran."
+        },
+        "cleared_complexity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClearedComplexityReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Facts about each complexity finding that the change cleared: the\ncognitive total of the function with its single-use helpers read\ninline, on base and on head, and the data coupling of each new helper.\nFacts only: no entry is a finding, and none changes the verdict or the\nexit code. Absent when no base comparison ran or the change cleared no\ncomplexity finding."
         },
         "test_reach": {
           "anyOf": [
@@ -41461,6 +41494,159 @@
         "count"
       ],
       "description": "The changed item that kept test files in the dry run."
+    },
+    "ClearedComplexityReport": {
+      "type": "object",
+      "properties": {
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ClearedComplexity"
+          },
+          "description": "The functions whose complexity finding the change cleared, sorted by\npath and line. The entries are facts and not findings."
+        },
+        "not_compared": {
+          "type": "integer",
+          "description": "Number of functions that this list does not describe: a function that\nwas over the limit on base, has no such finding on head, and has no\nfacts on one of the revisions. Such a function shares its name with\nanother function of its file, has no name of its own, or is not in\nthe file on head."
+        },
+        "flat_total_percent": {
+          "type": "integer",
+          "description": "Threshold of `flat_total`, in percent of the base total. Published so\nthat a consumer can reproduce the flag."
+        },
+        "coupled_helper_parameters": {
+          "type": "integer",
+          "description": "Threshold of the parameter count in `coupled_helper`."
+        }
+      },
+      "required": [
+        "functions",
+        "not_compared",
+        "flat_total_percent",
+        "coupled_helper_parameters"
+      ],
+      "description": "The cleared complexity findings of a change."
+    },
+    "ClearedComplexity": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path."
+        },
+        "name": {
+          "type": "string",
+          "description": "Function name."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the function on head."
+        },
+        "cognitive": {
+          "description": "Cognitive complexity of the function alone.",
+          "$ref": "#/definitions/ClearedComplexityMetric"
+        },
+        "expanded_cognitive": {
+          "description": "Cognitive complexity with the single-use helpers and the inline\ncallbacks of the function read inline. `NewHelper::read_inline` gives\nthe conditions for a helper. An increment of a helper that carries a\nnesting penalty also gets the nesting depth of the call site.",
+          "$ref": "#/definitions/ClearedComplexityMetric"
+        },
+        "inlined_helpers": {
+          "type": "integer",
+          "description": "Number of helpers that `expanded_cognitive.current` reads inline."
+        },
+        "new_helpers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NewHelper"
+          },
+          "description": "The functions that the function reaches on head and that are new in\nthe file, sorted by line."
+        },
+        "flat_total": {
+          "type": "boolean",
+          "description": "`expanded_cognitive.current` is `flat_total_percent` percent or more of\n`expanded_cognitive.previous`."
+        },
+        "coupled_helper": {
+          "type": "boolean",
+          "description": "A new helper has `coupled_helper_parameters` or more parameters, a\nwrite to an argument, a write to an outer binding, or a status code\nreturn."
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "line",
+        "cognitive",
+        "expanded_cognitive",
+        "inlined_helpers",
+        "new_helpers",
+        "flat_total",
+        "coupled_helper"
+      ],
+      "description": "One function whose complexity finding the change cleared.\n\nThe function had a finding over the cyclomatic or the cognitive threshold\non base, has no such finding on head, and has a lower cognitive score on\nhead. A function that shares its name with another function of the file,\non base or on head, is not reported.\n\n`cognitive` is the score of the function alone. `expanded_cognitive` is\nthe total with the single-use helpers and the inline callbacks of the\nfunction read inline, which stays comparable when code moves between the\nfunction and its helpers.\n\nEvery cognitive number here excludes the prop-count and hook-density\nincrements of a React component, so it can be lower than the cognitive\nscore that the complexity finding reported."
+    },
+    "ClearedComplexityMetric": {
+      "type": "object",
+      "properties": {
+        "previous": {
+          "type": "integer",
+          "description": "Value on the base revision."
+        },
+        "current": {
+          "type": "integer",
+          "description": "Value on the head revision."
+        }
+      },
+      "required": [
+        "previous",
+        "current"
+      ],
+      "description": "One number on the two revisions."
+    },
+    "NewHelper": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Function name."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the helper on head."
+        },
+        "call_sites": {
+          "type": "integer",
+          "description": "Number of calls of the helper name in the file."
+        },
+        "parameters": {
+          "type": "integer",
+          "description": "Number of parameters of the helper."
+        },
+        "read_inline": {
+          "type": "boolean",
+          "description": "The expanded total of the caller reads this helper inline: the file\ncalls its name one time and has no other reference to its name, its\ndeclaration has no `export` keyword, and it is not on a call cycle."
+        },
+        "writes_to_argument": {
+          "type": "boolean",
+          "description": "The helper assigns to a member of a parameter, calls a mutating method\non a parameter, or passes a parameter as the target of `Object.assign`."
+        },
+        "writes_to_outer_binding": {
+          "type": "boolean",
+          "description": "The helper assigns to a binding that it does not declare, assigns to a\nmember of such a binding, or calls a mutating method on one."
+        },
+        "status_code_return": {
+          "type": "boolean",
+          "description": "The helper returns two or more distinct string or number literals."
+        }
+      },
+      "required": [
+        "name",
+        "line",
+        "call_sites",
+        "parameters",
+        "read_inline",
+        "writes_to_argument",
+        "writes_to_outer_binding",
+        "status_code_return"
+      ],
+      "description": "A function that exists on head, is reached from the function of a cleared\nfinding, and has a name that no function of the file had on base."
     }
   }
 }

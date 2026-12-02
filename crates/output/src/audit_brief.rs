@@ -483,6 +483,14 @@ pub struct ReviewBriefOutput<Focus, Weakening, Routing, Decisions> {
     /// never had a base snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branching: Option<crate::BranchingReport>,
+    /// Facts about each complexity finding that the change cleared: the
+    /// cognitive total of the function with its single-use helpers read
+    /// inline, on base and on head, and the data coupling of each new helper.
+    /// Facts only: no entry is a finding, and none changes the verdict or the
+    /// exit code. Absent when no base comparison ran or the change cleared no
+    /// complexity finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_complexity: Option<crate::ClearedComplexityReport>,
     /// How tests reach the value exports that the diff changes. Advisory,
     /// never gates. Absent when the diff changes no value export or no diff
     /// is known.
@@ -616,6 +624,14 @@ pub struct ReviewBriefWireOutput<
     /// comparison ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branching: Option<crate::BranchingReport>,
+    /// Facts about each complexity finding that the change cleared: the
+    /// cognitive total of the function with its single-use helpers read
+    /// inline, on base and on head, and the data coupling of each new helper.
+    /// Facts only: no entry is a finding, and none changes the verdict or the
+    /// exit code. Absent when no base comparison ran or the change cleared no
+    /// complexity finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_complexity: Option<crate::ClearedComplexityReport>,
     /// How tests reach the value exports that the diff changes. Advisory,
     /// never gates. Absent when the diff changes no value export or no diff
     /// is known.
@@ -699,6 +715,7 @@ where
         duplication: subtract.duplication,
         complexity: subtract.complexity,
         branching: brief.branching,
+        cleared_complexity: brief.cleared_complexity,
         test_reach: brief.test_reach,
     })
 }
@@ -773,6 +790,7 @@ mod tests {
     fn brief_wire_value(branching: Option<crate::BranchingReport>) -> Value {
         let brief = ReviewBriefOutput {
             branching,
+            cleared_complexity: None,
             test_reach: None,
             schema_version: ReviewBriefSchemaVersion::default(),
             version: "1.2.3".to_string(),

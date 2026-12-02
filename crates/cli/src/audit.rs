@@ -239,6 +239,8 @@ pub mod worktree_cache;
 mod base_ref;
 #[path = "audit_cache.rs"]
 mod cache;
+#[path = "audit_cleared_complexity.rs"]
+pub mod cleared_complexity;
 #[path = "audit_notes.rs"]
 mod notes;
 #[path = "audit_snapshot_hash.rs"]
@@ -340,7 +342,7 @@ pub mod routing;
 
 use fallow_api::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, BaseCheckout,
-    BaseFileReader, BaseRead, DeadCodeView, HealthView, SharedDiff,
+    BaseFileReader, BaseRead, DeadCodeView, SharedDiff,
 };
 
 struct HeadAnalyses {
@@ -402,12 +404,7 @@ fn analyses_view<'a>(
             own_config_unused_code: None,
         }),
         duplication: dupes.map(DupesResult::audit_view),
-        health: health.map(|health| HealthView {
-            report: &health.report,
-            root: &health.config.root,
-            rules: &health.config.rules,
-            branching: Some(&health.branching_by_file),
-        }),
+        health: health.map(HealthResult::audit_view),
     }
 }
 

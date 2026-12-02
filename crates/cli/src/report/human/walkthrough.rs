@@ -607,6 +607,7 @@ mod tests {
         let total_files = review_here.len() + deprioritized.len();
         let digest = StandardReviewBriefOutput {
             branching: None,
+            cleared_complexity: None,
             test_reach: None,
             schema_version: ReviewBriefSchemaVersion::default(),
             version: "test".to_string(),

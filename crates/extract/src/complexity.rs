@@ -44,6 +44,7 @@ use fallow_types::extract::{
     ComplexityContributionKind, ComplexityMetric, FunctionComplexity,
 };
 
+use crate::split_facts::{NO_UNIT, SplitRecorder};
 use crate::{complexity_names, js_text::JsText};
 
 /// Per-function state on the scope stack.
@@ -74,6 +75,12 @@ struct FunctionFrame {
     contributions: Vec<ComplexityContribution>,
     /// Levels of nested functions below this one (`function_hash`).
     height: u32,
+    /// Unit of this frame in the split recorder, [`NO_UNIT`] for the module.
+    unit: u32,
+    /// Number of cognitive increments that carry a nesting penalty.
+    penalized: u16,
+    /// Cognitive weight of the `HookDensity` and `PropCount` increments.
+    react_cognitive: u16,
 }
 
 #[derive(Clone)]
@@ -136,10 +143,11 @@ pub struct ComplexityVisitor<'a> {
     /// `||` expression. Such an expression is part of a longer chain, so it
     /// cannot open a literal membership chain of its own.
     nested_or_operands: Vec<Span>,
+    split: SplitRecorder,
 }
 
 impl<'a> ComplexityVisitor<'a> {
-    pub const fn new(source: &'a str, line_offsets: &'a [u32]) -> Self {
+    pub fn new(source: &'a str, line_offsets: &'a [u32]) -> Self {
         Self {
             stack: Vec::new(),
             results: Vec::new(),
@@ -149,7 +157,23 @@ impl<'a> ComplexityVisitor<'a> {
             named_generator_call: None,
             literal_membership_chain: None,
             nested_or_operands: Vec::new(),
+            split: SplitRecorder::default(),
         }
+    }
+
+    /// Split unit of the innermost function frame.
+    fn unit(&self) -> u32 {
+        self.stack.last().map_or(NO_UNIT, |frame| frame.unit)
+    }
+
+    /// Open the split unit of a function. Call it after the nesting of the
+    /// parent frame went up for the function.
+    fn enter_unit(&mut self, span: Span, has_own_id: bool, params: &FormalParameters<'_>) -> u32 {
+        let (parent, nesting) = self
+            .stack
+            .last()
+            .map_or((NO_UNIT, 0), |frame| (frame.unit, frame.nesting_level));
+        self.split.enter(span, has_own_id, parent, nesting, params)
     }
 
     fn push_function(
@@ -158,6 +182,7 @@ impl<'a> ComplexityVisitor<'a> {
         span: Span,
         param_count: u8,
         prop_count: u16,
+        unit: u32,
     ) {
         self.stack.push(FunctionFrame {
             identity,
@@ -173,6 +198,9 @@ impl<'a> ComplexityVisitor<'a> {
             prop_count,
             contributions: Vec::new(),
             height: 0,
+            unit,
+            penalized: 0,
+            react_cognitive: 0,
         });
     }
 
@@ -206,7 +234,14 @@ impl<'a> ComplexityVisitor<'a> {
                 react_prop_count: frame.prop_count,
                 source_hash,
                 contributions: frame.contributions,
+                split_facts: None,
             });
+            self.split.exit(
+                frame.unit,
+                self.results.len() - 1,
+                frame.cognitive.saturating_sub(frame.react_cognitive),
+                frame.penalized,
+            );
         }
     }
 
@@ -265,6 +300,7 @@ impl<'a> ComplexityVisitor<'a> {
             react_prop_count: 0,
             source_hash: None,
             contributions: frame.contributions,
+            split_facts: None,
         });
     }
 
@@ -292,6 +328,7 @@ impl<'a> ComplexityVisitor<'a> {
         );
         if let Some(frame) = self.stack.last_mut() {
             frame.cognitive = frame.cognitive.saturating_add(excess);
+            frame.react_cognitive = frame.react_cognitive.saturating_add(excess);
         }
     }
 
@@ -352,6 +389,7 @@ impl<'a> ComplexityVisitor<'a> {
         self.push_contribution(span, ComplexityMetric::Cognitive, kind, weight, nesting);
         if let Some(frame) = self.stack.last_mut() {
             frame.cognitive = frame.cognitive.saturating_add(weight);
+            frame.penalized = frame.penalized.saturating_add(1);
         }
     }
 
@@ -398,6 +436,9 @@ impl<'a> ComplexityVisitor<'a> {
         }
         if react_shaped {
             self.inc_cognitive_flat(span, ComplexityContributionKind::HookDensity);
+            if let Some(frame) = self.stack.last_mut() {
+                frame.react_cognitive = frame.react_cognitive.saturating_add(1);
+            }
         }
     }
 
@@ -656,6 +697,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             program.span,
             0,
             0,
+            NO_UNIT,
         );
         walk::walk_program(self, program);
         self.pop_module_frame();
@@ -676,6 +718,9 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             .or_else(|| self.pending_identity.take())
             .unwrap_or_else(|| FunctionIdentity::public(ANONYMOUS_FUNCTION_NAME));
 
+        if let Some(id) = func.id.as_ref().filter(|_| func.is_declaration()) {
+            self.split.bind_local_name(self.unit(), id.span);
+        }
         let is_nested = !self.stack.is_empty();
         if is_nested {
             self.inc_nesting();
@@ -683,7 +728,8 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
 
         let param_count = Self::count_params(&func.params);
         let prop_count = Self::count_props(&func.params);
-        self.push_function(identity, func.span, param_count, prop_count);
+        let unit = self.enter_unit(func.span, func.id.is_some(), &func.params);
+        self.push_function(identity, func.span, param_count, prop_count, unit);
         walk::walk_function(self, func, flags);
         self.pop_function();
 
@@ -710,7 +756,9 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
 
         let param_count = Self::count_params(&arrow.params);
         let prop_count = Self::count_props(&arrow.params);
-        self.push_function(identity, arrow.span, param_count, prop_count);
+        let unit = self.enter_unit(arrow.span, false, &arrow.params);
+        self.split.arrow_body(unit, arrow);
+        self.push_function(identity, arrow.span, param_count, prop_count, unit);
         if let Some(body) = arrow.get_expression() {
             self.name_returned_generator(body);
         }
@@ -731,6 +779,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         } else if let PropertyKey::PrivateIdentifier(private) = &method.key {
             self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
         }
+        self.split.own_name_method(&method.value);
         walk::walk_method_definition(self, method);
         self.pending_identity = None;
     }
@@ -739,6 +788,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         if let Some(id) = decl.id.get_binding_identifier() {
             self.pending_identity = Some(FunctionIdentity::public(id.name.to_string()));
         }
+        self.split.declarator(self.unit(), decl);
         walk::walk_variable_declarator(self, decl);
         self.pending_identity = None;
     }
@@ -749,6 +799,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         } else if let PropertyKey::PrivateIdentifier(private) = &prop.key {
             self.pending_identity = Some(FunctionIdentity::private(format!("#{}", private.name)));
         }
+        self.split.own_member_name(prop.value.as_ref());
         walk::walk_property_definition(self, prop);
         self.pending_identity = None;
     }
@@ -757,14 +808,23 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         if let Some(name) = prop.key.static_name() {
             self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
         }
+        self.split.own_member_name(Some(&prop.value));
         walk::walk_object_property(self, prop);
         self.pending_identity = None;
     }
 
     fn visit_export_default_declaration(&mut self, decl: &ExportDefaultDeclaration<'ast>) {
         self.pending_identity = Some(FunctionIdentity::public("default"));
+        if let ExportDefaultDeclarationKind::FunctionDeclaration(function) = &decl.declaration {
+            self.split.exported_function(function);
+        }
         walk::walk_export_default_declaration(self, decl);
         self.pending_identity = None;
+    }
+
+    fn visit_export_declaration(&mut self, decl: &ExportDeclaration<'ast>) {
+        self.split.exported_declaration(&decl.declaration);
+        walk::walk_export_declaration(self, decl);
     }
 
     fn visit_if_statement(&mut self, stmt: &IfStatement<'ast>) {
@@ -846,6 +906,9 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     fn visit_catch_clause(&mut self, clause: &CatchClause<'ast>) {
         self.inc_cyclomatic(clause.span, ComplexityContributionKind::Catch);
         self.inc_cognitive_with_nesting(clause.span, ComplexityContributionKind::Catch);
+        if let Some(param) = &clause.param {
+            self.split.bind_local(self.unit(), &param.pattern);
+        }
         self.inc_nesting();
         walk::walk_catch_clause(self, clause);
         self.dec_nesting();
@@ -913,6 +976,48 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         walk::walk_assignment_expression(self, expr);
     }
 
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'ast>) {
+        self.split.write_target(self.unit(), target, self.source);
+        walk::walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_new_expression(&mut self, expr: &NewExpression<'ast>) {
+        self.split.inline_arguments(&expr.arguments);
+        walk::walk_new_expression(self, expr);
+    }
+
+    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'ast>) {
+        self.split.identifier(id.span);
+    }
+
+    fn visit_static_member_expression(&mut self, expr: &StaticMemberExpression<'ast>) {
+        self.split.member(expr.span, expr.property.span);
+        walk::walk_static_member_expression(self, expr);
+    }
+
+    fn visit_private_field_expression(&mut self, expr: &PrivateFieldExpression<'ast>) {
+        self.split.member(expr.span, expr.field.span);
+        walk::walk_private_field_expression(self, expr);
+    }
+
+    fn visit_ts_type(&mut self, ty: &TSType<'ast>) {
+        self.split.enter_type();
+        walk::walk_ts_type(self, ty);
+        self.split.leave_type();
+    }
+
+    fn visit_ts_interface_declaration(&mut self, decl: &TSInterfaceDeclaration<'ast>) {
+        self.split.enter_type();
+        walk::walk_ts_interface_declaration(self, decl);
+        self.split.leave_type();
+    }
+
+    fn visit_ts_class_implements(&mut self, implements: &TSClassImplements<'ast>) {
+        self.split.enter_type();
+        walk::walk_ts_class_implements(self, implements);
+        self.split.leave_type();
+    }
+
     fn visit_chain_expression(&mut self, expr: &ChainExpression<'ast>) {
         match &expr.expression {
             ChainElement::CallExpression(call) => {
@@ -971,6 +1076,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
     fn visit_return_statement(&mut self, stmt: &ReturnStatement<'ast>) {
         if let Some(argument) = &stmt.argument {
             self.name_returned_generator(argument);
+            self.split.returned(self.unit(), argument);
         }
         walk::walk_return_statement(self, stmt);
         self.named_generator_call = None;
@@ -982,6 +1088,11 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         {
             self.record_hook(call.span);
         }
+        let (unit, nesting) = self
+            .stack
+            .last()
+            .map_or((NO_UNIT, 0), |frame| (frame.unit, frame.nesting_level));
+        self.split.call(unit, nesting, call, self.source);
         if let Some(identity) = self.take_named_generator_call(call.span) {
             let identity =
                 complexity_names::span_name(call).map_or(identity, FunctionIdentity::from_context);
@@ -1035,7 +1146,11 @@ pub fn compute_complexity(
 
     visitor.visit_program(program);
 
-    visitor.results
+    let ComplexityVisitor {
+        mut results, split, ..
+    } = visitor;
+    split.finish(source, &mut results);
+    results
 }
 
 #[cfg(all(test, not(miri)))]

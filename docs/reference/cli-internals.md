@@ -492,6 +492,22 @@ line states exit code 0.
   `exceeded_metric_increased`, a CRAP score from estimated coverage does not
   make a finding introduced, and a base finding without a CRAP score is not
   growth. `--gate all` keeps the rule severity.
+- Cleared complexity facts: `ClearedComplexityReport::compare`
+  (`crates/output/src/audit_cleared_complexity.rs`) reads the split facts of
+  both revisions. The engine keeps `split_facts_by_file` only for the changed
+  files and for the files with a finding over the cyclomatic or the cognitive
+  threshold. The head run has the first set and the base run has the second,
+  so the base snapshot cache stays small. A function is cleared when the base
+  lists it as over the limit, the head does not, and its cognitive score
+  fell. The last condition excludes a finding that a suppression comment or a
+  threshold change removed. The JSON holds every cleared function, and
+  `not_compared` counts the functions without facts on one revision. The human
+  output and the brief show one only when it has a new helper and `flat_total`
+  or `coupled_helper` is true. The text states numbers and gives no verdict
+  and no instruction: in the research of issue #5247, a text that told the
+  reader to restore the code damaged refactors that reviewers had kept. The
+  section prints outside the findings sections, because a change that cleared
+  its only finding has no findings section.
 - Moved functions under new-only: the identity key of a complexity finding
   holds the path, and git reports a rename only for a whole file. A refactor
   that splits a file gives each moved function a new key.

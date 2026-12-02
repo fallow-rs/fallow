@@ -238,6 +238,10 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// base and head revisions; nothing else reads it, and it is not
     /// serialized, so it carries no schema version.
     pub branching_by_file: crate::health::BranchingByFile,
+    /// Split facts of the changed files and of the files with a complexity
+    /// finding, keyed by absolute path. The audit compares this map across
+    /// the base and head revisions. It is not serialized.
+    pub split_facts_by_file: crate::health::SplitFactsByFile,
     /// Per-group health output when grouping is active.
     ///
     /// `None` for the default run; `Some` for any grouped invocation. The
@@ -279,6 +283,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             report: self.report,
             type_aware_meta: self.type_aware_meta,
             branching_by_file: self.branching_by_file,
+            split_facts_by_file: self.split_facts_by_file,
             grouping: self.grouping,
             group_resolver: None,
             config: self.config,
@@ -321,6 +326,7 @@ mod tests {
         let result = HealthAnalysisResult {
             report: HealthReport::default(),
             branching_by_file: crate::health::BranchingByFile::default(),
+            split_facts_by_file: crate::health::SplitFactsByFile::default(),
             grouping: None,
             group_resolver: Some("resolver"),
             config: project_config.config,

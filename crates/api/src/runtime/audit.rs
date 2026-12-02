@@ -309,6 +309,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                 root: &complexity.root,
                 rules: &self.config.rules,
                 branching: None,
+                split_facts: None,
             }),
         }
     }

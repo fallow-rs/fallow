@@ -77,7 +77,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Tailwind arbitrary value finding (#5537). A version-25 snapshot holds only
 /// the key of the first use, so an old value in a changed file would look
 /// introduced when an unchanged file sorts first.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 26;
+/// Version 27 adds the split facts of the files with a complexity finding,
+/// which the cleared-complexity comparison reads. A version-26 snapshot has
+/// none, so a cleared finding would get no facts.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 27;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -127,6 +130,8 @@ pub(super) struct CachedAuditKeySnapshot {
     /// Branching totals per root-relative path, sorted by path so the encoded
     /// bytes are stable for identical input.
     pub(super) branching: Vec<CachedFileBranching>,
+    /// Split facts per root-relative path, sorted by path.
+    pub(super) split_facts: Vec<CachedFileSplitFacts>,
     /// Instance locations of each base clone group, in snapshot order.
     pub(super) dupe_groups: Vec<Vec<CachedCloneSpan>>,
     /// The base clone groups that `duplicates.ignoredClones` hid, each with
@@ -194,6 +199,13 @@ pub(super) struct CachedFileBranching {
     pub(super) totals: fallow_types::extract::FileBranching,
 }
 
+/// The split facts of one file in the cached snapshot.
+#[derive(bitcode::Encode, bitcode::Decode)]
+pub(super) struct CachedFileSplitFacts {
+    pub(super) path: String,
+    pub(super) facts: fallow_types::extract::FileSplitFacts,
+}
+
 pub(super) fn sorted_keys(keys: &FxHashSet<String>) -> Vec<String> {
     let mut keys: Vec<String> = keys.iter().cloned().collect();
     keys.sort_unstable();
@@ -227,6 +239,11 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .branching
             .into_iter()
             .map(|entry| (entry.path, entry.totals))
+            .collect(),
+        split_facts: cached
+            .split_facts
+            .into_iter()
+            .map(|entry| (entry.path, entry.facts))
             .collect(),
         dupe_groups: cached
             .dupe_groups
@@ -286,6 +303,7 @@ pub(super) fn cached_from_snapshot(
         cycles: sorted_keys(&snapshot.cycles),
         public_api: sorted_keys(&snapshot.public_api),
         branching: sorted_branching(&snapshot.branching),
+        split_facts: sorted_split_facts(&snapshot.split_facts),
         dupe_groups: snapshot
             .dupe_groups
             .iter()
@@ -381,6 +399,20 @@ fn complexity_from_cached(rows: Vec<CachedComplexityFinding>) -> Option<Complexi
             });
     }
     Some(baseline)
+}
+
+fn sorted_split_facts(
+    split_facts: &FxHashMap<String, fallow_types::extract::FileSplitFacts>,
+) -> Vec<CachedFileSplitFacts> {
+    let mut rows: Vec<CachedFileSplitFacts> = split_facts
+        .iter()
+        .map(|(path, facts)| CachedFileSplitFacts {
+            path: path.clone(),
+            facts: facts.clone(),
+        })
+        .collect();
+    rows.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    rows
 }
 
 fn sorted_branching(

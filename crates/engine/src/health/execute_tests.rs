@@ -53,6 +53,7 @@ fn make_fc(name: &str, cyclomatic: u16, cognitive: u16, line_count: u32) -> Func
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     }
 }
 
@@ -1141,6 +1142,7 @@ fn collect_findings_preserves_function_metadata() {
             react_prop_count: 0,
             source_hash: None,
             contributions: Vec::new(),
+            split_facts: None,
         }],
     )];
     let mut file_paths = FxHashMap::default();
@@ -1190,6 +1192,7 @@ fn merge_crap_findings_disambiguates_same_line_functions() {
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     };
     let inner = FunctionComplexity {
         name: "<arrow>".to_string(),
@@ -1206,6 +1209,7 @@ fn merge_crap_findings_disambiguates_same_line_functions() {
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     };
     let modules = vec![make_module(FileId(0), vec![inner.clone(), outer.clone()])];
     let mut file_paths: FxHashMap<FileId, &PathBuf> = FxHashMap::default();
@@ -1301,6 +1305,7 @@ fn merge_crap_findings_picks_outer_when_outer_exceeds() {
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     };
     let inner = FunctionComplexity {
         name: "<arrow>".to_string(),
@@ -1317,6 +1322,7 @@ fn merge_crap_findings_picks_outer_when_outer_exceeds() {
         react_prop_count: 0,
         source_hash: None,
         contributions: Vec::new(),
+        split_facts: None,
     };
     let modules = vec![make_module(FileId(0), vec![inner.clone(), outer.clone()])];
     let mut file_paths: FxHashMap<FileId, &PathBuf> = FxHashMap::default();

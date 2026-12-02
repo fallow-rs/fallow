@@ -196,6 +196,11 @@ pub struct FunctionComplexity {
     /// the two metrics accrue at different granularities). Always computed and
     /// cached; surfaced in JSON only behind `health --complexity-breakdown`.
     pub contributions: Vec<ComplexityContribution>,
+    /// Facts for the comparison of a function with its helpers across two
+    /// revisions. `None` for a callback, for a function that shares its name
+    /// with another function of the file, and for a synthetic unit.
+    #[serde(skip)]
+    pub split_facts: Option<Box<FunctionSplitFacts>>,
 }
 
 impl FunctionComplexity {
@@ -206,6 +211,116 @@ impl FunctionComplexity {
         match self.context_named {
             Some(kind) => kind.placeholder(),
             None => &self.name,
+        }
+    }
+}
+
+/// Facts about one function that stay comparable when code moves between the
+/// function and helpers in the same file.
+///
+/// A per-function complexity score falls when code moves into a helper, with
+/// or without a change to the code. These facts do not: they give the
+/// cognitive total with single-use helpers read inline, and the data that
+/// crosses the boundary of the function.
+///
+/// A function has these facts when it has a name of its own (a declaration
+/// name, a binding or a key that the function initializes directly) and no
+/// other such function in the file has the same name. References are matched
+/// by name, without scope analysis, in one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct FunctionSplitFacts {
+    /// Cognitive complexity of the function alone, without `PropCount` and
+    /// `HookDensity` increments (see [`FileBranching::cognitive`]).
+    pub cognitive: u16,
+    /// Cognitive complexity with the single-use helpers and the inline
+    /// callbacks of the function read inline. An increment that carries a
+    /// nesting penalty also gets the nesting depth of its call site.
+    ///
+    /// A helper is read inline when it has these facts, the file calls its
+    /// name one time, the file has no other reference to its name, its
+    /// declaration has no `export` keyword, and it is not on a call cycle. A
+    /// helper of a helper is read inline in the same way. A callback is read
+    /// inline when it is an argument of a call.
+    pub expanded_cognitive: u32,
+    /// Number of helpers that `expanded_cognitive` reads inline.
+    pub inlined_helpers: u16,
+    /// Number of calls of the function name in the file. A call `name()`
+    /// counts for a function declaration or a function binding, and a call
+    /// `this.name()` or `object.name()` counts for a class member or an
+    /// object property.
+    pub call_sites: u16,
+    /// The expanded total of the one caller of this function reads the
+    /// function inline.
+    pub single_use: bool,
+    /// The function assigns to a member of a parameter, calls a mutating
+    /// method on a parameter, or passes a parameter as the target of
+    /// `Object.assign`.
+    pub writes_to_argument: bool,
+    /// The function assigns to a binding that it does not declare, assigns to
+    /// a member of such a binding, or calls a mutating method on one.
+    pub writes_to_outer_binding: bool,
+    /// The function returns two or more distinct string or number literals.
+    pub status_code_return: bool,
+    /// Names of the functions with split facts that this function calls,
+    /// directly or from a nested function without a name of its own. Sorted
+    /// and unique.
+    pub callees: Vec<String>,
+}
+
+/// One function of a file with its split facts.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct SplitFunction {
+    /// Function name, equal to [`FunctionComplexity::name`].
+    pub name: String,
+    /// 1-based line number where the function starts.
+    pub line: u32,
+    /// Number of parameters (excluding TypeScript's `this` parameter).
+    pub parameters: u8,
+    /// The split facts of the function.
+    pub facts: FunctionSplitFacts,
+}
+
+/// The split facts of one file on one revision.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct FileSplitFacts {
+    /// The functions of the file that have split facts, in source order.
+    pub functions: Vec<SplitFunction>,
+    /// Names of the functions with a complexity finding over the cyclomatic
+    /// or the cognitive threshold. Sorted and unique.
+    pub over_limit: Vec<String>,
+}
+
+impl FileSplitFacts {
+    /// Collect the functions of one file that have split facts.
+    #[must_use]
+    pub fn from_units(units: &[FunctionComplexity]) -> Self {
+        let mut functions: Vec<SplitFunction> = units
+            .iter()
+            .filter_map(|unit| {
+                unit.split_facts.as_deref().map(|facts| SplitFunction {
+                    name: unit.name.clone(),
+                    line: unit.line,
+                    parameters: unit.param_count,
+                    facts: facts.clone(),
+                })
+            })
+            .collect();
+        // The script blocks of one component file are walked one by one, so
+        // a name that is unique in its block can repeat in the file.
+        let mut seen: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
+        for function in &functions {
+            *seen.entry(function.name.as_str()).or_insert(0) += 1;
+        }
+        let repeated: rustc_hash::FxHashSet<String> = seen
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        functions.retain(|function| !repeated.contains(&function.name));
+        functions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+        Self {
+            functions,
+            over_limit: Vec::new(),
         }
     }
 }
