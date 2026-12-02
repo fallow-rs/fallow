@@ -192,6 +192,8 @@ fn look_alike_same_origin_guards_still_fire() {
         "app/routes/unsafe-try-let-url.tsx",
         "app/routes/unsafe-try-const-out-of-scope.tsx",
         "app/routes/unsafe-catch-try-const.tsx",
+        "app/routes/unsafe-catch-param-shadow.tsx",
+        "app/routes/unsafe-href-type-import.tsx",
         "app/routes/unsafe-href-params.tsx",
         "app/routes/unsafe-href-dynamic.tsx",
         "app/routes/unsafe-href-local.tsx",

@@ -506,6 +506,20 @@ pub(super) fn same_origin_path_helper(
     }
     let statements = body.statements.as_slice();
     let (last, outer) = statements.split_last()?;
+    let (guarded, ret, catch_body) = match last {
+        Statement::ReturnStatement(ret) => (&[][..], &**ret, None),
+        Statement::TryStatement(try_stmt) if try_stmt.finalizer.is_none() => {
+            let handler = try_stmt.handler.as_ref()?;
+            let (Statement::ReturnStatement(ret), guarded) = try_stmt.block.body.split_last()?
+            else {
+                return None;
+            };
+            (guarded, &**ret, Some(handler.body.body.as_slice()))
+        }
+        _ => return None,
+    };
+    // The shape checks above reject most functions before the binding walk.
+    let url = same_origin_path_target(ret.argument.as_ref()?)?;
     let mut counter = BindingCounter::default();
     for statement in statements {
         counter.visit_statement(statement);
@@ -520,30 +534,14 @@ pub(super) fn same_origin_path_helper(
         params: &names,
         counter: &counter,
     };
-    if !fixed.prefix_exits_are_fixed(outer) {
+    // A `const` of the `try` block is out of scope in the `catch` block, so
+    // the `catch` block is checked before the `try` block records its consts.
+    if !fixed.prefix_exits_are_fixed(outer)
+        || catch_body.is_some_and(|body| !fixed.block_exits_with_fixed_path(body))
+        || !fixed.prefix_exits_are_fixed(guarded)
+    {
         return None;
     }
-    let (guarded, ret) = match last {
-        Statement::ReturnStatement(ret) => (&[][..], &**ret),
-        Statement::TryStatement(try_stmt) if try_stmt.finalizer.is_none() => {
-            // A `const` of the `try` block is out of scope in the `catch`
-            // block, so the `catch` block is checked first.
-            let handler = try_stmt.handler.as_ref()?;
-            if !fixed.block_exits_with_fixed_path(&handler.body.body) {
-                return None;
-            }
-            let (Statement::ReturnStatement(ret), guarded) = try_stmt.block.body.split_last()?
-            else {
-                return None;
-            };
-            if !fixed.prefix_exits_are_fixed(guarded) {
-                return None;
-            }
-            (guarded, &**ret)
-        }
-        _ => return None,
-    };
-    let url = same_origin_path_target(ret.argument.as_ref()?)?;
     let scan = scan_statements(outer.iter().chain(guarded), statements, &names);
     match &scan.validated.get(url)?.0 {
         OriginRef::Param(index, _) => Some(HelperOrigin::Argument(*index)),
