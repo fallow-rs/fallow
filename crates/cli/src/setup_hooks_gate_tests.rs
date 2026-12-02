@@ -2461,7 +2461,7 @@ fn gate_ignores_a_bare_repository_shape_in_the_session_tree() {
     init_repo(&repo);
     let gate = root.join("home/.claude/hooks/fallow-gate.sh");
     std::fs::create_dir_all(gate.parent().unwrap()).unwrap();
-    std::fs::write(&gate, super::render_gate_script(true, None)).unwrap();
+    std::fs::write(&gate, super::render_gate_script(true, None, false)).unwrap();
     let other = root.join("other");
     init_repo(&other);
     std::fs::write(other.join(STUB_FAIL_MARKER), "").unwrap();

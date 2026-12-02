@@ -21,7 +21,7 @@ pub(super) const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSI
 /// intentionally NOT substituted here.
 #[must_use]
 pub fn rendered_gate_script() -> String {
-    render_gate_script(false, None)
+    render_gate_script(false, None, false)
 }
 
 /// True when `script` is a gate script that fallow wrote.
@@ -39,13 +39,23 @@ pub fn is_user_scope_gate_script(script: &str) -> bool {
 const GATE_SCOPE_PLACEHOLDER: &str = "@@FALLOW_GATE_SCOPE@@";
 /// Marker for the absolute fallow path that a user-scope gate runs first.
 const GATE_BIN_PLACEHOLDER: &str = "@@FALLOW_GATE_BIN@@";
+/// Marker for the strict mode value that the install writes.
+const GATE_STRICT_PLACEHOLDER: &str = "@@FALLOW_GATE_STRICT@@";
+/// The line of a gate script that `--strict` wrote.
+const GATE_STRICT_ON_LINE: &str = "GATE_STRICT='1'";
+
+/// True when `script` is a gate script with strict mode on.
+pub fn is_strict_gate_script(script: &str) -> bool {
+    script.lines().any(|line| line == GATE_STRICT_ON_LINE)
+}
 
 /// Render the gate script for one install scope. A project-scope gate runs
 /// only the launcher of its install root or the fallow on PATH. A user-scope
 /// gate runs only `fallow_bin` (the fallow that installs it) or the fallow on
-/// PATH. Neither runs a launcher from the tree that it audits.
+/// PATH. Neither runs a launcher from the tree that it audits. A `strict`
+/// gate blocks a git write when it cannot run the audit.
 #[must_use]
-pub fn render_gate_script(user: bool, fallow_bin: Option<&str>) -> String {
+pub fn render_gate_script(user: bool, fallow_bin: Option<&str>, strict: bool) -> String {
     let bin = if user {
         fallow_bin
             .filter(|bin| is_recordable_path(bin))
@@ -60,6 +70,7 @@ pub fn render_gate_script(user: bool, fallow_bin: Option<&str>) -> String {
             if user { "user" } else { "project" },
         )
         .replace(GATE_BIN_PLACEHOLDER, bin)
+        .replace(GATE_STRICT_PLACEHOLDER, if strict { "1" } else { "" })
 }
 
 /// A path that fits in a single-quoted shell word on one line.

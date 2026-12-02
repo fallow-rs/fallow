@@ -389,7 +389,7 @@ fn user_scope_gate_never_runs_a_launcher_of_the_session_tree() {
     logging_stub(&base.join("bin/fallow"), "path", &log);
 
     let output = probe_gate(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &home.join(".claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -420,7 +420,7 @@ fn user_scope_gate_runs_the_recorded_fallow_first() {
     logging_stub(&session.join("node_modules/.bin/fallow"), "session", &log);
 
     let output = probe_gate(
-        &render_gate_script(true, recorded.to_str()),
+        &render_gate_script(true, recorded.to_str(), false),
         &base.join("home/.codex/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -512,7 +512,7 @@ fn gate_audits(command: &str) -> (bool, Option<i32>, String) {
     let input = serde_json::json!({ "cwd": project, "tool_input": { "command": command } });
 
     let output = probe_gate(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &project,
         &base.join("bin"),
@@ -659,7 +659,7 @@ fn gate_skips_relative_and_empty_path_entries() {
     logging_stub(&base.join("bin/fallow"), "path", &log);
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -694,7 +694,7 @@ fn gate_reads_a_large_escaped_hook_input_in_bounded_time() {
         "bcdefg".repeat(5_000)
     );
     reader_stub(&recorded, "recorded", &log, &long_command, &project);
-    let script = render_gate_script(true, recorded.to_str());
+    let script = render_gate_script(true, recorded.to_str(), false);
     let run = |input: &str| {
         let started = std::time::Instant::now();
         let output = probe_gate(
@@ -768,7 +768,7 @@ fn gate_runs_no_helper_from_a_package_or_relative_path_entry() {
     );
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -827,7 +827,7 @@ fn gate_runs_no_helper_from_a_path_entry_below_the_session_git_top() {
     );
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -899,7 +899,7 @@ fn gate_blocks_a_write_to_the_tree_of_the_only_trusted_fallow() {
     .to_string();
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -946,7 +946,7 @@ fn gate_runs_no_helper_from_the_tree_of_another_audit_root() {
     let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -994,7 +994,7 @@ fn gate_blocks_when_the_json_reader_lies_in_a_target_tree() {
     let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, tools.join("bin/fallow").to_str()),
+        &render_gate_script(true, tools.join("bin/fallow").to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!("{}:{}", base.join("bin").display(), sys.display()),
@@ -1043,7 +1043,7 @@ fn gate_skips_version_manager_shims() {
     );
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, base.join(".asdf/shims/fallow").to_str()),
+        &render_gate_script(true, base.join(".asdf/shims/fallow").to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -1088,7 +1088,7 @@ fn gate_skips_each_shim_directory_form() {
     let path = path.to_str().unwrap();
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         path,
@@ -1161,7 +1161,7 @@ fn gate_decodes_unicode_escapes_without_a_json_reader() {
     reader_stub(&base.join("bin/fallow"), "path", &log, "ls", &session);
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!("{}:{}", base.join("bin").display(), sys.display()),
@@ -1195,7 +1195,7 @@ fn gate_reads_a_large_input_with_the_recorded_fallow_before_jq() {
     let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, recorded.to_str()),
+        &render_gate_script(true, recorded.to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!("{}:/usr/bin:/bin", base.join("bin").display()),
@@ -1243,7 +1243,7 @@ fn gate_never_trusts_a_hook_input_reader_of_the_session_tree() {
         let input = format!(r#"{{"cwd":"{cwd}","tool_input":{{"command":"{command}"}}}}"#);
 
         let output = probe_gate_with_path(
-            &render_gate_script(true, None),
+            &render_gate_script(true, None, false),
             &base.join("home/.claude/hooks/fallow-gate.sh"),
             &process,
             &format!("{}:{}", session.join("bin").display(), sys.display()),
@@ -1426,7 +1426,7 @@ fn gate_excludes_every_cwd_tree_before_the_input_reader_runs() {
     );
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &process,
         &format!("{}:{}", session.join("bin").display(), sys.display()),
@@ -1462,7 +1462,7 @@ fn gate_keeps_the_user_tools_for_a_write_to_a_dotfiles_repository_at_home() {
     });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &home.join(".claude/hooks/fallow-gate.sh"),
         &session,
         &format!("{}:/usr/bin:/bin", home.join(".local/bin").display()),
@@ -1502,7 +1502,7 @@ fn gate_runs_the_recorded_fallow_when_a_target_holds_the_path_fallow() {
     });
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, recorded.to_str()),
+        &render_gate_script(true, recorded.to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -1549,7 +1549,7 @@ fn gate_skips_a_link_chain_through_a_shim() {
     );
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -1588,7 +1588,7 @@ fn gate_blocks_when_a_target_holds_the_only_jq() {
     });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!(
@@ -1641,7 +1641,7 @@ fn gate_runs_no_helper_from_a_target_tree_before_it_knows_the_targets() {
     });
 
     let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -1687,7 +1687,7 @@ fn gate_blocks_when_a_target_holds_the_jq_that_read_the_input() {
     let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!(
@@ -1739,7 +1739,7 @@ fn gate_blocks_when_a_jq_outside_the_targets_links_into_a_target() {
     let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, None),
+        &render_gate_script(true, None, false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!(
@@ -1788,7 +1788,7 @@ fn gate_uses_the_shell_reader_up_to_the_limit_of_the_bash_version() {
     });
 
     let output = probe_gate(
-        &render_gate_script(true, recorded.to_str()),
+        &render_gate_script(true, recorded.to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &base.join("bin"),
@@ -1840,7 +1840,7 @@ fn gate_drops_a_json_reader_in_the_tree_of_a_later_audit_root() {
     });
 
     let output = probe_gate_with_path(
-        &render_gate_script(true, recorded.to_str()),
+        &render_gate_script(true, recorded.to_str(), false),
         &base.join("home/.claude/hooks/fallow-gate.sh"),
         &session,
         &format!(
@@ -1879,7 +1879,7 @@ fn gate_reads_the_hook_input_from_a_socket() {
     logging_stub(&base.join("bin/fallow"), "path", &log);
     let script = base.join("home/.claude/hooks/fallow-gate.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    std::fs::write(&script, render_gate_script(true, None)).unwrap();
+    std::fs::write(&script, render_gate_script(true, None, false)).unwrap();
     let (mut writer, reader) = UnixStream::pair().unwrap();
 
     let child = std::process::Command::new("bash")
@@ -1965,6 +1965,56 @@ fn gate_strict_mode_blocks_when_no_launcher_exists() {
     }
 }
 
+/// A gate that `--strict` wrote blocks without the variable, and its block
+/// message names the install flag and the opt-out. A non-empty variable
+/// overrides the value of the script in both directions.
+#[test]
+fn gate_installed_with_strict_blocks_without_the_variable() {
+    let tmp = tempdir().unwrap();
+    let project = tmp.path();
+    let bin = project.join("empty-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    link_host_jq(&bin);
+    let run = |strict_script: bool, env: Option<&str>| {
+        let envs: Vec<(&str, &Path)> = env
+            .map(|value| ("FALLOW_GATE_STRICT", Path::new(value)))
+            .into_iter()
+            .collect();
+        probe_gate_with_path(
+            &render_gate_script(false, None, strict_script),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            project,
+            &format!("{}:/usr/bin:/bin", bin.display()),
+            br#"{"tool_input":{"command":"git commit -m test"}}"#,
+            &envs,
+        )
+    };
+
+    for env in [None, Some("")] {
+        let output = run(true, env);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{env:?}: {stderr}");
+        assert!(
+            stderr.contains("(this gate was installed with --strict)"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("set FALLOW_GATE_STRICT=0 to skip the audit instead"),
+            "{stderr}"
+        );
+    }
+
+    let output = run(true, Some("0"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("skipping audit"), "{stderr}");
+
+    let output = run(false, Some("1"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("(FALLOW_GATE_STRICT is set)"), "{stderr}");
+}
+
 /// Without a JSON reader the gate cannot read the audit report. Strict mode
 /// blocks a git write. A command with a write word that is not a git write
 /// reaches the classification and still passes.
@@ -2036,7 +2086,7 @@ fn gate_strict_mode_blocks_on_an_audit_runtime_error() {
     );
 
     assert!(
-        stderr.contains("unset FALLOW_GATE_STRICT for the first commit"),
+        stderr.contains("set FALLOW_GATE_STRICT=0 for the first commit"),
         "{stderr}"
     );
 

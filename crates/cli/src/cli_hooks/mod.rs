@@ -59,6 +59,17 @@ pub enum HooksCli {
         #[arg(long, help_heading = "Scope")]
         gitignore_claude: bool,
 
+        /// For `--target agent`: write strict mode into the gate script. The
+        /// gate then blocks a git commit or push when it cannot run the audit.
+        /// A reinstall without this flag keeps the value of the script.
+        #[arg(long, help_heading = "Gate", conflicts_with = "no_strict")]
+        strict: bool,
+
+        /// For `--target agent`: turn off the strict mode that `--strict`
+        /// wrote into the gate script.
+        #[arg(long, help_heading = "Gate")]
+        no_strict: bool,
+
         /// For `--target git`: run `fallow baselines prune` before the audit
         /// and stage the pruned baseline files. The hook skips the prune when
         /// the working tree has unstaged or untracked changes and for a commit
@@ -120,6 +131,8 @@ fn run_hooks_install(
         force,
         user,
         gitignore_claude,
+        strict,
+        no_strict,
         prune_baselines,
     } = install
     else {
@@ -128,9 +141,9 @@ fn run_hooks_install(
 
     match target {
         HooksTargetArg::Git => {
-            if agent.is_some() || user || gitignore_claude {
+            if agent.is_some() || user || gitignore_claude || strict || no_strict {
                 return emit_input_error(
-                    "--agent, --user, and --gitignore-claude are only valid with `fallow hooks install --target agent`",
+                    "--agent, --user, --gitignore-claude, --strict, and --no-strict are only valid with `fallow hooks install --target agent`",
                     output,
                 );
             }
@@ -158,6 +171,7 @@ fn run_hooks_install(
                     user,
                     home: None,
                     gitignore_claude,
+                    strict: setup_hooks::strict_choice(strict, no_strict),
                     uninstall: false,
                 },
                 "fallow hooks install --target agent",
@@ -206,9 +220,40 @@ fn run_hooks_uninstall(
                 user,
                 home: None,
                 gitignore_claude: false,
+                strict: None,
                 uninstall: true,
             },
             "fallow hooks uninstall --target agent",
         ),
     }
+}
+
+/// Handle the deprecated `fallow setup-hooks` command.
+pub fn run_setup_hooks_command(command: &crate::cli_args::Command, root: &Path) -> ExitCode {
+    let crate::cli_args::Command::SetupHooks {
+        agent,
+        dry_run,
+        force,
+        user,
+        gitignore_claude,
+        uninstall,
+    } = command
+    else {
+        unreachable!("setup-hooks dispatcher only handles setup-hooks commands");
+    };
+
+    eprintln!(
+        "warning: `fallow setup-hooks` is deprecated and will be removed in the next major; use `fallow agent install` or `fallow hooks install --target agent`."
+    );
+    setup_hooks::run_setup_hooks(&setup_hooks::SetupHooksOptions {
+        root,
+        agent: *agent,
+        dry_run: *dry_run,
+        force: *force,
+        user: *user,
+        home: None,
+        gitignore_claude: *gitignore_claude,
+        strict: None,
+        uninstall: *uninstall,
+    })
 }

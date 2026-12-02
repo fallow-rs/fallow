@@ -36,6 +36,7 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
         user: ctx.user,
         home: ctx.home.as_deref(),
         gitignore_claude: ctx.gitignore_claude,
+        strict: ctx.strict,
         uninstall: ctx.mode == Mode::Uninstall,
     };
     match symlinked_hook_target(&opts, ctx.mode) {

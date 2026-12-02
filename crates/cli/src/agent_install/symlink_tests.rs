@@ -16,6 +16,7 @@ fn ctx(root: &Path, mode: Mode) -> Ctx {
         force: false,
         approve: false,
         gitignore_claude: false,
+        strict: None,
         mode,
     }
 }

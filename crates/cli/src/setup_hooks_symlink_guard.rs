@@ -128,6 +128,7 @@ mod tests {
             user: false,
             home: None,
             gitignore_claude: false,
+            strict: None,
             uninstall: false,
         }
     }

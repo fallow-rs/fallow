@@ -220,6 +220,46 @@ fn install_dry_run_names_the_apply_command() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `--strict` writes strict mode into the gate script, and the apply command
+/// of a dry run repeats it.
+#[test]
+fn install_strict_writes_strict_mode_into_the_gate() {
+    let dir = agent_temp_dir("strict");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let args = [
+        "install",
+        "--harness",
+        "codex",
+        "--without",
+        "mcp",
+        "--strict",
+    ];
+
+    let dry = run_agent(&dir, &home, &[&args[..], &["--dry-run"]].concat());
+    assert_eq!(dry.code, 0, "stderr: {}", dry.stderr);
+    let json = crate::common::parse_json(&dry);
+    let command = json["next_actions"][0]["command"].as_str().unwrap();
+    assert!(
+        command.starts_with("fallow agent install --harness codex --without mcp --strict "),
+        "{command}"
+    );
+
+    let install = run_agent(&dir, &home, &args);
+    assert_eq!(install.code, 0, "stderr: {}", install.stderr);
+    let script = fs::read_to_string(dir.join(".codex/hooks/fallow-gate.sh")).unwrap();
+    assert!(script.lines().any(|line| line == "GATE_STRICT='1'"));
+
+    let refused = run_agent(&dir, &home, &["install", "--without", "hooks", "--strict"]);
+    assert_eq!(refused.code, 2, "stdout: {}", refused.stdout);
+    assert!(
+        refused.stdout.contains("remove --without hooks"),
+        "{}",
+        refused.stdout
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A harness that only the session environment detects is repeated as
 /// `--harness`. The person who runs the command in a plain shell must get the
 /// same plan as the dry run.

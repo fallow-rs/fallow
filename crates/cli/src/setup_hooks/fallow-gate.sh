@@ -12,6 +12,8 @@ set -euo pipefail
 # Runtime errors fail open with a stderr notice so skips stay visible.
 # Set FALLOW_GATE_STRICT=1 to block a git commit or push (exit 2) when the
 # gate cannot run the audit. The values 0, false, no and off keep the default.
+# An install with --strict turns on strict mode in this script (GATE_STRICT
+# below). A non-empty FALLOW_GATE_STRICT overrides the value of the script.
 # Set FALLOW_GATE_DEBUG=1 to also log when a command is skipped because it is
 # not classified as a git commit or push.
 #
@@ -70,6 +72,9 @@ GATE_NL=$'\n'
 GATE_TMP_FIX="check that TMPDIR names a directory that the gate can write."
 # Becomes 1 when the gate knows that the command is a git commit or push.
 GIT_WRITE=0
+# 1 when `fallow agent install --strict` wrote this script. A team commits
+# the script, so strict mode applies to each user of the repository.
+GATE_STRICT='@@FALLOW_GATE_STRICT@@'
 
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
 # 3.2 needs time that grows with the square of the length for one
@@ -94,7 +99,11 @@ gate_replace() {
 # Ends the gate when it cannot run the audit of a git write. $1 names the
 # cause and $2 the fix. Strict mode blocks, the default skips the audit.
 gate_skip_audit() {
-  local strict="${FALLOW_GATE_STRICT:-}"
+  local strict="${FALLOW_GATE_STRICT:-}" source="FALLOW_GATE_STRICT is set"
+  if [ -z "$strict" ]; then
+    strict="$GATE_STRICT"
+    source="this gate was installed with --strict"
+  fi
   shopt -s nocasematch
   case "$strict" in
     "" | 0 | false | no | off) strict="" ;;
@@ -102,8 +111,9 @@ gate_skip_audit() {
   shopt -u nocasematch
   if [ -n "$strict" ]; then
     {
-      echo "fallow-gate: blocked: $1, so the audit cannot run (FALLOW_GATE_STRICT is set)."
+      echo "fallow-gate: blocked: $1, so the audit cannot run ($source)."
       echo "fallow-gate: $2"
+      echo "fallow-gate: set FALLOW_GATE_STRICT=0 to skip the audit instead."
     } >&2
     exit 2
   fi
@@ -2246,9 +2256,9 @@ run_audit() {
 
   if [ "$STATUS" -eq 2 ] || [ "$IS_ERROR" = "true" ]; then
     if [ -n "$MSG" ]; then
-      gate_skip_audit "fallow audit runtime error ($MSG)" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: unset FALLOW_GATE_STRICT for the first commit."
+      gate_skip_audit "fallow audit runtime error ($MSG)" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
     fi
-    gate_skip_audit "fallow audit runtime error" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: unset FALLOW_GATE_STRICT for the first commit."
+    gate_skip_audit "fallow audit runtime error" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
   fi
 
   if [ "$STATUS" -ne 0 ]; then

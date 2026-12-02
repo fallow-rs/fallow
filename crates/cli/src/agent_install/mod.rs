@@ -329,6 +329,8 @@ pub struct AgentInstallOptions<'a> {
     pub force: bool,
     pub approve: bool,
     pub gitignore_claude: bool,
+    /// See [`crate::setup_hooks::SetupHooksOptions::strict`].
+    pub strict: Option<bool>,
 }
 
 /// Options for `fallow agent uninstall`.
@@ -350,6 +352,7 @@ pub struct Ctx {
     pub force: bool,
     pub approve: bool,
     pub gitignore_claude: bool,
+    pub strict: Option<bool>,
     pub mode: Mode,
 }
 
@@ -463,6 +466,7 @@ pub fn run_agent_install(
         force: opts.force,
         approve: opts.approve,
         gitignore_claude: opts.gitignore_claude,
+        strict: opts.strict,
         mode: Mode::Install,
     };
     let skip = |step: Step| opts.without.contains(&step);
@@ -555,6 +559,7 @@ pub fn run_agent_uninstall(
         force: opts.force,
         approve: false,
         gitignore_claude: false,
+        strict: None,
         mode: Mode::Uninstall,
     };
 
@@ -630,6 +635,11 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
         if set {
             words.push(flag.into());
         }
+    }
+    match opts.strict {
+        Some(true) => words.push("--strict".into()),
+        Some(false) => words.push("--no-strict".into()),
+        None => {}
     }
     let mut command = words.join(" ");
     if opts.root_explicit {

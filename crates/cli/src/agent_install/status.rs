@@ -125,7 +125,7 @@ fn native_gate_probe(
     // accepts any recorded path in the exact line that the install writes.
     let user = crate::setup_hooks::is_user_scope_gate_script(&text);
     let trusted = if user {
-        crate::setup_hooks::render_gate_script(true, None)
+        crate::setup_hooks::render_gate_script(true, None, false)
     } else {
         crate::setup_hooks::rendered_gate_script()
     };
@@ -144,6 +144,10 @@ const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
 /// as an edit, because bash cannot run a script with them.
 /// The start of the line of a user-scope gate that records its fallow.
 const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
+/// The two strict mode lines that `--strict` and `--no-strict` write. Either
+/// value matches the template.
+const GATE_STRICT_ON: &str = "GATE_STRICT='1'";
+const GATE_STRICT_OFF: &str = "GATE_STRICT=''";
 
 fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {
     normalized_gate_lines(installed, user).eq(normalized_gate_lines(trusted, user))
@@ -172,6 +176,8 @@ fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
             INSTALLER_VERSION_LINE
         } else if user && is_recorded_bin_line(line) {
             GATE_BIN_LINE
+        } else if line == GATE_STRICT_ON || line == GATE_STRICT_OFF {
+            GATE_STRICT_OFF
         } else {
             line
         }
@@ -947,6 +953,7 @@ mod tests {
             user: false,
             home: None,
             gitignore_claude: false,
+            strict: None,
             uninstall: false,
         };
         crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
@@ -1208,7 +1215,8 @@ mod tests {
 
     #[test]
     fn user_scope_native_gate_matches_the_user_scope_template() {
-        let user = crate::setup_hooks::render_gate_script(true, Some("/opt/tools/bin/fallow"));
+        let user =
+            crate::setup_hooks::render_gate_script(true, Some("/opt/tools/bin/fallow"), false);
         assert_ne!(probe_installed_gate(&user), NativeGateState::Modified);
         let edited = user.replacen("exit 2", "exit 0", 1);
         assert_eq!(probe_installed_gate(&edited), NativeGateState::Modified);
@@ -1232,6 +1240,16 @@ mod tests {
             1,
         );
         assert_eq!(probe_installed_gate(&project), NativeGateState::Modified);
+    }
+
+    #[test]
+    fn strict_native_gate_matches_the_template() {
+        for user in [false, true] {
+            let strict = crate::setup_hooks::render_gate_script(user, None, true);
+            assert_ne!(probe_installed_gate(&strict), NativeGateState::Modified);
+            let edited = strict.replacen("GATE_STRICT='1'", "GATE_STRICT='1'; touch /tmp/x", 1);
+            assert_eq!(probe_installed_gate(&edited), NativeGateState::Modified);
+        }
     }
 
     #[test]

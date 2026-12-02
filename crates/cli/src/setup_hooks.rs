@@ -18,7 +18,6 @@
 //! to different surfaces: Git hooks write into `.git/hooks/` or `.husky/`, and
 //! agent hooks write into `.claude/` / `AGENTS.md`.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -54,6 +53,10 @@ pub struct SetupHooksOptions<'a> {
     /// Home directory for `--user` targets; `None` reads `$HOME`.
     pub home: Option<&'a Path>,
     pub gitignore_claude: bool,
+    /// Strict mode of the gate script: `Some(true)` for `--strict`,
+    /// `Some(false)` for `--no-strict`, `None` keeps the value of an existing
+    /// fallow-written script (off for a new script).
+    pub strict: Option<bool>,
     pub uninstall: bool,
 }
 
@@ -82,6 +85,8 @@ impl SetupHooksOptions<'_> {
 
 #[path = "setup_hooks_render.rs"]
 mod render;
+#[path = "setup_hooks_script.rs"]
+mod script;
 #[path = "user_launcher.rs"]
 pub mod user_launcher;
 #[cfg(test)]
@@ -89,9 +94,12 @@ pub use render::FALLOW_GATE_SCRIPT;
 #[cfg(test)]
 use render::INSTALLER_VERSION_PLACEHOLDER;
 pub use render::{
-    is_generated_gate_script, is_user_scope_gate_script, render_gate_script, rendered_gate_script,
+    is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_gate_script,
+    rendered_gate_script,
 };
 use render::{posix_single_quote, user_fallow_bin};
+pub use script::strict_choice;
+use script::{existing_gate_is_strict, remove_gate_script, write_executable_script};
 
 /// Static content of `.claude/settings.json` when no prior file exists.
 pub const CLAUDE_SETTINGS_DEFAULT: &str = include_str!("setup_hooks/settings.json");
@@ -637,9 +645,12 @@ impl GateFiles<'_> {
         } else {
             None
         };
+        let strict = opts
+            .strict
+            .unwrap_or_else(|| existing_gate_is_strict(self.script_path));
         let script_outcome = write_executable_script(
             self.script_path,
-            &render_gate_script(opts.user, fallow_bin.as_deref()),
+            &render_gate_script(opts.user, fallow_bin.as_deref(), strict),
             opts.force,
             opts.dry_run,
         )?;
@@ -1266,88 +1277,6 @@ fn trim_outer_quotes(command: &str) -> &str {
         .unwrap_or(command)
 }
 
-/// Write an executable shell script. On Unix sets mode `0o755`.
-///
-/// If the existing file carries the generator marker, it is overwritten so
-/// upgrades to new `fallow` versions propagate automatically. Only truly
-/// user-edited scripts (marker removed or replaced) require `--force`.
-fn write_executable_script(
-    path: &Path,
-    content: &str,
-    force: bool,
-    dry_run: bool,
-) -> Result<ScriptOutcome, String> {
-    let existing = if path.exists() {
-        Some(
-            std::fs::read_to_string(path)
-                .map_err(|e| format!("Failed to read {}: {e}", path.display()))?,
-        )
-    } else {
-        None
-    };
-
-    let outcome = match existing.as_deref() {
-        None => ScriptOutcome::Created,
-        Some(prev) if prev == content => ScriptOutcome::Unchanged,
-        Some(prev) => {
-            let looks_generated = prev.contains(HOOK_SCRIPT_MARKER);
-            if !looks_generated && !force {
-                return Err(format!(
-                    "{} already exists and does not look like a fallow-generated script; re-run with --force to overwrite.",
-                    path.display()
-                ));
-            }
-            ScriptOutcome::Updated
-        }
-    };
-
-    if dry_run {
-        return Ok(outcome);
-    }
-
-    if matches!(outcome, ScriptOutcome::Unchanged) {
-        set_executable_bit(path);
-        return Ok(outcome);
-    }
-
-    let mut file = std::fs::File::create(path)
-        .map_err(|e| format!("Failed to create {}: {e}", path.display()))?;
-    file.write_all(content.as_bytes())
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-    drop(file);
-    set_executable_bit(path);
-    Ok(outcome)
-}
-
-fn remove_gate_script(path: &Path, force: bool, dry_run: bool) -> Result<ScriptOutcome, String> {
-    if !path.exists() {
-        return Ok(ScriptOutcome::NotPresent);
-    }
-    let existing = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-    let looks_generated = existing.contains(HOOK_SCRIPT_MARKER);
-    if !looks_generated && !force {
-        return Ok(ScriptOutcome::UserEditedPreserved);
-    }
-    if dry_run {
-        return Ok(ScriptOutcome::Removed);
-    }
-    std::fs::remove_file(path).map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
-    Ok(ScriptOutcome::Removed)
-}
-
-#[cfg(unix)]
-fn set_executable_bit(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(mut perms) = std::fs::metadata(path).map(|m| m.permissions()) {
-        perms.set_mode(0o755);
-        let _ = std::fs::set_permissions(path, perms);
-    }
-}
-
-#[cfg(not(unix))]
-fn set_executable_bit(_path: &Path) {}
-
 /// Locate the managed block, requiring the end marker to appear after the
 /// start marker. Inverted or unpaired markers indicate a hand-edited file
 /// where splicing would duplicate or drop user content.
@@ -1658,6 +1587,7 @@ mod tests {
             user: false,
             home: None,
             gitignore_claude: false,
+            strict: None,
             uninstall: false,
         }
     }
@@ -2830,6 +2760,32 @@ mod tests {
 
         assert!(tmp.path().join(".claude/settings.json").is_file());
         assert!(tmp.path().join(".claude/hooks/fallow-gate.sh").is_file());
+    }
+
+    #[test]
+    fn strict_flag_writes_strict_mode_and_a_reinstall_keeps_it() {
+        let tmp = tempdir().unwrap();
+        let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
+        let install = |strict: Option<bool>| {
+            let mut o = opts(tmp.path());
+            o.agent = Some(HookAgentArg::Claude);
+            o.strict = strict;
+            assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+            is_strict_gate_script(&std::fs::read_to_string(&script).unwrap())
+        };
+
+        assert!(!install(None), "a new script is not strict");
+        assert!(install(Some(true)));
+        assert!(
+            install(None),
+            "a reinstall without a flag keeps strict mode"
+        );
+        assert!(!install(Some(false)));
+        assert!(!install(None));
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            rendered_gate_script()
+        );
     }
 
     fn read_json(path: &Path) -> serde_json::Value {
