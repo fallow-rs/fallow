@@ -185,3 +185,57 @@ import "/custom.css";
 "#;
     assert!(urls("Page.astro", source).is_empty());
 }
+
+#[test]
+fn vue_markup_expression_template_link_is_a_runtime_url() {
+    let source = r#"<script setup lang="ts">
+import { html } from "lit";
+</script>
+<template><div>{{ html`<link rel="stylesheet" href="/expr.css" />` }}</div></template>
+"#;
+    assert_eq!(urls("App.vue", source), ["/expr.css"]);
+}
+
+#[test]
+fn astro_markup_expression_template_link_is_a_runtime_url() {
+    let source = r#"---
+import { html } from "lit";
+---
+<div>{html`<link rel="stylesheet" href="/expr.css" />`}</div>
+"#;
+    assert_eq!(urls("Page.astro", source), ["/expr.css"]);
+}
+
+#[test]
+fn astro_frontmatter_and_markup_expression_link_the_same_url() {
+    let source = r#"---
+import { html } from "lit";
+const head = html`<link rel="stylesheet" href="/custom.css" />`;
+---
+<div>{html`<link rel="stylesheet" href="/custom.css" />`}</div>
+"#;
+    assert_eq!(urls("Page.astro", source), ["/custom.css"]);
+}
+
+#[test]
+fn sfc_style_import_of_the_same_url_keeps_the_report() {
+    let source = r#"<script setup lang="ts">
+import { html } from "lit";
+const head = html`<link rel="stylesheet" href="/custom.css" />`;
+</script>
+<style>
+@import "/custom.css";
+</style>
+"#;
+    assert!(urls("App.vue", source).is_empty());
+}
+
+#[test]
+fn sfc_same_template_link_twice_is_a_runtime_url() {
+    let source = r#"<script setup lang="ts">
+import { html } from "lit";
+const head = html`<link rel="stylesheet" href="/a.css" /><link rel="stylesheet" href="/a.css" />`;
+</script>
+"#;
+    assert_eq!(urls("App.vue", source), ["/a.css"]);
+}

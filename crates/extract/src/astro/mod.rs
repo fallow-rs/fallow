@@ -397,6 +397,7 @@ fn extend_template_expression_usage(
     template_offset: usize,
     regions: &[(usize, usize)],
     context: &TemplateRegionContext,
+    html_template_assets: &mut Vec<(String, crate::html::AssetRefKind)>,
 ) -> Vec<(usize, usize)> {
     let mut parsed_regions = Vec::with_capacity(regions.len());
     if regions.is_empty() {
@@ -451,7 +452,8 @@ fn extend_template_expression_usage(
         region_extractors.push(extractor);
         parsed_regions.push((start, end));
     }
-    for extractor in region_extractors {
+    for mut extractor in region_extractors {
+        html_template_assets.append(&mut extractor.take_html_template_assets());
         extractor.merge_into(info);
     }
     extend_member_accesses(info, accesses);
@@ -731,6 +733,9 @@ pub(crate) fn parse_astro_to_module_with_mode(
     // Capture the frontmatter facts that the template regions read before
     // `into_module_info` consumes the extractor (issue #1713).
     let region_context = TemplateRegionContext::from_frontmatter(&extractor);
+    // The list needs the imports of the markup expressions too, so it is
+    // computed after the expression pass below.
+    let mut html_template_assets = extractor.take_html_template_assets();
 
     let mut info = extractor.into_module_info(file_id, content_hash, parsed_suppressions);
     degradation.apply_to(&mut info);
@@ -760,7 +765,10 @@ pub(crate) fn parse_astro_to_module_with_mode(
         template_offset,
         &collect_template_expression_regions(template, &masked),
         &region_context,
+        &mut html_template_assets,
     );
+    info.runtime_stylesheet_urls =
+        crate::html::runtime_stylesheet_urls_of_links(&html_template_assets, &info.imports);
     // Every mention the two passes above did not classify keeps its binding on
     // the mark-all path (issue #2355), in the markup and in the frontmatter.
     extend_unexplained_template_mentions(&mut info, template, &masked, parsed_regions);
