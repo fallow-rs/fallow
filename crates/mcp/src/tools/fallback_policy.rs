@@ -133,6 +133,13 @@ mod tests {
                     source.contains("requires_cli_fallback"),
                     "{file_name} must gate subprocess execution behind requires_cli_fallback"
                 );
+                // A typed route can refuse a config that only the CLI applies
+                // (a type-aware layer, a config baseline). The tool must then
+                // run the CLI instead of returning the refusal as an error.
+                assert!(
+                    source.contains("typed_tool_result") || source.contains("typed_api_value"),
+                    "{file_name} must fall back on a typed refusal through typed_tool_result or typed_api_value"
+                );
                 continue;
             }
 
