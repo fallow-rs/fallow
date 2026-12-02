@@ -957,6 +957,7 @@ fn apply_partial_preserves_type_only_default() {
 fn cap_semantic_refinable_lowers_only_listed_error_rules() {
     let mut all_error = RulesConfig {
         private_type_leaks: Severity::Error,
+        test_only_exports: Severity::Error,
         ..RulesConfig::default()
     };
     let mut capped = all_error.clone();
@@ -970,6 +971,7 @@ fn cap_semantic_refinable_lowers_only_listed_error_rules() {
     capped.unused_exports = Severity::Error;
     capped.unused_types = Severity::Error;
     capped.unused_class_members = Severity::Error;
+    capped.test_only_exports = all_error.test_only_exports;
     capped.private_type_leaks = all_error.private_type_leaks;
     assert_eq!(
         serde_json::to_value(&capped).unwrap(),
@@ -989,9 +991,11 @@ fn cap_semantic_refinable_lowers_partial_overrides() {
         unused_exports: Some(Severity::Off),
         unused_files: Some(Severity::Error),
         private_type_leaks: Some(Severity::Error),
+        test_only_exports: Some(Severity::Error),
         ..PartialRulesConfig::default()
     };
     partial.cap_semantic_refinable_at_warn();
+    assert_eq!(partial.test_only_exports, Some(Severity::Warn));
     assert_eq!(partial.unused_class_members, Some(Severity::Warn));
     assert_eq!(partial.private_type_leaks, Some(Severity::Warn));
     assert_eq!(partial.unused_exports, Some(Severity::Off));
@@ -1013,8 +1017,14 @@ fn private_type_leaks_are_refinable_but_not_symbol_use() {
         unused_exports: Severity::Off,
         unused_types: Severity::Off,
         unused_class_members: Severity::Off,
+        test_only_exports: Severity::Off,
         private_type_leaks: Severity::Error,
         ..RulesConfig::default()
     };
     assert!(!any_symbol_use_rule_active(&only_leaks));
+    let only_test_only = RulesConfig {
+        test_only_exports: Severity::Warn,
+        ..only_leaks
+    };
+    assert!(any_symbol_use_rule_active(&only_test_only));
 }

@@ -42,7 +42,9 @@ pub struct ExportTrace {
     pub file_reachable: bool,
     /// Whether the file is an entry point.
     pub is_entry_point: bool,
-    /// Whether the export is considered used.
+    /// Whether the export is considered used. With type-aware analysis, a
+    /// checker-backed read in a reachable file also sets it, and then
+    /// `direct_references` can be empty. `reason` names that source.
     pub is_used: bool,
     /// Files that reference this export directly.
     pub direct_references: Vec<ExportReference>,

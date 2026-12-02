@@ -906,11 +906,13 @@ pub fn is_opt_in_kind(kind: IssueKind) -> bool {
 
 /// The finding kinds that the symbol-use query of the type-aware pass can
 /// disprove: the query removes a syntactic finding of these kinds when the
-/// checker finds a use.
-pub const SYMBOL_USE_REFINABLE_KINDS: [IssueKind; 3] = [
+/// checker finds a use. For a `test-only-export` finding, only a use in a
+/// reachable file that is not test-side counts.
+pub const SYMBOL_USE_REFINABLE_KINDS: [IssueKind; 4] = [
     IssueKind::UnusedExport,
     IssueKind::UnusedType,
     IssueKind::UnusedClassMember,
+    IssueKind::TestOnlyExport,
 ];
 
 /// The finding kinds that the type-aware pass can disprove.
@@ -919,10 +921,11 @@ pub const SYMBOL_USE_REFINABLE_KINDS: [IssueKind; 3] = [
 /// leaks: the API-surface query keeps only the leak candidates that the
 /// checker confirms. A run without the pass reports a superset of these
 /// findings.
-pub const SEMANTIC_REFINABLE_KINDS: [IssueKind; 4] = [
+pub const SEMANTIC_REFINABLE_KINDS: [IssueKind; 5] = [
     SYMBOL_USE_REFINABLE_KINDS[0],
     SYMBOL_USE_REFINABLE_KINDS[1],
     SYMBOL_USE_REFINABLE_KINDS[2],
+    SYMBOL_USE_REFINABLE_KINDS[3],
     IssueKind::PrivateTypeLeak,
 ];
 
@@ -951,6 +954,7 @@ impl RulesConfig {
                 IssueKind::UnusedExport => &mut self.unused_exports,
                 IssueKind::UnusedType => &mut self.unused_types,
                 IssueKind::UnusedClassMember => &mut self.unused_class_members,
+                IssueKind::TestOnlyExport => &mut self.test_only_exports,
                 IssueKind::PrivateTypeLeak => &mut self.private_type_leaks,
                 _ => continue,
             };
@@ -967,6 +971,7 @@ impl PartialRulesConfig {
                 IssueKind::UnusedExport => &mut self.unused_exports,
                 IssueKind::UnusedType => &mut self.unused_types,
                 IssueKind::UnusedClassMember => &mut self.unused_class_members,
+                IssueKind::TestOnlyExport => &mut self.test_only_exports,
                 IssueKind::PrivateTypeLeak => &mut self.private_type_leaks,
                 _ => continue,
             };
