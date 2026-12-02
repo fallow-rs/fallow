@@ -65,15 +65,18 @@
 //! parent's subtree.
 
 use fallow_config::{
-    CompiledIgnoreDependencyOverrideRule, PackageJson, PnpmOverrideData, ResolvedConfig,
+    CompiledIgnoreDependencyOverrideRule, PackageJson, PnpmOverrideData, ResolvedConfig, Severity,
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo, append_workspace_diagnostics,
     override_misconfig_reason as parser_misconfig_reason, parse_bun_package_json_resolutions,
     parse_npm_package_json_overrides, parse_pnpm_package_json_overrides,
     parse_pnpm_workspace_overrides, record_workspace_diagnostics, yaml,
 };
+use fallow_types::output_dead_code::{
+    MisconfiguredDependencyOverrideFinding, UnusedDependencyOverrideFinding,
+};
 use fallow_types::results::{
-    DependencyOverrideMisconfigReason, DependencyOverrideSource, MisconfiguredDependencyOverride,
-    UnusedDependencyOverride,
+    AnalysisResults, DependencyOverrideMisconfigReason, DependencyOverrideSource,
+    MisconfiguredDependencyOverride, UnusedDependencyOverride,
 };
 use rustc_hash::FxHashSet;
 
@@ -152,6 +155,36 @@ pub struct PnpmOverrideState {
     /// finding, chosen from the root `package.json` `packageManager` field
     /// first and the lockfiles present at the root as fallback.
     transitive_hint: &'static str,
+}
+
+/// Fill the unused and misconfigured dependency override findings when their
+/// rules are on.
+pub(super) fn populate_pnpm_override_findings(
+    config: &ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+    results: &mut AnalysisResults,
+) {
+    let need_unused = config.rules.unused_dependency_overrides != Severity::Off;
+    let need_misconfigured = config.rules.misconfigured_dependency_overrides != Severity::Off;
+    let Some(state) = ((need_unused || need_misconfigured)
+        .then(|| gather_pnpm_override_state(config, workspaces)))
+    .flatten() else {
+        return;
+    };
+
+    if need_unused {
+        results.unused_dependency_overrides = find_unused_dependency_overrides(&state, config)
+            .into_iter()
+            .map(UnusedDependencyOverrideFinding::with_actions)
+            .collect();
+    }
+    if need_misconfigured {
+        results.misconfigured_dependency_overrides =
+            find_misconfigured_dependency_overrides(&state, config)
+                .into_iter()
+                .map(MisconfiguredDependencyOverrideFinding::with_actions)
+                .collect();
+    }
 }
 
 /// Read every override source and walk workspace `package.json` files to

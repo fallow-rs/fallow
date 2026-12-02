@@ -81,17 +81,19 @@ pub(super) fn read_manifest_in(
     scope: Option<&std::path::Path>,
     path: &std::path::Path,
 ) -> Result<String, String> {
-    if path.symlink_metadata().is_ok() && !manifest_location_allowed(scope, path) {
-        return Err(format!(
-            "refusing to read {}: it resolves to a location outside its package",
-            path.display()
-        ));
-    }
-    fallow_types::read_guard::read_to_string_bounded(
-        path,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .map_err(|e| e.to_string())
+    crate::manifest_pass::read_kept(scope, path, || {
+        if path.symlink_metadata().is_ok() && !manifest_location_allowed(scope, path) {
+            return Err(format!(
+                "refusing to read {}: it resolves to a location outside its package",
+                path.display()
+            ));
+        }
+        fallow_types::read_guard::read_to_string_bounded(
+            path,
+            fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .map_err(|e| e.to_string())
+    })
 }
 
 /// Whether the manifest at `path` resolves to an allowed place. A relative

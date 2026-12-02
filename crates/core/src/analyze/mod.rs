@@ -94,19 +94,18 @@ use fallow_types::output_dead_code::{
     BoundaryCallViolationFinding, BoundaryCoverageViolationFinding, BoundaryViolationFinding,
     CircularDependencyFinding, DeprecatedExportInUseFinding, DevDependencyInProductionFinding,
     DuplicateExportAliasFinding, DuplicateExportFinding, DynamicSegmentNameConflictFinding,
-    EmptyCatalogGroupFinding, InvalidClientExportFinding, MisconfiguredDependencyOverrideFinding,
-    MisplacedDirectiveFinding, MixedClientServerBarrelFinding, PackageCycleFinding,
-    PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    RouteCollisionFinding, TestOnlyDependencyFinding, TypeOnlyDependencyFinding,
-    UnlistedDependencyFinding, UnproducedCatchTagFinding, UnprovidedInjectFinding,
-    UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding, UnresolvedImportFinding,
-    UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
-    UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
-    UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
-    UnusedEffectLayerFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
-    UnusedTaggedErrorFinding,
+    EmptyCatalogGroupFinding, InvalidClientExportFinding, MisplacedDirectiveFinding,
+    MixedClientServerBarrelFinding, PackageCycleFinding, PolicyViolationFinding,
+    PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding, RouteCollisionFinding,
+    TestOnlyDependencyFinding, TypeOnlyDependencyFinding, UnlistedDependencyFinding,
+    UnproducedCatchTagFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
+    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
+    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
+    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
+    UnusedDevDependencyFinding, UnusedEffectLayerFinding, UnusedEnumMemberFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedStoreMemberFinding,
+    UnusedSvelteEventFinding, UnusedTaggedErrorFinding,
 };
 
 use crate::results::{
@@ -150,10 +149,7 @@ use unused_deps::{
 use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
 use unused_files::find_unused_file_scan;
 use unused_load_data_key::find_unused_load_data_keys;
-use unused_overrides::{
-    find_misconfigured_dependency_overrides, find_unused_dependency_overrides,
-    gather_pnpm_override_state,
-};
+use unused_overrides::populate_pnpm_override_findings;
 use unused_server_action::reclassify_unused_server_actions;
 use unused_svelte_event::find_unused_svelte_events;
 use unused_type_findings::populate_unused_type_findings;
@@ -669,6 +665,9 @@ pub(crate) fn find_dead_code_full(
     excluded: &FxHashSet<FileId>,
 ) -> AnalysisResults {
     let _span = tracing::info_span!("find_dead_code").entered();
+    // The detectors read each workspace manifest many times. The guard keeps
+    // the text of each manifest for this pass, so each one is read once.
+    let _manifest_reads = fallow_config::begin_manifest_read_pass();
 
     // Drop analysis-stage diagnostics from a previous pass (watch-mode rerun,
     // engine-session rerun) BEFORE the detectors re-record this pass's, so a
@@ -1838,34 +1837,6 @@ fn populate_pnpm_catalog_findings(
         .into_iter()
         .map(UnresolvedCatalogReferenceFinding::with_actions)
         .collect();
-    }
-}
-
-fn populate_pnpm_override_findings(
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    results: &mut AnalysisResults,
-) {
-    let need_unused = config.rules.unused_dependency_overrides != Severity::Off;
-    let need_misconfigured = config.rules.misconfigured_dependency_overrides != Severity::Off;
-    let Some(state) = ((need_unused || need_misconfigured)
-        .then(|| gather_pnpm_override_state(config, workspaces)))
-    .flatten() else {
-        return;
-    };
-
-    if need_unused {
-        results.unused_dependency_overrides = find_unused_dependency_overrides(&state, config)
-            .into_iter()
-            .map(UnusedDependencyOverrideFinding::with_actions)
-            .collect();
-    }
-    if need_misconfigured {
-        results.misconfigured_dependency_overrides =
-            find_misconfigured_dependency_overrides(&state, config)
-                .into_iter()
-                .map(MisconfiguredDependencyOverrideFinding::with_actions)
-                .collect();
     }
 }
 
