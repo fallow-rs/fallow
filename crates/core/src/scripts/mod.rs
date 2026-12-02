@@ -1372,15 +1372,7 @@ where
         ignored,
     };
 
-    for command in commands {
-        shell_helpers::accumulate_command_and_helpers(
-            command,
-            root,
-            bin_map,
-            &context,
-            &mut result,
-        );
-    }
+    shell_helpers::accumulate_commands(commands, root, bin_map, &context, &mut result);
 
     result.dedupe_paths();
     result
