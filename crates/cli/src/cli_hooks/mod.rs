@@ -62,12 +62,12 @@ pub enum HooksCli {
         /// For `--target agent`: write strict mode into the gate script. The
         /// gate then blocks a git commit or push when it cannot run the audit.
         /// A reinstall without this flag keeps the value of the script.
-        #[arg(long, help_heading = "Gate", conflicts_with = "no_strict")]
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_strict")]
         strict: bool,
 
         /// For `--target agent`: turn off the strict mode that `--strict`
         /// wrote into the gate script.
-        #[arg(long, help_heading = "Gate")]
+        #[arg(long, help_heading = "Gates")]
         no_strict: bool,
 
         /// For `--target git`: run `fallow baselines prune` before the audit

@@ -12,6 +12,7 @@ fn project_gate() -> String {
     GATE_TEMPLATE
         .replace("@@FALLOW_GATE_SCOPE@@", "project")
         .replace("@@FALLOW_GATE_BIN@@", "")
+        .replace("@@FALLOW_GATE_STRICT@@", "")
 }
 
 fn write_executable(path: &Path, text: &str) {

@@ -13284,7 +13284,7 @@
               "hidden": false,
               "hidden_in_short_help": false,
               "global": false,
-              "help_heading": "Gate",
+              "help_heading": "Gates",
               "required": false,
               "conflicts_with": [
                 "--no-strict"
@@ -13311,7 +13311,7 @@
               "hidden": false,
               "hidden_in_short_help": false,
               "global": false,
-              "help_heading": "Gate",
+              "help_heading": "Gates",
               "required": false,
               "conflicts_with": [],
               "negates": "--strict",
@@ -16371,7 +16371,7 @@
               "hidden": false,
               "hidden_in_short_help": false,
               "global": false,
-              "help_heading": "Gate",
+              "help_heading": "Gates",
               "required": false,
               "conflicts_with": [
                 "--no-strict"
@@ -16398,7 +16398,7 @@
               "hidden": false,
               "hidden_in_short_help": false,
               "global": false,
-              "help_heading": "Gate",
+              "help_heading": "Gates",
               "required": false,
               "conflicts_with": [],
               "negates": "--strict",

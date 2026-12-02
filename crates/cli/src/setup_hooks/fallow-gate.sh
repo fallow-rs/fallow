@@ -100,8 +100,10 @@ gate_replace() {
 # cause and $2 the fix. Strict mode blocks, the default skips the audit.
 gate_skip_audit() {
   local strict="${FALLOW_GATE_STRICT:-}" source="FALLOW_GATE_STRICT is set"
-  if [ -z "$strict" ]; then
-    strict="$GATE_STRICT"
+  # Only the exact value of an install counts, so a script with an unfilled
+  # placeholder keeps the fail-open default.
+  if [ -z "$strict" ] && [ "$GATE_STRICT" = 1 ]; then
+    strict=1
     source="this gate was installed with --strict"
   fi
   shopt -s nocasematch

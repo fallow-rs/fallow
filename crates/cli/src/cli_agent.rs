@@ -53,11 +53,11 @@ pub enum AgentCli {
         /// turn on strict mode for each user of the repository. A reinstall
         /// without this flag keeps the value of the script. With `--user`,
         /// strict mode applies to each repository that the user gate audits.
-        #[arg(long, help_heading = "Gate", conflicts_with = "no_strict")]
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_strict")]
         strict: bool,
 
         /// Turn off the strict mode that `--strict` wrote into the gate script.
-        #[arg(long, help_heading = "Gate")]
+        #[arg(long, help_heading = "Gates")]
         no_strict: bool,
     },
 

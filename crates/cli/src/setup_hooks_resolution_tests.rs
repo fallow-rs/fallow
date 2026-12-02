@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
-use super::{render_gate_script, rendered_gate_script};
+use super::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 
 /// Runs the rendered project-scope gate from inside `project`, installed at
 /// `project/.claude/hooks/fallow-gate.sh`, with `PATH` reduced to
@@ -2008,6 +2008,24 @@ fn gate_installed_with_strict_blocks_without_the_variable() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("skipping audit"), "{stderr}");
+
+    let unrendered = FALLOW_GATE_SCRIPT
+        .replace("@@FALLOW_GATE_SCOPE@@", "project")
+        .replace("@@FALLOW_GATE_BIN@@", "");
+    let output = probe_gate_with_path(
+        &unrendered,
+        &project.join(".claude/hooks/fallow-gate.sh"),
+        project,
+        &format!("{}:/usr/bin:/bin", bin.display()),
+        br#"{"tool_input":{"command":"git commit -m test"}}"#,
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "an unfilled value is not strict: {stderr}"
+    );
 
     let output = run(false, Some("1"));
     let stderr = String::from_utf8_lossy(&output.stderr);
