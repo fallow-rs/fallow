@@ -1,3 +1,0 @@
-### Added
-
-- **A team can turn on strict mode of the agent gate for each user of a repository.** Run `fallow agent install --strict` (or `fallow hooks install --target agent --strict`) and commit the gate script. The gate then blocks a git commit or push when it cannot run the audit, also when it finds no fallow binary. A reinstall without a flag keeps the value of the script. `--no-strict` turns it off. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. The block message names the source of strict mode and the opt-out. (Closes [#5613](https://github.com/fallow-rs/fallow/issues/5613))

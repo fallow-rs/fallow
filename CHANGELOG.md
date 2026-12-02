@@ -7,6 +7,264 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.53.0] - 2026-12-02
+
+### Added
+
+- **A static survivor of `fallow mutation` names the test files of its export.** A static mutant runs while a module loads, so each test that loads the module covers it. A `survived` static mutant in a value export declaration now has a `test_reach` object. `test_reach.tests` lists the test files that reference the export, so you can see where an assertion belongs. `fallow mutation tasks` and `fallow mutation inspect` copy the object, and the human output shows the files under the survivor. A `direct` reach on a `no_coverage` mutant now also lists its `tests`. Before, `tests` was present only for `mocked-only`. Read `reach` before you read `tests`. A `test_reach` object no longer means that the mutant is `no_coverage`: read `status`.
+  (Refs [#5607](https://github.com/fallow-rs/fallow/issues/5607))
+
+- **The agent gate can block when it cannot run the audit.** Set `FALLOW_GATE_STRICT=1` to turn on strict mode. The gate then blocks a git commit or push (exit 2) when it finds no fallow binary, no JSON reader, or no usable audit result. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install thus blocks in strict mode. The first commit of a new repository also blocks, because the audit finds no base branch. The default stays fail open. Each fail-open notice now has a second line that names `FALLOW_GATE_STRICT=1`. Run `fallow agent install` again to get the new gate script. (Closes [#5611](https://github.com/fallow-rs/fallow/issues/5611))
+
+- **Telemetry tells the entry points of `fallow audit` apart.** An opt-in `audit` workflow event now has an `audit_mode` field. The value is `gate`, `brief` (`--brief` or `fallow review`), `walkthrough_guide`, `walkthrough`, `walkthrough_validate` (`--walkthrough-file`), or `decision_surface`. The MCP `audit` tool sends `gate`, and the MCP `decision_surface` tool sends `decision_surface`. The field holds a fixed value only. It never holds a path, a flag value, or a command line.
+  (Closes [#5698](https://github.com/fallow-rs/fallow/issues/5698))
+
+- **A team can turn on strict mode of the agent gate for each user of a repository.** Run `fallow agent install --strict` (or `fallow hooks install --target agent --strict`) and commit the gate script. The gate then blocks a git commit or push when it cannot run the audit, also when it finds no fallow binary. A reinstall without a flag keeps the value of the script. `--no-strict` turns it off. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. The block message names the source of strict mode and the opt-out. (Closes [#5613](https://github.com/fallow-rs/fallow/issues/5613))
+
+- **A top-level `baselines` config section names the baseline file of each analysis for every command.**
+  `baselines.deadCode`, `baselines.health` and `baselines.dupes` hold paths relative to the project root.
+  `fallow dead-code`, `fallow architecture`, `fallow health`, `fallow dupes`, the bare `fallow` run, `fallow audit` and `fallow baselines prune` read the matching file when no baseline flag is given.
+  A baseline flag overrides the key for one run.
+  A file that does not exist fails the run with exit code 2 and the `--save-baseline` command that creates it.
+  A run that saves a baseline does not read that baseline from the config.
+  A new global `--no-baseline` flag turns the config baselines off for one run, so the report shows every finding.
+  The typed API runners and the MCP tools on their typed route do not apply the section yet: the API returns `FALLOW_CONFIG_BASELINE_UNSUPPORTED`, and the MCP tools run the CLI instead.
+  Older fallow versions reject the key as unknown, so set `minimumVersion` together with it.
+  Thanks [@cloud-walker](https://github.com/cloud-walker) for the proposal.
+  (Closes [#5695](https://github.com/fallow-rs/fallow/issues/5695))
+
+- **`fallow mutation` marks a run that the watchdog stopped.** An entry of the `attempts` array now has `watchdog: true` when the watchdog stopped that run before the runner gave a result. A test timeout of the runner has no `watchdog` field. When the watchdog stopped a `timeout` mutant in each run, the human output gives a `Watchdog:` line. A hang and high host load can both cause this, so the line tells you to run again with a lower `--concurrency`, or on a host with less load. The score does not change.
+  (Refs [#5561](https://github.com/fallow-rs/fallow/issues/5561))
+
+- **`fallow audit` reports facts about each complexity finding that a change cleared.**
+  A split into helpers always lowers the score of a function, so the score cannot
+  show how a finding was cleared. The audit JSON and the review brief now have a
+  `cleared_complexity` object. For each function in its `functions` list it gives the cognitive
+  total of the function with its single-use helpers read inline, on the base and
+  on the head revision, and the data coupling of each new helper: the parameter
+  count, a write to an argument, a write to an outer binding and a status code
+  return. `flat_total` is true when the head total is 90% or more of the base
+  total. `coupled_helper` is true when a new helper has 4 or more parameters or
+  one of the three coupling facts. The human output shows one line for each
+  cleared finding that has a new helper and one of the two flags. These are
+  facts and not findings: both flags are also true for refactors that reviewers
+  keep. They do not change the verdict or the exit code, and SARIF and
+  CodeClimate do not hold them. The parse cache version changes, so the first
+  run after the upgrade parses every file again.
+  (Closes [#5731](https://github.com/fallow-rs/fallow/issues/5731))
+
+### Changed
+
+- **`fallow audit` grades clone instances in CodeClimate and GitHub annotations.** The `codeclimate` and `github-annotations` formats now use the same grade as the audit SARIF output. Before, each clone instance was a `minor` issue and a `::warning` annotation. Now a group that counts for the verdict gives the level of the `introduced-clone-group` rule to its new copy. Under `error`, the new copy is a `major` issue and an `::error` annotation. The old copies, and each group that does not count, are an `info` issue and a `::notice` annotation. A group that counts but has no added line gives the rule level to each copy. A group with the rule `off`, and a saved audit of an older version, keep `minor` and `::warning`. GitLab Code Quality keeps each issue, because the fingerprints do not change. `fallow report --from` gives the same levels from a saved audit.
+  (Closes [#5563](https://github.com/fallow-rs/fallow/issues/5563))
+
+- **The refactor advice of a complexity finding names readability as the goal.** The `refactor-function` action said "extract helper functions, simplify branching". A coding agent that followed this text split a function into single-use helpers until each part was under the threshold. The action now asks for a function that a new reader can follow, with guard clauses, a named predicate, a lookup table, or one branch for cases that repeat. Its note puts tests of the current behavior before the refactor, warns against a helper that exists only to pass the threshold, and says that a part can stay when the problem itself is complex. `fallow explain` and the GitHub annotations give the same advice. The action type and the JSON shape do not change.
+  (Closes [#5246](https://github.com/fallow-rs/fallow/issues/5246))
+- **The test advice of a CRAP finding names the commands that find the gaps.** The note of the `add-tests` action and `fallow explain high-crap-score` now point to `fallow health --coverage-gaps` and `fallow mutation`. The note of the `increase-coverage` action of a function points to `fallow mutation`. The GitHub annotation and the fix line of a CRAP finding in a review comment put tests first, and no longer offer a split of the function.
+
+### Deprecated
+
+- **`audit.deadCodeBaseline`, `audit.healthBaseline` and `audit.dupesBaseline` are deprecated in favor of the `baselines` section.**
+  `fallow audit` and `fallow baselines prune` still read them when the matching `baselines` key is not set, until the next major version.
+  When both keys name different files, fallow uses the `baselines` key and prints a warning.
+  Other commands never read the `audit` keys, so a config that sets only them keeps its current meaning.
+
+### Fixed
+
+- **A sub-path package with its own `package.json` keeps its public API.** A root `exports` target such as `./compat/dist/compat.mjs` can be the `main` or `module` file of a nested `package.json` that is not a workspace member. When that manifest has a `source` field, fallow now uses the `source` file as the public entry. Before, the target mapped to the source index of the root package, so fallow reported the exports of the sub-path source as unused and its files as unused. A `package.json` without `source` in a deeper folder, such as a `{"type":"commonjs"}` marker, does not stop the search.
+  (Closes [#5626](https://github.com/fallow-rs/fallow/issues/5626))
+
+- **`fallow dead-code` no longer reports the files that a `tsc -p <project>` script type-checks.** Fallow now reads the project argument of `tsc` and `tsgo`: `-p`, `--project`, the `=` forms, and the positional projects of `-b` and `--build`. A directory path reads its `tsconfig.json`. The files that the `include` and `files` of that config select are entry points, without the files of its `exclude`. This applies only to a type-check project in a subdirectory. A config in the package root, a config in a named package, and a config that builds output (`outDir`, `composite`, `declaration` or `emitDeclarationOnly`) add no entry points. A project that includes a path outside its config directory adds no entry points, because it type-checks a part of the package source. An example is `tsc -p src/node` with `"include": ["./", "../shared"]`. Fallow reports the unused exports and unused class members of its files as usual. A file of a type-check project that a module from outside the project imports by name is a module of the program, as in `tsc -p scripts` when `scripts/release.ts` runs through a package script and imports `scripts/releaseUtils.ts`. Fallow reports the unused exports and unused class members of such a file. A file that only another file of the project imports, such as a type test, keeps public exports.
+  (Closes [#5627](https://github.com/fallow-rs/fallow/issues/5627), [#5672](https://github.com/fallow-rs/fallow/issues/5672), [#5673](https://github.com/fallow-rs/fallow/issues/5673))
+
+- **A nested project with its own lockfile gets its framework plugins.** A folder up to two levels below the root, with its own `package.json` and a lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock` or `bun.lockb`), is now an independent project when no root workspace pattern declares it. Before, only a folder with a `pnpm-workspace.yaml` was one. Fallow analyzes the project as a workspace with the information-only diagnostic `nested-project-root`, so plugins activate from its dependencies. For example, a Docusaurus site in `docs/` with its own `yarn.lock` no longer gives `unused-file` for its pages and `unlisted-dependency` for `@site/*` and `@theme/*`. Such a folder no longer gets `undeclared-workspace`, and its own `package.json` now decides its dependency findings. A folder without a lockfile still gets `undeclared-workspace`. While the project has no `node_modules` of its own, `unlisted-binaries` does not check its scripts, because the root install does not link its binaries. To leave the project out, add it to `ignorePatterns`.
+  (Closes [#5625](https://github.com/fallow-rs/fallow/issues/5625))
+
+- **Mutation reach selection keeps the returned call of an expression-bodied arrow.**
+  A framework such as Elysia reads and awaits the call that an arrow handler
+  returns. The reach probe no longer hides that call.
+  Thanks [@avidianity](https://github.com/avidianity) for the patch in
+  [#5606](https://github.com/fallow-rs/fallow/pull/5606).
+  ([#5605](https://github.com/fallow-rs/fallow/issues/5605))
+
+- **An `overrides` entry for `coverage-gaps` now applies to the files that it matches.** Before, `fallow health` read only the top-level `coverage-gaps` severity, so an override did nothing and gave no message. Now `off` removes the file gap and the export gaps of a matched file, and the file leaves the file coverage ratio, as with `// fallow-ignore-file coverage-gaps`. `warn` keeps the gaps in the report and out of the `health-coverage-gaps` gate. `error` puts the gaps in the gate, also when the top-level rule is `warn`. When the top-level rule is `off`, an override of `warn` or `error` cannot start the detector, and fallow reports it as an `override-rule-ineffective` entry with `reason: base-rule-off`. Thanks [@michaelevans-carwow](https://github.com/michaelevans-carwow) for the report.
+  (Closes [#5664](https://github.com/fallow-rs/fallow/issues/5664))
+
+- **Mutation reach selection keeps Bun and Node test setup and cleanup probes with their test file.**
+  A recheck of a baseline failure keeps the reach records of the passing
+  files in other shares. The dry-run cache format moves to version 9, so
+  each project writes new records once.
+  Thanks [@avidianity](https://github.com/avidianity) for the patch in
+  [#5608](https://github.com/fallow-rs/fallow/pull/5608).
+  ([#5605](https://github.com/fallow-rs/fallow/issues/5605))
+
+- **A change of a JSON file that a test imports now invalidates the stored mutation results.** The result cache key and the dry-run cache key now hold each file inside the project that a test file, a file that it reaches, a runner setup file or a runner config module imports, when the module graph has no node for that file. A JSON fixture is the usual case. The key finds such a file also through a `tsconfig` path alias. A change of a JSON file that no keyed module imports keeps the stored results. Before, a run after such a change reused each stored result, also when the change made the test fail. A file that a test reads through `fs`, and a snapshot file, are still not in the key.
+  (Closes [#5612](https://github.com/fallow-rs/fallow/issues/5612))
+
+- **The help text of the `version` input of the GitHub Action links to a README section that exists.**
+  The link pointed to the `#ci` anchor, which the README does not have. It now
+  points to the "In pull requests" section.
+
+- **`fallow audit` and the combined run no longer hang with one or two threads.**
+  The test-side import scan of a production run and the work that runs beside
+  the parse start a helper thread from a pool worker. The helper queued work on
+  the pool while the worker kept its slot, so with `--threads 1` or
+  `--threads 2` no worker was left to run that work, and the run stalled
+  without output. A waiting worker now runs pending pool work until its helper
+  thread finishes.
+  Thanks [@tris203](https://github.com/tris203) for the report and the patch in
+  [#5670](https://github.com/fallow-rs/fallow/pull/5670).
+  (Closes [#5668](https://github.com/fallow-rs/fallow/issues/5668))
+
+- **A change of the snapshot file of a test now invalidates the stored mutation results.** The result cache key and the dry-run cache key of `fallow mutation` now hold the default snapshot file of each covering test file: `__snapshots__/<test file name>.snap` in the folder of the test file. A new snapshot file changes the key too. A snapshot file of another test file keeps the stored results. Before, a run after a snapshot change reused each stored result and each stored dry run, also when the change made the test fail. A snapshot file at a path that `resolveSnapshotPath`, `snapshotResolver` or `toMatchFileSnapshot` gives is still not in the key. The cache file format versions change, so the first run after the upgrade runs each mutant again.
+  (Closes [#5666](https://github.com/fallow-rs/fallow/issues/5666))
+
+- **An `overrides` entry for a `css-*` rule now applies to the files that it matches.** Before, `fallow health --css` and `fallow audit` read only the top-level severity of `css-token-drift`, `css-duplicate-block`, `css-selector-complexity`, `css-dead-surface` and `css-broken-reference`. An override did nothing and gave no message. Now `off` removes the styling findings of a matched file. `warn` and `error` set the `effective_severity` of these findings, and the audit verdict reads that severity. A duplicate block finding uses the path of the occurrence that it names, as the suppression comment does. When the top-level rule is `off`, an override of `warn` or `error` cannot start the rule, and fallow reports it as an `override-rule-ineffective` entry with `reason: base-rule-off`.
+  (Closes [#5665](https://github.com/fallow-rs/fallow/issues/5665))
+
+- **Mutation reach selection keeps a test file that reaches a function only through a Node child process outside a test.**
+  A child that a `before` hook starts, or a child that exits after its test, now gives its hits to the test file.
+  A child that ends without its hits, for example after a signal, makes reach selection keep the file.
+  ([#5610](https://github.com/fallow-rs/fallow/issues/5610))
+
+- **`unused-class-member` reports a class with a named and a default export once.**
+  `export class Widget {}` with `export default Widget` gave each unused member twice, as `Widget.unused` and `default.unused`.
+  A use through one name also did not credit the other name, so a used member could appear as unused.
+  Fallow now treats all export names of one class as one class, and reports under the named export.
+  ([#5618](https://github.com/fallow-rs/fallow/issues/5618))
+
+- **`fallow dead-code --unused-class-members` credits methods called on a new instance through a namespace import (`new ns.Class().method()`).**
+  The credit also works when a local binding holds the instance (`const w = new ns.Class(); w.method()`), and through `export *` barrels.
+  A parameter that shadows the namespace name gives no credit.
+  The extraction cache version changes, so the first run after the upgrade parses every file again.
+  Thanks [@Suneeth12](https://github.com/Suneeth12) for the fix.
+  (Closes [#5619](https://github.com/fallow-rs/fallow/issues/5619))
+
+- **A type-aware run no longer reports a `test-only-export` when production code uses the export.** The type-aware pass now checks each `test-only-export` finding too. The pass removes the finding when the checker finds a read of the export in a reachable file that is not test-side. A read in a test-side file does not remove it. Before, the pass checked only `unused-export`, `unused-type` and `unused-class-member` findings. For example, `load<typeof import('./api.ts')>('./api.ts')` and a read of `mod.used` gave a `test-only-export` for `used`, but no `unused-export`. `--test-only-exports` now also starts the type-aware pass. When the pass fails, the `test-only-exports` rule is capped at `warn`, in the same way as the other rules that the pass can refute.
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#5689](https://github.com/fallow-rs/fallow/issues/5689))
+- **A type-aware `--trace` now credits a use that only the checker finds.** When the checker finds a read of the export in a reachable file, the trace gives `is_used: true`. The `reason` then says that type-aware analysis found the use and that the module graph has no import of the export. Before, the trace gave `is_used: false` and "No references found, export is unused" next to `semantic.assertion: "references-found"`, but the unused-export scan reported nothing. A reference in an unreachable file or a re-export declaration does not credit the export.
+  Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#5690](https://github.com/fallow-rs/fallow/issues/5690))
+
+- **`fallow security` reports a sink that the code calls through an aliased import.** A catalogue row with an import source matched only the local name of the callee. So `import { redirect as go } from "react-router"` and a call `go(next)` gave no `react-router-open-redirect` candidate. The row now matches the exported name of the import. The evidence names the callee as the code writes it (`go()`). An alias with a pattern name for another export, such as `import { href as redirect }`, no longer gives a false candidate. The policy effect lookup and the side-effect check of `fallow mutation` use the same match. (Closes [#5597](https://github.com/fallow-rs/fallow/issues/5597))
+
+- **`fallow dead-code` no longer reports a root-absolute stylesheet link in an `html` template of an SFC script block.** A server serves a URL such as `/custom.css` at runtime, so a link to it is not a defect. A JS or TS module already accepted such a link, but a Vue or Svelte `<script>` block, an inline script of an HTML page, an inline script of an Astro template and a markup expression of a Vue, Svelte or Astro file reported it as `unresolved-import`. These files now collect the template links of all their script blocks and markup expressions. A relative `href`, a script `src`, a `modulepreload` link and an import of the same URL in any block still give the report. (Closes [#5598](https://github.com/fallow-rs/fallow/issues/5598))
+
+- **The agent gate no longer exits with the jq exit code when jq cannot read the hook input.** The gate reads a hook input over 8192 characters with an external reader. When jq was that reader and the input was not valid JSON, the gate ended with the exit code of jq, for example 5. A harness treats that code as a hook error that does not block, so the commit or push continued without a notice. The gate now prints `invalid tool input, skipping audit.` and exits 0, as it does when fallow cannot read the input. When the input can hold a git commit or push, `FALLOW_GATE_STRICT=1` blocks it. A failed `mktemp` call now follows the same rules: the gate exits 0 with a notice, and strict mode blocks a git commit or push. Run `fallow agent install` again to get the new gate script. (Closes [#5616](https://github.com/fallow-rs/fallow/issues/5616))
+
+- **A scoped `usedClassMembers` rule also matches a class through its project ancestors.**
+  Before, `{ "extends": "WorkerHost", "members": ["process"] }` matched only
+  a class with `extends WorkerHost` in its own declaration. A subclass of a
+  project base class that extends `WorkerHost` still got an
+  `unused-class-member` finding for `process`. The `implements` filter had
+  the same limit. Now the rule matches when any project ancestor class has
+  the `extends` or `implements` clause. This includes a base class that the
+  file declares but does not export. The walk follows project classes only
+  and stops at a cycle. The built-in framework rules, such as the NestJS
+  lifecycle rules, get the same match. The extraction cache version changes,
+  because the class data now keeps the heritage clauses of unexported local
+  base classes. Thanks [@PedroMartpico](https://github.com/PedroMartpico) for
+  the report, and [@1abdala](https://github.com/1abdala) for the first fix in
+  [#5712](https://github.com/fallow-rs/fallow/pull/5712).
+  (Closes [#5576](https://github.com/fallow-rs/fallow/issues/5576))
+
+- **A same-origin path helper with a `try` block or an `href()` fallback is no longer an open-redirect candidate.** The helper can now hold the `new URL(value, origin)` parse, the same-origin check and the path return in a `try` block. That `try` block must be the last statement of the helper. Its `catch` block must return a fixed path or throw, and the `try` statement must have no `finally` block. A fixed path is now also a call of `href` from `react-router` or `react-router-dom` with one string-literal argument, or a `const` bound to such a call. A `catch` block that returns the value or text built from it, a `let` URL that the code reads after the `try` block, and an `href()` call with a params argument or a non-literal path stay candidates. The extraction cache is rebuilt once.
+  Thanks [@cr101](https://github.com/cr101) for the report.
+  (Closes [#5714](https://github.com/fallow-rs/fallow/issues/5714))
+
+- **`fallow security` reports a server-only module that client code reaches through a re-export or an `import()`.** The `server-only-import` check read only the static imports of a module. So `export { existsSync } from "node:fs"`, `export * from "node:fs"`, `export * as fs from "node:fs"` and `import("node:fs")` gave no candidate. These forms now count as a static import does. `candidate.sink.callee` names the module, and the sink hop points at the re-export or at the `import()`. A type-only re-export stays clear. An `import()` that only a React Router `loader` or `action` runs stays clear, and so does an `import()` in `next/dynamic(..., { ssr: false })`. The `mixed-client-server-barrel` check also counts a re-export of a server-only module.
+  Thanks [@cr101](https://github.com/cr101) for the report.
+  (Closes [#5716](https://github.com/fallow-rs/fallow/issues/5716))
+
+- **The extraction cache version is now 516.**
+  Two changes set the version to 515 with different cache data: the
+  template stylesheet links
+  ([#5713](https://github.com/fallow-rs/fallow/pull/5713)) and the heritage
+  clauses of unexported base classes
+  ([#5712](https://github.com/fallow-rs/fallow/pull/5712)). A cache that a
+  build with only one of the two changes wrote could then load in a build
+  with both. The new version makes fallow parse each file again.
+
+- **`fallow mutation` no longer runs stale code through the compile cache of `@babel/register`.** The cache keys an entry on the file name and the mtime, not on the source text. Before, a run with `@babel/register` in `NODE_OPTIONS` and a warm cache got the stored output of each original file, with no probes and no mutants. Each test then covered no mutant, and fallow reported the mutants as `no coverage` with no error. Fallow now sets `BABEL_DISABLE_CACHE=1` for the mutation companion and each process that it starts, so Babel compiles the instrumented source of each file. The setting also keeps instrumented output out of the cache of the project. Babel 7 and Babel 8 read the variable.
+  (Closes [#5549](https://github.com/fallow-rs/fallow/issues/5549))
+
+- **The type-aware sidecar no longer writes "context canceled" to stderr at exit.**
+  The sidecar ended the TypeScript backend with SIGTERM after it closed the
+  input of the backend. When the signal arrived first, the backend wrote
+  "context canceled" to the stderr that it shares with the sidecar. The
+  sidecar now ends the backend through the end of its input only. A backend
+  that is still alive after 5 seconds gets SIGKILL. Windows keeps its own
+  process kill, which writes no text.
+  (Closes [#4325](https://github.com/fallow-rs/fallow/issues/4325))
+
+- **`--trace-dependency` agrees with the report on credited names in `dependencies`.**
+  The unused-dependency report keeps two kinds of names in `dependencies`
+  that the trace reported as unused:
+  - the tooling of an active plugin, with no config file or script reference;
+  - an implicit dependency, such as `react-dom` or an `@types/` package.
+
+  The trace now reports `"is_used": true` and a `tooling_credit`. The reason
+  is `plugin-dependency` or `implicit-dependency`, and `config` names the
+  manifest that lists the dependency.
+  (Closes [#5250](https://github.com/fallow-rs/fallow/issues/5250))
+
+- **The MCP `audit` tool and the Node `audit` binding now return `cleared_complexity`.**
+  `fallow audit --format json` reported the facts about a cleared complexity
+  finding, but the typed audit route did not. The MCP server and the Node
+  bindings use that route, so their audit JSON had no `cleared_complexity`
+  object. Both routes now use one comparison and return the same object.
+
+- **Fallow reads the command that `nub exec`, `nubx` and `nub run` start.**
+  Before, fallow read `nub` as the binary, so the wrapped command gave no
+  entry points, no config files and no dependency credit. For example,
+  `nub exec --node tsc -p types/` gave no entry points for the files of
+  `types/tsconfig.json`. Fallow now reads these forms as it reads
+  `pnpm exec`, `npx` and `pnpm run`, with the nub flags and the workspace
+  selection. The `unlisted-binaries` check treats `nub` and `nubx` as
+  system binaries.
+  (Closes [#5628](https://github.com/fallow-rs/fallow/issues/5628))
+
+- **`unlisted-dependencies` reports a real `@docusaurus/` package that a file imports.**
+  The Docusaurus plugin treated each import in the `@docusaurus/` scope as a
+  virtual module. So a missing `@docusaurus/theme-common` or
+  `@docusaurus/types` gave no finding. The plugin now treats only the
+  client aliases of `@docusaurus/core` and the `@theme-init/` prefix as
+  virtual modules.
+  (Closes [#5683](https://github.com/fallow-rs/fallow/issues/5683))
+
+- **The VS Code extension uses `minimatch` 11.0.9 and `glob` 14.0.6.**
+  These versions fix the advisories GHSA-cf2h-pxjq-68xw and
+  GHSA-qxr8-q827-836c.
+
+### Performance
+
+- **The first health run on a blobless partial clone no longer stalls in the git churn step.** In a clone that `git clone --filter=blob:none` made, `git log --numstat` fetched the missing file contents of each commit in a separate network request. Fallow now fetches all missing file contents of the churn window in one request before the walk. On a clone of a public library with 109 commits in the window, the churn step took 72 seconds before this change. A full clone runs no extra git process. (Closes [#5623](https://github.com/fallow-rs/fallow/issues/5623))
+
+- **The analyze stage of `fallow dead-code` is faster in monorepos with many workspaces.** Several steps tested each file or import against each workspace root. Now they test the cheap condition first, such as the file name or the import specifier, and the JSX runtime credits and the public-package hints run in parallel. The findings do not change.
+  (Refs [#5624](https://github.com/fallow-rs/fallow/issues/5624))
+
+- **Plugin entry points compile faster in monorepos with many workspaces.** A plugin entry rule now compiles its regex on its first match, because most rules never meet a candidate file. Each glob is parsed once, and the glob sets of the workspaces compile in parallel. The entry points do not change.
+  (Refs [#5624](https://github.com/fallow-rs/fallow/issues/5624))
+
+- **Import resolution is faster in monorepos with many packages.** A failed bare import looks up the package that holds the importing file. The lookup now uses an index of the package roots instead of a scan of every package. The findings do not change.
+  (Refs [#5624](https://github.com/fallow-rs/fallow/issues/5624))
+
+- **`fallow mutation` does not retry a surviving static mutant that ran each covering test.** A static mutant changes code that runs when the module loads, so its first run already runs each test of the files that load the module. The retry ran the same tests again in a new runner process and could give only `flaky`. Of 135 such retries in saved reports, none changed the status. On a large Vitest monorepo, one such retry took 16 s of a 43 s mutation step. When the runner dropped a covering test, the survivor keeps its retry. The mutant result has no `retried` field, and the result cache and the journal keep the survivor as final.
+  (Refs [#5607](https://github.com/fallow-rs/fallow/issues/5607))
+
+- **`fallow dead-code` is about 2.8 times faster on monorepos with many workspaces.** Plugin detection now runs beside the parse, and it reads the config and manifest files of the workspaces in parallel. A probe of a file that does not exist costs one `stat` call. Together with the other changes for #5624, the analyze, entry point and import resolution stages also do less work for each workspace. On a public monorepo with 205 workspaces and 2,813 source files, a cold run fell from 1.61 s to 0.58 s (release build, median of 9 runs on Apple Silicon). The findings do not change, and single-package projects do not get slower.
+  (Closes [#5624](https://github.com/fallow-rs/fallow/issues/5624))
+
+- **A run without a security rule does not keep the security facts in
+  memory.** The parse captured the security sink sites and the related facts
+  of each file for every command. Only the security rules, the HTML output of
+  `fallow viz` and the side-effect check of `fallow mutation` read them. Now
+  the other runs skip the capture. On a large public monorepo, the peak heap
+  of `fallow dead-code` went down from 204 MB to 125 MB, and the peak
+  resident memory went down by about one fifth. The parse cache records
+  which entries hold the facts, so a later `fallow security` run parses only
+  the files whose entry lacks them. The output does not change.
+  (Closes [#5675](https://github.com/fallow-rs/fallow/issues/5675))
+
 ## [3.52.0] - 2026-12-01
 
 ### Added
@@ -19598,7 +19856,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--changed-since` and `--fail-on-issues` for CI
 - Cross-workspace resolution for npm/yarn/pnpm workspaces
 
-[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.52.0...HEAD
+[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.53.0...HEAD
+[3.53.0]: https://github.com/fallow-rs/fallow/compare/v3.52.0...v3.53.0
 [3.52.0]: https://github.com/fallow-rs/fallow/compare/v3.51.0...v3.52.0
 [3.51.0]: https://github.com/fallow-rs/fallow/compare/v3.50.0...v3.51.0
 [3.50.0]: https://github.com/fallow-rs/fallow/compare/v3.49.0...v3.50.0

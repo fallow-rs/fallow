@@ -1,4 +1,0 @@
-### Fixed
-
-- **A change of the snapshot file of a test now invalidates the stored mutation results.** The result cache key and the dry-run cache key of `fallow mutation` now hold the default snapshot file of each covering test file: `__snapshots__/<test file name>.snap` in the folder of the test file. A new snapshot file changes the key too. A snapshot file of another test file keeps the stored results. Before, a run after a snapshot change reused each stored result and each stored dry run, also when the change made the test fail. A snapshot file at a path that `resolveSnapshotPath`, `snapshotResolver` or `toMatchFileSnapshot` gives is still not in the key. The cache file format versions change, so the first run after the upgrade runs each mutant again.
-  (Closes [#5666](https://github.com/fallow-rs/fallow/issues/5666))

@@ -1,3 +1,0 @@
-### Added
-
-- **The agent gate can block when it cannot run the audit.** Set `FALLOW_GATE_STRICT=1` to turn on strict mode. The gate then blocks a git commit or push (exit 2) when it finds no fallow binary, no JSON reader, or no usable audit result. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install thus blocks in strict mode. The first commit of a new repository also blocks, because the audit finds no base branch. The default stays fail open. Each fail-open notice now has a second line that names `FALLOW_GATE_STRICT=1`. Run `fallow agent install` again to get the new gate script. (Closes [#5611](https://github.com/fallow-rs/fallow/issues/5611))
