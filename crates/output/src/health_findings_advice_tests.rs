@@ -176,6 +176,24 @@ fn partly_covered_crap_finding_points_to_the_test_commands() {
     assert_eq!(actions[0].kind, HealthFindingActionType::IncreaseCoverage);
     let text = text_of(&actions[0]);
     assert!(text.contains("`fallow mutation`"), "{text}");
+    assert!(
+        !text.contains("--coverage-gaps"),
+        "tests reach the function, so the reachability report has nothing to list: {text}"
+    );
+}
+
+#[test]
+fn component_rollup_action_does_not_ask_for_helpers() {
+    let mut component = violation(ExceededThreshold::Cyclomatic, 26, 10);
+    component.name = "<component>".to_string();
+    let actions = build_health_finding_actions(&component, &CTX);
+    let text = text_of(action_of(
+        &actions,
+        HealthFindingActionType::RefactorFunction,
+    ));
+
+    assert!(!text.contains("extracting helpers"), "{text}");
+    assert!(text.contains("only to pass the threshold"), "{text}");
 }
 
 #[test]
