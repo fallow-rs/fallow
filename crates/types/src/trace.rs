@@ -900,6 +900,9 @@ pub struct EntryPointSpans {
     pub dynamic_ms: f64,
     /// Sorting and deduplicating the merged entry set.
     pub dedup_ms: f64,
+    /// True when the entry-point stage ran at the same time as the import
+    /// resolution. The two stage times then overlap.
+    pub beside_resolve_imports: bool,
 }
 
 /// Deterministic work counts for one dead-code pipeline run.
