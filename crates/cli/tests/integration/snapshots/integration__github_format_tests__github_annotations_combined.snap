@@ -2,8 +2,8 @@
 source: crates/cli/tests/integration/github_format_tests.rs
 expression: rendered
 ---
-::error file=src/z.ts,line=3,col=1,title=High CRAP score (critical)::Function 'worstCrap' has a CRAP score of 156.5 (threshold: 30).%0A%0A- Severity: critical%0A- Cyclomatic: 33%0A- Cognitive: 41%0A- CRAP: 156.5 (threshold: 30)%0A- Lines: 120%0A%0AAdd tests for the function, or make it simpler. CRAP grows with complexity and falls with test coverage.
-::warning file=deep/nested/dir/src/a.ts,line=9,col=5,title=High cyclomatic complexity (moderate)::Function 'tieBreakFirst' has 22 code paths (threshold: 20).%0A%0A- Severity: moderate%0A- Cyclomatic: 22%0A- Cognitive: 9%0A- Lines: 40%0A%0AMove conditions to helper functions, or use early returns.
+::error file=src/z.ts,line=3,col=1,title=High CRAP score (critical)::Function 'worstCrap' has a CRAP score of 156.5 (threshold: 30).%0A%0A- Severity: critical%0A- Cyclomatic: 33%0A- Cognitive: 41%0A- CRAP: 156.5 (threshold: 30)%0A- Lines: 120%0A%0AAdd tests for the function first. CRAP grows with complexity and falls with test coverage.
+::warning file=deep/nested/dir/src/a.ts,line=9,col=5,title=High cyclomatic complexity (moderate)::Function 'tieBreakFirst' has 22 code paths (threshold: 20).%0A%0A- Severity: moderate%0A- Cyclomatic: 22%0A- Cognitive: 9%0A- Lines: 40%0A%0AMake the function easier to read: use guard clauses, a named predicate or a lookup table. Do not move code to a helper only to pass the threshold.
 ::warning file=package.json,line=12,title=Unused dependency::Package 'left-pad' is listed in dependencies but never imported by this package.%0A%0ARun: npm uninstall left-pad
 ::warning file=packages/app/src/services/api/client.ts,line=10,endLine=18,col=1,title=Code duplication::9 duplicated lines (80 tokens)%0A%0A2 copies. Also in:%0A- src/two.ts:20-28%0A%0AMove the duplicate code to one shared function.
 ::warning file=src/api/client.ts,line=42,col=10,title=Unused export::Exported value 'unusedFn' is never imported by other modules.%0A%0ARemove the export keyword or the declaration. If the export is public API, add its file to the entry configuration.

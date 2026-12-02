@@ -1519,6 +1519,11 @@ fn finding_thresholds(finding: &Value, run: &ComplexityThresholds) -> Complexity
     }
 }
 
+/// The advice line of a cyclomatic or cognitive annotation. It names no
+/// split: advice to move code to helper functions gives single-use helpers
+/// that pass the threshold and are harder to read (issue #5246).
+const READABILITY_ADVICE: &str = "Make the function easier to read: use guard clauses, a named predicate or a lookup table. Do not move code to a helper only to pass the threshold.";
+
 fn complexity_annotation(finding: &Value, ctx: &ComplexityThresholds) -> (String, String) {
     let severity = finding
         .get("severity")
@@ -1544,7 +1549,7 @@ fn complexity_annotation(finding: &Value, ctx: &ComplexityThresholds) -> (String
         "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" => (
             format!("High CRAP score ({severity})"),
             format!(
-                "Function '{name}' has a CRAP score of {} (threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\nAdd tests for the function, or make it simpler. CRAP grows with complexity and falls with test coverage.",
+                "Function '{name}' has a CRAP score of {} (threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\nAdd tests for the function first. CRAP grows with complexity and falls with test coverage.",
                 num(finding, "crap"),
                 ctx.crap,
             ),
@@ -1552,21 +1557,21 @@ fn complexity_annotation(finding: &Value, ctx: &ComplexityThresholds) -> (String
         "both" => (
             format!("High complexity ({severity})"),
             format!(
-                "Function '{name}' exceeds both complexity thresholds:\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic} (threshold: {})\n- Cognitive: {cognitive} (threshold: {})\n{crap_line}- Lines: {lines}\n\nSplit the function.",
+                "Function '{name}' exceeds both complexity thresholds:\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic} (threshold: {})\n- Cognitive: {cognitive} (threshold: {})\n{crap_line}- Lines: {lines}\n\n{READABILITY_ADVICE}",
                 ctx.cyclomatic, ctx.cognitive,
             ),
         ),
         "cyclomatic" => (
             format!("High cyclomatic complexity ({severity})"),
             format!(
-                "Function '{name}' has {cyclomatic} code paths (threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\nMove conditions to helper functions, or use early returns.",
+                "Function '{name}' has {cyclomatic} code paths (threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\n{READABILITY_ADVICE}",
                 ctx.cyclomatic,
             ),
         ),
         _ => (
             format!("High cognitive complexity ({severity})"),
             format!(
-                "Function '{name}' is hard to understand (cognitive: {cognitive}, threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\nReduce the nesting, or move parts to helper functions.",
+                "Function '{name}' is hard to understand (cognitive: {cognitive}, threshold: {}).\n\n- Severity: {severity}\n- Cyclomatic: {cyclomatic}\n- Cognitive: {cognitive}\n{crap_line}- Lines: {lines}\n\n{READABILITY_ADVICE}",
                 ctx.cognitive,
             ),
         ),

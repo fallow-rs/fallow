@@ -2,7 +2,7 @@
 source: crates/cli/tests/integration/github_format_tests.rs
 expression: rendered
 ---
-::error file=src/gnarly.ts,line=88,col=1,title=High cognitive complexity (high)::Function 'bigSwitch' is hard to understand (cognitive: 18, threshold: 15).%0A%0A- Severity: high%0A- Cyclomatic: 24%0A- Cognitive: 18%0A- CRAP: 42.5 (threshold: 30)%0A- Lines: 0%0A%0AReduce the nesting, or move parts to helper functions.
+::error file=src/gnarly.ts,line=88,col=1,title=High cognitive complexity (high)::Function 'bigSwitch' is hard to understand (cognitive: 18, threshold: 15).%0A%0A- Severity: high%0A- Cyclomatic: 24%0A- Cognitive: 18%0A- CRAP: 42.5 (threshold: 30)%0A- Lines: 0%0A%0AMake the function easier to read: use guard clauses, a named predicate or a lookup table. Do not move code to a helper only to pass the threshold.
 ::warning file=app/actions.ts,line=3,col=1,title=Unused server action::Server Action 'submitForm' in this "use server" file is referenced by no project code.%0A%0AThe action stays POST-able, but nothing calls it. Remove it to shrink the action surface, or wire it up to a consumer.
 ::warning file=src/api/client.ts,line=42,col=1,title=Unused export::Exported value 'unusedFn' is never imported by other modules.%0A%0ARemove the export keyword or the declaration. If the export is public API, add its file to the entry configuration.
 ::warning file=/abs/deep/nested/src/api/types.ts,line=7,col=1,title=Unused export::Exported value 'Old' is never imported by other modules.%0A%0ARemove the export keyword or the declaration. If the export is public API, add its file to the entry configuration.

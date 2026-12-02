@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 3462
 expression: redact_version(&json_str)
 ---
 {
@@ -24,8 +23,8 @@ expression: redact_version(&json_str)
         {
           "type": "refactor-function",
           "auto_fixable": false,
-          "description": "Refactor `processData` to reduce complexity (extract helper functions, simplify branching)",
-          "note": "Split into smaller functions with single responsibilities. Splitting relocates branching, so it lowers this function's score without lowering the total"
+          "description": "Refactor `processData` to make it easier to read (use guard clauses, a named predicate, a lookup table, or one branch for cases that repeat)",
+          "note": "The goal is a function that a new reader can follow; a lower score is welcome, but it is not the goal. Add or confirm tests that pin the current behavior before the refactor. Do not extract a helper only to pass the threshold: a helper with one call site that takes many locals of the caller, or that writes to the state of the caller, is worse than the original. When a part is complex because the problem is complex, that part can stay"
         },
         {
           "type": "suppress-line",

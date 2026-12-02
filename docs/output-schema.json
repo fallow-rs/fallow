@@ -9668,7 +9668,7 @@
         {
           "type": "string",
           "const": "refactor-function",
-          "description": "Refactor the function to reduce complexity. Emitted when\ncyclomatic/cognitive triggered the finding, when full coverage\nstill cannot bring CRAP below `max_crap_threshold`, or as a\nsecondary action when cyclomatic is within the configured\n`health.crapRefactorBand` of the cyclomatic threshold and cognitive\nis at or above the cognitive floor."
+          "description": "Refactor the function so that it is easier to read. The text names\nreadability as the goal and warns against a helper that only moves\ncode out of the function. Emitted when\ncyclomatic/cognitive triggered the finding, when full coverage\nstill cannot bring CRAP below `max_crap_threshold`, or as a\nsecondary action when cyclomatic is within the configured\n`health.crapRefactorBand` of the cyclomatic threshold and cognitive\nis at or above the cognitive floor."
         },
         {
           "type": "string",
