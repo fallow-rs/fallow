@@ -221,10 +221,10 @@ export const requirePublicationGo = (summary, publicationMode, fail) => {
   fail(`publication gate is NO-GO; failed checks: ${detail}`);
 };
 
-// The runtime gate compares CPU time of the process tree, because wall time on
-// a shared machine depends more on other load than on the change. A platform
-// without a CPU sample (Windows) compares wall time.
-const gatedTime = (run) => (Number.isFinite(run.cpu_ms) ? run.cpu_ms : run.wall_ms);
+// The reported CPU overhead uses the CPU time of the process tree, because wall
+// time on a shared machine depends more on other load than on the change. A
+// platform without a CPU sample (Windows) reports wall time.
+const cpuTime = (run) => (Number.isFinite(run.cpu_ms) ? run.cpu_ms : run.wall_ms);
 const wallTime = (run) => run.wall_ms;
 
 const measuredPairs = (runs, time) => {
@@ -239,7 +239,7 @@ const measuredPairs = (runs, time) => {
   return [...pairs.values()];
 };
 
-/** The clock of the gated overhead: process-tree CPU time when every run has it, else wall time. */
+/** The clock of the reported overhead: process-tree CPU time when every run has it, else wall time. */
 export const overheadClock = (projects) =>
   projects.every(({ runs }) => runs.every((run) => Number.isFinite(run.cpu_ms)))
     ? "process-tree-cpu"
@@ -248,7 +248,7 @@ export const overheadClock = (projects) =>
 /** Refined minus baseline time for each measured pair; CPU time by default, wall time with `"wall"`. */
 export const pairedOverheads = (projects, clock = "cpu") =>
   projects
-    .flatMap(({ runs }) => measuredPairs(runs, clock === "wall" ? wallTime : gatedTime))
+    .flatMap(({ runs }) => measuredPairs(runs, clock === "wall" ? wallTime : cpuTime))
     .filter(({ baseline, refined }) =>
       [Number.isFinite(baseline), Number.isFinite(refined)].every(Boolean),
     )
