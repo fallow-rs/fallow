@@ -135,6 +135,10 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
     annotate_audit_duplication(head.duplication.as_mut(), base, config);
     let next_steps = audit_next_steps(head.dead_code.as_ref(), head.complexity.as_ref());
     let base_snapshot = crate::audit_run::programmatic_base_snapshot(&outcome);
+    let cleared_complexity = head.complexity.as_ref().and_then(|health| {
+        let base = outcome.base_snapshot.as_ref();
+        crate::audit_run::cleared_complexity(base, &health.split_facts, &health.root)
+    });
 
     Ok(AuditProgrammaticOutput {
         verdict: outcome.verdict,
@@ -151,6 +155,7 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
         duplication: head.duplication,
         complexity: head.complexity,
         diff_risk: outcome.diff_risk,
+        cleared_complexity,
         next_steps,
         telemetry_analysis_run_id: None,
     })
@@ -309,7 +314,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                 root: &complexity.root,
                 rules: &self.config.rules,
                 branching: None,
-                split_facts: None,
+                split_facts: Some(&complexity.split_facts),
             }),
         }
     }
@@ -603,6 +608,7 @@ fn empty_audit_output(
         duplication: None,
         complexity: None,
         diff_risk: fallow_output::DiffRiskReport::default(),
+        cleared_complexity: None,
         next_steps: Vec::new(),
         telemetry_analysis_run_id: None,
     }

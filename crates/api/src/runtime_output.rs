@@ -479,6 +479,9 @@ pub struct HealthProgrammaticOutput {
     pub root: PathBuf,
     /// Analysis wall time, emitted as `elapsed_ms` when serialized.
     pub elapsed: std::time::Duration,
+    /// Split facts per absolute file path. The audit compares them with the
+    /// base snapshot. They are not serialized.
+    pub split_facts: rustc_hash::FxHashMap<PathBuf, fallow_types::extract::FileSplitFacts>,
     /// Emit explain metadata when serialized.
     pub explain: bool,
     /// Non-fatal per-file diagnostics collected during the workspace walk.
@@ -529,6 +532,9 @@ pub struct AuditProgrammaticOutput {
     pub complexity: Option<HealthProgrammaticOutput>,
     /// Diff-risk findings. Every one is introduced by the change.
     pub diff_risk: fallow_output::DiffRiskReport,
+    /// Facts about the complexity findings that the change cleared. `None`
+    /// without a base comparison, or when the change cleared none.
+    pub cleared_complexity: Option<fallow_output::ClearedComplexityReport>,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
     /// Analysis run id stamped into telemetry metadata when present.
