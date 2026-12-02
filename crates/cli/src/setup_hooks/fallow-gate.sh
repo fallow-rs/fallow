@@ -67,6 +67,7 @@ GATE_JOIN_LIMIT=1024
 # refuses a longer path (PATH_MAX is 4096 bytes on Linux and less on macOS).
 GATE_CD_PATH_LIMIT=4096
 GATE_NL=$'\n'
+GATE_TMP_FIX="check that TMPDIR names a directory that the gate can write."
 # Becomes 1 when the gate knows that the command is a git commit or push.
 GIT_WRITE=0
 
@@ -120,6 +121,16 @@ gate_cannot_return() {
     gate_skip_audit "cannot return to $1" "run the command again from a directory that exists."
   fi
   echo "fallow-gate: cannot return to $1, skipping audit." >&2
+  exit 0
+}
+
+# The external reader cannot read the hook input. A raw input that can hold
+# a git write goes to gate_skip_audit, so strict mode blocks it.
+gate_invalid_input() {
+  if gate_input_can_write "$INPUT"; then
+    gate_skip_audit "invalid tool input" "check the hook input that the harness sends."
+  fi
+  echo "fallow-gate: invalid tool input, skipping audit." >&2
   exit 0
 }
 
@@ -1418,15 +1429,23 @@ fi
 if [ "$GATE_SMALL_READ" -eq 1 ]; then
   :
 elif [ "$GATE_INPUT_READER" != "${GATE_JSON_RUNNER[0]:-}" ]; then
-  CMD="$("$GATE_INPUT_READER" -r '.tool_input.command // empty' <<<"$INPUT")"
+  # Without the check, `set -e` ends the gate with the exit code of jq, which
+  # a harness reads as a hook error that does not block.
+  if ! CMD="$("$GATE_INPUT_READER" -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)"; then
+    gate_invalid_input
+  fi
   SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)"
 else
   GATE_RAN_TOOLS+=(mktemp rm)
-  GATE_INPUT="$(mktemp)"
+  if ! GATE_INPUT="$(mktemp)"; then
+    if gate_input_can_write "$INPUT"; then
+      gate_skip_audit "cannot create a temporary file for the hook input" "$GATE_TMP_FIX"
+    fi
+    gate_skip_not_git_write
+  fi
   if ! gate_json input <<<"$INPUT" >"$GATE_INPUT"; then
     rm -f "$GATE_INPUT"
-    echo "fallow-gate: invalid tool input, skipping audit." >&2
-    exit 0
+    gate_invalid_input
   fi
   {
     IFS= read -r -d '' CMD
@@ -2175,8 +2194,11 @@ run_audit() {
     fi
   fi
 
-  TMP_JSON="$(mktemp)"
-  TMP_ERR="$(mktemp)"
+  TMP_JSON="$(mktemp)" || gate_skip_audit "cannot create a temporary file" "$GATE_TMP_FIX"
+  if ! TMP_ERR="$(mktemp)"; then
+    rm -f "$TMP_JSON"
+    gate_skip_audit "cannot create a temporary file" "$GATE_TMP_FIX"
+  fi
   KEEP_TMP_JSON=""
   # shellcheck disable=SC2329 # Called by the EXIT trap.
   cleanup() {
@@ -2195,7 +2217,7 @@ run_audit() {
 
   MSG=""
   if [ "${#GATE_JSON_RUNNER[@]}" -gt 0 ]; then
-    GATE_RESULT="$(mktemp)"
+    GATE_RESULT="$(mktemp)" || gate_skip_audit "cannot create a temporary file" "$GATE_TMP_FIX"
     if ! gate_json report <"$TMP_JSON" >"$GATE_RESULT"; then
       rm -f "$GATE_RESULT"
       gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."

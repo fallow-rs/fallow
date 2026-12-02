@@ -1295,6 +1295,107 @@ fn gate_blocks_a_possible_write_when_no_trusted_reader_can_read_the_input() {
     }
 }
 
+/// When jq cannot read a long hook input, the gate gives the same notice and
+/// exit code as for a fallow reader that cannot read it. Without the guard,
+/// `set -e` ends the gate with the exit code of jq, which a harness treats
+/// as a hook error that does not block (issue #5616). Strict mode blocks an
+/// input that can hold a git write.
+#[test]
+fn gate_skips_an_input_that_jq_cannot_read() {
+    for (command, strict, code) in [
+        ("git commit -m x", "", 0),
+        ("ls", "", 0),
+        ("git commit -m x", "1", 2),
+        ("ls", "1", 0),
+    ] {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let sys = system_bin_without_jq(&base);
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        link_host_jq(&bin);
+        let input = format!(
+            r#"{{"tool_input":{{"command":"{command} # {}"}}"#,
+            "x".repeat(9000)
+        );
+
+        let output = probe_gate_with_path(
+            &rendered_gate_script(),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            &project,
+            &format!("{}:{}", bin.display(), sys.display()),
+            input.as_bytes(),
+            &[("FALLOW_GATE_STRICT", Path::new(strict))],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(code), "{command}: {stderr}");
+        let notice = if code == 2 {
+            "fallow-gate: blocked: invalid tool input"
+        } else {
+            "fallow-gate: invalid tool input, skipping audit."
+        };
+        assert!(stderr.contains(notice), "{command}: {stderr}");
+    }
+}
+
+/// A fallow reader that cannot read a long hook input, or a failed `mktemp`
+/// for its output, never ends the gate with an exit code other than 0 or 2.
+/// Strict mode blocks an input that can hold a git write.
+#[test]
+fn gate_skips_an_input_that_the_fallow_reader_cannot_read() {
+    for (failing, command, strict, code) in [
+        ("input", "git commit -m x", "", 0),
+        ("input", "git commit -m x", "1", 2),
+        ("input", "ls", "1", 0),
+        ("mktemp", "git commit -m x", "", 0),
+        ("mktemp", "git commit -m x", "1", 2),
+        ("mktemp", "ls", "1", 0),
+    ] {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let sys = system_bin_without_jq(&base);
+        let input_exit = i32::from(failing == "input");
+        write_stale_fallow(
+            &base.join("bin/fallow"),
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n  'hooks gate-runtime probe') echo fallow-gate-json-v1 ;;\n  'hooks gate-runtime input') exit {input_exit} ;;\n  --version) echo 'fallow 2.30.0' ;;\nesac\n"
+            ),
+        );
+        if failing == "mktemp" {
+            std::fs::remove_file(sys.join("mktemp")).unwrap();
+            write_stale_fallow(&base.join("bin/mktemp"), "#!/bin/sh\nexit 1\n");
+        }
+        let input = format!(
+            r#"{{"tool_input":{{"command":"{command} # {}"}}}}"#,
+            "x".repeat(9000)
+        );
+
+        let output = probe_gate_with_path(
+            &rendered_gate_script(),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            &project,
+            &format!("{}:{}", base.join("bin").display(), sys.display()),
+            input.as_bytes(),
+            &[("FALLOW_GATE_STRICT", Path::new(strict))],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{failing} {command} {strict}: {stderr}"
+        );
+        if code == 2 {
+            assert!(stderr.contains("fallow-gate: blocked:"), "{stderr}");
+        }
+    }
+}
+
 /// A nested `cwd` key can come before the `cwd` of the session. The gate
 /// removes the tree of every `cwd` value from PATH before a reader runs.
 #[test]
@@ -1943,6 +2044,38 @@ fn gate_strict_mode_blocks_on_an_audit_runtime_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("set FALLOW_GATE_STRICT=1"), "{stderr}");
+}
+
+/// A failed `mktemp` before the audit never ends the gate with an exit code
+/// other than 0 or 2. Strict mode blocks, the default keeps the commit.
+#[test]
+fn gate_strict_mode_blocks_when_mktemp_fails_before_the_audit() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let project = base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    write_stale_fallow(
+        &base.join("bin/fallow"),
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'fallow 2.99.0' ;;\n  audit) echo '{\"verdict\":\"pass\"}' ;;\n  *) exit 1 ;;\nesac\n",
+    );
+    write_stale_fallow(&base.join("bin/mktemp"), "#!/bin/sh\nexit 1\n");
+    let no_floor = [("FALLOW_GATE_MIN_VERSION", Path::new(""))];
+
+    let output = probe_gate_strict(&project, &base.join("bin"), Some("1"), &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("blocked: cannot create a temporary file"),
+        "{stderr}"
+    );
+
+    let output = probe_gate_strict(&project, &base.join("bin"), None, &no_floor);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("cannot create a temporary file"),
+        "{stderr}"
+    );
 }
 
 /// An audit that exits with an unexpected code gives no verdict. Strict mode
