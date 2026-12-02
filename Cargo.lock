@@ -1238,6 +1238,7 @@ name = "fallow-core"
 version = "3.52.0"
 dependencies = [
  "codspeed-criterion-compat",
+ "dashmap",
  "dunce",
  "fallow-config",
  "fallow-extract",

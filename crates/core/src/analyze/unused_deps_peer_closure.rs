@@ -2,8 +2,10 @@
 //! dependency trace, and the packages that start it.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use dashmap::DashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use fallow_config::PackageJson;
 use fallow_types::trace::PeerClosureSeeds;
@@ -11,23 +13,43 @@ use fallow_types::trace::PeerClosureSeeds;
 use crate::graph::ModuleGraph;
 
 use super::{
-    WorkspaceOwnershipIndex, closure_listed_names, collect_workspace_used_packages,
-    credited_plugin_tooling, is_package_json_ignored_under,
+    WorkspaceOwnershipIndex, collect_workspace_used_packages, credited_plugin_tooling,
+    is_package_json_ignored_under,
 };
 
+/// Looks up the `peerDependencies` of installed packages for peer closures.
+///
+/// One resolver serves the root closure and every workspace closure, also from
+/// parallel threads. The cache key is the folder that holds a `node_modules`
+/// and the package name, not the root that starts the lookup. Thus the
+/// workspaces of a monorepo that walk to the same root `node_modules` check
+/// and load each installed manifest one time.
 pub(super) struct PeerDependencyResolver {
-    cache: FxHashMap<(PathBuf, String), Vec<InstalledPeer>>,
-    /// Whether `<dir>/node_modules` is a directory, by `<dir>`. Each lookup
-    /// walks the same ancestors, and a directory without `node_modules`
-    /// holds no installed manifest, so one check per directory replaces a
-    /// check per package.
-    node_modules_dirs: FxHashMap<PathBuf, bool>,
+    /// The lookups of each folder that a lookup visited, or `None` when
+    /// `<dir>/node_modules` is not a directory. A closure reads this map one
+    /// time for each ancestor of its root, not for each package.
+    bases: RwLock<FxHashMap<PathBuf, Option<Arc<NodeModulesLookups>>>>,
     /// The project scope base that an installed manifest must resolve in.
     scope: PathBuf,
 }
 
-/// One entry of an installed package's `peerDependencies`.
+/// The result of each package name that a lookup checked in one
+/// `node_modules` folder. The map is sharded, so the parallel workspace
+/// closures do not wait for one lock.
+type NodeModulesLookups = DashMap<String, InstalledManifest, FxBuildHasher>;
+
+/// The result of one package name in one `node_modules` folder.
 #[derive(Clone)]
+enum InstalledManifest {
+    /// No `package.json` for the package in this folder. The lookup goes on
+    /// to the next ancestor.
+    Absent,
+    /// The `package.json` exists. The lookup stops here. A manifest that does
+    /// not load gives no peers.
+    Peers(Arc<[InstalledPeer]>),
+}
+
+/// One entry of an installed package's `peerDependencies`.
 struct InstalledPeer {
     name: String,
     /// `peerDependenciesMeta.<name>.optional` is set.
@@ -41,8 +63,7 @@ impl PeerDependencyResolver {
     /// of a workspace package into the root store loads.
     pub(super) fn new(project_root: &Path) -> Self {
         Self {
-            cache: FxHashMap::default(),
-            node_modules_dirs: FxHashMap::default(),
+            bases: RwLock::new(FxHashMap::default()),
             scope: fallow_config::project_scope_base(project_root),
         }
     }
@@ -62,11 +83,12 @@ impl PeerDependencyResolver {
     /// An optional peer that the project does not list is not turned on, so
     /// its peers get no credit through it.
     pub(super) fn peer_dependency_closure<'b>(
-        &mut self,
+        &self,
         package_root: &Path,
         seeds: impl IntoIterator<Item = &'b str>,
         listed: &FxHashSet<String>,
     ) -> FxHashMap<String, Vec<String>> {
+        let chain = self.node_modules_chain(package_root);
         let mut hosts_by_peer: FxHashMap<String, Vec<String>> = FxHashMap::default();
         let mut expanded = FxHashSet::default();
         let mut queue: Vec<String> = seeds.into_iter().map(str::to_string).collect();
@@ -76,12 +98,12 @@ impl PeerDependencyResolver {
                 continue;
             }
 
-            for peer in self.peer_dependencies_for(package_root, &package_name) {
+            for peer in self.peer_dependencies_for(&chain, &package_name).iter() {
                 if !peer.optional || listed.contains(peer.name.as_str()) {
                     queue.push(peer.name.clone());
                 }
                 hosts_by_peer
-                    .entry(peer.name)
+                    .entry(peer.name.clone())
                     .or_default()
                     .push(package_name.clone());
             }
@@ -90,19 +112,64 @@ impl PeerDependencyResolver {
         hosts_by_peer
     }
 
-    fn peer_dependencies_for(
-        &mut self,
-        package_root: &Path,
-        package_name: &str,
-    ) -> Vec<InstalledPeer> {
-        let key = (package_root.to_path_buf(), package_name.to_string());
-        if let Some(cached) = self.cache.get(&key) {
-            return cached.clone();
-        }
+    /// The ancestors of `package_root` that hold a `node_modules` folder,
+    /// nearest first, with the lookups of each one.
+    fn node_modules_chain<'p>(
+        &self,
+        package_root: &'p Path,
+    ) -> Vec<(&'p Path, Arc<NodeModulesLookups>)> {
+        fallow_types::audit_snapshot::lookup_ancestors(package_root)
+            .filter_map(|base| {
+                let known = self
+                    .bases
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(base)
+                    .cloned();
+                let lookups = known.unwrap_or_else(|| {
+                    let found = base
+                        .join("node_modules")
+                        .is_dir()
+                        .then(|| Arc::new(NodeModulesLookups::default()));
+                    self.bases
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .entry(base.to_path_buf())
+                        .or_insert(found)
+                        .clone()
+                })?;
+                Some((base, lookups))
+            })
+            .collect()
+    }
 
-        let peer_dependencies: Vec<InstalledPeer> = self
-            .find_installed_package_json(package_root, package_name)
-            .and_then(|path| PackageJson::load_in_scope(&self.scope, &path).ok())
+    /// The peers of the manifest that the nearest `node_modules` of `chain`
+    /// holds for `package_name`, or none when no folder holds one.
+    fn peer_dependencies_for(
+        &self,
+        chain: &[(&Path, Arc<NodeModulesLookups>)],
+        package_name: &str,
+    ) -> Arc<[InstalledPeer]> {
+        for (base, lookups) in chain {
+            let cached = lookups.get(package_name).map(|found| found.clone());
+            let found = cached.unwrap_or_else(|| {
+                let found = self.load_installed_manifest(base, package_name);
+                lookups.insert(package_name.to_string(), found.clone());
+                found
+            });
+            if let InstalledManifest::Peers(peers) = found {
+                return peers;
+            }
+        }
+        Arc::from([])
+    }
+
+    fn load_installed_manifest(&self, base: &Path, package_name: &str) -> InstalledManifest {
+        let candidate = node_modules_package_json(base, package_name);
+        if !candidate.is_file() {
+            return InstalledManifest::Absent;
+        }
+        let peers = PackageJson::load_in_scope(&self.scope, &candidate)
             .map(|pkg| {
                 pkg.peer_dependency_names()
                     .into_iter()
@@ -113,30 +180,7 @@ impl PeerDependencyResolver {
                     .collect()
             })
             .unwrap_or_default();
-
-        self.cache.insert(key, peer_dependencies.clone());
-        peer_dependencies
-    }
-
-    fn find_installed_package_json(
-        &mut self,
-        package_root: &Path,
-        package_name: &str,
-    ) -> Option<PathBuf> {
-        for base in fallow_types::audit_snapshot::lookup_ancestors(package_root) {
-            let has_node_modules = *self
-                .node_modules_dirs
-                .entry(base.to_path_buf())
-                .or_insert_with(|| base.join("node_modules").is_dir());
-            if !has_node_modules {
-                continue;
-            }
-            let candidate = node_modules_package_json(base, package_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        None
+        InstalledManifest::Peers(peers)
     }
 }
 
@@ -192,7 +236,7 @@ pub fn peer_dependency_hosts(
         .iter()
         .map(|(ws_root, _)| *ws_root)
         .collect();
-    let mut resolver = PeerDependencyResolver::new(project_root);
+    let resolver = PeerDependencyResolver::new(project_root);
     let mut hosts = resolver
         .peer_dependency_closure(
             project_root,
@@ -227,6 +271,29 @@ pub fn peer_dependency_hosts(
     hosts.sort_unstable();
     hosts.dedup();
     hosts
+}
+
+/// Names that turn on an optional peer in a peer closure.
+///
+/// The project has one shared install. The root `package.json` or any
+/// workspace `package.json` that lists an optional peer turns it on for that
+/// install. Thus the root closure, every workspace closure and
+/// [`peer_dependency_hosts`] use the root names together with the names of
+/// every workspace manifest that `ignorePatterns` does not hide.
+///
+/// A manifest lists a name when it declares it in any dependency field, peers
+/// included. A package that declares the optional peer of a used package as
+/// its own peer expects the consumer to install it, so that peer counts as
+/// turned on.
+pub(super) fn closure_listed_names<'a>(
+    root_declared: &'a [String],
+    workspace_declared: impl IntoIterator<Item = &'a String>,
+) -> FxHashSet<String> {
+    root_declared
+        .iter()
+        .chain(workspace_declared)
+        .cloned()
+        .collect()
 }
 
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
@@ -313,16 +380,11 @@ mod tests {
         )
         .expect("write manifest");
 
-        let mut resolver = PeerDependencyResolver::new(&root);
-        assert_eq!(
-            resolver.find_installed_package_json(&package_root, "@scope/lib"),
-            Some(installed.join("package.json"))
-        );
-        assert_eq!(
-            resolver.find_installed_package_json(&package_root, "absent"),
-            None
-        );
-        let peers = resolver.peer_dependencies_for(&package_root, "@scope/lib");
+        let resolver = PeerDependencyResolver::new(&root);
+        let chain = resolver.node_modules_chain(&package_root);
+        assert_eq!(chain.first().map(|(base, _)| *base), Some(root.as_path()));
+        assert!(resolver.peer_dependencies_for(&chain, "absent").is_empty());
+        let peers = resolver.peer_dependencies_for(&chain, "@scope/lib");
         assert_eq!(
             peers
                 .iter()
@@ -330,5 +392,59 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["react"]
         );
+    }
+
+    /// Two package roots that walk to the same `node_modules` share one
+    /// lookup: the second root gets the cached peers and does not read the
+    /// manifest again.
+    #[test]
+    fn package_roots_share_the_lookup_of_one_node_modules() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let first = root.join("packages/a");
+        let second = root.join("packages/b");
+        let installed = root.join("node_modules/lib");
+        for path in [&first, &second, &installed] {
+            std::fs::create_dir_all(path).expect("create folder");
+        }
+        std::fs::write(
+            installed.join("package.json"),
+            r#"{"name":"lib","peerDependencies":{"react":"*"}}"#,
+        )
+        .expect("write manifest");
+
+        let resolver = PeerDependencyResolver::new(&root);
+        let listed = FxHashSet::default();
+        let first_hosts = resolver.peer_dependency_closure(&first, ["lib"], &listed);
+        std::fs::remove_file(installed.join("package.json")).expect("remove manifest");
+        let second_hosts = resolver.peer_dependency_closure(&second, ["lib"], &listed);
+
+        assert_eq!(first_hosts.get("react"), Some(&vec!["lib".to_string()]));
+        assert_eq!(second_hosts, first_hosts);
+    }
+
+    /// A nearer manifest that does not load stops the lookup with no peers.
+    /// The lookup does not go on to the manifest in a farther `node_modules`.
+    #[test]
+    fn a_nearer_manifest_that_does_not_load_gives_no_peers() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let package_root = root.join("packages/app");
+        let near = package_root.join("node_modules/lib");
+        let far = root.join("node_modules/lib");
+        for path in [&near, &far] {
+            std::fs::create_dir_all(path).expect("create installed package");
+        }
+        std::fs::write(near.join("package.json"), "{ not json").expect("write manifest");
+        std::fs::write(
+            far.join("package.json"),
+            r#"{"name":"lib","peerDependencies":{"react":"*"}}"#,
+        )
+        .expect("write manifest");
+
+        let resolver = PeerDependencyResolver::new(&root);
+        let hosts = resolver.peer_dependency_closure(&package_root, ["lib"], &FxHashSet::default());
+
+        assert!(hosts.is_empty());
     }
 }
