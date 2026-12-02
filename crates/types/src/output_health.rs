@@ -185,7 +185,9 @@ pub struct HealthFindingAction {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum HealthFindingActionType {
-    /// Refactor the function to reduce complexity. Emitted when
+    /// Refactor the function so that it is easier to read. The text names
+    /// readability as the goal and warns against a helper that only moves
+    /// code out of the function. Emitted when
     /// cyclomatic/cognitive triggered the finding, when full coverage
     /// still cannot bring CRAP below `max_crap_threshold`, or as a
     /// secondary action when cyclomatic is within the configured

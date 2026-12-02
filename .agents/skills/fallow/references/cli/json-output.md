@@ -142,6 +142,8 @@ Each CRAP finding also carries a `coverage_source` discriminator: `"istanbul"` (
 
 When CRAP-only with cyclomatic count within `health.crapRefactorBand` of `maxCyclomatic` AND cognitive at or above `maxCognitive / 2`, a secondary `refactor-function` is appended. The default band is `5`; set it to `0` to only add the secondary refactor after cyclomatic reaches `maxCyclomatic`. The cognitive floor suppresses false positives on flat type-tag dispatchers and JSX render maps (high CC, near-zero cog). A single finding can carry multiple action types: e.g. a finding that exceeds both cyclomatic and CRAP at `coverage_tier=partial` gets `increase-coverage` AND `refactor-function`. Treat the first non-`suppress-line` action as primary.
 
+The `refactor-function` text of a function asks for a function that is easier to read, not for a lower score. Add or confirm tests that pin the current behavior first. Do not extract a helper only to pass the threshold: a helper with one call site that takes many locals of the caller, or that writes to the state of the caller, is worse than the original. When a part is complex because the problem is complex, leave that part. The note of `add-tests` names `fallow health --coverage-gaps` and `fallow mutation` as the commands that find the gaps. The note of `increase-coverage` on a function names `fallow mutation` only, because tests already reach the function.
+
 The `suppress-line` action is auto-omitted when `--baseline`/`--save-baseline` is set, OR when `health.suggestInlineSuppression: false` in config. The report root carries an `actions_meta: { suppression_hints_omitted: true, reason: "baseline-active" | "config-disabled" }` breadcrumb in that case.
 
 ### `baseline_deltas` Object

@@ -82,9 +82,12 @@ pub fn fix_intent(issue: &CiIssue) -> Option<&'static str> {
         "fallow/unused-file" => Some("Delete the file, or import it from an entry point."),
         "fallow/unused-export" => Some("Remove the export, or keep it when it is public API."),
         "fallow/code-duplication" => Some("Move the repeated code into one shared function."),
-        "fallow/high-crap-score" | "fallow/high-complexity" => {
-            Some("Split the function, or add tests for the risky branches.")
-        }
+        "fallow/high-crap-score" => Some(
+            "Add tests for the risky branches. When full coverage cannot clear the score, make the function easier to read.",
+        ),
+        "fallow/high-complexity" => Some(
+            "Make the function easier to read. Do not move code to a helper only to pass the threshold.",
+        ),
         "fallow/unresolved-import" => Some("Fix the import path, or install the missing package."),
         "fallow/long-file" => Some("Move groups of related exports to their own modules."),
         _ => None,
@@ -462,6 +465,33 @@ mod tests {
             fix_intent(&issue),
             Some("Move the repeated code into one shared function.")
         );
+    }
+
+    #[test]
+    fn fix_intent_of_a_complexity_finding_does_not_ask_for_a_split() {
+        let issue = |rule_id: &str| CiIssue {
+            rule_id: rule_id.to_owned(),
+            description: "complex".to_owned(),
+            severity: "major".to_owned(),
+            path: "src/a.ts".to_owned(),
+            line: 1,
+            end_line: None,
+            other_locations: Vec::new(),
+            fingerprint: "abc".to_owned(),
+            legacy_fingerprint: None,
+            audit: None,
+        };
+
+        let crap = fix_intent(&issue("fallow/high-crap-score")).expect("a fix line");
+        assert!(crap.starts_with("Add tests"), "{crap}");
+        assert!(
+            crap.contains("full coverage cannot clear"),
+            "the line must cover a score that tests alone cannot clear: {crap}"
+        );
+        assert!(!crap.to_lowercase().contains("split"), "{crap}");
+        let complexity = fix_intent(&issue("fallow/high-complexity")).expect("a fix line");
+        assert!(complexity.contains("easier to read"), "{complexity}");
+        assert!(!complexity.to_lowercase().contains("split"), "{complexity}");
     }
 
     #[test]

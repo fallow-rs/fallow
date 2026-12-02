@@ -301,9 +301,9 @@ fn build_refactor_action(
     } else {
         (
             format!(
-                "Refactor `{name}` to reduce complexity (extract helper functions, simplify branching)"
+                "Refactor `{name}` to make it easier to read (use guard clauses, a named predicate, a lookup table, or one branch for cases that repeat)"
             ),
-            "Split into smaller functions with single responsibilities. Splitting relocates branching, so it lowers this function's score without lowering the total",
+            FUNCTION_REFACTOR_NOTE,
         )
     };
     HealthFindingAction {
@@ -316,6 +316,21 @@ fn build_refactor_action(
         target_path: None,
     }
 }
+
+/// The note of the refactor action of a function. A reader that gets only
+/// "extract helper functions" splits the function into single-use helpers
+/// until each part is under the threshold, which moves the branching and does
+/// not remove it (issue #5246). The note names no existing helper to remove:
+/// such advice damaged good refactors in the measurement behind this text.
+const FUNCTION_REFACTOR_NOTE: &str = "The goal is a function that a new reader can follow; a lower score is welcome, but it is not the goal. Add or confirm tests that pin the current behavior before the refactor. Do not extract a helper only to pass the threshold: a helper with one call site that takes many locals of the caller, or that writes to the state of the caller, is worse than the original. When a part is complex because the problem is complex, that part can stay";
+
+/// Appended to the note of the `add-tests` action. No test reaches the
+/// function, so the static reachability report lists its file or export.
+const UNTESTED_COMMANDS_NOTE: &str = "`fallow health --coverage-gaps` lists the files and exports that no test reaches; `fallow mutation` shows the code changes that no test detects";
+
+/// Appended to the note of the `increase-coverage` action of a function.
+/// Tests reach the function, so `--coverage-gaps` has nothing to list.
+const COVERED_COMMANDS_NOTE: &str = "`fallow mutation` shows the code changes that no test detects";
 
 fn component_refactor_copy(violation: &ComplexityViolation) -> (String, &'static str) {
     let rollup = violation.component_rollup.as_ref();
@@ -330,7 +345,7 @@ fn component_refactor_copy(violation: &ComplexityViolation) -> (String, &'static
             "Refactor `{class_name}` to reduce component complexity (rolled-up cyclomatic {} = {class_cyc} on `{worst_method}` + {template_cyc} on the template)",
             violation.cyclomatic
         ),
-        "Consider splitting the template into smaller components OR extracting helpers from the worst class method; the rollup reflects the component as one complexity unit",
+        "Consider splitting the template into smaller components OR making the worst class method easier to read; do not extract a helper from that method only to pass the threshold. The rollup reflects the component as one complexity unit",
     )
 }
 
@@ -457,9 +472,9 @@ fn build_crap_coverage_action(
             description: format!(
                 "Increase test coverage for `{name}` (file is reachable from existing tests; add targeted assertions for uncovered branches)"
             ),
-            note: Some(
-                "CRAP = CC^2 * (1 - cov/100)^3 + CC; targeted branch coverage is more efficient than scaffolding new test files when the file already has coverage".to_string(),
-            ),
+            note: Some(format!(
+                "CRAP = CC^2 * (1 - cov/100)^3 + CC; targeted branch coverage is more efficient than scaffolding new test files when the file already has coverage. {COVERED_COMMANDS_NOTE}"
+            )),
             comment: None,
             placement: None,
             target_path: None,
@@ -470,9 +485,9 @@ fn build_crap_coverage_action(
             description: format!(
                 "Add test coverage for `{name}` to lower its CRAP score (coverage reduces risk even without refactoring)"
             ),
-            note: Some(
-                "CRAP = CC^2 * (1 - cov/100)^3 + CC; higher coverage is the fastest way to bring CRAP under threshold".to_string(),
-            ),
+            note: Some(format!(
+                "CRAP = CC^2 * (1 - cov/100)^3 + CC; higher coverage is the fastest way to bring CRAP under threshold. {UNTESTED_COMMANDS_NOTE}"
+            )),
             comment: None,
             placement: None,
             target_path: None,
@@ -1263,3 +1278,7 @@ mod crap_action_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "health_findings_advice_tests.rs"]
+mod advice_tests;
