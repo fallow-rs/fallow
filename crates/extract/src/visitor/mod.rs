@@ -1258,6 +1258,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// Module-scope helpers that return only a same-origin path or a literal,
     /// with the index of the origin argument that the call must trust.
     module_same_origin_path_helpers: FxHashMap<String, Option<u32>>,
+    /// Local names of the value imports of the React Router `href` function.
+    /// A pre-pass records them, because a helper declaration is recorded
+    /// before the visitor reaches the imports.
+    react_router_href_bindings: Vec<String>,
     /// Harvested Pinia store members keyed by the store binding's local name
     /// (`state` / `getters` / `actions` keys, or setup-store returned keys).
     /// `enrich_store_exports` copies them onto the matching `ExportInfo`, the same

@@ -17,6 +17,9 @@ mod trusted_paths;
 #[path = "visit_impl_same_origin_paths.rs"]
 mod same_origin_paths;
 
+/// Packages that export the React Router `href` path builder.
+const REACT_ROUTER_HREF_SOURCES: &[&str] = &["react-router", "react-router-dom"];
+
 fn statement_exits_current_flow(stmt: &Statement<'_>) -> bool {
     match stmt {
         Statement::ReturnStatement(_) | Statement::ThrowStatement(_) => true,
@@ -245,7 +248,14 @@ impl ModuleInfoExtractor {
         if !self.is_module_scope() {
             return;
         }
-        match body.and_then(|body| same_origin_paths::same_origin_path_helper(params, body)) {
+        let helper = body.and_then(|body| {
+            same_origin_paths::same_origin_path_helper(
+                params,
+                body,
+                &self.react_router_href_bindings,
+            )
+        });
+        match helper {
             Some(origin) => {
                 let origin_arg = match origin {
                     same_origin_paths::HelperOrigin::Trusted => None,
@@ -256,6 +266,30 @@ impl ModuleInfoExtractor {
             }
             None => {
                 self.module_same_origin_path_helpers.remove(name);
+            }
+        }
+    }
+
+    /// Record the local name of each value import of `href` from React
+    /// Router.
+    pub(super) fn record_react_router_href_bindings(&mut self, program: &Program<'_>) {
+        for statement in &program.body {
+            let Statement::ImportDeclaration(decl) = statement else {
+                continue;
+            };
+            if decl.import_kind.is_type()
+                || !REACT_ROUTER_HREF_SOURCES.contains(&decl.source.value.text().as_ref())
+            {
+                continue;
+            }
+            for specifier in decl.specifiers.iter().flatten() {
+                if let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier
+                    && !specifier.import_kind.is_type()
+                    && specifier.imported.name() == "href"
+                {
+                    self.react_router_href_bindings
+                        .push(specifier.local.name.to_string());
+                }
             }
         }
     }

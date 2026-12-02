@@ -24,6 +24,17 @@
 //! The URL binding must be `const`, and the function may read only its
 //! properties. A property assignment or a bare reference (`Object.assign(url,
 //! ...)`) can change the path after the guard, so it disables the guard.
+//!
+//! A helper function can hold the three parts in a `try` block that is its
+//! last statement (issue #5714). `new URL` throws on a value such as
+//! `http://[`. The `catch` block must return a fixed path or throw, and the
+//! `try` statement must have no `finally` block, because a `return` in
+//! `finally` replaces the result of the `try` block.
+//!
+//! Each other exit of a helper returns a fixed path: a string literal, a
+//! React Router `href` call with one string-literal argument, or a `const`
+//! bound to one of them. Without a params argument, the result of `href`
+//! depends only on the literal.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -413,9 +424,15 @@ impl<'a> Visit<'a> for UrlUseCheck<'_> {
     }
 }
 
-fn scan_statements(statements: &[Statement<'_>], params: &[&str]) -> GuardScan {
+/// Scan the statements of the guard. `body` is the complete statement list of
+/// the function, which the binding checks read.
+fn scan_statements<'s, 'a: 's>(
+    scanned: impl IntoIterator<Item = &'s Statement<'a>>,
+    body: &[Statement<'a>],
+    params: &[&str],
+) -> GuardScan {
     let mut scan = GuardScan::default();
-    for statement in statements {
+    for statement in scanned {
         match statement {
             Statement::VariableDeclaration(decl) => scan.record_declaration(decl, params),
             Statement::IfStatement(if_stmt) => scan.record_guard(if_stmt),
@@ -423,10 +440,10 @@ fn scan_statements(statements: &[Statement<'_>], params: &[&str]) -> GuardScan {
         }
     }
     scan.validated
-        .retain(|url, (origin, _)| url_binding_stays_intact(statements, url, origin));
+        .retain(|url, (origin, _)| url_binding_stays_intact(body, url, origin));
     if !scan.trusted_origins.is_empty() {
         let mut counter = BindingCounter::default();
-        for statement in statements {
+        for statement in body {
             counter.visit_statement(statement);
         }
         scan.trusted_origins
@@ -466,11 +483,15 @@ pub(super) enum HelperOrigin {
     Argument(u32),
 }
 
-/// The origin of a helper whose every return is a literal or a same-origin
-/// path.
+/// The origin of a helper whose every return is a fixed path or a
+/// same-origin path.
+///
+/// `fixed_path_callees` holds the local names of the React Router `href`
+/// imports of the module.
 pub(super) fn same_origin_path_helper(
     params: &FormalParameters<'_>,
     body: &FunctionBody<'_>,
+    fixed_path_callees: &[String],
 ) -> Option<HelperOrigin> {
     let names: Vec<&str> = params
         .items
@@ -484,44 +505,137 @@ pub(super) fn same_origin_path_helper(
         return None;
     }
     let statements = body.statements.as_slice();
-    let (last, init) = statements.split_last()?;
-    let all_exits_safe = init.iter().all(|statement| match statement {
-        Statement::VariableDeclaration(_) | Statement::ExpressionStatement(_) => true,
-        Statement::IfStatement(if_stmt) => {
-            if_stmt.alternate.is_none() && exit_returns_literal(&if_stmt.consequent)
+    let (last, outer) = statements.split_last()?;
+    let (guarded, ret, catch_body) = match last {
+        Statement::ReturnStatement(ret) => (&[][..], &**ret, None),
+        Statement::TryStatement(try_stmt) if try_stmt.finalizer.is_none() => {
+            let handler = try_stmt.handler.as_ref()?;
+            let (Statement::ReturnStatement(ret), guarded) = try_stmt.block.body.split_last()?
+            else {
+                return None;
+            };
+            (guarded, &**ret, Some(handler.body.body.as_slice()))
         }
-        _ => false,
-    });
-    if !all_exits_safe {
+        _ => return None,
+    };
+    // The shape checks above reject most functions before the binding walk.
+    let url = same_origin_path_target(ret.argument.as_ref()?)?;
+    let mut counter = BindingCounter::default();
+    for statement in statements {
+        counter.visit_statement(statement);
+    }
+    let mut fixed = FixedPaths {
+        callees: fixed_path_callees
+            .iter()
+            .map(String::as_str)
+            .filter(|callee| counter.count(callee) == 0 && !names.contains(callee))
+            .collect(),
+        consts: FxHashSet::default(),
+        params: &names,
+        counter: &counter,
+    };
+    // A `const` of the `try` block is out of scope in the `catch` block, so
+    // the `catch` block is checked before the `try` block records its consts.
+    if !fixed.prefix_exits_are_fixed(outer)
+        || catch_body.is_some_and(|body| !fixed.block_exits_with_fixed_path(body))
+        || !fixed.prefix_exits_are_fixed(guarded)
+    {
         return None;
     }
-    let Statement::ReturnStatement(ret) = last else {
-        return None;
-    };
-    let url = same_origin_path_target(ret.argument.as_ref()?)?;
-    let scan = scan_statements(statements, &names);
+    let scan = scan_statements(outer.iter().chain(guarded), statements, &names);
     match &scan.validated.get(url)?.0 {
         OriginRef::Param(index, _) => Some(HelperOrigin::Argument(*index)),
         OriginRef::Trusted(_) => Some(HelperOrigin::Trusted),
     }
 }
 
-/// A `return <literal>`, a `throw`, or a block of expression statements that
-/// ends in one of them.
-fn exit_returns_literal(stmt: &Statement<'_>) -> bool {
-    match stmt {
-        Statement::ReturnStatement(ret) => ret
-            .argument
-            .as_ref()
-            .is_some_and(|arg| static_string_literal_value(arg).is_some()),
-        Statement::ThrowStatement(_) => true,
-        Statement::BlockStatement(block) => block.body.split_last().is_some_and(|(last, init)| {
-            exit_returns_literal(last)
+/// The fixed paths that a helper can return.
+struct FixedPaths<'n, 'c> {
+    /// Local `href` import bindings that the helper does not shadow.
+    callees: Vec<&'n str>,
+    /// `const` bindings of a fixed path that are in scope.
+    consts: FxHashSet<String>,
+    params: &'c [&'c str],
+    counter: &'c BindingCounter,
+}
+
+impl FixedPaths<'_, '_> {
+    /// A string literal, `href("<literal>")`, or a `const` bound to one.
+    fn is_fixed_path(&self, expr: &Expression<'_>) -> bool {
+        if static_string_literal_value(expr).is_some() {
+            return true;
+        }
+        match unwrap_parens(expr) {
+            Expression::Identifier(ident) => self.consts.contains(ident.name.as_str()),
+            Expression::CallExpression(call) => {
+                matches!(&call.callee, Expression::Identifier(callee)
+                    if self.callees.contains(&callee.name.as_str()))
+                    && matches!(call.arguments.as_slice(), [arg]
+                        if arg.as_expression().and_then(static_string_literal_value).is_some())
+            }
+            _ => false,
+        }
+    }
+
+    /// Record each `const` bound to a fixed path. A name with a second
+    /// binding in the helper, or a parameter name, stays out, because the
+    /// other binding can shadow it.
+    fn record_consts(&mut self, decl: &VariableDeclaration<'_>) {
+        if decl.kind != VariableDeclarationKind::Const {
+            return;
+        }
+        for declarator in &decl.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                && declarator
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| self.is_fixed_path(init))
+                && self.counter.count(&id.name) == 1
+                && !self.params.contains(&id.name.as_str())
+            {
+                self.consts.insert(id.name.to_string());
+            }
+        }
+    }
+
+    /// Whether each statement before the final exit is a declaration, an
+    /// expression statement, or an `if` without `else` that exits with a
+    /// fixed path.
+    fn prefix_exits_are_fixed(&mut self, statements: &[Statement<'_>]) -> bool {
+        statements.iter().all(|statement| match statement {
+            Statement::VariableDeclaration(decl) => {
+                self.record_consts(decl);
+                true
+            }
+            Statement::ExpressionStatement(_) => true,
+            Statement::IfStatement(if_stmt) => {
+                if_stmt.alternate.is_none() && self.exits_with_fixed_path(&if_stmt.consequent)
+            }
+            _ => false,
+        })
+    }
+
+    /// A `return` of a fixed path, a `throw`, or a block of expression
+    /// statements that ends in one of them.
+    fn exits_with_fixed_path(&self, stmt: &Statement<'_>) -> bool {
+        match stmt {
+            Statement::ReturnStatement(ret) => ret
+                .argument
+                .as_ref()
+                .is_some_and(|arg| self.is_fixed_path(arg)),
+            Statement::ThrowStatement(_) => true,
+            Statement::BlockStatement(block) => self.block_exits_with_fixed_path(&block.body),
+            _ => false,
+        }
+    }
+
+    fn block_exits_with_fixed_path(&self, statements: &[Statement<'_>]) -> bool {
+        statements.split_last().is_some_and(|(last, init)| {
+            self.exits_with_fixed_path(last)
                 && init
                     .iter()
                     .all(|stmt| matches!(stmt, Statement::ExpressionStatement(_)))
-        }),
-        _ => false,
+        })
     }
 }
 
@@ -535,7 +649,7 @@ impl ModuleInfoExtractor {
         if self.namespace_depth > 0 {
             return false;
         }
-        let scan = scan_statements(statements, &[]);
+        let scan = scan_statements(statements, statements, &[]);
         if scan.trusted_origins.is_empty() && scan.validated.is_empty() {
             return false;
         }

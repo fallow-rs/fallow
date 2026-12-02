@@ -143,6 +143,11 @@ fn same_origin_path_guard_does_not_fire() {
         "app/routes/safe-inline.tsx",
         "app/routes/safe-inline-binding.tsx",
         "app/routes/safe-throw-and-search-params.tsx",
+        "app/routes/safe-try-catch.tsx",
+        "app/routes/safe-try-catch-throw.tsx",
+        "app/routes/safe-href-fallback.tsx",
+        "app/routes/safe-href-binding.tsx",
+        "app/routes/safe-try-href.tsx",
     ] {
         let findings = findings_on(&results, suffix);
         assert!(
@@ -181,6 +186,19 @@ fn look_alike_same_origin_guards_still_fire() {
         "app/routes/unsafe-hoisted-function.tsx",
         "app/routes/unsafe-helper-spread.tsx",
         "app/routes/unsafe-local-url-class.tsx",
+        "app/routes/unsafe-catch-returns-value.tsx",
+        "app/routes/unsafe-catch-built-value.tsx",
+        "app/routes/unsafe-try-finally.tsx",
+        "app/routes/unsafe-try-let-url.tsx",
+        "app/routes/unsafe-try-const-out-of-scope.tsx",
+        "app/routes/unsafe-catch-try-const.tsx",
+        "app/routes/unsafe-catch-param-shadow.tsx",
+        "app/routes/unsafe-href-type-import.tsx",
+        "app/routes/unsafe-href-params.tsx",
+        "app/routes/unsafe-href-dynamic.tsx",
+        "app/routes/unsafe-href-local.tsx",
+        "app/routes/unsafe-href-shadowed-binding.tsx",
+        "app/routes/unsafe-href-shadowed-callee.tsx",
     ] {
         assert_one_candidate(&results, suffix, "redirect");
     }
