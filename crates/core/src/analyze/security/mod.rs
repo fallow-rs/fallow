@@ -8,13 +8,14 @@
 //! 1. The cone reaches a module that reads a non-public env secret
 //!    (`category: "client-server-leak"`, the original finding).
 //! 2. The cone reaches a SERVER-ONLY module (`category: Some("server-only-import")`):
-//!    a module importing the `server-only` poison package or a server-only
-//!    Next.js / Node API (see the shared `imports_server_only_code` predicate in
-//!    `analyze::server_only`). A `"use server"` directive is deliberately NOT a
-//!    server-only marker here: a Server Action module imported from a
-//!    `"use client"` file is the framework's sanctioned mutation pattern (the
-//!    bundler swaps the import for an action reference), so only its server-only
-//!    IMPORTS count, and those still surface through re-export chains.
+//!    a module that loads the `server-only` poison package or a server-only
+//!    Next.js / Node API through an import, a re-export or an `import()` (see
+//!    the shared `server_only_loads` list in `analyze::server_only`). A
+//!    `"use server"` directive is deliberately NOT a server-only marker here:
+//!    a Server Action module imported from a `"use client"` file is the
+//!    framework's sanctioned mutation pattern (the bundler swaps the import for
+//!    an action reference), so only its server-only loads count, and those
+//!    still surface through re-export chains.
 //!
 //! Server Action boundary: a `"use server"` module whose value exports are all
 //! async functions (`ModuleInfo::is_server_action_module`) stops the cone. The
@@ -49,7 +50,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
-use fallow_types::extract::{EnvRead, ImportInfo, ModuleInfo};
+use fallow_types::extract::{EnvRead, ModuleInfo};
 use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
 use fallow_types::results::{
     SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
@@ -58,9 +59,11 @@ use fallow_types::results::{
 use fallow_types::security_stable_id::SecurityStableIdInput;
 use fallow_types::suppress::IssueKind;
 
+use super::server_only::ServerOnlyLoad;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
+use crate::resolve::ResolvedImport;
 use crate::suppress::SuppressionContext;
 
 mod framework_roots;
@@ -191,11 +194,19 @@ pub(super) fn find_security_findings(
         FrameworkClientRoots::collect(ctx.graph, &ctx.config.root, ctx.plugin_result);
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
         ctx.modules.iter().map(|m| (m.file_id, m)).collect();
+    let dynamic_imports_by_id: DynamicImportsById<'_> = ctx
+        .resolved_modules
+        .iter()
+        .filter(|module| !module.resolved_dynamic_imports.is_empty())
+        .map(|module| (module.file_id, module.resolved_dynamic_imports.as_slice()))
+        .collect();
 
     let mut secret_sources = compute_secret_source_set(&modules_by_id);
-    let mut server_only_sources = compute_server_only_source_set(&modules_by_id);
+    let mut server_only_sources =
+        compute_server_only_source_set(&modules_by_id, &dynamic_imports_by_id);
     apply_route_splits(
         &modules_by_id,
+        &dynamic_imports_by_id,
         &framework_roots,
         &mut secret_sources,
         &mut server_only_sources,
@@ -206,6 +217,7 @@ pub(super) fn find_security_findings(
         &LeakSources {
             graph: ctx.graph,
             modules_by_id: &modules_by_id,
+            dynamic_imports_by_id: &dynamic_imports_by_id,
             secret_sources: &secret_sources,
             server_only_sources: &server_only_sources,
             framework_roots: &framework_roots,
@@ -221,6 +233,7 @@ pub(super) fn find_security_findings(
 /// module that the cone reaches.
 fn apply_route_splits(
     modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    dynamic_imports_by_id: &DynamicImportsById<'_>,
     framework_roots: &FrameworkClientRoots,
     secret_sources: &mut SecretSources,
     server_only_sources: &mut FxHashSet<FileId>,
@@ -235,10 +248,8 @@ fn apply_route_splits(
         if server_only_sources.contains(&file_id) {
             let imports_client_server_only_code =
                 modules_by_id.get(&file_id).is_some_and(|module| {
-                    module.imports.iter().any(|import| {
-                        super::server_only::is_server_only_import(import)
-                            && !split.server_only_spans.contains(&import.span.start)
-                    })
+                    server_only_loads_of(module, dynamic_imports_by_id)
+                        .any(|load| !split.server_only_spans.contains(&load.edge_span_start))
                 });
             if !imports_client_server_only_code {
                 server_only_sources.remove(&file_id);
@@ -247,10 +258,26 @@ fn apply_route_splits(
     }
 }
 
+/// The resolved `import()` edges of each module that has one.
+type DynamicImportsById<'a> = FxHashMap<FileId, &'a [ResolvedImport]>;
+
+/// The server-only loads of a module, with its resolved `import()` edges.
+fn server_only_loads_of<'a>(
+    module: &'a ModuleInfo,
+    dynamic_imports_by_id: &DynamicImportsById<'a>,
+) -> impl Iterator<Item = ServerOnlyLoad<'a>> {
+    let dynamic_imports = dynamic_imports_by_id
+        .get(&module.file_id)
+        .copied()
+        .unwrap_or_default();
+    super::server_only::server_only_loads(module, dynamic_imports)
+}
+
 /// The graph facts that the leak scan reads.
 struct LeakSources<'a> {
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
+    dynamic_imports_by_id: &'a DynamicImportsById<'a>,
     secret_sources: &'a SecretSources,
     server_only_sources: &'a FxHashSet<FileId>,
     framework_roots: &'a FrameworkClientRoots,
@@ -312,24 +339,21 @@ fn secret_source_hop(
     }
 }
 
-/// The first server-only import of a module that ships to the client. `None`
-/// for a module without one, such as a React Router `.server` module that is a
-/// sink by its file name.
-fn first_server_only_import<'a>(
+/// The first server-only load of a module that ships to the client: a static
+/// import, a re-export or an `import()`. `None` for a module without one, such
+/// as a React Router `.server` module that is a sink by its file name.
+fn first_server_only_load<'a>(
     scan: &LeakScanInput<'a>,
     file_id: FileId,
-) -> Option<&'a ImportInfo> {
+) -> Option<ServerOnlyLoad<'a>> {
     let module: &'a ModuleInfo = scan.modules_by_id.get(&file_id)?;
     let excluded = scan.excluded_spans.get(&file_id);
-    module
-        .imports
-        .iter()
-        .filter(|import| super::server_only::is_server_only_import(import))
-        .filter(|import| excluded.is_none_or(|spans| !spans.contains(&import.span.start)))
-        .min_by_key(|import| import.span.start)
+    server_only_loads_of(module, scan.dynamic_imports_by_id)
+        .filter(|load| excluded.is_none_or(|spans| !spans.contains(&load.edge_span_start)))
+        .min_by_key(|load| load.site_start)
 }
 
-/// The location and the specifier of the first server-only import of a
+/// The location and the specifier of the first server-only load of a
 /// module. A module without such an import gets the module start and no
 /// specifier.
 struct ServerOnlySite<'a> {
@@ -339,37 +363,43 @@ struct ServerOnlySite<'a> {
 }
 
 fn server_only_site<'a>(scan: &LeakScanInput<'a>, file_id: FileId) -> ServerOnlySite<'a> {
-    first_server_only_import(scan, file_id).map_or(
+    first_server_only_load(scan, file_id).map_or(
         ServerOnlySite {
             line: 1,
             col: 0,
             specifier: None,
         },
-        |import| {
+        |load| {
             let (line, col) =
-                byte_offset_to_line_col(scan.line_offsets_by_file, file_id, import.span.start);
+                byte_offset_to_line_col(scan.line_offsets_by_file, file_id, load.site_start);
             ServerOnlySite {
                 line,
                 col,
-                specifier: Some(import.source.as_str()),
+                specifier: Some(load.specifier),
             }
         },
     )
 }
 
-/// Set of file ids whose module is a SERVER-ONLY sink: it imports a server-only
-/// package or a server-only named API from `next/headers`. Delegates to the
-/// shared
-/// [`imports_server_only_code`](super::server_only::imports_server_only_code)
-/// predicate. A bare `"use server"` directive does NOT qualify: a Server Action
-/// module is meant to be imported by client components, so only its server-only
-/// imports make it a sink.
+/// Set of file ids whose module is a SERVER-ONLY sink: it loads a server-only
+/// package or a server-only named API from `next/headers` through an import, a
+/// re-export or an `import()`. The shared
+/// [`server_only_loads`](super::server_only::server_only_loads) list gives the
+/// loads. An `import()` in `next/dynamic(..., { ssr: false })` does not count:
+/// only the client runs it, so the BFS also skips its edge. A bare
+/// `"use server"` directive does NOT qualify: a Server Action module is meant
+/// to be imported by client components, so only its server-only loads make it
+/// a sink.
 fn compute_server_only_source_set(
     modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    dynamic_imports_by_id: &DynamicImportsById<'_>,
 ) -> FxHashSet<FileId> {
     let mut server_only: FxHashSet<FileId> = FxHashSet::default();
     for (&file_id, module) in modules_by_id {
-        if super::server_only::imports_server_only_code(module) {
+        let client_only = &module.client_only_dynamic_import_spans;
+        if server_only_loads_of(module, dynamic_imports_by_id)
+            .any(|load| !client_only.contains(&load.edge_span_start))
+        {
             server_only.insert(file_id);
         }
     }
@@ -536,6 +566,7 @@ fn find_client_server_leaks(
     let scan = LeakScanInput {
         graph: sources.graph,
         modules_by_id: sources.modules_by_id,
+        dynamic_imports_by_id: sources.dynamic_imports_by_id,
         secret_sources: sources.secret_sources,
         server_only_sources: sources.server_only_sources,
         framework_roots: sources.framework_roots,
@@ -562,6 +593,7 @@ fn find_client_server_leaks(
 struct LeakScanInput<'a> {
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
+    dynamic_imports_by_id: &'a DynamicImportsById<'a>,
     secret_sources: &'a SecretSources,
     server_only_sources: &'a FxHashSet<FileId>,
     framework_roots: &'a FrameworkClientRoots,

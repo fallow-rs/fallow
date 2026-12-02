@@ -417,6 +417,8 @@ mod security_remix_open_redirect;
 mod security_request_receivers;
 #[path = "integration_test/security_secret_to_network.rs"]
 mod security_secret_to_network;
+#[path = "integration_test/security_server_only_load_forms.rs"]
+mod security_server_only_load_forms;
 #[path = "integration_test/security_shape_matrix.rs"]
 mod security_shape_matrix;
 #[path = "integration_test/security_taint_confidence.rs"]
