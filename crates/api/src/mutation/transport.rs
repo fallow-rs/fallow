@@ -27,6 +27,8 @@ const MAX_LINE_BYTES: u64 = 256 * 1024 * 1024;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// How long the link waits for the stderr reader after the stdout end.
 const STDERR_DRAIN: Duration = Duration::from_millis(500);
+/// The variable that turns off the compile cache of `@babel/register`.
+const BABEL_DISABLE_CACHE_ENV: &str = "BABEL_DISABLE_CACHE";
 
 /// The session token of one companion.
 ///
@@ -107,12 +109,21 @@ impl ProcessSpawner {
     /// command starts inherits the plan of that test run. The companion loads
     /// the Vitest config of the project, so without the removal it would load
     /// the test run plugin and write facts at the end of each companion run.
+    ///
+    /// The compile cache of `@babel/register` keys an entry on the file name
+    /// and the mtime, not on the source text. The overlay changes the source
+    /// of a file but not its mtime. With the cache on, Babel gives its stored
+    /// output of the original file, with no probes and no mutants, and it
+    /// can store the instrumented output for later runs of the project. The
+    /// companion and each process that it starts inherit the variable.
+    /// See issue #5549.
     fn command(&self) -> Command {
         let mut command = Command::new(&self.runtime);
         command
             .arg(self.companion.entry())
             .current_dir(&self.root)
             .env_remove(super::TEST_RUN_PLAN_ENV)
+            .env(BABEL_DISABLE_CACHE_ENV, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -552,6 +563,27 @@ mod tests {
                 .get_envs()
                 .any(|(name, value)| name == super::super::TEST_RUN_PLAN_ENV && value.is_none()),
             "the companion command removes the plan variable"
+        );
+    }
+
+    /// A warm `@babel/register` cache serves the original output of a file,
+    /// with no probes and no mutants (issue #5549). A process that the
+    /// companion starts, such as a test process, must see the variable too.
+    #[test]
+    fn a_process_that_the_companion_starts_has_the_babel_register_cache_off() {
+        let cache = tempfile::tempdir().expect("dir");
+        let script = "sh -c 'printf \"%s\" \"${BABEL_DISABLE_CACHE-unset}\" > \"$PWD/babel.tmp\" \
+             && mv \"$PWD/babel.tmp\" \"$PWD/babel\"'; read line\n";
+        let link = spawn_script(cache.path(), script);
+        let report = cache.path().join("babel");
+        let started = Instant::now();
+        while !report.is_file() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(link);
+        assert_eq!(
+            std::fs::read_to_string(&report).expect("the child writes the value"),
+            "1"
         );
     }
 
