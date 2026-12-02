@@ -14,7 +14,7 @@ use super::visit_computed_keys::{ComputedKeyPart, computed_key_parts};
 use super::visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 use super::{
     ITERABLE_ELEMENT_CALLBACK_METHODS, assignment_target_identifier_name,
-    static_member_object_name, unwrap_parens, unwrap_static_expr,
+    static_member_object_name, unwrap_parens, unwrap_static_expr, walk_receiver_new_arguments,
 };
 use crate::visitor::worker_env::THIS_ENV_RECEIVER;
 
@@ -1134,7 +1134,7 @@ impl<'a> Visit<'a> for PlaywrightFixtureMemberCollector {
                     member: expr.property.name.to_string(),
                 });
             }
-            return;
+            return walk_receiver_new_arguments(self, &expr.object);
         }
         walk::walk_static_member_expression(self, expr);
     }

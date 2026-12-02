@@ -2004,32 +2004,11 @@ impl ModuleInfoExtractor {
             }
         }
     }
-
-    fn direct_new_expression_class_name(&self, expression: &NewExpression<'_>) -> Option<String> {
-        match &expression.callee {
-            Expression::Identifier(callee) => {
-                if super::super::helpers::is_builtin_constructor(callee.name.as_str()) {
-                    return None;
-                }
-                Some(callee.name.to_string())
-            }
-            callee => {
-                let path = direct_object_binding_expression_path(callee)?;
-                let (namespace_local, export_name) = path.split_once('.')?;
-                (self.namespace_import_locals.contains(namespace_local)
-                    && !export_name.contains('.')
-                    && !self
-                        .scoped_direct_object_binding_roots
-                        .iter()
-                        .any(|roots| roots.contains(namespace_local))
-                    && !self.namespace_like_binding_is_shadowed(namespace_local))
-                .then_some(path)
-            }
-        }
-    }
 }
 
-fn direct_object_binding_expression_path(mut expression: &Expression<'_>) -> Option<String> {
+pub(super) fn direct_object_binding_expression_path(
+    mut expression: &Expression<'_>,
+) -> Option<String> {
     let mut properties: Vec<std::borrow::Cow<'_, str>> = Vec::new();
     let root = loop {
         crate::cost::walk_step();

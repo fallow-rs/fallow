@@ -730,6 +730,8 @@ mod issue_956_playwright_pnpm_exec;
 mod lexical_nodes;
 #[path = "integration_test/playwright_bare_package.rs"]
 mod playwright_bare_package;
+#[path = "integration_test/playwright_fixture_new_receiver.rs"]
+mod playwright_fixture_new_receiver;
 #[path = "integration_test/playwright_reporter_global_setup.rs"]
 mod playwright_reporter_global_setup;
 #[path = "integration_test/playwright_test_dir.rs"]
