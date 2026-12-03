@@ -95,7 +95,8 @@ rustc-hash = "2"
 
 # HTTP
 httpdate = "1"
-ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }
 
 # Caching
 bitcode = "0.6"

@@ -73,11 +73,9 @@ pub fn try_api_agent_with_timeout(
     connect_timeout_secs: u64,
     total_timeout_secs: u64,
 ) -> Result<ureq::Agent, ApiClientError> {
-    let mut builder = ureq::Agent::config_builder();
-    if let Some(tls_config) = tls_config_from_env()? {
-        builder = builder.tls_config(tls_config);
-    }
-    Ok(builder
+    let tls_config = tls_config_from_env()?;
+    Ok(ureq::Agent::config_builder()
+        .tls_config(tls_config)
         .timeout_connect(Some(Duration::from_secs(connect_timeout_secs)))
         .timeout_global(Some(Duration::from_secs(total_timeout_secs)))
         .http_status_as_error(false)
@@ -120,18 +118,21 @@ impl fmt::Display for ApiClientError {
 
 impl std::error::Error for ApiClientError {}
 
-fn tls_config_from_env() -> Result<Option<TlsConfig>, ApiClientError> {
+fn tls_config_from_env() -> Result<TlsConfig, ApiClientError> {
     tls_config_from_path(std::env::var(CA_BUNDLE_ENV).ok().as_deref())
 }
 
 /// [`tls_config_from_env`] over an injected value, so bundle parsing and its
 /// error reporting are testable without mutating the process environment.
-fn tls_config_from_path(raw: Option<&str>) -> Result<Option<TlsConfig>, ApiClientError> {
+fn tls_config_from_path(raw: Option<&str>) -> Result<TlsConfig, ApiClientError> {
+    let builder = TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ));
     let Some(path) = raw
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
     else {
-        return Ok(None);
+        return Ok(builder.build());
     };
     let bytes = std::fs::read(PathBuf::from(&path)).map_err(|err| {
         ApiClientError::ca_bundle(&path, format!("failed to read PEM bundle: {err}"))
@@ -150,11 +151,9 @@ fn tls_config_from_path(raw: Option<&str>) -> Result<Option<TlsConfig>, ApiClien
             "PEM bundle did not contain any certificates",
         ));
     }
-    Ok(Some(
-        TlsConfig::builder()
-            .root_certs(RootCerts::new_with_certs(&certs))
-            .build(),
-    ))
+    Ok(builder
+        .root_certs(RootCerts::new_with_certs(&certs))
+        .build())
 }
 
 /// Resolve an API endpoint path to a full URL.
@@ -1148,5 +1147,18 @@ mod tests {
             other_host.recv_timeout(Duration::from_millis(500)).is_err(),
             "the request followed the redirect"
         );
+    }
+
+    #[test]
+    fn api_agent_prefers_hybrid_post_quantum_key_exchange() {
+        let agent = try_api_agent().expect("agent");
+        let provider = agent
+            .config()
+            .tls_config()
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("api_agent must configure an explicit rustls crypto provider");
+        let first_kx = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
     }
 }
