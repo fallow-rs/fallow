@@ -504,7 +504,10 @@ mod tests {
             .as_ref()
             .expect("download_agent must configure an explicit rustls crypto provider");
         let first_kx = provider.kx_groups.first().map(|group| group.name());
-        let first_cipher = provider.cipher_suites.first().map(|suite| suite.suite());
+        let first_cipher = provider
+            .cipher_suites
+            .first()
+            .map(rustls::SupportedCipherSuite::suite);
         assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
         assert_eq!(
             first_cipher,
