@@ -172,8 +172,8 @@ still rejects a response with a different path, position, name or owner.
 ### Experimental tsrs backend
 
 `FALLOW_TYPE_AWARE_BACKEND=tsrs` selects [tsrs](https://github.com/oxc-project/tsrs),
-a Rust port of the TypeScript 7 checker. It serves the same `unstable/sync`
-API. The manifest `backend` object is the default backend, and
+a Rust port of the TypeScript 7 checker. It serves the same `sync` API
+(`unstable/sync` on older builds). The manifest `backend` object is the default backend, and
 `experimental_backends` lists the opt-in backends. Each backend has its npm
 package, the `version` that the repository tests, and a `supported_ranges`
 list. Each range goes from `minimum_version` (inclusive) to `below_version`
@@ -203,7 +203,7 @@ prerelease versions that tsrs publishes from every bounded range. To install
 the tested version where the companion can resolve it:
 
 ```bash
-npm install --save-dev tsrs@7.1.0-beta.tsrs3
+npm install --save-dev tsrs@7.1.0-beta.tsrs7
 FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow type-aware status
 ```
 
@@ -225,7 +225,7 @@ both:
 
 - The API moves from `typescript/unstable/sync` to `typescript/sync` (also
   `ast/is` and `fs`). The sidecar imports the new path first and falls back to
-  `unstable/`, which TypeScript 7.0 and tsrs still use.
+  `unstable/`, which TypeScript 7.0 and older tsrs releases still use.
 - Compiler options move from `project.compilerOptions` to
   `project.parsedCommandLine.options`. Read them through
   `projectCompilerOptions`.
