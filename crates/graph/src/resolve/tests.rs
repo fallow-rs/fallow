@@ -138,6 +138,7 @@ fn make_dynamic(
         source: source.to_string(),
         span: dummy_span(),
         destructured_names: destructured.into_iter().map(String::from).collect(),
+        destructured_locals: Vec::new(),
         local_name: local_name.map(String::from),
         is_speculative: false,
         value_escapes: false,
@@ -588,6 +589,7 @@ fn dynamic_import_destructured_takes_priority_over_local_name() {
             source: "./mod".into(),
             span: dummy_span(),
             destructured_names: vec!["a".into()],
+            destructured_locals: Vec::new(),
             local_name: Some("mod".into()),
             is_speculative: false,
             value_escapes: false,
@@ -730,6 +732,60 @@ fn require_with_destructured_names() {
         assert_eq!(result[1].info.local_name, "resolve");
         assert_eq!(result[0].info.source, "path");
         assert_eq!(result[1].info.source, "path");
+    });
+}
+
+#[test]
+fn dynamic_import_and_require_preserve_aliased_destructured_local_names() {
+    with_empty_ctx(|ctx| {
+        let dyn_imp = DynamicImportInfo {
+            destructured_locals: vec![
+                ("default".into(), "Greeter".into()),
+                ("MyEl".into(), "FirstEl".into()),
+                ("MyEl".into(), "SecondEl".into()),
+            ],
+            ..make_dynamic("./greeter", vec!["default", "MyEl", "MyEl"], None)
+        };
+        let file = Path::new("/project/src/app.ts");
+        let dyn_result = resolve_single_dynamic_import(ctx, file, &dyn_imp);
+        assert_eq!(dyn_result.len(), 3);
+        assert_eq!(dyn_result[0].info.imported_name, ImportedName::Default);
+        assert_eq!(dyn_result[0].info.local_name, "Greeter");
+        assert_eq!(
+            dyn_result[1].info.imported_name,
+            ImportedName::Named("MyEl".into())
+        );
+        assert_eq!(dyn_result[1].info.local_name, "FirstEl");
+        assert_eq!(
+            dyn_result[2].info.imported_name,
+            ImportedName::Named("MyEl".into())
+        );
+        assert_eq!(dyn_result[2].info.local_name, "SecondEl");
+
+        let req = RequireCallInfo {
+            destructured_locals: vec![("MyEl".into(), "LocalEl".into())],
+            ..make_require("./greeter", vec!["MyEl"], None)
+        };
+        let req_result = resolve_single_require(ctx, file, &req);
+        assert_eq!(req_result.len(), 1);
+        assert_eq!(
+            req_result[0].info.imported_name,
+            ImportedName::Named("MyEl".into())
+        );
+        assert_eq!(req_result[0].info.local_name, "LocalEl");
+
+        // A skipped non-identifier target before a repeated key must not cause
+        // earlier aliases in `destructured_locals` to be skipped.
+        let skipped_req = RequireCallInfo {
+            destructured_locals: vec![
+                ("MyEl".into(), "LocalEl".into()),
+                ("Foo".into(), "LocalFoo".into()),
+            ],
+            ..make_require("./greeter", vec!["Foo", "MyEl", "Foo"], None)
+        };
+        let skipped_result = resolve_single_require(ctx, file, &skipped_req);
+        assert_eq!(skipped_result.len(), 3);
+        assert_eq!(skipped_result[1].info.local_name, "LocalEl");
     });
 }
 
@@ -1690,6 +1746,7 @@ fn dynamic_import_empty_destructured_and_no_local_is_side_effect() {
             source: "./init".into(),
             span: dummy_span(),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -1713,6 +1770,7 @@ fn speculative_dynamic_import_drops_when_unresolvable() {
             source: "./services/__mocks__/api".into(),
             span: dummy_span(),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: Some(String::new()),
             is_speculative: true,
             value_escapes: false,
@@ -1737,6 +1795,7 @@ fn speculative_dynamic_import_drops_when_package_space() {
             source: "@bacons/__mocks__/apple-targets".into(),
             span: dummy_span(),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: Some(String::new()),
             is_speculative: true,
             value_escapes: false,
@@ -1757,6 +1816,7 @@ fn non_speculative_dynamic_import_keeps_package_entry() {
             source: "@bacons/apple-targets".into(),
             span: dummy_span(),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -1775,6 +1835,7 @@ fn non_speculative_dynamic_import_keeps_unresolvable_entry() {
             source: "./missing".into(),
             span: dummy_span(),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -1793,6 +1854,7 @@ fn dynamic_import_preserves_source_span() {
             source: "./lazy".into(),
             span: Span::new(42, 84),
             destructured_names: vec!["x".into()],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,

@@ -153,12 +153,37 @@ fn project_file_id(ctx: &ResolveContext<'_>, path: &Path) -> Option<FileId> {
         .copied()
 }
 
+/// Match the local binding name for one destructured `exported` key using a
+/// per-entry consumed mask so skipped non-identifier targets before a repeated
+/// key do not hide earlier aliases.
+pub(super) fn match_destructured_local(
+    exported_name: &str,
+    locals: &[(String, String)],
+    consumed: &mut [bool],
+) -> String {
+    if let Some((idx, (_, local))) = locals
+        .iter()
+        .enumerate()
+        .find(|(idx, (exported, _))| !consumed[*idx] && exported == exported_name)
+    {
+        consumed[idx] = true;
+        local.clone()
+    } else {
+        exported_name.to_string()
+    }
+}
+
 /// Expand a destructured-await dynamic import into one named/default import per
 /// destructured binding.
 fn resolve_destructured_dynamic_import(
     imp: &DynamicImportInfo,
     target: &ResolveResult,
 ) -> Vec<ResolvedImport> {
+    let mut consumed = if imp.destructured_locals.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; imp.destructured_locals.len()]
+    };
     imp.destructured_names
         .iter()
         .map(|name| {
@@ -167,7 +192,9 @@ fn resolve_destructured_dynamic_import(
             } else {
                 ImportedName::Named(name.clone())
             };
-            dynamic_import_with(imp, imported_name, name.clone(), target.clone())
+            let local_name =
+                match_destructured_local(name, &imp.destructured_locals, &mut consumed);
+            dynamic_import_with(imp, imported_name, local_name, target.clone())
         })
         .collect()
 }

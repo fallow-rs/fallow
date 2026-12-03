@@ -573,6 +573,7 @@ impl ModuleInfoExtractor {
             source: source.to_string(),
             span: call.span,
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: Some(String::new()),
             is_speculative: true,
             value_escapes: false,

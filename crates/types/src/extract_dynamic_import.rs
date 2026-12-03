@@ -13,6 +13,10 @@ pub struct DynamicImportInfo {
     /// Non-empty means `const { a, b } = await import(...)` -> Named imports.
     /// Empty means simple `import(...)` or `const x = await import(...)` -> Namespace.
     pub destructured_names: Vec<String>,
+    /// `(exported_name, local_name)` pairs for destructured bindings with plain
+    /// identifier targets, such as `const { default: El } = await import(...)`
+    /// or `import(...).then(({ El: LocalEl }) => ...)`.
+    pub destructured_locals: Vec<(String, String)>,
     /// The local variable name for `const x = await import(...)`.
     /// Used for namespace import narrowing via member access tracking.
     pub local_name: Option<String>,

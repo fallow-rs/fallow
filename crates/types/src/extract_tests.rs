@@ -377,6 +377,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             source: "./dynamic".to_string(),
             span: span(),
             destructured_names: vec!["value".to_string()],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,

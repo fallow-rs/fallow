@@ -145,6 +145,11 @@ pub enum SemanticFact {
     /// runtime when `emitDecoratorMetadata` is on.
     /// Appended because bitcode encodes enum variants by ordinal.
     DecoratorMetadataReference(DecoratorMetadataReferenceFact),
+    /// Start byte offset of an `import()` expression whose member is
+    /// constructed directly with `new`, as in `new (await import('./x')).Cls()`
+    /// or `new (await import('./x'))['Cls']()`.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    NewDynamicImportMember(u32),
 }
 
 /// A local name that TypeScript emits in `design:type`,

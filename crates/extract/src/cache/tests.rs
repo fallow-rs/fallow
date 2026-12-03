@@ -684,6 +684,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
             source: "./lazy".to_string(),
             span: Span::new(0, 10),
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -1497,10 +1498,15 @@ fn module_to_cached_roundtrip_dynamic_import_with_local() {
             source: "./mod".to_string(),
             span: Span::new(0, 20),
             destructured_names: vec![],
+            destructured_locals: vec![("default".to_string(), "MyEl".to_string())],
             local_name: Some("mod".to_string()),
             is_speculative: false,
             value_escapes: false,
         }],
+        semantic_facts: vec![fallow_types::extract::SemanticFact::NewDynamicImportMember(
+            42,
+        )]
+        .into(),
         ..ModuleInfo::empty(FileId(0))
     };
 
@@ -1510,6 +1516,15 @@ fn module_to_cached_roundtrip_dynamic_import_with_local() {
     assert_eq!(
         restored.dynamic_imports[0].local_name,
         Some("mod".to_string())
+    );
+    assert_eq!(
+        restored.dynamic_imports[0].destructured_locals,
+        vec![("default".to_string(), "MyEl".to_string())]
+    );
+    assert!(
+        restored
+            .semantic_facts
+            .contains(&fallow_types::extract::SemanticFact::NewDynamicImportMember(42))
     );
 }
 

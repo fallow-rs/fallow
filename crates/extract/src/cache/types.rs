@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 518;
+pub(super) const CACHE_VERSION: u32 = 519;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -82,7 +82,7 @@ assert_cached_type_size!(CachedInlineThresholdProblem, 32);
 assert_cached_type_size!(CachedUnknownSuppressionKind, 56);
 assert_cached_type_size!(CachedExport, 152);
 assert_cached_type_size!(CachedImport, 96);
-assert_cached_type_size!(CachedDynamicImport, 88);
+assert_cached_type_size!(CachedDynamicImport, 112);
 assert_cached_type_size!(CachedRequireCall, 120);
 assert_cached_type_size!(CachedReExport, 128);
 assert_cached_type_size!(CachedMember, 88);
@@ -615,6 +615,8 @@ pub struct CachedDynamicImport {
     pub(crate) span_end: u32,
     /// Names destructured from the import result.
     pub(crate) destructured_names: Vec<String>,
+    /// `(exported_name, local_name)` pairs for destructured bindings.
+    pub(crate) destructured_locals: Vec<(String, String)>,
     /// Local variable name for namespace imports.
     pub(crate) local_name: Option<String>,
     /// True when this dynamic import was synthesised by fallow (see

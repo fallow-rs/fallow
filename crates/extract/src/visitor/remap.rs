@@ -78,6 +78,11 @@ impl ModuleInfoExtractor {
                 binding.source_span_start = remap_start(binding.source_span_start);
             }
         }
+        for fact in &mut self.semantic_facts {
+            if let fallow_types::extract::SemanticFact::NewDynamicImportMember(span_start) = fact {
+                *span_start = remap_start(*span_start);
+            }
+        }
     }
 
     /// Remap import/export/re-export/dynamic-import/require graph spans.
