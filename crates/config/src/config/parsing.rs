@@ -536,6 +536,20 @@ pub fn extends_timeout_from_env_value(raw: Option<&str>) -> Duration {
 /// Maximum response body size for fetched config files.
 const MAX_URL_CONFIG_BYTES: u64 = 1024 * 1024;
 
+fn remote_config_agent(timeout: Duration) -> ureq::Agent {
+    let tls_config = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls_config)
+        .timeout_global(Some(timeout))
+        .https_only(true)
+        .build()
+        .new_agent()
+}
+
 /// Fetch a remote JSON config from an HTTPS URL.
 fn fetch_url_config(
     url: &str,
@@ -544,11 +558,7 @@ fn fetch_url_config(
 ) -> Result<serde_json::Value, miette::Report> {
     let url_display = remote_config_display(url);
     let source_display = remote_config_display(source);
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .https_only(true)
-        .build()
-        .new_agent();
+    let agent = remote_config_agent(timeout);
 
     let mut response = agent.get(url).call().map_err(|e| {
         let error_display = remote_fetch_error_display(&e, url);

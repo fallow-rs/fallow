@@ -4746,3 +4746,21 @@ fn validate_resolved_boundaries_flags_a_public_file_glob_that_repeats_the_root()
         "got: {rendered:?}"
     );
 }
+
+#[test]
+fn remote_config_agent_prefers_hybrid_post_quantum_key_exchange() {
+    let agent = remote_config_agent(Duration::from_secs(5));
+    let provider = agent
+        .config()
+        .tls_config()
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("remote_config_agent must configure an explicit rustls crypto provider");
+    let first_kx = provider.kx_groups.first().map(|group| group.name());
+    let first_cipher = provider.cipher_suites.first().map(|suite| suite.suite());
+    assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
+    assert_eq!(
+        first_cipher,
+        Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
+    );
+}
