@@ -80,25 +80,16 @@ const GLOBAL_CACHE_PREFIX: &str = "fallow-audit-base-cache-";
 
 /// Parsed naming shape of a reusable audit base-snapshot cache directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReusableCacheName<'a> {
+enum ReusableCacheName<'a> {
     /// Current shared format: `<common16>-scope-<scope16>`.
-    Scope {
-        repo_hash: &'a str,
-        scope_hash: &'a str,
-    },
+    Scope { repo_hash: &'a str },
     /// Pre-upgrade per-worktree format: `<toplevel16>-root-<root16>`.
-    RootOwned {
-        repo_hash: &'a str,
-        root_hash: &'a str,
-    },
+    RootOwned { repo_hash: &'a str },
     /// Legacy SHA-keyed format: `<toplevel16>-<sha16>`.
-    LegacySha {
-        repo_hash: &'a str,
-        sha_prefix: &'a str,
-    },
+    LegacySha { repo_hash: &'a str },
 }
 
-pub(super) fn parse_reusable_cache_name(path: &Path) -> Option<ReusableCacheName<'_>> {
+fn parse_reusable_cache_name(path: &Path) -> Option<ReusableCacheName<'_>> {
     let name = path.file_name()?.to_str()?;
     let suffix = name.strip_prefix(GLOBAL_CACHE_PREFIX)?;
     parse_reusable_cache_suffix(suffix)
@@ -109,24 +100,16 @@ fn parse_reusable_cache_suffix(suffix: &str) -> Option<ReusableCacheName<'_>> {
         part.len() == 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
     }
     if let Some((repo_hash, scope_hash)) = suffix.split_once("-scope-") {
-        return (is_hex16(repo_hash) && is_hex16(scope_hash)).then_some(ReusableCacheName::Scope {
-            repo_hash,
-            scope_hash,
-        });
+        return (is_hex16(repo_hash) && is_hex16(scope_hash))
+            .then_some(ReusableCacheName::Scope { repo_hash });
     }
     if let Some((repo_hash, root_hash)) = suffix.split_once("-root-") {
-        return (is_hex16(repo_hash) && is_hex16(root_hash)).then_some(
-            ReusableCacheName::RootOwned {
-                repo_hash,
-                root_hash,
-            },
-        );
+        return (is_hex16(repo_hash) && is_hex16(root_hash))
+            .then_some(ReusableCacheName::RootOwned { repo_hash });
     }
     let (repo_hash, sha_prefix) = suffix.split_once('-')?;
-    (is_hex16(repo_hash) && is_hex16(sha_prefix)).then_some(ReusableCacheName::LegacySha {
-        repo_hash,
-        sha_prefix,
-    })
+    (is_hex16(repo_hash) && is_hex16(sha_prefix))
+        .then_some(ReusableCacheName::LegacySha { repo_hash })
 }
 
 /// Enumerate every reusable cache entry in the temp dir, regardless of repo
@@ -169,7 +152,7 @@ fn cache_hash_suffix_is_valid(suffix: &str) -> bool {
 /// sharing `repo_root`'s common repository, so pre-upgrade `<toplevel16>-root-*`
 /// and `<toplevel16>-<sha16>` entries from sibling worktrees can be reclaimed
 /// under this repository's sweep.
-pub(super) fn same_repo_toplevel_hashes(repo_root: &Path) -> FxHashSet<String> {
+fn same_repo_toplevel_hashes(repo_root: &Path) -> FxHashSet<String> {
     let mut hashes = FxHashSet::default();
     if let Some(toplevel) = super::git_toplevel(repo_root) {
         hashes.insert(format!("{:016x}", super::canonical_root_hash(&toplevel)));
@@ -271,7 +254,7 @@ impl SameRepoScopeMatcher {
     pub(super) fn is_same_repo_scope(&self, path: &Path) -> bool {
         matches!(
             parse_reusable_cache_name(path),
-            Some(ReusableCacheName::Scope { repo_hash, .. })
+            Some(ReusableCacheName::Scope { repo_hash })
                 if self.common_hash_hex.as_deref() == Some(repo_hash)
         )
     }
@@ -279,8 +262,8 @@ impl SameRepoScopeMatcher {
     pub(super) fn is_same_repo_legacy(&self, path: &Path) -> bool {
         match parse_reusable_cache_name(path) {
             Some(
-                ReusableCacheName::RootOwned { repo_hash, .. }
-                | ReusableCacheName::LegacySha { repo_hash, .. },
+                ReusableCacheName::RootOwned { repo_hash }
+                | ReusableCacheName::LegacySha { repo_hash },
             ) => {
                 self.toplevel_hashes.contains(repo_hash)
                     || self.common_dir.as_deref().is_some_and(|common| {

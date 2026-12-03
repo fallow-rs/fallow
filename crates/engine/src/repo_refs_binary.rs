@@ -274,7 +274,7 @@ fn is_protected_text_or_source_path(path: &Path) -> bool {
 /// [`BlobMaterializationMode::StubBinaries`] and the blob is a large
 /// unknown-extension binary (size > 1 MiB, not protected text/source, and a
 /// NUL byte appears in the first 8 KiB).
-pub(super) fn copy_blob_body(
+fn copy_blob_body(
     stdout: &mut BufReader<ChildStdout>,
     path: &Path,
     size: u64,
