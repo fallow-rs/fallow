@@ -29,7 +29,7 @@ mod baselines;
 /// Re-exported for integration tests so they hash reusable-cache roots through
 /// the exact production path (`dunce` canonicalization + platform path-identity
 /// bytes) rather than an approximation that diverges on Windows.
-pub use base_worktree::canonical_root_hash;
+pub use base_worktree::{canonical_root_hash, reusable_audit_worktree_path};
 mod walkthrough_state;
 use fallow_engine::baseline;
 mod agent_install;

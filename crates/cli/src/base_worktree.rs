@@ -13,8 +13,8 @@ pub use fallow_engine::repo_refs::{
     sweep_orphan_audit_worktrees_in,
 };
 use fallow_engine::repo_refs::{
-    deregister_base_worktree, is_unregistered_gitdir_stub, trusted_base_worktree_admin_dir,
-    unregistered_gitdir_stub, write_unregistered_gitdir_stub,
+    deregister_base_worktree, is_unregistered_gitdir_stub, reusable_worktree_cache_dir,
+    trusted_base_worktree_admin_dir, unregistered_gitdir_stub, write_unregistered_gitdir_stub,
 };
 pub use fallow_engine::repo_refs::{
     is_reusable_audit_worktree_path, list_audit_worktrees, remove_audit_worktree,
@@ -30,16 +30,23 @@ mod scan;
 pub use scan::SweepScope;
 #[cfg(test)]
 pub use scan::full_sweep_marker_path;
-use scan::{claim_full_sweep, scan_all_reusable_cache_paths, scan_cache_paths_with_hex_suffix};
+use scan::{
+    SameRepoScopeMatcher, claim_full_sweep, scan_all_reusable_cache_paths,
+    scan_cache_paths_with_hex_suffix,
+};
 
 #[path = "base_worktree_lock.rs"]
 mod lock;
+#[path = "base_worktree_overlays.rs"]
+mod overlays;
 #[path = "base_worktree_sha_sidecar.rs"]
 mod sha_sidecar;
 pub use lock::ReusableWorktreeLock;
 #[cfg(all(test, unix))]
 use lock::lock_file_is_current;
 use lock::{reclaim_lock_only, remove_held_lock_file};
+pub use overlays::reusable_worktree_overlays_path;
+use overlays::{REUSABLE_OVERLAYS_SUFFIX, sync_reusable_worktree_overlays};
 pub use sha_sidecar::reusable_worktree_sha_path;
 use sha_sidecar::{
     legacy_snapshot_identity, read_reusable_sha, reusable_snapshot_identity, write_reusable_sha,
@@ -124,8 +131,8 @@ impl BaseWorktree {
                 persistent: true,
                 _reusable_lock: Some(reusable_lock),
             };
-            materialize_base_dependency_context(repo_root, worktree.path(), workspace_patterns);
-            record_last_used(worktree.path(), repo_root);
+            sync_reusable_worktree_overlays(repo_root, worktree.path(), workspace_patterns);
+            record_last_used(worktree.path(), &cache_owner_path(repo_root));
             return Some(worktree);
         }
 
@@ -179,9 +186,9 @@ impl BaseWorktree {
             persistent: true,
             _reusable_lock: Some(reusable_lock),
         };
-        materialize_base_dependency_context(repo_root, worktree.path(), workspace_patterns);
+        sync_reusable_worktree_overlays(repo_root, worktree.path(), workspace_patterns);
         if readiness_published {
-            record_last_used(worktree.path(), repo_root);
+            record_last_used(worktree.path(), &cache_owner_path(repo_root));
         }
         Some(worktree)
     }
@@ -927,31 +934,39 @@ pub fn sweep_reusable_caches_with_report(
     // deregistered individually so unavailable user worktrees stay registered.
     legacy_registered_pass(repo_root, &owned_paths, mode, sizes, now, &mut report);
 
-    // Primary pass: visit this requested root's cache plus legacy SHA-suffixed
-    // entries from the old git-top-level identity. `git worktree list` no
-    // longer sees the deregistered caches.
+    // Primary pass: visit this requested root's shared scope cache plus its
+    // pre-upgrade root-owned path (checked in O(1) even under OwnedOnly).
+    let legacy_root_path = legacy_root_owned_audit_worktree_path(repo_root);
+    let scan_root_legacy_root_path = legacy_root_path
+        .file_name()
+        .map(|name| scan_root.join(name));
+    let mut owned_set: FxHashSet<PathBuf> = owned_paths.iter().map(|p| p.to_path_buf()).collect();
     let mut paths: Vec<PathBuf> = owned_paths.iter().map(|path| path.to_path_buf()).collect();
+    paths.push(legacy_root_path);
+    if let Some(path) = scan_root_legacy_root_path {
+        paths.push(path);
+    }
+
+    let mut foreign = Vec::new();
     if scope == SweepScope::All {
-        paths.extend(scan_legacy_reusable_cache_paths(repo_root, scan_root));
+        let matcher = SameRepoScopeMatcher::new(repo_root);
+        let mut seen: FxHashSet<PathBuf> = paths.iter().cloned().collect();
+        for candidate in scan_all_reusable_cache_paths(scan_root) {
+            if !seen.insert(candidate.clone()) {
+                continue;
+            }
+            if matcher.is_same_repo_scope(&candidate) {
+                owned_set.insert(candidate.clone());
+                paths.push(candidate);
+            } else if matcher.is_same_repo_legacy(&candidate) {
+                paths.push(candidate);
+            } else {
+                foreign.push(candidate);
+            }
+        }
     }
     paths.sort();
     paths.dedup();
-
-    // Cross-repo pass (issue #2169): every other repo hash accumulates caches
-    // the repo-scoped pass can never see (one per linked git worktree, plus
-    // entries from deleted or moved repos that no surviving sweep covers).
-    // Entries whose recorded owner root still exists are left to that repo's
-    // own sweep, so its `cacheMaxAgeDays` setting, including `0`, governs;
-    // the rest are abandoned and age out under this run's threshold.
-    let scoped: FxHashSet<&PathBuf> = paths.iter().collect();
-    let foreign: Vec<PathBuf> = match scope {
-        SweepScope::All => scan_all_reusable_cache_paths(scan_root)
-            .into_iter()
-            .filter(|path| !scoped.contains(path))
-            .collect(),
-        SweepScope::OwnedOnly => Vec::new(),
-    };
-    drop(scoped);
 
     // Sizes are measured BEFORE the decision pass so removed entries still
     // report what they occupied.
@@ -966,7 +981,7 @@ pub fn sweep_reusable_caches_with_report(
         if !cache_entry_has_presence(path) {
             continue;
         }
-        let pass = if owned_paths.contains(&path.as_path()) {
+        let pass = if owned_set.contains(path) {
             SweepPass::Owned
         } else {
             SweepPass::Legacy
@@ -1140,8 +1155,8 @@ fn scan_legacy_reusable_cache_paths(repo_root: &Path, scan_root: &Path) -> Vec<P
     scan_cache_paths_with_hex_suffix(&prefix, scan_root)
 }
 
-fn scan_root_owned_cache_paths(repo_root: &Path, scan_root: &Path) -> Vec<PathBuf> {
-    let Some(prefix) = root_owned_cache_repo_prefix(repo_root) else {
+fn scan_scope_cache_paths(repo_root: &Path, scan_root: &Path) -> Vec<PathBuf> {
+    let Some(prefix) = scope_cache_repo_prefix(repo_root) else {
         return Vec::new();
     };
     scan_cache_paths_with_hex_suffix(&prefix, scan_root)
@@ -1210,7 +1225,7 @@ fn reclaim_aged_cache_entry(
     now: SystemTime,
 ) -> SweepDisposition {
     let Some(mtime) = last_used_mtime(path) else {
-        record_last_used(path, repo_root);
+        record_last_used(path, &cache_owner_path(repo_root));
         return SweepDisposition::KeptGraceSeeded;
     };
     remove_entry_past_max_age(repo_root, path, max_age, now, mtime)
@@ -1477,6 +1492,16 @@ fn directory_size_bytes(root: &Path) -> Option<u64> {
     Some(total)
 }
 
+fn cache_entry_size_bytes(path: &Path) -> Option<u64> {
+    let dir_size = directory_size_bytes(path);
+    let cache_size = directory_size_bytes(&reusable_worktree_cache_dir(path));
+    match (dir_size, cache_size) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    }
+}
+
 /// Measure candidate entry sizes in parallel on the already-configured rayon
 /// pool. Returns an empty map under [`SweepSizes::Skip`].
 fn measure_entry_sizes<'a>(
@@ -1491,7 +1516,7 @@ fn measure_entry_sizes<'a>(
     let paths: Vec<&PathBuf> = paths.collect();
     paths
         .par_iter()
-        .map(|path| ((*path).clone(), directory_size_bytes(path)))
+        .map(|path| ((*path).clone(), cache_entry_size_bytes(path)))
         .collect()
 }
 
@@ -1522,7 +1547,34 @@ fn path_identity_bytes(path: &Path) -> Vec<u8> {
     path.to_string_lossy().as_bytes().to_vec()
 }
 
+/// Canonical Git common directory for `root`, shared across the main checkout
+/// and all linked worktrees of a repository.
+pub fn git_common_dir(root: &Path) -> Option<PathBuf> {
+    fallow_engine::changed_files::resolve_git_common_dir(root).ok()
+}
+
+/// Owner path recorded in `.last-used` for a shared reusable cache: the
+/// canonical `git_common_dir` so removing one linked worktree does not mark
+/// the shared cache dead while sibling worktrees remain live.
+pub fn cache_owner_path(repo_root: &Path) -> PathBuf {
+    git_common_dir(repo_root).unwrap_or_else(|| {
+        dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf())
+    })
+}
+
 pub fn reusable_audit_worktree_path(requested_root: &Path) -> PathBuf {
+    let repo_hash = git_common_dir(requested_root)
+        .as_deref()
+        .map_or_else(|| canonical_root_hash(requested_root), canonical_root_hash);
+    let scope_key = fallow_engine::repo_refs::materialization_scope_key(requested_root);
+    fallow_engine::audit_snapshot_dir::audit_snapshot_dir().join(format!(
+        "fallow-audit-base-cache-{repo_hash:016x}-scope-{scope_key}"
+    ))
+}
+
+/// Pre-upgrade `<toplevel16>-root-<root16>` cache path for `requested_root`,
+/// used to sweep and remove entries created before shared scope caching.
+pub fn legacy_root_owned_audit_worktree_path(requested_root: &Path) -> PathBuf {
     let root_hash = canonical_root_hash(requested_root);
     let repo_hash = git_toplevel(requested_root)
         .as_deref()
@@ -1532,10 +1584,10 @@ pub fn reusable_audit_worktree_path(requested_root: &Path) -> PathBuf {
     ))
 }
 
-fn root_owned_cache_repo_prefix(requested_root: &Path) -> Option<String> {
-    let git_root = git_toplevel(requested_root)?;
-    let repo_hash = canonical_root_hash(&git_root);
-    Some(format!("fallow-audit-base-cache-{repo_hash:016x}-root-"))
+fn scope_cache_repo_prefix(requested_root: &Path) -> Option<String> {
+    let common_dir = git_common_dir(requested_root)?;
+    let repo_hash = canonical_root_hash(&common_dir);
+    Some(format!("fallow-audit-base-cache-{repo_hash:016x}-scope-"))
 }
 
 fn legacy_reusable_cache_repo_prefix(requested_root: &Path) -> Option<String> {
@@ -1635,14 +1687,26 @@ pub fn remove_reusable_audit_caches(
     dry_run: bool,
 ) -> std::io::Result<AuditCacheRemovalReport> {
     let owned_path = reusable_audit_worktree_path(requested_root);
-    let mut paths = vec![owned_path.clone()];
+    let legacy_root_path = legacy_root_owned_audit_worktree_path(requested_root);
+    let mut paths = vec![owned_path.clone(), legacy_root_path.clone()];
     let at_toplevel =
         git_toplevel(requested_root).is_some_and(|root| paths_equal(&root, requested_root));
+    let matcher = at_toplevel.then(|| SameRepoScopeMatcher::new(requested_root));
     for scan_root in fallow_engine::audit_snapshot_dir::audit_snapshot_scan_dirs() {
         paths.extend(owned_path.file_name().map(|name| scan_root.join(name)));
+        paths.extend(
+            legacy_root_path
+                .file_name()
+                .map(|name| scan_root.join(name)),
+        );
         paths.extend(scan_legacy_reusable_cache_paths(requested_root, &scan_root));
-        if at_toplevel {
-            paths.extend(scan_root_owned_cache_paths(requested_root, &scan_root));
+        if let Some(matcher) = &matcher {
+            paths.extend(scan_scope_cache_paths(requested_root, &scan_root));
+            paths.extend(
+                scan_all_reusable_cache_paths(&scan_root)
+                    .into_iter()
+                    .filter(|candidate| matcher.is_same_repo_legacy(candidate)),
+            );
         }
     }
     paths.sort();
@@ -1684,6 +1748,8 @@ fn reusable_cache_entry_exists(path: &Path) -> bool {
     path_entry_exists(path)
         || path_entry_exists(&reusable_worktree_sha_path(path))
         || path_entry_exists(&reusable_worktree_last_used_path(path))
+        || path_entry_exists(&reusable_worktree_overlays_path(path))
+        || path_entry_exists(&reusable_worktree_cache_dir(path))
 }
 
 /// Like [`reusable_cache_entry_exists`] but also counts a surviving `.lock`
@@ -1710,6 +1776,8 @@ fn remove_reusable_cache_entry_locked(repo_root: &Path, path: &Path) -> std::io:
         deregister_base_worktree(repo_root, path)?;
     }
     remove_dir_if_exists(path)?;
+    remove_dir_or_link_if_exists(&reusable_worktree_cache_dir(path))?;
+    remove_file_if_exists(&reusable_worktree_overlays_path(path))?;
     remove_file_if_exists(&reusable_worktree_last_used_path(path))?;
     Ok(existed)
 }
@@ -1732,6 +1800,8 @@ fn cache_entry_ownership(path: &Path) -> std::io::Result<CacheEntryOwnership> {
         path.to_path_buf(),
         reusable_worktree_sha_path(path),
         reusable_worktree_last_used_path(path),
+        reusable_worktree_overlays_path(path),
+        reusable_worktree_cache_dir(path),
     ] {
         let metadata = match std::fs::symlink_metadata(&entry) {
             Ok(metadata) => metadata,
@@ -1772,6 +1842,26 @@ fn remove_dir_if_exists(path: &Path) -> std::io::Result<()> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
+    }
+}
+
+fn remove_dir_or_link_if_exists(path: &Path) -> std::io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if metadata.file_type().is_symlink() {
+        return remove_file_if_exists(path).or_else(|_| match std::fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        });
+    }
+    if metadata.file_type().is_dir() {
+        remove_dir_if_exists(path)
+    } else {
+        remove_file_if_exists(path)
     }
 }
 

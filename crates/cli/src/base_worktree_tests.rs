@@ -175,3 +175,302 @@ fn audit_snapshots_live_in_a_private_directory_of_this_user() {
     assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
     assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
 }
+
+fn run_fixture_git(dir: &Path, args: &[&str]) {
+    let output = fallow_engine::git_fixture::fixture_git_command(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn init_fixture_repo(dir: &Path) {
+    std::fs::create_dir_all(dir.join("src")).expect("create src");
+    std::fs::write(dir.join("src/index.ts"), "export const v = 1;\n").expect("write source");
+    run_fixture_git(dir, &["init", "-q", "-b", "main"]);
+    run_fixture_git(dir, &["add", "."]);
+    run_fixture_git(
+        dir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "initial",
+        ],
+    );
+}
+
+fn add_linked_worktree(main_repo: &Path, linked_wt: &Path, branch: &str) {
+    run_fixture_git(
+        main_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            branch,
+            linked_wt.to_str().expect("utf8 path"),
+        ],
+    );
+}
+
+#[test]
+fn linked_worktrees_share_one_reusable_cache_slot_and_record_common_dir_owner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    init_fixture_repo(&main_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+
+    assert_eq!(
+        reusable_audit_worktree_path(&main_repo),
+        reusable_audit_worktree_path(&linked_wt),
+        "linked worktrees of the same repository with equal scope must share one cache slot"
+    );
+
+    let base_sha = git_rev_parse(&main_repo, "HEAD").expect("HEAD sha");
+    let first = BaseWorktree::reuse_or_create(&main_repo, &base_sha, &[])
+        .expect("main worktree creates shared cache");
+    let shared_path = first.path().to_path_buf();
+    drop(first);
+
+    let second = BaseWorktree::reuse_or_create(&linked_wt, &base_sha, &[])
+        .expect("linked worktree reuses shared cache");
+    assert_eq!(second.path(), shared_path.as_path());
+    drop(second);
+
+    let common_dir =
+        fallow_engine::changed_files::resolve_git_common_dir(&main_repo).expect("common dir");
+    assert_eq!(read_last_used_owner(&shared_path), Some(common_dir));
+
+    let _ = remove_reusable_audit_caches(&main_repo, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_cache_cleans_stale_overlays_across_linked_worktrees() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    init_fixture_repo(&main_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+
+    std::fs::create_dir_all(main_repo.join("node_modules/dep")).expect("nm");
+    std::fs::write(main_repo.join("node_modules/dep/index.js"), "export {};").expect("dep");
+    std::fs::create_dir_all(main_repo.join(".nuxt")).expect("nuxt");
+    std::fs::create_dir_all(main_repo.join(".svelte-kit")).expect("svelte-kit");
+    std::fs::write(
+        main_repo.join(".svelte-kit/tsconfig.json"),
+        r#"{"compilerOptions":{}}"#,
+    )
+    .expect("svelte tsconfig");
+
+    let base_sha = git_rev_parse(&main_repo, "HEAD").expect("HEAD sha");
+    let first =
+        BaseWorktree::reuse_or_create(&main_repo, &base_sha, &[]).expect("main creates cache");
+    let shared_path = first.path().to_path_buf();
+    assert!(shared_path.join("node_modules").is_dir());
+    assert!(shared_path.join(".nuxt").is_dir());
+    assert!(shared_path.join(".svelte-kit/tsconfig.json").is_file());
+    assert!(reusable_worktree_overlays_path(&shared_path).is_file());
+    drop(first);
+
+    let second =
+        BaseWorktree::reuse_or_create(&linked_wt, &base_sha, &[]).expect("linked reuses cache");
+    assert_eq!(second.path(), shared_path.as_path());
+    assert!(std::fs::symlink_metadata(shared_path.join("node_modules")).is_err());
+    assert!(std::fs::symlink_metadata(shared_path.join(".nuxt")).is_err());
+    assert!(std::fs::symlink_metadata(shared_path.join(".svelte-kit")).is_err());
+    assert!(!reusable_worktree_overlays_path(&shared_path).exists());
+    assert!(main_repo.join("node_modules/dep/index.js").is_file());
+    drop(second);
+
+    let _ = remove_reusable_audit_caches(&main_repo, false);
+}
+
+#[test]
+fn pre_upgrade_root_owned_entries_from_sibling_worktrees_reclaim_in_legacy_pass() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let scan_root = tmp.path().join("scan");
+    std::fs::create_dir_all(&scan_root).expect("scan root");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    let unrelated_repo = tmp.path().join("unrelated-repo");
+    init_fixture_repo(&main_repo);
+    init_fixture_repo(&unrelated_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+
+    let write_aged_legacy_root_entry = |owner: &Path| -> PathBuf {
+        let name = legacy_root_owned_audit_worktree_path(owner)
+            .file_name()
+            .expect("legacy name")
+            .to_os_string();
+        let entry = scan_root.join(name);
+        std::fs::create_dir_all(&entry).expect("create legacy entry");
+        std::fs::write(reusable_worktree_sha_path(&entry), "abc\n").expect("sha");
+        let last_used = reusable_worktree_last_used_path(&entry);
+        std::fs::write(&last_used, format!("{}\n", owner.display())).expect("last-used");
+        let old = SystemTime::now() - Duration::from_hours(31 * 24);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&last_used)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        entry
+    };
+
+    let main_legacy = write_aged_legacy_root_entry(&main_repo);
+    let linked_legacy = write_aged_legacy_root_entry(&linked_wt);
+    let unrelated_legacy = write_aged_legacy_root_entry(&unrelated_repo);
+
+    let report = sweep_reusable_caches_with_report(
+        &main_repo,
+        Some(Duration::from_hours(30 * 24)),
+        &scan_root,
+        SweepMode::Apply,
+        SweepSizes::Measure,
+        SweepScope::All,
+    );
+
+    assert!(!main_legacy.exists());
+    assert!(!linked_legacy.exists());
+    assert!(unrelated_legacy.is_dir());
+    let linked_entry = report
+        .entries
+        .iter()
+        .find(|entry| entry.path == linked_legacy)
+        .expect("linked legacy entry reported");
+    assert_eq!(linked_entry.pass, SweepPass::Legacy);
+    assert_eq!(linked_entry.disposition, SweepDisposition::ReclaimedAged);
+    let unrelated_entry = report
+        .entries
+        .iter()
+        .find(|entry| entry.path == unrelated_legacy)
+        .expect("unrelated legacy entry reported");
+    assert_eq!(unrelated_entry.pass, SweepPass::Foreign);
+    assert_eq!(unrelated_entry.disposition, SweepDisposition::KeptOwnerLive);
+}
+
+#[test]
+fn shared_cache_stays_live_when_one_worktree_is_removed_and_reclaims_when_repo_is_deleted() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let scan_root = tmp.path().join("scan");
+    std::fs::create_dir_all(&scan_root).expect("scan root");
+    let other_repo = tmp.path().join("other-repo");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    init_fixture_repo(&other_repo);
+    init_fixture_repo(&main_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+
+    let shared_name = reusable_audit_worktree_path(&linked_wt)
+        .file_name()
+        .expect("shared name")
+        .to_os_string();
+    let shared_entry = scan_root.join(shared_name);
+    let sibling_cache = fallow_engine::repo_refs::reusable_worktree_cache_dir(&shared_entry);
+    std::fs::create_dir_all(&shared_entry).expect("shared dir");
+    std::fs::create_dir_all(&sibling_cache).expect("sibling cache dir");
+    std::fs::write(sibling_cache.join("cache.bin"), vec![0u8; 512]).expect("cache bin");
+    std::fs::write(reusable_worktree_sha_path(&shared_entry), "abc\n").expect("sha");
+    record_last_used(&shared_entry, &cache_owner_path(&linked_wt));
+
+    run_fixture_git(
+        &main_repo,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            linked_wt.to_str().expect("utf8"),
+        ],
+    );
+    let while_live = sweep_reusable_caches_with_report(
+        &other_repo,
+        None,
+        &scan_root,
+        SweepMode::Apply,
+        SweepSizes::Measure,
+        SweepScope::All,
+    );
+    assert!(shared_entry.is_dir());
+    let entry = while_live
+        .entries
+        .iter()
+        .find(|e| e.path == shared_entry)
+        .expect("shared entry reported");
+    assert_eq!(entry.disposition, SweepDisposition::KeptOwnerLive);
+    assert_eq!(entry.size_bytes, Some(512));
+
+    std::fs::remove_dir_all(&main_repo).expect("delete main repo");
+    let after_delete = sweep_reusable_caches_with_report(
+        &other_repo,
+        None,
+        &scan_root,
+        SweepMode::Apply,
+        SweepSizes::Measure,
+        SweepScope::All,
+    );
+    assert!(!shared_entry.exists());
+    assert!(!sibling_cache.exists());
+    let entry = after_delete
+        .entries
+        .iter()
+        .find(|e| e.path == shared_entry)
+        .expect("deleted entry reported");
+    assert_eq!(entry.disposition, SweepDisposition::ReclaimedOwnerMissing);
+}
+
+#[cfg(unix)]
+#[test]
+fn overlays_sidecar_write_is_atomic_and_refuses_symlinks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache = tmp
+        .path()
+        .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210");
+    let sidecar = reusable_worktree_overlays_path(&cache);
+
+    overlays::write_reusable_overlays(&cache, &[PathBuf::from("node_modules")]).unwrap();
+    assert_eq!(
+        overlays::read_reusable_overlays(&cache),
+        vec![PathBuf::from("node_modules")]
+    );
+    overlays::write_reusable_overlays(&cache, &[PathBuf::from(".nuxt")]).unwrap();
+    assert_eq!(
+        overlays::read_reusable_overlays(&cache),
+        vec![PathBuf::from(".nuxt")]
+    );
+
+    // Replace with a symlink to an external file; write must refuse without modifying target.
+    let target = tmp.path().join("outside-target");
+    std::fs::write(&target, "untouched\n").unwrap();
+    std::fs::remove_file(&sidecar).unwrap();
+    std::os::unix::fs::symlink(&target, &sidecar).unwrap();
+    assert!(overlays::write_reusable_overlays(&cache, &[PathBuf::from(".astro")]).is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn owner_common_dir_stops_at_nearest_broken_git_marker() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let outer = tmp.path().join("outer");
+    init_fixture_repo(&outer);
+    let outer_common = git_common_dir(&outer).expect("outer common dir");
+
+    let inner = outer.join("nested-subrepo");
+    std::fs::create_dir_all(&inner).unwrap();
+    // Broken inner `.git` file must stop ancestor walk instead of matching outer repo.
+    std::fs::write(inner.join(".git"), "not a gitdir line\n").unwrap();
+    assert!(!scan::owner_belongs_to_common_dir(&inner, &outer_common));
+}
