@@ -830,7 +830,7 @@ fn declaration_is_instantiated(declaration: &Declaration<'_>) -> bool {
 /// without a default (`{ exec: run }` and `{ exec: run = noop }` give
 /// `("exec", "run")`). A rest element does not hide the named properties, so
 /// this function keeps them.
-pub(super) fn extract_destructured_locals(obj_pat: &ObjectPattern<'_>) -> Vec<(String, String)> {
+fn extract_destructured_locals(obj_pat: &ObjectPattern<'_>) -> Vec<(String, String)> {
     obj_pat
         .properties
         .iter()

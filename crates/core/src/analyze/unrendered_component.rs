@@ -523,12 +523,9 @@ pub struct LitUnrenderedInput<'a> {
 #[must_use]
 pub fn find_unrendered_lit_elements(input: &LitUnrenderedInput<'_>) -> Vec<UnrenderedComponent> {
     let graph = input.graph;
-    let resolved_modules = input.resolved_modules;
     let modules = input.modules;
     let declared_deps = input.declared_deps;
     let public_api_entry_points = input.public_api_entry_points;
-    let line_offsets_by_file = input.line_offsets_by_file;
-    let suppressions = input.suppressions;
     let root = input.root;
 
     if !has_lit_dependency(declared_deps) {
@@ -574,36 +571,68 @@ pub fn find_unrendered_lit_elements(input: &LitUnrenderedInput<'_>) -> Vec<Unren
         if is_tooling_rendered_anchor(rel) {
             continue;
         }
-        for reg in &module.registered_custom_elements {
-            if rendered_tags.contains(reg.tag.as_str()) {
-                continue;
-            }
-            let index = instantiation_index.get_or_insert_with(|| {
-                LitInstantiationIndex::build(graph, resolved_modules, &modules_by_id)
-            });
-            if index.is_registered_element_instantiated(graph, node.file_id, reg, &modules_by_id) {
-                continue;
-            }
-            let (line, col) =
-                byte_offset_to_line_col(line_offsets_by_file, node.file_id, reg.span_start);
-            if suppressions.is_suppressed(node.file_id, line, IssueKind::UnrenderedComponent)
-                || suppressions.is_file_suppressed(node.file_id, IssueKind::UnrenderedComponent)
-            {
-                continue;
-            }
-            findings.push(UnrenderedComponent {
-                path: node.path.clone(),
-                // Render the TAG: it is the user's mental model and the searchable
-                // artifact, not the file stem.
-                component_name: reg.tag.clone(),
-                framework: "lit".to_string(),
-                reachable_via: None,
-                line,
-                col,
-            });
+        findings.extend(collect_module_lit_findings(
+            input,
+            node,
+            module,
+            &rendered_tags,
+            &modules_by_id,
+            &mut instantiation_index,
+        ));
+    }
+    findings
+}
+
+fn collect_module_lit_findings<'a>(
+    input: &LitUnrenderedInput<'a>,
+    node: &ModuleNode,
+    module: &'a ModuleInfo,
+    rendered_tags: &FxHashSet<&str>,
+    modules_by_id: &FxHashMap<FileId, &'a ModuleInfo>,
+    instantiation_index: &mut Option<LitInstantiationIndex<'a>>,
+) -> Vec<UnrenderedComponent> {
+    let mut findings = Vec::new();
+    for reg in &module.registered_custom_elements {
+        if rendered_tags.contains(reg.tag.as_str()) {
+            continue;
+        }
+        let index = instantiation_index.get_or_insert_with(|| {
+            LitInstantiationIndex::build(input.graph, input.resolved_modules, modules_by_id)
+        });
+        if index.is_registered_element_instantiated(input.graph, node.file_id, reg, modules_by_id) {
+            continue;
+        }
+        if let Some(finding) =
+            build_lit_unrendered_finding(node, reg, input.line_offsets_by_file, input.suppressions)
+        {
+            findings.push(finding);
         }
     }
     findings
+}
+
+fn build_lit_unrendered_finding(
+    node: &ModuleNode,
+    reg: &RegisteredCustomElement,
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+    suppressions: &SuppressionContext<'_>,
+) -> Option<UnrenderedComponent> {
+    let (line, col) = byte_offset_to_line_col(line_offsets_by_file, node.file_id, reg.span_start);
+    if suppressions.is_suppressed(node.file_id, line, IssueKind::UnrenderedComponent)
+        || suppressions.is_file_suppressed(node.file_id, IssueKind::UnrenderedComponent)
+    {
+        return None;
+    }
+    Some(UnrenderedComponent {
+        path: node.path.clone(),
+        // Render the TAG: it is the user's mental model and the searchable
+        // artifact, not the file stem.
+        component_name: reg.tag.clone(),
+        framework: "lit".to_string(),
+        reachable_via: None,
+        line,
+        col,
+    })
 }
 
 /// Canonical identity of a Lit custom-element class in its declaring module.
@@ -685,40 +714,69 @@ impl<'a> LitInstantiationIndex<'a> {
             return;
         }
         let imports_by_local = index_active_value_imports(resolved);
-        for callee_use in &module.callee_uses {
-            if !callee_use.is_new {
-                continue;
-            }
+        for callee_use in module.callee_uses.iter().filter(|u| u.is_new) {
             let callee_path = callee_use.callee_path.as_str();
             if let Some((root, member_path)) = callee_path.split_once('.') {
-                if let Some(entries) = imports_by_local.get(root) {
-                    for &(import, _) in entries {
-                        if let Some(binding) =
-                            resolve_member_path_value_binding(graph, import, member_path)
-                        {
-                            self.insert_binding_class(graph, modules_by_id, binding);
-                        }
-                    }
-                }
-                continue;
+                self.record_member_new_callee(
+                    graph,
+                    &imports_by_local,
+                    root,
+                    member_path,
+                    modules_by_id,
+                );
+            } else {
+                self.record_ident_new_callee(
+                    graph,
+                    resolved.file_id,
+                    &imports_by_local,
+                    callee_path,
+                    modules_by_id,
+                );
             }
+        }
+    }
 
-            let mut matched_static_esm = false;
-            if let Some(entries) = imports_by_local.get(callee_path) {
-                for &(import, is_static_esm) in entries {
-                    matched_static_esm |= is_static_esm;
-                    if let Some(binding) = resolve_import_value_binding(graph, import) {
-                        self.insert_binding_class(graph, modules_by_id, binding);
-                    }
+    fn record_member_new_callee(
+        &mut self,
+        graph: &ModuleGraph,
+        imports_by_local: &FxHashMap<&str, Vec<(&ResolvedImport, bool)>>,
+        root: &str,
+        member_path: &str,
+        modules_by_id: &FxHashMap<FileId, &'a ModuleInfo>,
+    ) {
+        let Some(entries) = imports_by_local.get(root) else {
+            return;
+        };
+        for &(import, _) in entries {
+            if let Some(binding) = resolve_member_path_value_binding(graph, import, member_path) {
+                self.insert_binding_class(graph, modules_by_id, binding);
+            }
+        }
+    }
+
+    fn record_ident_new_callee(
+        &mut self,
+        graph: &ModuleGraph,
+        file_id: FileId,
+        imports_by_local: &FxHashMap<&str, Vec<(&ResolvedImport, bool)>>,
+        callee_path: &'a str,
+        modules_by_id: &FxHashMap<FileId, &'a ModuleInfo>,
+    ) {
+        let mut matched_static_esm = false;
+        if let Some(entries) = imports_by_local.get(callee_path) {
+            for &(import, is_static_esm) in entries {
+                matched_static_esm |= is_static_esm;
+                if let Some(binding) = resolve_import_value_binding(graph, import) {
+                    self.insert_binding_class(graph, modules_by_id, binding);
                 }
             }
-            // Only a top-level static ES import forbids a module-level local
-            // class with the same name; block-scoped `import()` / `require()`
-            // can legally coexist with a local custom-element class.
-            if !matched_static_esm {
-                self.instantiated
-                    .insert(InstantiatedLitClass::Local(resolved.file_id, callee_path));
-            }
+        }
+        // Only a top-level static ES import forbids a module-level local
+        // class with the same name; block-scoped `import()` / `require()`
+        // can legally coexist with a local custom-element class.
+        if !matched_static_esm {
+            self.instantiated
+                .insert(InstantiatedLitClass::Local(file_id, callee_path));
         }
     }
 
