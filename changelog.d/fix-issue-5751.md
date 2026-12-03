@@ -1,0 +1,4 @@
+### Fixed
+
+- **Programmatic Vite `configFile` calls now credit custom config files and their `default` exports.** Fallow extracts static `configFile` paths from `build`, `createServer`, `preview`, `resolveConfig`, and `createBuilder` calls imported from `vite`, `rolldown-vite`, or `vite-plus`. Relative string literals resolve from the package or project root, and `path.resolve`/`path.join` expressions from the module directory upgrade their path reference to credit `default`. Unresolvable paths stay speculative and report no unresolved imports. Programmatic extraction covers graph reachability, `default` export credit, and transitive imports; Vite plugin config parsing stays in the prelude plugin stage. The parse cache version bumps to 518 for the new extracted edges. Thanks [@VariableVince](https://github.com/VariableVince) for the report.
+  (Closes [#5751](https://github.com/fallow-rs/fallow/issues/5751))

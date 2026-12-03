@@ -847,9 +847,12 @@ impl<'a> ModuleInfoExtractor {
         if let Some((call, source)) = self.try_extract_require(init) {
             self.record_dompurify_require_binding(declarator, &source);
             self.record_child_process_require_binding(declarator, &source);
+            self.record_vite_require_binding(declarator, &source);
             self.handle_require_declaration(declarator, call, &source);
             return;
         }
+
+        self.record_vite_declarator_binding(declarator, init);
 
         self.record_declarator_instance_bindings(declarator, init);
         self.record_declarator_value_alias(declarator, decl.kind, init);

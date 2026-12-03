@@ -33,3 +33,4 @@ mod security_sources;
 mod signature_references;
 mod type_only_namespace;
 mod unused_bindings;
+mod vite_config_file;

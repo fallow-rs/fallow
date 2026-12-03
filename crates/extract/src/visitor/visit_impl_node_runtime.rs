@@ -17,6 +17,10 @@ use super::{
 mod visit_commands;
 #[path = "visit_impl_path_references.rs"]
 mod visit_path_references;
+#[path = "visit_impl_vite_config.rs"]
+mod visit_vite_config;
+
+pub(in crate::visitor) use visit_vite_config::ViteBindingKind;
 
 /// The CommonJS globals that name a path of the current module.
 const MODULE_PATH_GLOBALS: &[&str] = &["__filename", "__dirname"];
@@ -29,6 +33,7 @@ impl ModuleInfoExtractor {
         self.try_record_pino_transport_targets(expr);
         self.try_record_node_module_register(expr);
         self.try_record_child_process_fork(expr);
+        self.try_record_vite_config_file(expr);
         self.try_record_command_call(expr);
         self.try_record_require_of_module_path(expr);
         self.try_record_module_path_reference(expr);
