@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow dead-code` no longer reports a root-absolute stylesheet link in an `html` template of an SFC script block.** A server serves a URL such as `/custom.css` at runtime, so a link to it is not a defect. A JS or TS module already accepted such a link, but a Vue or Svelte `<script>` block, an inline script of an HTML page, an inline script of an Astro template and a markup expression of a Vue, Svelte or Astro file reported it as `unresolved-import`. These files now collect the template links of all their script blocks and markup expressions. A relative `href`, a script `src`, a `modulepreload` link and an import of the same URL in any block still give the report. (Closes [#5598](https://github.com/fallow-rs/fallow/issues/5598))

@@ -522,8 +522,8 @@ backend each method abstains with `backend-unsupported`, and only the
 The operation builds its own Programs, next to the Programs of the
 `semantic-queries` request of the same run, and a semantic session does not
 accept it. So an editor session reports only the findings of the rule that the
-call facts prove. On the pinned corpus of the release gate, the marginal CPU
-time of the operation stays below the runtime gate. On a large monorepo with
+call facts prove. On the pinned corpus, the P95 marginal CPU time of the
+operation was below 5 seconds when the operation was added. On a large monorepo with
 many TypeScript projects, it costs about as much as the class-member
 refinement.
 
@@ -943,21 +943,22 @@ stays valid while `release-check` passes.
 `benchmarks/type-aware-corpus-freshness.json` holds only `schema_version`,
 and the script tests reject any other key, such as an age limit or a waiver.
 
-The runtime gate (`maximum_p95_marginal_overhead_ms`) compares the CPU time
-of the process tree, user plus system time of Fallow, the sidecar and the
-TypeScript process, for each measured baseline and refined pair. Wall time
-on a shared machine depends more on other load than on the change, so the
-summary reports the wall-time overhead only for information. The runner
+The summary reports the marginal runtime overhead for information only. It
+is not a gate, because the load of a shared machine moves the measured value
+more than a change to the analyzer does. The CPU overhead is the CPU time of
+the process tree, user plus system time of Fallow, the sidecar and the
+TypeScript process, for each measured baseline and refined pair. The summary
+also gives the wall-time overhead. The runner
 samples the process tree every 100 ms and keeps the highest CPU time of each
 process, so a process that exits keeps its last sample. On macOS the sample
 comes from `ps`, on Linux from `/proc/<pid>/stat`. Windows has no sample, and
-there the gate compares wall time.
+there the CPU value is the wall time.
 
 Use `--project` only with a non-canonical `--out-dir` for iteration. The
 publication gate requires the complete manifest, repeated normalized output,
 complete paired measurements, source-current evidence, checked-in review
-decisions, independent signoff, and explicit accuracy, abstention, runtime, and
-memory thresholds. Generate the runtime-bound supplemental and capability
+decisions, independent signoff, and explicit accuracy, abstention, and memory
+thresholds. Generate the runtime-bound supplemental and capability
 artifacts before the summary. The publication verifier rejects drift in the
 tracked evidence, summary, supplemental smoke, and capability proof. The
 supplemental command

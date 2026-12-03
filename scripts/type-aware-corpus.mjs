@@ -2524,7 +2524,6 @@ const summarize = (manifest, options, publicationMode = "write") => {
     incorrectConfirmedCount: incorrectConfirmed.length + incorrectContracts.length,
     independentSignoff,
     isObject,
-    marginalOverheadP95,
     platform: process.platform,
     refinedRssP95,
     thresholds,

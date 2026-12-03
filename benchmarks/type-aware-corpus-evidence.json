@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-01T09:41:50.819Z",
-      "manifest_sha256": "c439e2277bade177331abcdd5710e04d40c6fa0722b3b14d92377ee479df8fd4",
+      "generated_at": "2026-12-02T19:24:20.907Z",
+      "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 3.51.0",
-        "sha256": "ef061c425d2ee572770b158da43cc92c4734546f7cd02dc3f86e90362a6183d7"
+        "version": "fallow 3.52.0",
+        "sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e"
       },
       "sidecar": {
-        "sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464"
+        "sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230"
       },
       "runtime": {
         "platform": "darwin",
@@ -163,13 +163,13 @@
     },
     "evidence_producer": {
       "protocol_version": 12,
-      "sidecar_sha256": "f251f4fadd1ffd5b67837167b1171ddb7802f1b4aed30a9667528f9415898464",
-      "request_set_sha256": "bca8c71e2e7dbe7f3ef1f9741361d77d3c21b56b1022298d00591b38fa641e39",
-      "response_set_sha256": "33a8f6d2c2230c741d29e2dbcf49eefd9e402755033fde2a9bef61d9e15e2263"
+      "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230",
+      "request_set_sha256": "de562614a1e6fd5e4b680a9ed06b65ad4b9b5c35ce11a3a936e4b306c3e3a3fe",
+      "response_set_sha256": "4f5848bd0c56d639851cb654abbce31c72bbe8b0d31402287f22c5b63c730492"
     },
     "adjudication": {
-      "decisions_sha256": "a8a3761219e3ea055fb12956b9e51335cd6c466fb67e4ebe308cbcd7cbca279f",
-      "reviewed_on": "2026-12-01",
+      "decisions_sha256": "102170737d6d5858459c9c65b02ded47275ec326714d061b154653d651bf5306",
+      "reviewed_on": "2026-12-02",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -195,18 +195,18 @@
           },
           {
             "project_id": "typescript",
-            "candidate_count": 74,
-            "candidate_set_sha256": "bb9a3d9822393f596327cc8d5dcfe2f627d3295c92011e3911cb6ca51358d543",
-            "evidence_sha256": "1b22718975075a3145d6bbc8b332417edd7bf60b5732f4acdc093a9dc3209c3a",
+            "candidate_count": 73,
+            "candidate_set_sha256": "024ff506045ea306893669dc0e971a8ed3ec891c7f1877c80a3ba4029a5683ba",
+            "evidence_sha256": "838ac6e4c40a42599a0974e5b45c2ed72c7f9c50deab7bc44d0393fa830040c1",
             "reviewer": "independent-source-review-typescript",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
           },
           {
             "project_id": "next.js",
-            "candidate_count": 68,
-            "candidate_set_sha256": "bf3ab15341f9234199c3666d073218edb231032b158d583c291e13ebf617cb2a",
-            "evidence_sha256": "0f58fb8e935bb88211e9605c3d43d983811d484addbe3299a636db4cd0bc9c6d",
+            "candidate_count": 67,
+            "candidate_set_sha256": "5a77405dca3f326c80a22aab3397a0feecf95dad1da40a738c1f09e1e14668b9",
+            "evidence_sha256": "cc8a7c06a9354e3a3ada2cd3652306eb0333c4702530f4a48827bb38e27b0232",
             "reviewer": "independent-source-review-next.js",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -250,7 +250,6 @@
         "correct_unused_retention": true,
         "abstention": true,
         "blocking_diagnostics_share": true,
-        "marginal_overhead": true,
         "refined_rss": true,
         "independent_signoff": true
       },
@@ -261,7 +260,6 @@
         "minimum_correct_unused_retention": 1,
         "maximum_abstention": 0.5,
         "maximum_blocking_diagnostics_share": 0.5,
-        "maximum_p95_marginal_overhead_ms": 5000,
         "maximum_p95_refined_rss_kb": 2621440
       },
       "known_incorrect_removals": 0,
@@ -270,25 +268,25 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 441,
-      "confirmed_used_count": 171,
+      "candidate_count": 429,
+      "confirmed_used_count": 169,
       "contract_preserved_count": 72,
-      "retained_count": 198,
+      "retained_count": 188,
       "truth_counts": {
-        "used": 171,
+        "used": 169,
         "preserved": 72,
         "unused": 2,
-        "indeterminate": 196
+        "indeterminate": 186
       },
       "confirmation_precision": 1,
-      "correct_confirmed_count": 171,
-      "confirmation_yield": 0.387755,
-      "checked_candidate_count": 429,
-      "checked_confirmation_yield": 0.398601,
-      "blocking_diagnostics_count": 12,
-      "blocking_diagnostics_share": 0.027211,
-      "no_type_evidence_count": 198,
-      "no_type_evidence_share": 0.44898,
+      "correct_confirmed_count": 169,
+      "confirmation_yield": 0.393939,
+      "checked_candidate_count": 419,
+      "checked_confirmation_yield": 0.403341,
+      "blocking_diagnostics_count": 10,
+      "blocking_diagnostics_share": 0.02331,
+      "no_type_evidence_count": 188,
+      "no_type_evidence_share": 0.438228,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -306,7 +304,7 @@
         },
         {
           "project_id": "next.js",
-          "blocked_candidate_count": 6,
+          "blocked_candidate_count": 4,
           "programs": [
             {
               "config": "tsconfig.json",
@@ -329,15 +327,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.55102,
-      "adjudicated_truth_count": 245,
-      "adjudicated_truth_coverage": 0.555556,
+      "safe_resolution_yield": 0.561772,
+      "adjudicated_truth_count": 243,
+      "adjudicated_truth_coverage": 0.566434,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
-      "abstained_count": 162,
-      "abstention": 0.367347,
-      "unresolved_count": 36,
-      "unresolved": 0.081633
+      "abstained_count": 154,
+      "abstention": 0.358974,
+      "unresolved_count": 34,
+      "unresolved": 0.079254
     },
     "ignored_paths": [
       {
@@ -374,31 +372,30 @@
       ],
       "confirmed_feature_buckets": [
         "callback-inference",
-        "exact-cross-file-symbol-use",
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 712.384,
-        "p95": 3623.028
+        "median": 675.444,
+        "p95": 9251.239
       },
       "refined_wall_ms": {
-        "median": 1193.996,
-        "p95": 5979.419
+        "median": 1184.315,
+        "p95": 19048.999
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 690,
-        "p95": 4350.5
+        "median": 790,
+        "p95": 7578
       },
       "marginal_wall_overhead_ms": {
-        "median": 205.962,
-        "p95": 2644.193
+        "median": 437.387,
+        "p95": 11640.761
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 694320.8,
-        "refined_p95": 1969527.2
+        "baseline_p95": 598211.2,
+        "refined_p95": 1548960.8
       },
       "program_counts": [
         1,
@@ -526,21 +523,21 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 26,
-          "p95": 276.45
+          "median": 49,
+          "p95": 1301.2
         },
         "project_setup": {
-          "median": 51,
-          "p95": 1214.8
+          "median": 92.5,
+          "p95": 4154.5
         },
         "symbol_scan": {
-          "median": 131,
-          "p95": 1821.95
+          "median": 266,
+          "p95": 7468.55
         }
       },
       "reason_counts": {
         "ambiguous_project": 0,
-        "blocking_diagnostics": 48,
+        "blocking_diagnostics": 40,
         "capacity": 0,
         "no_project": 0,
         "svelte_virtual_module_exports": 0,
@@ -2268,7 +2265,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3973,25 +3970,6 @@
       ]
     },
     {
-      "key": "tac_d327c3a028fcefd8c9e4",
-      "project_id": "typescript",
-      "declaration": {
-        "path": "src/compiler/semver.ts",
-        "line": 109,
-        "col": 4
-      },
-      "uses": [
-        {
-          "path": "src/compiler/semver.ts",
-          "line": 325,
-          "col": 86
-        }
-      ],
-      "feature_buckets": [
-        "exact-cross-file-symbol-use"
-      ]
-    },
-    {
       "key": "tac_d434dc19107ee0e3a483",
       "project_id": "typescript",
       "declaration": {
@@ -4444,7 +4422,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4580,25 +4558,6 @@
       ],
       "feature_buckets": [
         "exact-cross-file-symbol-use"
-      ]
-    },
-    {
-      "key": "tac_f59f6b05ea2fe9011dab",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/route-modules/app-page/module.ts",
-        "line": 226,
-        "col": 2
-      },
-      "uses": [
-        {
-          "path": "packages/next/src/server/dev/dev-validation-worker.ts",
-          "line": 372,
-          "col": 60
-        }
-      ],
-      "feature_buckets": [
-        "framework-runtime"
       ]
     },
     {

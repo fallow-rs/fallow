@@ -92,7 +92,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 {
   "kind": "security",
   "schema_version": "4",
-  "version": "3.52.0",
+  "version": "3.53.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -121,7 +121,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 {
   "kind": "security",
   "schema_version": "4",
-  "version": "3.52.0",
+  "version": "3.53.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
