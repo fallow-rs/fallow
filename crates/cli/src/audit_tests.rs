@@ -438,9 +438,11 @@ fn write_sidecar_with_age(path: &Path, age: Duration) {
 fn cleanup_reusable_worktree(repo: &Path, path: &Path) {
     remove_audit_worktree(repo, path);
     let _ = fs::remove_dir_all(path);
+    let _ = fs::remove_dir_all(fallow_engine::repo_refs::reusable_worktree_cache_dir(path));
     let _ = fs::remove_file(reusable_worktree_last_used_path(path));
     let _ = fs::remove_file(reusable_worktree_sha_path(path));
     let _ = fs::remove_file(reusable_worktree_lock_path(path));
+    let _ = fs::remove_file(crate::base_worktree::reusable_worktree_overlays_path(path));
 }
 
 #[test]
@@ -454,19 +456,16 @@ fn reusable_cache_identity_is_canonical_root_owned_and_sha_independent() {
     let alias = first_root.join("../first");
 
     let first_path = reusable_audit_worktree_path(&first_root);
-    // Reconstruct the expected identity through the SAME hashing helper the
-    // production path uses. Recomputing it here with `Path::canonicalize` +
-    // `to_string_lossy` bytes diverges on Windows, where std canonicalize keeps
-    // the `\\?\` verbatim prefix (production strips it via dunce) and the path
-    // identity is hashed as UTF-16LE bytes, not UTF-8.
-    let expected_hash = canonical_root_hash(&first_root);
-    let expected_repo_hash = canonical_root_hash(&repo);
+    let expected_scope = fallow_engine::repo_refs::materialization_scope_key(&first_root);
+    let expected_common =
+        fallow_engine::changed_files::resolve_git_common_dir(&first_root).expect("common dir");
+    let expected_repo_hash = canonical_root_hash(&expected_common);
     let expected_name =
-        format!("fallow-audit-base-cache-{expected_repo_hash:016x}-root-{expected_hash:016x}");
+        format!("fallow-audit-base-cache-{expected_repo_hash:016x}-scope-{expected_scope}");
     assert_eq!(
         first_path.file_name().and_then(|name| name.to_str()),
         Some(expected_name.as_str()),
-        "identity must be the canonical requested root hash with no SHA suffix",
+        "identity must key on git_common_dir + scope with no SHA suffix",
     );
     assert_eq!(
         first_path,
@@ -1582,13 +1581,12 @@ fn reusable_cache_rebuilds_when_the_sparse_cone_changes_at_the_same_sha() {
     git(&repo, &["sparse-checkout", "set", "web", "api"]);
     let second = BaseWorktree::reuse_or_create(&repo, &base_sha, &[])
         .expect("second reusable worktree should be ready");
-    assert_eq!(second.path(), cache_path);
-    assert!(
-        cache_path.join("api/index.ts").is_file(),
-        "a file of the new cone must be in the reused base snapshot"
-    );
+    let second_path = second.path().to_path_buf();
+    assert_ne!(second_path, cache_path);
+    assert!(second_path.join("api/index.ts").is_file());
     drop(second);
     cleanup_reusable_worktree(&repo, &cache_path);
+    cleanup_reusable_worktree(&repo, &second_path);
 }
 
 #[test]

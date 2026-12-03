@@ -1,9 +1,9 @@
 //! Engine-owned repository reference probes and temporary repo views.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -18,8 +18,8 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::{EngineError, EngineResult};
 
 use crate::base_worktree_context::{
-    AUDIT_CONTEXT_FILE_MAX_BYTES, AUDIT_MATERIALIZED_CONTEXT_DIRS, SVELTE_KIT_DIR,
-    base_has_slot_parent, context_markers, copy_generated_tsconfig,
+    AUDIT_CONTEXT_FILE_MAX_BYTES, AUDIT_MATERIALIZED_CONTEXT_DIRS, apply_overlay_slot,
+    base_has_slot_parent, context_markers, remove_overlay_entry,
 };
 pub use crate::base_worktree_orphans::*;
 pub use crate::base_worktree_registration::*;
@@ -126,35 +126,91 @@ pub fn materialize_base_dependency_context(
     worktree_path: &Path,
     workspace_patterns: &[String],
 ) {
-    for slot in audit_materialized_context_slots(repo_root, workspace_patterns) {
-        let Ok(source) = canonical_context_directory(&slot.source) else {
-            continue;
-        };
+    let _ = sync_base_dependency_context(repo_root, worktree_path, workspace_patterns, &[]);
+}
 
-        if !base_has_slot_parent(worktree_path, slot.kind, &slot.relative)
-            || validate_materialized_path(&slot.relative).is_err()
-            || create_safe_parent_directories(worktree_path, &slot.relative).is_err()
-        {
-            continue;
-        }
-        let destination = worktree_path.join(&slot.relative);
-        if slot.kind == SVELTE_KIT_DIR {
-            let _ = copy_generated_tsconfig(&source, &destination);
-            continue;
-        }
-        match fs::symlink_metadata(&destination) {
-            Ok(metadata) if metadata.file_type().is_dir() => continue,
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                if fs::remove_file(&destination).is_err() {
-                    continue;
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(_) | Err(_) => continue,
-        }
+/// Relative overlay paths that `repo_root` would materialize into `worktree_path`.
+/// Callers persist these before applying overlays so a crash mid-sync still leaves
+/// a cleanup record for the next run.
+#[must_use]
+pub fn planned_base_dependency_overlays(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+) -> Vec<PathBuf> {
+    active_materialized_context_slots(repo_root, worktree_path, workspace_patterns)
+        .into_iter()
+        .map(|(slot, _)| slot.relative)
+        .collect()
+}
 
-        let _ = symlink_dependency_dir(&source, &destination);
+/// Synchronize host dependency and generated-context overlays on `worktree_path`.
+///
+/// Removes stale entries from `previous_overlays` that the current host does not
+/// supply before applying the current host's slots. Returns all relative overlay
+/// paths remaining on disk (applied slots plus any stale overlay whose removal
+/// failed, so the next run retries cleanup).
+#[must_use]
+pub fn sync_base_dependency_context(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+    previous_overlays: &[PathBuf],
+) -> Vec<PathBuf> {
+    let active_slots =
+        active_materialized_context_slots(repo_root, worktree_path, workspace_patterns);
+    let active_relatives: rustc_hash::FxHashSet<&Path> = active_slots
+        .iter()
+        .map(|(slot, _)| slot.relative.as_path())
+        .collect();
+    let previous_set: rustc_hash::FxHashSet<&Path> =
+        previous_overlays.iter().map(PathBuf::as_path).collect();
+    let mut surviving = Vec::new();
+
+    for previous in previous_overlays {
+        if active_relatives.contains(previous.as_path()) {
+            continue;
+        }
+        if remove_overlay_entry(worktree_path, previous).is_err() {
+            surviving.push(previous.clone());
+        }
     }
+
+    for (slot, source) in active_slots {
+        let was_previous = previous_set.contains(slot.relative.as_path());
+        if apply_overlay_slot(
+            worktree_path,
+            slot.kind,
+            &slot.relative,
+            &source,
+            was_previous,
+        ) {
+            surviving.push(slot.relative);
+        }
+    }
+
+    surviving.sort();
+    surviving.dedup();
+    surviving
+}
+
+fn active_materialized_context_slots(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+) -> Vec<(AuditMaterializedContextSlot, PathBuf)> {
+    audit_materialized_context_slots(repo_root, workspace_patterns)
+        .into_iter()
+        .filter_map(|slot| {
+            let source = canonical_context_directory(&slot.source).ok()?;
+            if !base_has_slot_parent(worktree_path, slot.kind, &slot.relative)
+                || validate_materialized_path(&slot.relative).is_err()
+            {
+                return None;
+            }
+            Some((slot, source))
+        })
+        .collect()
 }
 
 /// Build a bounded fingerprint of the host context materialized into a base view.
@@ -492,13 +548,45 @@ fn unavailable_context_file(
 }
 
 #[cfg(unix)]
-fn symlink_dependency_dir(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn symlink_dependency_dir(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(source, destination)
 }
 
 #[cfg(windows)]
-fn symlink_dependency_dir(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn symlink_dependency_dir(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(source, destination)
+}
+
+/// Remove a symlink without following it. On Windows a directory symlink
+/// (`symlink_dir`) requires `remove_dir`, because `remove_file` fails with
+/// `PermissionDenied`.
+#[cfg(unix)]
+pub(crate) fn remove_symlink(path: &Path, metadata: &fs::Metadata) -> std::io::Result<()> {
+    if !metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to remove non-symlink through remove_symlink",
+        ));
+    }
+    fs::remove_file(path)
+}
+
+#[cfg(windows)]
+pub(crate) fn remove_symlink(path: &Path, metadata: &fs::Metadata) -> std::io::Result<()> {
+    use std::os::windows::fs::MetadataExt as _;
+
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
+    if !metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to remove non-symlink through remove_symlink",
+        ));
+    }
+    if metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 /// Register a detached worktree without checking files out, then materialize
@@ -531,7 +619,12 @@ pub fn create_detached_base_worktree(
         .and_then(|()| resolve_registered_commit(destination, base_ref))
         .and_then(|commit| {
             populate_worktree_index(destination, &commit)?;
-            materialize_committed_tree(repo_root, destination, &commit)
+            materialize_committed_tree(
+                repo_root,
+                destination,
+                &commit,
+                BlobMaterializationMode::StubBinaries,
+            )
         })
         .and_then(|()| write_raw_materialization_marker(destination));
     if let Err(error) = result {
@@ -544,11 +637,14 @@ pub fn create_detached_base_worktree(
 
 #[path = "repo_refs_base_root.rs"]
 mod base_root;
+#[path = "repo_refs_binary.rs"]
+mod binary;
 #[path = "repo_refs_linked_worktree.rs"]
 mod linked_worktree;
 #[path = "repo_refs_scope.rs"]
 mod scope;
 pub use base_root::{BaseAnalysisRoot, resolve_base_analysis_root};
+use binary::{BatchBlobReader, BlobMaterializationMode, is_known_binary_asset_path};
 use linked_worktree::make_worktree_root_private;
 pub use linked_worktree::{
     create_staged_index_worktree, remove_staged_index_worktree, write_index_tree,
@@ -662,6 +758,7 @@ fn materialize_committed_tree(
     repo_root: &Path,
     destination: &Path,
     commit: &str,
+    mode: BlobMaterializationMode,
 ) -> EngineResult<()> {
     let entries = committed_tree_entries(repo_root, commit)?;
     let scope = materialization_scope(repo_root);
@@ -669,7 +766,7 @@ fn materialize_committed_tree(
         .into_iter()
         .filter(|entry| scope.should_materialize(&entry.path))
         .collect();
-    let mut blobs = BatchBlobReader::spawn(repo_root)?;
+    let mut blobs: Option<BatchBlobReader> = None;
     let mut symlinks = Vec::new();
 
     for entry in entries {
@@ -682,11 +779,23 @@ fn materialize_committed_tree(
                     .write(true)
                     .open(&output_path)
                     .map_err(|error| materialization_error(&entry.path, error))?;
-                blobs.copy_blob(&entry.object_id, &entry.path, &mut file)?;
+                if mode != BlobMaterializationMode::StubBinaries
+                    || !is_known_binary_asset_path(&entry.path)
+                {
+                    let reader = match blobs.as_mut() {
+                        Some(reader) => reader,
+                        None => blobs.insert(BatchBlobReader::spawn(repo_root)?),
+                    };
+                    reader.copy_blob(&entry.object_id, &entry.path, &mut file, mode)?;
+                }
                 set_regular_file_mode(&output_path, entry.kind == TreeEntryKind::Executable)?;
             }
             TreeEntryKind::Symlink => {
-                let target = blobs.read_blob(&entry.object_id, &entry.path)?;
+                let reader = match blobs.as_mut() {
+                    Some(reader) => reader,
+                    None => blobs.insert(BatchBlobReader::spawn(repo_root)?),
+                };
+                let target = reader.read_blob(&entry.object_id, &entry.path)?;
                 symlinks.push((entry.path, target));
             }
             TreeEntryKind::Gitlink => {
@@ -696,7 +805,9 @@ fn materialize_committed_tree(
         }
     }
 
-    blobs.finish()?;
+    if let Some(reader) = blobs {
+        reader.finish()?;
+    }
     for (path, target) in symlinks {
         create_safe_parent_directories(destination, &path)?;
         create_materialized_symlink(&destination.join(&path), &target)
@@ -779,7 +890,7 @@ fn git_path_from_bytes(bytes: &[u8]) -> EngineResult<PathBuf> {
         .map_err(|error| EngineError::new(format!("Git tree path is not valid UTF-8: {error}")))
 }
 
-fn validate_materialized_path(path: &Path) -> EngineResult<()> {
+pub(crate) fn validate_materialized_path(path: &Path) -> EngineResult<()> {
     if path.as_os_str().is_empty() || path.is_absolute() {
         return Err(unsafe_tree_path(path));
     }
@@ -812,7 +923,7 @@ fn unsafe_tree_path(path: &Path) -> EngineError {
     ))
 }
 
-fn create_safe_parent_directories(root: &Path, relative: &Path) -> EngineResult<()> {
+pub(crate) fn create_safe_parent_directories(root: &Path, relative: &Path) -> EngineResult<()> {
     let Some(parent) = relative.parent() else {
         return Ok(());
     };
@@ -890,136 +1001,6 @@ fn create_materialized_symlink(path: &Path, target: &[u8]) -> std::io::Result<()
     fs::write(path, target)
 }
 
-struct BatchBlobReader {
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
-}
-
-impl BatchBlobReader {
-    fn spawn(repo_root: &Path) -> EngineResult<Self> {
-        let mut command = git_command(repo_root);
-        command
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = command.spawn().map_err(|error| {
-            EngineError::new(format!("could not start Git object reader: {error}"))
-        })?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| EngineError::new("Git object reader has no stdin pipe"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| EngineError::new("Git object reader has no stdout pipe"))?;
-        Ok(Self {
-            child: Some(child),
-            stdin: Some(stdin),
-            stdout: BufReader::new(stdout),
-        })
-    }
-
-    fn copy_blob(&mut self, object_id: &str, path: &Path, target: &mut File) -> EngineResult<()> {
-        let size = self.request_blob(object_id, path)?;
-        let copied = std::io::copy(&mut self.stdout.by_ref().take(size), target)
-            .map_err(|error| materialization_error(path, error))?;
-        if copied != size {
-            return Err(EngineError::new(format!(
-                "Git object reader returned {copied} of {size} bytes for `{}`",
-                path.display()
-            )));
-        }
-        self.consume_blob_terminator(path)
-    }
-
-    fn read_blob(&mut self, object_id: &str, path: &Path) -> EngineResult<Vec<u8>> {
-        let size = self.request_blob(object_id, path)?;
-        let size = usize::try_from(size).map_err(|error| materialization_error(path, error))?;
-        let mut bytes = vec![0; size];
-        self.stdout
-            .read_exact(&mut bytes)
-            .map_err(|error| materialization_error(path, error))?;
-        self.consume_blob_terminator(path)?;
-        Ok(bytes)
-    }
-
-    fn request_blob(&mut self, object_id: &str, path: &Path) -> EngineResult<u64> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| EngineError::new("Git object reader stdin is closed"))?;
-        writeln!(stdin, "{object_id}").map_err(|error| materialization_error(path, error))?;
-        stdin
-            .flush()
-            .map_err(|error| materialization_error(path, error))?;
-
-        let mut header = Vec::new();
-        self.stdout
-            .read_until(b'\n', &mut header)
-            .map_err(|error| materialization_error(path, error))?;
-        let header = std::str::from_utf8(&header)
-            .map_err(|error| materialization_error(path, error))?
-            .trim_end();
-        let mut fields = header.split_ascii_whitespace();
-        let returned_id = fields.next().unwrap_or_default();
-        let object_type = fields.next().unwrap_or_default();
-        let size = fields.next().unwrap_or_default();
-        if returned_id != object_id || object_type != "blob" || fields.next().is_some() {
-            return Err(EngineError::new(format!(
-                "unexpected Git object response `{header}` for `{}`",
-                path.display()
-            )));
-        }
-        size.parse::<u64>()
-            .map_err(|error| materialization_error(path, error))
-    }
-
-    fn consume_blob_terminator(&mut self, path: &Path) -> EngineResult<()> {
-        let mut terminator = [0; 1];
-        self.stdout
-            .read_exact(&mut terminator)
-            .map_err(|error| materialization_error(path, error))?;
-        if terminator != *b"\n" {
-            return Err(EngineError::new(format!(
-                "Git object response for `{}` had no terminator",
-                path.display()
-            )));
-        }
-        Ok(())
-    }
-
-    fn finish(mut self) -> EngineResult<()> {
-        self.stdin.take();
-        let status = self
-            .child
-            .take()
-            .ok_or_else(|| EngineError::new("Git object reader is already closed"))?
-            .wait()
-            .map_err(|error| {
-                EngineError::new(format!("could not wait for Git object reader: {error}"))
-            })?;
-        if !status.success() {
-            return Err(EngineError::new(format!(
-                "Git object reader exited with status {status}"
-            )));
-        }
-        Ok(())
-    }
-}
-
-impl Drop for BatchBlobReader {
-    fn drop(&mut self) {
-        self.stdin.take();
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 fn remove_registered_worktree(repo_root: &Path, destination: &Path) {
     let _ = git_command(repo_root)
         .args(["worktree", "remove", "--force"])
@@ -1081,11 +1062,12 @@ pub fn remap_cache_dir_for_base_worktree(
     base_worktree_root: &Path,
     cache_dir: &Path,
 ) -> PathBuf {
+    let sibling_cache = reusable_worktree_cache_dir_for_root(base_worktree_root);
     if !cache_dir.is_absolute() {
-        return cache_dir.to_path_buf();
+        return sibling_cache.unwrap_or_else(|| cache_dir.to_path_buf());
     }
     if let Ok(relative) = cache_dir.strip_prefix(current_root) {
-        return base_worktree_root.join(relative);
+        return sibling_cache.unwrap_or_else(|| base_worktree_root.join(relative));
     }
     let canonical_root =
         dunce::canonicalize(current_root).unwrap_or_else(|_| current_root.to_path_buf());
@@ -1096,7 +1078,7 @@ pub fn remap_cache_dir_for_base_worktree(
         .find_map(|candidate| candidate.strip_prefix(&canonical_root).ok())
         .map_or_else(
             || cache_dir.to_path_buf(),
-            |relative| base_worktree_root.join(relative),
+            |relative| sibling_cache.unwrap_or_else(|| base_worktree_root.join(relative)),
         )
 }
 

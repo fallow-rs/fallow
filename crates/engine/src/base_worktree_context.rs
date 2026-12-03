@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Host directories of the root and of each workspace package that detached
 /// audit base views share. pnpm links workspace dependencies into the
@@ -53,26 +53,30 @@ pub fn context_markers(name: &str) -> &'static [&'static str] {
 /// so the base view must get a copy. A marker file shows that the directory
 /// holds a copy of an earlier run. A directory that the base commit tracks has
 /// no marker and stays as it is.
+///
+/// Returns `Ok(true)` when `destination_dir` is a Fallow-managed overlay copy
+/// (with `.fallow-base-copy`), and `Ok(false)` when a tracked directory or
+/// non-overlay entry was left untouched.
 #[expect(
     clippy::filetype_is_file,
     reason = "the copy reads and trusts only regular files, never a link, a pipe or a device"
 )]
-pub fn copy_generated_tsconfig(source_dir: &Path, destination_dir: &Path) -> std::io::Result<()> {
+pub fn copy_generated_tsconfig(source_dir: &Path, destination_dir: &Path) -> std::io::Result<bool> {
     let marker = destination_dir.join(GENERATED_COPY_MARKER);
     match fs::symlink_metadata(destination_dir) {
         Ok(metadata) if metadata.file_type().is_dir() => {
             if !fs::symlink_metadata(&marker).is_ok_and(|metadata| metadata.file_type().is_file()) {
-                return Ok(());
+                return Ok(false);
             }
         }
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            fs::remove_file(destination_dir)?;
+            crate::repo_refs::remove_symlink(destination_dir, &metadata)?;
             fs::create_dir(destination_dir)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir(destination_dir)?;
         }
-        Ok(_) => return Ok(()),
+        Ok(_) => return Ok(false),
         Err(error) => return Err(error),
     }
     replace_without_following(destination_dir, &marker, b"")?;
@@ -85,10 +89,109 @@ pub fn copy_generated_tsconfig(source_dir: &Path, destination_dir: &Path) -> std
     if !is_small_regular_file {
         return match fs::remove_file(&destination) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+            _ => Ok(true),
         };
     }
-    replace_without_following(destination_dir, &destination, &fs::read(&source)?)
+    replace_without_following(destination_dir, &destination, &fs::read(&source)?)?;
+    Ok(true)
+}
+
+/// Apply a single active host context slot onto `worktree_path`, returning
+/// `true` when an overlay remains on disk (either newly applied or a previous
+/// overlay left behind because replacement failed).
+pub fn apply_overlay_slot(
+    worktree_path: &Path,
+    kind: &str,
+    relative: &Path,
+    source: &Path,
+    was_previous: bool,
+) -> bool {
+    if crate::repo_refs::create_safe_parent_directories(worktree_path, relative).is_err() {
+        return was_previous;
+    }
+    let destination = worktree_path.join(relative);
+    if kind == SVELTE_KIT_DIR {
+        return match copy_generated_tsconfig(source, &destination) {
+            Ok(managed) => managed,
+            Err(_) => was_previous,
+        };
+    }
+    match fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.file_type().is_dir() => return false,
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            if crate::repo_refs::remove_symlink(&destination, &metadata).is_err() {
+                return true;
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) | Err(_) => return was_previous,
+    }
+    crate::repo_refs::symlink_dependency_dir(source, &destination).is_ok()
+}
+
+/// Remove a previously applied overlay at `relative` inside `worktree_path`
+/// without following any symlink.
+///
+/// Symlinks are unlinked directly (using `remove_dir` for directory symlinks
+/// on Windows). Directories are removed only when they contain a regular
+/// `.fallow-base-copy` marker file, so tracked base directories stay intact.
+#[expect(
+    clippy::filetype_is_file,
+    reason = "only a regular marker file proves the directory is a Fallow-managed overlay copy"
+)]
+pub fn remove_overlay_entry(worktree_path: &Path, relative: &Path) -> std::io::Result<()> {
+    if crate::repo_refs::validate_materialized_path(relative).is_err() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "refusing to clean unsafe overlay path `{}`",
+                relative.display()
+            ),
+        ));
+    }
+    if let Some(parent) = relative.parent() {
+        let mut current = worktree_path.to_path_buf();
+        for component in parent.components() {
+            let Component::Normal(segment) = component else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to traverse non-normal overlay parent",
+                ));
+            };
+            current.push(segment);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Ok(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!(
+                            "refusing to clean overlay through non-directory parent `{}`",
+                            current.display()
+                        ),
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    let target = worktree_path.join(relative);
+    let metadata = match fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() {
+        return crate::repo_refs::remove_symlink(&target, &metadata);
+    }
+    if metadata.file_type().is_dir() {
+        let marker = target.join(GENERATED_COPY_MARKER);
+        if fs::symlink_metadata(&marker).is_ok_and(|meta| meta.file_type().is_file()) {
+            return fs::remove_dir_all(&target);
+        }
+    }
+    Ok(())
 }
 
 /// Write `contents` to `destination` through a new file in the same directory
@@ -151,7 +254,7 @@ mod tests {
         fs::write(destination.join(GENERATED_COPY_MARKER), b"").unwrap();
         std::os::unix::fs::symlink(&outside, destination.join(TSCONFIG_FILE)).unwrap();
 
-        copy_generated_tsconfig(&source, &destination).unwrap();
+        assert!(copy_generated_tsconfig(&source, &destination).unwrap());
 
         assert_eq!(fs::read(&outside).unwrap(), b"keep");
         let copied = destination.join(TSCONFIG_FILE);
@@ -164,5 +267,109 @@ mod tests {
         assert_eq!(fs::read(&copied).unwrap(), b"{\"compilerOptions\":{}}");
         assert!(!destination.join(STAGING_FILE).exists());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn sync_cleans_stale_symlinks_and_managed_copies_without_touching_tracked_dirs() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let host_a = temp.path().join("host-a");
+        let host_b = temp.path().join("host-b");
+        let worktree = temp.path().join("shared-base");
+        fs::create_dir_all(host_a.join("node_modules/pkg")).unwrap();
+        fs::write(
+            host_a.join("node_modules/pkg/index.js"),
+            "export const a = 1;",
+        )
+        .unwrap();
+        fs::create_dir_all(host_a.join(".nuxt")).unwrap();
+        fs::create_dir_all(host_a.join(".svelte-kit")).unwrap();
+        fs::write(host_a.join(".svelte-kit/tsconfig.json"), r#"{"a":1}"#).unwrap();
+        fs::create_dir_all(&host_b).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+
+        let overlays_a =
+            crate::repo_refs::sync_base_dependency_context(&host_a, &worktree, &[], &[]);
+        assert!(worktree.join("node_modules").is_dir());
+        assert!(worktree.join(".nuxt").is_dir());
+        assert!(worktree.join(".svelte-kit/tsconfig.json").is_file());
+        assert!(overlays_a.contains(&std::path::PathBuf::from("node_modules")));
+        assert!(overlays_a.contains(&std::path::PathBuf::from(".nuxt")));
+        assert!(overlays_a.contains(&std::path::PathBuf::from(".svelte-kit")));
+
+        // Host B has none of those slots; sync must remove every stale overlay
+        // without deleting Host A's real files.
+        let overlays_b =
+            crate::repo_refs::sync_base_dependency_context(&host_b, &worktree, &[], &overlays_a);
+        assert!(
+            overlays_b.is_empty(),
+            "stale overlays cleared: {overlays_b:?}"
+        );
+        assert!(fs::symlink_metadata(worktree.join("node_modules")).is_err());
+        assert!(fs::symlink_metadata(worktree.join(".nuxt")).is_err());
+        assert!(fs::symlink_metadata(worktree.join(".svelte-kit")).is_err());
+        assert!(
+            host_a.join("node_modules/pkg/index.js").is_file(),
+            "cleaning symlinks must never touch host targets"
+        );
+
+        // A tracked `.svelte-kit` without the marker must never be removed.
+        fs::create_dir_all(worktree.join(".svelte-kit")).unwrap();
+        fs::write(
+            worktree.join(".svelte-kit/tsconfig.json"),
+            r#"{"tracked":true}"#,
+        )
+        .unwrap();
+        remove_overlay_entry(&worktree, Path::new(".svelte-kit")).unwrap();
+        assert!(worktree.join(".svelte-kit/tsconfig.json").is_file());
+    }
+
+    #[test]
+    fn remove_overlay_entry_refuses_symlinked_parent_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let worktree = temp.path().join("shared-base");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::create_dir_all(outside.join("app/.svelte-kit")).unwrap();
+        fs::write(outside.join("app/.svelte-kit/.fallow-base-copy"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, worktree.join("packages")).unwrap();
+
+        let err = remove_overlay_entry(&worktree, Path::new("packages/app/.svelte-kit"))
+            .expect_err("must refuse symlinked parent");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(outside.join("app/.svelte-kit/.fallow-base-copy").is_file());
+    }
+
+    #[test]
+    fn sync_retains_previous_overlay_in_surviving_when_replace_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if rustix::process::geteuid().as_raw() == 0 {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let host_a = temp.path().join("host-a");
+        let host_b = temp.path().join("host-b");
+        let worktree = temp.path().join("shared-base");
+        fs::create_dir_all(host_a.join(".svelte-kit")).unwrap();
+        fs::write(host_a.join(".svelte-kit/tsconfig.json"), r#"{"a":1}"#).unwrap();
+        fs::create_dir_all(host_b.join(".svelte-kit")).unwrap();
+        fs::write(host_b.join(".svelte-kit/tsconfig.json"), r#"{"b":2}"#).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+
+        let overlays_a =
+            crate::repo_refs::sync_base_dependency_context(&host_a, &worktree, &[], &[]);
+        assert_eq!(overlays_a, vec![std::path::PathBuf::from(".svelte-kit")]);
+
+        // Make destination `.svelte-kit` read-only so replacing fails during Host B's sync.
+        let dest = worktree.join(".svelte-kit");
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o555)).unwrap();
+        let overlays_b =
+            crate::repo_refs::sync_base_dependency_context(&host_b, &worktree, &[], &overlays_a);
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(
+            overlays_b.contains(&std::path::PathBuf::from(".svelte-kit")),
+            "failed replacement must retain previously applied overlay for later cleanup: {overlays_b:?}"
+        );
     }
 }

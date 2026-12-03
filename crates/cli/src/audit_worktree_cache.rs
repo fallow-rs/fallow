@@ -16,8 +16,14 @@ use std::time::SystemTime;
 const PARSE_CACHE_FILE: &str = "cache.bin";
 
 /// The cache directory of an analysis root in a temporary audit worktree.
+///
+/// Reusable shared base snapshots keep their mutable `.fallow` parse and graph
+/// caches in a sibling `<cache_path>.cache` directory outside the materialized
+/// tree so they never pollute the shared directory. Non-reusable worktrees
+/// (including `--staged`) keep `.fallow` inside the ephemeral tree.
 pub fn cache_dir(worktree_root: &Path) -> PathBuf {
-    worktree_root.join(".fallow")
+    fallow_engine::repo_refs::reusable_worktree_cache_dir_for_root(worktree_root)
+        .unwrap_or_else(|| worktree_root.join(".fallow"))
 }
 
 /// What happens to the lent parse cache after the run.
@@ -65,7 +71,10 @@ impl WorktreeParseCache {
         // be a symlink. The copy goes through the symlink check of the cache
         // target and replaces the file through a rename, and a symlink counts
         // as an existing entry.
-        if host_stamp.is_some()
+        let worktree_dir_is_symlink = std::fs::symlink_metadata(&worktree_dir)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink());
+        if !worktree_dir_is_symlink
+            && host_stamp.is_some()
             && std::fs::symlink_metadata(&worktree_file).is_err()
             && let Err(error) = std::fs::read(&host_file).and_then(|data| {
                 fallow_types::path_guard::CacheTarget::new(worktree_root, &worktree_dir)

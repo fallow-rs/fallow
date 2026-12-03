@@ -4,10 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use fallow_engine::repo_refs::{REUSABLE_CACHE_DIR_SUFFIX, parse_worktree_gitdir};
 use rustc_hash::FxHashSet;
 
 use super::{
-    REUSABLE_LAST_USED_SUFFIX, REUSABLE_LOCK_SUFFIX, REUSABLE_SHA_SUFFIX,
+    REUSABLE_LAST_USED_SUFFIX, REUSABLE_LOCK_SUFFIX, REUSABLE_OVERLAYS_SUFFIX, REUSABLE_SHA_SUFFIX,
     open_or_create_owned_sidecar, sidecar_metadata_is_trusted,
 };
 
@@ -75,14 +76,66 @@ pub(super) fn claim_full_sweep(scan_root: &Path, now: SystemTime) -> SweepScope 
     SweepScope::All
 }
 
-/// Enumerate every reusable cache entry in the temp dir, regardless of repo
-/// hash, for the cross-repo GC pass. Only names matching the two shapes
-/// fallow has ever minted are accepted: `<repo16>-<sha16>` (legacy) and
-/// `<repo16>-root-<root16>` (current). Sidecar entries fold back to their
-/// owning cache path like the repo-scoped scan.
-pub(super) fn scan_all_reusable_cache_paths(scan_root: &Path) -> Vec<PathBuf> {
-    const GLOBAL_CACHE_PREFIX: &str = "fallow-audit-base-cache-";
+const GLOBAL_CACHE_PREFIX: &str = "fallow-audit-base-cache-";
 
+/// Parsed naming shape of a reusable audit base-snapshot cache directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReusableCacheName<'a> {
+    /// Current shared format: `<common16>-scope-<scope16>`.
+    Scope {
+        repo_hash: &'a str,
+        scope_hash: &'a str,
+    },
+    /// Pre-upgrade per-worktree format: `<toplevel16>-root-<root16>`.
+    RootOwned {
+        repo_hash: &'a str,
+        root_hash: &'a str,
+    },
+    /// Legacy SHA-keyed format: `<toplevel16>-<sha16>`.
+    LegacySha {
+        repo_hash: &'a str,
+        sha_prefix: &'a str,
+    },
+}
+
+pub(super) fn parse_reusable_cache_name(path: &Path) -> Option<ReusableCacheName<'_>> {
+    let name = path.file_name()?.to_str()?;
+    let suffix = name.strip_prefix(GLOBAL_CACHE_PREFIX)?;
+    parse_reusable_cache_suffix(suffix)
+}
+
+fn parse_reusable_cache_suffix(suffix: &str) -> Option<ReusableCacheName<'_>> {
+    fn is_hex16(part: &str) -> bool {
+        part.len() == 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+    if let Some((repo_hash, scope_hash)) = suffix.split_once("-scope-") {
+        return (is_hex16(repo_hash) && is_hex16(scope_hash)).then_some(ReusableCacheName::Scope {
+            repo_hash,
+            scope_hash,
+        });
+    }
+    if let Some((repo_hash, root_hash)) = suffix.split_once("-root-") {
+        return (is_hex16(repo_hash) && is_hex16(root_hash)).then_some(
+            ReusableCacheName::RootOwned {
+                repo_hash,
+                root_hash,
+            },
+        );
+    }
+    let (repo_hash, sha_prefix) = suffix.split_once('-')?;
+    (is_hex16(repo_hash) && is_hex16(sha_prefix)).then_some(ReusableCacheName::LegacySha {
+        repo_hash,
+        sha_prefix,
+    })
+}
+
+/// Enumerate every reusable cache entry in the temp dir, regardless of repo
+/// hash, for the cross-repo GC pass. Only names matching the three shapes
+/// fallow has ever minted are accepted: `<repo16>-<sha16>` (legacy),
+/// `<repo16>-root-<root16>` (pre-upgrade), and `<common16>-scope-<scope16>`
+/// (current). Sidecar entries fold back to their owning cache path like the
+/// repo-scoped scan.
+pub(super) fn scan_all_reusable_cache_paths(scan_root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(scan_root) else {
         return Vec::new();
     };
@@ -109,15 +162,135 @@ pub(super) fn scan_all_reusable_cache_paths(scan_root: &Path) -> Vec<PathBuf> {
 }
 
 fn cache_hash_suffix_is_valid(suffix: &str) -> bool {
-    fn is_hex16(part: &str) -> bool {
-        part.len() == 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+    parse_reusable_cache_suffix(suffix).is_some()
+}
+
+/// Collect the 16-hex canonical toplevel hashes of every live Git worktree
+/// sharing `repo_root`'s common repository, so pre-upgrade `<toplevel16>-root-*`
+/// and `<toplevel16>-<sha16>` entries from sibling worktrees can be reclaimed
+/// under this repository's sweep.
+pub(super) fn same_repo_toplevel_hashes(repo_root: &Path) -> FxHashSet<String> {
+    let mut hashes = FxHashSet::default();
+    if let Some(toplevel) = super::git_toplevel(repo_root) {
+        hashes.insert(format!("{:016x}", super::canonical_root_hash(&toplevel)));
     }
-    if let Some((repo, root)) = suffix.split_once("-root-") {
-        return is_hex16(repo) && is_hex16(root);
+    if let Some(output) = super::git_stdout(repo_root, &["worktree", "list", "--porcelain"]) {
+        for line in output.lines() {
+            let Some(wt) = line.strip_prefix("worktree ") else {
+                continue;
+            };
+            let path = Path::new(wt);
+            if !super::is_reusable_audit_worktree_path(path) {
+                hashes.insert(format!("{:016x}", super::canonical_root_hash(path)));
+            }
+        }
     }
-    suffix
-        .split_once('-')
-        .is_some_and(|(repo, sha)| is_hex16(repo) && is_hex16(sha))
+    hashes
+}
+
+/// Return whether `owner` lies inside a Git worktree whose common Git
+/// directory resolves to `repo_common_dir`, using bounded filesystem reads only.
+///
+/// Stops at the nearest ancestor containing any `.git` entry so a broken or
+/// symlinked inner `.git` never walks upward into an unrelated outer repository.
+#[expect(
+    clippy::filetype_is_file,
+    reason = "a Git worktree backlink `.git` must be a regular file, not a symlink or special file"
+)]
+pub(super) fn owner_belongs_to_common_dir(owner: &Path, repo_common_dir: &Path) -> bool {
+    const GIT_FILE_MAX_BYTES: u64 = 64 * 1024;
+
+    let Some(top) = owner
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").symlink_metadata().is_ok())
+    else {
+        return false;
+    };
+    let dotgit = top.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dotgit) else {
+        return false;
+    };
+    let common = if meta.file_type().is_dir() {
+        dunce::canonicalize(&dotgit).ok()
+    } else if meta.file_type().is_file() {
+        let Ok(text) =
+            fallow_types::read_guard::read_to_string_bounded(&dotgit, GIT_FILE_MAX_BYTES)
+        else {
+            return false;
+        };
+        let Some(gitdir) = parse_worktree_gitdir(&text) else {
+            return false;
+        };
+        let resolved_gitdir = if gitdir.is_absolute() {
+            gitdir
+        } else {
+            top.join(gitdir)
+        };
+        let commondir_path = resolved_gitdir.join("commondir");
+        match fallow_types::read_guard::read_to_string_bounded(&commondir_path, GIT_FILE_MAX_BYTES)
+        {
+            Ok(common_rel) => {
+                let trimmed = common_rel.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    dunce::canonicalize(resolved_gitdir.join(trimmed)).ok()
+                }
+            }
+            Err(error) if error.is_not_found() => dunce::canonicalize(resolved_gitdir).ok(),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    common.as_deref() == Some(repo_common_dir)
+}
+
+/// Classifies scanned reusable cache entries relative to one repository's
+/// `git_common_dir` and live worktree toplevels.
+pub(super) struct SameRepoScopeMatcher {
+    common_dir: Option<PathBuf>,
+    common_hash_hex: Option<String>,
+    toplevel_hashes: FxHashSet<String>,
+}
+
+impl SameRepoScopeMatcher {
+    pub(super) fn new(repo_root: &Path) -> Self {
+        let common_dir = super::git_common_dir(repo_root);
+        let common_hash_hex = common_dir
+            .as_deref()
+            .map(|dir| format!("{:016x}", super::canonical_root_hash(dir)));
+        let toplevel_hashes = same_repo_toplevel_hashes(repo_root);
+        Self {
+            common_dir,
+            common_hash_hex,
+            toplevel_hashes,
+        }
+    }
+
+    pub(super) fn is_same_repo_scope(&self, path: &Path) -> bool {
+        matches!(
+            parse_reusable_cache_name(path),
+            Some(ReusableCacheName::Scope { repo_hash, .. })
+                if self.common_hash_hex.as_deref() == Some(repo_hash)
+        )
+    }
+
+    pub(super) fn is_same_repo_legacy(&self, path: &Path) -> bool {
+        match parse_reusable_cache_name(path) {
+            Some(
+                ReusableCacheName::RootOwned { repo_hash, .. }
+                | ReusableCacheName::LegacySha { repo_hash, .. },
+            ) => {
+                self.toplevel_hashes.contains(repo_hash)
+                    || self.common_dir.as_deref().is_some_and(|common| {
+                        super::read_last_used_owner(path)
+                            .is_some_and(|owner| owner_belongs_to_common_dir(&owner, common))
+                    })
+            }
+            _ => false,
+        }
+    }
 }
 
 pub(super) fn scan_cache_paths_with_hex_suffix(prefix: &str, scan_root: &Path) -> Vec<PathBuf> {
@@ -154,6 +327,8 @@ fn strip_cache_sidecar_suffix(name: &str) -> &str {
         REUSABLE_LAST_USED_SUFFIX,
         REUSABLE_SHA_SUFFIX,
         REUSABLE_LOCK_SUFFIX,
+        REUSABLE_OVERLAYS_SUFFIX,
+        REUSABLE_CACHE_DIR_SUFFIX,
     ] {
         if let Some(stripped) = name.strip_suffix(suffix) {
             return stripped;

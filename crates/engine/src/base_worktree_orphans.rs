@@ -210,12 +210,50 @@ pub fn is_fallow_audit_worktree_path(path: &Path) -> bool {
     name.starts_with("fallow-audit-base-") && path_is_inside_temp_dir(path)
 }
 
+/// Sidecar directory suffix holding isolated `.fallow` parse and graph caches
+/// outside a shared reusable base worktree tree.
+pub const REUSABLE_CACHE_DIR_SUFFIX: &str = ".cache";
+
 /// Return whether `path` is a reusable base snapshot of the CLI audit cache.
 #[must_use]
 pub fn is_reusable_audit_worktree_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.starts_with("fallow-audit-base-cache-"))
+}
+
+/// Sibling cache directory `<cache dir name>.cache` next to a reusable base
+/// worktree directory, keeping mutable `.fallow` caches outside the shared
+/// materialized tree.
+#[must_use]
+pub fn reusable_worktree_cache_dir(reusable_path: &Path) -> PathBuf {
+    let mut name = reusable_path
+        .file_name()
+        .map(std::ffi::OsString::from)
+        .unwrap_or_default();
+    name.push(REUSABLE_CACHE_DIR_SUFFIX);
+    reusable_path
+        .parent()
+        .map_or_else(|| PathBuf::from(&name), |parent| parent.join(&name))
+}
+
+/// Sibling cache directory for `worktree_root` when it is (or lies inside) a
+/// reusable base snapshot directory. Returns `None` for non-reusable
+/// worktrees and ordinary project paths.
+#[must_use]
+pub fn reusable_worktree_cache_dir_for_root(worktree_root: &Path) -> Option<PathBuf> {
+    worktree_root
+        .ancestors()
+        .find(|ancestor| {
+            ancestor
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("fallow-audit-base-cache-")
+                        && !name.ends_with(REUSABLE_CACHE_DIR_SUFFIX)
+                })
+        })
+        .map(reusable_worktree_cache_dir)
 }
 
 fn path_is_inside_temp_dir(path: &Path) -> bool {
@@ -435,5 +473,40 @@ mod tests {
         fs::create_dir_all(admin.join(format!("fallow-audit-base-{DEAD_PID}-1-0")))
             .expect("create dead admin entry");
         assert!(has_dead_owner_registration(&repo.join("nested")));
+    }
+
+    #[test]
+    fn remap_cache_dir_isolates_reusable_base_worktree_cache_outside_shared_tree() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("repo");
+        let reusable = temp
+            .path()
+            .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210");
+        let base_sub = reusable.join("packages/web");
+        let cache_dir = root.join(".fallow");
+
+        let remapped_root =
+            crate::repo_refs::remap_cache_dir_for_base_worktree(&root, &reusable, &cache_dir);
+        assert!(
+            !remapped_root.starts_with(&reusable),
+            "reusable base cache must live outside the shared materialized tree: {}",
+            remapped_root.display()
+        );
+        assert_eq!(
+            remapped_root,
+            temp.path()
+                .join("fallow-audit-base-cache-0123456789abcdef-scope-fedcba9876543210.cache")
+        );
+
+        let remapped_sub =
+            crate::repo_refs::remap_cache_dir_for_base_worktree(&root, &base_sub, &cache_dir);
+        assert_eq!(remapped_sub, remapped_root);
+
+        let remapped_rel = crate::repo_refs::remap_cache_dir_for_base_worktree(
+            &root,
+            &reusable,
+            Path::new(".fallow"),
+        );
+        assert_eq!(remapped_rel, remapped_root);
     }
 }
