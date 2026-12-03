@@ -267,6 +267,7 @@ impl<'a> ModuleInfoExtractor {
             source,
             span: expr.span,
             destructured_names,
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative,
             value_escapes: false,
@@ -388,11 +389,32 @@ impl<'a> ModuleInfoExtractor {
         destructured_names: &[String],
         local_name: Option<&str>,
     ) {
+        self.push_dynamic_import_branches_with_locals(
+            sources,
+            span,
+            destructured_names,
+            &[],
+            local_name,
+        );
+    }
+
+    /// Push one `DynamicImportInfo` edge per statically resolvable branch of a
+    /// dynamic `import()`, keeping `(exported_name, local_name)` pairs for
+    /// aliased destructuring patterns.
+    pub(in crate::visitor) fn push_dynamic_import_branches_with_locals(
+        &mut self,
+        sources: &[String],
+        span: Span,
+        destructured_names: &[String],
+        destructured_locals: &[(String, String)],
+        local_name: Option<&str>,
+    ) {
         for source in sources {
             self.dynamic_imports.push(DynamicImportInfo {
                 source: source.clone(),
                 span,
                 destructured_names: destructured_names.to_vec(),
+                destructured_locals: destructured_locals.to_vec(),
                 local_name: local_name.map(str::to_string),
                 is_speculative: false,
                 value_escapes: false,
@@ -410,6 +432,7 @@ impl<'a> ModuleInfoExtractor {
                 source: source.clone(),
                 span,
                 destructured_names: Vec::new(),
+                destructured_locals: Vec::new(),
                 local_name: None,
                 is_speculative: false,
                 value_escapes,
@@ -502,8 +525,38 @@ impl<'a> ModuleInfoExtractor {
         if sources.is_empty() {
             return;
         }
-        self.push_dynamic_import_branches(&sources, import_expr.span, &[member.to_string()], None);
+        self.push_dynamic_import_branches_with_locals(
+            &sources,
+            import_expr.span,
+            &[member.to_string()],
+            &[(member.to_string(), String::new())],
+            None,
+        );
         self.handled_import_spans.insert(import_expr.span);
+    }
+
+    /// Record `new (await import('./x')).Cls()` or
+    /// `new (await import('./x'))['Cls']()` as a direct constructor call on an
+    /// awaited dynamic import member.
+    pub(super) fn record_new_awaited_dynamic_import_member(&mut self, expr: &NewExpression<'_>) {
+        let object = match expr.callee.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => &member.object,
+            Expression::ComputedMemberExpression(member)
+                if member.static_property_name().is_some() =>
+            {
+                &member.object
+            }
+            _ => return,
+        };
+        let Expression::AwaitExpression(await_expr) = object.without_parentheses() else {
+            return;
+        };
+        let Expression::ImportExpression(import_expr) = await_expr.argument.without_parentheses()
+        else {
+            return;
+        };
+        self.semantic_facts
+            .push(SemanticFact::NewDynamicImportMember(import_expr.span.start));
     }
 
     pub(super) fn record_import_callback_dynamic_imports(&mut self, expr: &CallExpression<'_>) {
@@ -513,10 +566,11 @@ impl<'a> ModuleInfoExtractor {
                     .insert(then_cb.callback_start, local.clone());
             }
             self.handled_import_spans.insert(then_cb.import_span);
-            self.push_dynamic_import_branches(
+            self.push_dynamic_import_branches_with_locals(
                 &then_cb.sources,
                 then_cb.import_span,
                 &then_cb.destructured_names,
+                &then_cb.destructured_locals,
                 then_cb.local_name.as_deref(),
             );
         }

@@ -2750,3 +2750,89 @@ fn import_meta_glob_array_keeps_excludes_with_a_raw_query() {
         )]
     );
 }
+
+#[test]
+fn dynamic_import_destructured_locals_record_aliased_bindings() {
+    let await_info = parse_source(
+        "async function boot() { const { default: Greeter, Foo: Bar = fallback } = await import('./greeter'); return [Greeter, Bar]; }",
+    );
+    assert_eq!(await_info.dynamic_imports.len(), 1);
+    assert_eq!(
+        await_info.dynamic_imports[0].destructured_names,
+        vec!["default", "Foo"]
+    );
+    assert_eq!(
+        await_info.dynamic_imports[0].destructured_locals,
+        vec![
+            ("default".to_string(), "Greeter".to_string()),
+            ("Foo".to_string(), "Bar".to_string()),
+        ]
+    );
+
+    let then_info = parse_source(
+        "import('./greeter').then(({ default: Greeter, MyEl: LocalEl }) => [Greeter, LocalEl]);",
+    );
+    assert_eq!(then_info.dynamic_imports.len(), 1);
+    assert_eq!(
+        then_info.dynamic_imports[0].destructured_names,
+        vec!["default", "MyEl"]
+    );
+    assert_eq!(
+        then_info.dynamic_imports[0].destructured_locals,
+        vec![
+            ("default".to_string(), "Greeter".to_string()),
+            ("MyEl".to_string(), "LocalEl".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn new_awaited_dynamic_import_member_records_semantic_fact() {
+    let info = parse_source(
+        "async function boot() { new (await import('./a')).Foo(); new (await import('./b'))['Bar'](); (await import('./c')).Baz(); }",
+    );
+    assert_eq!(info.dynamic_imports.len(), 3);
+    let new_spans: Vec<u32> =
+        fallow_types::extract::new_dynamic_import_member_spans(&info).collect();
+    assert_eq!(
+        new_spans,
+        vec![
+            info.dynamic_imports[0].span.start,
+            info.dynamic_imports[1].span.start,
+        ]
+    );
+}
+
+#[test]
+fn destructured_object_assignment_dynamic_import_records_names_and_locals() {
+    let info = parse_source(
+        "async function boot() { let Foo, LocalBar; ({ Foo, Bar: LocalBar = fallback } = await import('./mod')); return [Foo, LocalBar]; }",
+    );
+    assert_eq!(info.dynamic_imports.len(), 1);
+    assert_eq!(
+        info.dynamic_imports[0].destructured_names,
+        vec!["Foo", "Bar"]
+    );
+    assert_eq!(
+        info.dynamic_imports[0].destructured_locals,
+        vec![
+            ("Foo".to_string(), "Foo".to_string()),
+            ("Bar".to_string(), "LocalBar".to_string()),
+        ]
+    );
+    assert!(!info.dynamic_imports[0].value_escapes);
+
+    // Rest target or computed key keeps whole-module escaping credit.
+    for fallback in [
+        "async function boot() { let Foo, rest; ({ Foo, ...rest } = await import('./mod')); return [Foo, rest]; }",
+        "async function boot(k: string) { let Foo; ({ [k]: Foo } = await import('./mod')); return Foo; }",
+    ] {
+        let info = parse_source(fallback);
+        assert_eq!(info.dynamic_imports.len(), 1, "{fallback}");
+        assert!(
+            info.dynamic_imports[0].destructured_names.is_empty(),
+            "{fallback}"
+        );
+        assert!(info.dynamic_imports[0].value_escapes, "{fallback}");
+    }
+}

@@ -118,6 +118,7 @@ fn hash_dynamic_import(hasher: &mut Xxh3, import: &DynamicImportInfo) {
         source,
         span,
         destructured_names,
+        destructured_locals,
         local_name,
         is_speculative,
         value_escapes,
@@ -125,6 +126,7 @@ fn hash_dynamic_import(hasher: &mut Xxh3, import: &DynamicImportInfo) {
     source.hash(hasher);
     hash_span(hasher, *span);
     destructured_names.hash(hasher);
+    destructured_locals.hash(hasher);
     local_name.hash(hasher);
     is_speculative.hash(hasher);
     value_escapes.hash(hasher);
@@ -225,6 +227,7 @@ mod tests {
             source: "./lazy".to_string(),
             span: Span::new(60, 76),
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -468,6 +471,9 @@ mod tests {
             m.dynamic_imports[0].destructured_names = vec!["a".to_string()];
         }));
         assert!(changes_hash(|m| {
+            m.dynamic_imports[0].destructured_locals = vec![("a".to_string(), "b".to_string())];
+        }));
+        assert!(changes_hash(|m| {
             m.dynamic_imports[0].local_name = Some("lazy".to_string());
         }));
         assert!(changes_hash(|m| m.dynamic_imports[0].is_speculative = true));
@@ -643,6 +649,7 @@ mod tests {
             source: "./a".to_string(),
             span: Span::new(0, 5),
             destructured_names: vec!["x".to_string(), "y".to_string()],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -652,6 +659,7 @@ mod tests {
             source: "./a".to_string(),
             span: Span::new(0, 5),
             destructured_names: vec!["x".to_string()],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,
@@ -660,6 +668,7 @@ mod tests {
             source: "y".to_string(),
             span: Span::new(0, 5),
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,

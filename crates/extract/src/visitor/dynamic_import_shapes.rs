@@ -249,6 +249,7 @@ pub(super) struct ImportThenCallback {
     pub(super) sources: Vec<String>,
     pub(super) import_span: oxc_span::Span,
     pub(super) destructured_names: Vec<String>,
+    pub(super) destructured_locals: Vec<(String, String)>,
     pub(super) local_name: Option<String>,
     pub(super) callback_start: u32,
 }
@@ -298,10 +299,15 @@ fn arrow_then_callback(
         if let Some(body) = arrow.body.as_expression()
             && let Some(names) = extract_member_names_from_expr(body, &param_name)
         {
+            let destructured_locals = names
+                .iter()
+                .map(|name| (name.clone(), String::new()))
+                .collect();
             return Some(ImportThenCallback {
                 sources,
                 import_span,
                 destructured_names: names,
+                destructured_locals,
                 local_name: None,
                 callback_start: arrow.span.start,
             });
@@ -310,6 +316,7 @@ fn arrow_then_callback(
             sources,
             import_span,
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: Some(param_name),
             callback_start: arrow.span.start,
         });
@@ -330,6 +337,9 @@ fn then_callback_from_pattern(
             sources,
             import_span,
             destructured_names: extract_destructured_names(obj_pat),
+            destructured_locals: super::declarations::extract_dynamic_import_destructured_locals(
+                obj_pat,
+            ),
             local_name: None,
             callback_start,
         }),
@@ -337,6 +347,7 @@ fn then_callback_from_pattern(
             sources,
             import_span,
             destructured_names: Vec::new(),
+            destructured_locals: Vec::new(),
             local_name: Some(id.name.to_string()),
             callback_start,
         }),

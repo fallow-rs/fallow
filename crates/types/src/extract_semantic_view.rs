@@ -38,6 +38,15 @@ pub fn has_dynamic_custom_element_render(module: &ModuleInfo) -> bool {
         .any(|fact| matches!(fact, SemanticFact::DynamicCustomElementRender(_)))
 }
 
+/// Iterate the `import()` span starts of direct `new (await import(...)).X()`
+/// expressions in a module.
+pub fn new_dynamic_import_member_spans(module: &ModuleInfo) -> impl Iterator<Item = u32> + '_ {
+    module.semantic_facts.iter().filter_map(|fact| match fact {
+        SemanticFact::NewDynamicImportMember(span_start) => Some(*span_start),
+        _ => None,
+    })
+}
+
 /// Typed-first view over semantic extraction facts.
 ///
 /// Extraction populates `semantic_facts` directly. The `member_accesses` slice

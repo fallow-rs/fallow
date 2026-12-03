@@ -4,8 +4,9 @@
 //! declaration AST nodes, binding patterns, and require/import patterns.
 
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, ArrayPattern, BindingPattern, CallExpression, Declaration,
-    Expression, IdentifierReference, ObjectPattern, Statement, TSEnumMemberName,
+    Argument, ArrayExpressionElement, ArrayPattern, AssignmentTarget, AssignmentTargetMaybeDefault,
+    AssignmentTargetProperty, BindingPattern, CallExpression, Declaration, Expression,
+    IdentifierReference, ObjectAssignmentTarget, ObjectPattern, Statement, TSEnumMemberName,
     TSImportEqualsDeclaration, TSModuleReference, TSNamespaceDeclaration,
     TSNamespaceDeclarationBody, VariableDeclarator,
 };
@@ -633,7 +634,14 @@ impl ModuleInfoExtractor {
             }
             BindingPattern::ObjectPattern(obj_pat) => {
                 let names = extract_destructured_names(obj_pat);
-                self.push_dynamic_import_branches(sources, import_span, &names, None);
+                let locals = extract_dynamic_import_destructured_locals(obj_pat);
+                self.push_dynamic_import_branches_with_locals(
+                    sources,
+                    import_span,
+                    &names,
+                    &locals,
+                    None,
+                );
                 self.handled_import_spans.insert(import_span);
             }
             BindingPattern::BindingIdentifier(id) => {
@@ -727,6 +735,42 @@ impl ModuleInfoExtractor {
         self.structured_namespace_reference_spans
             .insert(target.span);
     }
+
+    /// Record dynamic-import edges for `({ a, b: localB } = await import(...))`,
+    /// mirroring `const { a, b: localB } = await import(...)`. A rest target,
+    /// computed property key, or unawaited promise falls through to the unbound
+    /// dynamic-import path so whole-module credit stays intact.
+    pub(super) fn handle_dynamic_import_object_assignment(
+        &mut self,
+        target: &ObjectAssignmentTarget<'_>,
+        right: &Expression<'_>,
+    ) {
+        if target.rest.is_some() || super::is_unawaited_import(right) {
+            return;
+        }
+        let Some(import_expr) = super::extract_import_expression(right) else {
+            return;
+        };
+        let mut sources = Vec::new();
+        self.collect_dynamic_import_specifiers(&import_expr.source, &mut sources);
+        if sources.is_empty() {
+            return;
+        }
+        let Some(bindings) = extract_object_assignment_names_and_locals(target) else {
+            return;
+        };
+        if bindings.names.is_empty() {
+            return;
+        }
+        self.push_dynamic_import_branches_with_locals(
+            &sources,
+            import_expr.span,
+            &bindings.names,
+            &bindings.locals,
+            None,
+        );
+        self.handled_import_spans.insert(import_expr.span);
+    }
 }
 
 /// Whether a TypeScript namespace emits JavaScript, following the TypeScript
@@ -802,4 +846,74 @@ fn extract_destructured_locals(obj_pat: &ObjectPattern<'_>) -> Vec<(String, Stri
             Some((key.text().into_owned(), local.name.to_string()))
         })
         .collect()
+}
+
+/// Like [`extract_destructured_locals`], but keeps `(exported, "")` for
+/// non-identifier targets (such as `{ Foo: { nested } }`) so dynamic-import
+/// resolution knows no local variable `Foo` was bound.
+pub(super) fn extract_dynamic_import_destructured_locals(
+    obj_pat: &ObjectPattern<'_>,
+) -> Vec<(String, String)> {
+    if obj_pat.rest.is_some() {
+        return Vec::new();
+    }
+    obj_pat
+        .properties
+        .iter()
+        .filter_map(|prop| {
+            let key = prop.key.static_name()?;
+            let target = match &prop.value {
+                BindingPattern::AssignmentPattern(assign) => &assign.left,
+                value => value,
+            };
+            let local = match target {
+                BindingPattern::BindingIdentifier(local) => local.name.to_string(),
+                _ => String::new(),
+            };
+            Some((key.text().into_owned(), local))
+        })
+        .collect()
+}
+
+struct DestructuredAssignmentBindings {
+    names: Vec<String>,
+    locals: Vec<(String, String)>,
+}
+
+/// Extract exported names and `(exported_name, local_name)` pairs from an object
+/// assignment target (`({ a, b: localB } = await import(...))`). Returns `None`
+/// when any property uses a computed key so the caller keeps whole-module credit.
+fn extract_object_assignment_names_and_locals(
+    target: &ObjectAssignmentTarget<'_>,
+) -> Option<DestructuredAssignmentBindings> {
+    let mut names = Vec::new();
+    let mut locals = Vec::new();
+    for property in &target.properties {
+        match property {
+            AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(shorthand) => {
+                let name = shorthand.binding.name.to_string();
+                locals.push((name.clone(), name.clone()));
+                names.push(name);
+            }
+            AssignmentTargetProperty::AssignmentTargetPropertyProperty(prop) => {
+                let key = prop.name.static_name()?;
+                let exported = key.text().into_owned();
+                let binding = match &prop.binding {
+                    AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_default) => {
+                        Some(&with_default.binding)
+                    }
+                    other => other.as_assignment_target(),
+                };
+                let local = match binding {
+                    Some(AssignmentTarget::AssignmentTargetIdentifier(local)) => {
+                        local.name.to_string()
+                    }
+                    _ => String::new(),
+                };
+                locals.push((exported.clone(), local));
+                names.push(exported);
+            }
+        }
+    }
+    Some(DestructuredAssignmentBindings { names, locals })
 }

@@ -1079,6 +1079,7 @@ fn populate_unrendered_component_findings(input: &mut FrameworkSpecificFindingsI
     input.results.unrendered_components.extend(
         find_unrendered_lit_elements(&LitUnrenderedInput {
             graph: input.graph,
+            resolved_modules: input.resolved_modules,
             modules: input.modules,
             declared_deps: input.declared_deps,
             public_api_entry_points: input.public_api_entry_points,
