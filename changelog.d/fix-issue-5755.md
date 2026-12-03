@@ -1,0 +1,3 @@
+### Fixed
+
+- **The agent commit gate no longer scans quoted here-document bodies for `git commit` or `git push`.** A command such as `python3 - <<'EOF'` or `cat <<'EOF' > file.ts` whose body holds brackets or variables together with `push` or `commit` text now skips `fallow audit` instead of running or blocking the command. Unquoted here-documents, real git writes around a here-document, fake here-document tokens inside quotes or comments, and shell interpreters that run a here-document body still trigger the audit. Run `fallow agent install` to update an existing hook script. Thanks [@sooknu](https://github.com/sooknu) for the report. (Closes [#5755](https://github.com/fallow-rs/fallow/issues/5755))

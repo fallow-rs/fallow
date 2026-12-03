@@ -133,3 +133,7 @@ mod gate_path_tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "setup_hooks_heredoc_tests.rs"]
+mod heredoc_tests;
