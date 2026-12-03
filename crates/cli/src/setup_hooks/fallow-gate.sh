@@ -68,6 +68,9 @@ GATE_JOIN_LIMIT=1024
 # The longest candidate, in characters, that the gate resolves. chdir()
 # refuses a longer path (PATH_MAX is 4096 bytes on Linux and less on macOS).
 GATE_CD_PATH_LIMIT=4096
+# The most command-line characters outside here-document bodies that
+# gate_strip_quoted_heredocs scans. A command past this limit stays unstripped.
+GATE_HEREDOC_SCAN_LIMIT=8192
 GATE_NL=$'\n'
 GATE_TMP_FIX="check that TMPDIR names a directory that the gate can write."
 # Becomes 1 when the gate knows that the command is a git commit or push.
@@ -1367,6 +1370,569 @@ gate_loose_write() {
   return 1
 }
 
+# Checks the completed non-heredoc token of gate_strip_quoted_heredocs and
+# updates in_cmd, after_wrapper, after_redir, and failed. Resets the per-token
+# fields on return.
+gate_check_heredoc_token() {
+  local plain="$tok_plain" quoted="$tok_quoted" dyn="$tok_dyn" assign="$tok_assign"
+  local base
+  tok_plain=""
+  tok_quoted=0
+  tok_dyn=0
+  tok_assign=0
+  [ -n "$plain" ] || [ "$quoted" -eq 1 ] || return 0
+  if [ "$quoted" -eq 0 ] && [ "$plain" = case ]; then
+    failed=1
+    return 0
+  fi
+  if [ "$after_redir" -eq 1 ]; then
+    after_redir=0
+    return 0
+  fi
+  if [ "$quoted" -eq 0 ] && [ "$plain" = '{' ]; then
+    in_cmd=1
+    after_wrapper=0
+    return 0
+  fi
+  if [ "$in_cmd" -eq 1 ] && [ "$assign" -eq 1 ]; then
+    return 0
+  fi
+  if [ "$in_cmd" -eq 0 ] && [ "$after_wrapper" -eq 0 ]; then
+    return 0
+  fi
+  base="${plain##*/}"
+  shopt -s nocasematch
+  case "$base" in
+    *.exe) base="${base%.*}" ;;
+  esac
+  case "$plain" in
+    eval | source | '.' | trap)
+      failed=1
+      ;;
+  esac
+  if [ "$failed" -eq 0 ]; then
+    case "$base" in
+      sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
+        sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
+        failed=1
+        ;;
+    esac
+  fi
+  shopt -u nocasematch
+  [ "$failed" -eq 0 ] || return 0
+  if [ "$dyn" -eq 1 ]; then
+    failed=1
+    return 0
+  fi
+  if [ "$in_cmd" -eq 1 ] && [ "$after_wrapper" -eq 0 ]; then
+    case "$plain" in
+      if | then | elif | else | do | while | until | '}' | '!' | time | coproc | function)
+        return 0
+        ;;
+      builtin | command | exec)
+        after_wrapper=1
+        return 0
+        ;;
+    esac
+    case "$base" in
+      env | nohup | nice | sudo | xargs | timeout | stdbuf | doas | chroot | setsid | unbuffer | rlwrap)
+        after_wrapper=1
+        return 0
+        ;;
+    esac
+    in_cmd=0
+  fi
+}
+
+# Sets GATE_OUT to command $1 with quoted here-document bodies removed, so
+# literal data in `<<'EOF'`, `<<"EOF"`, `<<\EOF`, and `<<-'EOF'` does not
+# trigger git-write detection (issue #5755). Unquoted here-documents keep
+# their bodies because the shell expands command substitutions inside them.
+# Unterminated here-documents, line continuations, nested here-documents
+# inside `$(...)`, complex expansions, `case`, backticks, arithmetic groups,
+# commands past GATE_HEREDOC_SCAN_LIMIT, and commands that can invoke a shell
+# interpreter keep the original command unstripped.
+gate_strip_quoted_heredocs() {
+  local LC_ALL=C
+  local cmd="$1" tab=$'\t' line n i j k c next
+  local quote="" stack="" prefix=""
+  local tok_plain="" tok_quoted=0 tok_dyn=0 tok_assign=0
+  local in_cmd=1 after_wrapper=0 after_redir=0
+  local in_heredoc=0 hd_idx=0 dropped=0 scanned=0 failed=0
+  local tok_start strip d_quoted d_word matched saved_state
+  local -a hd_delim=() hd_strip=() hd_drop=() out_lines=() cmd_stack=()
+  GATE_OUT="$cmd"
+  case "$cmd" in
+    *'<<'*) ;;
+    *) return 0 ;;
+  esac
+  while IFS= read -r line; do
+    if [ "$in_heredoc" -eq 1 ]; then
+      matched=0
+      if [ "$line" = "${hd_delim[hd_idx]}" ]; then
+        matched=1
+      elif [ "${hd_strip[hd_idx]}" -eq 1 ]; then
+        case "$line" in
+          *"${hd_delim[hd_idx]}")
+            prefix="${line%"${hd_delim[hd_idx]}"}"
+            case "$prefix" in
+              *[!"$tab"]*) ;;
+              *) matched=1 ;;
+            esac
+            ;;
+        esac
+      fi
+      if [ "$matched" -eq 1 ]; then
+        if [ "${hd_drop[hd_idx]}" -eq 0 ]; then
+          out_lines+=("$line")
+        fi
+        hd_idx=$((hd_idx + 1))
+        if [ "$hd_idx" -eq "${#hd_delim[@]}" ]; then
+          in_heredoc=0
+          hd_delim=()
+          hd_strip=()
+          hd_drop=()
+          hd_idx=0
+        fi
+      elif [ "${hd_drop[hd_idx]}" -eq 0 ]; then
+        out_lines+=("$line")
+      fi
+      continue
+    fi
+
+    out_lines+=("$line")
+    n="${#line}"
+    scanned=$((scanned + n))
+    if [ "$scanned" -gt "$GATE_HEREDOC_SCAN_LIMIT" ]; then
+      failed=1
+      break
+    fi
+    i=0
+    tok_start=1
+    while [ "$i" -lt "$n" ]; do
+      c="${line:i:1}"
+      if [ "$quote" = "'" ]; then
+        if [ "$c" = "'" ]; then
+          quote=""
+          tok_start=0
+        else
+          tok_plain+="$c"
+        fi
+        i=$((i + 1))
+        continue
+      fi
+      if [ "$quote" = '$' ]; then
+        if [ "$c" = \\ ]; then
+          i=$((i + 1))
+          if [ "$i" -ge "$n" ]; then
+            failed=1
+            break 2
+          fi
+          tok_plain+="${line:i:1}"
+        elif [ "$c" = "'" ]; then
+          quote=""
+          tok_start=0
+        else
+          tok_plain+="$c"
+        fi
+        i=$((i + 1))
+        continue
+      fi
+      if [ "$quote" = '"' ]; then
+        case "$c" in
+          '"')
+            quote=""
+            tok_start=0
+            ;;
+          \\)
+            if [ $((i + 1)) -ge "$n" ]; then
+              # Line continuation inside double quotes can split `$(` or
+              # shell tokens across lines; fail closed.
+              failed=1
+              break 2
+            fi
+            i=$((i + 1))
+            tok_plain+="${line:i:1}"
+            ;;
+          '`')
+            failed=1
+            break 2
+            ;;
+          '$')
+            next="${line:i+1:1}"
+            if [ "$next" = '(' ]; then
+              if [ "${line:i+2:1}" = '(' ] || [ "$hd_idx" -lt "${#hd_delim[@]}" ]; then
+                failed=1
+                break 2
+              fi
+              if [ "$after_redir" -eq 0 ] && [ "$tok_assign" -eq 0 ] &&
+                { [ "$in_cmd" -eq 1 ] || [ "$after_wrapper" -eq 1 ]; }; then
+                failed=1
+                break 2
+              fi
+              cmd_stack+=("$in_cmd:$after_wrapper:$after_redir:$tok_assign")
+              stack+=q
+              quote=""
+              tok_start=1
+              in_cmd=1
+              after_wrapper=0
+              after_redir=0
+              tok_plain=""
+              tok_quoted=0
+              tok_dyn=0
+              tok_assign=0
+              i=$((i + 1))
+            elif [ "$next" = '{' ]; then
+              k=$((i + 2))
+              while [ "$k" -lt "$n" ]; do
+                case "${line:k:1}" in
+                  [A-Za-z0-9_]) k=$((k + 1)) ;;
+                  *) break ;;
+                esac
+              done
+              if [ "$k" -gt $((i + 2)) ] && [ "${line:k:1}" = '}' ]; then
+                i="$k"
+                tok_dyn=1
+                tok_plain+="_"
+              else
+                failed=1
+                break 2
+              fi
+            else
+              tok_dyn=1
+              tok_plain+="$c"
+            fi
+            ;;
+          *)
+            tok_plain+="$c"
+            ;;
+        esac
+        i=$((i + 1))
+        continue
+      fi
+
+      # Unquoted command text.
+      if [ "$c" = '#' ] && [ "$tok_start" -eq 1 ]; then
+        break
+      fi
+      case "$c" in
+        ' ' | "$tab")
+          gate_check_heredoc_token
+          [ "$failed" -eq 0 ] || break 2
+          tok_start=1
+          ;;
+        ';' | '|')
+          gate_check_heredoc_token
+          [ "$failed" -eq 0 ] || break 2
+          in_cmd=1
+          after_wrapper=0
+          after_redir=0
+          tok_start=1
+          ;;
+        '&')
+          if [ "${line:i+1:1}" = '>' ]; then
+            gate_check_heredoc_token
+            [ "$failed" -eq 0 ] || break 2
+            i=$((i + 1))
+            [ "${line:i+1:1}" != '>' ] || i=$((i + 1))
+            after_redir=1
+            tok_start=1
+          else
+            gate_check_heredoc_token
+            [ "$failed" -eq 0 ] || break 2
+            in_cmd=1
+            after_wrapper=0
+            after_redir=0
+            tok_start=1
+          fi
+          ;;
+        '(')
+          if [ "${line:i+1:1}" = '(' ] || [ "$hd_idx" -lt "${#hd_delim[@]}" ]; then
+            failed=1
+            break 2
+          fi
+          gate_check_heredoc_token
+          [ "$failed" -eq 0 ] || break 2
+          cmd_stack+=("$in_cmd:$after_wrapper:$after_redir:$tok_assign")
+          stack+=u
+          in_cmd=1
+          after_wrapper=0
+          after_redir=0
+          tok_start=1
+          ;;
+        ')')
+          gate_check_heredoc_token
+          [ "$failed" -eq 0 ] || break 2
+          if [ -z "$stack" ] || [ "${#cmd_stack[@]}" -eq 0 ]; then
+            failed=1
+            break 2
+          fi
+          [ "${stack: -1}" != q ] || quote='"'
+          stack="${stack%?}"
+          saved_state="${cmd_stack[${#cmd_stack[@]}-1]}"
+          unset 'cmd_stack[${#cmd_stack[@]}-1]'
+          in_cmd="${saved_state%%:*}"
+          saved_state="${saved_state#*:}"
+          after_wrapper="${saved_state%%:*}"
+          saved_state="${saved_state#*:}"
+          after_redir="${saved_state%%:*}"
+          tok_assign="${saved_state#*:}"
+          if [ "$quote" != '"' ] && [ "$tok_assign" -eq 0 ] && [ "$after_redir" -eq 0 ] && [ "$after_wrapper" -eq 0 ]; then
+            in_cmd=0
+          fi
+          tok_start=1
+          ;;
+        "'")
+          quote="'"
+          tok_quoted=1
+          tok_start=0
+          ;;
+        '"')
+          quote='"'
+          tok_quoted=1
+          tok_start=0
+          ;;
+        \\)
+          if [ $((i + 1)) -ge "$n" ]; then
+            # Line continuation outside single quotes can split tokens such as
+            # `<<<`, `$'`, `${`, or shell names across lines; fail closed.
+            failed=1
+            break 2
+          fi
+          i=$((i + 1))
+          tok_quoted=1
+          tok_start=0
+          tok_plain+="${line:i:1}"
+          ;;
+        '`')
+          failed=1
+          break 2
+          ;;
+        '$')
+          next="${line:i+1:1}"
+          if [ "$next" = "'" ]; then
+            quote='$'
+            tok_quoted=1
+            tok_dyn=1
+            tok_start=0
+            i=$((i + 1))
+          elif [ "$next" = '(' ]; then
+            if [ "${line:i+2:1}" = '(' ] || [ "$hd_idx" -lt "${#hd_delim[@]}" ]; then
+              failed=1
+              break 2
+            fi
+            if [ "$after_redir" -eq 0 ] && [ "$tok_assign" -eq 0 ] &&
+              { [ "$in_cmd" -eq 1 ] || [ "$after_wrapper" -eq 1 ]; }; then
+              failed=1
+              break 2
+            fi
+            cmd_stack+=("$in_cmd:$after_wrapper:$after_redir:$tok_assign")
+            stack+=u
+            in_cmd=1
+            after_wrapper=0
+            after_redir=0
+            tok_plain=""
+            tok_quoted=0
+            tok_dyn=0
+            tok_assign=0
+            tok_start=1
+            i=$((i + 1))
+          elif [ "$next" = '{' ]; then
+            k=$((i + 2))
+            while [ "$k" -lt "$n" ]; do
+              case "${line:k:1}" in
+                [A-Za-z0-9_]) k=$((k + 1)) ;;
+                *) break ;;
+              esac
+            done
+            if [ "$k" -gt $((i + 2)) ] && [ "${line:k:1}" = '}' ]; then
+              i="$k"
+              tok_dyn=1
+              tok_start=0
+              tok_plain+="_"
+            else
+              failed=1
+              break 2
+            fi
+          else
+            tok_dyn=1
+            tok_start=0
+            tok_plain+="$c"
+          fi
+          ;;
+        '>')
+          if [ "$tok_quoted" -eq 0 ] && [ -n "$tok_plain" ] && [ -z "${tok_plain//[0-9]/}" ]; then
+            tok_plain=""
+          else
+            gate_check_heredoc_token
+            [ "$failed" -eq 0 ] || break 2
+          fi
+          case "${line:i+1:1}" in
+            '>' | '&' | '|') i=$((i + 1)) ;;
+          esac
+          after_redir=1
+          tok_start=1
+          ;;
+        '<')
+          if [ "$tok_quoted" -eq 0 ] && [ -n "$tok_plain" ] && [ -z "${tok_plain//[0-9]/}" ]; then
+            tok_plain=""
+          else
+            gate_check_heredoc_token
+            [ "$failed" -eq 0 ] || break 2
+          fi
+          if [ "${line:i+1:1}" = '<' ]; then
+            if [ "${line:i+2:1}" = '<' ]; then
+              # Here-string `<<<`, not a here-document.
+              i=$((i + 2))
+              after_redir=1
+              tok_start=1
+            else
+              j=$((i + 2))
+              strip=0
+              if [ "${line:j:1}" = '-' ]; then
+                strip=1
+                j=$((j + 1))
+              fi
+              while [ "$j" -lt "$n" ]; do
+                case "${line:j:1}" in
+                  ' ' | "$tab") j=$((j + 1)) ;;
+                  *) break ;;
+                esac
+              done
+              d_quoted=0
+              d_word=""
+              while [ "$j" -lt "$n" ]; do
+                next="${line:j:1}"
+                case "$next" in
+                  ' ' | "$tab" | ';' | '|' | '&' | '(' | ')' | '<' | '>')
+                    break
+                    ;;
+                  "'")
+                    d_quoted=1
+                    j=$((j + 1))
+                    while [ "$j" -lt "$n" ] && [ "${line:j:1}" != "'" ]; do
+                      d_word+="${line:j:1}"
+                      j=$((j + 1))
+                    done
+                    if [ "$j" -ge "$n" ]; then
+                      failed=1
+                      break 3
+                    fi
+                    j=$((j + 1))
+                    ;;
+                  '"')
+                    d_quoted=1
+                    j=$((j + 1))
+                    while [ "$j" -lt "$n" ] && [ "${line:j:1}" != '"' ]; do
+                      if [ "${line:j:1}" = \\ ]; then
+                        failed=1
+                        break 4
+                      fi
+                      d_word+="${line:j:1}"
+                      j=$((j + 1))
+                    done
+                    if [ "$j" -ge "$n" ]; then
+                      failed=1
+                      break 3
+                    fi
+                    j=$((j + 1))
+                    ;;
+                  \\)
+                    d_quoted=1
+                    j=$((j + 1))
+                    if [ "$j" -ge "$n" ]; then
+                      failed=1
+                      break 3
+                    fi
+                    d_word+="${line:j:1}"
+                    j=$((j + 1))
+                    ;;
+                  '$')
+                    if [ "${line:j+1:1}" = "'" ] || [ "${line:j+1:1}" = '"' ]; then
+                      failed=1
+                      break 3
+                    fi
+                    d_word+="$next"
+                    j=$((j + 1))
+                    ;;
+                  *)
+                    d_word+="$next"
+                    j=$((j + 1))
+                    ;;
+                esac
+              done
+              if [ -z "$d_word" ]; then
+                failed=1
+                break 2
+              fi
+              hd_delim+=("$d_word")
+              hd_strip+=("$strip")
+              hd_drop+=("$d_quoted")
+              [ "$d_quoted" -eq 0 ] || dropped=1
+              i=$((j - 1))
+              tok_start=1
+            fi
+          else
+            case "${line:i+1:1}" in
+              '&' | '>') i=$((i + 1)) ;;
+            esac
+            after_redir=1
+            tok_start=1
+          fi
+          ;;
+        '=')
+          if [ "$tok_quoted" -eq 0 ] && [ "$in_cmd" -eq 1 ] && [ "$after_redir" -eq 0 ] && [ "$tok_assign" -eq 0 ]; then
+            case "$tok_plain" in
+              [A-Za-z_]*)
+                [ -n "${tok_plain//[A-Za-z0-9_]/}" ] || tok_assign=1
+                ;;
+            esac
+          fi
+          tok_start=0
+          tok_plain+="$c"
+          ;;
+        '{' | '?' | '*' | '[')
+          tok_dyn=1
+          tok_start=0
+          tok_plain+="$c"
+          ;;
+        *)
+          tok_start=0
+          tok_plain+="$c"
+          ;;
+      esac
+      i=$((i + 1))
+    done
+
+    if [ "$failed" -eq 1 ]; then
+      break
+    fi
+    if [ -z "$quote" ]; then
+      gate_check_heredoc_token
+      [ "$failed" -eq 0 ] || break
+      in_cmd=1
+      after_wrapper=0
+      after_redir=0
+      if [ "$hd_idx" -lt "${#hd_delim[@]}" ]; then
+        in_heredoc=1
+      fi
+    fi
+  done <<<"$cmd"
+
+  if [ "$failed" -eq 1 ] || [ "$dropped" -eq 0 ] || [ -n "$quote" ] || [ -n "$stack" ] || [ "$hd_idx" -lt "${#hd_delim[@]}" ]; then
+    GATE_OUT="$cmd"
+    return 0
+  fi
+  if [ "${#out_lines[@]}" -eq 0 ]; then
+    GATE_OUT=""
+    return 0
+  fi
+  local saved_ifs="$IFS"
+  IFS="$GATE_NL"
+  GATE_OUT="${out_lines[*]}"
+  IFS="$saved_ifs"
+}
+
 # Returns 0 for a command that the two checks above cannot read and that
 # holds a `commit` or `push` word in any letter case. Such a command names a
 # program or a word with an expansion, a brace, a glob or a backquote
@@ -1486,7 +2052,9 @@ if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
 fi
 
 set -f
-if is_git_write_command "$CMD" || gate_loose_write "$CMD" || gate_unread_write "$CMD"; then
+gate_strip_quoted_heredocs "$CMD"
+GATE_SCAN_CMD="$GATE_OUT"
+if is_git_write_command "$GATE_SCAN_CMD" || gate_loose_write "$GATE_SCAN_CMD" || gate_unread_write "$GATE_SCAN_CMD"; then
   GIT_WRITE=1
 else
   GIT_WRITE=0
