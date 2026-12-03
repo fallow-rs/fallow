@@ -1,8 +1,15 @@
 use std::path::{Component, Path, PathBuf};
 
+/// Whether `s` is the all-zero Git null OID (40 zeros for SHA-1 or 64 zeros
+/// for SHA-256).
+#[must_use]
+pub fn is_git_null_oid(s: &str) -> bool {
+    crate::changed_files::is_git_null_oid(s)
+}
+
 /// Validate a user-supplied git ref before it reaches a git subprocess:
-/// rejects empty refs, option-like refs starting with `-`, and characters
-/// outside the ref-syntax allowlist.
+/// rejects empty refs, all-zero Git null OIDs, option-like refs starting with
+/// `-`, and characters outside the ref-syntax allowlist.
 ///
 /// # Errors
 ///
@@ -836,6 +843,32 @@ mod tests {
         let result = validate_git_ref("--evil-flag");
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("start with '-'"));
+    }
+
+    #[test]
+    fn git_ref_rejects_null_oids_and_keeps_other_zero_strings() {
+        let sha1_null = "0".repeat(40);
+        let sha256_null = "0".repeat(64);
+        for null_oid in [&sha1_null, &sha256_null] {
+            let err = validate_git_ref(null_oid).expect_err("null OID must be rejected");
+            assert!(err.contains("null OID"), "{err}");
+            assert!(err.contains("github.event.before"), "{err}");
+            assert!(
+                !err.contains("--base") && !err.contains("FALLOW_AUDIT_BASE"),
+                "shared validator error should stay command-neutral, got: {err}"
+            );
+        }
+        // Lengths other than 40/64 or strings with non-zero characters are not Git null OIDs.
+        for non_null in [
+            "0".repeat(39),
+            "0".repeat(41),
+            "0".repeat(63),
+            "0".repeat(65),
+            format!("{}1", "0".repeat(39)),
+            format!("{}a", "0".repeat(63)),
+        ] {
+            assert!(validate_git_ref(&non_null).is_ok(), "{non_null}");
+        }
     }
 
     #[test]

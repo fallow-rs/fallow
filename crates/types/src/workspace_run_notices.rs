@@ -30,6 +30,12 @@ pub(super) fn run_notice_message(display: &str, kind: &WorkspaceDiagnosticKind) 
             "The security category '{id}' in security.categories is not known, so the run \
              ignores it. Run fallow schema to see the valid ids."
         ),
+        WorkspaceDiagnosticKind::EnvValueIgnored { name } if name == "FALLOW_AUDIT_BASE" => {
+            format!(
+                "The value of {name} is an all-zero Git null OID, so the run ignores the \
+                 variable and resolves the base using normal precedence."
+            )
+        }
         WorkspaceDiagnosticKind::EnvValueIgnored { name } => format!(
             "The value of {name} is not a bool, so the run ignores the variable. Set it to \
              true or false."

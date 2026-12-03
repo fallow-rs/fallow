@@ -72,6 +72,13 @@ pub(super) fn shallow_clone_base_is_head(opts: &AuditOptions<'_>, base_ref: &str
     base_commit.is_some() && base_commit == git_rev_parse(opts.root, "HEAD")
 }
 
+pub fn format_explicit_null_oid_error(value: &str, reason: &str) -> String {
+    format!(
+        "--base '{value}' is not a valid git ref: {reason}; omit --base to auto-detect \
+         the base branch or pass it via FALLOW_AUDIT_BASE"
+    )
+}
+
 fn base_ref_error_message(error: &AuditBaseError) -> String {
     match error {
         AuditBaseError::InvalidRef {
@@ -93,7 +100,36 @@ fn base_ref_error_message(error: &AuditBaseError) -> String {
             origin: AuditBaseOrigin::Explicit,
             value,
             reason,
+        } if fallow_engine::validate::is_git_null_oid(value) => {
+            format_explicit_null_oid_error(value, reason)
+        }
+        AuditBaseError::InvalidRef {
+            origin: AuditBaseOrigin::Explicit,
+            value,
+            reason,
         } => format!("--base '{value}' is not a valid git ref: {reason}"),
         AuditBaseError::NotDetected => "could not detect base branch. Use --base <ref> to specify the comparison target (e.g., --base main)".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn explicit_null_oid_error_names_ci_context_and_remedies() {
+        let sha1_null = "0".repeat(40);
+        let sha256_null = "0".repeat(64);
+        for null_oid in [&sha1_null, &sha256_null] {
+            let err = fallow_api::audit_run::resolve_audit_base(Path::new("."), Some(null_oid))
+                .expect_err("explicit null OID must fail before git diff");
+            let message = base_ref_error_message(&err);
+            assert!(message.contains("--base"), "{message}");
+            assert!(message.contains(null_oid), "{message}");
+            assert!(message.contains("github.event.before"), "{message}");
+            assert!(message.contains("FALLOW_AUDIT_BASE"), "{message}");
+        }
     }
 }

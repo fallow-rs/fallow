@@ -26,8 +26,8 @@ pub struct AuditBaseDecision {
 /// another command has none.
 ///
 /// A `FALLOW_AUDIT_BASE` value is trimmed. An empty value, a value with only
-/// spaces and a value that is not valid UTF-8 count as unset, as an empty
-/// `FALLOW_CHANGED_SINCE` does.
+/// spaces, an all-zero Git null OID (40 or 64 zeros), and a value that is not
+/// valid UTF-8 count as unset, as an empty `FALLOW_CHANGED_SINCE` does.
 #[must_use]
 pub fn decide_audit_base(inputs: &RunInputs) -> AuditBaseDecision {
     if inputs.command != CommandKind::Audit {
@@ -65,7 +65,7 @@ pub fn decide_audit_base(inputs: &RunInputs) -> AuditBaseDecision {
         .or_else(|| {
             read(EnvVar::AuditBase)
                 .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
+                .filter(|value| !value.is_empty() && !crate::changed_files::is_git_null_oid(value))
                 .map(|value| environment(value, EnvVar::AuditBase))
         });
     let fallback = read(EnvVar::ChangedSince)
