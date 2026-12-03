@@ -1150,15 +1150,45 @@ mod tests {
     }
 
     #[test]
-    fn api_agent_prefers_hybrid_post_quantum_key_exchange() {
-        let agent = try_api_agent().expect("agent");
-        let provider = agent
-            .config()
-            .tls_config()
+    fn tls_config_prefers_hybrid_post_quantum_key_exchange_and_aes256() {
+        let config = tls_config_from_path(None).expect("default TLS config");
+        let provider = config
             .unversioned_rustls_crypto_provider()
             .as_ref()
-            .expect("api_agent must configure an explicit rustls crypto provider");
+            .expect("tls_config_from_path must configure an explicit rustls crypto provider");
         let first_kx = provider.kx_groups.first().map(|group| group.name());
+        let first_cipher = provider.cipher_suites.first().map(|suite| suite.suite());
         assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
+        assert_eq!(
+            first_cipher,
+            Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
+        );
+        assert!(matches!(config.root_certs(), RootCerts::WebPki));
+    }
+
+    #[test]
+    fn tls_config_preserves_pqc_provider_with_custom_ca_bundle() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pem_path = dir.path().join("custom-ca.pem");
+        std::fs::write(
+            &pem_path,
+            "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n",
+        )
+        .expect("write PEM fixture");
+
+        let config = tls_config_from_path(Some(pem_path.to_str().expect("utf-8 path")))
+            .expect("custom CA TLS config");
+        let provider = config
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("custom CA bundle must retain explicit rustls crypto provider");
+        let first_kx = provider.kx_groups.first().map(|group| group.name());
+        let first_cipher = provider.cipher_suites.first().map(|suite| suite.suite());
+        assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
+        assert_eq!(
+            first_cipher,
+            Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
+        );
+        assert!(matches!(config.root_certs(), RootCerts::Specific(_)));
     }
 }
