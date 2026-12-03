@@ -717,7 +717,9 @@ Each block goes to the code that reads the same tool elsewhere:
   `vite-plus` dependency enables it, so the build inputs, `build.lib.entry`
   and the default Vite entries count for a project that lists no `vite`.
   The Vite rule for exports applies too: Vite+ reads only the `default`
-  export of `vite.config.*`, so a named export needs an importer.
+  export of `vite.config.*`, so a named export needs an importer. Vite
+  plugin readers also unwrap `lazyPlugins(...)` callbacks from `vite-plus`.
+  They follow `await import(...)` bindings inside the callback body.
 - `test`: the Vitest plugin. A `vite-plus` dependency enables it.
 - `pack`: the Vite+ plugin. Each `entry` is a runtime entry point. `pack` is
   one tsdown config or an array of them.

@@ -10,7 +10,7 @@ const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
 const VITE_REACT_PLUGIN_SOURCE: &str = "@vitejs/plugin-react";
 const ROLLDOWN_BABEL_PLUGIN_SOURCE: &str = "@rolldown/plugin-babel";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 #[expect(
     clippy::struct_field_names,
     reason = "each field is a distinct list of local binding names; the shared _calls suffix is the shared semantics, not noise"
@@ -25,11 +25,12 @@ struct ReactCompilerLocals {
     react_compiler_preset_calls: Vec<String>,
 }
 
-/// Credit `babel-plugin-react-compiler` when it is wired through a React /
-/// Rolldown babel plugin call located at any of `plugin_array_paths`. Each path
-/// is resolved against the config object via [`nested_array_expression`]: the
-/// Vite plugin passes `&[&["plugins"]]` (top-level `plugins`), the Electron
-/// plugin passes the per-section `<section>.plugins` paths.
+/// Credit `babel-plugin-react-compiler` when a React or Rolldown babel plugin
+/// call wires it inside `plugin_array_paths`.
+///
+/// The reader accepts plain plugin arrays and `lazyPlugins(...)` callbacks
+/// from `vite-plus`. The Vite plugin passes `&[&["plugins"]]`, and the
+/// Electron plugin passes each `<section>.plugins` path.
 pub(super) fn extract_dependencies(
     source: &str,
     path: &std::path::Path,
@@ -38,11 +39,17 @@ pub(super) fn extract_dependencies(
     config_parser::extract_from_source(source, path, |program| {
         let config = config_parser::find_config_object(program)?;
         let locals = collect_locals(program);
+        let lazy_bindings = config_parser::vite_plugin_call::collect_lazy_plugins_bindings(program);
         let mut deps = Vec::new();
 
         for plugins_path in plugin_array_paths {
-            if let Some(plugins) = nested_array_expression(config, plugins_path) {
-                collect_from_plugins_array(plugins, &locals, &mut deps);
+            if let Some(plugins_expr) = config_parser::get_nested_expression(config, plugins_path) {
+                let sites =
+                    config_parser::vite_plugin_call::collect_vite_plugin_calls_with_bindings(
+                        &lazy_bindings,
+                        plugins_expr,
+                    );
+                collect_from_plugin_calls(&sites, &locals, &mut deps);
             }
         }
 
@@ -103,26 +110,78 @@ fn collect_locals(program: &Program<'_>) -> ReactCompilerLocals {
     locals
 }
 
-fn collect_from_plugins_array(
-    plugins: &ArrayExpression<'_>,
-    locals: &ReactCompilerLocals,
+fn collect_from_plugin_calls(
+    sites: &[config_parser::vite_plugin_call::VitePluginCallSite<'_>],
+    top_locals: &ReactCompilerLocals,
     deps: &mut Vec<String>,
 ) {
-    for element in &plugins.elements {
-        let Some(Expression::CallExpression(call)) = element.as_expression() else {
-            continue;
+    let mut cached_scope: Option<(usize, ReactCompilerLocals)> = None;
+    for site in sites {
+        let locals = if let Some(key) = site.scope_key() {
+            if cached_scope.as_ref().is_none_or(|(k, _)| *k != key) {
+                &cached_scope
+                    .insert((key, merge_scoped_locals(top_locals, &site.scopes)))
+                    .1
+            } else if let Some((_, cached)) = cached_scope.as_ref() {
+                cached
+            } else {
+                top_locals
+            }
+        } else {
+            top_locals
         };
 
-        if is_local_call(call, &locals.react_calls) {
-            credit_plugin_name_strings(call, &["babel", "plugins"], deps);
-            credit_preset_helper_calls(call, &["babel", "presets"], locals, deps);
-        } else if is_local_call(call, &locals.babel_calls) {
-            credit_plugin_name_strings(call, &["plugins"], deps);
-            credit_plugin_name_strings(call, &["babel", "plugins"], deps);
-            credit_preset_helper_calls(call, &["presets"], locals, deps);
-            credit_preset_helper_calls(call, &["babel", "presets"], locals, deps);
+        if is_local_call(site.call, &locals.react_calls) {
+            credit_plugin_name_strings(site.call, &["babel", "plugins"], deps);
+            credit_preset_helper_calls(site.call, &["babel", "presets"], locals, deps);
+        } else if is_local_call(site.call, &locals.babel_calls) {
+            credit_plugin_name_strings(site.call, &["plugins"], deps);
+            credit_plugin_name_strings(site.call, &["babel", "plugins"], deps);
+            credit_preset_helper_calls(site.call, &["presets"], locals, deps);
+            credit_preset_helper_calls(site.call, &["babel", "presets"], locals, deps);
         }
     }
+}
+
+fn merge_scoped_locals(
+    top: &ReactCompilerLocals,
+    scopes: &[config_parser::vite_plugin_call::LazyCallbackScope<'_>],
+) -> ReactCompilerLocals {
+    let mut locals = top.clone();
+    for &scope in scopes {
+        config_parser::vite_plugin_call::visit_scope_shadowed_names(scope, |name| {
+            locals.react_calls.retain(|existing| existing != name);
+            locals.babel_calls.retain(|existing| existing != name);
+            locals
+                .react_compiler_preset_calls
+                .retain(|existing| existing != name);
+        });
+        let Some(body) = scope.body else {
+            continue;
+        };
+        config_parser::vite_plugin_call::visit_dynamic_import_bindings(
+            body,
+            VITE_REACT_PLUGIN_SOURCE,
+            |imported, local| match imported {
+                "default" | "react" => push_unique(&mut locals.react_calls, local.to_string()),
+                "reactCompilerPreset" => {
+                    push_unique(&mut locals.react_compiler_preset_calls, local.to_string());
+                }
+                _ => {}
+            },
+            |_| {},
+        );
+        config_parser::vite_plugin_call::visit_dynamic_import_bindings(
+            body,
+            ROLLDOWN_BABEL_PLUGIN_SOURCE,
+            |imported, local| match imported {
+                "default" | "babel" => push_unique(&mut locals.babel_calls, local.to_string()),
+                _ => {}
+            },
+            |_| {},
+        );
+    }
+    locals
 }
 
 /// Credit react-compiler when it appears as a Babel plugin-name string or tuple.
@@ -441,6 +500,94 @@ mod tests {
                         },
                     }),
                 ],
+            });
+        "#;
+        assert!(!credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
+    fn vite_plus_lazy_plugins_credits_react_compiler() {
+        let concise = r#"
+            import { defineConfig, lazyPlugins } from "vite-plus";
+            import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+            import babel from "@rolldown/plugin-babel";
+
+            export default defineConfig({
+                plugins: lazyPlugins(() => [react(), babel({ presets: [reactCompilerPreset()] })]),
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(concise)));
+
+        let coalesce = r#"
+            import { defineConfig, lazyPlugins } from "vite-plus";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: lazyPlugins(() => [
+                    react({ babel: { plugins: ["babel-plugin-react-compiler"] } }),
+                ]) ?? [],
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(coalesce)));
+
+        let spread = r#"
+            import { defineConfig, lazyPlugins } from "vite-plus";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: [
+                    ...lazyPlugins(() => [
+                        react({ babel: { plugins: ["babel-plugin-react-compiler"] } }),
+                    ]),
+                ],
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(spread)));
+
+        let dynamic_import = r#"
+            import { defineConfig, lazyPlugins } from "vite-plus";
+
+            export default defineConfig({
+                plugins: lazyPlugins(async () => {
+                    const { default: react, reactCompilerPreset } = await import("@vitejs/plugin-react");
+                    const { default: babel } = await import("@rolldown/plugin-babel");
+                    return [react(), babel({ presets: [reactCompilerPreset()] })];
+                }),
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(dynamic_import)));
+    }
+
+    #[test]
+    fn local_lazy_plugins_helper_does_not_unwrap() {
+        let source = r#"
+            import { defineConfig } from "vite";
+            import react from "@vitejs/plugin-react";
+
+            const lazyPlugins = (fn) => fn();
+
+            export default defineConfig({
+                plugins: lazyPlugins(() => [
+                    react({ babel: { plugins: ["babel-plugin-react-compiler"] } }),
+                ]),
+            });
+        "#;
+        assert!(!credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
+    fn shadowed_react_binding_inside_lazy_plugins_does_not_credit() {
+        let source = r#"
+            import { defineConfig, lazyPlugins } from "vite-plus";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: lazyPlugins(async () => {
+                    const { default: react } = await import("other-plugin");
+                    return [
+                        react({ babel: { plugins: ["babel-plugin-react-compiler"] } }),
+                    ];
+                }),
             });
         "#;
         assert!(!credits_react_compiler(&vite_deps(source)));

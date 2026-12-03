@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "wire_protocol_version": 12,
+  "wire_protocol_version": 13,
   "semantic_schema_version": 3,
   "analysis_operation": "semantic-queries",
   "status_operation": "status",
@@ -32,7 +32,7 @@
     {
       "family": "tsrs",
       "package": "tsrs",
-      "version": "7.1.0-beta.tsrs3",
+      "version": "7.1.0-beta.tsrs7",
       "supported_ranges": [
         {
           "minimum_version": "0.18.0",
