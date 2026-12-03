@@ -1,5 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
+use super::default_index::{apply_default_fallback, files_are_sorted, files_below};
 use super::{
     project_read,
     source_probe::{
@@ -635,58 +636,6 @@ fn try_source_index_fallback(base: &Path, canonical_root: &Path) -> Option<PathB
     None
 }
 
-/// Default index patterns used when no other entry points are found.
-const DEFAULT_INDEX_PATTERNS: &[&str] = &[
-    "src/index.{ts,tsx,js,jsx}",
-    "src/main.{ts,tsx,js,jsx}",
-    "index.{ts,tsx,js,jsx}",
-    "main.{ts,tsx,js,jsx}",
-];
-
-/// Process-wide matcher for the compile-time default index patterns.
-fn default_index_matchers() -> &'static globset::GlobSet {
-    static MATCHERS: std::sync::OnceLock<globset::GlobSet> = std::sync::OnceLock::new();
-    MATCHERS.get_or_init(|| {
-        let mut builder = globset::GlobSetBuilder::new();
-        for pattern in DEFAULT_INDEX_PATTERNS {
-            if let Ok(glob) = globset::Glob::new(pattern) {
-                builder.add(glob);
-            }
-        }
-        builder.build().unwrap_or_default()
-    })
-}
-
-/// Fall back to default index patterns if no entries were found.
-///
-/// When `ws_filter` is `Some`, only files whose path starts with the given
-/// workspace root are considered (used for workspace-scoped discovery).
-fn apply_default_fallback(
-    files: &[DiscoveredFile],
-    root: &Path,
-    ws_filter: Option<&Path>,
-) -> Vec<EntryPoint> {
-    let default_matchers = default_index_matchers();
-
-    let mut entries = Vec::new();
-    for file in files {
-        if let Some(ws_root) = ws_filter
-            && file.path.strip_prefix(ws_root).is_err()
-        {
-            continue;
-        }
-        let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
-        let relative_str = relative.to_string_lossy();
-        if default_matchers.is_match(relative_str.as_ref()) {
-            entries.push(EntryPoint {
-                path: file.path.clone(),
-                source: EntryPointSource::DefaultIndex,
-            });
-        }
-    }
-    entries
-}
-
 /// Compute each file's path relative to `root` as a forward-slash-lossy string.
 pub(super) fn relative_paths_for(files: &[DiscoveredFile], root: &Path) -> Vec<String> {
     files
@@ -1026,12 +975,14 @@ pub fn discover_entry_points(
         .iter()
         .map(|(ws, pkg)| (ws.root.as_path(), pkg))
         .collect();
+    let sorted = files_are_sorted(files);
     let workspace_discovery: Vec<EntryPointDiscovery> = workspaces
         .par_iter()
         .map(|ws| {
             discover_workspace_package_entry_points(
                 &ws.root,
                 files,
+                sorted.then(|| files_below(files, &ws.root)),
                 pkg_by_root.get(ws.root.as_path()).copied(),
                 IgnoredCommandEntries::new(&config.ignore_command_entries),
                 script_workspaces,
@@ -1152,6 +1103,7 @@ fn collect_nested_package_entries(
 pub fn discover_workspace_package_entry_points(
     ws_root: &Path,
     all_files: &[DiscoveredFile],
+    files_below_root: Option<&[DiscoveredFile]>,
     pkg: Option<&PackageJson>,
     ignored: IgnoredCommandEntries<'_>,
     workspaces: ScriptWorkspaces<'_>,
@@ -1202,7 +1154,11 @@ pub fn discover_workspace_package_entry_points(
     }
 
     if discovery.entries.is_empty() {
-        discovery.entries = apply_default_fallback(all_files, ws_root, Some(ws_root));
+        discovery.entries = apply_default_fallback(
+            files_below_root.unwrap_or(all_files),
+            ws_root,
+            Some(ws_root),
+        );
     }
 
     discovery.entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -2162,6 +2118,7 @@ mod tests {
         discover_workspace_package_entry_points(
             ws_root,
             files,
+            None,
             pkg.as_ref(),
             IgnoredCommandEntries::new(&config.ignore_command_entries),
             ScriptWorkspaces {
@@ -2437,6 +2394,7 @@ mod tests {
         let discovery = discover_workspace_package_entry_points(
             &workspace,
             &files,
+            None,
             Some(&workspace_pkg),
             IgnoredCommandEntries::NONE,
             ScriptWorkspaces {
@@ -2506,6 +2464,7 @@ mod tests {
         let api_discovery = discover_workspace_package_entry_points(
             &root.join("packages/api"),
             &[],
+            None,
             Some(&api_pkg),
             IgnoredCommandEntries::NONE,
             workspaces,
@@ -2704,52 +2663,6 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert!(entries[0].path.ends_with("src/index.ts"));
         assert!(matches!(entries[0].source, EntryPointSource::DefaultIndex));
-    }
-
-    #[test]
-    fn default_index_matchers_preserve_patterns_and_are_shared() {
-        let matchers = default_index_matchers();
-        for path in [
-            "src/index.ts",
-            "src/index.tsx",
-            "src/index.js",
-            "src/index.jsx",
-            "src/main.ts",
-            "src/main.tsx",
-            "src/main.js",
-            "src/main.jsx",
-            "index.ts",
-            "index.tsx",
-            "index.js",
-            "index.jsx",
-            "main.ts",
-            "main.tsx",
-            "main.js",
-            "main.jsx",
-        ] {
-            assert!(
-                matchers.is_match(path),
-                "default index did not match {path}"
-            );
-        }
-        for path in [
-            "src/index.mts",
-            "src/nested/index.ts",
-            "packages/app/src/index.ts",
-            "custom-entry.ts",
-        ] {
-            assert!(!matchers.is_match(path), "non-default index matched {path}");
-        }
-
-        std::thread::scope(|scope| {
-            let handles = std::iter::repeat_with(|| scope.spawn(default_index_matchers))
-                .take(4)
-                .collect::<Vec<_>>();
-            for handle in handles {
-                let from_thread = handle.join().expect("fallback matcher thread");
-                assert!(std::ptr::eq(matchers, from_thread));
-            }
-        });
     }
 
     #[test]

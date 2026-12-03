@@ -248,3 +248,25 @@ fn no_config_gives_no_commands() {
     assert!(staged_commands(&ProjectReader::new(temp.path()), temp.path()).is_empty());
     assert!(task_commands(temp.path()).is_empty());
 }
+
+/// A key spelled with an escape has no plain text in the source, so the
+/// text check before the parse must not skip it.
+#[test]
+fn escaped_staged_and_tasks_keys_still_give_commands() {
+    let temp = write_config(
+        r"
+        export default {
+            'staged': { '*.ts': 'vp check --fix' },
+            run: { 'tasks': { build: 'tsc -b' } },
+        };
+        ",
+    );
+    assert_eq!(
+        staged_commands(&ProjectReader::new(temp.path()), temp.path()),
+        ["vp check --fix"]
+    );
+    assert_eq!(
+        task_commands(temp.path()),
+        [("build".to_string(), "tsc -b".to_string())]
+    );
+}

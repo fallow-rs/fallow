@@ -118,6 +118,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
 pub fn run_plugin_stage(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64), FallowError> {
+    let _listings = crate::discover::project_read::ListingScope::open();
     let t = Instant::now();
     input.progress.set_stage("detecting plugins...");
     let plugin_result = run_plugins(

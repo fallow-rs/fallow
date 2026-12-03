@@ -110,7 +110,9 @@ impl Plugin for VitestPlugin {
         if enablers.iter().any(|e| deps.iter().any(|d| d == e)) {
             return true;
         }
-        VITEST_CONFIG_FILES.iter().any(|f| root.join(f).exists())
+        VITEST_CONFIG_FILES
+            .iter()
+            .any(|f| crate::discover::project_read::probed_exists(&root.join(f)))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {

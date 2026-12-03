@@ -58,7 +58,8 @@ impl Plugin for VercelPlugin {
         _discovered_files: &[PathBuf],
         _candidate_index: Option<&super::registry::ConfigCandidateIndex>,
     ) -> bool {
-        self.is_enabled_with_deps(deps, root) || root.join(VERCEL_JSON).is_file()
+        self.is_enabled_with_deps(deps, root)
+            || crate::discover::project_read::is_probed_file(&root.join(VERCEL_JSON))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {

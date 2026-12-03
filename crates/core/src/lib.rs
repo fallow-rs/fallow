@@ -1683,6 +1683,7 @@ fn analyze_all_scripts(
     workspace_pkgs: &[LoadedWorkspacePackage],
     plugin_result: &mut plugins::AggregatedPluginResult,
 ) {
+    let _listings = discover::project_read::ListingScope::open();
     let manifests: Vec<&PackageJson> = root_pkg
         .into_iter()
         .chain(workspace_pkgs.iter().map(|(_, ws_pkg)| ws_pkg))
@@ -1706,7 +1707,7 @@ fn analyze_all_scripts(
     analyze_root_scripts(config, root_pkg, &deps, plugin_result);
     analyze_workspace_scripts(config, workspace_pkgs, &deps, plugin_result);
     script_entries::analyze_ci_scripts(config, &bin_map, &all_dep_set, &all_scripts, plugin_result);
-    analyze_hook_scripts(
+    scripts::hooks::analyze_hook_scripts(
         config,
         workspaces,
         &scripts::hooks::HookContext {
@@ -1939,40 +1940,6 @@ fn analyze_one_workspace_scripts(
     )
 }
 
-/// Analyze git hook, staged-file and agent hook commands for binary
-/// invocations and merge the invoked packages into the script-used set.
-///
-/// Hooks run on a developer machine, never in production, so production mode
-/// skips them, like the non-production package.json scripts.
-fn analyze_hook_scripts(
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    context: &scripts::hooks::HookContext<'_>,
-    plugin_result: &mut plugins::AggregatedPluginResult,
-) {
-    if config.production {
-        return;
-    }
-    let roots: Vec<&Path> = std::iter::once(config.root.as_path())
-        .chain(
-            workspaces
-                .iter()
-                .map(|ws| ws.root.as_path())
-                .filter(|root| *root != config.root.as_path()),
-        )
-        .collect();
-    // Each root probes its own hook files. The result is a set union, so the
-    // roots run in parallel.
-    let trace = trace_context::TraceContext::current();
-    let used: Vec<rustc_hash::FxHashSet<String>> = roots
-        .par_iter()
-        .map(|root| trace.run(|| scripts::hooks::analyze_hook_files(root, context)))
-        .collect();
-    for packages in used {
-        plugin_result.script_used_packages.extend(packages);
-    }
-}
-
 /// Discover all entry points from static patterns, workspaces, plugins, and infrastructure.
 fn discover_all_entry_points(
     input: DiscoverAllEntryPointsInput<'_>,
@@ -2010,6 +1977,7 @@ fn discover_all_entry_points(
         .iter()
         .map(|(ws, pkg)| (ws.root.clone(), pkg))
         .collect();
+    let sorted = discover::files_are_sorted(input.files);
     let workspace_discovery: Vec<discover::EntryPointDiscovery> = input
         .workspaces
         .par_iter()
@@ -2018,6 +1986,7 @@ fn discover_all_entry_points(
             discover::discover_workspace_package_entry_points(
                 &ws.root,
                 input.files,
+                sorted.then(|| discover::files_below(input.files, &ws.root)),
                 pkg,
                 scripts::IgnoredCommandEntries::new(&input.config.ignore_command_entries),
                 script_workspaces,

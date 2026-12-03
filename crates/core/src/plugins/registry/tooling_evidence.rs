@@ -337,17 +337,13 @@ fn find_file_in_roots<'a>(
     roots: &[&Path],
     discovered_files: &[PathBuf],
 ) -> Option<PathBuf> {
-    let mut deep = globset::GlobSetBuilder::new();
-    let mut has_deep = false;
+    let mut deep: Vec<&str> = Vec::new();
     for pattern in patterns {
         if pattern.starts_with('!') {
             continue;
         }
         if pattern.starts_with("**") {
-            if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
-                deep.add(glob);
-                has_deep = true;
-            }
+            deep.push(pattern);
             continue;
         }
         if let Some(found) = roots
@@ -357,19 +353,57 @@ fn find_file_in_roots<'a>(
             return Some(found);
         }
     }
-    if !has_deep {
+    if deep.is_empty() {
         return None;
     }
-    let deep = deep.build().ok()?;
-    discovered_files
-        .iter()
-        .find(|file| {
-            roots.iter().any(|root| {
-                file.strip_prefix(root)
-                    .is_ok_and(|relative| deep.is_match(relative))
+    with_deep_glob_set(&deep, |deep| {
+        discovered_files
+            .iter()
+            .find(|file| {
+                roots.iter().any(|root| {
+                    file.strip_prefix(root)
+                        .is_ok_and(|relative| deep.is_match(relative))
+                })
             })
+            .cloned()
+    })
+    .flatten()
+}
+
+/// Run `find` with the glob set of the `**` patterns `deep`. The patterns of
+/// a plugin are the same for each workspace package, so each thread compiles
+/// one list once. A pattern that does not compile is left out, and `None`
+/// means that the set does not build.
+fn with_deep_glob_set<T>(deep: &[&str], find: impl FnOnce(&globset::GlobSet) -> T) -> Option<T> {
+    // The length prefix keeps two different lists from giving one key.
+    let mut key = String::new();
+    for pattern in deep {
+        key.push_str(&pattern.len().to_string());
+        key.push(':');
+        key.push_str(pattern);
+    }
+    DEEP_GLOB_SETS
+        .try_with(|sets| {
+            let mut sets = sets.borrow_mut();
+            let set = sets.entry(key).or_insert_with(|| {
+                let mut builder = globset::GlobSetBuilder::new();
+                for pattern in deep {
+                    if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
+                        builder.add(glob);
+                    }
+                }
+                builder.build().ok()
+            });
+            set.as_ref().map(find)
         })
-        .cloned()
+        .ok()
+        .flatten()
+}
+
+std::thread_local! {
+    /// The glob set of each list of `**` patterns that this thread compiled.
+    static DEEP_GLOB_SETS: std::cell::RefCell<rustc_hash::FxHashMap<String, Option<globset::GlobSet>>> =
+        std::cell::RefCell::default();
 }
 
 fn is_file_inside(root: &Path, path: &Path) -> bool {

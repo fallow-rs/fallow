@@ -98,7 +98,7 @@ impl Plugin for WxtPlugin {
 fn has_wxt_config(root: &Path) -> bool {
     CONFIG_FILES
         .iter()
-        .any(|config| root.join(config).is_file())
+        .any(|config| crate::discover::project_read::is_probed_file(&root.join(config)))
 }
 
 fn package_name_for_specifier(specifier: &str) -> Option<String> {

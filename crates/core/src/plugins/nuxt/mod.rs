@@ -261,7 +261,7 @@ impl Plugin for NuxtPlugin {
             .any(|d| d == "nuxt" || d == MODULE_AUTHORING_ENABLER)
             || NUXT_CONFIG_FILES
                 .iter()
-                .any(|name| root.join(name).exists())
+                .any(|name| crate::discover::project_read::probed_exists(&root.join(name)))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {

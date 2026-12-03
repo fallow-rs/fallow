@@ -166,6 +166,13 @@ pub(super) fn exec_child_index(tokens: &[&str], idx: usize) -> Option<usize> {
     (next < tokens.len()).then_some(next)
 }
 
+/// Whether `source` can hold an object key `key`. A key matches as an
+/// identifier or a string literal, and its text holds `key` unless an escape
+/// spells it. Most Vite configs have no such key, so the parse is skipped.
+fn may_name_key(source: &str, key: &str) -> bool {
+    source.contains(key) || source.contains('\\')
+}
+
 /// The root `vite.config.*` of `dir` that Vite+ loads, with its source.
 fn read_vite_config(reader: &ProjectReader, dir: &Path) -> Option<(std::path::PathBuf, String)> {
     VITE_CONFIG_FILES.iter().find_map(|name| {
@@ -183,6 +190,9 @@ pub(super) fn staged_commands(reader: &ProjectReader, dir: &Path) -> Vec<String>
     let Some((path, source)) = read_vite_config(reader, dir) else {
         return Vec::new();
     };
+    if !may_name_key(&source, "staged") {
+        return Vec::new();
+    }
     config_parser::extract_from_source(&source, &path, |program| {
         let config = config_parser::find_config_object(program)?;
         let staged = config_parser::property_object(config, "staged")?;
@@ -208,6 +218,9 @@ pub fn task_commands(dir: &Path) -> Vec<(String, String)> {
     let Some((path, source)) = read_vite_config(&ProjectReader::new(dir), dir) else {
         return Vec::new();
     };
+    if !may_name_key(&source, "tasks") {
+        return Vec::new();
+    }
     config_parser::extract_from_source(&source, &path, |program| {
         let config = config_parser::find_config_object(program)?;
         let tasks = config_parser::property_object(config, "run")

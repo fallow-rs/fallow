@@ -31,8 +31,8 @@ impl Plugin for MintlifyPlugin {
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         deps.iter()
             .any(|dep| ENABLERS.iter().any(|enabler| dep == enabler))
-            || root.join("docs.json").is_file()
-            || root.join("mint.json").is_file()
+            || crate::discover::project_read::is_probed_file(&root.join("docs.json"))
+            || crate::discover::project_read::is_probed_file(&root.join("mint.json"))
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

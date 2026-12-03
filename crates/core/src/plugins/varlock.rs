@@ -26,7 +26,8 @@ impl Plugin for VarlockPlugin {
     }
 
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
-        Self::has_varlock_dependency(deps) || root.join(".env.schema").is_file()
+        Self::has_varlock_dependency(deps)
+            || crate::discover::project_read::is_probed_file(&root.join(".env.schema"))
     }
 
     fn is_enabled_with_files(
