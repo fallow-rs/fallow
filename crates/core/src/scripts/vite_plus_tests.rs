@@ -153,8 +153,16 @@ fn run_and_vpr_call_a_declared_script() {
         "vp run gen",
         "vp run --cache gen",
         "vp run --concurrency-limit 2 gen",
+        "vp run --remote-cache read-write gen",
+        "vp run --remote-cache=off gen",
+        "vp run --log grouped gen",
+        "vp run --log=labeled gen",
+        "vp run --dry-run gen",
+        "vp run --dry-run --json gen",
+        "vp run --fail-if-no-match --ignore-depends-on -vv gen",
         "vpr gen",
         "vpr --verbose gen",
+        "vpr --remote-cache read gen",
     ] {
         let names = referenced_package_scripts(command, &catalog);
         assert!(
@@ -163,6 +171,20 @@ fn run_and_vpr_call_a_declared_script() {
         );
     }
     assert!(referenced_package_scripts("vp run other", &catalog).is_empty());
+    assert!(referenced_package_scripts("vp run -F=web gen", &catalog).is_empty());
+}
+
+#[test]
+fn skip_run_flags_records_short_equals_filter() {
+    let mut location = super::super::RunLocation::Here;
+    let next = super::skip_run_flags(&["-F=web", "--remote-cache=read", "gen"], 0, &mut location);
+    assert_eq!(next, 2);
+    assert_eq!(
+        location,
+        super::super::RunLocation::Packages(vec![super::super::PackageSelector::pnpm_filter(
+            "web"
+        )])
+    );
 }
 
 fn write_config(source: &str) -> tempfile::TempDir {

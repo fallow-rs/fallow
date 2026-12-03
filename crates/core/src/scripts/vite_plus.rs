@@ -43,16 +43,21 @@ const SUBCOMMAND_TOOLS: &[(&str, &str)] = &[
 const RUN_BOOLEAN_FLAGS: &[&str] = &[
     "-t",
     "--transitive",
+    "--fail-if-no-match",
+    "--ignore-depends-on",
     "--parallel",
     "--cache",
     "--no-cache",
+    "--dry-run",
+    "--json",
     "-v",
+    "-vv",
     "--verbose",
     "--last-details",
 ];
 
 /// Flags of `vp run` that take a value and select no package.
-const RUN_VALUE_FLAGS: &[&str] = &["--concurrency-limit"];
+const RUN_VALUE_FLAGS: &[&str] = &["--concurrency-limit", "--remote-cache", "--log"];
 
 /// Flags of `vp exec` and `vpx` that take a value and select no package.
 const EXEC_VALUE_FLAGS: &[&str] = &["-p", "--package"];
@@ -112,9 +117,12 @@ pub(super) fn skip_run_flags(tokens: &[&str], mut idx: usize, location: &mut Run
             _ if RUN_VALUE_FLAGS.contains(&token) => idx += 1,
             _ if RUN_BOOLEAN_FLAGS.contains(&token) => {}
             _ => {
-                if let Some(("--filter", value)) = token.split_once('=') {
+                if let Some(("-F" | "--filter", value)) = token.split_once('=') {
                     select_filter(location, Some(value));
-                } else if !token.starts_with("--concurrency-limit=") {
+                } else if !token
+                    .split_once('=')
+                    .is_some_and(|(flag, _)| RUN_VALUE_FLAGS.contains(&flag))
+                {
                     break;
                 }
             }
