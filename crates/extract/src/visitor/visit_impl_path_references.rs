@@ -65,7 +65,7 @@ impl ModuleRelativePath {
     }
 
     /// The import specifier of the path, when the path names a script file.
-    fn script_specifier(&self) -> Option<String> {
+    pub(super) fn script_specifier(&self) -> Option<String> {
         let (_, extension) = self.parts.last()?.rsplit_once('.')?;
         if !SCRIPT_EXTENSIONS.contains(&extension) {
             return None;
@@ -173,7 +173,7 @@ impl ModuleInfoExtractor {
     /// The path below the module directory that `expr` holds: the module
     /// directory, a `const` of such a path, or a join of one with literal
     /// segments.
-    fn module_relative_path(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
+    pub(super) fn module_relative_path(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
         if self.is_current_module_dir_expression(expr) {
             return Some(ModuleRelativePath::default());
         }

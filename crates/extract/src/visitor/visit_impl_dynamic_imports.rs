@@ -47,6 +47,11 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// declaration. A binding leaves the map when its frame closes.
     pub(in crate::visitor) module_paths:
         FxHashMap<String, (usize, crate::visitor::declarations::ModuleRelativePath)>,
+    /// Bindings of Vite programmatic APIs or namespaces (`vite`, `rolldown-vite`,
+    /// `vite-plus`), stored per local name as a stack of `(depth, kind)` entries
+    /// aligned with `nested_declaration_stack`.
+    pub(in crate::visitor) vite_api_bindings:
+        FxHashMap<String, Vec<(usize, super::ViteBindingKind)>>,
 }
 
 impl ConstSpecifierScopes {
@@ -56,10 +61,16 @@ impl ConstSpecifierScopes {
 
     pub(in crate::visitor) fn pop_frame(&mut self) {
         self.nested.pop();
+        let open_frames = self.nested.len();
         if !self.module_paths.is_empty() {
-            let open_frames = self.nested.len();
             self.module_paths
                 .retain(|_, (depth, _)| *depth <= open_frames);
+        }
+        if !self.vite_api_bindings.is_empty() {
+            self.vite_api_bindings.retain(|_, entries| {
+                entries.retain(|(depth, _)| *depth <= open_frames);
+                !entries.is_empty()
+            });
         }
     }
 }
@@ -135,7 +146,7 @@ impl<'a> ModuleInfoExtractor {
     /// The value of the `const` string that `name` refers to here. A nearer
     /// declaration of the same name, such as a parameter or a `let`, hides
     /// it, so the name then gives no specifier.
-    fn const_specifier(&self, name: &str) -> Option<&str> {
+    pub(in crate::visitor) fn const_specifier(&self, name: &str) -> Option<&str> {
         // A catch parameter is not in `nested_declaration_stack`, so any
         // enclosing catch parameter of the same name hides the `const`.
         if self.namespace_depth > 0 || self.is_catch_param_name(name) {
