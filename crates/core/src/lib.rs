@@ -543,6 +543,7 @@ impl<'a> AnalysisSession<'a> {
 
         OwnedAnalysisCore {
             result: analysis.result,
+            excluded: analysis.excluded,
             graph: graph.graph,
             modules,
             entry_point_count: entry_points.count,
@@ -581,13 +582,23 @@ impl<'a> AnalysisSession<'a> {
         );
         trace_pipeline_profile(&profile);
 
-        let trace_provenance = plugins::trace_provenance::build_trace_provenance(
+        let mut trace_provenance = plugins::trace_provenance::build_trace_provenance(
             &self.config.root,
             self.files(),
             self.workspaces(),
             &core.modules,
             &plugin_result,
             plugins::ExportCredits::for_run(retain, self.config),
+        );
+        analyze::push_jsx_runtime_trace_credits(
+            &mut trace_provenance,
+            &self.config.root,
+            self.files(),
+            self.workspaces(),
+            core.modules
+                .iter()
+                .filter(|m| !core.excluded.contains(&m.file_id)),
+            &plugin_result,
         );
         let mut output = assemble_full_output(
             core,
@@ -709,24 +720,6 @@ impl DeadCodeBackendPrelude<'_> {
     #[must_use]
     pub fn script_used_packages(&self) -> FxHashSet<String> {
         self.plugin_result.script_used_packages.clone()
-    }
-
-    /// Which configs name which files and dependency names, for the trace
-    /// output (issue #2796).
-    #[must_use]
-    pub fn trace_provenance(
-        &self,
-        modules: &[extract::ModuleInfo],
-        retain_graph: bool,
-    ) -> fallow_types::trace::TraceProvenance {
-        plugins::trace_provenance::build_trace_provenance(
-            &self.config.root,
-            self.discovery.files(),
-            self.discovery.workspaces(),
-            modules,
-            &self.plugin_result,
-            plugins::ExportCredits::for_run(retain_graph, self.config),
-        )
     }
 
     /// The plugin stage's result, after the workspace merge and the
@@ -1002,6 +995,7 @@ struct DiscoverAllEntryPointsInput<'a> {
 
 struct TimedAnalysis {
     result: AnalysisResults,
+    excluded: FxHashSet<discover::FileId>,
     elapsed_ms: f64,
 }
 
@@ -1150,6 +1144,7 @@ fn analyze_dead_code_timed(
     result.entry_point_summary = Some(entry_points.summary.clone());
     TimedAnalysis {
         result,
+        excluded,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
     }
 }
@@ -1218,6 +1213,7 @@ fn assemble_full_output(
 /// caller can retain them) plus the per-phase timings.
 struct OwnedAnalysisCore {
     result: AnalysisResults,
+    excluded: FxHashSet<discover::FileId>,
     graph: graph::ModuleGraph,
     modules: Vec<extract::ModuleInfo>,
     entry_point_count: usize,

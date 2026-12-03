@@ -372,7 +372,7 @@ fn jsx_credits(path: &str, source: &str) -> Vec<(String, Vec<String>)> {
         )
         .jsx_package_credits
         .into_iter()
-        .map(|rule| (rule.source, rule.include))
+        .map(|credit| (credit.rule.source, credit.rule.include))
         .collect()
 }
 

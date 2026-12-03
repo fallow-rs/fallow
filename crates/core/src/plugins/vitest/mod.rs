@@ -1149,9 +1149,17 @@ fn add_vitest_jsx_import_sources(
         };
         match scope.jsx.runtime() {
             JsxRuntime::None => {}
-            JsxRuntime::Default => result
-                .jsx_package_credits
-                .extend(rules(DEFAULT_JSX_IMPORT_SOURCE)),
+            JsxRuntime::Default => {
+                result.jsx_package_credits.extend(
+                    rules(DEFAULT_JSX_IMPORT_SOURCE).into_iter().map(|rule| {
+                        super::registry::JsxPackageCreditRule {
+                            rule,
+                            plugin: "vitest".to_string(),
+                            config_path: config_path.to_path_buf(),
+                        }
+                    }),
+                );
+            }
             // A package runtime has no project file to reach, so it only
             // credits the package. A graph edge from test files alone would
             // also make a runtime dependency of the app look test-only.

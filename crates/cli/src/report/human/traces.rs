@@ -778,6 +778,10 @@ fn describe_tooling_credit(credit: &fallow_types::trace::ToolingCredit) -> Strin
             "Credited as the package behind the {plugin} virtual module {specifier}, which {} imports.",
             file.display()
         ),
+        ("jsx-runtime", Some(config), Some(file)) => format!(
+            "Credited as the automatic JSX runtime of {file}, selected by the {plugin} plugin in {}.",
+            config.display()
+        ),
         (reason, _, _) => format!("Credited as tooling ({reason})."),
     }
 }
@@ -1375,6 +1379,38 @@ mod tests {
         assert!(rendered.contains(
             "Credited as the package behind the sveltekit virtual module $app/state, which src/routes/+page.svelte imports."
         ));
+    }
+
+    #[test]
+    fn dependency_trace_explains_an_automatic_jsx_runtime_credit() {
+        let mut trace = DependencyTrace {
+            package_name: "react".to_string(),
+            imported_by: Vec::new(),
+            type_only_imported_by: Vec::new(),
+            used_in_scripts: false,
+            is_used: false,
+            import_count: 0,
+            peer_of: Vec::new(),
+            sources: Vec::new(),
+            tooling_credit: None,
+            unused_in: Vec::new(),
+            usage: None,
+        };
+        trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
+            reason: "jsx-runtime".to_string(),
+            plugin: Some("typescript".to_string()),
+            config: Some(PathBuf::from("tsconfig.json")),
+            reference: Some("src/Button.tsx".to_string()),
+        }));
+
+        let rendered = plain(&build_dependency_trace_human_lines(&trace));
+
+        assert!(
+            rendered.contains(
+                "Credited as the automatic JSX runtime of src/Button.tsx, selected by the typescript plugin in tsconfig.json."
+            ),
+            "{rendered}"
+        );
     }
 
     #[test]

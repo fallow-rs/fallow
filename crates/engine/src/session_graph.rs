@@ -143,7 +143,7 @@ pub fn discover_entry_points_and_graph(
     let provenance = |entry_points: &core_backend::DeadCodeEntryPoints| {
         prelude.trace_provenance(modules, retain_traces, entry_points)
     };
-    if config.no_cache {
+    let mut out = if config.no_cache {
         let entry_side = || {
             let entry_points = core_backend::discover_dead_code_entry_points(prelude);
             let trace_provenance = provenance(&entry_points);
@@ -161,30 +161,37 @@ pub fn discover_entry_points_and_graph(
             &entry_points,
             modules,
         );
-        return Ok(EntryPointsAndGraph {
+        EntryPointsAndGraph {
             entry_points,
             trace_provenance,
             resolved,
             graph,
             graph_cache_rejection: None,
-        });
-    }
-
-    let entry_points = core_backend::discover_dead_code_entry_points(prelude);
-    stopped("import resolution and graph construction")?;
-    // The trace provenance reads only the prelude, the modules and the entry
-    // points, so it runs beside the import resolution.
-    let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
-        || provenance(&entry_points),
-        || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+        }
+    } else {
+        let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+        stopped("import resolution and graph construction")?;
+        // The trace provenance reads only the prelude, the modules and the entry
+        // points, so it runs beside the import resolution.
+        let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
+            || provenance(&entry_points),
+            || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+        );
+        EntryPointsAndGraph {
+            trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
+            entry_points,
+            resolved,
+            graph,
+            graph_cache_rejection,
+        }
+    };
+    prelude.push_jsx_runtime_trace_credits(
+        &mut out.trace_provenance,
+        modules,
+        &out.entry_points,
+        &out.resolved.project.modules,
     );
-    Ok(EntryPointsAndGraph {
-        trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
-        entry_points,
-        resolved,
-        graph,
-        graph_cache_rejection,
-    })
+    Ok(out)
 }
 
 /// The content hash of each parsed file, by path.

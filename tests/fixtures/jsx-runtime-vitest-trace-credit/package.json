@@ -1,0 +1,9 @@
+{
+  "name": "jsx-runtime-vitest-trace-credit",
+  "private": true,
+  "devDependencies": {
+    "left-pad": "^1.3.0",
+    "react": "^19.0.0",
+    "vitest": "^3.0.0"
+  }
+}

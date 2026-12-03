@@ -159,6 +159,23 @@ impl DeadCodeBackendPrelude<'_> {
         provenance
     }
 
+    /// Record automatic JSX runtime credits using the same production
+    /// exclusion set as the unused-dependency report (issue #5738).
+    pub fn push_jsx_runtime_trace_credits(
+        &self,
+        provenance: &mut fallow_types::trace::TraceProvenance,
+        modules: &[fallow_types::extract::ModuleInfo],
+        entry_points: &DeadCodeEntryPoints,
+        resolved: &[fallow_graph::resolve::ResolvedModule],
+    ) {
+        self.inner.push_jsx_runtime_trace_credits(
+            provenance,
+            modules,
+            &entry_points.inner,
+            resolved,
+        );
+    }
+
     /// The plugin stage's result, as the analysis sees it.
     pub fn plugin_result(&self) -> BackendAggregatedPluginResult {
         BackendAggregatedPluginResult::from_core(self.inner.plugin_result().clone())
