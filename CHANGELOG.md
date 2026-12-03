@@ -240,7 +240,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
-- **The first health run on a blobless partial clone no longer stalls in the git churn step.** In a clone that `git clone --filter=blob:none` made, `git log --numstat` fetched the missing file contents of each commit in a separate network request. Fallow now fetches all missing file contents of the churn window in one request before the walk. On a clone of a public library with 109 commits in the window, the churn step took 72 seconds before this change. A full clone runs no extra git process. (Closes [#5623](https://github.com/fallow-rs/fallow/issues/5623))
+- **The first health run on a blobless partial clone no longer stalls in the git churn step.** In a clone that `git clone --filter=blob:none` made, `git log --numstat` fetched the missing file contents of each commit in a separate network request. Fallow now fetches all missing file contents of the churn window in one request before the walk. On a fresh blobless clone of a public library, the churn step dropped from 102.7 s to about 1.0 s across three fresh clones, and the full run dropped from 103.0 s to 1.6 to 1.8 s. A full clone runs no extra git process. (Closes [#5623](https://github.com/fallow-rs/fallow/issues/5623))
 
 - **The analyze stage of `fallow dead-code` is faster in monorepos with many workspaces.** Several steps tested each file or import against each workspace root. Now they test the cheap condition first, such as the file name or the import specifier, and the JSX runtime credits and the public-package hints run in parallel. The findings do not change.
   (Refs [#5624](https://github.com/fallow-rs/fallow/issues/5624))
@@ -267,6 +267,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which entries hold the facts, so a later `fallow security` run parses only
   the files whose entry lacks them. The output does not change.
   (Closes [#5675](https://github.com/fallow-rs/fallow/issues/5675))
+
+- **Shared plugin glob sets cut monorepo peak heap by more than half.**
+  Workspaces with identical plugin globs now share one compiled glob set.
+  Matched rules test only excludes instead of compiling a second include
+  regex. On a public monorepo with 205 workspaces and 2,813 source files,
+  regex and glob state fell from 109.3 MB to 10.2 MB (`dhat`). Peak heap
+  dropped from 169.3 MB to 96.6 MB (down from 197.4 MB before #5678 and
+  #5679 together), and peak RSS dropped from 298.3 MB to 229.6 MB (down from
+  328.5 MB). The findings do not change.
+  (Closes [#5676](https://github.com/fallow-rs/fallow/issues/5676))
+
+- **Follow-up monorepo work trims another ~55 ms from `fallow dead-code`.**
+  Fallow now reads each workspace manifest and shared `tsconfig.json` once
+  per pass and shares one peer-dependency lookup cache across workspaces. It
+  also overlaps entry-point discovery with import resolution, runs script
+  analysis beside plugin detection, resolves root plugin configs in one
+  parallel pool job, and stops manifest walks at visited directories. On the
+  same 205-workspace monorepo, this cut about 55 ms of wall time, including
+  about 37 ms in plugin detection across 20 interleaved rounds. The findings
+  do not change.
+  (Closes [#5699](https://github.com/fallow-rs/fallow/issues/5699), [#5701](https://github.com/fallow-rs/fallow/issues/5701), [#5710](https://github.com/fallow-rs/fallow/issues/5710))
 
 ## [3.52.0] - 2026-12-01
 
