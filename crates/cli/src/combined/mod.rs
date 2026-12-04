@@ -460,11 +460,14 @@ fn run_combined_check_and_dupes(
                 let walked = runnable(opts, PlannedAnalysis::DeadCode)
                     .map(|dead_code| dead_code.walk_files());
                 let files = walked.as_ref().map(|walked| walked.files().to_vec());
-                *dupes_result = run_combined_dupes(opts, files)?;
+                // The dead-code pass runs even when the duplication pass
+                // fails, so it saves its baseline, and its error wins.
+                let dupes_res = run_combined_dupes(opts, files);
                 if let Ok(mut slot) = walked_files.lock() {
                     *slot = walked;
                 }
                 *check_result = Some(crate::check::execute_check(check_opts)?);
+                *dupes_result = dupes_res?;
             }
             CheckDupesSchedule::Concurrent => {
                 let (check_res, dupes_res) = rayon::join(
