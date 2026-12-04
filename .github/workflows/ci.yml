@@ -389,7 +389,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/workflow-policy.test.mjs'
             viz:
-              - 'viz-frontend/**'
+              - 'tools/viz-frontend/**'
               - 'crates/cli/viz-assets/**'
             # `mutation-runner` gates the companion tests at the declared
             # runtime floors. The floors live in the protocol file.
@@ -1954,13 +1954,13 @@ jobs:
         with:
           node-version: '26'
       - run: npm ci --ignore-scripts
-        working-directory: viz-frontend
+        working-directory: tools/viz-frontend
       - run: npm run lint
-        working-directory: viz-frontend
+        working-directory: tools/viz-frontend
       - run: npm run test
-        working-directory: viz-frontend
+        working-directory: tools/viz-frontend
       - run: npm run build
-        working-directory: viz-frontend
+        working-directory: tools/viz-frontend
       - name: Bundle drift
         run: git diff --exit-code crates/cli/viz-assets
 

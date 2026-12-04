@@ -5,7 +5,7 @@
 //! The command is read-only: it runs one engine-owned project analysis
 //! (dead code + duplication + complexity, graph retained) and embeds the
 //! typed [`fallow_engine::viz::VizData`] payload into an HTML shell that
-//! carries the prebuilt `viz-frontend/` bundle inline. No server, no
+//! carries the prebuilt `tools/viz-frontend/` bundle inline. No server, no
 //! external assets.
 
 use std::fmt::Write;
@@ -39,7 +39,7 @@ use crate::runtime_support::{LoadConfigArgs, load_config};
 const VIZ_JS: &str = include_str!("../../viz-assets/viz.js");
 const VIZ_CSS: &str = include_str!("../../viz-assets/viz.css");
 /// Page frame that shows before the script runs. The source is
-/// `viz-frontend/src/shell.html`, next to the code that replaces it.
+/// `tools/viz-frontend/src/shell.html`, next to the code that replaces it.
 const VIZ_SHELL: &str = include_str!("../../viz-assets/shell.html");
 /// The token in [`VIZ_SHELL`] that takes the escaped project name.
 const SHELL_ROOT_PLACEHOLDER: &str = "__FALLOW_ROOT__";

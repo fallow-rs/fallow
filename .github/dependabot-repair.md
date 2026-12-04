@@ -19,7 +19,7 @@ file adds what is specific to fallow.
 | Directory | Command |
 | --- | --- |
 | Root | `npx -y pnpm@11.25.0 install --frozen-lockfile --ignore-scripts` |
-| `viz-frontend/` | `npm ci --ignore-scripts`, then `npm run build` |
+| `tools/viz-frontend/` | `npm ci --ignore-scripts`, then `npm run build` |
 | `editors/vscode/` | `corepack enable`, then `pnpm install --frozen-lockfile --ignore-scripts` |
 | `crates/napi/` | `npm ci --omit=optional --ignore-scripts` |
 | `tools/type-aware-sidecar/` | `npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts` |
@@ -38,7 +38,7 @@ These causes repeat. Check them first.
 | `JS Lint and Format` or `npm Package` on `@tanstack/intent` | The root `package.json` and `npm/fallow/package.json` must pin the same version, and `scripts/workflow-policy.test.mjs` asserts it. | Bump both manifests. Update the root lockfile. Update the version literals in the test. |
 | `JS Lint and Format` on `ovsx` or `@vscode/vsce` | `.github/publishers/open-vsx` and `.github/publishers/marketplace` must pin the same version as `editors/vscode/package.json`, and `scripts/workflow-policy.test.mjs` asserts it. | Bump the publisher `package.json`. Run `npx -y npm@11 install --package-lock-only --ignore-scripts` in that directory. Run `node --test scripts/workflow-policy.test.mjs`. |
 | `Cargo Deny` with duplicate `oxc_*` crates after an oxc update | `oxc_coverage_instrument` depends on the previous oxc minor. | Report "not fixed". A release of `fallow-rs/oxc-coverage` on the new oxc must come first. |
-| `Viz frontend` with `git diff --exit-code crates/cli/viz-assets` | A bundler update, or a repair that edits `viz-frontend/src/`, changes the committed viz bundle. | Run the `viz-frontend/` install and build. Commit `crates/cli/viz-assets/` in the same commit as the source edit. |
+| `Viz frontend` with `git diff --exit-code crates/cli/viz-assets` | A bundler update, or a repair that edits `tools/viz-frontend/src/`, changes the committed viz bundle. | Run the `tools/viz-frontend/` install and build. Commit `crates/cli/viz-assets/` in the same commit as the source edit. |
 | `Check (1/3)` on the coverage producer corpus | `tests/coverage-producer-corpus/manifest.json` pins the producer dependency graph by digest. | Run `npm run refresh:coverage-producers`. Commit only version and digest changes. If `node_pin` changes, revert that line. |
 | Runtime lock digest check in `tests/semantic-clone-corpus` | The corpus evidence pins the model runtime. New evidence changes similarity values, and a maintainer must review that shift. | Report "not fixed" with the failing case names. |
 | `npm ci` fails with `Missing: <package> from lock file` | Dependabot pruned a nested lockfile entry. | Regenerate that lockfile. The diff must contain only version, resolved and integrity lines. |

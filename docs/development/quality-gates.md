@@ -1094,7 +1094,7 @@ The required CI job stays present on every pull request. Its
 diff, including deleted paths and both sides of renames. Analysis can skip
 only when every change is known prose (`docs/**/*.md`, `changelog.d/*.md`
 and the root contributor documents listed in the script), or JavaScript,
-TypeScript, CSS or HTML source under `npm/`, `editors/`, `viz-frontend/`,
+TypeScript, CSS or HTML source under `npm/`, `editors/`, `tools/viz-frontend/`,
 `tools/`, `examples/` or `benchmarks/`.
 
 All other paths run analysis, including Rust source anywhere, crate and fuzz

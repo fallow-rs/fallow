@@ -12,7 +12,7 @@ const ROOT_PROSE = new Set([
 ]);
 const PROSE_PATH = /^(?:docs|changelog\.d)\/.+\.md$/u;
 const FRONTEND_SOURCE =
-  /^(?:npm|editors|viz-frontend|tools|examples|benchmarks)\/.+\.(?:[cm]?[jt]s|[jt]sx|css|html)$/u;
+  /^(?:npm|editors|tools|examples|benchmarks)\/.+\.(?:[cm]?[jt]s|[jt]sx|css|html)$/u;
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/u;
 const CHANGE_STATUS = new Set(["A", "M", "D"]);
 
