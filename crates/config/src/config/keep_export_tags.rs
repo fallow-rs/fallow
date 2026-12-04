@@ -7,17 +7,17 @@ use fallow_types::extract::VisibilityTag;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// A JSDoc visibility tag that can keep an export out of `unused-export`.
+/// JSDoc visibility tag that exempts an export from `unused-export`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeepExportTag {
-    /// `@public`, and also `@api public`.
+    /// Matches `@public` and `@api public`.
     Public,
-    /// `@internal`.
+    /// Matches `@internal`.
     Internal,
-    /// `@alpha`.
+    /// Matches `@alpha`.
     Alpha,
-    /// `@beta`.
+    /// Matches `@beta`.
     Beta,
 }
 
@@ -87,11 +87,11 @@ impl fmt::Display for KeepExportTag {
     }
 }
 
-/// Value of the `keepExportTags` config key.
+/// JSDoc visibility tags that exempt an export from `unused-export` findings.
 ///
-/// The default lists all four tags, so a tagged export never gets an
-/// `unused-export` finding. `["public"]` makes fallow check `@internal`,
-/// `@alpha` and `@beta` exports like untagged exports.
+/// By default, all four tags (`public`, `internal`, `alpha`, `beta`) are kept,
+/// so tagged exports are never reported as unused. Setting `["public"]` checks
+/// `@internal`, `@alpha`, and `@beta` exports the same way as untagged exports.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
 #[serde(transparent)]
 pub struct KeepExportTags(Vec<KeepExportTag>);

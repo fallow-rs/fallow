@@ -35,16 +35,19 @@ where
     Ok(value)
 }
 
-/// Project-owned tuning for the explicit `fallow similar-code` workflow.
+/// Project settings for `fallow similar-code`.
 ///
-/// Provider identity, executable discovery, model setup, credentials, and
-/// consent are intentionally absent. Project configuration cannot select code
-/// destinations or authorize model downloads.
+/// Provider selection, executable discovery, model setup, credentials, and
+/// consent are intentionally excluded: the config file cannot choose external
+/// endpoints or authorize model downloads.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SimilarCodeConfig {
-    /// Minimum model-specific cosine similarity retained as an unverified
-    /// candidate. It is not a probability or refactor-safety verdict.
+    /// Minimum cosine similarity (0 to 1) required to report a pair as an
+    /// unverified candidate. Defaults to `0.80`.
+    ///
+    /// Scores are model-specific and are neither probabilities nor guarantees
+    /// that two functions can be merged safely.
     #[serde(
         default = "default_threshold",
         deserialize_with = "deserialize_threshold"
@@ -52,7 +55,8 @@ pub struct SimilarCodeConfig {
     #[schemars(range(min = 0.0, max = 1.0))]
     pub threshold: f64,
 
-    /// Minimum source line count for a function to enter model inference.
+    /// Minimum number of source lines a function must have to be included in
+    /// similarity analysis. Must be at least `1`. Defaults to `3`.
     #[serde(
         default = "default_min_lines",
         deserialize_with = "deserialize_min_lines"
@@ -60,9 +64,11 @@ pub struct SimilarCodeConfig {
     #[schemars(range(min = 1))]
     pub min_lines: usize,
 
-    /// Additional project-root-relative globs excluded only from similar-code
-    /// extraction. Global `ignorePatterns` remain authoritative first.
-    /// A single `*` stays within one path segment; use `**` to match across directories.
+    /// Extra project-root-relative globs excluded from similar-code analysis
+    /// only. Global `ignorePatterns` still apply first.
+    ///
+    /// A single `*` matches within one path segment; use `**` to match across
+    /// directories.
     #[serde(default)]
     pub ignore: Vec<String>,
 }

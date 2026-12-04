@@ -31,23 +31,23 @@ const MAX_CANDIDATE_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum SimilarCodeSubcommand {
-    /// Show the readiness of the similar-code companion and the pinned model without reading project source.
+    /// Check whether similar-code discovery and the pinned local model are ready without reading project source.
     Status,
     /// Download and verify the pinned local model after explicit confirmation.
     Setup {
-        /// Confirm this is local setup for the first-party pinned model.
+        /// Confirm local setup of the pinned model.
         #[arg(long, required = true)]
         local: bool,
-        /// Confirm non-interactively. Required when stdin is not a terminal.
+        /// Confirm without prompting. Required if stdin is not a terminal.
         #[arg(long)]
         yes: bool,
     },
-    /// Reproduce and inspect one unverified candidate with bounded source evidence.
+    /// Inspect an unverified candidate with source excerpts for both functions.
     Inspect {
-        /// Snapshot-stable candidate identity from `fallow similar-code`.
+        /// Candidate ID from `fallow similar-code`.
         #[arg(value_name = "CANDIDATE_ID")]
         candidate_id: String,
-        /// Raw discovery JSON containing the selected candidate.
+        /// JSON output file from `fallow similar-code --format json` containing the candidate.
         #[arg(
             long,
             value_name = "PATH",
@@ -55,23 +55,23 @@ pub enum SimilarCodeSubcommand {
             conflicts_with = "candidate_snapshot_stdin"
         )]
         candidates: Option<PathBuf>,
-        /// Internal filesystem-free handoff used by the standalone MCP tool.
+        /// Internal stdin handoff used by the MCP tool.
         #[arg(long, hide = true)]
         candidate_snapshot_stdin: bool,
     },
-    /// Join candidate JSON with a separate human or agent verdict document.
+    /// Combine candidate JSON with a human or coding-agent verdict file.
     Review {
-        /// Raw `fallow similar-code --format json` document.
+        /// JSON output file from `fallow similar-code --format json`.
         #[arg(long, value_name = "PATH")]
         candidates: PathBuf,
-        /// Versioned verdict JSON document.
+        /// Verdict JSON file to match against the candidates.
         #[arg(long, value_name = "PATH")]
         verdicts: PathBuf,
-        /// Fail closed unless every candidate receives a safely matched verdict.
+        /// Exit with an error if any candidate has no matching verdict.
         #[arg(long)]
         require_verdict_for_each_candidate: bool,
     },
-    /// Manage the user-local, project-namespaced vector cache. Model artifacts are unaffected.
+    /// Manage the per-project vector cache without touching downloaded model files.
     Cache {
         #[command(subcommand)]
         subcommand: SimilarCodeCacheSubcommand,
@@ -80,9 +80,9 @@ pub enum SimilarCodeSubcommand {
 
 #[derive(Subcommand)]
 pub enum SimilarCodeCacheSubcommand {
-    /// Remove cached vectors after explicit confirmation.
+    /// Delete cached vectors for this project (requires `--yes`).
     Clear {
-        /// Confirm deletion of derived vectors.
+        /// Confirm deleting the cached vectors.
         #[arg(long)]
         yes: bool,
     },

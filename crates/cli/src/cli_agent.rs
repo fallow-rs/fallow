@@ -8,39 +8,31 @@ use crate::agent_install::{
 
 #[derive(clap::Subcommand)]
 pub enum AgentCli {
-    /// Wire fallow into the coding-agent harnesses used by this project in
-    /// one pass: the `AGENTS.md` task map (plus a `CLAUDE.md` import for
-    /// Claude Code), the fallow skills, the MCP server registration, and the
-    /// commit/push gate. Every file or block is marked so `status` can report
-    /// it and `uninstall` removes exactly that content. Re-running is
-    /// byte-stable. Without `--harness` the harnesses are detected from the
-    /// project, the home directory, and the session environment; when nothing
-    /// is detected only harness-neutral files are written.
+    /// Set up fallow for the coding agents used in this project: the `AGENTS.md` task map (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.
+    ///
+    /// Fallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.
     Install {
-        /// Harness to wire; repeatable. Defaults to `auto`.
+        /// Coding agent to set up (repeatable). Defaults to `auto`.
         #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
         harness: Vec<HarnessArg>,
 
-        /// Write user-scoped files (skill and MCP config under $HOME) instead
-        /// of project files. The `AGENTS.md` guide is project-only and is
-        /// skipped under this flag.
+        /// Write user-scoped skill and MCP files under `$HOME` instead of project files. Skips the project-only `AGENTS.md` guide.
         #[arg(long, help_heading = "Scope")]
         user: bool,
 
-        /// Skip a step; repeatable.
+        /// Skip a setup step (repeatable).
         #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
         without: Vec<Step>,
 
-        /// Print the plan without touching the filesystem.
+        /// Print planned changes without writing files.
         #[arg(long, help_heading = "Run")]
         dry_run: bool,
 
-        /// Replace skills, hook scripts, or config files fallow did not write.
+        /// Overwrite skills, hook scripts, or config files that fallow did not write.
         #[arg(long, help_heading = "Run")]
         force: bool,
 
-        /// Pre-approve the project-scoped MCP server for yourself by listing it
-        /// in `.claude/settings.local.json` (Claude Code asks otherwise).
+        /// Pre-approve the project MCP server in `.claude/settings.local.json` so Claude Code does not prompt.
         #[arg(long, help_heading = "Scope")]
         approve: bool,
 
@@ -48,39 +40,35 @@ pub enum AgentCli {
         #[arg(long, help_heading = "Scope")]
         gitignore_claude: bool,
 
-        /// Write strict mode into the gate script: the gate then blocks a git
-        /// commit or push when it cannot run the audit. Commit the script to
-        /// turn on strict mode for each user of the repository. A reinstall
-        /// without this flag keeps the value of the script. With `--user`,
-        /// strict mode applies to each repository that the user gate audits.
+        /// Enable strict mode in the commit gate script so it blocks `git commit` and `git push` if the audit cannot run. Reinstalling without this flag keeps the script's current setting.
+        ///
+        /// Commit the script to enable strict mode for everyone in the repository. With `--user`, strict mode applies to every repository audited by the user hook.
         #[arg(long, help_heading = "Gates", conflicts_with = "no_strict")]
         strict: bool,
 
-        /// Turn off the strict mode that `--strict` wrote into the gate script.
+        /// Disable strict mode in the commit gate script.
         #[arg(long, help_heading = "Gates")]
         no_strict: bool,
     },
 
-    /// Show which agent surfaces are installed, stale, absent, or foreign.
+    /// Show whether coding-agent files and hooks are installed, stale, absent, or foreign.
     Status,
 
-    /// Remove every fallow-managed agent surface. Files fallow authored whole
-    /// are deleted only while they still match what fallow wrote; otherwise
-    /// only the managed blocks are removed.
+    /// Remove fallow-managed coding-agent files, skills, MCP entries, and hooks. Deletes fallow-created files only if unmodified, and removes only managed blocks from shared files.
     Uninstall {
-        /// Harness to unwire; repeatable. Defaults to `auto`.
+        /// Coding agent to remove (repeatable). Defaults to `auto`.
         #[arg(long, value_enum, value_delimiter = ',')]
         harness: Vec<HarnessArg>,
 
-        /// Remove user-scoped files under $HOME instead of project files.
+        /// Remove user-scoped files under `$HOME` instead of project files.
         #[arg(long)]
         user: bool,
 
-        /// Print what would be removed without touching the filesystem.
+        /// Print what would be removed without deleting files.
         #[arg(long)]
         dry_run: bool,
 
-        /// Also remove skills and hook scripts fallow did not write.
+        /// Also remove skills and hook scripts that fallow did not write.
         #[arg(long)]
         force: bool,
     },

@@ -45,13 +45,13 @@ impl HealthSeverityCli {
 /// schema details into clap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum EmailModeArg {
-    /// Show full email addresses as recorded in git history.
+    /// Show full email addresses from git history.
     Raw,
-    /// Show local-part only (default). Unwraps GitHub-style noreply prefixes.
+    /// Show only the email local part (default), unwrapping GitHub noreply prefixes.
     Handle,
     /// Show stable non-cryptographic pseudonyms (`xxh3:<hex>`).
     Anonymized,
-    /// Legacy spelling for anonymized output.
+    /// Alias for `anonymized`.
     #[value(hide = true)]
     Hash,
 }

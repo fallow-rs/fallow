@@ -105,30 +105,38 @@ const fn default_min_corpus_size_for_token_cache() -> usize {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicatesConfig {
-    /// Whether duplication detection is enabled. `false` turns off each duplication analysis that a command runs by default: the duplication analysis of the bare `fallow` command, the duplication sub-analysis of `fallow audit`, and the duplication measure and penalty of the health score. A command line that names the analysis still runs it: `--only dupes`, `--include-dupes`, `audit.dupes: true` and the `fallow dupes` command.
+    /// Enable duplication detection by default (default: `true`).
+    ///
+    /// Setting `false` skips duplication analysis whenever a command would run
+    /// it automatically: bare `fallow`, `fallow audit`, and the duplication
+    /// metric and penalty in the health score. Explicit requests still run it:
+    /// `fallow dupes`, `--only dupes`, `--include-dupes`, and
+    /// `audit.dupes: true`.
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Detection mode: strict, mild, weak, or semantic.
+    /// Token normalization mode: `strict`, `mild` (default), `weak`, or
+    /// `semantic`.
     #[serde(default)]
     pub mode: DetectionMode,
 
-    /// Detect structurally similar function bodies with small edits.
+    /// Detect structurally similar function bodies with small edits (default:
+    /// `false`).
     #[serde(default)]
     pub near: bool,
 
-    /// Minimum number of tokens for a clone.
+    /// Minimum number of tokens required to report a clone group (default:
+    /// `50`).
     #[serde(default = "default_min_tokens")]
     pub min_tokens: usize,
 
-    /// Minimum number of lines for a clone.
+    /// Minimum number of lines required to report a clone group (default: `5`).
     #[serde(default = "default_min_lines")]
     pub min_lines: usize,
 
-    /// Minimum number of occurrences (instances of the same clone) before a
-    /// group is reported. Defaults to 2 (every duplicated pair is reported).
-    /// Raise this to focus on widespread copy-paste worth refactoring and skip
-    /// context-sensitive pairs.
+    /// Minimum number of instances required before a clone group is reported
+    /// (default: `2`, minimum: `2`). Raise this to focus on widespread
+    /// duplication worth refactoring and skip isolated pairs.
     #[serde(
         default = "default_min_occurrences",
         deserialize_with = "deserialize_min_occurrences"
@@ -136,89 +144,91 @@ pub struct DuplicatesConfig {
     #[schemars(range(min = 2))]
     pub min_occurrences: usize,
 
-    /// Maximum allowed duplication percentage. The default `0` turns the
-    /// percentage gate off: it is not zero tolerance. To fail when fallow
-    /// finds any clone group, use `--fail-on-issues`.
+    /// Maximum allowed duplication percentage before the gate fails. The
+    /// default `0` disables the percentage gate rather than enforcing zero
+    /// tolerance. To fail if fallow finds any clone group, use
+    /// `--fail-on-issues`.
     #[serde(default)]
     pub threshold: f64,
 
-    /// Additional ignore patterns for duplication analysis.
-    /// A single `*` stays within one path segment; use `**` to match across directories.
+    /// Additional glob patterns to exclude from duplication analysis. A single
+    /// `*` matches within one path segment; use `**` to match across
+    /// directories.
     #[serde(default)]
     pub ignore: Vec<String>,
 
-    /// Reviewed clone groups to omit from duplication results.
+    /// Reviewed clone groups to hide from duplication results.
     ///
-    /// Each entry is `<fingerprint>:<instance_count>`, for example
-    /// `dup:6f12ab34:2`. A content or occurrence-count change produces a new key
-    /// and makes the group reportable again.
+    /// Each entry has the form `<fingerprint>:<instance_count>`, for example
+    /// `dup:6f12ab34:2`. If the duplicated code or its instance count changes,
+    /// its key changes and the clone group is reported again.
     #[serde(default, deserialize_with = "deserialize_ignored_clones")]
     #[schemars(inner(regex(
         pattern = r"^dup:(?:[0-9a-f]{8}|[0-9a-f]{16}(?:-r?[1-9][0-9]*)?):(?:[2-9]|[1-9][0-9]+)$"
     )))]
     pub ignored_clones: Vec<String>,
 
-    /// Merge the built-in ignore patterns with `ignore`. The patterns cover
-    /// generated framework and tool output (`**/.next/**`, `**/.nuxt/**`,
-    /// `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`,
-    /// `**/.vite/**`, `**/.cache/**`, `**/out/**`, `**/storybook-static/**`)
-    /// and test and mock files (`**/*.test.*`, `**/*.spec.*`,
-    /// `**/__tests__/**`, `**/__mocks__/**`).
+    /// Merge built-in ignore patterns with `ignore` (default: `true`).
     ///
-    /// Set to `false` to use only the user-provided `ignore` list.
+    /// Built-in patterns exclude generated build output (`**/.next/**`,
+    /// `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,
+    /// `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,
+    /// `**/storybook-static/**`) and test or mock files (`**/*.test.*`,
+    /// `**/*.spec.*`, `**/__tests__/**`, `**/__mocks__/**`). Set to `false` to
+    /// use only the patterns in `ignore`.
     #[serde(default = "default_true")]
     pub ignore_defaults: bool,
 
-    /// Only report cross-directory duplicates.
+    /// Report only clone groups that span multiple directories (default:
+    /// `false`).
     #[serde(default)]
     pub skip_local: bool,
 
-    /// Omit clone instances whose file path is a symlink, or lies under a
-    /// symlinked directory, inside the project root.
+    /// Exclude instances whose file path is a symlink, or lies under a
+    /// symlinked directory, inside the project root (default: `false`).
     ///
-    /// Defaults to `false`: symlinked instances stay in the report and carry
-    /// `is_symlink: true` in JSON output. Set to `true` to report only
-    /// duplication between real files. A clone group with fewer than two
-    /// remaining instances is not reported. Symlinked files also leave the
-    /// corpus, so `stats` (files, lines, tokens and the duplication
-    /// percentage that `threshold` checks) count only real files.
+    /// When `false`, symlinked instances remain in the report with
+    /// `is_symlink: true` in JSON output. Set to `true` to report duplication
+    /// only between real files; any clone group left with fewer than two
+    /// instances is dropped, and `stats` (file, line, and token counts, plus
+    /// the duplication percentage checked by `threshold`) count only real
+    /// files.
     #[serde(default)]
     pub ignore_symlinks: bool,
 
-    /// Enable cross-language clone detection by stripping type annotations.
+    /// Strip TypeScript type annotations so fallow can detect clone groups
+    /// across `.ts` and `.js` files (default: `false`).
     ///
-    /// When enabled, TypeScript type annotations (parameter types, return types,
-    /// generics, interfaces, type aliases) are stripped from the token stream,
-    /// allowing detection of clones between `.ts` and `.js` files.
+    /// When `true`, fallow removes parameter types, return types, generics,
+    /// interfaces, and type aliases from the token stream before matching.
     #[serde(default)]
     pub cross_language: bool,
 
-    /// Exclude module-wiring declarations from clone detection.
+    /// Exclude import and re-export declarations from duplication detection
+    /// (default: `true`).
     ///
-    /// Defaults to `true`: token-identical module wiring is a structural
-    /// property of well-formatted code, not copy-paste, so it should not
-    /// surface as clone groups. Set to `false` to count module wiring again.
-    /// When enabled, ES imports, re-export declarations, and top-level static
-    /// CommonJS `require("...")` binding declarations are stripped from the
-    /// token stream before clone detection. Dynamic imports, side-effect
-    /// `require()` calls, nested `require()` calls, dynamic require arguments,
-    /// and mixed declarations are still counted.
+    /// When `true`, fallow strips ES imports, re-export declarations, and
+    /// top-level static CommonJS `require("...")` binding declarations from the
+    /// token stream so matching import blocks are not reported as clone groups.
+    /// Dynamic imports, side-effect or nested `require()` calls, dynamic
+    /// `require()` arguments, and mixed declarations are still analyzed. Set to
+    /// `false` to include all import declarations.
     #[serde(default = "default_true")]
     pub ignore_imports: bool,
 
-    /// Fine-grained normalization overrides on top of the detection mode.
+    /// Fine-grained token normalization overrides applied on top of `mode`.
     #[serde(default)]
     pub normalization: NormalizationConfig,
 
-    /// Minimum tokenized file count before focused duplicate analysis prefilters
-    /// unchanged files with k-token shingles.
+    /// Minimum number of tokenized files before focused duplication analysis
+    /// prefilters unchanged files using k-token shingles (default: `1024`).
     #[serde(default = "default_min_corpus_size_for_shingle_filter")]
     pub min_corpus_size_for_shingle_filter: usize,
 
     /// Minimum source file count before the persistent duplication token cache
-    /// activates. Below this threshold the cache load/save overhead exceeds the
-    /// tokenize savings, so the cache stays disabled even when not running with
-    /// `--no-cache`.
+    /// activates (default: `5000`). Below this threshold, loading and saving
+    /// the cache costs more than re-tokenizing, so the cache stays disabled
+    /// even without `--no-cache`.
     #[serde(default = "default_min_corpus_size_for_token_cache")]
     pub min_corpus_size_for_token_cache: usize,
 
@@ -296,34 +306,35 @@ impl Default for DuplicatesConfig {
     }
 }
 
-/// Fine-grained normalization overrides.
+/// Fine-grained token normalization overrides.
 ///
-/// Each option, when set to `Some(true)`, forces that normalization regardless of
-/// the detection mode. When set to `Some(false)`, it forces preservation. When
-/// `None`, the detection mode's default behavior applies.
+/// Setting an option to `true` enables that normalization regardless of `mode`.
+/// Setting it to `false` preserves those tokens. Leaving it unset uses the
+/// active `mode` default.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NormalizationConfig {
-    /// Blind all identifiers (variable names, function names, etc.) to the same hash.
-    /// Default in `semantic` mode.
+    /// Treat all identifiers (variable, function, and member names) as
+    /// identical. Enabled by default in `semantic` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_identifiers: Option<bool>,
 
-    /// Blind string literal values to the same hash.
-    /// Default in `weak` and `semantic` modes.
+    /// Treat all string literal values as identical. Enabled by default in
+    /// `weak` and `semantic` modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_string_values: Option<bool>,
 
-    /// Blind numeric literal values to the same hash.
-    /// Default in `semantic` mode.
+    /// Treat all numeric literal values as identical. Enabled by default in
+    /// `semantic` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_numeric_values: Option<bool>,
 
-    /// Require a one-to-one mapping between the identifier names of clone
-    /// instances. Takes effect only when `ignoreIdentifiers` is on: `a = b + c`
-    /// then matches `x = y + z`, but not `x = x + x`. A clone that breaks the
-    /// mapping keeps each maximal part that maps one-to-one.
-    /// Default: `false` in every mode.
+    /// Require a one-to-one mapping between identifier names across instances
+    /// of a clone group (default: `false` in every mode).
+    ///
+    /// Applies only if `ignoreIdentifiers` is active: `a = b + c` matches
+    /// `x = y + z`, but not `x = x + x`. If a match breaks the one-to-one
+    /// mapping, fallow splits it into the largest spans that preserve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consistent_identifiers: Option<bool>,
 }
@@ -363,24 +374,26 @@ impl ResolvedNormalization {
     }
 }
 
-/// Detection mode controlling how aggressively tokens are normalized.
+/// Token normalization mode for duplication detection.
 ///
-/// Since fallow uses AST-based tokenization (not lexer-based), whitespace and
-/// comments are inherently absent from the token stream. The `Strict` and `Mild`
-/// modes give the same result. `Weak` mode additionally blinds string
-/// literals. `Semantic` mode blinds all identifiers and literal values for
-/// Type-2 (renamed variable) clone detection.
+/// Because fallow tokenizes from the AST, whitespace and comments are always
+/// ignored, so `strict` and `mild` produce the same results. `weak` ignores
+/// string literal values. `semantic` ignores all identifiers and literal values
+/// to detect renamed-variable (Type-2) clone groups.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum DetectionMode {
-    /// All tokens preserved including identifier names and literal values (Type-1 only).
+    /// Preserve all tokens, including identifier names and literal values
+    /// (Type-1 exact matches only).
     Strict,
-    /// Default mode -- equivalent to strict for AST-based tokenization.
+    /// Default mode, equivalent to `strict` under AST-based tokenization.
     #[default]
     Mild,
-    /// Blind string literal values (structure-preserving).
+    /// Ignore string literal values while keeping identifiers and numeric
+    /// literals.
     Weak,
-    /// Blind all identifiers and literal values for structural (Type-2) detection.
+    /// Ignore all identifiers and literal values for Type-2 structural clone
+    /// detection.
     Semantic,
 }
 

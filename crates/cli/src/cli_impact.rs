@@ -9,25 +9,23 @@ use crate::telemetry;
 pub enum ImpactCli {
     /// Enable local Impact tracking for this project.
     Enable,
-    /// Disable Impact tracking (existing history is retained).
+    /// Disable Impact tracking for this project without deleting existing history.
     Disable,
-    /// Set the user-global default for new projects (on or off). A per-project
-    /// `enable`/`disable` always wins over this default.
+    /// Set the user-wide default for new projects (`on` or `off`). Per-project `enable` or `disable` overrides this default.
     Default {
-        /// `on` to record in every project by default, `off` to require an
-        /// explicit per-project `enable`.
+        /// Use `on` to record in every project by default, or `off` to require `fallow impact enable` per project.
         #[arg(value_enum)]
         state: ToggleState,
     },
-    /// Delete this project's stored history (or all projects with `--all`).
+    /// Delete stored Impact history for this project (or all projects with `--all`).
     Reset {
-        /// Delete every project's Impact history, not just this one.
+        /// Delete stored Impact history for every project.
         #[arg(long)]
         all: bool,
     },
     /// Show whether Impact tracking is enabled and how much history exists.
     Status,
-    /// Print one compact, path-free line for shell and editor status bars.
+    /// Print a compact, path-free summary line for shell and editor status bars.
     Statusline,
 }
 
@@ -42,9 +40,9 @@ pub enum ToggleState {
 pub enum ImpactSortCli {
     /// Most recently recorded project first (default).
     Recent,
-    /// Most findings resolved first.
+    /// Most resolved findings first.
     Resolved,
-    /// Most commits contained first.
+    /// Most contained commits first.
     Contained,
     /// Alphabetical by project label.
     Name,

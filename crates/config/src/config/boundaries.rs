@@ -143,16 +143,16 @@ impl std::error::Error for ZoneValidationError {}
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BoundaryPreset {
-    /// Layered architecture.
+    /// Classic layered architecture.
     Layered,
-    /// Hexagonal / ports-and-adapters.
+    /// Hexagonal (ports-and-adapters) architecture.
     Hexagonal,
     /// Feature-Sliced Design.
     FeatureSliced,
     /// Bulletproof React.
     Bulletproof,
-    /// One zone for each module folder; other zones import a module only
-    /// through its index file.
+    /// One zone per module folder, with imports from other zones restricted to
+    /// each module's index file.
     DeepModules,
 }
 
@@ -463,26 +463,27 @@ impl BoundaryPreset {
 #[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryConfig {
-    /// Optional built-in preset.
+    /// Optional built-in architecture preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<BoundaryPreset>,
-    /// Give the zones of the `bulletproof` and `feature-sliced` presets
-    /// their index files as public entry files (`publicFiles`). Other zones
-    /// must then import a feature or a slice through its index file. The
-    /// `deep-modules` preset always does this. Older fallow versions ignore
-    /// this key and report the preset without public entry files.
+    /// Set each zone's index file as its public entry file (`publicFiles`) for
+    /// the `bulletproof` and `feature-sliced` presets (default: `false`).
+    ///
+    /// If `true`, other zones must import a feature or slice through its index
+    /// file. The `deep-modules` preset always enforces this. Older fallow
+    /// versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub preset_public_files: bool,
     /// Zone definitions.
     #[serde(default)]
     pub zones: Vec<BoundaryZone>,
-    /// Zone import rules.
+    /// Import rules between zones.
     #[serde(default)]
     pub rules: Vec<BoundaryRule>,
-    /// Optional policy for files that match no zone.
+    /// Policy for source files that match no zone.
     #[serde(default, skip_serializing_if = "BoundaryCoverageConfig::is_default")]
     pub coverage: BoundaryCoverageConfig,
-    /// Optional forbidden-call policy for zoned files.
+    /// Forbidden-call policy for files assigned to a zone.
     #[serde(default, skip_serializing_if = "BoundaryCallsConfig::is_default")]
     pub calls: BoundaryCallsConfig,
 }
@@ -491,12 +492,14 @@ pub struct BoundaryConfig {
 #[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryCoverageConfig {
-    /// Report every analyzed source file that does not match any boundary
-    /// zone, also a file that no entry point reaches.
+    /// Report every analyzed source file that matches no boundary zone,
+    /// including unused files not reachable from any entry point (default:
+    /// `false`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_all_files: bool,
-    /// Glob patterns for files that may remain unmatched by any zone.
-    /// A single `*` stays within one path segment; use `**` to match across directories.
+    /// Glob patterns for files allowed to remain outside all zones. A single
+    /// `*` matches within one path segment; use `**` to match across
+    /// directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_unmatched: Vec<String>,
 }
@@ -507,8 +510,8 @@ impl BoundaryCoverageConfig {
     }
 }
 
-/// Boundary forbidden-call policy. Applies only to files classified into a
-/// zone; unzoned files are unrestricted, matching the import rules.
+/// Forbidden-call policy for zoned files. Applies only to files in a zone;
+/// unzoned files are unrestricted, matching import rules.
 #[derive(Debug, Default, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryCallsConfig {
@@ -529,21 +532,23 @@ impl BoundaryCallsConfig {
     }
 }
 
-/// One forbidden-call entry: files in zone `from` may not call callees
-/// matching `callee`.
+/// Forbidden-call rule banning matching callees inside a zone.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ForbiddenCallRule {
     /// Zone whose files may not make matching calls.
     pub from: String,
-    /// Forbidden callee pattern(s). A pattern matches `Date()` and `new Date()`. Matching is
-    /// segment-aware, not substring: `child_process.*` matches `child_process.exec` (and named
-    /// imports from `child_process` / `node:child_process`), `fetch` matches only `fetch`,
-    /// and a leading `*.` suffix-matches any object (`*.innerHTML`).
+    /// One or more forbidden callee patterns. Each pattern matches both direct
+    /// calls (`Date()`) and constructor calls (`new Date()`).
+    ///
+    /// Matching is segment-aware, not substring-based: `child_process.*`
+    /// matches `child_process.exec` (including named imports from
+    /// `child_process` or `node:child_process`), `fetch` matches only `fetch`,
+    /// and a leading `*.` matches that member on any object (`*.innerHTML`).
     pub callee: ForbiddenCallee,
 }
 
-/// One callee pattern or a list of patterns for a single `from` zone.
+/// Single callee pattern or list of patterns for a `from` zone.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ForbiddenCallee {
@@ -565,33 +570,33 @@ impl ForbiddenCallee {
     }
 }
 
-/// A zone grouping files by directory pattern.
+/// Boundary zone that groups files by path pattern.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryZone {
     /// Zone name.
     pub name: String,
-    /// Membership patterns.
-    /// A single `*` stays within one path segment; use `**` to match across directories.
+    /// Glob patterns for files belonging to this zone. A single `*` matches
+    /// within one path segment; use `**` to match across directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patterns: Vec<String>,
-    /// Directories whose children become zones.
+    /// Directories whose direct child directories become separate zones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_discover: Vec<String>,
-    /// Optional subtree scope.
+    /// Optional directory prefix scoping this zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
-    /// Globs of the public entry files of this zone.
+    /// Glob patterns for this zone's public entry files.
     ///
-    /// When the list is not empty, a file of another zone may import a file
-    /// of this zone only through a file that is in this zone and matches a
-    /// glob. The globs use the same base as `patterns`. On an `autoDiscover`
-    /// zone, each glob is relative to each discovered folder.
+    /// If non-empty, files in other zones may only import files in this zone
+    /// that match one of these globs. Patterns use the same base directory as
+    /// `patterns`. On an `autoDiscover` zone, each glob resolves relative to
+    /// each discovered child directory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_files: Vec<String>,
 }
 
-/// An import rule between zones.
+/// Import rule between boundary zones.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BoundaryRule {
@@ -600,7 +605,7 @@ pub struct BoundaryRule {
     /// Allowed target zones.
     #[serde(default)]
     pub allow: Vec<String>,
-    /// Allowed type-only targets.
+    /// Target zones allowed for type-only imports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow_type_only: Vec<String>,
 }

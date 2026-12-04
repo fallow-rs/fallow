@@ -40,20 +40,17 @@ impl JsonStyle {
 /// Global flags that change how the JSON document is written.
 #[derive(clap::Args, Clone, Copy, Debug, Default)]
 pub struct JsonPresentationArgs {
-    /// Indent JSON output for manual inspection. Requires the final output format to be JSON.
+    /// Indent JSON output for readability. Requires JSON output.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub pretty: bool,
 
-    /// Trim the JSON of dead-code, health and the combined report for agent context: leave out
-    /// empty arrays and zero dead-code summary counts, group workspace diagnostics, cap health
-    /// tables, and move repeated action text to `_meta.actions`. Other commands and other
-    /// output formats exit with code 2. Run without `--lean` for the full diagnostic list and
-    /// the complete tables.
+    /// Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output.
+    ///
+    /// Run without `--lean` for the full diagnostic list and uncapped tables.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub lean: bool,
 
-    /// With `--lean`, keep every row of the health tables (`hotspots`, `file_scores`,
-    /// `large_functions`).
+    /// With `--lean`, keep all rows in health tables (`hotspots`, `file_scores`, `large_functions`).
     #[arg(
         hide_short_help = true,
         long,
