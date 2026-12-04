@@ -6,30 +6,30 @@ use clap::Subcommand;
 
 #[derive(Clone, Subcommand)]
 pub enum TypeAwareCli {
-    /// Report the availability of the type-aware companion and its version compatibility without analysis.
+    /// Check whether type-aware analysis is installed and matches this Fallow version, without running analysis.
     Status,
-    /// Install the signed type-aware companion of this version into your user directory.
+    /// Install the signed type-aware analysis package for this Fallow version into your user directory.
     ///
-    /// For a binary that is not the npm install (Homebrew, `cargo install`, a
-    /// release archive). Asks Node for its platform, downloads the bundle from
-    /// the GitHub release, checks its signatures with the release keys, and
-    /// unpacks it. Honors HTTPS_PROXY, HTTP_PROXY, NO_PROXY and
-    /// FALLOW_CA_BUNDLE. The type-aware companion needs Node.js 20 or later on PATH.
+    /// Use this with non-npm installs (Homebrew, `cargo install`, or a release
+    /// archive). Fallow checks the Node.js platform, downloads the bundle from
+    /// the GitHub release, verifies its signatures against the release keys, and
+    /// unpacks it. Respects `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and
+    /// `FALLOW_CA_BUNDLE`. Requires Node.js 20 or later on `PATH`.
     Setup {
-        /// Confirm non-interactively. Required when stdin is not a terminal.
+        /// Skip the confirmation prompt. Required if stdin is not a terminal.
         #[arg(long)]
         yes: bool,
-        /// Install a bundle file of this version in place of a download. The
-        /// signatures must be next to it as `<file>.sig` and
-        /// `<file>.mldsa65.sig`.
+        /// Install from a local bundle file instead of downloading it. Matching
+        /// `<file>.sig` and `<file>.mldsa65.sig` signature files must be in the
+        /// same directory.
         #[arg(long, value_name = "FILE")]
         from: Option<PathBuf>,
     },
-    /// Remove the type-aware companions of other versions from the setup directory.
+    /// Remove type-aware analysis packages for other Fallow versions from the setup directory.
     ///
-    /// Keeps the type-aware companion that Fallow uses now.
+    /// Keeps the package matching the current Fallow binary.
     Cleanup {
-        /// Confirm non-interactively. Required when stdin is not a terminal.
+        /// Skip the confirmation prompt. Required if stdin is not a terminal.
         #[arg(long)]
         yes: bool,
     },

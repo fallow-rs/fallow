@@ -148,12 +148,11 @@ export type AuditVerdict = ("pass" | "warn" | "fail")
  */
 export type ElapsedMs = number
 /**
- * Value of `audit.gate`: which findings drive the `fallow audit` verdict.
+ * Value of `audit.gate`: which findings determine the `fallow audit` verdict.
  */
 export type AuditGate = ("new-only" | "all")
 /**
- * Value of `audit.worsened`: how a worsened complexity finding affects the
- * `fallow audit` verdict.
+ * Value of `audit.worsened`: how a worsened complexity finding affects the `fallow audit` verdict.
  */
 export type AuditWorsened = ("warn" | "error" | "off")
 /**
@@ -1187,10 +1186,9 @@ export type AuditGateExemption = "test-file"
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
  *
- * The policy changes the cyclomatic value that the `maxCyclomatic` gate reads
- * and the cyclomatic value in every CRAP score. It does not change the health
- * score, the complexity density, or the hotspot ranking: those keep the
- * standard count so that grades stay comparable across projects.
+ * Applies to the `maxCyclomatic` gate and to CRAP scores. The health score,
+ * complexity density, and hotspot ranking always use the standard count so
+ * grades stay comparable across projects.
  */
 export type CyclomaticPolicy = ("standard" | "literal-membership")
 /**
@@ -1719,13 +1717,13 @@ export type CrossRepoImpactSchemaVersion = ("1" | "2")
  */
 export type SecuritySchemaVersion = ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8")
 /**
- * Severity level for rules.
+ * Severity level for a rule.
  *
- * Controls whether an issue type sets a non-zero exit code (`error`), is
- * reported without an effect on the exit code (`warn`), or is suppressed
- * entirely (`off`). `--fail-on-issues` promotes `warn` to `error`. The
- * dead-code count gate of the GitHub Action counts `warn` findings unless its
- * `fail-on-issues` input is `false`.
+ * Controls whether findings of an issue type fail the run with a non-zero
+ * exit code (`error`), are reported without failing the run (`warn`), or are
+ * disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
+ * The GitHub Action's dead-code count gate also counts `warn` findings unless
+ * its `fail-on-issues` input is `false`.
  */
 export type Severity = ("error" | "warn" | "off")
 /**

@@ -15,22 +15,19 @@ pub struct CoverageSetupCli {
     #[arg(long, help_heading = "Run")]
     pub non_interactive: bool,
 
-    /// Emit deterministic setup instructions as JSON. Implies --non-interactive.
+    /// Print setup instructions as JSON. Implies `--non-interactive`.
     #[arg(long, help_heading = "Output")]
     pub json: bool,
 
-    /// Plan the Fallow Cloud setup: beacon snippets with the deployed
-    /// commit SHA, and CI steps that upload the inventory and source maps
-    /// and register the deployment for that SHA. Writes nothing.
+    /// Print a Fallow Cloud setup plan with beacon snippets and CI steps to upload the inventory, upload source maps, and register the deployed commit SHA. Writes no files.
     #[arg(long, conflicts_with_all = ["yes", "non_interactive"], help_heading = "Fallow Cloud")]
     pub cloud: bool,
 
-    /// With --cloud: poll Fallow Cloud until every setup step is done.
-    /// Reads `$FALLOW_API_KEY`. Exit 0 when done, 1 on timeout.
+    /// With `--cloud`, poll Fallow Cloud until all setup steps finish, exiting 0 when ready or 1 on timeout. Reads `$FALLOW_API_KEY` unless `--api-key` is set.
     #[arg(long, requires = "cloud", help_heading = "Fallow Cloud")]
     pub wait: bool,
 
-    /// With --wait: the longest wait in seconds.
+    /// With `--wait`, maximum time to wait in seconds.
     #[arg(
         long,
         value_name = "SECS",
@@ -40,8 +37,7 @@ pub struct CoverageSetupCli {
     )]
     pub wait_timeout: u64,
 
-    /// With --cloud: project identifier (`owner/repo`). Default:
-    /// $GITHUB_REPOSITORY, then $CI_PROJECT_PATH, then the git remote.
+    /// With `--cloud`, project identifier (`owner/repo`). Defaults to `$GITHUB_REPOSITORY`, then `$CI_PROJECT_PATH`, then the git remote.
     #[arg(
         long,
         value_name = "PROJECT_ID",
@@ -50,8 +46,7 @@ pub struct CoverageSetupCli {
     )]
     pub project_id: Option<String>,
 
-    /// With --cloud: the deployed commit SHA that --wait checks.
-    /// Default: `git rev-parse HEAD`.
+    /// With `--cloud`, deployed commit SHA that `--wait` checks. Defaults to `git rev-parse HEAD`.
     #[arg(
         long,
         value_name = "SHA",
@@ -60,7 +55,7 @@ pub struct CoverageSetupCli {
     )]
     pub git_sha: Option<String>,
 
-    /// With --wait: Fallow Cloud API key. Precedence: this flag > $FALLOW_API_KEY.
+    /// With `--wait`, Fallow Cloud API key. Overrides `$FALLOW_API_KEY`.
     #[arg(
         long,
         value_name = "KEY",
@@ -69,8 +64,7 @@ pub struct CoverageSetupCli {
     )]
     pub api_key: Option<String>,
 
-    /// With --cloud: Fallow Cloud API base URL. Precedence: this flag >
-    /// $FALLOW_API_URL > the default Fallow Cloud URL.
+    /// With `--cloud`, Fallow Cloud API base URL. Overrides `$FALLOW_API_URL` and the default Fallow Cloud URL.
     #[arg(
         long,
         value_name = "URL",

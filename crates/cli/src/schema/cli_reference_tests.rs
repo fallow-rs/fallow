@@ -757,7 +757,7 @@ fn lean_help_names_its_commands_in_the_first_sentence() {
         .unwrap();
     let first = first_sentence(lean["help"].as_str().unwrap());
     assert!(
-        first.contains("JSON of dead-code, health and the combined report"),
+        first.contains("JSON output for dead-code, health, and combined reports"),
         "the command limit is missing in: {first}"
     );
 }
