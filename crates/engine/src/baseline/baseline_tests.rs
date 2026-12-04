@@ -452,6 +452,7 @@ fn make_clone_group_with_fragment(
         token_count: 50,
         line_count: 10,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }
 }
 
@@ -474,6 +475,7 @@ pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationRep
             clone_instances: 2,
             duplication_percentage: 10.0,
             clone_groups_below_min_occurrences: 0,
+            clone_groups_below_test_minimum: 0,
             clone_groups_ignored: 0,
             near_candidates_skipped: 0,
         },
@@ -1087,6 +1089,7 @@ fn recompute_stats_zero_total_lines() {
             clone_instances: 0,
             duplication_percentage: 0.0,
             clone_groups_below_min_occurrences: 0,
+            clone_groups_below_test_minimum: 0,
             clone_groups_ignored: 0,
             near_candidates_skipped: 0,
         },

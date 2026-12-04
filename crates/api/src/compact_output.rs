@@ -1368,9 +1368,13 @@ pub fn build_duplication_compact_lines(report: &DuplicationReport, root: &Path) 
     let mut lines = Vec::new();
     for (index, group) in report.clone_groups.iter().enumerate() {
         let fingerprint = fingerprints.fingerprint_for_group(group);
+        let location = match group.location {
+            fallow_types::duplicates::CloneLocation::Source => String::new(),
+            location => format!(",location={}", location.as_str()),
+        };
         for instance in &group.instances {
             lines.push(format!(
-                "code-duplication:{}:{}-{}:fingerprint={},group={},tokens={},lines={},instances={}{}",
+                "code-duplication:{}:{}-{}:fingerprint={},group={},tokens={},lines={},instances={}{location}{}",
                 compact_path(&instance.file, root),
                 instance.start_line,
                 instance.end_line,

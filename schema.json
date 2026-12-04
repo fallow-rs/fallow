@@ -186,6 +186,7 @@
         "threshold": 0.0,
         "ignore": [],
         "ignoredClones": [],
+        "tests": {},
         "ignoreDefaults": true,
         "skipLocal": false,
         "ignoreSymlinks": false,
@@ -1104,6 +1105,11 @@
           },
           "default": []
         },
+        "tests": {
+          "description": "Test-file settings for clone groups. Each clone group has a\n`location`: `source`, `test` (every instance is in a test file) or\n`mixed`. These settings change only the `test` groups.",
+          "$ref": "#/$defs/DuplicatesTestsConfig",
+          "default": {}
+        },
         "ignoreDefaults": {
           "description": "Merge built-in ignore patterns with `ignore` (default: `true`).\n\nBuilt-in patterns exclude generated build output (`**/.next/**`,\n`**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,\n`**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,\n`**/storybook-static/**`) and test or mock files (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/__mocks__/**`). Set to `false` to\nuse only the patterns in `ignore`.",
           "type": "boolean",
@@ -1175,6 +1181,38 @@
           "const": "semantic"
         }
       ]
+    },
+    "DuplicatesTestsConfig": {
+      "description": "Test-file settings for duplication detection (`duplicates.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. A clone group is `test`\nwhen every instance is in a test file.",
+      "type": "object",
+      "properties": {
+        "patterns": {
+          "description": "More glob patterns for test files, relative to the project root (for\nexample `src/**/*.test-prop.ts`). A single `*` matches within one path\nsegment; use `**` to match across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minTokens": {
+          "description": "Minimum number of tokens for a `test` clone group (default: the value\nof `minTokens`). A value at or below `minTokens` has no effect.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "minLines": {
+          "description": "Minimum number of lines for a `test` clone group (default: the value\nof `minLines`). A value at or below `minLines` has no effect.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "NormalizationConfig": {
       "description": "Fine-grained token normalization overrides.\n\nSetting an option to `true` enables that normalization regardless of `mode`.\nSetting it to `false` preserves those tokens. Leaving it unset uses the\nactive `mode` default.",

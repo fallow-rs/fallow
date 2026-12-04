@@ -168,6 +168,12 @@ pub struct DuplicatesConfig {
     )))]
     pub ignored_clones: Vec<String>,
 
+    /// Test-file settings for clone groups. Each clone group has a
+    /// `location`: `source`, `test` (every instance is in a test file) or
+    /// `mixed`. These settings change only the `test` groups.
+    #[serde(default)]
+    pub tests: DuplicatesTestsConfig,
+
     /// Merge built-in ignore patterns with `ignore` (default: `true`).
     ///
     /// Built-in patterns exclude generated build output (`**/.next/**`,
@@ -294,6 +300,7 @@ impl Default for DuplicatesConfig {
             threshold: 0.0,
             ignore: vec![],
             ignored_clones: vec![],
+            tests: DuplicatesTestsConfig::default(),
             ignore_defaults: true,
             skip_local: false,
             ignore_symlinks: false,
@@ -305,6 +312,32 @@ impl Default for DuplicatesConfig {
             check_stale_markers: true,
         }
     }
+}
+
+/// Test-file settings for duplication detection (`duplicates.tests`).
+///
+/// A file is a test file when a built-in test pattern (`**/*.test.*`,
+/// `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and
+/// others) or a glob in `patterns` matches its path. A clone group is `test`
+/// when every instance is in a test file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct DuplicatesTestsConfig {
+    /// More glob patterns for test files, relative to the project root (for
+    /// example `src/**/*.test-prop.ts`). A single `*` matches within one path
+    /// segment; use `**` to match across directories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<String>,
+
+    /// Minimum number of tokens for a `test` clone group (default: the value
+    /// of `minTokens`). A value at or below `minTokens` has no effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_tokens: Option<usize>,
+
+    /// Minimum number of lines for a `test` clone group (default: the value
+    /// of `minLines`). A value at or below `minLines` has no effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_lines: Option<usize>,
 }
 
 /// Fine-grained token normalization overrides.
@@ -854,6 +887,11 @@ ignoreNumericValues = false
             threshold: 5.5,
             ignore: vec!["test/**".to_string()],
             ignored_clones: vec!["dup:6f12ab34:2".to_string()],
+            tests: DuplicatesTestsConfig {
+                patterns: vec!["src/**/*.test-prop.ts".to_string()],
+                min_tokens: Some(120),
+                min_lines: None,
+            },
             ignore_defaults: false,
             skip_local: true,
             ignore_symlinks: true,
@@ -878,6 +916,7 @@ ignoreNumericValues = false
         assert!(restored.check_stale_markers);
         assert!(!restored.enabled);
         assert_eq!(restored.mode, DetectionMode::Semantic);
+        assert_eq!(restored.tests, config.tests);
         assert!(restored.near);
         assert_eq!(restored.min_tokens, 100);
         assert_eq!(restored.min_lines, 10);

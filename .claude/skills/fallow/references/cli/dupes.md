@@ -42,6 +42,16 @@ With `--group-by`, each clone group goes to its **largest owner** (the most inst
 Near-miss detection is an independent opt-in, not another normalization mode.
 Near groups include `similarity`; every clone-group finding includes `spread`.
 
+## Test Clone Groups
+
+Each clone group has a `location`: `source` (no instance in a test file), `test` (every instance in a test file), or `mixed`. A test file matches a `duplicates.tests.patterns` glob or a built-in pattern: `**/*.test.*`, `**/*.spec.*`, `**/*.e2e.*`, `**/*.e2e-spec.*`, `**/*.bench.*`, `**/*.fixture.*`, `**/*.stories.*`, `**/*.story.*`, `**/__tests__/**`, `**/__mocks__/**`, `**/__snapshots__/**`, `**/__fixtures__/**`, `**/test-d/**`, `**/test/**` or `**/tests/**`. The default ignores remove `*.test.*`, `*.spec.*`, `__tests__` and `__mocks__` files before detection, so with `ignoreDefaults: true` a `test` group comes from the other patterns. The test-runner plugins do not add test patterns: add a project-specific name such as `*.test-prop.ts` to `duplicates.tests.patterns`. JSON shows `location` on each group, SARIF on `properties.location`, compact output adds `location=test` or `location=mixed`, and human and markdown output label `test` and `mixed` groups.
+
+`duplicates.tests.minTokens` and `duplicates.tests.minLines` set a larger minimum size for `test` groups only. Without them, `test` groups use `minTokens` and `minLines`. A `test` group below the minimum is not reported and does not count in the stats; `stats.clone_groups_below_test_minimum` gives the number of hidden groups.
+
+```json
+{ "duplicates": { "tests": { "patterns": ["src/**/*.test-prop.ts"], "minTokens": 120 } } }
+```
+
 ## Examples
 
 ```bash

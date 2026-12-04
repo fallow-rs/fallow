@@ -1321,6 +1321,7 @@ fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
         token_count: 10,
         line_count: 5,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }
 }
 

@@ -123,6 +123,7 @@ fn build_duplication_sarif_with_group(
                 Some((instance.start_line as u32, (instance.start_col + 1) as u32)),
                 source_snippet.as_deref(),
             );
+            set_sarif_result_property(&mut result, "location", group.location.as_str().to_owned());
             if let Some(group) = &group_value {
                 set_sarif_result_property(&mut result, "group", group.clone());
             }
@@ -908,6 +909,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
@@ -945,6 +947,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         };
@@ -981,6 +984,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         }

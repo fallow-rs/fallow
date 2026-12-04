@@ -46,6 +46,18 @@ pub(super) fn dupes_findings_exit_code(result: &DupesResult) -> u8 {
     ))
 }
 
+/// Print a stderr note for the `test` clone groups that `duplicates.tests`
+/// hid.
+pub(super) fn print_test_minimum_note(stats: &fallow_engine::duplicates::DuplicationStats) {
+    let hidden = stats.clone_groups_below_test_minimum;
+    if hidden == 0 {
+        return;
+    }
+    let noun = if hidden == 1 { "group" } else { "groups" };
+    eprintln!("note: hid {hidden} test clone {noun} below the test minimum");
+    eprintln!("  (duplicates.tests.minTokens and duplicates.tests.minLines)");
+}
+
 pub(super) fn run_duplication_analysis(
     opts: &DupesOptions<'_>,
     config: &ResolvedConfig,

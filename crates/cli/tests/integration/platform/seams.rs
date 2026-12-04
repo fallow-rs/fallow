@@ -147,6 +147,7 @@ fn clone_report(
             token_count: 20 + lines * 9,
             line_count: lines + 4,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }],
         ..DuplicationReport::default()
     }

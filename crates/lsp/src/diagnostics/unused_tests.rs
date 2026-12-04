@@ -43,6 +43,7 @@ fn empty_duplication() -> DuplicationReport {
             clone_instances: 0,
             duplication_percentage: 0.0,
             clone_groups_below_min_occurrences: 0,
+            clone_groups_below_test_minimum: 0,
             clone_groups_ignored: 0,
             near_candidates_skipped: 0,
         },
