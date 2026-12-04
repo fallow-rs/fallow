@@ -18,7 +18,7 @@ use crate::error::emit_input_error;
 /// baseline saved on a project with no duplication. The file's own `kind`
 /// answers when it carries one, and the keys answer for a baseline saved before
 /// that member existed.
-pub(super) fn read_duplication_baseline(
+fn read_duplication_baseline(
     root: &std::path::Path,
     path: &std::path::Path,
     output: OutputFormat,
