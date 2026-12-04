@@ -691,7 +691,8 @@ pub struct OutgoingEdgeSummary<'a> {
     /// erases the import.
     pub all_type_only: bool,
     /// Byte offset of the first value symbol that loads the target, or of
-    /// the first loading symbol when all of them are type-only.
+    /// the first loading symbol when all of them are type-only. For a
+    /// re-export symbol, the offset of its `export ... from` declaration.
     pub span_start: Option<u32>,
     /// Every symbol of the edge, also the symbols that do not load the
     /// target. Filter with [`ImportedSymbol::loads_target`].
@@ -1559,23 +1560,48 @@ impl ModuleGraph {
     /// line; otherwise a `// fallow-ignore-next-line` above the type-only line
     /// would silently suppress the real violation.
     ///
+    /// The span start of a re-export edge is the start of the
+    /// `export ... from` declaration, not the empty `import_span` of the edge.
+    ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries(
         &self,
         file_id: FileId,
     ) -> impl Iterator<Item = OutgoingEdgeSummary<'_>> + '_ {
         self.outgoing_symbol_edges(file_id)
-            .filter_map(|(target, symbols)| {
+            .filter_map(move |(target, symbols)| {
                 let mut loading = symbols.iter().filter(|s| s.loads_target()).peekable();
                 let first = loading.peek().copied()?;
                 let value = loading.find(|s| !s.is_type_only);
                 Some(OutgoingEdgeSummary {
                     target,
                     all_type_only: value.is_none(),
-                    span_start: Some(value.unwrap_or(first).import_span.start),
+                    span_start: Some(self.edge_anchor_span_start(
+                        file_id,
+                        target,
+                        value.unwrap_or(first),
+                    )),
                     symbols,
                 })
             })
+    }
+
+    /// Byte offset of the statement that makes `anchor` on the edge from
+    /// `source` to `target`. A re-export symbol has an empty `import_span`,
+    /// so the offset is the start of the `export ... from` declaration.
+    fn edge_anchor_span_start(
+        &self,
+        source: FileId,
+        target: FileId,
+        anchor: &ImportedSymbol,
+    ) -> u32 {
+        if !anchor.import_span.is_empty() {
+            return anchor.import_span.start;
+        }
+        self.modules
+            .get(source.0 as usize)
+            .and_then(|node| node.re_export_span_start(target, anchor.is_type_only))
+            .unwrap_or(anchor.import_span.start)
     }
 
     /// Iterate outgoing edges with the symbols of each edge.
@@ -1643,14 +1669,7 @@ impl ModuleGraph {
             };
             let all_type_only = loading().all(|s| erased(&s));
             let anchor = loading().find(|s| !erased(s)).unwrap_or(first);
-            let span = if anchor.import_span.is_empty() {
-                self.modules
-                    .get(idx)
-                    .and_then(|node| node.re_export_span_start(edge.target, anchor.is_type_only))
-                    .unwrap_or(anchor.import_span.start)
-            } else {
-                anchor.import_span.start
-            };
+            let span = self.edge_anchor_span_start(file_id, edge.target, anchor);
             // `all_client_only`: there is at least one non-type-only symbol and
             // every such symbol's import span is in the excluded set. A
             // non-excluded value symbol keeps the edge live.

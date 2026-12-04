@@ -41,6 +41,12 @@ error by suppressing a downstream detector.
   Reachability does not gate them: a file that only a task runner executes is
   still real code. Such a file can get an `unused-files` finding and a
   boundary finding in the same run (issue #2937).
+  An import-rule finding names the line of the import or of the
+  `export ... from` declaration. The graph gives a re-export edge an empty
+  `import_span`, so `ModuleGraph::outgoing_edge_summaries` looks up the
+  re-export declaration. Without the lookup, the finding names line 1 and a
+  `fallow-ignore-next-line` comment above the re-export does not suppress it
+  (issue #5818).
   Opt-in `gdp-proof-producer` rule-pack policies also check every analyzed
   file. They join scope-resolved imported call sites with resolved imports
   and re-exports to restrict gdp-ts factory creation. Each applicable rule
@@ -665,7 +671,8 @@ error by suppressing a downstream detector.
   `import_span` start of its graph edge. A re-export edge starts at 0. A route
   split and the `next/dynamic` `ssr: false` set skip a load by this offset.
 - A trace hop names the line where a module loads the next hop.
-  `ModuleGraph::outgoing_edge_summaries_with_exclusions` gives that offset. A
+  `ModuleGraph::outgoing_edge_summaries_with_exclusions` and
+  `ModuleGraph::outgoing_edge_summaries` give that offset. A
   re-export edge starts at 0, so the summary gives the start of the
   `export ... from` declaration instead. `--gate new` matches a hop line to
   the changed lines, so line 1 would hide a re-export that a change appends.

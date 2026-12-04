@@ -1,0 +1,6 @@
+{
+  "name": "boundary-reexport-line",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}
