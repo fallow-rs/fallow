@@ -387,6 +387,8 @@ mod require_resolve_relative;
 mod resolve_call_unlisted;
 #[path = "integration_test/security_catalogue_categories.rs"]
 mod security_catalogue_categories;
+#[path = "integration_test/security_client_leak_runnable_reads.rs"]
+mod security_client_leak_runnable_reads;
 #[path = "integration_test/security_client_server_leak.rs"]
 mod security_client_server_leak;
 #[path = "integration_test/security_dangerous_html.rs"]

@@ -641,6 +641,20 @@ error by suppressing a downstream detector.
   (`ModuleInfo::env_reads`) in three forms: `process.env.X` (also
   `import.meta.env.X`), `process.env['X']` with a static key, and
   `const { X } = process.env`. A read inside a dead range does not count.
+- A client file runs only the code of a module that its imports reach
+  (issue #5396). `security/export_reads.rs` parses each module with a
+  non-public env read again and gives each read a reach. A read in code that
+  runs on load counts for every import. A read in a function counts only
+  when the cone imports an export that reaches the function. A function
+  declaration, and a variable declaration whose initializers are all
+  functions, run only when live code calls them. Liveness spreads through the
+  value references between top-level statements, and an
+  `export { local as name }` specifier links the export name to the local
+  binding. The cone collects the names of its edges into the module with
+  `ModuleGraph::value_import_names_with_exclusions`. A namespace import, a
+  re-export edge and a file that does not parse count every read. The
+  Vite built-ins `import.meta.env.DEV`, `PROD`, `SSR` and `BASE_URL` are
+  public, like `MODE`.
 - A module loads a server-only module through a static import, a re-export
   or an `import()`. `analyze::server_only::server_only_loads` lists the three
   forms. The analysis releases `ModuleInfo::dynamic_imports` after
@@ -664,8 +678,8 @@ error by suppressing a downstream detector.
   of the human output and of the LSP hover reads that phrase, so the two
   texts agree.
 - A `client-server-leak` finding points at the first secret read of the
-  module, or at its first server-only import. The `secret-source` trace hop
-  lists every read in `secret_reads`, and `fallow security --gate new` keeps
+  module that the cone can run, or at its first server-only import. The
+  `secret-source` trace hop lists each of these reads in `secret_reads`, and `fallow security --gate new` keeps
   the finding when one of these lines is added.
 - A non-terminal hop of a `client-server-leak` trace points at the import of
   the next hop. `fallow security --gate new` keeps the finding when the line
