@@ -387,16 +387,14 @@ impl AnalysisSession {
         Ok(())
     }
 
-    /// Build a session from a resolved config when the caller already owns
-    /// command-specific config loading. Duplication analyzes the files of
-    /// this config, so the caller resolves it in the production mode of each
-    /// analysis that the session runs.
+    /// A session from a config that a run already decided, as an engine scan
+    /// derives it from the config of the run.
     ///
     /// # Errors
     ///
     /// Returns an engine error when root manifest loading fails during
     /// workspace discovery, matching `ProjectConfig::load`.
-    pub fn from_resolved_config(config: ResolvedConfig) -> EngineResult<Self> {
+    pub(crate) fn from_config_without_run(config: ResolvedConfig) -> EngineResult<Self> {
         let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
             crate::project_config::collect_workspace_metadata(&config)?;
         Ok(Self::from_project_config(
