@@ -24,10 +24,12 @@
 ((.skipped_kept_re_exports // 0) | tonumber) as $kept_re_exports |
 ((.skipped_shared_declarations // 0) | tonumber) as $shared_declarations |
 ((.skipped_test_importers // 0) | tonumber) as $test_importers |
+((.skipped_kept_imports // 0) | tonumber) as $kept_imports |
 
 if $fix_attempts == 0 and $content_changed == 0 and $mixed_eol == 0 and $low_confidence == 0
   and $low_confidence_deps == 0 and $low_confidence_members == 0
-  and $kept_re_exports == 0 and $shared_declarations == 0 and $test_importers == 0 then
+  and $kept_re_exports == 0 and $shared_declarations == 0 and $test_importers == 0
+  and $kept_imports == 0 then
   "## Fallow - Auto-fix\n\nNo fixable issues found."
 else
   "## Fallow - Auto-fix\n\n" +
@@ -57,6 +59,9 @@ else
   else "" end) +
   (if $test_importers > 0 then
     ", kept \($test_importers) unused export(s) that a file outside the production scope imports"
+  else "" end) +
+  (if $kept_imports > 0 then
+    ", kept \($kept_imports) unused export(s) that a file imports where fix cannot remove the import"
   else "" end) + "\n\n" +
   "| Type | Count |\n|------|-------|\n" +
   (if $exports > 0 then "| Export removals | \($exports) |\n" else "" end) +

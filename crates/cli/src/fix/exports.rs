@@ -5,10 +5,14 @@ use fallow_config::OutputFormat;
 
 use super::enum_helpers::{EnumDeclarationRange, enum_statement_range};
 use super::export_list::{ExportListIndex, ExportListStatement, ListRewrite, ListRewriteOutcome};
-use super::list_imports::{ImportRemoval, plan_import_removals};
-use fallow_engine::module_graph::NamedReExport;
+use super::list_imports::ImportRemoval;
+use fallow_engine::module_graph::{NamedImport, NamedReExport};
 use fallow_engine::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
 use fallow_types::output_dead_code::ReachabilityCaveat;
+use importers::{
+    KeptImports, plan_file_import_removals, preview_removals, push_import_removals,
+    queue_import_removals, queue_importer_removals, unremovable_imports,
+};
 
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
 use super::source_edits::{
@@ -126,6 +130,10 @@ pub(super) struct ExportFixInput<'a, 'export> {
     /// Every named re-export of the project. A removal of an export stays
     /// withheld while a re-export that this run keeps still names it.
     pub(super) re_exports: &'a [NamedReExport],
+    /// The named and default imports of the files with unused exports. A
+    /// removal of an export also removes each import binding of it, and
+    /// stays withheld while such a binding cannot go.
+    pub(super) imports: &'a [NamedImport],
     pub(super) plan: &'a mut FixPlan,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
@@ -204,9 +212,21 @@ struct FileExportPlan<'a> {
 /// of the fixed code fails. For the same reason, the `export` keyword of a
 /// declaration that exports more than one name stays while the run keeps
 /// one of these names (issue #4659).
+///
+/// The analysis does not count an import binding that its file never reads
+/// as a use, so the export that it names can be unused. The removal of the
+/// export then also removes each such binding. A removal is withheld while
+/// one of these bindings cannot go, for example because its declaration
+/// shares a line with other code (issue #5822).
 pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_>) {
     let mut file_plans = plan_export_fixes(input);
-    withhold_removals_of_kept_exports(&mut file_plans, input.re_exports);
+    let mut kept_imports = unremovable_imports(input, &file_plans);
+    withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
+    let (mut unread_by_file, unqueued) = queue_importer_removals(input, &file_plans);
+    if !unqueued.is_empty() {
+        kept_imports.extend(unqueued);
+        withhold_removals_of_kept_exports(&mut file_plans, input.re_exports, &kept_imports);
+    }
 
     for mut file_plan in file_plans {
         file_plan
@@ -225,15 +245,16 @@ pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_>) {
             (&lines, &from_declarations),
             &mut file_plan.fixes,
         );
+        let import_removals = plan_file_import_removals(&file_plan, &rewrites, &mut unread_by_file);
         if file_plan.fixes.is_empty() {
+            queue_import_removals(
+                input,
+                (file_plan.path, &file_plan.content),
+                file_plan.meta.line_ending,
+                &import_removals,
+            );
             continue;
         }
-        let import_removals = plan_import_removals(
-            file_plan.path,
-            &file_plan.content,
-            file_plan.meta.line_ending,
-            &removed_list_references(&rewrites),
-        );
         file_plan.fixes.sort_by_key(|f| {
             (
                 std::cmp::Reverse(f.edit_line()),
@@ -261,7 +282,11 @@ pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_>) {
                 &file_plan.fixes,
             );
             if !matches!(input.output, OutputFormat::Json) {
-                preview_import_removals(input.plan, &file_plan, &import_removals);
+                preview_removals(
+                    input.plan,
+                    (file_plan.path, file_plan.relative),
+                    &import_removals,
+                );
             }
         } else {
             for fix in &file_plan.fixes {
@@ -342,6 +367,7 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_>) -> Vec<FileExportPl
 fn withhold_removals_of_kept_exports(
     file_plans: &mut [FileExportPlan<'_>],
     re_exports: &[NamedReExport],
+    kept_imports: &KeptImports,
 ) {
     loop {
         let planned: FxHashSet<(&Path, &str)> = file_plans
@@ -369,17 +395,18 @@ fn withhold_removals_of_kept_exports(
         let mut changed = false;
         for file_plan in file_plans.iter_mut() {
             let path = file_plan.path;
-            let (withheld, kept): (Vec<ExportFix>, Vec<ExportFix>) =
-                std::mem::take(&mut file_plan.fixes)
-                    .into_iter()
-                    .partition(|fix| named_by_kept.contains(&(path, fix.export_name.as_str())));
-            changed |= !withheld.is_empty();
-            file_plan.fixes = kept;
-            file_plan.withheld.extend(
-                withheld
-                    .into_iter()
-                    .map(|fix| (fix, SkipReason::KeptReExport)),
-            );
+            for fix in std::mem::take(&mut file_plan.fixes) {
+                let reason = if named_by_kept.contains(&(path, fix.export_name.as_str())) {
+                    SkipReason::KeptReExport
+                } else if kept_imports.contains(&(path.to_path_buf(), fix.export_name.clone())) {
+                    SkipReason::KeptImport
+                } else {
+                    file_plan.fixes.push(fix);
+                    continue;
+                };
+                changed = true;
+                file_plan.withheld.push((fix, reason));
+            }
             changed |= withhold_partial_shared_declarations(file_plan);
         }
         if !changed {
@@ -493,36 +520,6 @@ fn rewrite_list_statements(
     rewrites
 }
 
-/// Count, for each local name, the removed export list specifiers that read
-/// it.
-fn removed_list_references(
-    rewrites: &FxHashMap<usize, ListRewriteOutcome>,
-) -> FxHashMap<String, usize> {
-    let mut counts: FxHashMap<String, usize> = FxHashMap::default();
-    for local in rewrites
-        .values()
-        .flat_map(|outcome| &outcome.removed_locals)
-    {
-        *counts.entry(local.clone()).or_default() += 1;
-    }
-    counts
-}
-
-fn preview_import_removals(
-    plan: &mut FixPlan,
-    file_plan: &FileExportPlan<'_>,
-    removals: &[ImportRemoval],
-) {
-    let relative_display = file_plan.relative.to_string_lossy().replace('\\', "/");
-    for removal in removals {
-        for name in &removal.names {
-            let line = removal.start_line + 1;
-            let text = format!("Would remove import from {relative_display}:{line} `{name}`");
-            plan.preview(file_plan.path, line, text);
-        }
-    }
-}
-
 /// Emit the entry of an export removal that the run withholds. Withholding
 /// is per export, not per file rewrite, so the entry never reaches the
 /// per-file skip list of the plan.
@@ -534,10 +531,12 @@ fn push_withheld_export_entry(
 ) {
     let relative_display = relative.to_string_lossy().replace('\\', "/");
     if input.dry_run && !matches!(input.output, OutputFormat::Json) {
-        let why = if reason == SkipReason::SharedDeclarationInUse {
-            "the same `export` keyword also exports a name that is in use"
-        } else {
-            "a re-export that this run keeps still names it"
+        let why = match reason {
+            SkipReason::SharedDeclarationInUse => {
+                "the same `export` keyword also exports a name that is in use"
+            }
+            SkipReason::KeptImport => "a file imports it, and fix cannot remove that import",
+            _ => "a re-export that this run keeps still names it",
         };
         let text = format!(
             "Would keep export in {relative_display}:{} `{}`: {why}",
@@ -791,22 +790,18 @@ fn export_source_edits(
         }
     }
 
-    for removal in import_removals {
-        match &removal.replacement {
-            Some(replacement) if !replacement.is_empty() => edits.push(line_edit(
-                content,
-                line_ending,
-                removal.start_line,
-                removal.end_line,
-                Some(replacement),
-            )),
-            _ => line_indexes.extend(removal.start_line..=removal.end_line),
-        }
-    }
-
+    push_import_removals(
+        (content, line_ending),
+        import_removals,
+        &mut edits,
+        &mut line_indexes,
+    );
     edits.extend(line_deletions(content, line_ending, &line_indexes));
     edits
 }
+
+#[path = "exports_importers.rs"]
+mod importers;
 
 #[cfg(test)]
 #[path = "exports_unicode_span_oracle.rs"]
@@ -842,6 +837,7 @@ mod tests {
             unresolved_import_files,
             caveats_by_file: &FxHashMap::default(),
             re_exports: &[],
+            imports: &[],
             plan,
             output,
             dry_run,
@@ -1736,6 +1732,7 @@ mod tests {
             unresolved_import_files: &FxHashSet::default(),
             caveats_by_file: &caveats_by_file,
             re_exports: &[],
+            imports: &[],
             plan: &mut plan,
             output: OutputFormat::Human,
             dry_run: false,
@@ -1795,6 +1792,7 @@ mod tests {
             unresolved_import_files: &FxHashSet::default(),
             caveats_by_file: &caveats_by_file,
             re_exports: &[],
+            imports: &[],
             plan: &mut plan,
             output: OutputFormat::Json,
             dry_run: true,
@@ -1835,6 +1833,7 @@ mod tests {
             unresolved_import_files: &FxHashSet::default(),
             caveats_by_file: &caveats_by_file,
             re_exports: &[],
+            imports: &[],
             plan: &mut plan,
             output: OutputFormat::Human,
             dry_run: false,

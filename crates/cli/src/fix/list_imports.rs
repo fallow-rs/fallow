@@ -34,7 +34,8 @@ pub(super) struct ImportRemoval {
 /// `removed_references` holds, for each local name, the number of export
 /// list specifiers without a `from` clause that the run removes. An import
 /// binding goes only when these specifiers are all of its references in the
-/// file. A declaration that shares a line with other code does not change.
+/// file. A count of 0 removes a binding that the file never reads (issue
+/// #5822). A declaration that shares a line with other code does not change.
 pub(super) fn plan_import_removals(
     path: &Path,
     content: &str,
@@ -59,7 +60,12 @@ pub(super) fn plan_import_removals(
                     removed_references
                         .get(&binding.local)
                         .is_some_and(|removed| {
-                            found.reference_counts.get(&binding.local) == Some(removed)
+                            found
+                                .reference_counts
+                                .get(&binding.local)
+                                .copied()
+                                .unwrap_or(0)
+                                == *removed
                         })
                 })
                 .collect();
@@ -86,7 +92,8 @@ fn plan_declaration(
     let block_end = line_starts
         .get(end_line + 1)
         .map_or(content.len(), |next| next - line_ending.len());
-    if !content[block_start..start].trim().is_empty() || !content[end..block_end].trim().is_empty()
+    if !content[block_start..start].trim().is_empty()
+        || !is_trailing_comment(&content[end..block_end])
     {
         return None;
     }
@@ -120,6 +127,20 @@ fn plan_declaration(
         names,
         replacement: Some(new_text.split(line_ending).map(str::to_owned).collect()),
     })
+}
+
+/// Whether `text`, the rest of the last line of a declaration, holds no code:
+/// only blanks, a line comment, or one block comment. A removal of the full
+/// declaration also removes such a comment, as in
+/// `import { a } from './a'; // eslint-disable-line`.
+fn is_trailing_comment(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || text.starts_with("//") {
+        return true;
+    }
+    text.strip_prefix("/*")
+        .and_then(|rest| rest.strip_suffix("*/"))
+        .is_some_and(|inner| !inner.contains("*/"))
 }
 
 /// Byte ranges of `text` to delete, sorted and merged, when some bindings of
@@ -307,6 +328,19 @@ mod tests {
     fn keeps_a_declaration_that_shares_its_line() {
         let source = "import { a } from './a'; const x = 1;\nexport { a, x };\n";
         assert_eq!(fix(source, &[("a", 1)]), source);
+    }
+
+    #[test]
+    fn removes_unread_bindings_of_a_declaration_with_a_trailing_comment() {
+        let source = "import { a } from './a'; // eslint-disable-line\nconst x = 1;\n";
+        assert_eq!(fix(source, &[("a", 0)]), "const x = 1;\n");
+        let source = "import { a, b } from './a'; /* keep */\nb();\n";
+        assert_eq!(
+            fix(source, &[("a", 0)]),
+            "import { b } from './a'; /* keep */\nb();\n"
+        );
+        let source = "import { a } from './a'; /* x */ b();\n";
+        assert_eq!(fix(source, &[("a", 0)]), source);
     }
 
     #[test]
