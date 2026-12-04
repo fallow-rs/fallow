@@ -195,12 +195,25 @@ fn file_uri(path: &Path) -> String {
         .to_string()
 }
 
-/// A `fallow-lsp` child process that is killed when the case ends, also when
+/// How long a `fallow-lsp` child gets to end by itself when the case ends.
+const SERVER_EXIT_GRACE: Duration = Duration::from_secs(10);
+
+/// A `fallow-lsp` child process that is stopped when the case ends, also when
 /// the case panics while it waits for a message.
+///
+/// The case ends with an `exit` notification or with the close of the stdin
+/// of the server, so the server ends by itself. A coverage build writes its
+/// profile in `exit`, and a kill in that window leaves a truncated `.profraw`
+/// file. So the server is killed only when it still runs after
+/// [`SERVER_EXIT_GRACE`].
 struct Server(Child);
 
 impl Drop for Server {
     fn drop(&mut self) {
+        let deadline = Instant::now() + SERVER_EXIT_GRACE;
+        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
