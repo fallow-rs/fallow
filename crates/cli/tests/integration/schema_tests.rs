@@ -177,12 +177,12 @@ fn explain_outputs_hardcoded_secret_guidance_as_json() {
     assert!(
         json["rationale"]
             .as_str()
-            .is_some_and(|s| s.contains("include-required"))
+            .is_some_and(|s| s.contains("security.categories.include"))
     );
     assert!(
         json["how_to_fix"]
             .as_str()
-            .is_some_and(|s| s.contains("Rotate real credentials"))
+            .is_some_and(|s| s.contains("Rotate any real credentials"))
     );
 }
 
@@ -201,7 +201,7 @@ fn explain_accepts_security_catalogue_ids() {
     assert!(
         json["rationale"]
             .as_str()
-            .is_some_and(|s| s.contains("parses the string as SQL"))
+            .is_some_and(|s| s.contains("parses this string as SQL"))
     );
     assert!(
         json["example"]
