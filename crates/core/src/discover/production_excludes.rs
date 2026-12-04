@@ -24,6 +24,16 @@ pub const PRODUCTION_EXCLUDE_PATTERNS: &[&str] = &[
     "**/.*.cjs",
 ];
 
+/// The test, spec, story, fixture and benchmark subset of
+/// [`PRODUCTION_EXCLUDE_PATTERNS`], without the tooling-config patterns
+/// (`*.config.*` and the dot-prefixed files).
+pub fn test_file_patterns() -> impl Iterator<Item = &'static str> {
+    PRODUCTION_EXCLUDE_PATTERNS
+        .iter()
+        .copied()
+        .filter(|pattern| !pattern.starts_with("*.config.") && !pattern.starts_with("**/.*"))
+}
+
 /// Compile the production-mode exclude glob set, or `None` outside production
 /// mode. The set holds the built-in patterns plus the `production.ignore` globs.
 pub(super) fn build_production_excludes(config: &ResolvedConfig) -> Option<globset::GlobSet> {
