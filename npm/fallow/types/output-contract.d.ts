@@ -148,12 +148,11 @@ export type AuditVerdict = ("pass" | "warn" | "fail")
  */
 export type ElapsedMs = number
 /**
- * Value of `audit.gate`: which findings drive the `fallow audit` verdict.
+ * Value of `audit.gate`: which findings determine the `fallow audit` verdict.
  */
 export type AuditGate = ("new-only" | "all")
 /**
- * Value of `audit.worsened`: how a worsened complexity finding affects the
- * `fallow audit` verdict.
+ * Value of `audit.worsened`: how a worsened complexity finding affects the `fallow audit` verdict.
  */
 export type AuditWorsened = ("warn" | "error" | "off")
 /**
@@ -1187,10 +1186,9 @@ export type AuditGateExemption = "test-file"
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
  *
- * The policy changes the cyclomatic value that the `maxCyclomatic` gate reads
- * and the cyclomatic value in every CRAP score. It does not change the health
- * score, the complexity density, or the hotspot ranking: those keep the
- * standard count so that grades stay comparable across projects.
+ * Applies to the `maxCyclomatic` gate and to CRAP scores. The health score,
+ * complexity density, and hotspot ranking always use the standard count so
+ * grades stay comparable across projects.
  */
 export type CyclomaticPolicy = ("standard" | "literal-membership")
 /**
@@ -1719,13 +1717,13 @@ export type CrossRepoImpactSchemaVersion = ("1" | "2")
  */
 export type SecuritySchemaVersion = ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8")
 /**
- * Severity level for rules.
+ * Severity level for a rule.
  *
- * Controls whether an issue type sets a non-zero exit code (`error`), is
- * reported without an effect on the exit code (`warn`), or is suppressed
- * entirely (`off`). `--fail-on-issues` promotes `warn` to `error`. The
- * dead-code count gate of the GitHub Action counts `warn` findings unless its
- * `fail-on-issues` input is `false`.
+ * Controls whether findings of an issue type fail the run with a non-zero
+ * exit code (`error`), are reported without failing the run (`warn`), or are
+ * disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
+ * The GitHub Action's dead-code count gate also counts `warn` findings unless
+ * its `fail-on-issues` input is `false`.
  */
 export type Severity = ("error" | "warn" | "off")
 /**
@@ -2075,6 +2073,10 @@ export type MutationScopeKind = ("changed" | "all" | "paths")
  * The mode of the reach selection.
  */
 export type MutationReachSelectionMode = ("on" | "check")
+/**
+ * Where the mode of the reach selection comes from.
+ */
+export type MutationReachSelectionSource = ("flag" | "config" | "default")
 /**
  * The retry scope of a run that confirmed survivors with a narrow set.
  */
@@ -9022,8 +9024,10 @@ note?: (string | null)
 comment?: (string | null)
 }
 /**
- * A detected mirrored directory pattern: two directory prefixes that contain
- * identical files (e.g., `src/` and `deno/lib/`).
+ * A mirrored directory pair: two directories with at least 3 same-named
+ * files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
+ * A file counts when duplicated code covers at least 80% of its code lines
+ * in both directories. `fallow explain mirrored-directory` describes the check.
  */
 export interface MirroredDirectory {
 /**
@@ -9035,11 +9039,11 @@ dir_a: string
  */
 dir_b: string
 /**
- * Filenames shared between the two directories.
+ * Names of the files that are mostly copies in both directories.
  */
 shared_files: string[]
 /**
- * Total duplicated lines across all shared files.
+ * Total duplicated lines across the shared files.
  */
 total_lines: number
 }
@@ -14827,9 +14831,10 @@ export interface ToolingCredit {
  * `known-tooling` for a library from the tooling catalogue,
  * `known-tooling-config` when a command-line tool from the catalogue has
  * its own config file, `own-peer` when the same manifest lists the
- * devDependency in `peerDependencies`, and `virtual-module-import` when
+ * devDependency in `peerDependencies`, `virtual-module-import` when
  * a source file imports a virtual module that the package provides, such
- * as the SvelteKit `$app/state`. The set is open.
+ * as the SvelteKit `$app/state`, and `jsx-runtime` when a file with JSX
+ * and no runtime pragma uses the automatic JSX runtime. The set is open.
  */
 reason: string
 /**
@@ -14845,14 +14850,16 @@ plugin?: (string | null)
  * `implicit-dependency`, the first manifest, root first, that lists it
  * in `dependencies` or `optionalDependencies`. For
  * `virtual-module-import`, the first source file in path order that
- * imports one of the virtual modules.
+ * imports one of the virtual modules. For `jsx-runtime`, the config or
+ * manifest file that selects the automatic JSX runtime.
  */
 config?: (string | null)
 /**
  * The package that a script, CI workflow or git hook runs, for
  * `plugin-reference`, or the package that a `@types/` package types,
  * for `types-target`. For `virtual-module-import`, the imported
- * specifier.
+ * specifier. For `jsx-runtime`, the first JSX file in path order that
+ * uses the automatic runtime.
  */
 reference?: (string | null)
 }
@@ -22988,12 +22995,14 @@ test_run?: (MutationTestRunFactsOutput | null)
  */
 export interface MutationReachSelectionOutput {
 mode: MutationReachSelectionMode
+source: MutationReachSelectionSource
 /**
  * Why the run did not select by reach, when it did not:
  * `kill-matrix-targets` (a target needs the dry run of its file) or
  * `runner-shares-modules` (the workers of the runner keep the modules
  * of one test file for the next one, for example Vitest with
- * `isolate: false`, so no record is complete).
+ * `isolate: false`, so no record is complete). With source `default`,
+ * only `runner-shares-modules` occurs, on the run that learns it.
  */
 disabled?: (string | null)
 /**
@@ -23245,6 +23254,15 @@ function?: (string | null)
  * The 1-based first line of the enclosing function.
  */
 function_line?: (number | null)
+/**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
 /**
  * The 1-based execution rank of a planned mutant.
  */
@@ -23526,6 +23544,17 @@ line?: (number | null)
  * The 1-based last line. `null` for code outside each function.
  */
 end_line?: (number | null)
+/**
+ * The byte span of the function in the original file. Two functions
+ * can share the file, the name and the first line, for example two
+ * callbacks on one line. The span tells them apart: it equals the
+ * `function_span` of each mutant of the entry. Absent for code outside
+ * each function, and in a report that an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+span?: ([number, number] | null)
 /**
  * True when an added line of the diff is in the function.
  */
@@ -24115,6 +24144,15 @@ function?: (string | null)
  */
 function_line?: (number | null)
 /**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
+/**
  * The 1-based execution rank of a planned mutant.
  */
 rank?: (number | null)
@@ -24230,6 +24268,15 @@ function?: (string | null)
  * The 1-based first line of the enclosing function.
  */
 function_line?: (number | null)
+/**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
 /**
  * The 1-based execution rank of a planned mutant.
  */

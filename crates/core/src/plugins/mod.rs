@@ -209,7 +209,7 @@ pub struct PluginResult {
     /// config sets no import source. The analysis credits a package only when
     /// a matching file has JSX and no pragma. These rules never add a graph
     /// edge.
-    jsx_package_credits: Vec<JsxImportSourceRule>,
+    jsx_package_credits: Vec<registry::JsxPackageCreditRule>,
     /// The directories of the tsconfig files that set the JSX runtime of
     /// TypeScript files, each with the runtime that the tsconfig selects.
     /// Vite then does not use its own default runtime for the TypeScript

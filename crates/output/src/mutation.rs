@@ -13,7 +13,8 @@ use crate::audit_test_reach::TestReachClass;
 use crate::gate_outcomes::GateOutcomes;
 pub use crate::mutation_cache::{
     MUTATION_KEEP_REASONS, MutationCacheOutput, MutationKeptByOutput, MutationReachSelectionMode,
-    MutationReachSelectionOutput, MutationReachViolation, MutationTestRunFactsOutput,
+    MutationReachSelectionOutput, MutationReachSelectionSource, MutationReachViolation,
+    MutationTestRunFactsOutput,
 };
 pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
@@ -375,6 +376,11 @@ pub struct MutantLocation {
     /// The 1-based first line of the enclosing function.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_line: Option<u32>,
+    /// The byte span of the enclosing function. It equals the `span` of the
+    /// `functions[]` entry that counts the mutant. Absent in a report that
+    /// an older version wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_span: Option<(u32, u32)>,
     /// The 1-based execution rank of a planned mutant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<u32>,
@@ -674,6 +680,13 @@ pub struct MutationFunctionResult {
     pub line: Option<u32>,
     /// The 1-based last line. `null` for code outside each function.
     pub end_line: Option<u32>,
+    /// The byte span of the function in the original file. Two functions
+    /// can share the file, the name and the first line, for example two
+    /// callbacks on one line. The span tells them apart: it equals the
+    /// `function_span` of each mutant of the entry. Absent for code outside
+    /// each function, and in a report that an older version wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<(u32, u32)>,
     /// True when an added line of the diff is in the function.
     pub in_diff: bool,
     /// The cyclomatic complexity, when the analysis measured the function.
@@ -1678,314 +1691,5 @@ pub fn serialize_mutation_inspect_json_output(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn counts(statuses: &[MutantStatus]) -> MutationStatusCounts {
-        let mut counts = MutationStatusCounts::default();
-        for status in statuses {
-            counts.add(*status);
-        }
-        counts
-    }
-
-    #[test]
-    fn the_score_counts_executed_mutants_and_coverage_counts_reached_mutants() {
-        let counts = counts(&[
-            MutantStatus::Killed,
-            MutantStatus::Killed,
-            MutantStatus::Timeout,
-            MutantStatus::Survived,
-            MutantStatus::NoCoverage,
-            MutantStatus::NoCoverage,
-            MutantStatus::RuntimeError,
-            MutantStatus::Flaky,
-            MutantStatus::Pruned,
-            MutantStatus::Pending,
-        ]);
-        assert_eq!(counts.total, 10);
-        assert_eq!(counts.killed, 2);
-        assert_eq!(counts.timeout, 1);
-        assert_eq!(counts.survived, 1);
-        assert_eq!(counts.no_coverage, 2);
-        assert_eq!(counts.runtime_error, 1);
-        assert_eq!(counts.flaky, 1);
-        assert_eq!(counts.pruned, 1);
-        assert_eq!(counts.pending, 1);
-        assert_eq!(counts.score(), Some(0.75));
-    }
-
-    fn result(status: MutantStatus, covering_tests: &[&str]) -> MutantResult {
-        MutantResult {
-            location: MutantLocation {
-                mutant_id: "m".to_owned(),
-                file: "src/a.ts".to_owned(),
-                line: 1,
-                column: 1,
-                span: (0, 1),
-                operator: "arithmetic-operator".to_owned(),
-                function: None,
-                function_line: None,
-                rank: None,
-                change: None,
-            },
-            status,
-            prune_reason: None,
-            pending_reason: None,
-            tests_run: None,
-            estimated_test_ms: None,
-            time_cap_ms: None,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
-            covering_tests: covering_tests
-                .iter()
-                .map(|test| (*test).to_owned())
-                .collect(),
-            static_mutant: false,
-            duration_ms: None,
-            test_reach: None,
-            retried: false,
-            unretried: false,
-            attempts: Vec::new(),
-            cached: false,
-            resumed: false,
-            carried: false,
-            type_error_codes: Vec::new(),
-            equivalence_hint: None,
-            witness: None,
-        }
-    }
-
-    #[test]
-    fn coverage_counts_executed_mutants_with_a_test_and_pending_mutants_as_covered() {
-        let summary = MutationSummary::from_results(&[
-            result(MutantStatus::Killed, &["t1"]),
-            result(MutantStatus::Survived, &["t1"]),
-            result(MutantStatus::RuntimeError, &["t2"]),
-            result(MutantStatus::Pending, &[]),
-            result(MutantStatus::NoCoverage, &[]),
-            result(MutantStatus::Equivalent, &["t1"]),
-            result(MutantStatus::Pruned, &[]),
-        ]);
-        assert_eq!(summary.score, Some(0.5));
-        assert_eq!(summary.coverage, Some(0.8));
-        assert_eq!(
-            MutationSummary::from_results(&[result(MutantStatus::Pruned, &[])]).coverage,
-            None
-        );
-    }
-
-    #[test]
-    fn a_capped_run_reports_the_coverage_of_the_full_run() {
-        let full = MutationSummary::from_results(&[
-            result(MutantStatus::Killed, &["t1"]),
-            result(MutantStatus::Survived, &["t1"]),
-            result(MutantStatus::NoCoverage, &[]),
-            result(MutantStatus::NoCoverage, &[]),
-        ]);
-        let capped = MutationSummary::from_results(&[
-            result(MutantStatus::Killed, &["t1"]),
-            result(MutantStatus::Pending, &[]),
-            result(MutantStatus::NoCoverage, &[]),
-            result(MutantStatus::NoCoverage, &[]),
-        ]);
-        assert_eq!(full.coverage, Some(0.5));
-        assert_eq!(capped.coverage, Some(0.5));
-        assert_eq!(full.score, Some(0.5));
-        assert_eq!(capped.score, Some(1.0));
-    }
-
-    #[test]
-    fn equivalent_mutants_leave_the_score() {
-        let mut counts = counts(&[
-            MutantStatus::Killed,
-            MutantStatus::Survived,
-            MutantStatus::Survived,
-        ]);
-        assert_eq!(counts.score(), Some(1.0 / 3.0));
-        counts.remove(MutantStatus::Survived);
-        counts.add(MutantStatus::Equivalent);
-        assert_eq!(counts.total, 3);
-        assert_eq!(counts.survived, 1);
-        assert_eq!(counts.equivalent, 1);
-        assert_eq!(counts.score(), Some(0.5));
-        counts.remove(MutantStatus::Timeout);
-        assert_eq!(counts.total, 3, "removing an absent status changes nothing");
-    }
-
-    #[test]
-    fn verdict_documents_reject_unknown_fields_and_verdicts() {
-        let valid: MutationVerdictInput = serde_json::from_value(serde_json::json!({
-            "schema_version": "1",
-            "verdicts": [{ "review_key": "abc", "verdict": "equivalent", "note": "same result" }]
-        }))
-        .expect("valid document");
-        assert_eq!(valid.verdicts[0].verdict, MutationVerdictKind::Equivalent);
-        for invalid in [
-            serde_json::json!({ "schema_version": "1", "verdicts": [{ "review_key": "a", "verdict": "killed" }] }),
-            serde_json::json!({ "schema_version": "1", "verdicts": [{ "review_key": "a", "verdict": "equivalent", "extra": 1 }] }),
-            serde_json::json!({ "schema_version": "2", "verdicts": [] }),
-            serde_json::json!({ "verdicts": [] }),
-        ] {
-            assert!(
-                serde_json::from_value::<MutationVerdictInput>(invalid.clone()).is_err(),
-                "{invalid}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_score_is_null_when_no_mutant_counts() {
-        let excluded = counts(&[
-            MutantStatus::RuntimeError,
-            MutantStatus::Pruned,
-            MutantStatus::Flaky,
-        ]);
-        assert_eq!(excluded.score(), None);
-        assert_eq!(counts(&[MutantStatus::Survived]).score(), Some(0.0));
-        assert_eq!(counts(&[MutantStatus::Timeout]).score(), Some(1.0));
-    }
-
-    #[test]
-    fn completion_is_partial_only_with_a_reason() {
-        let complete = MutationCompletion::from_reasons(Vec::new());
-        assert_eq!(complete.status, MutationCompletionStatus::Complete);
-        let partial = MutationCompletion::from_reasons(vec![
-            MutationIncompleteReason::TimeBudget,
-            MutationIncompleteReason::RuntimeError,
-            MutationIncompleteReason::TimeBudget,
-        ]);
-        assert_eq!(partial.status, MutationCompletionStatus::Partial);
-        assert_eq!(
-            partial.reasons,
-            vec![
-                MutationIncompleteReason::RuntimeError,
-                MutationIncompleteReason::TimeBudget
-            ]
-        );
-    }
-
-    #[test]
-    fn a_mutant_result_serializes_flat_with_snake_case_status_and_no_source_text() {
-        let result = MutantResult {
-            location: MutantLocation {
-                mutant_id: "m1".to_owned(),
-                file: "src/math.ts".to_owned(),
-                line: 2,
-                column: 10,
-                span: (40, 45),
-                operator: "arithmetic".to_owned(),
-                function: Some("add".to_owned()),
-                function_line: Some(1),
-                rank: Some(1),
-                change: None,
-            },
-            status: MutantStatus::NoCoverage,
-            prune_reason: None,
-            pending_reason: None,
-            tests_run: None,
-            estimated_test_ms: None,
-            time_cap_ms: None,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
-            covering_tests: Vec::new(),
-            static_mutant: false,
-            duration_ms: None,
-            test_reach: None,
-            retried: false,
-            unretried: false,
-            attempts: Vec::new(),
-            cached: false,
-            resumed: false,
-            carried: false,
-            type_error_codes: Vec::new(),
-            equivalence_hint: None,
-            witness: None,
-        };
-        let value = serde_json::to_value(&result).expect("serializes");
-        assert_eq!(
-            value,
-            serde_json::json!({
-                "mutant_id": "m1",
-                "file": "src/math.ts",
-                "line": 2,
-                "column": 10,
-                "span": [40, 45],
-                "operator": "arithmetic",
-                "function": "add",
-                "function_line": 1,
-                "rank": 1,
-                "status": "no_coverage",
-                "killing_tests": [],
-                "kill_matrix_complete": false
-            })
-        );
-    }
-    #[test]
-    fn a_retried_mutant_serializes_each_attempt_in_run_order() {
-        let attempt = |status, duration_ms, failure_kind| MutantAttempt {
-            status,
-            duration_ms: Some(duration_ms),
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
-            failure_kind,
-            detail: None,
-            watchdog: false,
-        };
-        let result = MutantResult {
-            location: MutantLocation {
-                mutant_id: "m1".to_owned(),
-                file: "src/math.ts".to_owned(),
-                line: 2,
-                column: 10,
-                span: (40, 45),
-                operator: "arithmetic".to_owned(),
-                function: None,
-                function_line: None,
-                rank: None,
-                change: None,
-            },
-            status: MutantStatus::Flaky,
-            prune_reason: None,
-            pending_reason: None,
-            tests_run: None,
-            estimated_test_ms: None,
-            time_cap_ms: None,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
-            covering_tests: Vec::new(),
-            static_mutant: false,
-            duration_ms: Some(5000),
-            test_reach: None,
-            retried: true,
-            unretried: false,
-            attempts: vec![
-                attempt(
-                    MutantStatus::Timeout,
-                    5000,
-                    Some(MutantFailureKind::Timeout),
-                ),
-                attempt(MutantStatus::Survived, 12, None),
-            ],
-            cached: false,
-            resumed: false,
-            carried: false,
-            type_error_codes: Vec::new(),
-            equivalence_hint: None,
-            witness: None,
-        };
-        let value = serde_json::to_value(&result).expect("serializes");
-        assert_eq!(
-            value["attempts"],
-            serde_json::json!([
-                {"status": "timeout", "duration_ms": 5000, "failure_kind": "timeout", "killing_tests": [], "kill_matrix_complete": false},
-                {"status": "survived", "duration_ms": 12, "killing_tests": [], "kill_matrix_complete": false}
-            ])
-        );
-        assert_eq!(value["retried"], serde_json::json!(true));
-    }
-}
+#[path = "mutation_tests.rs"]
+mod tests;

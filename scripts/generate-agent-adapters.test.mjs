@@ -56,7 +56,11 @@ const removeCanonicalSources = (repoRoot) => {
 test("generates Claude adapters from canonical Agent Skills", () => {
   const repoRoot = createRepo();
   const drifted = generateAgentAdapters({ repoRoot });
-  assert.deepEqual(drifted, [".claude/agents/rust-reviewer.md", ".claude/skills/review/SKILL.md"]);
+  assert.deepEqual(drifted, [
+    ".claude/agents/rust-reviewer.md",
+    ".claude/skills/review/SKILL.md",
+    ".codex/agents/rust-reviewer.toml",
+  ]);
   const generated = readFileSync(join(repoRoot, ".claude", "skills", "review", "SKILL.md"), "utf8");
   assert.match(generated, /Generated from \.agents\/skills/);
   assert.match(generated, /# Review/);
@@ -100,6 +104,68 @@ test("generates Claude reviewer-agent adapters from canonical .agents/agents, sk
   assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), []);
 });
 
+test("generates Codex custom agents from canonical .agents/agents, skipping the template", () => {
+  const repoRoot = createRepo();
+  generateAgentAdapters({ repoRoot });
+  const destination = join(repoRoot, ".codex", "agents", "rust-reviewer.toml");
+  assert.equal(
+    readFileSync(destination, "utf8"),
+    [
+      "# Generated from .agents/agents. Do not edit.",
+      'name = "rust-reviewer"',
+      'description = "Reviews Rust changes."',
+      "developer_instructions = '''",
+      "Review Rust code.",
+      "'''",
+      "",
+    ].join("\n"),
+  );
+  assert.equal(existsSync(join(repoRoot, ".codex", "agents", "_template.toml")), false);
+  assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), []);
+});
+
+test("escapes a Codex agent description and refuses a body that ends the literal string", () => {
+  const repoRoot = createRepo();
+  const source = join(repoRoot, ".agents", "agents", "rust-reviewer.md");
+  writeFileSync(
+    source,
+    '---\nname: rust-reviewer\ndescription: Reviews "quoted" C:\\paths.\n---\n\nReview Rust code.\n',
+  );
+  generateAgentAdapters({ repoRoot });
+  assert.match(
+    readFileSync(join(repoRoot, ".codex", "agents", "rust-reviewer.toml"), "utf8"),
+    /^description = "Reviews \\"quoted\\" C:\\\\paths\."$/m,
+  );
+
+  writeFileSync(source, "---\nname: rust-reviewer\ndescription: Reviews.\n---\n\nA ''' B\n");
+  assert.throws(() => generateAgentAdapters({ repoRoot }), /contains '''/);
+});
+
+test("refuses a Codex agent description that is not a plain YAML scalar", () => {
+  const repoRoot = createRepo();
+  const source = join(repoRoot, ".agents", "agents", "rust-reviewer.md");
+  for (const description of ['"Reviews: a, b"', "'Reviews'", ">-", "|"]) {
+    writeFileSync(
+      source,
+      `---\nname: rust-reviewer\ndescription: ${description}\n---\n\nReview Rust code.\n`,
+    );
+    assert.throws(
+      () => generateAgentAdapters({ repoRoot }),
+      /description must be a plain one-line value/,
+      description,
+    );
+  }
+});
+
+test("refuses a Codex agent body with a control character", () => {
+  const repoRoot = createRepo();
+  writeFileSync(
+    join(repoRoot, ".agents", "agents", "rust-reviewer.md"),
+    "---\nname: rust-reviewer\ndescription: Reviews.\n---\n\nA \u001b[1m B\n",
+  );
+  assert.throws(() => generateAgentAdapters({ repoRoot }), /control character/);
+});
+
 test("agent check mode reports drift without overwriting it, and removes orphaned generated agents", () => {
   const repoRoot = createRepo();
   generateAgentAdapters({ repoRoot });
@@ -114,9 +180,11 @@ test("agent check mode reports drift without overwriting it, and removes orphane
   rmSync(join(repoRoot, ".agents", "agents", "rust-reviewer.md"));
   assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), [
     ".claude/agents/rust-reviewer.md",
+    ".codex/agents/rust-reviewer.toml",
   ]);
   generateAgentAdapters({ repoRoot });
   assert.equal(existsSync(target), false);
+  assert.equal(existsSync(join(repoRoot, ".codex", "agents", "rust-reviewer.toml")), false);
 });
 
 test("leaves untracked generated adapters alone and names each one", () => {
@@ -132,6 +200,7 @@ test("leaves untracked generated adapters alone and names each one", () => {
   assert.deepEqual(skipped.toSorted(), [
     ".claude/agents/rust-reviewer.md",
     ".claude/skills/review/SKILL.md",
+    ".codex/agents/rust-reviewer.toml",
   ]);
 
   generateAgentAdapters({ repoRoot });
@@ -142,13 +211,17 @@ test("leaves untracked generated adapters alone and names each one", () => {
 test("reports and removes a tracked adapter whose canonical source is gone", () => {
   const repoRoot = createTrackedRepo();
   generateAgentAdapters({ repoRoot });
-  git(repoRoot, ["add", "-f", "--", ".claude"]);
+  git(repoRoot, ["add", "-f", "--", ".claude", ".codex"]);
   removeCanonicalSources(repoRoot);
 
   const skipped = [];
   assert.deepEqual(
     generateAgentAdapters({ check: true, onSkip: (path) => skipped.push(path), repoRoot }),
-    [".claude/agents/rust-reviewer.md", ".claude/skills/review/SKILL.md"],
+    [
+      ".claude/agents/rust-reviewer.md",
+      ".claude/skills/review/SKILL.md",
+      ".codex/agents/rust-reviewer.toml",
+    ],
   );
   assert.deepEqual(skipped, []);
 
@@ -160,7 +233,7 @@ test("reports and removes a tracked adapter whose canonical source is gone", () 
 test("retiring a tracked adapter keeps an untracked file in its folder", () => {
   const repoRoot = createTrackedRepo();
   generateAgentAdapters({ repoRoot });
-  git(repoRoot, ["add", "-f", "--", ".claude"]);
+  git(repoRoot, ["add", "-f", "--", ".claude", ".codex"]);
   const note = join(repoRoot, ".claude", "skills", "review", "notes", "local.md");
   mkdirSync(dirname(note), { recursive: true });
   writeFileSync(note, "local note\n");
@@ -169,7 +242,11 @@ test("retiring a tracked adapter keeps an untracked file in its folder", () => {
   const skipped = [];
   assert.deepEqual(
     generateAgentAdapters({ check: true, onSkip: (path) => skipped.push(path), repoRoot }),
-    [".claude/agents/rust-reviewer.md", ".claude/skills/review/SKILL.md"],
+    [
+      ".claude/agents/rust-reviewer.md",
+      ".claude/skills/review/SKILL.md",
+      ".codex/agents/rust-reviewer.toml",
+    ],
   );
   assert.deepEqual(skipped, [".claude/skills/review/notes/local.md"]);
 
@@ -184,13 +261,14 @@ test("retiring a tracked adapter removes its tracked companions and empty folder
   mkdirSync(dirname(reference), { recursive: true });
   writeFileSync(reference, "guide\n");
   generateAgentAdapters({ repoRoot });
-  git(repoRoot, ["add", "-f", "--", ".claude"]);
+  git(repoRoot, ["add", "-f", "--", ".claude", ".codex"]);
   removeCanonicalSources(repoRoot);
 
   assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), [
     ".claude/agents/rust-reviewer.md",
     ".claude/skills/review/SKILL.md",
     ".claude/skills/review/references/guide.md",
+    ".codex/agents/rust-reviewer.toml",
   ]);
   generateAgentAdapters({ repoRoot });
   assert.equal(existsSync(join(repoRoot, ".claude", "skills", "review")), false);
@@ -206,7 +284,11 @@ test("without Git, retiring an adapter keeps every file but its marked SKILL.md"
   const skipped = [];
   assert.deepEqual(
     generateAgentAdapters({ check: true, onSkip: (path) => skipped.push(path), repoRoot }),
-    [".claude/agents/rust-reviewer.md", ".claude/skills/review/SKILL.md"],
+    [
+      ".claude/agents/rust-reviewer.md",
+      ".claude/skills/review/SKILL.md",
+      ".codex/agents/rust-reviewer.toml",
+    ],
   );
   assert.deepEqual(skipped, [".claude/skills/review/note.md"]);
   generateAgentAdapters({ repoRoot });
@@ -229,7 +311,11 @@ test("a checkout nested in another repository judges ownership by its own paths"
   const skipped = [];
   assert.deepEqual(
     generateAgentAdapters({ check: true, onSkip: (path) => skipped.push(path), repoRoot }),
-    [".claude/agents/rust-reviewer.md", ".claude/skills/review/SKILL.md"],
+    [
+      ".claude/agents/rust-reviewer.md",
+      ".claude/skills/review/SKILL.md",
+      ".codex/agents/rust-reviewer.toml",
+    ],
   );
   assert.deepEqual(skipped, []);
 
@@ -254,7 +340,7 @@ test("companion orphan ownership follows tracked content too", () => {
   generateAgentAdapters({ repoRoot });
   assert.equal(existsSync(orphan), true);
 
-  git(repoRoot, ["add", "-f", "--", ".claude"]);
+  git(repoRoot, ["add", "-f", "--", ".claude", ".codex"]);
   assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), [
     ".claude/skills/review/references/local.md",
   ]);
@@ -300,6 +386,7 @@ test("mirrors the released fallow skill into .agents and then into the Claude ad
     ".claude/skills/fallow/SKILL.md",
     ".claude/skills/fallow/references/gotchas.md",
     ".claude/skills/review/SKILL.md",
+    ".codex/agents/rust-reviewer.toml",
   ]);
   assert.equal(
     readFileSync(join(repoRoot, MAINTAINER_SKILL, "references", "gotchas.md"), "utf8"),
@@ -383,6 +470,7 @@ test("mirrors every released skill, not only fallow", () => {
     ".claude/skills/fallow/SKILL.md",
     ".claude/skills/fallow/references/gotchas.md",
     ".claude/skills/review/SKILL.md",
+    ".codex/agents/rust-reviewer.toml",
   ]);
   assert.equal(existsSync(join(repoRoot, ".agents", "skills", "_artifacts")), false);
   assert.deepEqual(generateAgentAdapters({ check: true, repoRoot }), []);

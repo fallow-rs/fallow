@@ -79,7 +79,7 @@ real publication require separate owner actions.
 ## Windows Authenticode signing
 
 Windows Smart App Control and SmartScreen block an unsigned executable that
-has no reputation. They do not know the Ed25519 signature that `sign` adds. The
+has no reputation. They do not know the Ed25519 and ML-DSA-65 signatures that `sign` adds. The
 `authenticode` job signs every Fallow Windows file with Azure Artifact Signing:
 the CLI, multicall, LSP, MCP and similar-code executables, and the NAPI addon.
 The certificate subject is `Fallow B.V.`. The job never signs third-party
@@ -117,7 +117,7 @@ timestamped signature with `O=Fallow B.V.` on every file. It then rebuilds the
 archive from the signed files and uploads all three artifacts again under their
 build names. `sign`, `npm-prep`, `vscode-prep` and `release-assets` therefore
 read only signed Windows files. Authenticode changes the file bytes, so it must
-come before the Ed25519 signature and before every checksum.
+come before the Ed25519 and ML-DSA-65 signatures and before every checksum.
 
 ## Marketplace Entra federation
 
@@ -223,14 +223,15 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 ## Invariants
 
 - Run every credential-bearing job in the `release` environment: `sign` and
-  `type-aware-bundle-sign` (binary signing key), `publish-crates`, `npm-publish`, both VSIX
+  `type-aware-bundle-sign` (binary signing keys), `publish-crates`, `npm-publish`, both VSIX
   publisher jobs, and `mcp-registry-publish`. Its deployment branch policy admits `main` only. The ref
   check in `release-context` is part of the workflow file, so it stops a
   mistaken dispatch but not an edited copy of the workflow on another ref; the
   environment is enforced by GitHub outside the file.
 - Keep required publication secrets in the protected `release` environment.
-  Rotation can move `VSCE_PAT`, `OVSX_PAT`, or
-  `ED25519_BINARY_SIGNING_PRIVATE_KEY` when its value is entered again.
+  Rotation can move `VSCE_PAT`, `OVSX_PAT`,
+  `ED25519_BINARY_SIGNING_PRIVATE_KEY` or `MLDSA65_BINARY_SIGNING_PRIVATE_KEY`
+  when its value is entered again.
   The existing signing key can also move through a reviewed, one-time
   ciphertext-only transfer without changing the key or its consumers.
   Independently verify a signature made with the protected environment copy
@@ -269,6 +270,32 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   release artifact names and npm multicall payload names. Every consumer of
   signed binaries must wait for `sign`, including npm preparation and
   similar-code conformance.
+- Sign every release artifact twice. `sign-binary.mjs` writes the Ed25519
+  signature `<file>.sig` with `ED25519_BINARY_SIGNING_PRIVATE_KEY`.
+  `sign-binary-mldsa.mjs` writes the pure ML-DSA-65 (FIPS 204) signature
+  `<file>.mldsa65.sig` with `MLDSA65_BINARY_SIGNING_PRIVATE_KEY`, a PKCS#8 PEM
+  key from `openssl genpkey -algorithm ML-DSA-65`. The signing step checks
+  each signature with `verify-binary.mjs` and `verify-binary-mldsa.mjs`
+  before the upload. The ML-DSA-65 secret and the
+  `MLDSA65_BINARY_SIGNING_PUBLIC_KEY` variable (base64 SPKI DER) exist only in
+  the `release` environment. A missing secret or variable fails the step.
+  Every job that copies, uploads, stages, packs or publishes a `.sig` file
+  also carries its `.mldsa65.sig` sibling. `verify-pack-contents.mjs` refuses
+  a platform tarball whose binary lacks either signature.
+- Keep the parity check before each signing step. `scripts/signing-key-parity.mjs
+  --release-env` asserts that both public key variables equal the committed
+  keys. It also asserts that every verifier holds the same ML-DSA-65 key and
+  the same `MLDSA_REQUIRED_AFTER_VERSION`, and that `SECURITY.md` documents the
+  key fingerprint. `similar-code-conformance` runs outside the `release`
+  environment, so it checks the provider with the committed ML-DSA-65 key
+  that `--print-mldsa65-spki` prints.
+- Keep one verification policy in every verifier. A present `.mldsa65.sig`
+  must verify together with the Ed25519 signature. A missing one is refused
+  when the artifact version is known and later than
+  `MLDSA_REQUIRED_AFTER_VERSION` (3.53.0, the last release without ML-DSA-65
+  signatures). The npm wrapper and the Action fall back to Ed25519 alone with
+  one warning when `node:crypto` cannot verify ML-DSA-65. The VS Code
+  extension bundles `@noble/post-quantum`, so it never falls back.
 - Keep `type-aware-bundle` outside the `release` environment, with no
   credential. It downloads only the npm tarballs that
   `tools/type-aware-sidecar/package-lock.json` pins, rejects a tarball whose
@@ -277,10 +304,10 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   not start with `fallow-`. `type-aware-bundle-sign` follows the `sign` rules:
   a fresh runner, an exact inventory check before the key is exposed, only
   Node builtins and the committed signing scripts, and the key only on the
-  signing step. It uploads the bundles and their `.sig` files as
-  `fallow-type-aware-bundles`, so `release-assets` attaches them to the GitHub
-  release. `fallow type-aware setup` checks the signature with the release key
-  that the binary holds. It adds no credential and never contacts the npm
+  signing step. It uploads the bundles and their `.sig` and `.mldsa65.sig`
+  files as `fallow-type-aware-bundles`, so `release-assets` attaches them to
+  the GitHub release. `fallow type-aware setup` checks both signatures with the
+  release keys that the binary holds. It adds no credential and never contacts the npm
   registry.
 - Keep `musl-smoke` outside the `release` environment, with `contents: read`
   only and no secrets. It executes the downloaded `unsigned-binaries-<platform>`

@@ -204,6 +204,51 @@ module.exports = { SKIP_ENV, verifyInstalled };
   assert.match(result.stdout, /Installed fallow fallow 9\.9\.9/);
 });
 
+test("install.sh names both signatures when the verifier checked ML-DSA-65", async (context) => {
+  const harness = await createHarness(`
+const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
+const verifyInstalled = async () => ({
+  ok: true,
+  package: "fallow-test-binary",
+  version: "${MOCK_VERSION}",
+  mldsa65: "verified",
+});
+module.exports = { SKIP_ENV, verifyInstalled };
+`);
+  context.after(() => rm(harness.root, { force: true, recursive: true }));
+
+  const result = await runInstall(harness);
+  assertWatchdogDidNotFire(result);
+  assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(
+    result.stdout,
+    /Verified Ed25519 and ML-DSA-65 signatures and SHA-256 digests on fallow binaries/,
+  );
+  assert.doesNotMatch(result.stdout, /::warning::/);
+});
+
+test("install.sh warns once when the runtime cannot check ML-DSA-65", async (context) => {
+  const harness = await createHarness(`
+const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
+const MLDSA_UNSUPPORTED_WARNING = "this Node.js runtime cannot verify ML-DSA-65 signatures";
+const verifyInstalled = async () => ({
+  ok: true,
+  package: "fallow-test-binary",
+  version: "${MOCK_VERSION}",
+  mldsa65: "unsupported",
+});
+module.exports = { SKIP_ENV, MLDSA_UNSUPPORTED_WARNING, verifyInstalled };
+`);
+  context.after(() => rm(harness.root, { force: true, recursive: true }));
+
+  const result = await runInstall(harness);
+  assertWatchdogDidNotFire(result);
+  assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  const warnings = result.stdout.match(/::warning::.*ML-DSA-65/g) ?? [];
+  assert.equal(warnings.length, 1, result.stdout);
+  assert.match(result.stdout, /Verified Ed25519 signatures and SHA-256 digests on fallow binaries/);
+});
+
 test("install.sh keeps the skipped verification path at status zero", async (context) => {
   const harness = await createHarness(`
 const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";

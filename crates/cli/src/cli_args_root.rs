@@ -20,13 +20,13 @@ macro_rules! top_level_core_command_groups {
 Analysis:
   dead-code      Analyze unused code and dependency hygiene
   guard          Show which architecture rules apply to files before editing
-  architecture   Check import cycles, boundaries and policy rules after editing
+  architecture   Check import cycles, boundaries, and policy rules after editing
   dupes          Find copy-paste and structural code duplication
   health         Analyze complexity, maintainability, hotspots, and coverage gaps
   flags          Detect feature flag usage patterns
-  security       Surface local security candidates for agent verification (opt-in)
-  similar-code   Find semantic implementation overlap for verification (opt-in, local)
-  mutation       Measure how well the tests detect code changes (opt-in, runs tests)
+  security       Find local security candidates for verification (opt-in)
+  similar-code   Find semantically similar functions for verification (opt-in, local)
+  mutation       Measure how well tests detect code changes (opt-in, runs tests)
   audit          Review changed files for dead code, complexity, duplication, and styling
 
 Workflow:
@@ -39,44 +39,44 @@ macro_rules! top_level_extended_command_groups {
     () => {
         "\
 Project inspection:
-  list              List discovered files, entry points, plugins, boundaries, workspaces, and entry weight
-  inspect           Inspect one file or exported symbol as a bundled evidence query
-  trace             Trace a symbol's call chain (best-effort, syntactic)
-  trace-error       Resolve a runtime stack trace's frames to project definitions
-  decision-surface  Surface the structural decisions a change embeds (advisory)
-  workspaces        Show monorepo workspace discovery diagnostics
-  explain           Explain one issue type without running analysis
+  list              List discovered files, entry points, plugins, boundaries, workspaces, and startup import weight
+  inspect           Inspect a file or exported symbol with bundled evidence
+  trace             Trace a symbol's call chain or shortest import path (best-effort, syntactic)
+  trace-error       Resolve runtime stack-trace frames to project definitions
+  decision-surface  List structural decisions introduced by a change (advisory)
+  workspaces        Show monorepo workspaces and discovery diagnostics
+  explain           Explain an issue type without running analysis
   suppressions      List active fallow-ignore suppression markers
   impact            Show what fallow has done for you (opt-in, local-only)
   viz               Generate an interactive HTML map of the codebase
 
 Setup and configuration:
-  doctor            Diagnose project readiness without changing anything
-  init              Create a fallow config, optionally with a Git hook
-  agent             Wire fallow into Claude Code, Codex, or Cursor in one pass
+  doctor            Diagnose project setup without running analysis or modifying files
+  init              Create a fallow config file, optionally with a Git hook
+  agent             Set up fallow for Claude Code, Codex, or Cursor in one pass
   audit-cache       Maintain reusable audit base-snapshot caches
-  baselines         Prune committed baselines to the findings that remain
-  recommend         Recommend a project-tailored config for an agent to author
-  migrate           Migrate knip, jscpd, or stylelint config to fallow
+  baselines         Prune committed baselines to remove resolved findings
+  recommend         Recommend a project-tailored config file
+  migrate           Migrate a knip, jscpd, or stylelint config file to fallow
   config            Show the resolved config and loaded config file
-  config-schema     Print the fallow config JSON Schema
-  plugin-schema     Print the external plugin JSON Schema
-  plugin-check      Dry-run external plugins and report what they seed
+  config-schema     Print the JSON Schema for fallow config files
+  plugin-schema     Print the JSON Schema for external plugin files
+  plugin-check      Dry-run external plugins and report what they activate
   rule-pack         Manage declarative rule packs (policy-as-code)
-  rule-pack-schema  Print the rule pack JSON Schema
-  type-aware        Inspect the optional TypeScript semantic companion
+  rule-pack-schema  Print the JSON Schema for rule pack files
+  type-aware        Manage optional TypeScript type-aware analysis
 
 Automation and CI:
-  ci             Build PR/MR feedback envelopes
+  ci             Post and reconcile PR or MR comments, reviews, and check runs
   ci-template    Print or vendor CI integration templates
-  report         Re-render saved JSON as GitHub or CodeClimate output
-  hooks          Install or remove fallow-managed Git and agent hooks
+  report         Re-render saved JSON results as GitHub, GitLab, SARIF, or CodeClimate output
+  hooks          Install or remove fallow-managed Git and coding-agent hooks
   setup-hooks    Deprecated: use `agent install` or `hooks install --target agent`
 
 Runtime coverage:
-  coverage       Set up or analyze runtime coverage data
+  coverage       Set up or analyze runtime coverage
   cloud          Log in to Fallow Cloud and store a read-only API key
-  license        Manage the paid-feature license
+  license        Manage the runtime coverage license
   telemetry      Manage opt-in product telemetry
 
 Reference:
@@ -100,14 +100,14 @@ pub const TOP_LEVEL_AFTER_LONG_HELP: &str = concat!(
     "\n\n",
     top_level_extended_command_groups!(),
     "\n\n",
-    "When no command is given, fallow runs dead-code + dupes + health together.\n",
-    "Use --only/--skip to select specific analyses."
+    "When no command is given, fallow runs dead-code, dupes, and health together.\n",
+    "Use --only or --skip to select specific analyses."
 );
 
 #[derive(Parser)]
 #[command(
     name = "fallow",
-    about = "Codebase analyzer for TypeScript/JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundary violations",
+    about = "Codebase analyzer for TypeScript and JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundaries",
     version,
     disable_version_flag = true,
     help_template = TOP_LEVEL_HELP_TEMPLATE,
@@ -118,8 +118,8 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// Scope reported findings to this file or directory (default: whole project).
-    /// The full project graph is still built; only reported items are narrowed.
+    /// Limit reported findings to this file or directory (default: whole project).
+    /// Fallow still builds the full project graph and narrows only the reported findings.
     #[arg(value_name = "PATH")]
     pub path: Option<PathBuf>,
 
@@ -132,19 +132,19 @@ pub struct Cli {
     )]
     pub version: Option<bool>,
 
-    /// Project root directory
+    /// Project root directory.
     #[arg(short, long, global = true, help_heading = "Project")]
     pub root: Option<PathBuf>,
 
-    /// Path to config file (.fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml)
+    /// Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`).
     #[arg(short, long, global = true, help_heading = "Project")]
     pub config: Option<PathBuf>,
 
-    /// Allow trusted config files to extend HTTPS URLs
+    /// Allow trusted config files to extend HTTPS URLs.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Project")]
     pub allow_remote_extends: bool,
 
-    /// Output format (alias: --output)
+    /// Output format (alias: `--output`).
     #[arg(
         short,
         long,
@@ -158,29 +158,29 @@ pub struct Cli {
     #[command(flatten)]
     pub json: crate::json_style::JsonPresentationArgs,
 
-    /// Suppress progress output; `audit` also prints only actionable findings
+    /// Suppress progress output. On `audit`, print only actionable findings.
     #[arg(short, long, global = true, help_heading = "Output")]
     pub quiet: bool,
 
-    /// Only report issues in files changed since this git ref (e.g., main, HEAD~5)
+    /// Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).
     ///
-    /// For this run, the ref replaces the per-package refs of
-    /// `workspaces.changedSince` in the config.
+    /// Replaces any per-package refs configured under `workspaces.changedSince`
+    /// for this run.
     #[arg(long, visible_alias = "base", global = true, help_heading = "Scope")]
     pub changed_since: Option<String>,
 
-    /// Ignore the per-package refs of `workspaces.changedSince` for this run
+    /// Ignore per-package refs in `workspaces.changedSince` for this run.
     ///
-    /// Every workspace package is then analyzed in full scope, for example to
-    /// save or gate a whole-project baseline. A global `--changed-since`,
-    /// `--workspace` or `--diff-file` scope still applies.
+    /// Analyzes every workspace in full scope, such as when saving or gating a
+    /// whole-project baseline. Global `--changed-since`, `--workspace`, and
+    /// `--diff-file` scopes still apply.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Scope")]
     pub no_package_baselines: bool,
 
-    /// Unified diff for line-level scoping.
-    /// Use `-` to read from stdin. Project-level findings still bypass this
-    /// filter. When both this and `--changed-since` are set, the diff filter
-    /// wins for finding scope while `--changed-since` still drives file discovery.
+    /// Unified diff file for line-level scoping. Pass `-` to read from stdin.
+    /// Project-level findings still appear. If both `--diff-file` and
+    /// `--changed-since` are set, the diff controls finding scope while
+    /// `--changed-since` controls file discovery.
     #[arg(
         hide_short_help = true,
         long = "diff-file",
@@ -190,8 +190,7 @@ pub struct Cli {
     )]
     pub diff_file: Option<PathBuf>,
 
-    /// Read the unified diff from stdin.
-    /// Equivalent to `--diff-file -`.
+    /// Read a unified diff from stdin. Equivalent to `--diff-file -`.
     #[arg(
         hide_short_help = true,
         long = "diff-stdin",
@@ -200,12 +199,11 @@ pub struct Cli {
     )]
     pub diff_stdin: bool,
 
-    /// Import change history from a `fallow-churn/v1` JSON file instead of `git
-    /// log`, powering hotspots, ownership, and bus-factor on projects with no
-    /// git repository (Yandex Arc, Mercurial, Perforce). A small wrapper
-    /// translates your VCS log into the contract. Resolved relative to `--root`.
-    /// Affects `health --hotspots` / `--ownership` / `--targets` only; `audit`,
-    /// `impact`, and `--changed-since` still require git.
+    /// Import change history from a `fallow-churn/v1` JSON file instead of `git log`.
+    /// Enables hotspots, ownership, and refactoring targets in projects without
+    /// Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`.
+    /// Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`,
+    /// `impact`, and `--changed-since` still require Git.
     #[arg(
         hide_short_help = true,
         long = "churn-file",
@@ -215,11 +213,12 @@ pub struct Cli {
     )]
     pub churn_file: Option<PathBuf>,
 
-    /// Skip source files larger than this many megabytes (default 5) instead of
-    /// parsing them, guarding against the out-of-memory blowup a single
-    /// multi-MB generated/vendored/bundled file causes on large repos. Use `0`
-    /// for no limit. Declaration files (`.d.ts`) are always analyzed. Skipped
-    /// files are reported and excluded from every analysis. Also settable via
+    /// Skip source files larger than this size in megabytes (default: 5). Pass
+    /// `0` for no limit.
+    ///
+    /// Prevents out-of-memory errors from multi-megabyte generated or vendored
+    /// files. Declaration files (`.d.ts`) are always analyzed. Skipped files
+    /// are reported and excluded from analysis. Also settable via
     /// `FALLOW_MAX_FILE_SIZE`.
     #[arg(
         hide_short_help = true,
@@ -230,11 +229,11 @@ pub struct Cli {
     )]
     pub max_file_size: Option<u32>,
 
-    /// Compare against a previously saved baseline file. Used by bare
-    /// `fallow`, `dead-code`, `architecture`, `dupes` and `health`; other
-    /// subcommands reject it. On bare `fallow` it holds the dead-code baseline
-    /// only: pass health and duplication baselines with `--health-baseline`
-    /// and `--dupes-baseline`
+    /// Compare findings against a saved baseline file. Supported by bare
+    /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
+    /// subcommands reject it. In bare combined mode, this applies to dead-code
+    /// findings only; use `--health-baseline` and `--dupes-baseline` for the
+    /// other analyses.
     #[arg(
         hide_short_help = true,
         long,
@@ -243,20 +242,19 @@ pub struct Cli {
     )]
     pub baseline: Option<PathBuf>,
 
-    /// How `--baseline` matches health findings: per file and category
-    /// (`count`, the default) or per function identity (`identity`, strict,
-    /// and only against a baseline that was saved with `--baseline-mode
-    /// identity`; such a baseline still reads in count mode).
+    /// How `--baseline` matches health findings: `count` (per file and
+    /// category, default) or `identity` (per function identity).
     ///
-    /// A finding's identity is its file path plus its function name, so
-    /// renaming or moving a function that is still in the baseline reports it
-    /// as new. Re-save the baseline after that kind of refactor. Functions
-    /// that share a name in one file, and unnamed functions, share one
-    /// identity and can mask each other.
+    /// `identity` mode requires a baseline saved with
+    /// `--baseline-mode identity` (such a baseline can still be read in `count`
+    /// mode). A function's identity is its file path and function name, so
+    /// renaming or moving a baselined function reports it as new; re-save the
+    /// baseline after that refactor. Functions with the same name in one file,
+    /// or unnamed functions, share an identity and can mask each other.
     ///
-    /// Defaults to `count` when omitted. Saving without the flag refuses to
-    /// overwrite a baseline that carries identities; pass `--baseline-mode
-    /// count` explicitly to downgrade such a baseline on purpose.
+    /// Defaults to `count` if omitted. Saving without this flag refuses to
+    /// overwrite an identity baseline; pass `--baseline-mode count` explicitly
+    /// to downgrade it.
     #[arg(
         hide_short_help = true,
         long = "baseline-mode",
@@ -266,11 +264,10 @@ pub struct Cli {
     )]
     pub baseline_mode: Option<BaselineModeArg>,
 
-    /// Correlate this run with a previous telemetry analysis run.
+    /// Correlate this run with a previous opt-in telemetry run.
     ///
-    /// Used only for opt-in telemetry follow-up measurement. The value is not
-    /// interpreted as a path, repository, package, or user identifier. Hidden
-    /// from `--help`; agents receive the correlation token from JSON output.
+    /// Used only for opt-in telemetry follow-up measurement. Not treated as a
+    /// path, repository, package, or user identifier.
     #[arg(
         long,
         global = true,
@@ -280,12 +277,12 @@ pub struct Cli {
     )]
     pub parent_run: Option<String>,
 
-    /// Save the current results as a baseline file. Used by bare `fallow`,
-    /// `dead-code`, `architecture`, `dupes` and `health`; other subcommands
-    /// reject it. On bare `fallow` it saves the dead-code baseline only: save
-    /// the others with `fallow health --save-baseline` and `fallow dupes
-    /// --save-baseline`. The path must resolve inside the project root, its Git
-    /// work tree, the CI workspace or a temp directory
+    /// Save the current findings as a baseline file. Supported by bare
+    /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
+    /// subcommands reject it. In bare combined mode, this saves the dead-code
+    /// baseline only; save the others with `fallow health --save-baseline` and
+    /// `fallow dupes --save-baseline`. The path must resolve inside the project
+    /// root, its Git work tree, the CI workspace, or a temp directory.
     #[arg(
         hide_short_help = true,
         long,
@@ -294,11 +291,10 @@ pub struct Cli {
     )]
     pub save_baseline: Option<PathBuf>,
 
-    /// Ignore the baseline files that the `baselines` config section names
-    /// (and `audit.*Baseline` on `fallow audit`) for this run, so the report
-    /// shows every finding. A baseline file flag cannot be given together
-    /// with it. Not the same as `--no-package-baselines`, which ignores the
-    /// per-package Git refs of `workspaces.changedSince`
+    /// Ignore baseline files configured under `baselines` (and `audit.*Baseline`
+    /// on `fallow audit`) for this run, reporting all findings. Cannot be
+    /// combined with a baseline file flag. Unlike `--no-package-baselines`,
+    /// this does not affect `workspaces.changedSince` refs.
     #[arg(
         hide_short_help = true,
         long,
@@ -307,14 +303,14 @@ pub struct Cli {
     )]
     pub no_baseline: bool,
 
-    /// Production mode: exclude test/story/dev files, only start/build scripts,
-    /// report type-only dependencies
+    /// Enable production mode: exclude test, story, and dev files, keep only
+    /// start and build scripts, and report type-only dependencies.
     #[arg(long, global = true, help_heading = "Scope")]
     pub production: bool,
 
-    /// Force production mode OFF for every analysis, overriding a project
-    /// config's `production: true` (and `FALLOW_PRODUCTION`). Conflicts with
-    /// `--production`.
+    /// Disable production mode for every analysis, overriding
+    /// `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts
+    /// with `--production`.
     #[arg(
         hide_short_help = true,
         long = "no-production",
@@ -324,7 +320,7 @@ pub struct Cli {
     )]
     pub no_production: bool,
 
-    /// Run dead-code analysis in production mode when using bare combined mode.
+    /// Run dead-code analysis in production mode during a bare combined run.
     #[arg(
         hide_short_help = true,
         long = "production-dead-code",
@@ -332,7 +328,7 @@ pub struct Cli {
     )]
     pub production_dead_code: bool,
 
-    /// Run health analysis in production mode when using bare combined mode.
+    /// Run health analysis in production mode during a bare combined run.
     #[arg(
         hide_short_help = true,
         long = "production-health",
@@ -340,7 +336,7 @@ pub struct Cli {
     )]
     pub production_health: bool,
 
-    /// Run duplication analysis in production mode when using bare combined mode.
+    /// Run duplication analysis in production mode during a bare combined run.
     #[arg(
         hide_short_help = true,
         long = "production-dupes",
@@ -348,9 +344,8 @@ pub struct Cli {
     )]
     pub production_dupes: bool,
 
-    /// Scope output to selected workspaces.
-    /// Accepts exact names, glob patterns, and `!`-prefixed negations.
-    /// Values can be comma-separated or repeated.
+    /// Scope output to selected workspaces. Accepts exact names, glob patterns,
+    /// and `!`-prefixed negations, comma-separated or repeated.
     #[arg(
         short,
         long,
@@ -360,19 +355,19 @@ pub struct Cli {
     )]
     pub workspace: Option<Vec<String>>,
 
-    /// Scope output to workspaces touched since the given git ref.
-    /// Git is required. Mutually exclusive with `--workspace`.
+    /// Scope output to workspaces changed since the given git ref. Requires Git
+    /// and conflicts with `--workspace`.
     #[arg(long, global = true, value_name = "REF", help_heading = "Scope")]
     pub changed_workspaces: Option<String>,
 
-    /// Group output by owner or by directory.
+    /// Group output by owner or directory.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub group_by: Option<GroupBy>,
 
-    /// Keep only the matching groups of a `--group-by` health run.
-    /// Accepts exact group keys, glob patterns, and `!`-prefixed negations.
-    /// Values can be comma-separated or repeated. Project-level sections are
-    /// not filtered. Supported by `fallow health` only.
+    /// Keep only matching groups from a `--group-by` health run. Accepts exact
+    /// group keys, glob patterns, and `!`-prefixed negations, comma-separated
+    /// or repeated. Project-level sections are not filtered. Supported by
+    /// `fallow health` only.
     #[arg(
         hide_short_help = true,
         long,
@@ -384,31 +379,34 @@ pub struct Cli {
     )]
     pub group: Option<Vec<String>>,
 
-    /// Include metric definitions and rule descriptions in output.
+    /// Include metric definitions and rule descriptions in the output.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub explain: bool,
 
-    /// Show per-pattern counts for skipped files: default duplicate ignores on dupes
-    /// and audit, built-in discovery ignores on check, dead-code, audit and the default run.
+    /// Show per-pattern counts of skipped files: default duplicate ignores on
+    /// `dupes` and `audit`, and built-in discovery ignores on `dead-code`,
+    /// `audit`, and bare `fallow`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub explain_skipped: bool,
 
-    /// Show only category counts without individual items
+    /// Show only category counts without individual findings.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub summary: bool,
 
-    /// CI mode: equivalent to --format sarif --fail-on-issues --quiet
+    /// CI mode: equivalent to `--format sarif --fail-on-issues --quiet`.
     #[arg(long, global = true, help_heading = "Gates")]
     pub ci: bool,
 
-    /// Exit 1 on issues, also where the default is 0: `dupes`, and bare `fallow` in the json, sarif, codeclimate, GitHub, comment and review formats
+    /// Exit with code 1 if findings are reported, including commands that
+    /// normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate,
+    /// GitHub, comment, and review formats).
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_issues: bool,
 
-    /// Write SARIF output to a file (in addition to the primary --format output).
-    /// Used by bare `fallow`, `dead-code`, `architecture` and `security`. The
-    /// path must resolve inside the project root, its Git work tree, the CI
-    /// workspace or a temp directory
+    /// Write SARIF output to a file in addition to the primary `--format`
+    /// output. Supported by bare `fallow`, `dead-code`, `architecture`, and
+    /// `security`. The path must resolve inside the project root, its Git work
+    /// tree, the CI workspace, or a temp directory.
     #[arg(
         hide_short_help = true,
         long,
@@ -418,11 +416,10 @@ pub struct Cli {
     )]
     pub sarif_file: Option<PathBuf>,
 
-    /// Write the report to a file instead of stdout, for any --format (no ANSI
-    /// codes). Useful on large projects where the terminal scrollback truncates
-    /// the top. Progress and the confirmation stay on stderr. The path must
-    /// resolve inside the project root, its Git work tree, the CI workspace or
-    /// a temp directory.
+    /// Write the report to a file instead of stdout, without ANSI colors, for
+    /// any `--format`. Progress and confirmation messages stay on stderr. The
+    /// path must resolve inside the project root, its Git work tree, the CI
+    /// workspace, or a temp directory.
     #[arg(
         short = 'o',
         long,
@@ -432,15 +429,14 @@ pub struct Cli {
     )]
     pub output_file: Option<PathBuf>,
 
-    /// Prefix prepended to every path in the CI-facing formats
-    /// (`github-annotations`, `github-summary`, `codeclimate`,
-    /// `pr-comment-github`, `pr-comment-gitlab`, `review-github`,
-    /// `review-gitlab`). CI platforms address files by
-    /// repository-root-relative path, so when the analyzed project lives in a
-    /// subdirectory (e.g. `packages/app/`), paths need that offset. fallow
-    /// detects the offset via the git toplevel automatically; this flag
-    /// overrides the detection. Pass an empty string to disable rebasing and
-    /// emit paths relative to `--root`.
+    /// Prefix prepended to file paths in CI formats (`github-annotations`,
+    /// `github-summary`, `codeclimate`, `pr-comment-github`,
+    /// `pr-comment-gitlab`, `review-github`, and `review-gitlab`).
+    ///
+    /// CI platforms expect repository-root-relative paths, so projects in a
+    /// subdirectory (such as `packages/app/`) need that prefix. Fallow detects
+    /// the offset from the Git repository root automatically; pass this flag to
+    /// override it, or pass an empty string to emit paths relative to `--root`.
     #[arg(
         hide_short_help = true,
         long = "report-path-prefix",
@@ -451,51 +447,48 @@ pub struct Cli {
     )]
     pub report_path_prefix: Option<String>,
 
-    /// Fail if issue count increased beyond tolerance compared to a regression baseline.
+    /// Exit with code 1 if finding counts increase beyond `--tolerance`
+    /// compared to a regression baseline.
     ///
-    /// With `list --entry-weight`, fail when the eager source bytes of an
-    /// entry grew beyond the tolerance. Without this flag that comparison is
-    /// report-only.
+    /// With `list --entry-weight`, fails if any entry point's eager source
+    /// bytes grow beyond the tolerance instead of only reporting the change.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_regression: bool,
 
-    /// Exit with code 1 if a loaded --baseline has entries that match nothing in this run.
+    /// Exit with code 1 if a loaded `--baseline` has any entry that matches no
+    /// finding in this run.
     ///
-    /// Stricter than the default advisory warning: any stale entry fails, not
-    /// just a quarter of the baseline. Applies in every output format. The
-    /// verdict reaches a machine consumer as `gate_outcomes["stale-baseline"]`,
-    /// which is published with or without this flag; the flag decides only
-    /// whether that entry is `enforced`, and the exit code plus one stderr
-    /// line. Inert when no baseline is loaded, on runs narrowed to part of
-    /// the project, which cannot judge a baseline saved with another scope,
-    /// on `health` and `dupes` in production mode, and under `health --report-only`, which never
-    /// fails a run; such a run prints why it stood down instead of passing
-    /// quietly. `fallow audit` always analyzes only changed files, so the gate
-    /// never fires there.
+    /// Stricter than the default warning: fails on any stale entry instead of
+    /// waiting for a quarter of the baseline to go stale. Applies in every
+    /// output format. JSON output always includes
+    /// `gate_outcomes["stale-baseline"]`; this flag marks it `enforced`, sets
+    /// the exit code to 1, and prints a line to stderr. Inactive if no baseline
+    /// is loaded, on partial-project runs, on `health` or `dupes` in production
+    /// mode, under `health --report-only`, or on `fallow audit` (which always
+    /// analyzes changed files only); in those cases Fallow notes why the gate
+    /// was skipped.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_stale_baseline: bool,
 
-    /// Exit with code 1 if a loaded baseline has a key that the same file at the base ref does not have.
+    /// Exit with code 1 if a loaded baseline adds any key that was absent from
+    /// the same baseline file at the base ref.
     ///
-    /// Makes a committed baseline shrink-only. A change that adds a finding and
-    /// re-saves the baseline in the same commit passes `--baseline` and
-    /// `--fail-on-stale-baseline`; this gate fails it and lists each new key
-    /// per category on stderr. A renamed file or a moved line gives a new key,
-    /// so it counts as growth. The base ref is `--baseline-base`, else the
-    /// `fallow audit` base: `--changed-since` / `--base`, then
-    /// `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or the remote
-    /// default branch. A baseline that the base ref does not have is a new
-    /// baseline and passes with a note. A base ref that git cannot resolve
-    /// (for example in a shallow clone) exits 2. Applies to `dead-code`,
-    /// `architecture`, `dupes`, `health`, `audit` and the bare run, and reaches a machine
-    /// consumer as `gate_outcomes["baseline-growth"]`.
+    /// Keeps committed baselines shrink-only: adding a finding and re-saving
+    /// the baseline in the same commit fails this gate and lists each new key
+    /// on stderr. Renamed files and moved lines produce new keys and count as
+    /// growth. Compares against `--baseline-base`, or the `fallow audit` base
+    /// (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the
+    /// merge-base with the upstream or remote default branch). A baseline file
+    /// that does not exist at the base ref passes with a note; an unresolvable
+    /// base ref (such as in a shallow clone) exits with code 2. Applies to
+    /// `dead-code`, `architecture`, `dupes`, `health`, `audit`, and bare
+    /// `fallow`, and sets `gate_outcomes["baseline-growth"]` in JSON output.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_baseline_growth: bool,
 
-    /// The git ref that --fail-on-baseline-growth compares the baseline with.
-    ///
-    /// Defaults to the `fallow audit` base resolution. Needs
-    /// --fail-on-baseline-growth.
+    /// Git ref that `--fail-on-baseline-growth` compares the baseline against.
+    /// Defaults to the `fallow audit` base resolution. Requires
+    /// `--fail-on-baseline-growth`.
     #[arg(
         hide_short_help = true,
         long,
@@ -505,23 +498,24 @@ pub struct Cli {
     )]
     pub baseline_base: Option<String>,
 
-    /// Exit with code 1 if fallow could not parse a source file cleanly.
+    /// Exit with code 1 if Fallow cannot parse a source file cleanly.
     ///
-    /// Arms the `parse-error` gate: a file with a `source-parse-degraded` or
-    /// `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run, and the gate entry in
-    /// `gate_outcomes["parse-error"]` names each such file. Off by default,
-    /// because the parser also rejects valid syntax that is newer than the
-    /// parser. Applies to `dead-code`, `architecture`, `health`, `audit` and
-    /// the bare run, in every output format. The `failOnParseError` config key
-    /// arms the same gate. `health --report-only` never fails a run.
+    /// Enables the `parse-error` gate: any file with a `source-parse-degraded`
+    /// or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails
+    /// the run and is listed in `gate_outcomes["parse-error"]`. Off by default
+    /// because valid syntax newer than the parser can trigger parse errors.
+    /// Applies to `dead-code`, `architecture`, `health`, `audit`, and bare
+    /// `fallow`, in every output format. Also configurable via
+    /// `failOnParseError` in the config file. `health --report-only` never
+    /// fails a run.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_parse_error: bool,
 
-    /// Allowed issue count increase before a regression is flagged.
+    /// Allowed finding count increase before flagging a regression (default: 0).
     ///
-    /// With `list --entry-weight`, the value is the allowed growth of eager
-    /// source bytes per entry: a byte count such as `1024`, or a percentage
-    /// such as `5%`.
+    /// With `list --entry-weight`, sets the allowed growth in eager source
+    /// bytes per entry point as a byte count (for example `1024`) or percentage
+    /// (for example `5%`).
     #[arg(
         hide_short_help = true,
         long,
@@ -542,10 +536,11 @@ pub struct Cli {
     )]
     pub regression_baseline: Option<PathBuf>,
 
-    /// Save the current issue counts as a regression baseline. Omit PATH to
-    /// update regression.baseline in the discovered fallow config, or create
-    /// .fallowrc.json when none exists. Provide PATH to write a standalone file;
-    /// PATH must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
+    /// Save the current finding counts as a regression baseline. Omit PATH to
+    /// update regression.baseline in the discovered fallow config (or create
+    /// .fallowrc.json when none exists), or pass PATH to write a standalone
+    /// file. PATH must resolve inside the project root, its Git work tree,
+    /// the CI workspace, or a temp directory.
     #[expect(
         clippy::option_option,
         reason = "clap pattern: None=not passed, Some(None)=flag only (write to config), Some(Some(path))=write to file"
@@ -553,11 +548,11 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, global = true, value_name = "PATH", num_args = 0..=1, default_missing_value = "", help_heading = "Baselines")]
     pub save_regression_baseline: Option<Option<String>>,
 
-    /// Run only specific analyses when no subcommand is given.
+    /// Run only the specified analyses in bare combined mode (comma-separated).
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
-    /// Skip specific analyses when no subcommand is given.
+    /// Skip the specified analyses in bare combined mode (comma-separated).
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 
@@ -579,7 +574,7 @@ pub struct Cli {
     )]
     pub dupes_near: bool,
 
-    /// Override duplication threshold in combined mode.
+    /// Override duplication threshold percentage in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-threshold",
@@ -588,7 +583,7 @@ pub struct Cli {
     )]
     pub dupes_threshold: Option<f64>,
 
-    /// Override the minimum token count for clones in combined mode.
+    /// Override the minimum token count for a clone group in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-min-tokens",
@@ -597,7 +592,7 @@ pub struct Cli {
     )]
     pub dupes_min_tokens: Option<usize>,
 
-    /// Override the minimum line count for clones in combined mode.
+    /// Override the minimum line count for a clone group in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-min-lines",
@@ -606,11 +601,11 @@ pub struct Cli {
     )]
     pub dupes_min_lines: Option<usize>,
 
-    /// Override the minimum clone occurrences in combined mode (must be >= 2).
+    /// Override the minimum number of instances for a clone group in combined mode (must be >= 2).
     #[arg(hide_short_help = true, long = "dupes-min-occurrences", global = true, value_parser = parse_min_occurrences, help_heading = "Duplication")]
     pub dupes_min_occurrences: Option<usize>,
 
-    /// Only report cross-directory duplicates in combined mode.
+    /// Report only cross-directory clone groups in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-skip-local",
@@ -628,8 +623,8 @@ pub struct Cli {
     )]
     pub dupes_cross_language: bool,
 
-    /// Exclude module wiring from duplicate detection in combined mode
-    /// (default). Pass `--dupes-no-ignore-imports` to count it again.
+    /// Exclude imports and re-exports from duplicate detection in combined mode
+    /// (default). Pass `--dupes-no-ignore-imports` to include them.
     #[arg(
         hide_short_help = true,
         long = "dupes-ignore-imports",
@@ -638,8 +633,8 @@ pub struct Cli {
     )]
     pub dupes_ignore_imports: bool,
 
-    /// Count module wiring as clone candidates in combined mode (opt out of the
-    /// default exclusion).
+    /// Include imports and re-exports in duplicate detection in combined mode,
+    /// overriding the default exclusion.
     #[arg(
         hide_short_help = true,
         long = "dupes-no-ignore-imports",
@@ -649,8 +644,7 @@ pub struct Cli {
     )]
     pub dupes_no_ignore_imports: bool,
 
-    /// Omit clone instances whose path is a symlink, or lies under a
-    /// symlinked directory, in combined mode.
+    /// Exclude symlinked clone instances in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-ignore-symlinks",
@@ -659,8 +653,8 @@ pub struct Cli {
     )]
     pub dupes_ignore_symlinks: bool,
 
-    /// Report symlinked clone instances in combined mode (opt out of a config
-    /// `duplicates.ignoreSymlinks: true`).
+    /// Include symlinked clone instances in combined mode, overriding
+    /// `duplicates.ignoreSymlinks: true` in the config file.
     #[arg(
         hide_short_help = true,
         long = "dupes-no-ignore-symlinks",
@@ -670,7 +664,7 @@ pub struct Cli {
     )]
     pub dupes_no_ignore_symlinks: bool,
 
-    /// Compute health score in combined mode.
+    /// Compute the health score in combined mode.
     #[arg(hide_short_help = true, long, help_heading = "Health")]
     pub score: bool,
 
@@ -678,8 +672,8 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, help_heading = "Health")]
     pub trend: bool,
 
-    /// Compare current health metrics against this snapshot file in combined
-    /// mode. Implies --trend and --score.
+    /// Compare current health metrics against a specific snapshot file in
+    /// combined mode. Implies `--trend` and `--score`.
     #[arg(
         hide_short_help = true,
         long,
@@ -688,9 +682,9 @@ pub struct Cli {
     )]
     pub trend_from: Option<PathBuf>,
 
-    /// Save a vital signs snapshot for trend tracking in combined mode.
-    /// Provide a path or omit for the default `.fallow/snapshots/` location.
-    /// A given path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
+    /// Save a health snapshot for trend tracking in combined mode. Omit `PATH`
+    /// to write under `.fallow/snapshots/`, or pass a path inside the project
+    /// root, its Git work tree, the CI workspace, or a temp directory.
     #[expect(
         clippy::option_option,
         reason = "clap pattern: None=not passed, Some(None)=default path, Some(Some(path))=custom path"
@@ -698,8 +692,8 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, value_name = "PATH", num_args = 0..=1, default_missing_value = "", help_heading = "Health")]
     pub save_snapshot: Option<Option<String>>,
 
-    /// Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode.
-    /// Also settable via `FALLOW_COVERAGE` or `health.coverage`.
+    /// Path to Istanbul or raw V8 coverage data for measured CRAP scores in
+    /// combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage`.
     #[arg(
         hide_short_help = true,
         long,
@@ -708,7 +702,7 @@ pub struct Cli {
     )]
     pub coverage: Option<PathBuf>,
 
-    /// Absolute prefix to strip from Istanbul file paths in combined mode.
+    /// Absolute path prefix to strip from coverage file paths in combined mode.
     /// Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`.
     #[arg(
         hide_short_help = true,
@@ -718,8 +712,8 @@ pub struct Cli {
     )]
     pub coverage_root: Option<PathBuf>,
 
-    /// Compare duplication clone groups against a saved baseline in combined
-    /// mode (produced by `fallow dupes --save-baseline`).
+    /// Compare clone groups against a saved baseline in combined mode (created
+    /// by `fallow dupes --save-baseline`).
     #[arg(
         hide_short_help = true,
         long = "dupes-baseline",
@@ -729,7 +723,7 @@ pub struct Cli {
     pub dupes_baseline: Option<PathBuf>,
 
     /// Compare health findings against a saved baseline in combined mode
-    /// (produced by `fallow health --save-baseline`).
+    /// (created by `fallow health --save-baseline`).
     #[arg(
         hide_short_help = true,
         long = "health-baseline",
@@ -738,18 +732,18 @@ pub struct Cli {
     )]
     pub health_baseline: Option<PathBuf>,
 
-    /// Report unused exports in entry files instead of auto-marking them as used.
+    /// Report unused exports in entry points instead of marking them as used.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Scope")]
     pub include_entry_exports: bool,
 
-    /// Also report the unused exports, types, class members and enum members
-    /// of unused files. By default the report hides them, because deleting the
-    /// file removes them, and counts them in `cascade_hidden`.
+    /// Include unused exports, types, class members, and enum members inside
+    /// unused files. Hidden by default (since deleting the file removes them)
+    /// and counted in `cascade_hidden`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub show_cascade: bool,
 
-    /// Opt in to TypeScript semantic analysis for project-wide symbol evidence.
-    /// This does not emit compiler diagnostics or typed lint findings.
+    /// Enable opt-in TypeScript type-aware analysis for project-wide symbol
+    /// resolution. Does not emit compiler diagnostics or typed lint findings.
     #[arg(
         hide_short_help = true,
         long,
@@ -758,8 +752,8 @@ pub struct Cli {
     )]
     pub type_aware: bool,
 
-    /// Disable TypeScript semantic analysis even when `typeAware.enabled` or
-    /// `FALLOW_TYPE_AWARE` opts in, keeping this run fully syntactic.
+    /// Disable type-aware analysis even if `typeAware.enabled` or
+    /// `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic.
     #[arg(
         hide_short_help = true,
         long,
@@ -769,11 +763,12 @@ pub struct Cli {
     )]
     pub no_type_aware: bool,
 
-    /// TypeScript project config to use for type-aware analysis (repeatable).
+    /// Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable).
     #[arg(hide_short_help = true, long, global = true, value_name = "PATH", action = clap::ArgAction::Append, help_heading = "Type-aware")]
     pub type_aware_project: Vec<PathBuf>,
 
-    /// Decide whether incomplete type-aware analysis is advisory or gating.
+    /// Control whether incomplete type-aware analysis is advisory (`best-effort`)
+    /// or fails the gate (`complete`).
     #[arg(
         hide_short_help = true,
         long,
@@ -783,7 +778,7 @@ pub struct Cli {
     )]
     pub type_aware_require: Option<TypeAwareRequireArg>,
 
-    /// Disable incremental caching
+    /// Disable incremental caching.
     #[arg(
         hide_short_help = true,
         long,
@@ -792,7 +787,7 @@ pub struct Cli {
     )]
     pub no_cache: bool,
 
-    /// Number of parser threads
+    /// Number of worker threads to use.
     #[arg(
         hide_short_help = true,
         long,
@@ -801,7 +796,7 @@ pub struct Cli {
     )]
     pub threads: Option<usize>,
 
-    /// Show pipeline performance timing breakdown
+    /// Print per-stage timing breakdown.
     #[arg(
         hide_short_help = true,
         long,

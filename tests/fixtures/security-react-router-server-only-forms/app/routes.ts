@@ -6,6 +6,8 @@ export default [
 	route('reexport-star', 'routes/reexport-star.tsx'),
 	route('reexport-star-as', 'routes/reexport-star-as.tsx'),
 	route('reexport-server-module', 'routes/reexport-server-module.tsx'),
+	route('reexport-server-module-late', 'routes/reexport-server-module-late.tsx'),
+	route('reexport-star-server-module', 'routes/reexport-star-server-module.tsx'),
 	route('dynamic-in-component', 'routes/dynamic-in-component.tsx'),
 	route('dynamic-in-helper', 'routes/dynamic-in-helper.tsx'),
 	route('dynamic-server-module', 'routes/dynamic-server-module.tsx'),

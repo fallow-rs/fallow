@@ -184,8 +184,10 @@ test(
       "#!/usr/bin/env node\nprocess.on('SIGTERM', () => process.exit(0)); process.stdout.write('READY\\n'); setInterval(() => {}, 1000);\n",
     );
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+    const mldsa = crypto.generateKeyPairSync("ml-dsa-65");
     fs.writeFileSync(binaryPath, binary, { mode: 0o755 });
     fs.writeFileSync(`${binaryPath}.sig`, crypto.sign(null, binary, privateKey));
+    fs.writeFileSync(`${binaryPath}.mldsa65.sig`, crypto.sign(null, binary, mldsa.privateKey));
     fs.writeFileSync(
       path.join(packageDir, "package.json"),
       JSON.stringify({
@@ -203,7 +205,9 @@ test(
     const verifier = require(${JSON.stringify(require.resolve("./verify-binary"))});
     const verify = verifier.verifyBinary;
     const publicKey = crypto.createPublicKey(${JSON.stringify(publicKey.export({ type: "spki", format: "pem" }))});
-    verifier.verifyBinary = artifact => verify(artifact, { createPublicKey: () => publicKey });
+    const mldsaKey = crypto.createPublicKey(${JSON.stringify(mldsa.publicKey.export({ type: "spki", format: "pem" }))});
+    verifier.verifyBinary = artifact =>
+      verify(artifact, { createPublicKey: ({ key }) => (key.length > 100 ? mldsaKey : publicKey) });
     require(${JSON.stringify(require.resolve("./run-binary"))}).run(["setup"]);
   `;
     const child = spawn(process.execPath, ["-e", driver], {

@@ -59,6 +59,27 @@ fn react_router_redirect_helpers_fire_with_a_non_literal_target() {
     assert_one_candidate(&results, "app/routes/moved.tsx", "replace");
 }
 
+/// A literal same-origin path prefix keeps the redirect on the current origin
+/// (issue #5398): `/o/${x}`, `"/t/" + x`, and a `const` bound to
+/// `/settings?tab=${x}`.
+#[test]
+fn react_router_redirect_with_a_literal_same_origin_path_does_not_fire() {
+    let results = analyze_fixture("security-react-router-open-redirect");
+    let findings = findings_on(&results, "app/routes/org-path.tsx");
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
+/// A dynamic first segment (`/${slug}`), a `\` or a tab after the root, and
+/// a reassigned `let` binding can each leave the current origin.
+#[test]
+fn react_router_redirect_with_an_open_first_segment_still_fires() {
+    let results = analyze_fixture("security-react-router-open-redirect");
+    assert_one_candidate(&results, "app/routes/root-segment.tsx", "redirect");
+    assert_one_candidate(&results, "app/routes/protocol-relative.tsx", "redirect");
+    assert_one_candidate(&results, "app/routes/reassigned-path.tsx", "redirect");
+    assert_one_candidate(&results, "app/routes/tab-root.tsx", "redirect");
+}
+
 #[test]
 fn react_router_redirect_with_a_literal_target_does_not_fire() {
     let results = analyze_fixture("security-react-router-open-redirect");

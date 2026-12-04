@@ -148,3 +148,91 @@ export const helper{i} = () => value{i} + 1;
     let config = make_config(root, no_cache);
     (temp_dir, config)
 }
+
+/// Write `contents` to `path` below `root`, with its parent directories.
+fn write_fixture(root: &std::path::Path, path: &str, contents: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, contents).unwrap();
+}
+
+/// A monorepo of `package_count` small example packages, each with its own
+/// Vite, ESLint and Vitest setup, like the example folder of a library. The
+/// plugin, script and hook stages run one time for each package, so the cost
+/// grows with the count of packages and not with the size of the code.
+///
+/// # Panics
+///
+/// Panics if temporary directory creation or file writes fail.
+#[must_use]
+pub fn create_plugin_workspace_project(
+    package_count: usize,
+) -> (TempDir, fallow_config::ResolvedConfig) {
+    let temp_dir = tempfile::Builder::new()
+        .prefix("fallow-bench-plugin-workspace-")
+        .tempdir()
+        .unwrap();
+    let root = temp_dir.path().to_path_buf();
+    write_fixture(
+        &root,
+        "package.json",
+        r#"{"name": "bench-plugin-workspace", "private": true, "workspaces": ["examples/*"],
+  "scripts": {"lint": "eslint .", "test": "vitest run"},
+  "devDependencies": {"eslint": "^9.0.0", "typescript": "^5.0.0", "vitest": "^3.0.0"}}"#,
+    );
+    write_fixture(
+        &root,
+        "pnpm-workspace.yaml",
+        "packages:\n  - \"examples/*\"\n",
+    );
+    let eslint_config = "import js from '@eslint/js';\nexport default [js.configs.recommended];\n";
+    write_fixture(&root, "eslint.config.js", eslint_config);
+    for index in 0..package_count {
+        let dir = format!("examples/example-{index}");
+        write_fixture(
+            &root,
+            &format!("{dir}/package.json"),
+            &format!(
+                r#"{{"name": "@bench/example-{index}", "private": true, "type": "module",
+  "scripts": {{"dev": "vite", "build": "tsc -b && vite build", "test": "vitest run", "lint": "eslint ."}},
+  "dependencies": {{"react": "^19.0.0", "react-dom": "^19.0.0"}},
+  "devDependencies": {{"@vitejs/plugin-react": "^4.0.0", "eslint": "^9.0.0", "typescript": "^5.0.0", "vite": "^6.0.0", "vitest": "^3.0.0"}}}}"#
+            ),
+        );
+        write_fixture(
+            &root,
+            &format!("{dir}/vite.config.ts"),
+            "import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\n\nexport default defineConfig({ plugins: [react()] });\n",
+        );
+        write_fixture(&root, &format!("{dir}/eslint.config.js"), eslint_config);
+        write_fixture(
+            &root,
+            &format!("{dir}/tsconfig.json"),
+            r#"{"compilerOptions": {"jsx": "react-jsx", "module": "ESNext", "strict": true}, "include": ["src"]}"#,
+        );
+        write_fixture(
+            &root,
+            &format!("{dir}/index.html"),
+            r#"<div id="root"></div><script type="module" src="/src/main.tsx"></script>"#,
+        );
+        write_fixture(
+            &root,
+            &format!("{dir}/src/main.tsx"),
+            "import { createRoot } from 'react-dom/client';\nimport { App } from './App';\n\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+        );
+        write_fixture(
+            &root,
+            &format!("{dir}/src/App.tsx"),
+            &format!(
+                "export function App() {{\n  return <h1>Example {index}</h1>;\n}}\n\nexport const unusedTitle = 'example {index}';\n"
+            ),
+        );
+        write_fixture(
+            &root,
+            &format!("{dir}/src/App.test.tsx"),
+            "import { test } from 'vitest';\nimport { App } from './App';\n\ntest('renders', () => {\n  App();\n});\n",
+        );
+    }
+    let config = make_config(root, true);
+    (temp_dir, config)
+}

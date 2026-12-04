@@ -5,14 +5,53 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use fallow_api::type_aware_setup::{
     BUNDLE_MANIFEST_SCHEMA_VERSION, bundle_platform, find_setup_companion, wire_protocol_version,
 };
+use ml_dsa::{KeyExport as _, Keypair as _, MlDsa65};
 
 use super::archive::tests::archive;
 use super::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn signer() -> SigningKey {
-    SigningKey::from_bytes(&[3; 32])
+const SEED: u8 = 3;
+
+/// The Ed25519 and ML-DSA-65 signatures of a bundle.
+struct Signed {
+    ed25519: Vec<u8>,
+    mldsa65: Vec<u8>,
+}
+
+fn sign_with(seed: u8, bytes: &[u8]) -> Signed {
+    let mldsa65 = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[seed; 32].into())
+        .expanded_key()
+        .sign_deterministic(bytes, &[])
+        .expect("deterministic ML-DSA-65 signature")
+        .encode()
+        .to_vec();
+    Signed {
+        ed25519: SigningKey::from_bytes(&[seed; 32])
+            .sign(bytes)
+            .to_bytes()
+            .to_vec(),
+        mldsa65,
+    }
+}
+
+fn sign(bytes: &[u8]) -> Signed {
+    sign_with(SEED, bytes)
+}
+
+fn keys() -> ReleaseKeys {
+    ReleaseKeys {
+        ed25519: SigningKey::from_bytes(&[SEED; 32])
+            .verifying_key()
+            .to_bytes(),
+        mldsa65: ml_dsa::SigningKey::<MlDsa65>::from_seed(&[SEED; 32].into())
+            .verifying_key()
+            .to_bytes()
+            .as_slice()
+            .try_into()
+            .expect("an ML-DSA-65 public key has 1952 bytes"),
+    }
 }
 
 fn manifest_json(version: &str, platform: &str, arch: &str, protocol: u32) -> Vec<u8> {
@@ -41,14 +80,17 @@ fn linux_x64() -> BundlePlatform {
 
 fn request<'a>(
     archive: &'a [u8],
-    signature: &'a [u8],
-    key: &'a [u8; 32],
+    signed: &'a Signed,
+    keys: &'a ReleaseKeys,
     store: &'a Path,
 ) -> InstallRequest<'a> {
     InstallRequest {
         archive,
-        signature,
-        key,
+        signatures: DetachedSignatures {
+            ed25519: &signed.ed25519,
+            mldsa65: Some(&signed.mldsa65),
+        },
+        keys,
         platform: linux_x64(),
         store,
         version: VERSION,
@@ -64,8 +106,8 @@ fn installs_a_signed_bundle_into_the_versioned_directory() {
         "x64",
         wire_protocol_version(),
     ));
-    let signature = signer().sign(&bytes).to_bytes();
-    let key = signer().verifying_key().to_bytes();
+    let signature = sign(&bytes);
+    let key = keys();
 
     let target = install(&request(&bytes, &signature, &key, store.path())).expect("install");
 
@@ -96,13 +138,13 @@ fn a_bundle_with_a_bad_signature_is_not_unpacked() {
         "x64",
         wire_protocol_version(),
     ));
-    let key = signer().verifying_key().to_bytes();
+    let key = keys();
 
-    let other = SigningKey::from_bytes(&[4; 32]).sign(&bytes).to_bytes();
+    let other = sign_with(4, &bytes);
     let error = install(&request(&bytes, &other, &key, store.path())).expect_err("wrong key");
     assert!(error.contains("release key"), "{error}");
 
-    let signature = signer().sign(&bytes).to_bytes();
+    let signature = sign(&bytes);
     let mut changed = bytes.clone();
     let last = changed.len() - 1;
     changed[last] ^= 1;
@@ -111,7 +153,7 @@ fn a_bundle_with_a_bad_signature_is_not_unpacked() {
     let release = install(&request(
         &bytes,
         &signature,
-        &fallow_api::type_aware_setup::release_signing_key(),
+        &fallow_api::type_aware_setup::release_signing_keys(),
         store.path(),
     ))
     .expect_err("a test signature never matches the release key");
@@ -127,8 +169,55 @@ fn a_bundle_with_a_bad_signature_is_not_unpacked() {
 }
 
 #[test]
+fn a_bundle_without_an_mldsa65_signature_follows_the_version_policy() {
+    let store = tempfile::tempdir().expect("store");
+    let keys = keys();
+    for (version, accepted) in [("3.53.0", true), ("3.54.0", false)] {
+        let bytes = bundle(&manifest_json(
+            version,
+            "linux",
+            "x64",
+            wire_protocol_version(),
+        ));
+        let signed = sign(&bytes);
+        let result = install(&InstallRequest {
+            signatures: DetachedSignatures {
+                ed25519: &signed.ed25519,
+                mldsa65: None,
+            },
+            version,
+            ..request(&bytes, &signed, &keys, store.path())
+        });
+        if accepted {
+            result.expect("3.53.0 has no ML-DSA-65 signatures");
+        } else {
+            let error = result.expect_err("3.54.0 needs an ML-DSA-65 signature");
+            assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+            assert!(!store.path().join(version).exists());
+        }
+    }
+}
+
+#[test]
+fn a_bundle_with_a_bad_mldsa65_signature_is_not_unpacked() {
+    let store = tempfile::tempdir().expect("store");
+    let bytes = bundle(&manifest_json(
+        VERSION,
+        "linux",
+        "x64",
+        wire_protocol_version(),
+    ));
+    let mut signed = sign(&bytes);
+    signed.mldsa65 = sign_with(4, &bytes).mldsa65;
+    let error = install(&request(&bytes, &signed, &keys(), store.path()))
+        .expect_err("another ML-DSA-65 key is rejected");
+    assert!(error.contains("ML-DSA-65"), "{error}");
+    assert!(!store.path().join(VERSION).exists());
+}
+
+#[test]
 fn a_bundle_for_another_version_platform_or_protocol_is_rejected() {
-    let key = signer().verifying_key().to_bytes();
+    let key = keys();
     for (manifest, expected) in [
         (
             manifest_json("0.0.1", "linux", "x64", wire_protocol_version()),
@@ -145,7 +234,7 @@ fn a_bundle_for_another_version_platform_or_protocol_is_rejected() {
     ] {
         let store = tempfile::tempdir().expect("store");
         let bytes = bundle(&manifest);
-        let signature = signer().sign(&bytes).to_bytes();
+        let signature = sign(&bytes);
         let error = install(&request(&bytes, &signature, &key, store.path()))
             .expect_err("mismatched bundle");
         assert!(error.contains(expected), "{expected}: {error}");
@@ -158,8 +247,8 @@ fn a_bundle_without_a_launcher_is_rejected() {
     let store = tempfile::tempdir().expect("store");
     let manifest = manifest_json(VERSION, "linux", "x64", wire_protocol_version());
     let bytes = archive(&[("bundle.json", &manifest, 0o644, b'0')]);
-    let signature = signer().sign(&bytes).to_bytes();
-    let key = signer().verifying_key().to_bytes();
+    let signature = sign(&bytes);
+    let key = keys();
     let error = install(&request(&bytes, &signature, &key, store.path())).expect_err("no launcher");
     assert!(error.contains("launcher"), "{error}");
 }
@@ -167,14 +256,14 @@ fn a_bundle_without_a_launcher_is_rejected() {
 #[test]
 fn cleanup_removes_older_installs_and_partial_directories_only() {
     let store = tempfile::tempdir().expect("store");
-    let key = signer().verifying_key().to_bytes();
+    let key = keys();
     let bytes = bundle(&manifest_json(
         VERSION,
         "linux",
         "x64",
         wire_protocol_version(),
     ));
-    let signature = signer().sign(&bytes).to_bytes();
+    let signature = sign(&bytes);
     let current = install(&request(&bytes, &signature, &key, store.path())).expect("install");
 
     let older_bytes = bundle(&manifest_json(
@@ -183,7 +272,7 @@ fn cleanup_removes_older_installs_and_partial_directories_only() {
         "x64",
         wire_protocol_version(),
     ));
-    let older_signature = signer().sign(&older_bytes).to_bytes();
+    let older_signature = sign(&older_bytes);
     let older = install(&InstallRequest {
         version: "0.0.1",
         ..request(&older_bytes, &older_signature, &key, store.path())
@@ -265,6 +354,41 @@ fn download_reads_a_bounded_body_and_names_a_missing_release() {
     let (error, _) =
         download(&agent, &serve_once("404 Not Found", b""), 64).expect_err("missing asset");
     assert!(error.contains("--from <file>"), "{error}");
+}
+
+#[test]
+fn an_optional_download_is_none_for_a_missing_asset() {
+    let agent = crate::api::try_api_agent_with_timeout(5, 10).expect("agent");
+    assert_eq!(
+        download_optional(&agent, &serve_once("404 Not Found", b""), 64).expect("missing asset"),
+        None
+    );
+    assert_eq!(
+        download_optional(&agent, &serve_once("200 OK", b"signature"), 64).expect("asset"),
+        Some(b"signature".to_vec())
+    );
+    let (error, _) = download_optional(&agent, &serve_once("500 Internal Server Error", b""), 64)
+        .expect_err("a server error is not a missing asset");
+    assert!(error.contains("500"), "{error}");
+}
+
+#[test]
+fn a_bundle_file_reads_the_mldsa65_signature_next_to_it_when_present() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("fallow-type-aware-linux-x64.tar.gz");
+    std::fs::write(&path, b"bundle").expect("write bundle");
+    std::fs::write(sibling_path(&path, ".sig"), b"ed25519").expect("write signature");
+    let source = Source::File(path.clone());
+
+    let fetched = fetch(&source)
+        .unwrap_or_else(|(message, _)| panic!("fetch without ML-DSA-65 signature: {message}"));
+    assert_eq!(fetched.ed25519, b"ed25519");
+    assert_eq!(fetched.mldsa65, None);
+
+    std::fs::write(sibling_path(&path, ".mldsa65.sig"), b"mldsa65").expect("write signature");
+    let fetched = fetch(&source)
+        .unwrap_or_else(|(message, _)| panic!("fetch with ML-DSA-65 signature: {message}"));
+    assert_eq!(fetched.mldsa65.as_deref(), Some(&b"mldsa65"[..]));
 }
 
 #[test]

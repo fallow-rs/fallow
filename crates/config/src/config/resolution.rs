@@ -29,14 +29,14 @@ use super::{
     TypeAwareConfig,
 };
 
-/// Rule for ignoring specific exports.
+/// Rule for ignoring specific exports in matching files.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreExportRule {
-    /// Glob pattern for files.
-    /// A single `*` stays within one path segment; use `**` to match across directories.
+    /// Glob pattern matching the files to apply this rule to.
+    /// A single `*` matches within one path segment; use `**` to match across directories.
     pub file: String,
-    /// Export names to ignore (`*` for all).
+    /// Export names to ignore (use `"*"` to ignore all exports in matching files).
     pub exports: Vec<String>,
 }
 
@@ -53,12 +53,27 @@ pub struct CompiledIgnoreExportRule {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreCatalogReferenceRule {
-    /// Required exact package name whose `unresolved-catalog-reference` finding this rule suppresses; compared by string equality against the referenced package, so one rule targets one package's catalog reference (further narrowed by the optional `catalog` and `consumer` filters, all of which must match).
+    /// Exact package name whose `unresolved-catalog-reference` finding to
+    /// suppress. Matched by exact string equality, so each rule targets one
+    /// package.
+    ///
+    /// Combine with `catalog` and `consumer` to narrow the rule further; all
+    /// configured fields must match.
     pub package: String,
-    /// Optional catalog-name filter: when set, the rule suppresses only references to this exact catalog name (string equality), and when omitted it applies regardless of which catalog is referenced. Use it to scope suppression to one catalog (e.g. `"react18"`) while leaving other catalog references for the same package reportable.
+    /// Optional exact catalog name to match (for example `"react18"`).
+    ///
+    /// If set, only references to that catalog are suppressed while other
+    /// catalog references for the same package are still reported. If omitted,
+    /// references to any catalog match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog: Option<String>,
-    /// Optional glob matched against the consuming workspace `package.json` path (compiled into a glob matcher at config load): when set, the rule suppresses the finding only for consumers whose path matches, and when omitted it applies to every consumer. Use it to suppress a catalog reference in one specific workspace during a staged migration. A single `*` stays within one path segment; use `**` to match across directories.
+    /// Optional glob matched against the workspace `package.json` path that
+    /// references the catalog.
+    ///
+    /// If set, only matching workspaces are suppressed (useful during a staged
+    /// migration). If omitted, the rule applies to every workspace. A single
+    /// `*` matches within one path segment; use `**` to match across
+    /// directories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer: Option<String>,
 }
@@ -100,9 +115,19 @@ impl CompiledIgnoreCatalogReferenceRule {
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IgnoreDependencyOverrideRule {
-    /// Required exact package name whose `unused-dependency-override` or `misconfigured-dependency-override` finding this rule suppresses; compared by string equality against the override's target package, so one rule targets one override entry (further narrowable with the optional `source` filter).
+    /// Exact package name whose `unused-dependency-override` or
+    /// `misconfigured-dependency-override` finding to suppress.
+    ///
+    /// Matched by exact string equality against the override's target package,
+    /// so each rule targets one override entry. Combine with `source` to narrow
+    /// by declaring file.
     pub package: String,
-    /// Optional source filter matched by exact string equality against the override's declaring-file label: set it to `"pnpm-workspace.yaml"` or `"package.json"` to scope the suppression to overrides declared in that file, or omit it to suppress the package's override regardless of where it is declared.
+    /// Optional declaring-file filter, matched by exact string equality
+    /// (`"pnpm-workspace.yaml"` or `"package.json"`).
+    ///
+    /// If set, only overrides declared in that file are suppressed. If omitted,
+    /// overrides for the package are suppressed regardless of where they are
+    /// declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -133,13 +158,36 @@ impl CompiledIgnoreDependencyOverrideRule {
     }
 }
 
-/// Per-file override entry.
+/// Per-file rule severity override.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigOverride {
-    /// Glob-pattern string array selecting which source files this override entry applies to (patterns are validated and compiled to matchers at config load). Set to scope the entry's rule severities to a subset of paths (e.g. `["src/generated/**", "**/*.test.ts"]`); when several override entries match one file, its severities come from every matching entry, applied in list order (later entries win on conflict). A single `*` stays within one path segment; use `**` to match across directories. A glob must match the file that has the finding: for unresolved-imports, the importing file, not the import target. Package and binary names are not file globs; use `ignoreDependencies` and `ignoreBinaries` for them. Fallow reports each glob that matches no project file as an `override-files-unmatched` diagnostic.
+    /// File globs selecting which source files this override applies to (for
+    /// example `["src/generated/**", "**/*.test.ts"]`).
+    ///
+    /// If multiple overrides match the same file, they apply in list order and
+    /// later entries take precedence on conflict. A single `*` matches within
+    /// one path segment; use `**` to match across directories.
+    ///
+    /// Globs must match the file where the finding is reported (for
+    /// `unresolved-imports`, the importing file, not the import target).
+    /// Package and binary names are not file globs; use `ignoreDependencies`
+    /// and `ignoreBinaries` instead. Fallow reports any glob that matches no
+    /// project file as an `override-files-unmatched` diagnostic.
     pub files: Vec<String>,
-    /// Partial per-rule severity map applied only to files matching this entry's `files` globs; each rule key takes `error`, `warn`, or `off`, and omitted rules keep their top-level severity. Set to change how specific rules (e.g. unused-exports, unused-files) behave for the scoped paths. Project-level rules ignore overrides: unused-dependencies, unused-dev-dependencies, unused-optional-dependencies, unlisted-dependencies, unlisted-binaries, type-only-dependencies, test-only-dependencies, dev-dependencies-in-production, duplicate-exports, re-export-cycle and unused-catalog-entries. Fallow reports each such entry as an `override-rule-ineffective` diagnostic that names the mechanism that works. For most other rules, an override cannot start a detector for a rule that is off at top level.
+    /// Rule severities (`error`, `warn`, or `off`) applied to files matching
+    /// `files`. Any omitted rule keeps its top-level severity.
+    ///
+    /// Project-level rules ignore per-file overrides: `unused-dependencies`,
+    /// `unused-dev-dependencies`, `unused-optional-dependencies`,
+    /// `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`,
+    /// `test-only-dependencies`, `dev-dependencies-in-production`,
+    /// `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`.
+    /// Setting one here triggers an `override-rule-ineffective` diagnostic
+    /// pointing to the supported option.
+    ///
+    /// For most other rules, an override cannot turn on detection if the rule
+    /// is `off` at the top level.
     #[serde(default)]
     pub rules: PartialRulesConfig,
 }

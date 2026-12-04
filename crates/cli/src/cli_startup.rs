@@ -290,7 +290,14 @@ fn validate_input_git_refs(
     if let Some(ref git_ref) = cli.changed_since
         && let Err(e) = validate::validate_git_ref(git_ref)
     {
-        return Err(validation_failure(&format!("invalid --changed-since: {e}")));
+        let message = if matches!(cli.command, Some(Command::Audit { .. }))
+            && validate::is_git_null_oid(git_ref)
+        {
+            crate::audit::base_ref::format_explicit_null_oid_error(git_ref, &e)
+        } else {
+            format!("invalid --changed-since: {e}")
+        };
+        return Err(validation_failure(&message));
     }
 
     if let Some(ref git_ref) = cli.changed_workspaces

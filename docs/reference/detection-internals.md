@@ -633,6 +633,11 @@ error by suppressing a downstream detector.
   imports and the re-exports of an origin module. Each load carries the
   `import_span` start of its graph edge. A re-export edge starts at 0. A route
   split and the `next/dynamic` `ssr: false` set skip a load by this offset.
+- A trace hop names the line where a module loads the next hop.
+  `ModuleGraph::outgoing_edge_summaries_with_exclusions` gives that offset. A
+  re-export edge starts at 0, so the summary gives the start of the
+  `export ... from` declaration instead. `--gate new` matches a hop line to
+  the changed lines, so line 1 would hide a re-export that a change appends.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
   `loader`, `action`, `middleware` or `headers`. Every other sink gets the

@@ -248,20 +248,20 @@
       ]
     },
     "Severity": {
-      "description": "Severity level for rules.\n\nControls whether an issue type sets a non-zero exit code (`error`), is\nreported without an effect on the exit code (`warn`), or is suppressed\nentirely (`off`). `--fail-on-issues` promotes `warn` to `error`. The\ndead-code count gate of the GitHub Action counts `warn` findings unless its\n`fail-on-issues` input is `false`.",
+      "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`.",
       "oneOf": [
         {
-          "description": "Report and set a non-zero exit code.",
+          "description": "Report findings and exit with a non-zero code.",
           "type": "string",
           "const": "error"
         },
         {
-          "description": "Report without an effect on the exit code.",
+          "description": "Report findings without changing the exit code.",
           "type": "string",
           "const": "warn"
         },
         {
-          "description": "Do not detect or report.",
+          "description": "Disable detection and reporting.",
           "type": "string",
           "const": "off"
         }

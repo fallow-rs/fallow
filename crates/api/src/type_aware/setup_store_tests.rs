@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
+use ml_dsa::{KeyExport as _, Keypair as _, MlDsa65};
 
 use super::*;
 
@@ -159,29 +160,76 @@ fn cleanup_keeps_the_install_that_discovery_uses() {
     );
 }
 
+fn test_keys(seed: u8) -> (SigningKey, ml_dsa::SigningKey<MlDsa65>, ReleaseKeys) {
+    let ed25519 = SigningKey::from_bytes(&[seed; 32]);
+    let mldsa65 = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[seed; 32].into());
+    let keys = ReleaseKeys {
+        ed25519: ed25519.verifying_key().to_bytes(),
+        mldsa65: mldsa65
+            .verifying_key()
+            .to_bytes()
+            .as_slice()
+            .try_into()
+            .expect("an ML-DSA-65 public key has 1952 bytes"),
+    };
+    (ed25519, mldsa65, keys)
+}
+
+fn mldsa65_sign(signer: &ml_dsa::SigningKey<MlDsa65>, data: &[u8]) -> Vec<u8> {
+    signer
+        .expanded_key()
+        .sign_deterministic(data, &[])
+        .expect("deterministic ML-DSA-65 signature")
+        .encode()
+        .to_vec()
+}
+
 #[test]
 fn bundle_signature_must_match_the_key_and_the_bytes() {
-    let signer = SigningKey::from_bytes(&[7; 32]);
-    let key = signer.verifying_key().to_bytes();
+    let (ed25519, mldsa65, keys) = test_keys(7);
     let archive = b"bundle bytes".to_vec();
-    let signature = signer.sign(&archive).to_bytes();
+    let ed_signature = ed25519.sign(&archive).to_bytes();
+    let ml_signature = mldsa65_sign(&mldsa65, &archive);
+    let both = DetachedSignatures {
+        ed25519: &ed_signature,
+        mldsa65: Some(&ml_signature),
+    };
 
-    assert!(verify_bundle_signature_with_key(&archive, &signature, &key).is_ok());
+    assert!(verify_bundle_signature_with_keys(&archive, &both, &keys, CURRENT).is_ok());
 
     let mut changed = archive.clone();
     changed.push(0);
-    assert!(verify_bundle_signature_with_key(&changed, &signature, &key).is_err());
+    assert!(verify_bundle_signature_with_keys(&changed, &both, &keys, CURRENT).is_err());
 
-    let other = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
-    assert!(verify_bundle_signature_with_key(&archive, &signature, &other).is_err());
+    let (_, _, other) = test_keys(8);
+    assert!(verify_bundle_signature_with_keys(&archive, &both, &other, CURRENT).is_err());
 
-    let short = verify_bundle_signature_with_key(&archive, &signature[..63], &key)
+    let short = DetachedSignatures {
+        ed25519: &ed_signature[..63],
+        mldsa65: Some(&ml_signature),
+    };
+    let short = verify_bundle_signature_with_keys(&archive, &short, &keys, CURRENT)
         .expect_err("a short signature is rejected");
     assert!(short.contains("63 bytes"), "{short}");
 
-    let release = verify_bundle_signature(&archive, &signature)
+    let release = verify_bundle_signature(&archive, &both)
         .expect_err("a test signature does not match the release key");
     assert!(release.contains("release key"), "{release}");
+}
+
+#[test]
+fn bundle_without_an_mldsa65_signature_follows_the_version_policy() {
+    let (ed25519, _, keys) = test_keys(7);
+    let archive = b"bundle bytes".to_vec();
+    let ed_signature = ed25519.sign(&archive).to_bytes();
+    let ed_only = DetachedSignatures {
+        ed25519: &ed_signature,
+        mldsa65: None,
+    };
+    assert!(verify_bundle_signature_with_keys(&archive, &ed_only, &keys, "3.53.0").is_ok());
+    let error = verify_bundle_signature_with_keys(&archive, &ed_only, &keys, "3.54.0")
+        .expect_err("a later bundle needs an ML-DSA-65 signature");
+    assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
 }
 
 #[test]

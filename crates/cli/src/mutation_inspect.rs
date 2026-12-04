@@ -101,6 +101,8 @@ pub struct SavedMutant {
     #[serde(default)]
     function_line: Option<u32>,
     #[serde(default)]
+    function_span: Option<(u32, u32)>,
+    #[serde(default)]
     rank: Option<u32>,
     #[serde(default)]
     pub change: Option<MutantChange>,
@@ -424,6 +426,7 @@ fn location(mutant: &SavedMutant) -> MutantLocation {
         operator: mutant.operator.clone(),
         function: mutant.function.clone(),
         function_line: mutant.function_line,
+        function_span: mutant.function_span,
         rank: mutant.rank,
         change: mutant.change.clone(),
     }

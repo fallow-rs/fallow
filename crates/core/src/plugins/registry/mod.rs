@@ -562,7 +562,7 @@ pub struct AggregatedPluginResult {
     /// import source. The analysis credits a package only when a matching
     /// module has `jsx_runtime_from_config` set. These rules add no graph
     /// edge.
-    pub jsx_package_credits: Vec<JsxImportSourceRule>,
+    pub jsx_package_credits: Vec<JsxPackageCreditRule>,
     /// The directories of the tsconfig files that set the JSX runtime of
     /// TypeScript files, each with the runtime that the tsconfig selects.
     pub tsconfig_jsx_dirs: Vec<TsconfigJsxDir>,
@@ -573,12 +573,25 @@ pub struct AggregatedPluginResult {
     pub web_server_app_dirs: Vec<PathBuf>,
 }
 
+/// A default JSX runtime package credit rule and the config file that sets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsxPackageCreditRule {
+    /// The file-matching and runtime-package rule.
+    pub rule: JsxImportSourceRule,
+    /// The plugin that read the config, for example `vitest`.
+    pub plugin: String,
+    /// The config file that selects the runtime.
+    pub config_path: PathBuf,
+}
+
 /// The directory of a tsconfig that sets the JSX runtime of the TypeScript
 /// files below it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TsconfigJsxDir {
     /// The directory of the tsconfig file.
     pub dir: PathBuf,
+    /// The tsconfig file that selects the JSX mode.
+    pub config_path: PathBuf,
     /// `true` when the tsconfig sets `jsx` to `react-jsx` or `react-jsxdev`
     /// and no `jsxImportSource`, so a file with JSX imports the `react`
     /// runtime. `false` when the tsconfig sets `jsxImportSource`, or a `jsx`

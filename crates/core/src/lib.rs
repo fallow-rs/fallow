@@ -543,6 +543,7 @@ impl<'a> AnalysisSession<'a> {
 
         OwnedAnalysisCore {
             result: analysis.result,
+            excluded: analysis.excluded,
             graph: graph.graph,
             modules,
             entry_point_count: entry_points.count,
@@ -581,7 +582,7 @@ impl<'a> AnalysisSession<'a> {
         );
         trace_pipeline_profile(&profile);
 
-        let trace_provenance = plugins::trace_provenance::build_trace_provenance(
+        let mut trace_provenance = plugins::trace_provenance::build_trace_provenance(
             &self.config.root,
             self.files(),
             self.workspaces(),
@@ -589,6 +590,11 @@ impl<'a> AnalysisSession<'a> {
             &plugin_result,
             plugins::ExportCredits::for_run(retain, self.config),
         );
+        // Only a dependency trace reads these credits, and a trace retains
+        // the graph.
+        if retain {
+            self.push_jsx_runtime_trace_credits(&mut trace_provenance, &core, &plugin_result);
+        }
         let mut output = assemble_full_output(
             core,
             plugin_result,
@@ -709,24 +715,6 @@ impl DeadCodeBackendPrelude<'_> {
     #[must_use]
     pub fn script_used_packages(&self) -> FxHashSet<String> {
         self.plugin_result.script_used_packages.clone()
-    }
-
-    /// Which configs name which files and dependency names, for the trace
-    /// output (issue #2796).
-    #[must_use]
-    pub fn trace_provenance(
-        &self,
-        modules: &[extract::ModuleInfo],
-        retain_graph: bool,
-    ) -> fallow_types::trace::TraceProvenance {
-        plugins::trace_provenance::build_trace_provenance(
-            &self.config.root,
-            self.discovery.files(),
-            self.discovery.workspaces(),
-            modules,
-            &self.plugin_result,
-            plugins::ExportCredits::for_run(retain_graph, self.config),
-        )
     }
 
     /// The plugin stage's result, after the workspace merge and the
@@ -1002,6 +990,7 @@ struct DiscoverAllEntryPointsInput<'a> {
 
 struct TimedAnalysis {
     result: AnalysisResults,
+    excluded: FxHashSet<discover::FileId>,
     elapsed_ms: f64,
 }
 
@@ -1150,6 +1139,7 @@ fn analyze_dead_code_timed(
     result.entry_point_summary = Some(entry_points.summary.clone());
     TimedAnalysis {
         result,
+        excluded,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
     }
 }
@@ -1218,6 +1208,7 @@ fn assemble_full_output(
 /// caller can retain them) plus the per-phase timings.
 struct OwnedAnalysisCore {
     result: AnalysisResults,
+    excluded: FxHashSet<discover::FileId>,
     graph: graph::ModuleGraph,
     modules: Vec<extract::ModuleInfo>,
     entry_point_count: usize,
@@ -1692,6 +1683,7 @@ fn analyze_all_scripts(
     workspace_pkgs: &[LoadedWorkspacePackage],
     plugin_result: &mut plugins::AggregatedPluginResult,
 ) {
+    let _listings = discover::project_read::ListingScope::open();
     let manifests: Vec<&PackageJson> = root_pkg
         .into_iter()
         .chain(workspace_pkgs.iter().map(|(_, ws_pkg)| ws_pkg))
@@ -1715,7 +1707,7 @@ fn analyze_all_scripts(
     analyze_root_scripts(config, root_pkg, &deps, plugin_result);
     analyze_workspace_scripts(config, workspace_pkgs, &deps, plugin_result);
     script_entries::analyze_ci_scripts(config, &bin_map, &all_dep_set, &all_scripts, plugin_result);
-    analyze_hook_scripts(
+    scripts::hooks::analyze_hook_scripts(
         config,
         workspaces,
         &scripts::hooks::HookContext {
@@ -1948,40 +1940,6 @@ fn analyze_one_workspace_scripts(
     )
 }
 
-/// Analyze git hook, staged-file and agent hook commands for binary
-/// invocations and merge the invoked packages into the script-used set.
-///
-/// Hooks run on a developer machine, never in production, so production mode
-/// skips them, like the non-production package.json scripts.
-fn analyze_hook_scripts(
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    context: &scripts::hooks::HookContext<'_>,
-    plugin_result: &mut plugins::AggregatedPluginResult,
-) {
-    if config.production {
-        return;
-    }
-    let roots: Vec<&Path> = std::iter::once(config.root.as_path())
-        .chain(
-            workspaces
-                .iter()
-                .map(|ws| ws.root.as_path())
-                .filter(|root| *root != config.root.as_path()),
-        )
-        .collect();
-    // Each root probes its own hook files. The result is a set union, so the
-    // roots run in parallel.
-    let trace = trace_context::TraceContext::current();
-    let used: Vec<rustc_hash::FxHashSet<String>> = roots
-        .par_iter()
-        .map(|root| trace.run(|| scripts::hooks::analyze_hook_files(root, context)))
-        .collect();
-    for packages in used {
-        plugin_result.script_used_packages.extend(packages);
-    }
-}
-
 /// Discover all entry points from static patterns, workspaces, plugins, and infrastructure.
 fn discover_all_entry_points(
     input: DiscoverAllEntryPointsInput<'_>,
@@ -2019,6 +1977,7 @@ fn discover_all_entry_points(
         .iter()
         .map(|(ws, pkg)| (ws.root.clone(), pkg))
         .collect();
+    let package_files = discover::PackageFiles::new(input.files);
     let workspace_discovery: Vec<discover::EntryPointDiscovery> = input
         .workspaces
         .par_iter()
@@ -2027,6 +1986,7 @@ fn discover_all_entry_points(
             discover::discover_workspace_package_entry_points(
                 &ws.root,
                 input.files,
+                Some(&package_files),
                 pkg,
                 scripts::IgnoredCommandEntries::new(&input.config.ignore_command_entries),
                 script_workspaces,

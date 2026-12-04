@@ -66,6 +66,12 @@ pub(super) enum SkipReason {
     /// file) imports the export. The removal would break that import.
     /// Recorded per export entry, never on the per-file skip list.
     TestImporters,
+    /// An export removal withheld because a file imports the export without
+    /// a read of the binding, and the run cannot remove that import binding,
+    /// for example because the import shares a line with other code. The
+    /// kept import would name a declaration that is no longer exported.
+    /// Recorded per export entry, never on the per-file skip list.
+    KeptImport,
 }
 
 impl SkipReason {
@@ -80,6 +86,7 @@ impl SkipReason {
             Self::SharedDeclarationInUse => "shared_declaration_in_use",
             Self::GeneratedSource => "generated_source",
             Self::TestImporters => "test_importers",
+            Self::KeptImport => "kept_import",
         }
     }
 
@@ -113,6 +120,9 @@ impl SkipReason {
             Self::TestImporters => {
                 "Preserved because a test, story, fixture or other file that production mode excludes imports this export. Change or remove that import first, then run `fallow fix --production --dry-run` and review the new preview."
             }
+            Self::KeptImport => {
+                "Preserved because a file imports this export without using it, and fix cannot remove that import. Remove the import by hand, then run `fallow fix --dry-run` and review the new preview."
+            }
         }
     }
 
@@ -127,6 +137,7 @@ impl SkipReason {
                 | Self::SharedDeclarationInUse
                 | Self::GeneratedSource
                 | Self::TestImporters
+                | Self::KeptImport
         )
     }
 
@@ -159,6 +170,9 @@ impl SkipReason {
             ),
             Self::TestImporters => format!(
                 "Kept unused export(s) in {display}: a file that production mode excludes imports them.",
+            ),
+            Self::KeptImport => format!(
+                "Kept unused export(s) in {display}: a file imports them, and fix cannot remove that import.",
             ),
         }
     }

@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{SIDECAR_PACKAGE, WIRE_PROTOCOL_VERSION, version_core};
-use crate::release_signature::{RELEASE_BINARY_SIGNING_KEY, verify_detached};
+pub use crate::release_signature::{
+    DetachedSignatures, MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_SIGNATURE_SUFFIX, ReleaseKeys,
+};
+use crate::release_signature::{RELEASE_KEYS, verify_release_signatures};
 
 /// Discovery source label of a companion from the setup directory.
 pub const SETUP_DIRECTORY_SOURCE: &str = "setup-directory";
@@ -322,10 +325,10 @@ pub fn cleanup_plan(store: &Path) -> CleanupPlan {
     CleanupPlan { keep, remove }
 }
 
-/// Public key of the release signatures that this binary holds.
+/// Public keys of the release signatures that this binary holds.
 #[must_use]
-pub const fn release_signing_key() -> [u8; 32] {
-    RELEASE_BINARY_SIGNING_KEY
+pub const fn release_signing_keys() -> ReleaseKeys {
+    RELEASE_KEYS
 }
 
 /// Wire protocol version that this Fallow build speaks.
@@ -334,30 +337,41 @@ pub const fn wire_protocol_version() -> u32 {
     WIRE_PROTOCOL_VERSION
 }
 
-/// Check the detached Ed25519 signature of a bundle archive against the
-/// release key that this binary holds.
+/// Check the detached signatures of a bundle archive against the release
+/// keys that this binary holds. A bundle has the version of the running
+/// Fallow, so the ML-DSA-65 policy of that version applies.
 ///
 /// # Errors
 ///
-/// Returns a message when the signature has the wrong length or does not
-/// match the archive.
-pub fn verify_bundle_signature(archive: &[u8], signature: &[u8]) -> Result<(), String> {
-    verify_bundle_signature_with_key(archive, signature, &RELEASE_BINARY_SIGNING_KEY)
+/// Returns a message when a signature is missing, has the wrong length, or
+/// does not match the archive.
+pub fn verify_bundle_signature(
+    archive: &[u8],
+    signatures: &DetachedSignatures<'_>,
+) -> Result<(), String> {
+    verify_bundle_signature_with_keys(
+        archive,
+        signatures,
+        &RELEASE_KEYS,
+        env!("CARGO_PKG_VERSION"),
+    )
 }
 
-/// [`verify_bundle_signature`] with an explicit public key. Tests and debug
-/// builds use it with a test key; release builds use the release key only.
+/// [`verify_bundle_signature`] with explicit public keys and bundle version.
+/// Tests and debug builds use it with test keys; release builds use the
+/// release keys only.
 ///
 /// # Errors
 ///
-/// Returns a message when the key is invalid, the signature has the wrong
-/// length, or the signature does not match the archive.
-pub fn verify_bundle_signature_with_key(
+/// Returns a message when a signature is missing, has the wrong length, or
+/// does not match the archive.
+pub fn verify_bundle_signature_with_keys(
     archive: &[u8],
-    signature: &[u8],
-    key: &[u8; 32],
+    signatures: &DetachedSignatures<'_>,
+    keys: &ReleaseKeys,
+    version: &str,
 ) -> Result<(), String> {
-    verify_detached(archive, signature, key)
+    verify_release_signatures(archive, signatures, keys, Some(version))
         .map_err(|error| format!("the type-aware bundle was rejected: {error}"))
 }
 

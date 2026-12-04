@@ -22,7 +22,8 @@ impl Plugin for DenoPlugin {
     }
 
     fn is_enabled_with_deps(&self, _deps: &[String], root: &Path) -> bool {
-        root.join("deno.json").is_file() || root.join("deno.jsonc").is_file()
+        crate::discover::project_read::is_probed_file(&root.join("deno.json"))
+            || crate::discover::project_read::is_probed_file(&root.join("deno.jsonc"))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {

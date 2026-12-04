@@ -143,7 +143,7 @@ pub fn discover_entry_points_and_graph(
     let provenance = |entry_points: &core_backend::DeadCodeEntryPoints| {
         prelude.trace_provenance(modules, retain_traces, entry_points)
     };
-    if config.no_cache {
+    let mut out = if config.no_cache {
         let entry_side = || {
             let entry_points = core_backend::discover_dead_code_entry_points(prelude);
             let trace_provenance = provenance(&entry_points);
@@ -161,30 +161,40 @@ pub fn discover_entry_points_and_graph(
             &entry_points,
             modules,
         );
-        return Ok(EntryPointsAndGraph {
+        EntryPointsAndGraph {
             entry_points,
             trace_provenance,
             resolved,
             graph,
             graph_cache_rejection: None,
-        });
+        }
+    } else {
+        let entry_points = core_backend::discover_dead_code_entry_points(prelude);
+        stopped("import resolution and graph construction")?;
+        // The trace provenance reads only the prelude, the modules and the entry
+        // points, so it runs beside the import resolution.
+        let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
+            || provenance(&entry_points),
+            || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+        );
+        EntryPointsAndGraph {
+            trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
+            entry_points,
+            resolved,
+            graph,
+            graph_cache_rejection,
+        }
+    };
+    // Only a dependency trace reads these credits.
+    if retain_traces {
+        prelude.push_jsx_runtime_trace_credits(
+            &mut out.trace_provenance,
+            modules,
+            &out.entry_points,
+            &out.resolved.project.modules,
+        );
     }
-
-    let entry_points = core_backend::discover_dead_code_entry_points(prelude);
-    stopped("import resolution and graph construction")?;
-    // The trace provenance reads only the prelude, the modules and the entry
-    // points, so it runs beside the import resolution.
-    let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
-        || provenance(&entry_points),
-        || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
-    );
-    Ok(EntryPointsAndGraph {
-        trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
-        entry_points,
-        resolved,
-        graph,
-        graph_cache_rejection,
-    })
+    Ok(out)
 }
 
 /// The content hash of each parsed file, by path.
@@ -247,6 +257,47 @@ mod tests {
                 [expected_stage],
                 "no_cache: {no_cache}"
             );
+        }
+    }
+
+    /// A run with a trace records the automatic JSX runtime credit. A run
+    /// without a trace skips that step, because only the trace reads it.
+    #[test]
+    fn the_jsx_runtime_trace_credit_needs_a_trace_run() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        std::fs::create_dir_all(root.join("src/app")).expect("create source directory");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "probe", "private": true, "dependencies": { "next": "^15.0.0", "react": "^19.0.0" } }"#,
+        )
+        .expect("manifest");
+        std::fs::write(
+            root.join("src/app/page.tsx"),
+            "export default function Page() { return <div/>; }\n",
+        )
+        .expect("page");
+        let session = AnalysisSession::load_default(root);
+        let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
+        let prelude =
+            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
+                .expect("prelude");
+
+        for retain_traces in [true, false] {
+            let run = discover_entry_points_and_graph(
+                &session.config,
+                &prelude,
+                &modules,
+                retain_traces,
+                &|_| Ok(()),
+            )
+            .expect("an uncancelled run builds the graph");
+            let credit = run
+                .trace_provenance
+                .tooling_credit("react")
+                .map(|credit| credit.reason);
+            let expected = retain_traces.then(|| "jsx-runtime".to_owned());
+            assert_eq!(credit, expected, "retain_traces: {retain_traces}");
         }
     }
 

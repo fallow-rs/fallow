@@ -12,7 +12,7 @@ npm install --save-dev fallow fallow-similar-code
 
 ## Verification
 
-Before the first run, `fallow-similar-code` checks the Ed25519 signature (`fallow-similar-code.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, it does not run the binary.
+Before the first run, `fallow-similar-code` checks the Ed25519 signature (`fallow-similar-code.sig`), the ML-DSA-65 signature (`fallow-similar-code.mldsa65.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, it does not run the binary.
 
 ## Links
 

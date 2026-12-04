@@ -39,7 +39,8 @@ fallow flags --format json --quiet --workspace my-package
 
 ```json
 {
-  "schema_version": 7,
+  "kind": "feature-flags",
+  "schema_version": 8,
   "version": "3.53.0",
   "elapsed_ms": 116,
   "feature_flags": [],

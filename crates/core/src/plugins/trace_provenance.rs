@@ -72,6 +72,70 @@ pub fn build_trace_provenance(
     provenance.with_peer_seeds(crate::analyze::peer_closure_seeds(plugin_result))
 }
 
+impl crate::DeadCodeBackendPrelude<'_> {
+    /// Which configs name which files and dependency names, for the trace
+    /// output (issue #2796).
+    #[must_use]
+    pub fn trace_provenance(&self, modules: &[ModuleInfo], retain_graph: bool) -> TraceProvenance {
+        build_trace_provenance(
+            &self.config.root,
+            self.discovery.files(),
+            self.discovery.workspaces(),
+            modules,
+            &self.plugin_result,
+            ExportCredits::for_run(retain_graph, self.config),
+        )
+    }
+
+    /// Record automatic JSX runtime credits after import resolution, using the
+    /// same production exclusion set as the unused-dependency report
+    /// (issue #5738).
+    pub fn push_jsx_runtime_trace_credits(
+        &self,
+        provenance: &mut TraceProvenance,
+        modules: &[ModuleInfo],
+        entry_points: &crate::DeadCodeEntryPoints,
+        resolved: &[crate::resolve::ResolvedModule],
+    ) {
+        let excluded = crate::production_scope::excluded_file_ids(
+            &entry_points.inner.entry_points,
+            self.discovery.files(),
+            resolved,
+        );
+        crate::analyze::push_jsx_runtime_trace_credits(
+            provenance,
+            &self.config.root,
+            self.discovery.files(),
+            self.discovery.workspaces(),
+            modules.iter().filter(|m| !excluded.contains(&m.file_id)),
+            &self.plugin_result,
+        );
+    }
+}
+
+impl crate::AnalysisSession<'_> {
+    /// Record automatic JSX runtime credits from the modules that the
+    /// unused-dependency report credits, without the production-excluded
+    /// files (issue #5738).
+    pub(crate) fn push_jsx_runtime_trace_credits(
+        &self,
+        provenance: &mut TraceProvenance,
+        core: &crate::OwnedAnalysisCore,
+        plugin_result: &AggregatedPluginResult,
+    ) {
+        crate::analyze::push_jsx_runtime_trace_credits(
+            provenance,
+            &self.config.root,
+            self.files(),
+            self.workspaces(),
+            core.modules
+                .iter()
+                .filter(|m| !core.excluded.contains(&m.file_id)),
+            plugin_result,
+        );
+    }
+}
+
 /// Record, for each package behind a virtual module of a plugin, the first
 /// file in path order that imports one of its modules, and the first such
 /// specifier of that file. The analysis

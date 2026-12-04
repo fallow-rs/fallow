@@ -1,0 +1,228 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests and benches use unwrap and expect to keep fixture setup concise"
+)]
+
+//! `fallow fix` and the imports that never read their binding (issue #5822).
+//!
+//! The analysis does not count `import { A } from './lib'` as a consumer of
+//! `A` when the file never reads `A`, so it reports the export of `A` as
+//! unused. When the fixer removes that `export`, it must also remove the
+//! import binding. A kept import fails the type check with TS2459. When the
+//! fixer cannot remove the binding, it keeps the export.
+
+use std::path::Path;
+
+use crate::common::{parse_json, run_fallow_in_root};
+
+fn write_project(root: &Path, files: &[(&str, &str)]) {
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "unread-import", "version": "1.0.0", "type": "module", "main": "src/index.ts" }"#,
+    )
+    .unwrap();
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+}
+
+fn read(root: &Path, path: &str) -> String {
+    std::fs::read_to_string(root.join(path)).unwrap()
+}
+
+fn apply(root: &Path) {
+    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    assert_eq!(applied.code, 0, "{}", applied.stderr);
+}
+
+#[test]
+fn fix_removes_the_unread_import_binding_of_a_removed_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { A, B } from './lib';\n\nconsole.log(B);\n",
+            ),
+            ("src/lib.ts", "export const A = 1;\nexport const B = 2;\n"),
+        ],
+    );
+
+    let preview = run_fallow_in_root("fix", root, &["--dry-run", "--quiet"]);
+    assert_eq!(preview.code, 0, "{}", preview.stderr);
+    assert!(
+        preview
+            .stderr
+            .contains("Would remove import from src/index.ts:1 `A`"),
+        "{}",
+        preview.stderr
+    );
+    assert_eq!(
+        read(root, "src/index.ts"),
+        "import { A, B } from './lib';\n\nconsole.log(B);\n"
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "const A = 1;\nexport const B = 2;\n"
+    );
+    assert_eq!(
+        read(root, "src/index.ts"),
+        "import { B } from './lib';\n\nconsole.log(B);\n"
+    );
+}
+
+#[test]
+fn fix_removes_an_import_declaration_without_a_read_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { B } from './b';\nimport { A } from './lib';\n\nconsole.log(B);\n",
+            ),
+            ("src/b.ts", "export const B = 2;\n"),
+            ("src/lib.ts", "export const A = 1;\nexport const C = 3;\n"),
+            (
+                "src/c.ts",
+                "import { C } from './lib';\n\nconsole.log(C);\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "unread-import", "version": "1.0.0", "type": "module", "exports": { ".": "./src/index.ts", "./c": "./src/c.ts" } }"#,
+    )
+    .unwrap();
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "const A = 1;\nexport const C = 3;\n"
+    );
+    assert_eq!(
+        read(root, "src/index.ts"),
+        "import { B } from './b';\n\nconsole.log(B);\n"
+    );
+}
+
+#[test]
+fn fix_removes_the_unread_default_import_of_a_removed_default_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import Widget, { B } from './lib';\n\nconsole.log(B);\n",
+            ),
+            (
+                "src/lib.ts",
+                "export default function Widget() {}\nexport const B = 2;\n",
+            ),
+        ],
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "function Widget() {}\nexport const B = 2;\n"
+    );
+    assert_eq!(
+        read(root, "src/index.ts"),
+        "import { B } from './lib';\n\nconsole.log(B);\n"
+    );
+}
+
+#[test]
+fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { used } from './barrel';\n\nused();\n",
+            ),
+            (
+                "src/barrel.ts",
+                "import { a, x } from './a';\nimport { used } from './used';\n\nexport { a, used };\n",
+            ),
+            (
+                "src/a.ts",
+                "export function a() {}\nexport function x() {}\n",
+            ),
+            ("src/used.ts", "export function used() {}\n"),
+        ],
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/barrel.ts"),
+        "import { used } from './used';\n\nexport { used };\n"
+    );
+    assert_eq!(
+        read(root, "src/a.ts"),
+        "export function a() {}\nfunction x() {}\n"
+    );
+}
+
+#[test]
+fn fix_keeps_an_export_whose_unread_import_it_cannot_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = "import { B } from './b'; import { A } from './lib';\n\nconsole.log(B);\n";
+    write_project(
+        root,
+        &[
+            ("src/index.ts", index),
+            ("src/b.ts", "export const B = 2;\n"),
+            ("src/lib.ts", "export const A = 1;\nexport const C = 3;\n"),
+        ],
+    );
+
+    let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let envelope = parse_json(&output);
+    let entry = envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["type"] == "remove_export" && fix["name"] == "A")
+        .expect("an entry for A");
+    assert_eq!(entry["skipped"], true, "{entry}");
+    assert_eq!(entry["applied"], false, "{entry}");
+    assert_eq!(entry["skip_reason"], "kept_import", "{entry}");
+    assert!(entry["help"].as_str().is_some_and(|help| !help.is_empty()));
+    assert_eq!(envelope["skipped_kept_imports"], 1);
+    assert_eq!(
+        envelope["skipped"], 0,
+        "a kept import is not a reported skip"
+    );
+
+    let human = run_fallow_in_root("fix", root, &["--dry-run", "--quiet"]);
+    assert!(
+        human
+            .stderr
+            .contains("Would keep export in src/lib.ts:1 `A`"),
+        "{}",
+        human.stderr
+    );
+
+    apply(root);
+    assert_eq!(read(root, "src/index.ts"), index);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "export const A = 1;\nconst C = 3;\n"
+    );
+}

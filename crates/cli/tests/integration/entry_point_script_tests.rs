@@ -214,3 +214,44 @@ fn list_entry_points_human_names_the_ci_file() {
         output.stdout
     );
 }
+
+#[test]
+fn workflow_shell_helper_parameter_expansion_does_not_seed_entries() {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"r","private":true,"type":"module"}"#,
+    );
+    write(
+        root,
+        ".github/workflows/w.yml",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: scripts/x.sh\n",
+    );
+    write(root, "src/orphan.ts", "export const o = 1;\n");
+    write(
+        root,
+        "scripts/x.sh",
+        "#!/bin/sh\nrepo=${REPO:?must be a/b}\nother=${OTHER:?must be src/orphan.ts }\n",
+    );
+
+    let output = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--format", "json", "--quiet", "--no-cache"],
+    );
+    assert!(
+        !output.stderr.contains("invalid entry pattern"),
+        "unexpected invalid entry pattern warning: {}",
+        output.stderr
+    );
+    let json = parse_json(&output);
+    let unused_files = json["unused_files"].as_array().expect("unused_files array");
+    assert!(
+        unused_files
+            .iter()
+            .any(|file| file["path"] == "src/orphan.ts"),
+        "src/orphan.ts should be reported unused: {json}"
+    );
+}

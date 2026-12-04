@@ -4,7 +4,7 @@ use super::*;
 
 /// The withholding counters of the fix envelope, with the clause each one
 /// adds to the headline: `, {before}{count}{after}`.
-const SKIP_CLAUSES: [(&str, &str, &str); 8] = [
+const SKIP_CLAUSES: [(&str, &str, &str); 9] = [
     (
         "skipped_content_changed",
         "skipped ",
@@ -44,6 +44,11 @@ const SKIP_CLAUSES: [(&str, &str, &str); 8] = [
         "skipped_test_importers",
         "kept ",
         " unused export(s) that a file outside the production scope imports",
+    ),
+    (
+        "skipped_kept_imports",
+        "kept ",
+        " unused export(s) that a file imports where fix cannot remove the import",
     ),
 ];
 

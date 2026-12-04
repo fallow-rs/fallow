@@ -1759,6 +1759,13 @@ assert_not_contains "$OUT_TEST_IMPORTERS" "No fixable issues found" "export that
 assert_contains "$OUT_TEST_IMPORTERS" "kept 1 unused export(s) that a file outside the production scope imports" "export that a test imports reaches the headline"
 assert_not_contains "$OUT_TEST_IMPORTERS" "Export removals | 1" "export that a test imports is not counted as removed"
 
+OUT_KEPT_IMPORT=$(printf '%s' "$FIX_DEP_WITHHELD" \
+  | jq '.skipped_low_confidence_dependencies = 0 | .skipped_kept_imports = 1 | .fixes = [{"type": "remove_export", "path": "src/lib.ts", "line": 1, "name": "A", "applied": false, "skipped": true, "skip_reason": "kept_import"}]' \
+  | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
+assert_not_contains "$OUT_KEPT_IMPORT" "No fixable issues found" "export held back by a kept import is not reported as clean"
+assert_contains "$OUT_KEPT_IMPORT" "kept 1 unused export(s) that a file imports where fix cannot remove the import" "export held back by a kept import reaches the headline"
+assert_not_contains "$OUT_KEPT_IMPORT" "Export removals | 1" "export held back by a kept import is not counted as removed"
+
 echo "  summary-dupes.jq:"
 OUT=$(jq -r -f "$JQ_DIR/summary-dupes.jq" "$FIXTURES/dupes.json" 2>&1)
 assert_valid_markdown "$OUT" "produces output"

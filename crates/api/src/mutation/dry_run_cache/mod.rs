@@ -89,6 +89,62 @@ struct CacheFile {
     reach: reach::ReachStore,
 }
 
+/// The file of the fact that the runner workers of a project keep the
+/// modules of one test file for the next one. A run reads it before its
+/// plan, so it is a small file of its own and not a part of
+/// [`DRY_RUN_CACHE_FILE`], which can hold many megabytes.
+pub const SHARES_MODULES_FILE: &str = "shares-modules.json";
+
+/// The content of [`SHARES_MODULES_FILE`]: the [`shares_modules_key`] of the
+/// last run whose runner reported that its workers keep the modules of one
+/// test file for the next one. A default mode run with this key adds no
+/// probes.
+#[derive(Serialize, Deserialize)]
+struct SharesModulesFile {
+    format_version: u32,
+    key: String,
+}
+
+/// The key of the fact that the runner workers of a project keep the
+/// modules of one test file for the next one. The runner config decides
+/// it, so the key holds the result cache parts of the run that cover the
+/// runner config: the Fallow version, the `runner`, the lockfiles, the
+/// runner config files at the root, the `config_files` (the runner config
+/// modules, the files that they import, and a selected config file) with
+/// their content, and the selected `runner_projects`. The plan gives each
+/// part before its probe step.
+#[must_use]
+pub fn shares_modules_key(
+    mutation_cache: &Path,
+    root: &Path,
+    runner: &str,
+    (config_files, runner_projects): (Vec<String>, Vec<String>),
+) -> String {
+    let files = super::result_cache::KeyFiles {
+        support_files: config_files,
+        runner_projects,
+        ..super::result_cache::KeyFiles::default()
+    };
+    ResultCache::keys_only(mutation_cache, root, runner, files)
+        .run_part()
+        .to_owned()
+}
+
+/// True when an earlier run with `key` learned that the runner workers keep
+/// the modules of one test file for the next one.
+#[must_use]
+pub fn shares_modules(mutation_cache: &Path, key: &str) -> bool {
+    read_shares_modules(&mutation_cache.join(SHARES_MODULES_FILE)).as_deref() == Some(key)
+}
+
+/// The key in the [`SHARES_MODULES_FILE`] at `file`, if the file exists and
+/// has the current format.
+fn read_shares_modules(file: &Path) -> Option<String> {
+    let bytes = std::fs::read(file).ok()?;
+    let part: SharesModulesFile = serde_json::from_slice(&bytes).ok()?;
+    (part.format_version == FORMAT_VERSION).then_some(part.key)
+}
+
 /// The dry-run cache of one run.
 #[derive(Debug)]
 pub struct DryRunCache {
@@ -107,6 +163,9 @@ pub struct DryRunCache {
     /// The facts of the run for the reach selection, when the run selects by
     /// reach.
     reach: Option<ReachFacts>,
+    /// The [`shares_modules_key`] of the run, for a default mode run of
+    /// Vitest.
+    shares_modules_key: Option<String>,
 }
 
 impl DryRunCache {
@@ -144,6 +203,7 @@ impl DryRunCache {
             state: Mutex::new(state),
             max_entries: MAX_ENTRIES,
             reach: None,
+            shares_modules_key: None,
         }
     }
 
@@ -153,6 +213,16 @@ impl DryRunCache {
     pub fn with_reach(self, facts: ReachFacts) -> Self {
         Self {
             reach: Some(facts),
+            ..self
+        }
+    }
+
+    /// The cache with the [`shares_modules_key`] of the run, so that
+    /// [`Self::note_shares_modules`] keeps what the runner reports.
+    #[must_use]
+    pub fn with_shares_modules_key(self, key: Option<String>) -> Self {
+        Self {
+            shares_modules_key: key,
             ..self
         }
     }
@@ -189,6 +259,40 @@ impl DryRunCache {
             (|test_file: &str| self.reach_env(ready, test_file), &config),
             generation,
         )
+    }
+
+    /// Keeps what the runner reported, for a run with a
+    /// [`shares_modules_key`]: a runner whose workers keep the modules of one
+    /// test file for the next one stores the key, and another runner removes
+    /// it.
+    ///
+    /// The fact is a hint that saves probe work, so a write error leaves the
+    /// next run to add its probes again.
+    pub fn note_shares_modules(&self, ready: &Ready) {
+        let Some(key) = &self.shares_modules_key else {
+            return;
+        };
+        let file = self.file.with_file_name(SHARES_MODULES_FILE);
+        let stored = read_shares_modules(&file);
+        if !ready.capabilities.fresh_modules_per_run && stored.as_deref() != Some(key) {
+            let content = SharesModulesFile {
+                format_version: FORMAT_VERSION,
+                key: key.clone(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&content) {
+                let temporary = file.with_extension(format!("json.{}.tmp", std::process::id()));
+                let written = file
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::write(&temporary, bytes))
+                    .and_then(|()| std::fs::rename(&temporary, &file));
+                if written.is_err() {
+                    let _ = std::fs::remove_file(&temporary);
+                }
+            }
+        } else if ready.capabilities.fresh_modules_per_run && stored.as_deref() == Some(key) {
+            let _ = std::fs::remove_file(&file);
+        }
     }
 
     /// Adds `entries` and gives the number of entries that it added or

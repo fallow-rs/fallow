@@ -79,6 +79,18 @@ fn other_scope(runs: &Path, plan_id: &str, root: &Path) -> bool {
     latest.plan_id != plan_id && head.is_some() && latest.head == head
 }
 
+/// True when a plan step of the test run ran at the commit of `root`, or
+/// when neither the plan step nor `root` has a commit. The
+/// default reach selection mode then gives no probes: the facts replace the
+/// dry run, so no dry run is left to narrow, and the plan of the mutation
+/// run must be equal to the plan of the test run.
+pub(super) fn planned_at_head(mutation_cache: &Path, root: &Path) -> bool {
+    let Ok(latest) = parse::<Latest>(&mutation_cache.join(TEST_RUNS_DIR).join(LATEST_FILE)) else {
+        return false;
+    };
+    latest.head == fallow_engine::repo_refs::head_sha(root).ok().flatten()
+}
+
 impl TestRunFacts {
     /// The facts of the test run of the plan of `cache` in `mutation_cache`,
     /// for the project at `root`. `None` when no test run planned this scope

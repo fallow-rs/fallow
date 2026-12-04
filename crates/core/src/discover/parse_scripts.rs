@@ -150,7 +150,7 @@ fn collect_script_file_refs(
             continue;
         }
 
-        let tokens: Vec<&str> = segment.split_whitespace().collect();
+        let tokens = crate::scripts::split_unquoted_tokens(segment);
         if tokens.is_empty() {
             continue;
         }
@@ -402,6 +402,18 @@ mod tests {
             .map(|(name, body)| ((*name).to_string(), (*body).to_string()))
             .collect();
         ScriptCatalog::from_scripts(&scripts)
+    }
+
+    #[test]
+    fn parameter_expansion_message_yields_no_file_refs() {
+        assert_eq!(
+            refs("repo=${REPO:?must be src/a.ts } node scripts/run.js"),
+            vec!["scripts/run.js"]
+        );
+        assert_eq!(
+            refs("out=${OUT:-see src/a.ts} tsx scripts/gen.ts"),
+            vec!["scripts/gen.ts"]
+        );
     }
 
     #[test]

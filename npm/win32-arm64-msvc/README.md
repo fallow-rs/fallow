@@ -12,7 +12,7 @@ npm install --save-dev fallow
 
 ## Verification
 
-Before the first run, the `fallow` package checks the Ed25519 signature (`fallow.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, `fallow` does not run the binary.
+Before the first run, the `fallow` package checks the Ed25519 signature (`fallow.sig`), the ML-DSA-65 signature (`fallow.mldsa65.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, `fallow` does not run the binary.
 
 ## Links
 

@@ -1,106 +1,106 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// The selection of the dry-run test files by recorded function reach.
+/// Controls whether `fallow mutation` filters dry-run test files using recorded function reach.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationReachSelection {
-    /// No reach record and no selection.
+    /// Do not record function reach or skip test files.
     #[default]
     Off,
-    /// Record the functions that each test file enters, and leave a test file
-    /// out of the dry run when its record proves that it cannot run a mutant.
+    /// Record which functions each test file enters, and skip a test file during
+    /// the dry run if the cached record shows it cannot reach any mutant.
     On,
-    /// Record as `on`, dry-run each test file, and report each dropped test
-    /// file that covers a mutant.
+    /// Record function reach as in `on`, still dry-run every test file, and
+    /// report any test file that would be dropped but still covers a mutant.
     Check,
 }
 
-/// The tests of the retry that confirms a survivor.
+/// Which tests re-run to confirm a surviving mutant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationRetryScope {
-    /// Each test of the test files of the covering tests. This finds a test
-    /// that reads a value that an earlier test of its file cached.
+    /// Re-run every test in the test files containing the covering tests.
+    /// Catches tests that depend on state cached by an earlier test in the same file.
     #[default]
     File,
-    /// Only the tests of the first run, in a fresh companion. Faster, but a
-    /// survivor is weaker evidence.
+    /// Re-run only the covering tests from the first run in a fresh runner process.
+    /// Faster, but a survivor confirmed this way is weaker evidence.
     Covering,
 }
 
-/// The test runner of `fallow mutation`.
+/// Test runner used by `fallow mutation`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationRunner {
-    /// Detect the runner from the project: the `vitest` dependency, the
-    /// test module that the test files import, the `vite-plus` dependency, a
-    /// Bun file at the root, or a `node --test` script.
+    /// Auto-detect the runner from the project: a `vitest` dependency, test
+    /// imports in test files, a `vite-plus` dependency, a Bun file at the
+    /// project root, or a `node --test` script.
     #[default]
     Auto,
-    /// Vitest 4.1 to 5 from the project `node_modules`.
+    /// Vitest 4.1 to 5 from the project's `node_modules`.
     Vitest,
-    /// `node:test` of Node.js 22.18 or later. Each test file runs in its own
-    /// Node process.
+    /// Node.js built-in test runner (`node:test`) on Node.js 22.18 or later.
+    /// Each test file runs in its own Node process.
     NodeTest,
-    /// `bun test` of Bun 1.4 or later. Each test file runs in its own Bun
-    /// process.
+    /// Bun's built-in test runner (`bun test`) on Bun 1.4 or later.
+    /// Each test file runs in its own Bun process.
     BunTest,
 }
 
-/// A mutation operator name, kebab-case.
+/// Mutation operator name (kebab-case).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationOperatorName {
-    /// `a + b` to `a - b`, and the other arithmetic pairs.
+    /// Swaps arithmetic operators (for example `a + b` to `a - b`).
     ArithmeticOperator,
-    /// `a < b` to `a <= b`, and the other relational pairs.
+    /// Changes relational operators (for example `a < b` to `a <= b`).
     RelationalOperator,
-    /// `a && b` to `a || b`, and the reverse.
+    /// Swaps `a && b` and `a || b`.
     LogicalOperator,
-    /// A condition to its negation.
+    /// Negates a condition.
     NegateCondition,
-    /// A unary operator removed or changed.
+    /// Removes or changes a unary operator.
     UnaryOperator,
-    /// `i++` to `i--`, and the reverse.
+    /// Swaps `i++` and `i--`.
     UpdateOperator,
-    /// A call statement removed.
+    /// Removes a call statement.
     RemovedCall,
-    /// A return value changed.
+    /// Changes a return value.
     ReturnValue,
-    /// `true` to `false`, and the reverse.
+    /// Swaps `true` and `false`.
     BooleanLiteral,
-    /// A string or template literal emptied or filled.
+    /// Empties a non-empty string or template literal, or fills an empty one.
     StringLiteral,
-    /// `a?.b` to `a.b`.
+    /// Replaces optional chaining `a?.b` with `a.b`.
     OptionalChaining,
-    /// One token of a regular expression literal changed: an anchor or a
-    /// quantifier removed, a `{n,m}` range shortened to `{n}`, a character
-    /// class negated, or a class escape with the opposite case.
+    /// Mutates one token in a regular expression literal: removes an anchor or
+    /// quantifier, shortens `{n,m}` to `{n}`, negates a character class, or
+    /// flips a character-class escape case.
     RegexLiteral,
-    /// `z.number().int()` to `z.number()` in a module-level `const`
-    /// initializer: one call link of a fluent chain removed.
+    /// Removes one call link from a fluent chain in a module-level `const`
+    /// initializer (for example `z.number().int()` to `z.number()`).
     RemovedChainLink,
-    /// Opt-in. The statements of a block or function body removed.
+    /// Opt-in. Empties the statements of a block or function body.
     BlockStatement,
-    /// Opt-in. `[x]` to `[]`, and `[]` to `["fallow"]`.
+    /// Opt-in. Changes `[x]` to `[]` and `[]` to `["fallow"]`.
     ArrayLiteral,
-    /// Opt-in. A non-empty object literal to `{}`.
+    /// Opt-in. Changes a non-empty object literal to `{}`.
     ObjectLiteral,
-    /// Opt-in. `startsWith` to `endsWith` and the other method pairs, or
-    /// `s.trim()` to `s`.
+    /// Opt-in. Swaps paired methods (such as `startsWith` and `endsWith`), or
+    /// replaces calls such as `s.trim()` with `s`.
     MethodExpression,
-    /// Opt-in. The statements of a `case` clause removed.
+    /// Opt-in. Empties the statements of a `case` clause.
     SwitchCase,
-    /// Opt-in. A call in an expression position to `void 0`.
+    /// Opt-in. Replaces a call in expression position with `void 0`.
     CallExpression,
-    /// Opt-in. A `throw new X(...)` statement removed.
+    /// Opt-in. Removes a `throw new X(...)` statement.
     ThrowStatement,
-    /// Opt-in. The regex changes applied to a `new RegExp("...")` pattern.
+    /// Opt-in. Applies regex mutations to a `new RegExp("...")` pattern string.
     RegexConstructor,
-    /// Opt-in. A lookaround negated, or `\b` and `\B` swapped.
+    /// Opt-in. Negates a lookaround or swaps `\b` and `\B`.
     RegexAssertion,
-    /// Opt-in. `a ?? b` to `a`.
+    /// Opt-in. Replaces `a ?? b` with `a`.
     NullishFallback,
 }
 
@@ -179,26 +179,28 @@ where
 
 /// Project settings for `fallow mutation`.
 ///
-/// Project config cannot widen what a run executes: the override that keeps
-/// mutants near file system, process, network or database sinks is a CLI
-/// flag only (`--allow-side-effects`), and no key starts a run.
+/// Settings in the config file cannot widen what a run executes. Keeping
+/// mutants near file system, process, network, or database sinks requires the
+/// `--allow-side-effects` CLI flag, and no config key starts a mutation run.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MutationConfig {
-    /// The test runner: `auto`, `vitest`, `node-test` or `bun-test`. `auto`
-    /// detects it from the project.
+    /// Test runner to use (`auto`, `vitest`, `node-test`, or `bun-test`).
+    /// Defaults to `auto`, which detects the runner from the project.
     #[serde(default)]
     pub runner: MutationRunner,
 
-    /// The operators to use. Unset uses the default set. An opt-in operator
-    /// runs only when this list or `--operators` names it. `--operators`
-    /// wins.
+    /// Mutation operators to run. Omit to use the default operator set.
+    /// Opt-in operators run only when listed here or passed via `--operators`.
+    /// The `--operators` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operators: Option<Vec<MutationOperatorName>>,
 
-    /// The minimum mutation score, from 0 to 100. When the score of a run is
-    /// lower, `fallow mutation` exits with code 1. Unset never fails a run.
-    /// `--min-score` wins.
+    /// Minimum mutation score (0 to 100). If the run scores lower,
+    /// `fallow mutation` exits with code 1.
+    ///
+    /// Omit to never fail on score. The `--min-score` CLI flag takes
+    /// precedence.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -207,10 +209,12 @@ pub struct MutationConfig {
     #[schemars(range(min = 0.0, max = 100.0))]
     pub min_score: Option<f64>,
 
-    /// The number of mutation runner processes. Unset uses one for each usable
-    /// core up to 4 and half the cores above 4 (at least 4), and at most one
-    /// for each GiB of memory above 1 GiB. The CPU set, CPU quota and memory
-    /// limit of a container apply. `--concurrency` wins.
+    /// Number of parallel mutation runner processes.
+    ///
+    /// When omitted, fallow uses one process per usable CPU core up to 4 plus
+    /// half of the cores above 4 (at least 4), capped at one process per GiB
+    /// of memory above 1 GiB. Container CPU sets, CPU quotas, and memory
+    /// limits are respected. The `--concurrency` CLI flag takes precedence.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -219,11 +223,13 @@ pub struct MutationConfig {
     #[schemars(range(min = 1))]
     pub concurrency: Option<usize>,
 
-    /// The maximum number of mutants on one source line. The plan keeps the
-    /// most productive mutants of the line (relational, condition,
-    /// arithmetic and logical operators first). The others are `pending`
-    /// with the reason `sampled-out`. Unset keeps each mutant.
-    /// `--mutants-per-line` wins.
+    /// Maximum number of mutants tested on a single source line.
+    ///
+    /// When a line produces more mutants than this limit, fallow keeps the
+    /// most productive mutants first (relational, condition, arithmetic, and
+    /// logical operators) and marks the rest `pending` with reason
+    /// `sampled-out`. Omit to keep every mutant. The `--mutants-per-line` CLI
+    /// flag takes precedence.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -232,65 +238,82 @@ pub struct MutationConfig {
     #[schemars(range(min = 1))]
     pub mutants_per_line: Option<usize>,
 
-    /// Widen each changed line to the whole function that holds it, so that a
-    /// change to a parameter or a signature selects the mutants of the
-    /// function. Only the changed-code scope uses it. Unset or `false` mutates
-    /// the changed lines only. `--function-scope` turns it on.
+    /// Expand each changed line to its enclosing function so parameter or
+    /// signature edits also select mutants inside the function body.
+    ///
+    /// Applies only to changed-code runs. When omitted or `false`, only the
+    /// changed lines are mutated. Pass `--function-scope` on the CLI to enable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_scope: Option<bool>,
 
-    /// Type-check each survived mutant through the type-aware companion
-    /// of `--type-aware`. A survivor that does not type-check becomes
-    /// `compile_error` and does not count in the score. A survivor that
-    /// removes an optional-chaining link or a nullish fallback from a
-    /// receiver whose type excludes `null` and `undefined` gets an advisory
-    /// `equivalence_hint`. Its status
-    /// and the score do not change. Unset or `false` checks no survivor.
-    /// `--typecheck` turns the check on.
+    /// Type-check each surviving mutant with type-aware analysis (the same
+    /// checker used by `--type-aware`).
+    ///
+    /// Survivors that fail type-checking are marked `compile_error` and
+    /// excluded from the mutation score. A survivor that removes an optional
+    /// chaining link or nullish fallback from a receiver whose type excludes
+    /// `null` and `undefined` gets an `equivalence_hint` note without changing
+    /// its status or score.
+    ///
+    /// When omitted or `false`, survivors are not type-checked. Pass
+    /// `--typecheck` on the CLI to enable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typecheck: Option<bool>,
 
-    /// The config file of the test runner, relative to the project root, for
-    /// example `vitest.integration.config.mjs`. The file must exist inside
-    /// the project root. Only the Vitest runner reads it. Unset uses the
-    /// default config discovery of the runner. `--runner-config` wins.
+    /// Path to the test runner config file, relative to the project root (for
+    /// example `vitest.integration.config.mjs`). The file must exist inside
+    /// the project root.
+    ///
+    /// Used only by the Vitest runner. When omitted, Vitest uses its default
+    /// config discovery. The `--runner-config` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_config: Option<String>,
 
-    /// The names of the Vitest projects that the run uses, as the Vitest
-    /// `--project` flag selects them, for example `["unit"]`. A name can
-    /// hold a `*` wildcard. The run then ignores each other project of the
-    /// config, also a project from a separate config file. Only the Vitest
-    /// runner reads it. Unset uses each project. `--runner-project` wins.
+    /// Vitest project names to run, matching the Vitest `--project` flag (for
+    /// example `["unit"]`). Names support `*` wildcards.
+    ///
+    /// All other projects in the Vitest config are ignored, including projects
+    /// defined in separate config files. Used only by the Vitest runner. When
+    /// omitted, all projects run. The `--runner-project` CLI flag takes
+    /// precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_projects: Option<Vec<String>>,
 
-    /// Select the dry-run test files by recorded function reach: `off`, `on`
-    /// or `check`. A run with `on` or `check` records in the cache which
-    /// functions each test file enters. A later run with `on` leaves a test
-    /// file out of the dry run when its record proves that the file cannot
-    /// run a mutant of that run. `check` dry-runs each file and reports each
-    /// dropped file that covers a mutant. The selection needs the cache.
-    /// Unset is `off`. `--reach-selection` wins.
+    /// Filter dry-run test files by recorded function reach (`off`, `on`, or
+    /// `check`). Requires the cache.
+    ///
+    /// Runs with `on` or `check` record in the cache which functions each test
+    /// file enters. A later `on` run skips a test file during the dry run if
+    /// its cached record proves it cannot reach any mutant in that run. `check`
+    /// dry-runs every file and reports any file that would be dropped but still
+    /// covers a mutant.
+    ///
+    /// Defaults to `off`. The `--reach-selection` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_selection: Option<MutationReachSelection>,
 
-    /// The tests of the retry that confirms a survivor: `file` or
-    /// `covering`. `file` runs each test of the test files of the covering
-    /// tests, so it also finds a test that reads a value that an earlier test
-    /// of its file cached. `covering` runs only the tests of the first run
-    /// again, in a fresh companion. It is faster, but a survivor of it is
-    /// weaker evidence. Unset is `file`. `--retry-scope` wins.
+    /// Which tests re-run to confirm a surviving mutant (`file` or `covering`).
+    ///
+    /// `file` re-runs every test in the test files containing the covering
+    /// tests, catching tests that depend on state cached by an earlier test in
+    /// the same file. `covering` re-runs only the covering tests from the first
+    /// run in a fresh runner process; it is faster, but a survivor confirmed
+    /// this way is weaker evidence.
+    ///
+    /// Defaults to `file`. The `--retry-scope` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_scope: Option<MutationRetryScope>,
 
-    /// The cap of the measured test time of one mutant: a duration such as
-    /// `90s` or `3m`, or `off`. A mutant whose estimate from the dry run is
-    /// over the cap runs its covering tests in stages. When the measured
-    /// time of the stages reaches the cap before each covering test ran and
-    /// no test killed the mutant, it is `pending` with the reason
-    /// `mutant-time-cap`. Unset is `3m`, and no cap with `--kill-matrix`.
-    /// `--mutant-time-cap` wins.
+    /// Cap on measured test execution time per mutant, as a duration such as
+    /// `90s` or `3m`, or `off`.
+    ///
+    /// A mutant whose dry-run estimate exceeds the cap runs its covering tests
+    /// in stages. If measured stage time hits the cap before all covering tests
+    /// finish and no test has killed the mutant, it is marked `pending` with
+    /// reason `mutant-time-cap`.
+    ///
+    /// Defaults to `3m` (uncapped under `--kill-matrix`). The
+    /// `--mutant-time-cap` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutant_time_cap: Option<String>,
 }

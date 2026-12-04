@@ -1,19 +1,17 @@
 //! Value enums of the `fallow report` flags.
 
-/// Why mutation testing did not run in a CI job, for
-/// `fallow report --mutation-not-run`. A closed set, so a CI script passes
-/// a reason and never free text.
+/// Reason why mutation testing did not run in a CI job, passed to
+/// `fallow report --mutation-not-run`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum MutationNotRunArg {
-    /// The CI event can run the code of a fork with the secrets of the base
-    /// repository, so the job refused the run.
+    /// Skipped because the CI event can run fork code with base-repository
+    /// secrets.
     EventRefused,
-    /// The merge request comes from a fork, and the pipeline runs in the
-    /// target project, so the job refused the run.
+    /// Skipped because the merge request comes from a fork while the pipeline
+    /// runs in the target project.
     ForkRefused,
-    /// The changed scope needs a pull request diff or a base ref, and the
-    /// job has neither.
+    /// Skipped because the job had neither a pull request diff nor a base ref.
     NoChangeScope,
-    /// A signal stopped the run before it wrote a report.
+    /// Stopped by a signal before writing a report.
     Interrupted,
 }

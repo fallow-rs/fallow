@@ -4,13 +4,12 @@
 //! [`run_mutation`] plans through the engine, then runs the tests of the
 //! project against each planned mutant through the embedded companion.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{
-    DiffIndex, MutantDisposition, MutationPlan, MutationPlanRequest, MutationScope,
+    DiffIndex, MutantDisposition, MutationPlan, MutationPlanRequest, MutationScope, PlanChoice,
     plan_mutations_for_session_with,
 };
 use fallow_engine::session::AnalysisSession;
@@ -384,6 +383,8 @@ pub(super) struct Planned {
     pub(super) runner_projects: Vec<String>,
     /// The names of the selected operators. `None` uses the default set.
     pub(super) operators: Option<Vec<String>>,
+    /// The `dry_run_cache::shares_modules_key` of a default mode Vitest run.
+    pub(super) shares_modules_key: Option<String>,
 }
 
 pub(super) fn plan_for(
@@ -438,21 +439,32 @@ pub(super) fn plan_with_wraps(
             .then(|| options.mutant_ids.iter().cloned().collect()),
         record_exports,
         probes: !record_exports
-            && super::mutation_reach::enabled(
-                options.reach_selection,
-                options.analysis.no_cache,
-                !options.kill_matrix_targets.is_empty(),
-            ),
+            && super::mutation_reach::enabled(options, configured)
+            && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
     };
-    // The runner decision reads the test files of the first plan. A second
-    // plan without the component files keeps that decision.
+    // The runner decision reads the test files of the first plan, before its
+    // probe step. A second plan without the component files keeps that
+    // decision.
     let mut selected = None;
+    let mut shares_modules_key = None;
     let plan = resolved
         .install(|| {
             plan_mutations_for_session_with(&session, &request, |plan| {
                 let runner = select_runner(configured, resolved.root(), &plan.test_files);
                 selected = Some(runner);
-                !runner.loads_component_files()
+                let context = (&session, (&resolved, cache_dir.as_path()));
+                let (probes, key) = super::mutation_reach::plan_probes(
+                    request.probes,
+                    options,
+                    runner,
+                    context,
+                    plan,
+                );
+                shares_modules_key = key;
+                PlanChoice {
+                    skip_component_files: !runner.loads_component_files(),
+                    probes,
+                }
             })
         })
         .map_err(|error| mutation_error("FALLOW_MUTATION_PLAN_FAILED", error.to_string()))?;
@@ -469,6 +481,7 @@ pub(super) fn plan_with_wraps(
         runner_config,
         runner_projects,
         operators: operator_names,
+        shares_modules_key,
     })
 }
 
@@ -835,27 +848,8 @@ pub(super) fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
             .iter()
             .map(|file| (file.path.clone(), file.static_test_files.clone()))
             .collect(),
-        reaching_test_files: reaching_test_files(plan),
+        reaching_test_files: super::mutation_reach::reaching_test_files(plan),
     }
-}
-
-/// The test files whose static reach holds each instrumented source file of
-/// `plan`.
-fn reaching_test_files(plan: &MutationPlan) -> BTreeMap<String, Vec<String>> {
-    let sources: FxHashSet<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
-    let mut reaching: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (test_file, reach) in &plan.test_file_reach {
-        let paths = reach
-            .iter()
-            .filter_map(|&index| plan.reach_files.get(index as usize));
-        for path in paths.filter(|path| sources.contains(path.as_str())) {
-            reaching
-                .entry(path.clone())
-                .or_default()
-                .push(test_file.clone());
-        }
-    }
-    reaching
 }
 
 /// The facts of a started run that the report reads.
@@ -1255,7 +1249,7 @@ fn execute(
     let init = init_request(planned, &root, &run_dir);
     let dry_cache = result_cache.as_ref().map(|keys| {
         let operators = planned.operators.as_deref();
-        dry_run_cache(keys, &mutation_cache, (plan, &root), operators, &init)
+        dry_run_cache(keys, &mutation_cache, (planned, &root), operators, &init)
     });
     let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref(), &root);
     let config = ScheduleConfig {

@@ -24,7 +24,7 @@ pub const CLI_REFERENCE_SCHEMA_VERSION: u32 = 1;
 /// The arguments of `fallow schema`.
 #[derive(Debug, Clone, Copy, Default, clap::Args)]
 pub struct SchemaArgs {
-    /// Print the CLI reference instead of the capability manifest: every command and subcommand at each depth with its usage and full help, every option, the exit codes, the environment variables, the output formats and the explanation of each issue type
+    /// Print the full CLI reference as JSON instead of the capability manifest. Includes all commands, subcommands, options, exit codes, environment variables, output formats, and issue type explanations.
     #[arg(long)]
     pub cli_reference: bool,
 }

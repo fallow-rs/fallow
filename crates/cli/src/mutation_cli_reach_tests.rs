@@ -1,17 +1,120 @@
-//! The human report line of a run with `--reach-selection` (issue #5533).
+//! `--reach-selection` and `mutation.reachSelection`: the resolved mode and
+//! its source, and the report line (issue #5533).
 
 use std::collections::BTreeMap;
 
+use clap::Parser;
+use fallow_api::mutation::{ReachSelectionMode, ReachSelectionSource};
+use fallow_config::MutationReachSelection;
 use fallow_output::{
     MutationCacheOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
-    MutationReachViolation,
+    MutationReachSelectionSource, MutationReachViolation,
 };
 
 use super::*;
 
+#[derive(Parser)]
+struct Command {
+    #[command(flatten)]
+    args: MutationArgs,
+}
+
+fn args(flags: &[&str]) -> MutationArgs {
+    Command::try_parse_from(std::iter::once("mutation").chain(flags.iter().copied()))
+        .expect("the flags parse")
+        .args
+}
+
+fn resolve(
+    flags: &[&str],
+    configured: Option<MutationReachSelection>,
+    no_cache: bool,
+) -> Result<(ReachSelectionMode, ReachSelectionSource), ProgrammaticError> {
+    let config = MutationConfig {
+        reach_selection: configured,
+        ..MutationConfig::default()
+    };
+    let mut input = input(Path::new("/project"), args(flags), config);
+    input.no_cache = no_cache;
+    run_options(&input).map(|options| (options.reach_selection, options.reach_selection_source))
+}
+
+#[test]
+fn unset_gives_the_default_mode() {
+    assert_eq!(
+        resolve(&[], None, false).unwrap(),
+        (
+            fallow_api::mutation::DEFAULT_REACH_SELECTION,
+            ReachSelectionSource::Default
+        )
+    );
+    assert_eq!(
+        fallow_api::mutation::DEFAULT_REACH_SELECTION,
+        ReachSelectionMode::Off,
+        "the default stays off until the corpus and the rule meet the conditions of issue #5533"
+    );
+}
+
+#[test]
+fn off_by_flag_or_by_config_turns_it_off() {
+    assert_eq!(
+        resolve(&["--reach-selection", "off"], None, false).unwrap(),
+        (ReachSelectionMode::Off, ReachSelectionSource::Flag)
+    );
+    assert_eq!(
+        resolve(&[], Some(MutationReachSelection::Off), false).unwrap(),
+        (ReachSelectionMode::Off, ReachSelectionSource::Config)
+    );
+}
+
+#[test]
+fn the_flag_wins_over_the_config_key() {
+    assert_eq!(
+        resolve(
+            &["--reach-selection", "off"],
+            Some(MutationReachSelection::Check),
+            false
+        )
+        .unwrap(),
+        (ReachSelectionMode::Off, ReachSelectionSource::Flag)
+    );
+    assert_eq!(
+        resolve(
+            &["--reach-selection", "check"],
+            Some(MutationReachSelection::Off),
+            false
+        )
+        .unwrap(),
+        (ReachSelectionMode::Check, ReachSelectionSource::Flag)
+    );
+    assert_eq!(
+        resolve(&[], Some(MutationReachSelection::On), false).unwrap(),
+        (ReachSelectionMode::On, ReachSelectionSource::Config)
+    );
+}
+
+#[test]
+fn unset_with_no_cache_is_off_and_an_explicit_mode_with_no_cache_is_an_error() {
+    assert_eq!(
+        resolve(&[], None, true).unwrap(),
+        (ReachSelectionMode::Off, ReachSelectionSource::Default),
+        "--no-cache turns the default off"
+    );
+    assert_eq!(
+        resolve(&[], Some(MutationReachSelection::On), true).unwrap(),
+        (ReachSelectionMode::Off, ReachSelectionSource::Config),
+        "--no-cache turns the config key off"
+    );
+    for mode in ["on", "check"] {
+        let error = resolve(&["--reach-selection", mode], None, true).unwrap_err();
+        assert!(error.message.contains("--no-cache"), "{}", error.message);
+    }
+}
+
 fn reach(dropped: usize, kept: &[(&str, usize)], recorded: usize) -> MutationReachSelectionOutput {
     MutationReachSelectionOutput {
         mode: MutationReachSelectionMode::On,
+        source: MutationReachSelectionSource::Flag,
         disabled: None,
         dropped,
         dropped_files: (0..dropped)
@@ -266,5 +369,52 @@ fn the_top_cause_names_a_rule_and_a_mutant() {
     assert_line(
         kept,
         "Reach selection: kept the 1 test file (kept as the covering test of a mutated variable: 1). Top cause: loads-mutated-declarator: src/a.ts mutant m-1 (1 test file). Pass --format json to see each cause in kept_by.",
+    );
+}
+
+fn with_source(
+    mut reach: MutationReachSelectionOutput,
+    source: MutationReachSelectionSource,
+) -> MutationReachSelectionOutput {
+    reach.source = source;
+    reach
+}
+
+fn assert_text(text: &str, line: &str) {
+    assert!(text.contains(&format!("{line}\n")), "{text}");
+}
+
+#[test]
+fn the_default_mode_prints_no_line_when_the_workers_share_modules() {
+    let shares = || {
+        let mut reach = reach(0, &[], 0);
+        reach.disabled = Some("runner-shares-modules".to_owned());
+        reach
+    };
+    let text = text_of(with_source(shares(), MutationReachSelectionSource::Default));
+    assert!(!text.contains("Reach selection"), "{text}");
+    for source in [
+        MutationReachSelectionSource::Flag,
+        MutationReachSelectionSource::Config,
+    ] {
+        assert_text(
+            &text_of(with_source(shares(), source)),
+            "Reach selection: off for this run, because the test workers keep the modules of one test file for the next one.",
+        );
+    }
+}
+
+#[test]
+fn an_explicit_mode_with_a_kill_matrix_target_prints_why_it_is_off() {
+    assert_text(
+        &text_of(with_source(
+            {
+                let mut reach = reach(0, &[], 0);
+                reach.disabled = Some("kill-matrix-targets".to_owned());
+                reach
+            },
+            MutationReachSelectionSource::Flag,
+        )),
+        "Reach selection: off for this run, because a kill matrix target needs the dry run of its file.",
     );
 }

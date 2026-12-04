@@ -8,8 +8,8 @@
 // On every invocation:
 //   1. Resolve a writable sentinel location (see sentinel-path.js).
 //   2. If a valid sentinel exists, fast-path return ok (cache hit).
-//   3. Otherwise run verifyInstalledSync (Ed25519 + SHA-256), write the
-//      sentinel on success, return result.
+//   3. Otherwise run verifyInstalledSync (Ed25519, ML-DSA-65 and SHA-256),
+//      write the sentinel on success, return result.
 //
 // Verification is fail-closed: any non-ok outcome surfaces to the caller and
 // bin/fallow exits non-zero before execing the binary. FALLOW_SKIP_BINARY_VERIFY
@@ -27,16 +27,19 @@ const { resolveSentinelPath } = require("./sentinel-path");
 const {
   verifyInstalledSync,
   binaryTargetsForPlatform,
+  isMldsaSupported,
   isSkipRequested,
+  MLDSA_UNSUPPORTED_WARNING,
   SKIP_ENV,
 } = require("./verify-binary");
 
 // Bumped to 2 when SHA-256 + platformPkgDir binding landed (closes the
 // cross-install reuse gap in the shared $XDG fallback cache), to 3 when the
-// sentinel tracked fallow-similar-code alongside the multicall CLI, and to 4
-// when the platform package went back to the multicall CLI alone. Sentinels
-// written under an older schema are invalidated automatically.
-const SENTINEL_SCHEMA_VERSION = 4;
+// sentinel tracked fallow-similar-code alongside the multicall CLI, to 4
+// when the platform package went back to the multicall CLI alone, and to 5
+// when the sentinel recorded the ML-DSA-65 outcome. Sentinels written under an
+// older schema are invalidated automatically.
+const SENTINEL_SCHEMA_VERSION = 5;
 const VERIFY_LOG_ENV = "FALLOW_VERIFY_LOG";
 
 // One-shot warning state: each warning class fires once per process,
@@ -179,13 +182,16 @@ function sentinelBinariesMatch(parsed, platformPkgDir, platform) {
 // package name + install identity all match). Any failure mode (missing file,
 // malformed JSON, schema drift, stale mtime, mismatched bytes / name /
 // version, install-dir mismatch) returns false, triggering re-verify.
-function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform) {
+// A sentinel that a runtime without ML-DSA-65 support wrote is not valid on
+// a runtime that can check ML-DSA-65, so that runtime checks both signatures.
+function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform, mldsaSupported) {
   const parsed = readSentinelFile(sentinelPath);
   if (!sentinelStructureMatches(parsed, manifest, platformPkgDir)) return false;
+  if (parsed.mldsa65 === "unsupported" && mldsaSupported) return false;
   return sentinelBinariesMatch(parsed, platformPkgDir, platform);
 }
 
-function buildSentinelPayload(platformPkgDir, manifest, platform) {
+function buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65) {
   const binaries = {};
   for (const target of binaryNamesForPlatform(platform)) {
     const binaryPath = path.join(platformPkgDir, target);
@@ -203,6 +209,7 @@ function buildSentinelPayload(platformPkgDir, manifest, platform) {
     packageName: manifest.name,
     platformPkgDir,
     binaries,
+    mldsa65: mldsa65 || null,
   };
 }
 
@@ -239,6 +246,8 @@ function writeSentinel(sentinelPath, payload) {
 //
 // Optional input (all dependency-injected for tests):
 //   verifyFn       - replaces verifyBinaryAt (sig check) in verifyInstalledSync
+//   mldsaSupported - replaces the ML-DSA-65 runtime probe for the sentinel
+//                    check (tests only)
 //   digestProvider - sync function returning a sha256 digest string; used when
 //                    fallowDigests is missing from the manifest (tests only;
 //                    production install path always has fallowDigests)
@@ -277,7 +286,7 @@ function buildSentinelOptions(input, platformPkgDir, packageName, env, platform)
 
 // Persist the sentinel on a successful verify. Logs (warn-once) when the
 // resolved cache location is read-only or every cascade step failed.
-function persistSentinel(sentinel, platformPkgDir, manifest, platform) {
+function persistSentinel(sentinel, platformPkgDir, manifest, platform, mldsa65) {
   if (!sentinel.path) {
     warnOnce(
       "sentinel-no-writable-location",
@@ -288,7 +297,7 @@ function persistSentinel(sentinel, platformPkgDir, manifest, platform) {
     );
     return;
   }
-  const payload = buildSentinelPayload(platformPkgDir, manifest, platform);
+  const payload = buildSentinelPayload(platformPkgDir, manifest, platform, mldsa65);
   if (!payload) return;
   const write = writeSentinel(sentinel.path, payload);
   if (write.ok) return;
@@ -298,6 +307,18 @@ function persistSentinel(sentinel, platformPkgDir, manifest, platform) {
       `verification will re-run on next invocation. Set FALLOW_VERIFY_CACHE_DIR ` +
       `to a writable location to enable caching.`,
   );
+}
+
+// Tests set `input.mldsaSupported`; production uses the runtime probe.
+function resolveMldsaSupport(input) {
+  const injected = input ? input.mldsaSupported : undefined;
+  return typeof injected === "boolean" ? injected : isMldsaSupported();
+}
+
+function warnIfMldsaUnsupported(result) {
+  if (result.mldsa65 === "unsupported") {
+    warnOnce("mldsa-unsupported", MLDSA_UNSUPPORTED_WARNING);
+  }
 }
 
 function ensureVerified(input) {
@@ -317,7 +338,7 @@ function ensureVerified(input) {
     warnOnce(
       "skip-binary-verify-set",
       `${SKIP_ENV} is set; binary verification is skipped. ` +
-        `Unset the variable to re-enable Ed25519 + SHA-256 verification. ` +
+        `Unset the variable to re-enable signature and SHA-256 verification. ` +
         `See SECURITY.md for the trust model.`,
     );
     emitVerifyLog(env, { outcome: "skipped", reason });
@@ -341,7 +362,10 @@ function ensureVerified(input) {
     buildSentinelOptions(input || {}, platformPkgDir, packageName, env, platform),
   );
 
-  if (sentinel.path && isSentinelValid(sentinel.path, platformPkgDir, manifest, platform)) {
+  if (
+    sentinel.path &&
+    isSentinelValid(sentinel.path, platformPkgDir, manifest, platform, resolveMldsaSupport(input))
+  ) {
     emitVerifyLog(env, { outcome: "ok", cache: "hit", sentinel: sentinel.path });
     return { ok: true, cached: true, sentinelPath: sentinel.path };
   }
@@ -359,7 +383,8 @@ function ensureVerified(input) {
     return { ...result, package: packageName };
   }
 
-  persistSentinel(sentinel, platformPkgDir, manifest, platform);
+  warnIfMldsaUnsupported(result);
+  persistSentinel(sentinel, platformPkgDir, manifest, platform, result.mldsa65);
   emitVerifyLog(env, { outcome: "ok", cache: "miss", sentinel: sentinel.path || "<none>" });
   return { ok: true, cached: false, sentinelPath: sentinel.path };
 }

@@ -110,7 +110,9 @@ impl Plugin for VitestPlugin {
         if enablers.iter().any(|e| deps.iter().any(|d| d == e)) {
             return true;
         }
-        VITEST_CONFIG_FILES.iter().any(|f| root.join(f).exists())
+        VITEST_CONFIG_FILES
+            .iter()
+            .any(|f| crate::discover::project_read::probed_exists(&root.join(f)))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {
@@ -1149,9 +1151,17 @@ fn add_vitest_jsx_import_sources(
         };
         match scope.jsx.runtime() {
             JsxRuntime::None => {}
-            JsxRuntime::Default => result
-                .jsx_package_credits
-                .extend(rules(DEFAULT_JSX_IMPORT_SOURCE)),
+            JsxRuntime::Default => {
+                result.jsx_package_credits.extend(
+                    rules(DEFAULT_JSX_IMPORT_SOURCE).into_iter().map(|rule| {
+                        super::registry::JsxPackageCreditRule {
+                            rule,
+                            plugin: "vitest".to_string(),
+                            config_path: config_path.to_path_buf(),
+                        }
+                    }),
+                );
+            }
             // A package runtime has no project file to reach, so it only
             // credits the package. A graph edge from test files alone would
             // also make a runtime dependency of the app look test-only.

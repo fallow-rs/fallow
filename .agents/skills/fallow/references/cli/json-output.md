@@ -5,7 +5,7 @@
 ```json
 {
   "kind": "dead-code",
-  "schema_version": 7,
+  "schema_version": 11,
   "version": "3.53.0",
   "elapsed_ms": 45,
   "total_issues": 12,
@@ -167,7 +167,7 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
 ```json
 {
   "kind": "dupes",
-  "schema_version": 7,
+  "schema_version": 10,
   "version": "3.53.0",
   "elapsed_ms": 82,
   "total_clones": 15,
@@ -185,12 +185,17 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
     }
   ],
   "mirrored_directories": [
-    { "dir_a": "src/components", "dir_b": "src/legacy/components", "shared_clones": 4 }
+    {
+      "dir_a": "src/components/",
+      "dir_b": "src/legacy/components/",
+      "shared_files": ["Button.tsx", "Card.tsx", "Modal.tsx"],
+      "total_lines": 412
+    }
   ]
 }
 ```
 
-The `mirrored_directories` array identifies directory pairs that share many clone groups, suggesting structural duplication (e.g., a copy-pasted module that was never cleaned up).
+The `mirrored_directories` array lists directory pairs whose same-named files are mostly copies: at least 3 files with the same name in both directories, where duplicated code covers at least 80% of the code lines of each file. `shared_files` names these files, and `total_lines` gives their duplicated lines. A pair often marks a vendored copy, a build output or an old version next to the new one. Run `fallow explain mirrored-directory` for the full check.
 
 ## `fix` output (dry-run)
 
@@ -211,11 +216,11 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 ```json
 {
   "kind": "combined",
-  "schema_version": 7,
+  "schema_version": 15,
   "version": "3.53.0",
   "elapsed_ms": 159,
   "check": {
-    "schema_version": 7,
+    "schema_version": 11,
     "version": "3.53.0",
     "elapsed_ms": 45,
     "total_issues": 12,

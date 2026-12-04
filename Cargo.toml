@@ -91,6 +91,9 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # Hashing
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 sha2 = "0.11"
+# Pure-Rust ML-DSA (FIPS 204). Release artifacts carry an ML-DSA-65 signature
+# next to the Ed25519 one.
+ml-dsa = { version = "=0.1.2", default-features = false }
 rustc-hash = "2"
 
 # HTTP
@@ -135,7 +138,7 @@ open = "5"
 # Testing
 criterion = { package = "codspeed-criterion-compat", version = "=4.7.0", default-features = false }
 insta = { version = "1", features = ["yaml"] }
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 proptest = "1"
 tempfile = "3"
 libc = "0.2"
@@ -399,7 +402,7 @@ allow = [
     { path = "crates/config/src/config/resolution.rs", max = 1 },
     { path = "crates/config/src/workspace/mod.rs", max = 1 },
     { path = "crates/core/src/analyze/members/mod.rs", max = 1 },
-    { path = "crates/core/src/discover/entry_points.rs", max = 1 },
+    { path = "crates/core/src/discover/default_index.rs", max = 1 },
     { path = "crates/core/src/plugins/graphql_config.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/helpers.rs", max = 2 },
     { path = "crates/core/src/plugins/registry/mod.rs", max = 1 },

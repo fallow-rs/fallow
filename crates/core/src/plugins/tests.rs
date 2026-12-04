@@ -187,16 +187,22 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
             });
         }),
         ("jsx_package_credits", |r| {
-            r.jsx_package_credits.push(JsxImportSourceRule {
-                source: "react".to_string(),
-                config_dir: PathBuf::from("/project"),
-                include: vec!["src/**/*.test.tsx".to_string()],
-                exclude: vec![],
-            });
+            r.jsx_package_credits
+                .push(super::registry::JsxPackageCreditRule {
+                    rule: JsxImportSourceRule {
+                        source: "react".to_string(),
+                        config_dir: PathBuf::from("/project"),
+                        include: vec!["src/**/*.test.tsx".to_string()],
+                        exclude: vec![],
+                    },
+                    plugin: "vitest".to_string(),
+                    config_path: PathBuf::from("/project/vitest.config.ts"),
+                });
         }),
         ("tsconfig_jsx_dirs", |r| {
             r.tsconfig_jsx_dirs.push(super::registry::TsconfigJsxDir {
                 dir: PathBuf::from("/project"),
+                config_path: PathBuf::from("/project/tsconfig.json"),
                 automatic_react: false,
             });
         }),

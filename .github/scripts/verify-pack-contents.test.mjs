@@ -40,13 +40,20 @@ function makeTarball({ files, present }) {
 }
 
 test("passes when every declared file is present", () => {
-  const files = ["fallow", "fallow.sig", "fallow-lsp", "fallow-lsp.sig"];
+  const files = [
+    "fallow",
+    "fallow.sig",
+    "fallow.mldsa65.sig",
+    "fallow-lsp",
+    "fallow-lsp.sig",
+    "fallow-lsp.mldsa65.sig",
+  ];
   const { tgz, cleanup } = makeTarball({ files, present: files });
   try {
     const result = verifyTarball(tgz);
     assert.equal(result.ok, true);
     assert.deepEqual(result.missing, []);
-    assert.equal(result.checked.length, 4);
+    assert.equal(result.checked.length, 6);
   } finally {
     cleanup();
   }
@@ -67,8 +74,8 @@ test("fails and names the missing .sig when a declared signature is absent", () 
 });
 
 test("skips glob and negation entries (npm globs may match nothing)", () => {
-  const files = ["fallow", "fallow.sig", "skills/**", "!skills/_artifacts"];
-  const present = ["fallow", "fallow.sig"]; // no skills/ dir on disk
+  const files = ["fallow", "fallow.sig", "fallow.mldsa65.sig", "skills/**", "!skills/_artifacts"];
+  const present = ["fallow", "fallow.sig", "fallow.mldsa65.sig"]; // no skills/ dir on disk
   const { tgz, cleanup } = makeTarball({ files, present });
   try {
     const result = verifyTarball(tgz);
@@ -112,7 +119,11 @@ function makeNamedTarball({ name, files, present, fallowDigests }) {
 }
 
 const SIMILAR_CODE_BINARY = "fallow-similar-code";
-const SIMILAR_CODE_FILES = [SIMILAR_CODE_BINARY, `${SIMILAR_CODE_BINARY}.sig`];
+const SIMILAR_CODE_FILES = [
+  SIMILAR_CODE_BINARY,
+  `${SIMILAR_CODE_BINARY}.sig`,
+  `${SIMILAR_CODE_BINARY}.mldsa65.sig`,
+];
 const SIMILAR_CODE_BYTES = `stub:${SIMILAR_CODE_BINARY}`;
 const SIMILAR_CODE_DIGEST = `sha256:${createHash("sha256")
   .update(SIMILAR_CODE_BYTES)
@@ -190,10 +201,13 @@ test("fails a similar-code platform package whose embedded digest mismatches the
 const SIGNED_PLATFORM_FILES = [
   "fallow",
   "fallow.sig",
+  "fallow.mldsa65.sig",
   "fallow-lsp",
   "fallow-lsp.sig",
+  "fallow-lsp.mldsa65.sig",
   "fallow-mcp",
   "fallow-mcp.sig",
+  "fallow-mcp.mldsa65.sig",
 ];
 
 test("fails a CLI platform package whose binary lost its .sig from both files and disk", () => {
@@ -211,8 +225,11 @@ test("fails a CLI platform package whose binary lost its .sig from both files an
     assert.equal(result.ok, false);
     assert.deepEqual(result.missing, []); // declared-files check is satisfied
     assert.deepEqual(result.missingSignatures.toSorted(), [
+      "fallow-lsp.mldsa65.sig",
       "fallow-lsp.sig",
+      "fallow-mcp.mldsa65.sig",
       "fallow-mcp.sig",
+      "fallow.mldsa65.sig",
       "fallow.sig",
     ]);
   } finally {
@@ -238,7 +255,7 @@ test("passes a fully-signed CLI platform package", () => {
 test("passes a single-binary (multicall) CLI platform package", () => {
   // The shipping shape since the multicall change: platform packages carry one
   // signed `fallow` binary; the bundled lsp/mcp launchers live in the wrapper.
-  const files = ["fallow", "fallow.sig"];
+  const files = ["fallow", "fallow.sig", "fallow.mldsa65.sig"];
   const { tgz, cleanup } = makeNamedTarball({
     name: "@fallow-cli/linux-x64-gnu",
     files,
@@ -265,10 +282,47 @@ test("requires .exe.sig siblings on win32 platform packages", () => {
     const result = verifyTarball(tgz);
     assert.equal(result.ok, false);
     assert.deepEqual(result.missingSignatures.toSorted(), [
+      "fallow-lsp.exe.mldsa65.sig",
       "fallow-lsp.exe.sig",
+      "fallow-mcp.exe.mldsa65.sig",
       "fallow-mcp.exe.sig",
+      "fallow.exe.mldsa65.sig",
       "fallow.exe.sig",
     ]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("fails a CLI platform package whose binary has no ML-DSA-65 signature", () => {
+  const files = ["fallow", "fallow.sig"];
+  const { tgz, cleanup } = makeNamedTarball({
+    name: "@fallow-cli/linux-x64-gnu",
+    files,
+    present: files,
+  });
+  try {
+    const result = verifyTarball(tgz);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.missing, []);
+    assert.deepEqual(result.missingSignatures, ["fallow.mldsa65.sig"]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("fails a similar-code platform package without an ML-DSA-65 signature", () => {
+  const files = [SIMILAR_CODE_BINARY, `${SIMILAR_CODE_BINARY}.sig`];
+  const { tgz, cleanup } = makeNamedTarball({
+    name: "@fallow-cli/fallow-similar-code-linux-x64-gnu",
+    files,
+    present: files,
+    fallowDigests: { [SIMILAR_CODE_BINARY]: SIMILAR_CODE_DIGEST },
+  });
+  try {
+    const result = verifyTarball(tgz);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.missingSignatures, [`${SIMILAR_CODE_BINARY}.mldsa65.sig`]);
   } finally {
     cleanup();
   }
@@ -296,7 +350,7 @@ test("does not require signatures on the fallow wrapper or NAPI packages", () =>
 });
 
 test("the release workflow command verifies a tarball", () => {
-  const files = ["fallow", "fallow.sig"];
+  const files = ["fallow", "fallow.sig", "fallow.mldsa65.sig"];
   const { tgz, cleanup } = makeTarball({ files, present: files });
   try {
     const script = fileURLToPath(new URL("./verify-pack-contents.mjs", import.meta.url));
@@ -305,7 +359,7 @@ test("the release workflow command verifies a tarball", () => {
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "OK @fallow-cli/test-platform@9.9.9: 2 declared file(s) present\n");
+    assert.equal(result.stdout, "OK @fallow-cli/test-platform@9.9.9: 3 declared file(s) present\n");
   } finally {
     cleanup();
   }

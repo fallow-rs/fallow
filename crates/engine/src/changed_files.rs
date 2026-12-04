@@ -142,6 +142,14 @@ pub fn set_spawn_hook(hook: ChangedFilesSpawnHook) {
     let _ = SPAWN_HOOK.set(hook);
 }
 
+/// Whether `s` is the all-zero Git null OID (40 zeros for SHA-1 or 64 zeros
+/// for SHA-256) that CI push events pass for `github.event.before` on a newly
+/// created branch.
+#[must_use]
+pub(crate) fn is_git_null_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b == b'0')
+}
+
 /// Validate a user-supplied git ref before passing it to git.
 ///
 /// A commit message search (`^{/text}` or `:/text`) is refused: git walks
@@ -149,6 +157,13 @@ pub fn set_spawn_hook(hook: ChangedFilesSpawnHook) {
 pub(crate) fn validate_git_ref(s: &str) -> Result<&str, String> {
     if s.is_empty() {
         return Err("git ref cannot be empty".to_string());
+    }
+    if is_git_null_oid(s) {
+        return Err(
+            "all-zero Git null OID is not a commit (CI push events pass this for \
+             github.event.before on a newly created branch)"
+                .to_string(),
+        );
     }
     if s.starts_with('-') {
         return Err("git ref cannot start with '-'".to_string());

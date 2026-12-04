@@ -12,7 +12,7 @@
       "section": "commands",
       "row": "agent",
       "column": "Purpose",
-      "seed": "Wire fallow into the coding-agent harnesses used by this project in one pass (AGENTS.md task map, skill, MCP server, commit/push gate), or show and remove what was installed."
+      "seed": "Set up fallow for coding agents used in this project (`AGENTS.md`, skill, MCP server, and commit gate), or inspect and remove what is installed."
     },
     {
       "section": "commands",
@@ -24,7 +24,7 @@
       "section": "commands",
       "row": "architecture",
       "column": "Purpose",
-      "seed": "Check import cycles, boundaries and policy rules after editing"
+      "seed": "Check import cycles, boundaries, and policy rules after editing"
     },
     {
       "section": "commands",
@@ -60,7 +60,7 @@
       "section": "commands",
       "row": "baselines",
       "column": "Purpose",
-      "seed": "Maintain the committed baseline files that the config points at"
+      "seed": "Maintain committed baseline files configured in the project"
     },
     {
       "section": "commands",
@@ -72,7 +72,7 @@
       "section": "commands",
       "row": "ci",
       "column": "Purpose",
-      "seed": "CI helpers for PR/MR feedback envelopes"
+      "seed": "Post and reconcile PR or MR comments, reviews, and check runs"
     },
     {
       "section": "commands",
@@ -120,7 +120,7 @@
       "section": "commands",
       "row": "config-schema",
       "column": "Purpose",
-      "seed": "Print the JSON Schema for fallow configuration files"
+      "seed": "Print the JSON Schema for fallow config files"
     },
     {
       "section": "commands",
@@ -132,7 +132,7 @@
       "section": "commands",
       "row": "coverage",
       "column": "Purpose",
-      "seed": "Runtime coverage workflow"
+      "seed": "Set up or analyze runtime coverage"
     },
     {
       "section": "commands",
@@ -144,7 +144,7 @@
       "section": "commands",
       "row": "dead-code",
       "column": "Purpose",
-      "seed": "Analyze project for unused code and dependency hygiene"
+      "seed": "Analyze a project for unused code and dependency hygiene"
     },
     {
       "section": "commands",
@@ -156,7 +156,7 @@
       "section": "commands",
       "row": "decision-surface",
       "column": "Purpose",
-      "seed": "Surface the consequential structural decisions a change embeds (the apex of the review brief), each framed as a judgment question with the routed expert to ask"
+      "seed": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain"
     },
     {
       "section": "commands",
@@ -168,7 +168,7 @@
       "section": "commands",
       "row": "doctor",
       "column": "Purpose",
-      "seed": "Diagnose project readiness without analysis or mutation"
+      "seed": "Diagnose project setup without running analysis or modifying files"
     },
     {
       "section": "commands",
@@ -180,7 +180,7 @@
       "section": "commands",
       "row": "dupes",
       "column": "Purpose",
-      "seed": "Find code duplication / clones across the project"
+      "seed": "Find code duplication and clone groups across the project"
     },
     {
       "section": "commands",
@@ -192,7 +192,7 @@
       "section": "commands",
       "row": "explain",
       "column": "Purpose",
-      "seed": "Explain one fallow issue type without running an analysis"
+      "seed": "Explain an issue type without running analysis"
     },
     {
       "section": "commands",
@@ -216,7 +216,7 @@
       "section": "commands",
       "row": "feedback",
       "column": "Purpose",
-      "seed": "Send feedback to the Fallow maintainers as a GitHub issue"
+      "seed": "Report a Fallow problem as a GitHub issue"
     },
     {
       "section": "commands",
@@ -228,7 +228,7 @@
       "section": "commands",
       "row": "fix",
       "column": "Purpose",
-      "seed": "Auto-fix issues: remove unused exports, dependencies, and enum members; add duplicate-export rules to a fallow config file"
+      "seed": "Auto-fix safe findings: remove unused exports, dependencies, and enum members, and add duplicate-export rules to the config file"
     },
     {
       "section": "commands",
@@ -240,7 +240,7 @@
       "section": "commands",
       "row": "flags",
       "column": "Purpose",
-      "seed": "Detect feature flag patterns in the codebase"
+      "seed": "Detect feature flag usage patterns in the codebase (opt-in)"
     },
     {
       "section": "commands",
@@ -252,7 +252,7 @@
       "section": "commands",
       "row": "guard",
       "column": "Purpose",
-      "seed": "Show which architecture rules apply to files before changing them"
+      "seed": "Show which architecture rules apply to files before editing them"
     },
     {
       "section": "commands",
@@ -264,7 +264,7 @@
       "section": "commands",
       "row": "health",
       "column": "Purpose",
-      "seed": "Analyze function complexity (cyclomatic + cognitive)"
+      "seed": "Analyze cyclomatic and cognitive complexity, maintainability, hotspots, and coverage gaps"
     },
     {
       "section": "commands",
@@ -276,7 +276,7 @@
       "section": "commands",
       "row": "hooks",
       "column": "Purpose",
-      "seed": "Install or remove fallow-managed Git and agent hooks"
+      "seed": "Install or remove fallow-managed Git and coding-agent hooks"
     },
     {
       "section": "commands",
@@ -288,7 +288,7 @@
       "section": "commands",
       "row": "impact",
       "column": "Purpose",
-      "seed": "Show what fallow has done for you: how many issues it is surfacing, the trend since the last recorded run, and how many commits it contained at the pre-commit gate"
+      "seed": "Show local fallow impact: findings tracked, trend since the last run, and commits blocked then cleared by the pre-commit gate"
     },
     {
       "section": "commands",
@@ -300,7 +300,7 @@
       "section": "commands",
       "row": "init",
       "column": "Purpose",
-      "seed": "Initialize a .fallowrc.json configuration file, AGENTS.md guide, or git pre-commit hook."
+      "seed": "Create a fallow config file, `AGENTS.md` guide, or Git pre-commit hook"
     },
     {
       "section": "commands",
@@ -312,7 +312,7 @@
       "section": "commands",
       "row": "inspect",
       "column": "Purpose",
-      "seed": "Inspect one file or exported symbol as a bundled evidence query"
+      "seed": "Inspect a file or exported symbol with bundled evidence"
     },
     {
       "section": "commands",
@@ -324,7 +324,7 @@
       "section": "commands",
       "row": "license",
       "column": "Purpose",
-      "seed": "Manage the license for continuous/cloud runtime monitoring"
+      "seed": "Manage the license for continuous or cloud runtime coverage"
     },
     {
       "section": "commands",
@@ -336,7 +336,7 @@
       "section": "commands",
       "row": "list",
       "column": "Purpose",
-      "seed": "List discovered entry points, files, plugins, boundaries, workspaces, and the startup import weight"
+      "seed": "List discovered entry points, files, plugins, boundaries, workspaces, and startup import weight"
     },
     {
       "section": "commands",
@@ -348,7 +348,7 @@
       "section": "commands",
       "row": "migrate",
       "column": "Purpose",
-      "seed": "Migrate configuration from knip, jscpd, or stylelint to fallow"
+      "seed": "Migrate a knip, jscpd, or stylelint config file to fallow"
     },
     {
       "section": "commands",
@@ -360,7 +360,7 @@
       "section": "commands",
       "row": "mutation",
       "column": "Purpose",
-      "seed": "Measure how well the tests detect changes in the code (opt-in)"
+      "seed": "Measure how well tests detect changes in your code (opt-in)"
     },
     {
       "section": "commands",
@@ -372,7 +372,7 @@
       "section": "commands",
       "row": "plugin-check",
       "column": "Purpose",
-      "seed": "Dry-run external plugins: report what each activated and seeded"
+      "seed": "Dry-run external plugins and report what each activates and seeds"
     },
     {
       "section": "commands",
@@ -396,7 +396,7 @@
       "section": "commands",
       "row": "recommend",
       "column": "Purpose",
-      "seed": "Recommend a project-tailored config for an agent to author"
+      "seed": "Recommend a project-tailored config file (read-only)"
     },
     {
       "section": "commands",
@@ -408,7 +408,7 @@
       "section": "commands",
       "row": "report",
       "column": "Purpose",
-      "seed": "Render a saved `--format json` results file in another format without re-running analysis (analyze once, then render every CI surface from the same file)."
+      "seed": "Render a saved `--format json` results file in another output format without re-running analysis."
     },
     {
       "section": "commands",
@@ -444,7 +444,7 @@
       "section": "commands",
       "row": "schema",
       "column": "Purpose",
-      "seed": "Dump fallow's capability manifest (CLI commands and flags, issue types, MCP tools, framework plugins, env vars) as machine-readable JSON for agent introspection."
+      "seed": "Dump fallow's capability manifest (commands, flags, issue types, MCP tools, plugins, and environment variables) as JSON."
     },
     {
       "section": "commands",
@@ -456,7 +456,7 @@
       "section": "commands",
       "row": "security",
       "column": "Purpose",
-      "seed": "Surface local security candidates for downstream agent verification (opt-in)"
+      "seed": "Find local security candidates for verification (opt-in)"
     },
     {
       "section": "commands",
@@ -480,7 +480,7 @@
       "section": "commands",
       "row": "similar-code",
       "column": "Purpose",
-      "seed": "Find semantically similar functions with a pinned local model (opt-in)"
+      "seed": "Find semantically similar functions using a pinned local model (opt-in)"
     },
     {
       "section": "commands",
@@ -492,7 +492,7 @@
       "section": "commands",
       "row": "suppressions",
       "column": "Purpose",
-      "seed": "List active fallow-ignore suppression markers (read-only inventory)"
+      "seed": "List active `fallow-ignore` suppression markers (read-only)"
     },
     {
       "section": "commands",
@@ -516,7 +516,7 @@
       "section": "commands",
       "row": "trace",
       "column": "Purpose",
-      "seed": "Trace a symbol's call chain, or the shortest import path between two modules (best-effort, syntactic; not part of the ranked brief)"
+      "seed": "Trace a symbol's call chain or the shortest import path between two modules (best-effort, syntactic)"
     },
     {
       "section": "commands",
@@ -528,7 +528,7 @@
       "section": "commands",
       "row": "trace-error",
       "column": "Purpose",
-      "seed": "Resolve a runtime stack trace's frames to the definitions they name (best-effort, syntactic; OFF the ranked path)"
+      "seed": "Resolve runtime stack-trace frames to project definitions (best-effort, syntactic)"
     },
     {
       "section": "commands",
@@ -540,7 +540,7 @@
       "section": "commands",
       "row": "type-aware",
       "column": "Purpose",
-      "seed": "Inspect the optional type-aware companion for TypeScript semantic analysis"
+      "seed": "Manage optional TypeScript type-aware analysis"
     },
     {
       "section": "commands",
@@ -564,7 +564,7 @@
       "section": "commands",
       "row": "watch",
       "column": "Purpose",
-      "seed": "Watch for changes and re-run analysis"
+      "seed": "Watch for file changes and re-run analysis"
     },
     {
       "section": "commands",
@@ -576,109 +576,109 @@
       "section": "commands",
       "row": "workspaces",
       "column": "Purpose",
-      "seed": "Show monorepo workspaces and any workspace-discovery diagnostics"
+      "seed": "Show monorepo workspaces and discovery diagnostics"
     },
     {
       "section": "flags:audit",
       "row": "--brief",
       "column": "Description",
-      "seed": "Render the deterministic review brief instead of the gating audit report. The brief answers \"where do I look?\" rather than \"will CI block this?\", runs the same analysis, and always exits 0 (the verdict is carried informationally). Implied by `fallow review`. Orthogonal to `--format`"
+      "seed": "Render the deterministic review brief instead of the gating audit report, always exiting 0 while reporting the verdict informationally. Implied by `fallow review` and compatible with any `--format`"
     },
     {
       "section": "flags:audit",
       "row": "--coverage",
       "column": "Description",
-      "seed": "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a `NODE_V8_COVERAGE` directory or one V8 JSON file) for accurate per-function CRAP scores in the health sub-analysis. Also configurable via FALLOW_COVERAGE or health.coverage"
+      "seed": "Path to Istanbul (`coverage-final.json`) or raw V8 coverage (`NODE_V8_COVERAGE` directory or single JSON file) for measured CRAP scores. Also configurable via `FALLOW_COVERAGE` or `health.coverage`"
     },
     {
       "section": "flags:audit",
       "row": "--coverage-root",
       "column": "Description",
-      "seed": "Absolute prefix to strip from coverage data paths before CRAP matching. Use when coverage was generated under a different checkout root in CI or Docker. Also configurable via FALLOW_COVERAGE_ROOT or health.coverageRoot"
+      "seed": "Absolute path prefix to strip from coverage file paths before matching. Use this if coverage was generated under a different checkout root in CI or Docker; also configurable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
     },
     {
       "section": "flags:audit",
       "row": "--css-deep",
       "column": "Description",
-      "seed": "Enable deep CSS analysis for audit explicitly: project-wide styling reachability, narrowed back to changed anchors. Deep CSS is on by default; use this to override `audit.cssDeep = false`"
+      "seed": "Enable project-wide styling reachability narrowed to changed files (on by default). Overrides `audit.cssDeep = false` in the config file"
     },
     {
       "section": "flags:audit",
       "row": "--dead-code-baseline",
       "column": "Description",
-      "seed": "Compare dead-code issues against a saved baseline (produced by `fallow dead-code --save-baseline`)"
+      "seed": "Compare dead-code findings against a saved baseline (created by `fallow dead-code --save-baseline`)"
     },
     {
       "section": "flags:audit",
       "row": "--dupes-baseline",
       "column": "Description",
-      "seed": "Compare duplication clone groups against a saved baseline (produced by `fallow dupes --save-baseline`)"
+      "seed": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`)"
     },
     {
       "section": "flags:audit",
       "row": "--gate",
       "column": "Description",
-      "seed": "Which findings affect the audit verdict"
+      "seed": "Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison)"
     },
     {
       "section": "flags:audit",
       "row": "--gate-marker",
       "column": "Description",
-      "seed": "Internal marker identifying a gate run (e.g. `pre-commit`), set by the generated git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden; never changes the verdict, exit code, or output"
+      "seed": "Internal marker identifying a gate run (such as `pre-commit`), set by the generated Git hook so Fallow Impact can record a containment event when the gate blocks then clears. Hidden; never changes the verdict, exit code, or output"
     },
     {
       "section": "flags:audit",
       "row": "--health-baseline",
       "column": "Description",
-      "seed": "Compare health findings against a saved baseline (produced by `fallow health --save-baseline`)"
+      "seed": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`)"
     },
     {
       "section": "flags:audit",
       "row": "--mark-viewed",
       "column": "Description",
-      "seed": "Record one or more changed files as viewed in the local walkthrough viewed-state ledger (`.fallow/walkthrough-state.json`), then render the tour. Files already viewed (and still current) collapse into the Cleared panel. Repeatable. Stale marks (the tree moved) are ignored on render but never deleted. Only consulted on the `--walkthrough` path"
+      "seed": "Mark one or more changed files as viewed in `.fallow/walkthrough-state.json` before rendering the walkthrough (repeatable). Already-viewed unchanged files collapse into the Cleared panel; stale entries from earlier edits are ignored on render. Applies only with `--walkthrough`"
     },
     {
       "section": "flags:audit",
       "row": "--max-crap",
       "column": "Description",
-      "seed": "Maximum CRAP score threshold (overrides config, default 30.0). Functions meeting or exceeding this score cause audit to fail. Pair with `--coverage` for accurate scoring"
+      "seed": "Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score fail the audit; pair with `--coverage` for measured scores"
     },
     {
       "section": "flags:audit",
       "row": "--max-decisions",
       "column": "Description",
-      "seed": "Cap on the number of consequential structural decisions surfaced in the review brief's decision surface (the working-memory limit). Default 4; clamped to the range 3 to 5. Only consulted on the brief path"
+      "seed": "Maximum number of structural decisions shown in the review brief (default: 4; clamped to 3..=5). Applies only to review briefs"
     },
     {
       "section": "flags:audit",
       "row": "--min-invocations-hot",
       "column": "Description",
-      "seed": "Threshold for hot-path classification, passed to the runtime coverage add-on when `--runtime-coverage` is set"
+      "seed": "Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set"
     },
     {
       "section": "flags:audit",
       "row": "--mutation-report",
       "column": "Description",
-      "seed": "Saved `fallow mutation --format json` report (for example `.fallow/mutation/last-report.json`). The review brief counts the surviving mutants on the added lines of each changed file in the `mutation` component of the focus score. A file whose source changed since the run adds nothing. Reads the file only; it runs no test. Only the review brief reads it"
+      "seed": "Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). Used only by the review brief to count surviving mutants on added lines in the `mutation` focus score. Skips files modified since the mutation run and runs no tests"
     },
     {
       "section": "flags:audit",
       "row": "--no-css",
       "column": "Description",
-      "seed": "Disable styling analytics in audit"
+      "seed": "Disable styling analytics in `audit`"
     },
     {
       "section": "flags:audit",
       "row": "--no-css-deep",
       "column": "Description",
-      "seed": "Disable deep CSS analysis while keeping local styling analytics on"
+      "seed": "Disable project-wide CSS reachability while keeping local styling analytics enabled"
     },
     {
       "section": "flags:audit",
       "row": "--only",
       "column": "Description",
-      "seed": "Run only these sub-analyses (comma-separated: dead-code, architecture, dupes, health), with the same values as bare `fallow --only`. Replaces the `audit.deadCode`, `audit.health` and `audit.dupes` selection. The review brief (`--brief`, `fallow review`) keeps every sub-analysis"
+      "seed": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.dupes`. Review briefs (`--brief` or `fallow review`) always run every analysis"
     },
     {
       "section": "flags:audit",
@@ -702,55 +702,55 @@
       "section": "flags:audit",
       "row": "--runtime-coverage",
       "column": "Description",
-      "seed": "Runtime coverage input. Accepts a V8 directory, a single V8 JSON file, or an Istanbul coverage map JSON. Runs the runtime coverage add-on inside the audit, so the `hot-path-touched` verdict shows next to the dead-code and complexity findings without a second `fallow health` run in CI. The verdict is informational and does not change the exit code. A single local capture is free. Continuous or multi-capture monitoring needs a license (see `fallow license`)"
+      "seed": "Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds an informational `hot-path-touched` signal alongside audit findings without changing the exit code. A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`)"
     },
     {
       "section": "flags:audit",
       "row": "--show-cleared",
       "column": "Description",
-      "seed": "Expand the Cleared panel in the human/markdown walkthrough tour: list each de-prioritized and already-viewed file instead of the collapsed one-line summary. Only consulted on the `--walkthrough` path"
+      "seed": "Expand the Cleared panel in the walkthrough output to list every deprioritized and already-viewed file. Applies only with `--walkthrough`"
     },
     {
       "section": "flags:audit",
       "row": "--show-deprioritized",
       "column": "Description",
-      "seed": "Expand the de-prioritized units in the review brief's weighted focus map (\"show me what you de-prioritized\"). The `deprioritized` escape-hatch list is always present in `--format json` regardless; this flag only re-expands the collapse-by-default human focus render. Only consulted on the `--walkthrough` path"
+      "seed": "Expand deprioritized files in the human walkthrough focus map. JSON output always includes the `deprioritized` list. Applies only with `--walkthrough`"
     },
     {
       "section": "flags:audit",
       "row": "--skip",
       "column": "Description",
-      "seed": "Skip these sub-analyses (comma-separated: dead-code, architecture, dupes, health), with the same values as bare `fallow --skip`, on top of the `audit.*` selection"
+      "seed": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `dupes`, `health`) in addition to the `audit.*` config settings"
     },
     {
       "section": "flags:audit",
       "row": "--staged",
       "column": "Description",
-      "seed": "Audit the staged index instead of the working tree. The changed files are the staged changes against HEAD (`git diff --cached`), and the analysis reads every file from the index, so unstaged edits and untracked files do not affect the verdict. A file that is staged and then deleted from the working tree is still audited. The base is HEAD, so `--base` and `--changed-since` are rejected. The generated pre-commit hook uses this flag"
+      "seed": "Audit staged changes in the git index instead of the working tree. Compares staged files against `HEAD` (`git diff --cached`) and reads file contents from the index, so unstaged edits and untracked files do not affect the verdict. A file that was staged and then deleted from the working tree is still audited. Because the base is always `HEAD`, `--base` and `--changed-since` are rejected. Used by the generated Git pre-commit hook"
     },
     {
       "section": "flags:audit",
       "row": "--walkthrough",
       "column": "Description",
-      "seed": "Render the existing walkthrough guide as a staged terminal tour for a person (Stage 1 load-bearing / Stage 2 mechanical), or markdown with `--format markdown`. Implies the brief; always exits 0. `--format json --walkthrough` emits the same agent-contract JSON as `--walkthrough-guide`"
+      "seed": "Render a staged review walkthrough in the terminal (Stage 1 key changes, Stage 2 mechanical changes), or as Markdown with `--format markdown`. Implies `--brief` and always exits 0. With `--format json`, emits the same guide JSON as `--walkthrough-guide`"
     },
     {
       "section": "flags:audit",
       "row": "--walkthrough-file",
       "column": "Description",
-      "seed": "Read the judgment JSON of an agent and check it against the current graph. Rejects any judgment whose `signal_id` fallow did not emit; refuses the whole payload as stale when the echoed graph-snapshot hash no longer matches (the tree moved); rejects an `action` outside `block`, `address`, `consider`, `fyi` (`invalid-action`). The verifier is the graph, not a second model. Implies the brief; always exits 0. The agent's free-text framing and action label are fenced as non-deterministic and never gate or auto-post"
+      "seed": "Verify a coding agent's judgment JSON against the current code graph. Rejects unknown `signal_id` values, stale graph-snapshot hashes, and actions outside `block`, `address`, `consider`, or `fyi`. Implies `--brief` and always exits 0; agent text and action labels are advisory and never gate or auto-post"
     },
     {
       "section": "flags:audit",
       "row": "--walkthrough-guide",
       "column": "Description",
-      "seed": "Emit the walkthrough guide for an agent: the current digest (brief + decision surface), the review direction, the JSON schema the agent must return, and a deterministic graph-snapshot hash pinned into the digest. The digest is built from the graph only (PR prose is never folded in, so it is injection-resistant). Implies the brief; always exits 0. A thin agent skill calls this to fetch the current guide, produces judgment JSON, then reopens with `--walkthrough-file`"
+      "seed": "Emit a review walkthrough guide for a coding agent: the current digest, review instructions, expected JSON schema, and a graph-snapshot hash. Built strictly from the code graph (never PR text) to resist prompt injection. Implies `--brief` and always exits 0; pass the resulting judgment JSON back via `--walkthrough-file`"
     },
     {
       "section": "flags:audit",
       "row": "--worsened",
       "column": "Description",
-      "seed": "How a worsened complexity finding affects the audit verdict"
+      "seed": "How a worsened complexity finding affects the audit verdict (`warn`, `error`, or `off`). Overrides `audit.worsened` in the config file and has no effect with `--gate all`"
     },
     {
       "section": "flags:config",
@@ -804,55 +804,55 @@
       "section": "flags:dead-code",
       "row": "--file",
       "column": "Description",
-      "seed": "Only report issues in the specified file(s). Accepts multiple values. The full project graph is still built, but only issues in matching files are reported. Useful for lint-staged pre-commit hooks"
+      "seed": "Only report findings in the specified files (repeatable). Fallow still builds the full project graph and filters only the reported findings. Useful for lint-staged pre-commit hooks"
     },
     {
       "section": "flags:dead-code",
       "row": "--finding-id",
       "column": "Description",
-      "seed": "Only report the findings with these `finding_id` values. Repeat the flag or pass a comma-separated list. Ids stay the same under every filter. The JSON output adds `finding_id_query`: a missing id means \"resolved\" only when `conclusive` is true"
+      "seed": "Only report findings matching these `finding_id` values (repeatable or comma-separated). IDs remain stable across filters. JSON output adds `finding_id_query`, where a missing ID means resolved only if `conclusive` is true"
     },
     {
       "section": "flags:dead-code",
       "row": "--impact-closure",
       "column": "Description",
-      "seed": "Compute the impact closure for a file (the transitive affected-but-not-in-diff set + coordination gap). Walks reverse-deps and re-export chains. `fallow inspect` reports the same closure"
+      "seed": "Compute the impact closure for a file: transitive affected files and coordination gaps along reverse dependencies and re-export chains. `fallow inspect` reports the same closure"
     },
     {
       "section": "flags:dead-code",
       "row": "--include-dupes",
       "column": "Description",
-      "seed": "Also run duplication analysis and cross-reference with dead code"
+      "seed": "Also run duplication analysis and cross-reference clone groups with dead code"
     },
     {
       "section": "flags:dead-code",
       "row": "--symbol-impact",
       "column": "Description",
-      "seed": "Compute exact-symbol consumers, affected files, and targeted tests"
+      "seed": "Compute callers, affected files, and targeted tests for an exported symbol"
     },
     {
       "section": "flags:dead-code",
       "row": "--top",
       "column": "Description",
-      "seed": "Show only the top N items per category. Human output only: the JSON, SARIF, and CodeClimate envelopes drive exit codes and CI baselines, so they always carry every finding and a consumer slices the arrays itself"
+      "seed": "Show only the top N findings per category in human output. JSON, SARIF, and CodeClimate outputs always include every finding because they control exit codes and CI baselines"
     },
     {
       "section": "flags:dead-code",
       "row": "--trace",
       "column": "Description",
-      "seed": "Trace why an export is used/unused (format: `FILE:EXPORT_NAME`)"
+      "seed": "Trace why an export is used or unused (format: `FILE:EXPORT_NAME`)"
     },
     {
       "section": "flags:dead-code",
       "row": "--trace-dependency",
       "column": "Description",
-      "seed": "Trace where a dependency is used"
+      "seed": "Trace where a package dependency is used"
     },
     {
       "section": "flags:dead-code",
       "row": "--trace-file",
       "column": "Description",
-      "seed": "Trace all edges for a file (imports, exports, importers)"
+      "seed": "Trace all imports, exports, and importers for a file"
     },
     {
       "section": "flags:dead-code-filters",
@@ -1086,49 +1086,49 @@
       "section": "flags:decision-surface",
       "row": "--max-decisions",
       "column": "Description",
-      "seed": "Cap on the number of surfaced decisions (the working-memory limit). Default 4; clamped to the range 3 to 5"
+      "seed": "Maximum number of decisions to report (default: 4; clamped to 3..=5)"
     },
     {
       "section": "flags:dupes",
       "row": "--cross-language",
       "column": "Description",
-      "seed": "Enable cross-language detection (strip TS type annotations for TS↔JS matching)"
+      "seed": "Enable cross-language detection by stripping TypeScript type annotations to match TS and JS files"
     },
     {
       "section": "flags:dupes",
       "row": "--ignore-imports",
       "column": "Description",
-      "seed": "Exclude module wiring from clone detection (default; covers imports, re-exports, and top-level static require bindings). Pass `--no-ignore-imports` to count it again"
+      "seed": "Exclude imports, re-exports, and top-level static `require` bindings from clone detection (default). Pass `--no-ignore-imports` to include them"
     },
     {
       "section": "flags:dupes",
       "row": "--ignore-symlinks",
       "column": "Description",
-      "seed": "Omit clone instances whose path is a symlink, or lies under a symlinked directory. A clone group with fewer than two remaining instances is not reported. Without this flag, JSON output marks these instances with `is_symlink: true`"
+      "seed": "Exclude clone instances whose path is a symlink or inside a symlinked directory. Clone groups with fewer than two remaining instances are omitted; without this flag, JSON output marks them with `is_symlink: true`"
     },
     {
       "section": "flags:dupes",
       "row": "--min-lines",
       "column": "Description",
-      "seed": "Minimum line count for a clone (defaults to the value in the config file, or `5` if unset)"
+      "seed": "Minimum line count for a clone group. Defaults to the config file value, or `5` if unset"
     },
     {
       "section": "flags:dupes",
       "row": "--min-occurrences",
       "column": "Description",
-      "seed": "Minimum number of occurrences before a clone group is reported. Raise to focus on widespread copy-paste worth refactoring and skip pair-only clones. (defaults to the value in the config file, or `2` if unset)"
+      "seed": "Minimum number of instances before reporting a clone group. Raise this to skip pair-only clones and focus on wider duplication. Defaults to the config file value, or `2` if unset"
     },
     {
       "section": "flags:dupes",
       "row": "--min-tokens",
       "column": "Description",
-      "seed": "Minimum token count for a clone (defaults to the value in the config file, or `50` if unset)"
+      "seed": "Minimum token count for a clone group. Defaults to the config file value, or `50` if unset"
     },
     {
       "section": "flags:dupes",
       "row": "--mode",
       "column": "Description",
-      "seed": "Detection mode: strict, mild, weak, or semantic (defaults to the value in the config file, or `mild` if unset)"
+      "seed": "Detection mode: `strict`, `mild`, `weak`, or `semantic`. Defaults to the config file value, or `mild` if unset"
     },
     {
       "section": "flags:dupes",
@@ -1140,43 +1140,43 @@
       "section": "flags:dupes",
       "row": "--no-fragments",
       "column": "Description",
-      "seed": "Omit the verbatim source text from each clone instance in `--format json`. The file and line/column range still address the same code, and this is most of the payload on a duplicated codebase"
+      "seed": "Omit verbatim source code from clone instances in `--format json` output. File paths and line and column ranges remain included, cutting payload size on large reports"
     },
     {
       "section": "flags:dupes",
       "row": "--no-ignore-imports",
       "column": "Description",
-      "seed": "Count module wiring as clone candidates (opt out of the default exclusion)"
+      "seed": "Include imports and re-exports in clone detection, overriding the default exclusion"
     },
     {
       "section": "flags:dupes",
       "row": "--no-ignore-symlinks",
       "column": "Description",
-      "seed": "Report symlinked clone instances (opt out of a config `duplicates.ignoreSymlinks: true`)"
+      "seed": "Include symlinked clone instances, overriding `duplicates.ignoreSymlinks: true` in the config file"
     },
     {
       "section": "flags:dupes",
       "row": "--skip-local",
       "column": "Description",
-      "seed": "Only report cross-directory duplicates"
+      "seed": "Only report clone groups that span multiple directories"
     },
     {
       "section": "flags:dupes",
       "row": "--threshold",
       "column": "Description",
-      "seed": "Fail if duplication exceeds this percentage. `0` turns the gate off and is not zero tolerance: use `--fail-on-issues` to fail on any clone group (defaults to the value in the config file, or `0` if unset)"
+      "seed": "Fail if duplication exceeds this percentage. `0` disables the gate (use `--fail-on-issues` to fail on any clone group). Defaults to the config file value, or `0` if unset"
     },
     {
       "section": "flags:dupes",
       "row": "--top",
       "column": "Description",
-      "seed": "Show only the N highest-ranked clone groups. Ranking combines clone size, occurrence count, and capped directory or line spread. `clone_families[]` is rebuilt from the groups that survive, so it narrows too. `stats` keeps describing the whole corpus; `clone_groups_shown` / `clone_groups_omitted` and `clone_families_shown` / `clone_families_omitted` report the split. Refused with exit code 2 alongside `--group-by`: grouped output reports per-bucket stats over every clone group in the bucket, which a global top-N truncation would silently contradict"
+      "seed": "Show only the N highest-ranked clone groups, ranked by size, instance count, and spread. `clone_families[]` narrows to the remaining groups while `stats` still covers the full project (`clone_groups_shown` and `clone_groups_omitted` report the split). Rejected with exit code 2 alongside `--group-by`, which computes per-bucket stats over all clone groups"
     },
     {
       "section": "flags:dupes",
       "row": "--trace",
       "column": "Description",
-      "seed": "Trace the clones at a location (`FILE:LINE`, for example `src/utils.ts:42`) or the clone group of a fingerprint (`dup:<fingerprint>`, for example `dup:f42424e8`)"
+      "seed": "Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:f42424e8`)"
     },
     {
       "section": "flags:fallow-combined",
@@ -1188,7 +1188,7 @@
       "section": "flags:fallow-combined",
       "row": "--coverage-root",
       "column": "Description",
-      "seed": "Absolute prefix to strip from Istanbul file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
+      "seed": "Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
     },
     {
       "section": "flags:fallow-combined",
@@ -1200,25 +1200,25 @@
       "section": "flags:fallow-combined",
       "row": "--dupes-ignore-imports",
       "column": "Description",
-      "seed": "Exclude module wiring from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to count it again"
+      "seed": "Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--dupes-min-lines",
       "column": "Description",
-      "seed": "Override the minimum line count for clones in combined mode"
+      "seed": "Override the minimum line count for a clone group in combined mode"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--dupes-min-occurrences",
       "column": "Description",
-      "seed": "Override the minimum clone occurrences in combined mode (must be >= 2)"
+      "seed": "Override the minimum number of instances for a clone group in combined mode (must be >= 2)"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--dupes-min-tokens",
       "column": "Description",
-      "seed": "Override the minimum token count for clones in combined mode"
+      "seed": "Override the minimum token count for a clone group in combined mode"
     },
     {
       "section": "flags:fallow-combined",
@@ -1230,67 +1230,67 @@
       "section": "flags:fallow-combined",
       "row": "--dupes-skip-local",
       "column": "Description",
-      "seed": "Only report cross-directory duplicates in combined mode"
+      "seed": "Report only cross-directory clone groups in combined mode"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--dupes-threshold",
       "column": "Description",
-      "seed": "Override duplication threshold in combined mode"
+      "seed": "Override duplication threshold percentage in combined mode"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--no-production",
       "column": "Description",
-      "seed": "Force production mode OFF for every analysis, overriding a project config's `production: true` (and `FALLOW_PRODUCTION`). Conflicts with `--production`"
+      "seed": "Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production`"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--only",
       "column": "Description",
-      "seed": "Run only specific analyses when no subcommand is given"
+      "seed": "Run only the specified analyses in bare combined mode (comma-separated)"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--production",
       "column": "Description",
-      "seed": "Production mode: exclude test/story/dev files, only start/build scripts, report type-only dependencies"
+      "seed": "Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--production-dead-code",
       "column": "Description",
-      "seed": "Run dead-code analysis in production mode when using bare combined mode"
+      "seed": "Run dead-code analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--production-dupes",
       "column": "Description",
-      "seed": "Run duplication analysis in production mode when using bare combined mode"
+      "seed": "Run duplication analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--production-health",
       "column": "Description",
-      "seed": "Run health analysis in production mode when using bare combined mode"
+      "seed": "Run health analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--save-snapshot",
       "column": "Description",
-      "seed": "Save a vital signs snapshot for trend tracking in combined mode. Provide a path or omit for the default `.fallow/snapshots/` location. A given path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--score",
       "column": "Description",
-      "seed": "Compute health score in combined mode"
+      "seed": "Compute the health score in combined mode"
     },
     {
       "section": "flags:fallow-combined",
       "row": "--skip",
       "column": "Description",
-      "seed": "Skip specific analyses when no subcommand is given"
+      "seed": "Skip the specified analyses in bare combined mode (comma-separated)"
     },
     {
       "section": "flags:fallow-combined",
@@ -1302,61 +1302,61 @@
       "section": "flags:fix",
       "row": "--dry-run",
       "column": "Description",
-      "seed": "Dry run, show what would be changed without modifying files"
+      "seed": "Preview planned edits without modifying files"
     },
     {
       "section": "flags:fix",
       "row": "--no-create-config",
       "column": "Description",
-      "seed": "Refuse to create a new fallow config file when none exists. Use this from pre-commit hooks, CI bots, and `fallow watch` where silently materialising a new top-level config file would surprise the user. The duplicate-export config-add path is skipped with an explanatory message; source-file edits proceed normally"
+      "seed": "Do not create a new config file if none exists. Recommended for pre-commit hooks, CI bots, and `fallow watch`. Skips adding duplicate-export config rules with a note while still applying source-file edits"
     },
     {
       "section": "flags:fix",
       "row": "--yes",
       "column": "Description",
-      "seed": "Skip confirmation prompt (required in non-TTY environments like CI or AI agents)"
+      "seed": "Skip the confirmation prompt (required in non-TTY environments such as CI or coding agents)"
     },
     {
       "section": "flags:flags",
       "row": "--flag-age",
       "column": "Description",
-      "seed": "How to measure flag age: blame (lower bound), pickaxe (first commit with the name, slower) or off"
+      "seed": "How to measure flag age: `blame` (fast lower bound), `pickaxe` (first commit adding the name, slower), or `off`"
     },
     {
       "section": "flags:flags",
       "row": "--flag-state",
       "column": "Description",
-      "seed": "Vendor flag export (JSON, read offline) that adds the fully-rolled-out, archived-in-vendor, missing-in-vendor and vendor-only reasons"
+      "seed": "Path to an offline vendor flag export JSON file, enabling `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor`, and `vendor-only` reasons"
     },
     {
       "section": "flags:flags",
       "row": "--max-flag-age",
       "column": "Description",
-      "seed": "Exit with code 1 when a flag in scope is older than this many days. Opt-in; needs a flag age"
+      "seed": "Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled"
     },
     {
       "section": "flags:flags",
       "row": "--min-age",
       "column": "Description",
-      "seed": "Keep only retirement rows at least this many days old"
+      "seed": "Keep only retirement rows for flags at least this many days old"
     },
     {
       "section": "flags:flags",
       "row": "--reason",
       "column": "Description",
-      "seed": "Keep only retirement rows with this reason (repeatable)"
+      "seed": "Keep only retirement rows matching this reason code (repeatable)"
     },
     {
       "section": "flags:flags",
       "row": "--retirement",
       "column": "Description",
-      "seed": "Add a retirement report: one row per flag, with the reasons the flag can be retired. Advisory only; nothing is removed"
+      "seed": "Include a retirement report listing each flag and the reasons it can be retired. Advisory only; modifies nothing"
     },
     {
       "section": "flags:flags",
       "row": "--sort",
       "column": "Description",
-      "seed": "Order of the retirement rows"
+      "seed": "Sort order for retirement rows"
     },
     {
       "section": "flags:flags",
@@ -1374,49 +1374,49 @@
       "section": "flags:global",
       "row": "--baseline",
       "column": "Description",
-      "seed": "Compare against a previously saved baseline file. Used by bare `fallow`, `dead-code`, `architecture`, `dupes` and `health`; other subcommands reject it. On bare `fallow` it holds the dead-code baseline only: pass health and duplication baselines with `--health-baseline` and `--dupes-baseline`"
+      "seed": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses"
     },
     {
       "section": "flags:global",
       "row": "--baseline-base",
       "column": "Description",
-      "seed": "The git ref that --fail-on-baseline-growth compares the baseline with"
+      "seed": "Git ref that `--fail-on-baseline-growth` compares the baseline against. Defaults to the `fallow audit` base resolution. Requires `--fail-on-baseline-growth`"
     },
     {
       "section": "flags:global",
       "row": "--baseline-mode",
       "column": "Description",
-      "seed": "How `--baseline` matches health findings: per file and category (`count`, the default) or per function identity (`identity`, strict, and only against a baseline that was saved with `--baseline-mode identity`; such a baseline still reads in count mode)"
+      "seed": "How `--baseline` matches health findings: `count` (per file and category, default) or `identity` (per function identity)"
     },
     {
       "section": "flags:global",
       "row": "--changed-since",
       "column": "Description",
-      "seed": "Only report issues in files changed since this git ref (e.g., main, HEAD~5)"
+      "seed": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`)"
     },
     {
       "section": "flags:global",
       "row": "--changed-workspaces",
       "column": "Description",
-      "seed": "Scope output to workspaces touched since the given git ref. Git is required. Mutually exclusive with `--workspace`"
+      "seed": "Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`"
     },
     {
       "section": "flags:global",
       "row": "--churn-file",
       "column": "Description",
-      "seed": "Import change history from a `fallow-churn/v1` JSON file instead of `git log`, powering hotspots, ownership, and bus-factor on projects with no git repository (Yandex Arc, Mercurial, Perforce). A small wrapper translates your VCS log into the contract. Resolved relative to `--root`. Affects `health --hotspots` / `--ownership` / `--targets` only; `audit`, `impact`, and `--changed-since` still require git"
+      "seed": "Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git"
     },
     {
       "section": "flags:global",
       "row": "--ci",
       "column": "Description",
-      "seed": "CI mode: equivalent to --format sarif --fail-on-issues --quiet"
+      "seed": "CI mode: equivalent to `--format sarif --fail-on-issues --quiet`"
     },
     {
       "section": "flags:global",
       "row": "--config",
       "column": "Description",
-      "seed": "Path to config file (.fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml)"
+      "seed": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`)"
     },
     {
       "section": "flags:global",
@@ -1428,25 +1428,25 @@
       "section": "flags:global",
       "row": "--coverage-root",
       "column": "Description",
-      "seed": "Absolute prefix to strip from Istanbul file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
+      "seed": "Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
     },
     {
       "section": "flags:global",
       "row": "--diff-file",
       "column": "Description",
-      "seed": "Unified diff for line-level scoping. Use `-` to read from stdin. Project-level findings still bypass this filter. When both this and `--changed-since` are set, the diff filter wins for finding scope while `--changed-since` still drives file discovery"
+      "seed": "Unified diff file for line-level scoping. Pass `-` to read from stdin. Project-level findings still appear. If both `--diff-file` and `--changed-since` are set, the diff controls finding scope while `--changed-since` controls file discovery"
     },
     {
       "section": "flags:global",
       "row": "--diff-stdin",
       "column": "Description",
-      "seed": "Read the unified diff from stdin. Equivalent to `--diff-file -`"
+      "seed": "Read a unified diff from stdin. Equivalent to `--diff-file -`"
     },
     {
       "section": "flags:global",
       "row": "--dupes-baseline",
       "column": "Description",
-      "seed": "Compare duplication clone groups against a saved baseline in combined mode (produced by `fallow dupes --save-baseline`)"
+      "seed": "Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`)"
     },
     {
       "section": "flags:global",
@@ -1458,31 +1458,31 @@
       "section": "flags:global",
       "row": "--dupes-ignore-imports",
       "column": "Description",
-      "seed": "Exclude module wiring from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to count it again"
+      "seed": "Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them"
     },
     {
       "section": "flags:global",
       "row": "--dupes-ignore-symlinks",
       "column": "Description",
-      "seed": "Omit clone instances whose path is a symlink, or lies under a symlinked directory, in combined mode"
+      "seed": "Exclude symlinked clone instances in combined mode"
     },
     {
       "section": "flags:global",
       "row": "--dupes-min-lines",
       "column": "Description",
-      "seed": "Override the minimum line count for clones in combined mode"
+      "seed": "Override the minimum line count for a clone group in combined mode"
     },
     {
       "section": "flags:global",
       "row": "--dupes-min-occurrences",
       "column": "Description",
-      "seed": "Override the minimum clone occurrences in combined mode (must be >= 2)"
+      "seed": "Override the minimum number of instances for a clone group in combined mode (must be >= 2)"
     },
     {
       "section": "flags:global",
       "row": "--dupes-min-tokens",
       "column": "Description",
-      "seed": "Override the minimum token count for clones in combined mode"
+      "seed": "Override the minimum token count for a clone group in combined mode"
     },
     {
       "section": "flags:global",
@@ -1500,121 +1500,121 @@
       "section": "flags:global",
       "row": "--dupes-no-ignore-imports",
       "column": "Description",
-      "seed": "Count module wiring as clone candidates in combined mode (opt out of the default exclusion)"
+      "seed": "Include imports and re-exports in duplicate detection in combined mode, overriding the default exclusion"
     },
     {
       "section": "flags:global",
       "row": "--dupes-no-ignore-symlinks",
       "column": "Description",
-      "seed": "Report symlinked clone instances in combined mode (opt out of a config `duplicates.ignoreSymlinks: true`)"
+      "seed": "Include symlinked clone instances in combined mode, overriding `duplicates.ignoreSymlinks: true` in the config file"
     },
     {
       "section": "flags:global",
       "row": "--dupes-skip-local",
       "column": "Description",
-      "seed": "Only report cross-directory duplicates in combined mode"
+      "seed": "Report only cross-directory clone groups in combined mode"
     },
     {
       "section": "flags:global",
       "row": "--dupes-threshold",
       "column": "Description",
-      "seed": "Override duplication threshold in combined mode"
+      "seed": "Override duplication threshold percentage in combined mode"
     },
     {
       "section": "flags:global",
       "row": "--explain",
       "column": "Description",
-      "seed": "Include metric definitions and rule descriptions in output"
+      "seed": "Include metric definitions and rule descriptions in the output"
     },
     {
       "section": "flags:global",
       "row": "--explain-skipped",
       "column": "Description",
-      "seed": "Show per-pattern counts for skipped files: default duplicate ignores on dupes and audit, built-in discovery ignores on check, dead-code, audit and the default run"
+      "seed": "Show per-pattern counts of skipped files: default duplicate ignores on `dupes` and `audit`, and built-in discovery ignores on `dead-code`, `audit`, and bare `fallow`"
     },
     {
       "section": "flags:global",
       "row": "--fail-on-baseline-growth",
       "column": "Description",
-      "seed": "Exit with code 1 if a loaded baseline has a key that the same file at the base ref does not have"
+      "seed": "Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref"
     },
     {
       "section": "flags:global",
       "row": "--fail-on-issues",
       "column": "Description",
-      "seed": "Exit 1 on issues, also where the default is 0: `dupes`, and bare `fallow` in the json, sarif, codeclimate, GitHub, comment and review formats"
+      "seed": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats)"
     },
     {
       "section": "flags:global",
       "row": "--fail-on-parse-error",
       "column": "Description",
-      "seed": "Exit with code 1 if fallow could not parse a source file cleanly"
+      "seed": "Exit with code 1 if Fallow cannot parse a source file cleanly"
     },
     {
       "section": "flags:global",
       "row": "--fail-on-regression",
       "column": "Description",
-      "seed": "Fail if issue count increased beyond tolerance compared to a regression baseline"
+      "seed": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline"
     },
     {
       "section": "flags:global",
       "row": "--fail-on-stale-baseline",
       "column": "Description",
-      "seed": "Exit with code 1 if a loaded --baseline has entries that match nothing in this run"
+      "seed": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run"
     },
     {
       "section": "flags:global",
       "row": "--format",
       "column": "Description",
-      "seed": "Output format (alias: --output)"
+      "seed": "Output format (alias: `--output`)"
     },
     {
       "section": "flags:global",
       "row": "--full-tables",
       "column": "Description",
-      "seed": "With `--lean`, keep every row of the health tables (`hotspots`, `file_scores`, `large_functions`)"
+      "seed": "With `--lean`, keep all rows in health tables (`hotspots`, `file_scores`, `large_functions`)"
     },
     {
       "section": "flags:global",
       "row": "--group",
       "column": "Description",
-      "seed": "Keep only the matching groups of a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations. Values can be comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only"
+      "seed": "Keep only matching groups from a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations, comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only"
     },
     {
       "section": "flags:global",
       "row": "--group-by",
       "column": "Description",
-      "seed": "Group output by owner or by directory"
+      "seed": "Group output by owner or directory"
     },
     {
       "section": "flags:global",
       "row": "--health-baseline",
       "column": "Description",
-      "seed": "Compare health findings against a saved baseline in combined mode (produced by `fallow health --save-baseline`)"
+      "seed": "Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`)"
     },
     {
       "section": "flags:global",
       "row": "--include-entry-exports",
       "column": "Description",
-      "seed": "Report unused exports in entry files instead of auto-marking them as used"
+      "seed": "Report unused exports in entry points instead of marking them as used"
     },
     {
       "section": "flags:global",
       "row": "--lean",
       "column": "Description",
-      "seed": "Trim the JSON of dead-code, health and the combined report for agent context: leave out empty arrays and zero dead-code summary counts, group workspace diagnostics, cap health tables, and move repeated action text to `_meta.actions`. Other commands and other output formats exit with code 2. Run without `--lean` for the full diagnostic list and the complete tables"
+      "seed": "Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output"
     },
     {
       "section": "flags:global",
       "row": "--max-file-size",
       "column": "Description",
-      "seed": "Skip source files larger than this many megabytes (default 5) instead of parsing them, guarding against the out-of-memory blowup a single multi-MB generated/vendored/bundled file causes on large repos. Use `0` for no limit. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from every analysis. Also settable via `FALLOW_MAX_FILE_SIZE`"
+      "seed": "Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit"
     },
     {
       "section": "flags:global",
       "row": "--no-baseline",
       "column": "Description",
-      "seed": "Ignore the baseline files that the `baselines` config section names (and `audit.*Baseline` on `fallow audit`) for this run, so the report shows every finding. A baseline file flag cannot be given together with it. Not the same as `--no-package-baselines`, which ignores the per-package Git refs of `workspaces.changedSince`"
+      "seed": "Ignore baseline files configured under `baselines` (and `audit.*Baseline` on `fallow audit`) for this run, reporting all findings. Cannot be combined with a baseline file flag. Unlike `--no-package-baselines`, this does not affect `workspaces.changedSince` refs"
     },
     {
       "section": "flags:global",
@@ -1626,79 +1626,79 @@
       "section": "flags:global",
       "row": "--no-package-baselines",
       "column": "Description",
-      "seed": "Ignore the per-package refs of `workspaces.changedSince` for this run"
+      "seed": "Ignore per-package refs in `workspaces.changedSince` for this run"
     },
     {
       "section": "flags:global",
       "row": "--no-production",
       "column": "Description",
-      "seed": "Force production mode OFF for every analysis, overriding a project config's `production: true` (and `FALLOW_PRODUCTION`). Conflicts with `--production`"
+      "seed": "Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production`"
     },
     {
       "section": "flags:global",
       "row": "--no-type-aware",
       "column": "Description",
-      "seed": "Disable TypeScript semantic analysis even when `typeAware.enabled` or `FALLOW_TYPE_AWARE` opts in, keeping this run fully syntactic"
+      "seed": "Disable type-aware analysis even if `typeAware.enabled` or `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic"
     },
     {
       "section": "flags:global",
       "row": "--only",
       "column": "Description",
-      "seed": "Run only specific analyses when no subcommand is given"
+      "seed": "Run only the specified analyses in bare combined mode (comma-separated)"
     },
     {
       "section": "flags:global",
       "row": "--output-file",
       "column": "Description",
-      "seed": "Write the report to a file instead of stdout, for any --format (no ANSI codes). Useful on large projects where the terminal scrollback truncates the top. Progress and the confirmation stay on stderr. The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Write the report to a file instead of stdout, without ANSI colors, for any `--format`. Progress and confirmation messages stay on stderr. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:global",
       "row": "--parent-run",
       "column": "Description",
-      "seed": "Correlate this run with a previous telemetry analysis run"
+      "seed": "Correlate this run with a previous opt-in telemetry run"
     },
     {
       "section": "flags:global",
       "row": "--performance",
       "column": "Description",
-      "seed": "Show pipeline performance timing breakdown"
+      "seed": "Print per-stage timing breakdown"
     },
     {
       "section": "flags:global",
       "row": "--pretty",
       "column": "Description",
-      "seed": "Indent JSON output for manual inspection. Requires the final output format to be JSON"
+      "seed": "Indent JSON output for readability. Requires JSON output"
     },
     {
       "section": "flags:global",
       "row": "--production",
       "column": "Description",
-      "seed": "Production mode: exclude test/story/dev files, only start/build scripts, report type-only dependencies"
+      "seed": "Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies"
     },
     {
       "section": "flags:global",
       "row": "--production-dead-code",
       "column": "Description",
-      "seed": "Run dead-code analysis in production mode when using bare combined mode"
+      "seed": "Run dead-code analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:global",
       "row": "--production-dupes",
       "column": "Description",
-      "seed": "Run duplication analysis in production mode when using bare combined mode"
+      "seed": "Run duplication analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:global",
       "row": "--production-health",
       "column": "Description",
-      "seed": "Run health analysis in production mode when using bare combined mode"
+      "seed": "Run health analysis in production mode during a bare combined run"
     },
     {
       "section": "flags:global",
       "row": "--quiet",
       "column": "Description",
-      "seed": "Suppress progress output; `audit` also prints only actionable findings"
+      "seed": "Suppress progress output. On `audit`, print only actionable findings"
     },
     {
       "section": "flags:global",
@@ -1710,7 +1710,7 @@
       "section": "flags:global",
       "row": "--report-path-prefix",
       "column": "Description",
-      "seed": "Prefix prepended to every path in the CI-facing formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, `review-gitlab`). CI platforms address files by repository-root-relative path, so when the analyzed project lives in a subdirectory (e.g. `packages/app/`), paths need that offset. fallow detects the offset via the git toplevel automatically; this flag overrides the detection. Pass an empty string to disable rebasing and emit paths relative to `--root`"
+      "seed": "Prefix prepended to file paths in CI formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab`)"
     },
     {
       "section": "flags:global",
@@ -1722,61 +1722,61 @@
       "section": "flags:global",
       "row": "--sarif-file",
       "column": "Description",
-      "seed": "Write SARIF output to a file (in addition to the primary --format output). Used by bare `fallow`, `dead-code`, `architecture` and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:global",
       "row": "--save-baseline",
       "column": "Description",
-      "seed": "Save the current results as a baseline file. Used by bare `fallow`, `dead-code`, `architecture`, `dupes` and `health`; other subcommands reject it. On bare `fallow` it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:global",
       "row": "--save-regression-baseline",
       "column": "Description",
-      "seed": "Save the current issue counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config, or create .fallowrc.json when none exists. Provide PATH to write a standalone file; PATH must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:global",
       "row": "--save-snapshot",
       "column": "Description",
-      "seed": "Save a vital signs snapshot for trend tracking in combined mode. Provide a path or omit for the default `.fallow/snapshots/` location. A given path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory"
+      "seed": "Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory"
     },
     {
       "section": "flags:global",
       "row": "--score",
       "column": "Description",
-      "seed": "Compute health score in combined mode"
+      "seed": "Compute the health score in combined mode"
     },
     {
       "section": "flags:global",
       "row": "--show-cascade",
       "column": "Description",
-      "seed": "Also report the unused exports, types, class members and enum members of unused files. By default the report hides them, because deleting the file removes them, and counts them in `cascade_hidden`"
+      "seed": "Include unused exports, types, class members, and enum members inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden`"
     },
     {
       "section": "flags:global",
       "row": "--skip",
       "column": "Description",
-      "seed": "Skip specific analyses when no subcommand is given"
+      "seed": "Skip the specified analyses in bare combined mode (comma-separated)"
     },
     {
       "section": "flags:global",
       "row": "--summary",
       "column": "Description",
-      "seed": "Show only category counts without individual items"
+      "seed": "Show only category counts without individual findings"
     },
     {
       "section": "flags:global",
       "row": "--threads",
       "column": "Description",
-      "seed": "Number of parser threads"
+      "seed": "Number of worker threads to use"
     },
     {
       "section": "flags:global",
       "row": "--tolerance",
       "column": "Description",
-      "seed": "Allowed issue count increase before a regression is flagged"
+      "seed": "Allowed finding count increase before flagging a regression (default: 0)"
     },
     {
       "section": "flags:global",
@@ -1788,217 +1788,217 @@
       "section": "flags:global",
       "row": "--trend-from",
       "column": "Description",
-      "seed": "Compare current health metrics against this snapshot file in combined mode. Implies --trend and --score"
+      "seed": "Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score`"
     },
     {
       "section": "flags:global",
       "row": "--type-aware",
       "column": "Description",
-      "seed": "Opt in to TypeScript semantic analysis for project-wide symbol evidence. This does not emit compiler diagnostics or typed lint findings"
+      "seed": "Enable opt-in TypeScript type-aware analysis for project-wide symbol resolution. Does not emit compiler diagnostics or typed lint findings"
     },
     {
       "section": "flags:global",
       "row": "--type-aware-project",
       "column": "Description",
-      "seed": "TypeScript project config to use for type-aware analysis (repeatable)"
+      "seed": "Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable)"
     },
     {
       "section": "flags:global",
       "row": "--type-aware-require",
       "column": "Description",
-      "seed": "Decide whether incomplete type-aware analysis is advisory or gating"
+      "seed": "Control whether incomplete type-aware analysis is advisory (`best-effort`) or fails the gate (`complete`)"
     },
     {
       "section": "flags:global",
       "row": "--workspace",
       "column": "Description",
-      "seed": "Scope output to selected workspaces. Accepts exact names, glob patterns, and `!`-prefixed negations. Values can be comma-separated or repeated"
+      "seed": "Scope output to selected workspaces. Accepts exact names, glob patterns, and `!`-prefixed negations, comma-separated or repeated"
     },
     {
       "section": "flags:global",
       "row": "path",
       "column": "Description",
-      "seed": "Scope reported findings to this file or directory (default: whole project). The full project graph is still built; only reported items are narrowed"
+      "seed": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings"
     },
     {
       "section": "flags:health",
       "row": "--complexity",
       "column": "Description",
-      "seed": "Show only complexity findings (functions exceeding thresholds). By default all sections are shown; use this to select only complexity"
+      "seed": "Show only complexity findings for functions exceeding thresholds. By default all sections are shown"
     },
     {
       "section": "flags:health",
       "row": "--complexity-breakdown",
       "column": "Description",
-      "seed": "Include the per-decision-point complexity breakdown (`contributions[]`) on each complexity finding in `--format json` output. Each entry names the construct (if, else-if, loop, boolean operator, ...) and its cyclomatic/cognitive weight, so a consumer can explain WHY a function scored high. Used by the VS Code inline editor breakdown. Off by default to keep CI/default output lean"
+      "seed": "Include per-decision-point complexity weights (`contributions[]`) on each complexity finding in `--format json` output. Lists each construct (`if`, `else if`, loop, boolean operator) and its cyclomatic and cognitive weight. Used by the VS Code inline breakdown; off by default to keep output small"
     },
     {
       "section": "flags:health",
       "row": "--coverage",
       "column": "Description",
-      "seed": "Path to coverage data for measured per-function CRAP scores. Accepts an Istanbul coverage map JSON file (coverage-final.json, from `jest --coverage`, `vitest run --coverage`, c8 or nyc), a directory containing coverage-final.json, a raw V8 coverage directory (`NODE_V8_COVERAGE=<dir> node --test`), or a single V8 coverage JSON file. Transpiled V8 scripts (tsx, bundles) map back to their source files through the source map that Node records in the dump. A script that differs from the file on disk and has no source map keeps the estimate. Use --coverage-root when the data was generated in a different environment (CI runner, Docker). Affects CRAP scores only, not --coverage-gaps. Also configurable via FALLOW_COVERAGE env var"
+      "seed": "Path to Istanbul (`coverage-final.json` or its directory) or raw V8 coverage (`NODE_V8_COVERAGE` directory or single JSON file) for measured per-function CRAP scores. Also configurable via `FALLOW_COVERAGE`"
     },
     {
       "section": "flags:health",
       "row": "--coverage-gaps",
       "column": "Description",
-      "seed": "Show only static test coverage gaps: runtime files and exports with no dependency path from any discovered test root. Requires full analysis pipeline"
+      "seed": "Show only static test coverage gaps: runtime files and exports with no import path from any test entry point"
     },
     {
       "section": "flags:health",
       "row": "--coverage-root",
       "column": "Description",
-      "seed": "Absolute prefix to strip from file paths in coverage data before prepending the project root. Use when coverage was generated in a different environment (CI runner, Docker). Example: if coverage paths start with /home/runner/work/myapp and the project root is ./, pass --coverage-root /home/runner/work/myapp"
+      "seed": "Absolute path prefix to strip from coverage file paths before joining with the project root. Use this if coverage was generated in another environment (for example `--coverage-root /home/runner/work/myapp`)"
     },
     {
       "section": "flags:health",
       "row": "--css",
       "column": "Description",
-      "seed": "Add structural CSS analytics: specificity hotspots, !important density, over-complex selectors, deep nesting, and conservative cleanup candidates. Standard CSS is parsed structurally; preprocessor sources are scanned only where fallow can avoid expanding Sass/Less semantics"
+      "seed": "Include structural CSS metrics: specificity hotspots, `!important` density, complex selectors, deep nesting, and cleanup candidates. Standard CSS is parsed structurally; Sass and Less files are scanned conservatively"
     },
     {
       "section": "flags:health",
       "row": "--effort",
       "column": "Description",
-      "seed": "Filter refactoring targets by effort level (low, medium, high). Implies --targets"
+      "seed": "Filter refactoring targets by effort level (`low`, `medium`, or `high`). Implies `--targets`"
     },
     {
       "section": "flags:health",
       "row": "--file-scores",
       "column": "Description",
-      "seed": "Show only per-file health scores (fan-in, fan-out, dead code ratio, maintainability index). Requires full analysis pipeline (graph + dead code detection). Sorted by risk-aware triage concern: lower MI and higher CRAP risk first. --sort and --baseline apply to complexity findings only, not file scores"
+      "seed": "Show only per-file health scores (fan-in, fan-out, dead-code ratio, and maintainability index), sorted by lowest maintainability index and highest CRAP risk first. `--sort` and `--baseline` apply to complexity findings only, not file scores"
     },
     {
       "section": "flags:health",
       "row": "--hotspots",
       "column": "Description",
-      "seed": "Show only hotspots: files that are both complex and frequently changing. Combines git churn history with complexity data. Requires a git repository"
+      "seed": "Show only hotspots: files that are both complex and frequently changed in Git history. Requires a Git repository"
     },
     {
       "section": "flags:health",
       "row": "--low-traffic-threshold",
       "column": "Description",
-      "seed": "Fraction of total trace count below which an invoked function is classified as `low_traffic` rather than `active`. Expressed as a decimal (e.g. `0.001` for 0.1%). Omit to use the runtime coverage add-on default (0.001)"
+      "seed": "Fraction of total traces below which an invoked function is classified as `low_traffic` instead of `active`, as a decimal (default 0.001, or 0.1%)"
     },
     {
       "section": "flags:health",
       "row": "--max-cognitive",
       "column": "Description",
-      "seed": "Maximum cognitive complexity threshold (overrides config)"
+      "seed": "Maximum cognitive complexity threshold (overrides the config file)"
     },
     {
       "section": "flags:health",
       "row": "--max-crap",
       "column": "Description",
-      "seed": "Maximum CRAP score threshold (overrides config, default 30.0). Functions meeting or exceeding this score are reported alongside complexity findings. Pair with `--coverage` for accurate scoring"
+      "seed": "Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score are reported with complexity findings; pair with `--coverage` for measured scores"
     },
     {
       "section": "flags:health",
       "row": "--max-cyclomatic",
       "column": "Description",
-      "seed": "Maximum cyclomatic complexity threshold (overrides config)"
+      "seed": "Maximum cyclomatic complexity threshold (overrides the config file)"
     },
     {
       "section": "flags:health",
       "row": "--max-file-lines",
       "column": "Description",
-      "seed": "Maximum physical lines per file (overrides config `health.maxFileLines`, default 0 = off). A longer file is reported as a complexity finding with `exceeded: \"file_lines\"`"
+      "seed": "Maximum physical lines per file (overrides `health.maxFileLines`; default: `0`, off). Longer files are reported as complexity findings with `exceeded: \"file_lines\"`"
     },
     {
       "section": "flags:health",
       "row": "--min-commits",
       "column": "Description",
-      "seed": "Minimum number of commits for a file to be included in hotspot ranking (default: 3)"
+      "seed": "Minimum number of commits for a file to appear in hotspot rankings (default: 3)"
     },
     {
       "section": "flags:health",
       "row": "--min-invocations-hot",
       "column": "Description",
-      "seed": "Threshold for hot-path classification"
+      "seed": "Minimum invocation count to classify a function as a hot path"
     },
     {
       "section": "flags:health",
       "row": "--min-observation-volume",
       "column": "Description",
-      "seed": "Minimum total trace volume before the runtime coverage add-on gives high-confidence `safe_to_delete` / `review_required` verdicts. Below this, the add-on caps confidence at `medium` to protect against overconfident verdicts on new or low-traffic services. Omit to use the add-on default (5000)"
+      "seed": "Minimum total trace volume required before runtime coverage reports high-confidence `safe_to_delete` or `review_required` verdicts (default 5000). Below this volume, confidence is capped at `medium` to avoid overconfident verdicts on low-traffic services"
     },
     {
       "section": "flags:health",
       "row": "--min-score",
       "column": "Description",
-      "seed": "Fail if the health score is below this threshold (0-100). Implies --score. The authoritative CI quality gate: when set, complexity findings become informational and the exit code is driven solely by the score (so --min-score 0 always exits 0). Composes with --min-severity (fails if either gate trips). Plain `fallow health` (no gate flag) stays advisory and exits 1 on any finding; for a gate on newly-introduced complexity use `fallow audit --gate new-only`"
+      "seed": "Fail if the health score is below this threshold (0 to 100). Implies `--score` and makes complexity findings informational so the exit code depends only on the score (and `--min-severity` if also set)"
     },
     {
       "section": "flags:health",
       "row": "--min-severity",
       "column": "Description",
-      "seed": "Only exit with error for findings at or above this severity. Use --min-severity critical to ignore moderate/high findings in CI. Composes with --min-score (the run fails if either gate trips). The complexity-* rules apply first: a finding whose rule is warn never fails the run, whatever its severity"
+      "seed": "Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). Rules set to `warn` never fail the run regardless of severity"
     },
     {
       "section": "flags:health",
       "row": "--mutation-report",
       "column": "Description",
-      "seed": "Saved `fallow mutation --format json` report (for example `.fallow/mutation/last-report.json` or the `-o` file of a run). Adds the mutation score of each complexity finding next to its CRAP score. The score never changes CRAP or the health score. A function whose file changed since the run gets no score. Reads the file only; it runs no test"
+      "seed": "Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). Displays each complexity finding's mutation score next to its CRAP score without changing CRAP or the health score. Skips files modified since the mutation run and runs no tests"
     },
     {
       "section": "flags:health",
       "row": "--ownership",
       "column": "Description",
-      "seed": "Attach ownership signals to hotspot entries: bus factor, contributor count, declared CODEOWNERS owner, and ownership drift. Implies `--hotspots`. Requires a git repository"
+      "seed": "Include ownership metrics on hotspot entries: bus factor, contributor count, CODEOWNERS owner, and ownership drift. Implies `--hotspots` and requires a Git repository"
     },
     {
       "section": "flags:health",
       "row": "--ownership-emails",
       "column": "Description",
-      "seed": "Privacy mode for author emails emitted with `--ownership`. Defaults to `handle` (local-part only). Use `raw` for OSS repos where authors are public, or `anonymized` to emit non-reversible pseudonyms in regulated environments. Implies `--ownership`"
+      "seed": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`"
     },
     {
       "section": "flags:health",
       "row": "--report-only",
       "column": "Description",
-      "seed": "Print the score and findings but never fail CI (always exit 0). Advisory mode for surfacing health in logs without blocking. Mutually exclusive with --min-score and --min-severity"
+      "seed": "Print the health score and findings without failing the run (always exits 0). Conflicts with `--min-score` and `--min-severity`"
     },
     {
       "section": "flags:health",
       "row": "--runtime-coverage",
       "column": "Description",
-      "seed": "File or directory containing runtime coverage input. Accepts a V8 coverage directory, a single V8 JSON file, or a single Istanbul coverage map JSON file (commonly coverage-final.json). A single local capture is free. Continuous or multi-capture monitoring needs a license (see `fallow license`)"
+      "seed": "File or directory containing runtime coverage input (a V8 coverage directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`)"
     },
     {
       "section": "flags:health",
       "row": "--save-snapshot",
       "column": "Description",
-      "seed": "Save a vital signs snapshot for trend tracking. Defaults to `.fallow/snapshots/{timestamp}.json` if no path is given, with a `-2`, `-3` suffix when a snapshot of the same second exists. A given path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory. Forces file-scores, hotspot, and score computation for complete metrics"
+      "seed": "Save a health snapshot for trend tracking. Defaults to `.fallow/snapshots/{timestamp}.json` (adding `-2`, `-3` on collisions), or writes to a given path inside the project root, its Git work tree, the CI workspace, or a temp directory. Forces file-score, hotspot, and health-score computation"
     },
     {
       "section": "flags:health",
       "row": "--score",
       "column": "Description",
-      "seed": "Show only the project health score (0–100) with letter grade (A/B/C/D/F). The score is included by default when no section flags are set"
+      "seed": "Show only the project health score (0 to 100) and letter grade (A to F). Included by default when no section flags are set"
     },
     {
       "section": "flags:health",
       "row": "--shallow-directories",
       "column": "Description",
-      "seed": "Show only shallow directories: directories whose interface is as large as what they hide. Advisory, no health score weight. Requires full analysis pipeline"
+      "seed": "Show only shallow directories whose public interface is as large as their internals. Advisory only; does not affect the health score"
     },
     {
       "section": "flags:health",
       "row": "--since",
       "column": "Description",
-      "seed": "Git history window for hotspot analysis (default: 6m). Accepts durations (6m, 90d, 1y, 2w) or ISO dates (2025-06-01)"
+      "seed": "Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`)"
     },
     {
       "section": "flags:health",
       "row": "--sort",
       "column": "Description",
-      "seed": "Sort by: cyclomatic (default), cognitive, lines, or severity"
+      "seed": "Sort complexity findings by `cyclomatic` (default), `cognitive`, `lines`, or `severity`"
     },
     {
       "section": "flags:health",
       "row": "--targets",
       "column": "Description",
-      "seed": "Show only refactoring targets: ranked recommendations based on complexity, coupling, churn, and dead code signals. Requires full analysis pipeline"
+      "seed": "Show only ranked refactoring targets based on complexity, coupling, churn, and dead-code signals"
     },
     {
       "section": "flags:health",
@@ -2010,67 +2010,67 @@
       "section": "flags:health",
       "row": "--trend",
       "column": "Description",
-      "seed": "Compare current metrics against the most recent saved snapshot. Reads from `.fallow/snapshots/` and shows per-metric deltas with directional indicators. Implies --score"
+      "seed": "Compare current metrics against the most recent saved snapshot in `.fallow/snapshots/`. Implies `--score`"
     },
     {
       "section": "flags:health",
       "row": "--trend-from",
       "column": "Description",
-      "seed": "Compare current metrics against this snapshot file instead of the newest file in `.fallow/snapshots/`. Use it to restore a baseline from external storage in CI. With --group-by, groups are compared by key when the snapshot holds the same grouping. Implies --trend"
+      "seed": "Compare current metrics against a specific snapshot file instead of the newest file in `.fallow/snapshots/`. Useful for restoring a baseline from external storage in CI. With `--group-by`, compares matching group keys if the snapshot uses the same grouping. Implies `--trend`"
     },
     {
       "section": "flags:health",
       "row": "--type-coupling",
       "column": "Description",
-      "seed": "Show advisory project-local public-signature type coupling. Requires type-aware analysis and does not change the health score"
+      "seed": "Show advisory public-signature type coupling between local modules. Requires type-aware analysis and does not affect the health score"
     },
     {
       "section": "flags:init",
       "row": "--agents",
       "column": "Description",
-      "seed": "Scaffold a starter AGENTS.md guidance file for coding agents"
+      "seed": "Create a starter `AGENTS.md` guide for coding agents"
     },
     {
       "section": "flags:init",
       "row": "--branch",
       "column": "Description",
-      "seed": "Has no effect. The pre-commit hook runs `fallow audit --staged`, which compares the staged changes with HEAD. Kept so that existing install scripts still run"
+      "seed": "Deprecated no-op. The pre-commit hook always runs `fallow audit --staged` against `HEAD`"
     },
     {
       "section": "flags:init",
       "row": "--decline",
       "column": "Description",
-      "seed": "Record that this project deliberately stays unconfigured: persists a decline so the first-contact setup hint and the `setup` next-step stop appearing here. Writes no config file; idempotent"
+      "seed": "Record that this project intentionally stays without a config file, suppressing setup prompts. Writes no config file and is idempotent"
     },
     {
       "section": "flags:init",
       "row": "--hooks",
       "column": "Description",
-      "seed": "Scaffold a shell-level pre-commit git hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow hooks install --target git`"
+      "seed": "Install a Git pre-commit hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow hooks install --target git`"
     },
     {
       "section": "flags:init",
       "row": "--toml",
       "column": "Description",
-      "seed": "Generate TOML instead of JSONC"
+      "seed": "Generate `fallow.toml` instead of JSONC"
     },
     {
       "section": "flags:list",
       "row": "--boundaries",
       "column": "Description",
-      "seed": "Show architecture boundary zones, rules, and per-zone file counts"
+      "seed": "Show architecture boundary zones, rules, and file counts per zone"
     },
     {
       "section": "flags:list",
       "row": "--entry-points",
       "column": "Description",
-      "seed": "Show entry points"
+      "seed": "Show discovered entry points"
     },
     {
       "section": "flags:list",
       "row": "--entry-weight",
       "column": "Description",
-      "seed": "Show the startup import weight of each runtime entry point, in source bytes (not bundle size)"
+      "seed": "Show the startup import weight of each runtime entry point in source bytes (not bundle size)"
     },
     {
       "section": "flags:list",
@@ -2088,25 +2088,25 @@
       "section": "flags:list",
       "row": "--workspaces",
       "column": "Description",
-      "seed": "Show monorepo workspaces and any workspace-discovery diagnostics (malformed package.json, unreachable glob matches, missing tsconfig references)"
+      "seed": "Show monorepo workspaces and discovery diagnostics (malformed `package.json`, unmatched globs, or missing `tsconfig` references)"
     },
     {
       "section": "flags:migrate",
       "row": "--dry-run",
       "column": "Description",
-      "seed": "Only preview the generated config without writing"
+      "seed": "Preview the generated config file without writing it"
     },
     {
       "section": "flags:migrate",
       "row": "--from",
       "column": "Description",
-      "seed": "Path to source config file (auto-detect if not specified)"
+      "seed": "Path to the source config file (auto-detected if omitted)"
     },
     {
       "section": "flags:migrate",
       "row": "--jsonc",
       "column": "Description",
-      "seed": "Write JSONC content to `.fallowrc.jsonc` instead of `.fallowrc.json`. The generated content is the same JSONC (with `//` comments) either way; the `.jsonc` extension lets editors auto-detect JSON-with-comments syntax highlighting and silences linters that flag comments in `.json`. Without `--jsonc` or `--toml`, fallow auto-mirrors the source extension: a `knip.jsonc` migration writes `.fallowrc.jsonc`, a `knip.json` migration writes `.fallowrc.json`"
+      "seed": "Write `.fallowrc.jsonc` instead of `.fallowrc.json`. Both contain the same JSONC with comments, while `.jsonc` helps editors enable comment highlighting. By default, Fallow mirrors the source extension (`knip.jsonc` writes `.fallowrc.jsonc`; `knip.json` writes `.fallowrc.json`)"
     },
     {
       "section": "flags:migrate",
@@ -2118,91 +2118,91 @@
       "section": "flags:security",
       "row": "--file",
       "column": "Description",
-      "seed": "Only report security candidates in or reachable from the specified files. The full project graph is still built, but output is scoped to matching finding anchors or trace hops. Accepts multiple values"
+      "seed": "Only report security candidates in or reachable from the specified files (repeatable). Fallow still builds the full project graph and scopes output to matching anchors or trace hops"
     },
     {
       "section": "flags:security",
       "row": "--gate",
       "column": "Description",
-      "seed": "Opt-in regression gate: fail (exit 8) only when the change introduces a NEW security-sink candidate in the changed lines, not on the whole candidate backlog. Requires a diff source: `--changed-since <ref>`, `--diff-file <path>`, or `--diff-stdin`. There is deliberately no `all` mode (gating on the full backlog is the anti-feature this gate avoids)"
+      "seed": "Opt-in regression gate: exit with code 8 only if the change introduces a new security-sink candidate on changed lines. Requires a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`)"
     },
     {
       "section": "flags:security",
       "row": "--min-invocations-hot",
       "column": "Description",
-      "seed": "Threshold for hot-path classification, passed to the runtime coverage add-on when `--runtime-coverage` is set"
+      "seed": "Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set"
     },
     {
       "section": "flags:security",
       "row": "--runtime-coverage",
       "column": "Description",
-      "seed": "Runtime coverage input. Accepts a V8 directory, a single V8 JSON file, or an Istanbul coverage map JSON. When set, `fallow security` adds production runtime state to tainted-sink candidates and uses that state as an extra ranking signal. A single local capture is free. Continuous or multi-capture monitoring needs a license (see `fallow license`)"
+      "seed": "Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds runtime execution state to `tainted-sink` candidates as a ranking signal. A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`)"
     },
     {
       "section": "flags:security",
       "row": "--surface",
       "column": "Description",
-      "seed": "Include the agent-facing attack-surface inventory in JSON output"
+      "seed": "Include the attack-surface inventory in JSON output"
     },
     {
       "section": "flags:trace",
       "row": "--callees",
       "column": "Description",
-      "seed": "Walk down to callees (the symbol's module's import-symbol edges plus unresolved call sites). When neither flag is set, both are walked"
+      "seed": "Walk callees (imported symbols and unresolved call sites). If neither `--callers` nor `--callees` is set, walks both directions"
     },
     {
       "section": "flags:trace",
       "row": "--callers",
       "column": "Description",
-      "seed": "Walk up to callers (modules that import the symbol). When neither `--callers` nor `--callees` is set, both directions are walked"
+      "seed": "Walk callers (modules that import the symbol). If neither `--callers` nor `--callees` is set, walks both directions"
     },
     {
       "section": "flags:trace",
       "row": "--cursor",
       "column": "Description",
-      "seed": "With `--dependency`, the `next_cursor` of the previous page. Turns on the site page"
+      "seed": "With `--dependency`, pagination token from `next_cursor` of the previous page. Enables paged usage sites"
     },
     {
       "section": "flags:trace",
       "row": "--dependency",
       "column": "Description",
-      "seed": "How the code uses each imported name of a package: file and call counts, one hop through project wrappers, and a count of each use that the trace cannot resolve"
+      "seed": "Report how the codebase uses each imported name from a package: file and call counts, one hop through local wrappers, and unresolved uses"
     },
     {
       "section": "flags:trace",
       "row": "--depth",
       "column": "Description",
-      "seed": "Chain depth bound for both directions (default 2). Symbol-level is best-effort, so a shallow bound keeps the trace legible"
+      "seed": "Maximum traversal depth in either direction (default: 2)"
     },
     {
       "section": "flags:trace",
       "row": "--eager-only",
       "column": "Description",
-      "seed": "With `--path`, follow only static value imports, so the route explains why TO loads before FROM runs"
+      "seed": "With `--path`, follow only static value imports so the path shows why `TO` loads before `FROM` runs. Excludes `import()`, lazy globs, worker loads, and `import type`"
     },
     {
       "section": "flags:trace",
       "row": "--limit",
       "column": "Description",
-      "seed": "With `--dependency`, the largest number of sites on a page (1 to 500, default 50). Turns on the site page"
+      "seed": "With `--dependency`, maximum usage sites per page (1 to 500, default: 50). Enables paged usage sites"
     },
     {
       "section": "flags:trace",
       "row": "--path",
       "column": "Description",
-      "seed": "Shortest import path between two modules, as two file paths (e.g. `--path src/app.ts src/db.ts`). Mutually exclusive with the symbol target and the call-chain flags"
+      "seed": "Find the shortest import path between two files (for example `--path src/app.ts src/db.ts`). Conflicts with the symbol target and call-chain flags"
     },
     {
       "section": "flags:trace",
       "row": "--sites",
       "column": "Description",
-      "seed": "With `--dependency`, list the usage sites with file, line and column"
+      "seed": "With `--dependency`, list usage sites with file, line, and column"
     },
     {
       "section": "flags:trace",
       "row": "--specifier",
       "column": "Description",
-      "seed": "With `--dependency`, report only these imported names (repeatable or comma-separated). Turns on the site page"
+      "seed": "With `--dependency`, filter to these imported names (repeatable or comma-separated). Enables paged usage sites"
     },
     {
       "section": "issue-types",
@@ -2718,13 +2718,13 @@
       "section": "mcp-resources",
       "row": "fallow://explain",
       "column": "Description",
-      "seed": "Index of every explainable issue type with its one-line summary and the fallow://explain/{issue_type} URI to read"
+      "seed": "Index of all explainable issue types with one-line summaries and fallow://explain/{issue_type} URIs"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://explain/{issue_type}",
       "column": "Description",
-      "seed": "Explain document for one issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, docs URL. issue_type accepts the bare id (unused-export), the namespaced id (fallow/unused-export), or the CLI filter spelling; see fallow://explain for the index"
+      "seed": "Explanation for an issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index"
     },
     {
       "section": "mcp-resources",
@@ -2736,25 +2736,25 @@
       "section": "mcp-resources",
       "row": "fallow://schema/config",
       "column": "Description",
-      "seed": "JSON Schema of the fallow config file (same document as fallow config-schema)"
+      "seed": "JSON Schema for the fallow config file (same document as fallow config-schema)"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://schema/plugin",
       "column": "Description",
-      "seed": "JSON Schema of a user-authored external plugin (same document as fallow plugin-schema)"
+      "seed": "JSON Schema for external plugins (same document as fallow plugin-schema)"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://schema/rule-pack",
       "column": "Description",
-      "seed": "JSON Schema of a declarative rule pack (same document as fallow rule-pack-schema)"
+      "seed": "JSON Schema for declarative rule packs (same document as fallow rule-pack-schema)"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://schema/similar-code-snapshot",
       "column": "Description",
-      "seed": "JSON Schema of the inspect_similar_code `snapshot` object: the bounded candidate handoff find_similar_code returns, passed back unchanged"
+      "seed": "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged"
     },
     {
       "section": "mcp-resources",
@@ -2766,13 +2766,13 @@
       "section": "mcp-resources",
       "row": "fallow://tools",
       "column": "Description",
-      "seed": "MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key params, license, and read-only flag for every tool"
+      "seed": "MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key parameters, license, and read-only flag for every tool"
     },
     {
       "section": "mcp-resources",
       "row": "fallow://tools/{name}",
       "column": "Description",
-      "seed": "Per-flag detail for one MCP tool (payload shapes, unit vocabularies, suppression placements) kept out of its tools/list description; name is the wire tool name. Not every tool has a guide"
+      "seed": "Detailed flag reference for an MCP tool (payload shapes, units, and suppression placement) omitted from tools/list; name is the tool name. Not every tool has a guide"
     },
     {
       "section": "mcp-tools",
@@ -2784,25 +2784,25 @@
       "section": "mcp-tools",
       "row": "audit",
       "column": "Description",
-      "seed": "Combined dead-code, complexity, duplication, styling, and diff-risk audit for changed files with a pass/warn/fail verdict. The diff-risk rules are weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency"
+      "seed": "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency"
     },
     {
       "section": "mcp-tools",
       "row": "check_architecture",
       "column": "Description",
-      "seed": "Architecture check: import cycles, boundary violations, and rule-pack policy violations in the `architecture` envelope, each with a stable finding_id"
+      "seed": "Architecture check: import cycles, boundary violations, and rule-pack policy violations under the architecture field, each with a stable finding_id"
     },
     {
       "section": "mcp-tools",
       "row": "check_changed",
       "column": "Description",
-      "seed": "Incremental dead-code analysis scoped to files changed since a git ref (ideal for PR review); findings keep their finding_id"
+      "seed": "Dead-code analysis scoped to files changed since a git ref; findings include their stable finding_id"
     },
     {
       "section": "mcp-tools",
       "row": "check_health",
       "column": "Description",
-      "seed": "Complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS/CSS-in-JS candidates"
+      "seed": "Analyze complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS or CSS-in-JS candidates"
     },
     {
       "section": "mcp-tools",
@@ -2814,19 +2814,19 @@
       "section": "mcp-tools",
       "row": "code_execute",
       "column": "Description",
-      "seed": "Run a bounded read-only JavaScript snippet that composes fallow's analysis tools inside a sandbox (Code Mode meta-tool, not a plain analysis call)"
+      "seed": "Run a bounded, read-only JavaScript snippet inside a sandbox to compose fallow's analysis tools (Code Mode meta-tool)"
     },
     {
       "section": "mcp-tools",
       "row": "decision_surface",
       "column": "Description",
-      "seed": "Surface the few consequential structural decisions a change embeds (coupling, public API, dependency), each as a judgment question with the routed expert; ranked, capped, and signal_id-anchored"
+      "seed": "List the key structural decisions in a change (coupling, public API, and dependencies) as ranked, capped judgment questions linked to a signal_id and reviewer role"
     },
     {
       "section": "mcp-tools",
       "row": "fallow_explain",
       "column": "Description",
-      "seed": "Explain one issue type (rationale, examples, fix guidance) without running an analysis"
+      "seed": "Explain an issue type (rationale, examples, and fix guidance) without running an analysis"
     },
     {
       "section": "mcp-tools",
@@ -2838,13 +2838,13 @@
       "section": "mcp-tools",
       "row": "find_dupes",
       "column": "Description",
-      "seed": "Code duplication detection with clone groups and refactoring suggestions"
+      "seed": "Detect code duplication, reporting clone groups and refactoring suggestions"
     },
     {
       "section": "mcp-tools",
       "row": "find_similar_code",
       "column": "Description",
-      "seed": "Find unverified semantically similar function candidates with the exact pinned local model"
+      "seed": "Find unverified semantically similar function candidates using the pinned local model"
     },
     {
       "section": "mcp-tools",
@@ -2862,7 +2862,7 @@
       "section": "mcp-tools",
       "row": "get_blast_radius",
       "column": "Description",
-      "seed": "Blast-radius context (caller counts, risk bands) from runtime coverage; augments review only, never gates safe_to_delete (three-state tracking issues that verdict)"
+      "seed": "Return blast-radius context (caller counts and risk bands) from runtime coverage for review; does not gate safe_to_delete, which is set by three-state tracking"
     },
     {
       "section": "mcp-tools",
@@ -2874,19 +2874,19 @@
       "section": "mcp-tools",
       "row": "get_cloud_deployment_changes",
       "column": "Description",
-      "seed": "How production behavior changed between two deployments, read from the fallow cloud change report"
+      "seed": "Fetch the Fallow Cloud change report showing how production behavior shifted between two deployments"
     },
     {
       "section": "mcp-tools",
       "row": "get_cloud_review_packet",
       "column": "Description",
-      "seed": "Production facts of a few changed files or functions, read from fallow cloud without the full runtime-context pull"
+      "seed": "Fetch production runtime facts for specific changed files or functions from Fallow Cloud without pulling the full runtime context"
     },
     {
       "section": "mcp-tools",
       "row": "get_cloud_runtime_context",
       "column": "Description",
-      "seed": "Runtime coverage pulled from Fallow Cloud for a repository, merged into the same runtime_coverage block the local runtime-coverage tools return"
+      "seed": "Fetch runtime coverage for a repository from Fallow Cloud, returning the same runtime_coverage block as the local runtime-coverage tools"
     },
     {
       "section": "mcp-tools",
@@ -2898,49 +2898,49 @@
       "section": "mcp-tools",
       "row": "get_importance",
       "column": "Description",
-      "seed": "Production-importance scores (0-100) combining invocations, complexity, and ownership; augments review only, never gates safe_to_delete (three-state tracking issues that verdict)"
+      "seed": "Return production-importance scores (0-100) combining invocations, complexity, and ownership for review; does not gate safe_to_delete, which is set by three-state tracking"
     },
     {
       "section": "mcp-tools",
       "row": "get_token_blast_radius",
       "column": "Description",
-      "seed": "Design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars/createTheme-family token definitions: per token, a consumer_count (static lower bound) and a capped located consumers[] sample tagged theme-var/css-var/utility/apply (Tailwind), js-member (CSS-in-JS member access), or js-call (StyleX theme-group and Panda token calls); descriptive context for sizing a token change, never a deletion gate"
+      "seed": "Estimate design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars or createTheme definitions. Returns a static lower-bound consumer_count and a capped consumers[] sample tagged theme-var, css-var, utility, apply, js-member, or js-call. Use this context to size a token change; it does not gate deletion."
     },
     {
       "section": "mcp-tools",
       "row": "guard",
       "column": "Description",
-      "seed": "Report the architecture rules that apply to given files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies"
+      "seed": "Report the architecture rules for specific files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies"
     },
     {
       "section": "mcp-tools",
       "row": "impact",
       "column": "Description",
-      "seed": "Read the local Fallow Impact value-tracking report (per-project history in the user config dir, never in the repo; local-dev only)"
+      "seed": "Read the local Fallow Impact report for this project (stored in the user config directory, never in the repo; local development only)"
     },
     {
       "section": "mcp-tools",
       "row": "impact_all",
       "column": "Description",
-      "seed": "Roll every tracked fallow project on this machine into one cross-repo value report (hashed keys plus basename labels, never paths; local-dev only)"
+      "seed": "Combine all tracked fallow projects on this machine into a cross-repo impact report (uses hashed keys and directory basenames instead of full paths; local development only)"
     },
     {
       "section": "mcp-tools",
       "row": "impact_closure",
       "column": "Description",
-      "seed": "Trace the transitive affected-but-not-in-diff set and coordination gaps for one file"
+      "seed": "Trace files transitively affected by a file that are outside the current diff, along with coordination gaps"
     },
     {
       "section": "mcp-tools",
       "row": "inspect_similar_code",
       "column": "Description",
-      "seed": "Inspect one exact candidate snapshot without rerunning retrieval or global ranking"
+      "seed": "Inspect a saved similar-code candidate snapshot without rerunning retrieval or global ranking"
     },
     {
       "section": "mcp-tools",
       "row": "inspect_target",
       "column": "Description",
-      "seed": "One evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates"
+      "seed": "Return a combined evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates"
     },
     {
       "section": "mcp-tools",
@@ -2952,25 +2952,25 @@
       "section": "mcp-tools",
       "row": "list_suppressions",
       "column": "Description",
-      "seed": "List active fallow-ignore suppression markers grouped per file (line, kind, level, reason, and a stale cross-reference); a read-only governance inventory that always exits 0"
+      "seed": "List active fallow-ignore suppression markers grouped by file (line, kind, level, reason, and stale status); read-only and always exits 0"
     },
     {
       "section": "mcp-tools",
       "row": "mutation_inspect",
       "column": "Description",
-      "seed": "Inspect one mutant of a saved mutation report (default: the last run report), with a stale status when its source changed; runs no tests"
+      "seed": "Inspect a mutant from a saved mutation report (defaults to the last run report), flagging it as stale if its source changed; runs no tests"
     },
     {
       "section": "mcp-tools",
       "row": "mutation_plan",
       "column": "Description",
-      "seed": "Static mutation plan for changed code: mutant ids, operators, dispositions, and static test files; runs no tests"
+      "seed": "Build a static mutation plan for changed code (mutant IDs, operators, dispositions, and static test files) without running tests"
     },
     {
       "section": "mcp-tools",
       "row": "mutation_tasks",
       "column": "Description",
-      "seed": "The open tasks of a saved mutation report (default: the last run report) as one batch: each survived or uncovered mutant with its source lines before and after the change; runs no tests"
+      "seed": "List all open tasks from a saved mutation report (defaults to the last run report): every survived or uncovered mutant with before-and-after source lines; runs no tests"
     },
     {
       "section": "mcp-tools",
@@ -2982,31 +2982,31 @@
       "section": "mcp-tools",
       "row": "recommend",
       "column": "Description",
-      "seed": "Recommend a project-tailored config from framework/workspace/tooling detection: a loader-validated proposed_config and three-valued auto/default/taste decisions for cold-start onboarding"
+      "seed": "Recommend a project-tailored config file from detected frameworks, workspaces, and tooling, returning a validated proposed_config and auto, default, or taste decisions"
     },
     {
       "section": "mcp-tools",
       "row": "security_candidates",
       "column": "Description",
-      "seed": "Unverified local security candidates (tainted sinks) for downstream agent verification"
+      "seed": "Find unverified local security candidates (tainted sinks) for follow-up review"
     },
     {
       "section": "mcp-tools",
       "row": "submit_feedback",
       "column": "Description",
-      "seed": "File feedback about Fallow as a public GitHub issue; previews by default, creates it only with submit and the preview digest"
+      "seed": "File feedback about Fallow as a public GitHub issue; previews by default and submits only when passed submit and the preview digest"
     },
     {
       "section": "mcp-tools",
       "row": "symbol_impact",
       "column": "Description",
-      "seed": "Return advisory exact-symbol consumers, affected files, and targeted tests for a TypeScript export or exported class method; select either export_name, or both class_name and member_name; not a substitute for tsc or Oxlint"
+      "seed": "List type-checked references, affected files, and related tests for a TypeScript export or exported class method (pass export_name, or both class_name and member_name). Reports impact only; run tsc or Oxlint for type and lint diagnostics."
     },
     {
       "section": "mcp-tools",
       "row": "trace_clone",
       "column": "Description",
-      "seed": "Deep-dive a duplicate-code clone group by location or fingerprint"
+      "seed": "Inspect a clone group in detail by file location or fingerprint"
     },
     {
       "section": "mcp-tools",
@@ -3018,7 +3018,7 @@
       "section": "mcp-tools",
       "row": "trace_error",
       "column": "Description",
-      "seed": "Resolve a runtime stack trace's frames against the project graph"
+      "seed": "Resolve runtime stack trace frames against the project module graph"
     },
     {
       "section": "mcp-tools",
@@ -3042,7 +3042,7 @@
       "section": "mcp-tools",
       "row": "trace_symbol",
       "column": "Description",
-      "seed": "Trace an exact TypeScript symbol with checker-backed references, namespace identity, aliases, and re-export hops. Root trace fields preserve syntactic context; treat semantic.references, semantic.status, and semantic.identity as the authoritative exact evidence. The proof covers only the lane named by semantic.target.namespace, so a root trace that lists a reference the proof does not is wider evidence rather than stale. This is project-wide evidence for Fallow decisions, not a compiler-diagnostic or lint-rule surface."
+      "seed": "Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions."
     }
   ]
 }

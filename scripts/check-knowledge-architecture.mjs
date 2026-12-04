@@ -9,7 +9,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST_PATH = "scripts/knowledge-surfaces.json";
 const GENERATED_MARKER = "<!-- Generated from .agents/skills. Do not edit. -->";
 const SOURCE_PATH_PATTERN =
-  /`((?:\.agents|\.claude|\.github|action|benchmarks|ci|crates|docs|editors|npm|scripts|tests|viz-frontend)\/[A-Za-z0-9._*/<>-]+)`/gu;
+  /`((?:\.agents|\.claude|\.github|action|benchmarks|ci|crates|docs|editors|npm|scripts|tests|tools\/viz-frontend)\/[A-Za-z0-9._*/<>-]+)`/gu;
 
 const toPosix = (path) => path.split(sep).join("/");
 

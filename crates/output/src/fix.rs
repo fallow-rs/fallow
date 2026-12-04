@@ -45,6 +45,9 @@ pub struct FixJsonOutputInput<'a> {
     /// Export removals withheld in production mode because a file outside
     /// the production scope imports the export.
     pub skipped_test_importers: usize,
+    /// Export removals withheld because a file imports the export and the
+    /// run cannot remove that import.
+    pub skipped_kept_imports: usize,
     /// The diagnostics that can withhold the
     /// `low_confidence_incomplete_analysis` entries of `fixes`.
     pub incomplete_analysis_diagnostics: &'a [IncompleteAnalysisDiagnostic],
@@ -100,6 +103,13 @@ pub struct FixJsonOutput<'a> {
     /// `remove_export` entry with `skip_reason: "test_importers"`, so this
     /// counts exports, not files. Intentional and exit-code-neutral.
     pub skipped_test_importers: usize,
+    /// Export removals withheld because a file imports the export without a
+    /// read of the binding, and the run cannot remove that import binding:
+    /// the kept import would name a declaration that is no longer exported.
+    /// Each withheld export is a `remove_export` entry with
+    /// `skip_reason: "kept_import"`, so this counts exports, not files.
+    /// Intentional and exit-code-neutral.
+    pub skipped_kept_imports: usize,
     /// The diagnostics that can withhold the entries of `fixes` with
     /// `skip_reason: "low_confidence_incomplete_analysis"`: each source file
     /// or hidden folder that the run did not fully analyze, with the step
@@ -141,6 +151,7 @@ pub fn count_reported_fix_skips(fixes: &[Value]) -> usize {
                         | "shared_declaration_in_use"
                         | "generated_source"
                         | "test_importers"
+                        | "kept_import"
                 )
             );
             is_skipped && !is_plan_skip
@@ -164,6 +175,7 @@ pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_>
         skipped_kept_re_exports: input.skipped_kept_re_exports,
         skipped_shared_declarations: input.skipped_shared_declarations,
         skipped_test_importers: input.skipped_test_importers,
+        skipped_kept_imports: input.skipped_kept_imports,
         incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
     }
 }
@@ -226,6 +238,7 @@ mod tests {
             skipped_kept_re_exports: 6,
             skipped_shared_declarations: 7,
             skipped_test_importers: 3,
+            skipped_kept_imports: 4,
             incomplete_analysis_diagnostics: &[],
         });
 
@@ -256,6 +269,7 @@ mod tests {
         );
         assert_eq!(output.skipped_shared_declarations, 7);
         assert_eq!(output.skipped_test_importers, 3);
+        assert_eq!(output.skipped_kept_imports, 4);
     }
 
     #[test]
@@ -272,6 +286,7 @@ mod tests {
             skipped_kept_re_exports: 0,
             skipped_shared_declarations: 0,
             skipped_test_importers: 0,
+            skipped_kept_imports: 0,
             incomplete_analysis_diagnostics: &[],
         })
         .expect("fix output serializes");
@@ -282,6 +297,7 @@ mod tests {
         assert_eq!(value["skipped_kept_re_exports"], 0);
         assert_eq!(value["skipped_shared_declarations"], 0);
         assert_eq!(value["skipped_test_importers"], 0);
+        assert_eq!(value["skipped_kept_imports"], 0);
         assert_eq!(value["fixes"][0]["type"], "unused-export");
     }
 }

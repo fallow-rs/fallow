@@ -2440,8 +2440,13 @@ that says why, when:
 - the plan has no covered mutant;
 - the runner is not Vitest;
 - `--no-cache` is set;
-- the run selects by reach (`--reach-selection`); the default is off;
+- `--kill-matrix-for` is set;
 - the dry-run cache already holds the facts of each test file of the plan.
+
+With an explicit `--reach-selection on` or `check` (or `mutation.reachSelection`),
+the wrapper adds probes to the test run. In the default mode, the wrapper and
+a mutation run at the same commit plan without probes, so the run uses the
+facts.
 
 A fault of fallow never fails the tests or changes their result. At the end of the test run, the
 plugin prints one line: the count of test files with facts, or the reason why
@@ -2755,6 +2760,11 @@ comes from recorded execution facts.
   2, because the selection is wrong. A scheduled job with `check` finds such
   a defect before it hides a survivor.
 
+The flag wins over the config key. When neither is set, the mode is `off`.
+The run reports where the mode comes from in `cache.reach_selection.source`
+(`flag`, `config` or `default`). The value `default` does not occur while
+the default mode is `off`.
+
 The selection keeps its record in the dry-run cache. `--reach-selection`
 with `--no-cache` is an input error, and `--no-cache` turns the config key
 off. A run of kill matrix targets does not select by reach, because a target
@@ -3054,8 +3064,10 @@ Limits:
 ### Report
 
 The `cache.reach_selection` object of the JSON report is present when the
-mode is not `off`. It gives `mode` (`on` or `check`), `disabled` (the reason
-when the run did not select by reach), `dropped` (the count of test files
+mode is not `off`. It gives `mode` (`on` or `check`), `source` (where the
+mode comes from: `flag`, `config` or `default`), `disabled` (the reason when
+the run did not select by reach: `kill-matrix-targets` or
+`runner-shares-modules`), `dropped` (the count of test files
 that the record left out, or would leave out in a check run),
 `dropped_files` (their paths), `kept` (a count for each reason that kept a
 file: `no-record`,
@@ -3128,7 +3140,9 @@ The human report adds one line:
   (`Reach selection: off for this run, because ...`). A check run gives the
   result of the check.
 
-An `on` run whose dry run had no test file to select from prints no line.
+An `on` run whose dry run had no test file to select from prints no line. A
+run with `source: "default"` and `disabled: "runner-shares-modules"` also
+prints no line.
 
 ### Records in CI
 
@@ -3141,11 +3155,29 @@ CI job must restore that file to leave out test files. A cold cache gives only
   request can read its own entries and the entries of the default branch.
   The action saves a new entry after each run that is not refused or
   skipped. It does not save an entry for a pull request from a fork, so a
-  fork pull request never reads a record of its own earlier pushes.
+  fork pull request never reads a record of its own earlier pushes. The
+  action passes `--reach-selection off` there, to the test-run wrapper and
+  to the mutation run, because such a run would pay for the probes on each
+  push and never keep the record.
 - The GitLab template caches `.fallow/` under the key
   `fallow-${CI_COMMIT_REF_SLUG}-${CI_JOB_NAME_SLUG}`, with no fallback key.
   The key is per ref, so a merge request pipeline gets only the record of
   the earlier pipelines of its own branch. Its first pipeline has no record.
+
+A CI job of its own must save and restore `<cache dir>/mutation`. For
+example, with GitHub Actions:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .fallow/mutation
+    key: fallow-mutation-${{ github.sha }}
+    restore-keys: fallow-mutation-
+- run: npx fallow mutation
+```
+
+For verification, `--reach-selection check` dry-runs each test file and
+reports a wrong drop. Run it in a scheduled job.
 
 The probes live in `crates/mutation/src/reach.rs`, the plan part in
 `crates/engine/src/mutation/probes.rs`, the record and the rule in
@@ -3185,7 +3217,10 @@ outcome journal keeps them.
   directory hash (each planned path and its instrumented text), the runner
   config, the scope, the operators and `--allow-side-effects`. A header of
   other inputs exits `2` with `FALLOW_MUTATION_RESUME_MISMATCH`. The message
-  names each input that differs, with both values.
+  names each input that differs, with both values. The reach selection
+  probes change the run directory hash, so the journal of a run with other
+  probes does not match, for example a run with `--no-cache` after a run
+  without it, or the first run after an upgrade.
 - The fingerprint sorts the operators and removes duplicates. It writes the
   paths of a `paths` scope relative to the root, without `.` parts, sorted
   and without duplicates. `./src/a` and `src/a` give one fingerprint.
@@ -3909,6 +3944,11 @@ fallow mutation tasks              # what is still open
   also true for the mutants of the files outside the run. The summary, the
   score and `functions` count the merged set. The kill matrix stays the
   evidence of this run, so it has no data of a carried mutant.
+- A carried mutant counts in the `functions` entry whose `span` equals the
+  `function_span` of the mutant. Two callbacks on one line, for example
+  `xs.map((x) => x + 1).filter((y) => y > 0)`, have the same path, name and
+  first line, and the span tells them apart. An earlier report without these
+  spans counts each mutant of such a pair in the first entry.
 - An earlier result applies only while its file has the SHA-256 digest of
   the earlier report. An earlier kill also needs each test file of its
   killing tests (`killed_by` and `killing_tests`). The report leaves out the
@@ -4681,7 +4721,8 @@ reads only the report of the job, never the cache.
   config files, and the run id. A restore takes the newest entry of the same
   digest. The analysis cache leaves out `.fallow/mutation`. A fork pull
   request restores the cache but never saves it, so its tests cannot write
-  results that a later trusted run reads.
+  results that a later trusted run reads. For the same reason, the Action
+  passes `--reach-selection off` for a fork pull request.
 - GitLab: the job cache keeps `.fallow/`. A GitLab cache key cannot hash
   files that the template does not know, so the job writes the same digest to
   `.fallow/mutation/ci-cache-key`. A restored cache with another digest is

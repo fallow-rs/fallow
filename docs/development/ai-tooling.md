@@ -11,6 +11,7 @@ Fallow supports multiple agent hosts through one canonical knowledge model.
 - `.claude/skills/<name>/SKILL.md` is a generated Claude adapter.
 - `.agents/agents/<name>.md` contains the authored reviewer agent definitions.
 - `.claude/agents/<name>.md` is a generated Claude adapter.
+- `.codex/agents/<name>.toml` is a generated Codex custom agent.
 - `.agents/rules/` contains shared review constraints and routes loaded by skills.
 - `.claude/rules/` contains curated, short Claude constraints and routes.
   Both rule trees are classified and checked by the knowledge manifest.
@@ -18,8 +19,12 @@ Fallow supports multiple agent hosts through one canonical knowledge model.
   runtime rules.
 - Nested `AGENTS.md` files add subsystem-specific instructions.
 
-Codex reads `.agents/skills` and `.agents/agents` directly. There is no
-`.codex/skills` source and no sibling-checkout dependency.
+Codex reads `.agents/skills` directly. Codex loads custom agents only from
+`.codex/agents/*.toml`, so the generator writes one TOML file for each agent
+in `.agents/agents`. The TOML file has the `name`, `description`, and
+`developer_instructions` keys. The Claude `tools` and `model` keys have no
+Codex equivalent, so a Codex agent uses the settings of the parent session.
+There is no `.codex/skills` source and no sibling-checkout dependency.
 
 ## Adapter contract
 
@@ -30,13 +35,14 @@ npm run generate:agent-adapters
 npm run check:agent-adapters
 ```
 
-The generator owns the Claude adapter bytes and marks them as generated.
+The generator owns the Claude and Codex adapter bytes and marks them as
+generated.
 Hand-edit the canonical `.agents/skills` or `.agents/agents` source, regenerate,
 then commit both surfaces. CI runs check mode and rejects drift.
 
 The generator writes expected adapter destinations from canonical sources,
 whether or not Git tracks those destinations. For generated files under
-`.claude` that no longer have a canonical source, tracked status controls
+`.claude` or `.codex` that no longer have a canonical source, tracked status controls
 cleanup. Check mode reports untracked stale files, and generate mode leaves
 them alone. These files may belong to a local host installation.
 

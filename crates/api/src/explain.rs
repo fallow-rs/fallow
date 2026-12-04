@@ -36,7 +36,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Files",
         short: "File is not reachable from any entry point",
-        full: "Source files that are not imported by any other module and are not entry points (scripts, tests, configs). These files can safely be deleted. Detection uses graph reachability from configured entry points.",
+        full: "Source files that are not reachable from any entry point (such as app entries, scripts, tests, or config files). Detection traces imports from configured entry points. If nothing loads these files dynamically, you can safely delete them.",
         docs_path: "rules/unused-file",
     },
     RuleDef {
@@ -44,7 +44,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Exports",
         short: "Export is never imported",
-        full: "Named exports that are never imported by any other module in the project. Includes both direct exports and re-exports through barrel files. The export may still be used locally within the same file. An export with a JSDoc tag that `keepExportTags` lists is not reported; the default list is `public`, `internal`, `alpha` and `beta`. A test import keeps an export alive in the default mode; turn on `test-only-export` to report the exports that only test-side files use.",
+        full: "Named exports that no other module in the project imports, covering both direct exports and re-exports through barrel files. The symbol may still be used locally inside the same file. Exports with a JSDoc tag listed in `keepExportTags` (by default `public`, `internal`, `alpha`, and `beta`) are skipped. In default mode, test imports count as usage; enable `test-only-export` to report exports used only by test files.",
         docs_path: "rules/unused-export",
     },
     RuleDef {
@@ -52,7 +52,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Type Exports",
         short: "Type export is never imported",
-        full: "Type-only exports (interfaces, type aliases, enums used only as types) that are never imported. These do not generate runtime code but add maintenance burden.",
+        full: "Type-only exports (interfaces, type aliases, and enums used only as types) that no other module imports. They emit no runtime code but add maintenance overhead.",
         docs_path: "rules/unused-type",
     },
     RuleDef {
@@ -60,7 +60,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Private Type Leaks",
         short: "Exported signature references a private type",
-        full: "Exported values or types whose public TypeScript signature references a same-file type declaration that is not exported. Consumers cannot name that private type directly, so the backing type should be exported or removed from the public signature.",
+        full: "Exported values or types whose public TypeScript signature references a non-exported type declared in the same file. Callers cannot name that private type directly, so either export the backing type or remove it from the public signature.",
         docs_path: "rules/private-type-leak",
     },
     RuleDef {
@@ -68,7 +68,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Deprecated Exports in Use",
         short: "Export marked @deprecated is still referenced",
-        full: "Exports whose leading JSDoc carries @deprecated and that still have at least one consumer in a reachable file. Each finding lists the exact consumer count, a sample of up to 10 consumers sorted by path and line, and the deprecation message. A deprecated export with no consumer is reported as an unused export instead, marked deprecated. A consumer in an unreachable file does not count, because that file is dead code itself. `public_api` is true when the export lives in an entry point or a re-export chain reaches one: external consumers are not visible, so the finding makes no removal claim. The rule is opt-in and defaults to off. A per-path override resolves on the file that declares the export, not on the consumer.",
+        full: "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule is opt-in and defaults to `off`. Per-path overrides match the file declaring the export, not the importing file.",
         docs_path: "rules/deprecated-export-in-use",
     },
     RuleDef {
@@ -76,7 +76,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unused Dependencies",
         short: "Dependency listed but never imported",
-        full: "Packages listed in dependencies that are never imported or required by any source file. A package that only a framework or a CLI tool loads can be reported when no plugin of fallow knows that use. To keep such a package, add it to `ignoreDependencies`.",
+        full: "Packages listed in `dependencies` that no source file imports or requires. Packages loaded implicitly by a framework or CLI tool may be reported if no fallow plugin recognizes them; add them to `ignoreDependencies` to keep them.",
         docs_path: "rules/unused-dependency",
     },
     RuleDef {
@@ -84,7 +84,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unused Dev Dependencies",
         short: "Dev dependency listed but never imported",
-        full: "Packages listed in devDependencies that are never imported by test files, config files, or scripts. A build tool or a Jest preset that only a config file names is reported when no plugin of fallow reads that config file. To keep such a package, add it to `ignoreDependencies`.",
+        full: "Packages listed in `devDependencies` that no test file, config file, or script imports. Build tools or presets referenced only by name inside an unrecognized config file may be reported; add them to `ignoreDependencies` to keep them.",
         docs_path: "rules/unused-dev-dependency",
     },
     RuleDef {
@@ -92,7 +92,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unused Optional Dependencies",
         short: "Optional dependency listed but never imported",
-        full: "Packages listed in optionalDependencies that are never imported. Optional dependencies are typically platform-specific; verify they are not needed on any supported platform before removing.",
+        full: "Packages listed in `optionalDependencies` that are never imported. Because optional dependencies are often platform-specific, verify they are not needed on any supported platform before removing them.",
         docs_path: "rules/unused-optional-dependency",
     },
     RuleDef {
@@ -100,7 +100,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Type-only Dependencies",
         short: "Production dependency only used via type-only imports",
-        full: "Production dependencies that are only imported via `import type` statements. These can be moved to devDependencies since they generate no runtime code and are stripped during compilation.",
+        full: "Production dependencies imported only via `import type`. Because type imports are stripped at compile time and emit no runtime code, these packages can move to `devDependencies`.",
         docs_path: "rules/type-only-dependency",
     },
     RuleDef {
@@ -108,7 +108,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Test-only Dependencies",
         short: "Production dependency only imported by test files",
-        full: "Production dependencies that are only imported from test files. These can usually move to devDependencies because production entry points do not require them at runtime.",
+        full: "Production dependencies imported only by test files. Because production entry points do not need them at runtime, they can usually move to `devDependencies`.",
         docs_path: "rules/test-only-dependency",
     },
     RuleDef {
@@ -116,7 +116,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Dev Dependencies Used in Production",
         short: "devDependency imported by production code with a runtime import",
-        full: "A package in `devDependencies` that is imported by production (non-test, non-config) source code via a runtime/value import. Whether it should be promoted to `dependencies` depends on the deployment: a production-only install (`pnpm install --prod`) omits devDependencies, so an import resolved at runtime breaks, while a build that inlines the package into its output resolves nothing at runtime and promoting it can instead make the deployment require an install it did not need. This is the promote-side mirror of `test-only-dependency` and `type-only-dependency`. A dev dependency imported from production code only via `import type` is not flagged (types are erased at build time), and a package also listed in `dependencies`, `peerDependencies`, or `optionalDependencies` is left alone because another manifest section provides it at runtime.",
+        full: "A package in `devDependencies` that production code (non-test, non-config files) imports as a runtime value. Whether to move it to `dependencies` depends on how you deploy: a production-only install (`pnpm install --prod`) omits `devDependencies`, breaking runtime imports, whereas a bundled build that inlines the package resolves nothing at runtime. Type-only imports (`import type`) are ignored because types are erased at build time, and packages already listed in `dependencies`, `peerDependencies`, or `optionalDependencies` are skipped.",
         docs_path: "rules/dev-dependency-in-production",
     },
     RuleDef {
@@ -124,7 +124,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Enum Members",
         short: "Enum member is never referenced",
-        full: "Enum members that are never referenced in the codebase. Uses scope-aware binding analysis to track all references including computed access patterns.",
+        full: "Enum members that are never referenced anywhere in the codebase. Scope-aware binding analysis tracks all references, including computed property access.",
         docs_path: "rules/unused-enum-member",
     },
     RuleDef {
@@ -132,7 +132,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Class Members",
         short: "Class member is never referenced",
-        full: "Public class methods and properties that are never referenced, checked project-wide. Members marked `private` and `#private` members are not checked. Protected members have their own rule, `unused-protected-class-member`.",
+        full: "Public class methods and properties that are never referenced anywhere in the project. Members marked `private` and `#private` are skipped; protected members are checked by `unused-protected-class-member`.",
         docs_path: "rules/unused-class-member",
     },
     RuleDef {
@@ -140,7 +140,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Store Members",
         short: "Store member is never accessed by any consumer",
-        full: "Pinia store members (a `state` / `getters` / `actions` key, or a setup-store returned key) declared but never accessed by any consumer project-wide. The store binding is imported (so the module is reachable) yet a specific member is dead. Defaults to warn, not error: a store has an open declaration surface (plugins, dynamic dispatch) so confidence is lower. Activates only when pinia or @pinia/nuxt is a declared dependency.",
+        full: "Pinia store members (`state`, `getters`, or `actions` keys, or keys returned from a setup store) that are never accessed anywhere in the project. The store itself is imported, so the file is reachable, but that member is unused. Defaults to `warn` because Pinia plugins and dynamic dispatch can access store members dynamically. Runs only when `pinia` or `@pinia/nuxt` is a declared dependency.",
         docs_path: "rules/unused-store-member",
     },
     RuleDef {
@@ -148,7 +148,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Protected Class Members",
         short: "Protected class member is never referenced",
-        full: "Class methods and properties with the `protected` modifier that neither the class nor a subclass reads. A read through `this` or `super` in the class or in a subclass counts as a use. A subclass override counts as used when the base class calls the member. Classes of the public API of a package are not checked, because a consumer can subclass them. Production mode ignores reads in test files. Defaults to off. Known limits: a read through a string key (`this[\"member\"]()`) gives no credit, and a constructor parameter property (`constructor(protected readonly x: X)`) is not checked.",
+        full: "Class methods and properties marked `protected` that neither the declaring class nor any subclass accesses. Reads via `this` or `super` in the class or a subclass count as usage, and subclass overrides count if the base class calls that member. Classes exported as part of a package's public API are skipped because external callers may subclass them. Production mode ignores references in test files. Defaults to `off`. Known limitations: string-key access (`this[\"member\"]()`) is not tracked, and constructor parameter properties (`constructor(protected readonly x: X)`) are skipped.",
         docs_path: "rules/unused-protected-class-member",
     },
     RuleDef {
@@ -156,7 +156,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Namespace Escapes",
         short: "Namespace binding is used as a whole value, so its exports are not checked",
-        full: "A namespace import (`import * as Ns`) that the code uses as a whole value: a cast, an assignment, a call argument, a spread, a computed member read, a reflective call such as `Object.keys(Ns)`, or a re-export with `export { Ns }`. Fallow cannot see which members such a use reads, so it credits every export of the target module and of the modules that the target re-exports from. These exports are then not checked by `unused-exports` and `unused-types`. The finding is on the import and gives the count of exports that the credit hides. A binding that hides no export is not reported. Defaults to off.",
+        full: "A namespace import (`import * as Ns`) used as a whole value: passed as a function argument, assigned, cast, spread, read via a computed key, inspected with calls like `Object.keys(Ns)`, or re-exported with `export { Ns }`. Because fallow cannot determine which members are read, it marks every export of the target module (and its re-exported modules) as used, hiding them from `unused-exports` and `unused-types`. Reported on the import with the count of hidden exports; bindings that hide zero exports are skipped. Defaults to `off`.",
         docs_path: "rules/namespace-escape",
     },
     RuleDef {
@@ -164,7 +164,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Test-Only Exports",
         short: "Export is used only by test-side files",
-        full: "An exported value that production code does not use, while a test-side file does. Test-side files are the files that `--production` leaves out: test, story, fixture and bench files and the `production.ignore` globs, plus the files that only tests reach, such as a test helper. A file that a runtime or support entry reaches, such as a source file that a bundler config names, is production code. In the default mode the tests keep such an export alive, so `unused-export` does not report it. In `--production` mode the same export is an `unused-export` finding, and this rule does not run. One export is never in both kinds in one run. Only values are checked in this version, not types. Entry exports, `keepExportTags`, `ignoreExports` and plugin rules keep an export, as for `unused-export`. The `colocated_only` field is true when each test-side importer is next to the module, which can mean a deliberate internal seam. A test-only use does not make an `@expected-unused` tag stale. Defaults to off.",
+        full: "An exported value used only by test-side files and never by production code. Test-side files are those excluded by `--production`: tests, stories, fixtures, benchmarks, `production.ignore` globs, and helpers reachable only from tests. Any file reachable from a runtime or support entry point counts as production code. In default mode, test imports prevent `unused-export` from reporting the export; in `--production` mode, `unused-export` reports it and this rule does not run, so an export is never reported under both issue types in the same run. Only value exports are checked (not type exports). Entry-point exports, `keepExportTags`, `ignoreExports`, and plugin rules exempt exports just as in `unused-export`. `colocated_only` is true if every test-side importer is in the same directory as the declaring file, which often indicates an intentional test seam. Test-only usage does not mark an `@expected-unused` tag as stale. Defaults to `off`.",
         docs_path: "rules/test-only-export",
     },
     RuleDef {
@@ -172,7 +172,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Namespace Members",
         short: "Namespace member is never referenced",
-        full: "Exported members of an exported TypeScript namespace that no code reads. A nested namespace member has a dotted name (`Inner.x`). A whole use of the namespace (an argument, an alias, a spread) counts every member as used. Declaration files, `declare global`, module augmentations and the public API of an entry point are not checked. Defaults to warn.",
+        full: "Exported members inside an exported TypeScript namespace that nothing references. Nested members use dotted names (`Inner.x`). Using the namespace as a whole value (passing it as an argument, aliasing it, or spreading it) marks all of its members as used. Declaration files, `declare global`, module augmentations, and entry-point public APIs are skipped. Defaults to `warn`.",
         docs_path: "rules/unused-namespace-member",
     },
     RuleDef {
@@ -180,7 +180,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unresolved Imports",
         short: "Import could not be resolved",
-        full: "Import specifiers that could not be resolved to a file on disk. Common causes: deleted files, typos in paths, missing path aliases in tsconfig, or uninstalled packages.",
+        full: "Import specifiers that cannot be resolved to a file on disk. Common causes include deleted files, path typos, missing `tsconfig` path aliases, and uninstalled packages.",
         docs_path: "rules/unresolved-import",
     },
     RuleDef {
@@ -188,7 +188,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unlisted Dependencies",
         short: "Dependency used but not in package.json",
-        full: "Packages imported without an applicable dependency declaration in package.json. This includes workspace packages imported from the repository root: npm workspace links make a package resolvable, but do not declare a dependency. Package self-references are allowed. Private packages and tooling may use ancestor declarations; publishable runtime code must declare its own dependencies.",
+        full: "Packages imported without a matching declaration in `package.json`. This includes workspace packages imported from the repository root: npm workspace links make a package resolvable without declaring it as a dependency. Package self-references are allowed. Private packages and tooling may rely on ancestor declarations, while publishable runtime code must declare its own dependencies.",
         docs_path: "rules/unlisted-dependency",
     },
     RuleDef {
@@ -196,7 +196,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unlisted Binaries",
         short: "Binary used but provided by no installed package",
-        full: "Binaries that package.json scripts or process calls in source (`spawn`, `execSync`, `execa`, the `$` template of zx or execa, `Bun.spawn`) run with a literal command, when no installed or listed package provides them. A binary counts as provided when a `node_modules/.bin` link exists, a declared dependency or a workspace package declares it in `bin`, or it maps to a declared dependency. Shell builtins, commands that `npx` or `pnpm dlx` download, and a fixed list of common operating-system tools are skipped. The check needs installed dependencies and reports nothing without a root `node_modules`. Defaults to warn.",
+        full: "Binaries invoked with a literal command name in `package.json` scripts or process calls (`spawn`, `execSync`, `execa`, zx or execa `$` templates, `Bun.spawn`) that no installed or declared package provides. A binary counts as provided if it exists in `node_modules/.bin`, is declared in `bin` by a dependency or workspace package, or maps to a declared dependency. Shell builtins, commands fetched via `npx` or `pnpm dlx`, and common operating-system tools are skipped. Requires installed dependencies and reports nothing without a root `node_modules` directory. Defaults to `warn`.",
         docs_path: "rules/unlisted-binary",
     },
     RuleDef {
@@ -204,7 +204,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Duplicate Exports",
         short: "Export name appears in multiple modules",
-        full: "The same export name is defined in multiple modules. Consumers may import from the wrong module, leading to subtle bugs. Consider renaming or consolidating.",
+        full: "The same export name is defined in multiple modules, making it easy to import from the wrong file. Consider renaming or consolidating the duplicates.",
         docs_path: "rules/duplicate-export",
     },
     RuleDef {
@@ -212,7 +212,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Duplicate Export Aliases",
         short: "One module exports one binding under two or more names",
-        full: "One module exports the same binding under two or more names, for example `export const layer = make(); export default layer;` or `export { a, a as b }`. Consumers can import one value under several names, so the export surface is larger than it needs to be. Fallow groups the exports of a file by binding: a local binding name, or the source and imported name of a named re-export. Value and type-only exports are separate groups, and a plain specifier of a name that the file declares only as a type joins the type group. Two bindings with the same initializer are two bindings and are not reported. `export *`, files with CommonJS exports (`export =`, `module.exports`), component files and unreachable files are skipped. `ignoreExports` exempts a file with `*`, or a binding when one of its names is listed. Default warn. The rule differs from `duplicate-export`, which reports one export name in several files.",
+        full: "A module exports the same binding under two or more names, such as `export const layer = make(); export default layer;` or `export { a, a as b }`. Callers can then import the same value under multiple names. fallow groups a file's exports by binding (either a local binding or a named re-export's source and imported name). Value and type-only exports are grouped separately, with plain specifiers for type-only declarations joining the type group. Separate bindings that share an initializer are not reported. `export *`, CommonJS files (`export =`, `module.exports`), component files, and unreachable files are skipped. `ignoreExports` exempts an entire file with `*` or a binding if any of its names is listed. Defaults to `warn`. Unlike `duplicate-export`, which flags the same export name across different files, this rule flags aliases of one binding in the same file.",
         docs_path: "rules/duplicate-export-alias",
     },
     RuleDef {
@@ -220,7 +220,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Circular Dependencies",
         short: "Circular dependency chain detected",
-        full: "A cycle in the module import graph. Circular dependencies cause undefined behavior with CommonJS (partial modules) and initialization ordering issues with ESM. Break cycles by extracting shared code.",
+        full: "A cycle in the module import graph. Circular dependencies cause partial module loads in CommonJS and initialization-order bugs in ESM. Break cycles by extracting shared code.",
         docs_path: "rules/circular-dependency",
     },
     RuleDef {
@@ -228,7 +228,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Re-Export Cycles",
         short: "Two or more barrel files re-export from each other in a loop",
-        full: "A barrel file re-exports from another barrel that ultimately re-exports back. When this happens, imports from any file in the loop may silently come up empty, because the re-export chain has no terminating module to resolve names against. To fix this: open any one file in the loop and remove the `export * from` (or `export { ... } from`) statement that points back into the cycle. Any single removal will break the cycle and restore working re-exports. A self-loop (a single barrel re-exporting from itself, often a rename leftover) is reported under the same rule with kind `self-loop`.",
+        full: "A barrel file re-exports from another barrel file that loops back to the first. Imports from any file in the cycle can silently resolve to `undefined` because the re-export chain never terminates. Remove any `export * from` or `export { ... } from` statement that points back into the cycle to break the loop. A single barrel file re-exporting from itself (often left behind after a rename) is reported under the same rule with kind `self-loop`.",
         docs_path: "rules/re-export-cycle",
     },
     RuleDef {
@@ -236,7 +236,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Package Cycles",
         short: "Two or more workspace packages import each other in a loop",
-        full: "Workspace packages whose resolved imports form a cycle. Each workspace package is a node and each resolved import from one package to another is an edge, so a package cycle can exist when no file-level cycle exists. Imports from test, spec, story, fixture and tooling config files are not edges, because those files are not part of the package build. Packages in a cycle cannot be built in dependency order. Each hop shows one example import and a `type_only` flag; a type-only hop still matters for declaration builds. To fix this, remove the imports on one hop, for example by moving the shared code to a package that both packages import.",
+        full: "Workspace packages whose resolved imports form a cycle. Because fallow builds this graph at the package level, a package cycle can exist even without any file-level circular dependency. Imports from test, spec, story, fixture, and tooling config files are excluded since they are outside the package build. Packages in a cycle cannot be built in topological order. Each hop includes a sample import and a `type_only` flag (type-only hops still affect declaration builds). Break one hop, for example by moving shared code into a third workspace package that both packages import.",
         docs_path: "rules/package-cycle",
     },
     RuleDef {
@@ -244,7 +244,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Boundary Violations",
         short: "Import crosses a configured architecture boundary",
-        full: "A module imports from a zone that its configured boundary rules do not allow. Boundary checks help keep layered architecture, feature slices, and package ownership rules enforceable.",
+        full: "A module imports from a zone disallowed by configured boundary rules. Boundary rules enforce layered architectures, feature slices, and package ownership.",
         docs_path: "rules/boundary-violation",
     },
     RuleDef {
@@ -252,7 +252,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Boundary Coverage",
         short: "Source file matches no configured architecture boundary zone",
-        full: "A reachable source file is not assigned to any configured boundary zone while boundaries.coverage.requireAllFiles is enabled. Add the file to a zone pattern, move it under an existing zone, or allow-list generated and intentionally unzoned paths with boundaries.coverage.allowUnmatched.",
+        full: "An analyzed source file (including unreachable files) does not match any configured boundary zone while `boundaries.coverage.requireAllFiles` is enabled. Add the file to a zone pattern, move it into an existing zone, or allowlist generated and intentionally unzoned paths with `boundaries.coverage.allowUnmatched`.",
         docs_path: "rules/boundary-coverage",
     },
     RuleDef {
@@ -260,7 +260,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Architecture",
         name: "Boundary Call Violation",
         short: "Zoned file calls a callee its zone forbids",
-        full: "A file classified into a boundary zone calls or constructs a callee matching one of the zone's boundaries.calls.forbidden patterns. The check is syntactic: it matches the written callee path and the import-resolved canonical path of calls and new expressions, and it only applies to files classified into a zone. Move the call behind an allowed abstraction, or adjust the zone's forbidden patterns if the rule was wrong.",
+        full: "A file inside a boundary zone calls or constructs a target matching one of the zone's `boundaries.calls.forbidden` patterns. This syntactic check matches both the written callee path and the import-resolved canonical path on call and `new` expressions, and applies only to files matched by a zone. Move the call behind an allowed abstraction, or update the zone's forbidden patterns.",
         docs_path: "rules/boundary-call-violation",
     },
     RuleDef {
@@ -268,7 +268,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Policy Violation",
         short: "Usage violates a configured rule-pack policy",
-        full: "A call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates a configured rule pack (the rulePacks config key). Packs are pure declarative data. Call rules match calls and new expressions, on written plus import-resolved canonical callees. Effect rules match calls only. Import rules match the raw specifier. GDP rules trace @gdp-ts/core proof producers through unambiguous re-exports and restrict which files may create proof factories, optionally by exact static proof kind. This is syntactic ownership analysis, not a runtime authorization guarantee. Follow the rule's message, move a producer into an allowed file, scope the rule with files/exclude globs, or adjust its severity.",
+        full: "A call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates a configured rule pack (`rulePacks`). Call rules match call and `new` expressions against both written and import-resolved canonical callees, effect rules match calls only, and import rules match the raw specifier. GDP rules trace `@gdp-ts/core` proof producers through unambiguous re-exports and restrict which files may create proof factories (optionally by exact static proof kind). This check performs syntactic ownership analysis and does not guarantee runtime authorization. Follow the rule's message, move the producer into an allowed file, scope the rule with `files` or `exclude` globs, or adjust its severity.",
         docs_path: "rules/policy-violation",
     },
     RuleDef {
@@ -276,7 +276,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Suppressions",
         name: "Stale Suppressions",
         short: "Suppression comment or tag no longer matches any issue",
-        full: "A fallow-ignore-next-line, fallow-ignore-file, or @expected-unused suppression that no longer matches any active issue. The underlying problem was fixed but the suppression was left behind. Remove it to keep the codebase clean.",
+        full: "A `fallow-ignore-next-line`, `fallow-ignore-file`, or `@expected-unused` suppression that does not match any active finding. The underlying problem was resolved, leaving an unused comment behind. Remove it.",
         docs_path: "rules/stale-suppression",
     },
     RuleDef {
@@ -284,7 +284,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Suppressions",
         name: "Missing Suppression Reason",
         short: "Suppression comment omits a required reason",
-        full: "A fallow-ignore-next-line or fallow-ignore-file suppression omits the explanatory reason required by the requireSuppressionReason rule. Add a short reason after the suppression token, or remove the suppression if the issue is no longer intentional.",
+        full: "A `fallow-ignore-next-line` or `fallow-ignore-file` suppression omits the reason required by `requireSuppressionReason`. Add a short explanation after the suppression token, or remove the suppression if it is unnecessary.",
         docs_path: "rules/missing-suppression-reason",
     },
     RuleDef {
@@ -292,7 +292,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unused catalog entry",
         short: "Catalog entry not referenced by any workspace package",
-        full: "An entry in a package manager catalog (`pnpm-workspace.yaml` `catalog:` / `catalogs:` or Bun root `package.json` `workspaces.catalog` / `workspaces.catalogs`) that no workspace package.json dependency and no pnpm override (`pnpm-workspace.yaml` `overrides`, skipped when `packageManager` names a pnpm version that ignores it: pnpm before 10.5.1, or pnpm 10 or earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`; root `package.json` `pnpm.overrides`, skipped when `packageManager` names pnpm 11 or later; root `package.json` `resolutions`, read only when `packageManager` names pnpm 10 or earlier) references via the `catalog:` protocol. Catalog entries are leftover dependency metadata once a package is removed from every consumer; delete the entry to keep the catalog truthful. See also: fallow/unresolved-catalog-reference (the inverse: consumer references a catalog that does not declare the package).",
+        full: "An entry in a package manager catalog (`pnpm-workspace.yaml` `catalog:` or `catalogs:`, or Bun root `package.json` `workspaces.catalog` or `workspaces.catalogs`) that no workspace `package.json` dependency or active pnpm override references via the `catalog:` protocol. Active pnpm override sources depend on `packageManager`: `pnpm-workspace.yaml` `overrides` (skipped for pnpm before 10.5.1, or pnpm 10 and earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), root `package.json` `pnpm.overrides` (skipped for pnpm 11 and later), and root `package.json` `resolutions` (read only for pnpm 10 and earlier). Delete unused entries once every workspace stops referencing them. See also `fallow/unresolved-catalog-reference`, which reports `catalog:` references missing from the catalog.",
         docs_path: "rules/unused-catalog-entry",
     },
     RuleDef {
@@ -300,7 +300,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Empty catalog group",
         short: "Named catalog group has no entries",
-        full: "A named group under `catalogs:` in `pnpm-workspace.yaml` or Bun root `package.json` has no package entries. Empty named groups are leftover catalog structure after the last entry is removed. The default `catalog` map is intentionally ignored because some projects keep it as a stable hook.",
+        full: "A named group under `catalogs:` in `pnpm-workspace.yaml` or Bun root `package.json` contains no package entries. Empty named groups are usually left behind after removing the last entry. The default `catalog` map is skipped because some projects keep it as a placeholder.",
         docs_path: "rules/empty-catalog-group",
     },
     RuleDef {
@@ -308,7 +308,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unresolved catalog reference",
         short: "package.json references a catalog that does not declare the package",
-        full: "A workspace package.json declares a dependency with the `catalog:` or `catalog:<name>` protocol, but the catalog has no entry for that package. The package manager install will fail until the catalog is fixed. To fix: add the package to the named catalog, switch the reference to a different catalog that does declare it, or remove the reference and pin a hardcoded version. Scope: the detector scans `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies` in every workspace `package.json`, plus the pnpm override values in `pnpm-workspace.yaml` `overrides` (skipped when `packageManager` names a pnpm version that ignores it: pnpm before 10.5.1, or pnpm 10 or earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), root `package.json` `pnpm.overrides` (skipped when `packageManager` names pnpm 11 or later, because pnpm 11 does not read it), and root `package.json` `resolutions` (read only when `packageManager` names pnpm 10 or earlier), using `pnpm-workspace.yaml` catalogs when present and Bun root `package.json` catalogs otherwise. See also: fallow/unused-catalog-entry (the inverse: catalog entries no consumer references).",
+        full: "A workspace `package.json` declares a dependency with the `catalog:` or `catalog:<name>` protocol, but that catalog has no entry for the package, causing installs to fail. Add the package to the named catalog, point the reference to a catalog that declares it, or replace it with an explicit version. fallow scans `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies` in every workspace `package.json`, along with active pnpm override sources: `pnpm-workspace.yaml` `overrides` (skipped for pnpm before 10.5.1, or pnpm 10 and earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), root `package.json` `pnpm.overrides` (skipped for pnpm 11 and later), and root `package.json` `resolutions` (read only for pnpm 10 and earlier). It reads `pnpm-workspace.yaml` catalogs when present, otherwise Bun root `package.json` catalogs. See also `fallow/unused-catalog-entry`.",
         docs_path: "rules/unresolved-catalog-reference",
     },
     RuleDef {
@@ -316,7 +316,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Unused dependency override",
         short: "Package-manager override target is not declared or resolved",
-        full: "An entry in `pnpm-workspace.yaml`'s `overrides:` section (skipped when `packageManager` names a pnpm version that ignores it: pnpm before 10.5.1, or pnpm 10 or earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), `package.json#pnpm.overrides` (skipped when `packageManager` names pnpm 11 or later, which does not read it), npm or Bun's top-level `package.json#overrides`, or Bun's `package.json#resolutions` whose target package is not declared by any workspace package and is not present in the active readable lockfile (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, or `bun.lock`). Override entries linger after their target package leaves the resolved dependency tree. pnpm and npm projects without a readable lockfile fall back to workspace package manifests and keep a `hint` so transitive CVE pins can be reviewed before removal. Bun projects with only binary `bun.lockb` fail closed: fallow reports a workspace diagnostic and emits no unused-override finding until a readable `bun.lock` exists. To fix: delete the entry, refresh the active lockfile if it is stale, or add the entry to `ignoreDependencyOverrides` when the override is intentionally retained. See also: fallow/misconfigured-dependency-override.",
+        full: "A package-manager override whose target package is neither declared by any workspace package nor present in the active readable lockfile (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, or `bun.lock`). Supported sources are `pnpm-workspace.yaml` `overrides` (skipped for pnpm before 10.5.1, or pnpm 10 and earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), `package.json#pnpm.overrides` (skipped for pnpm 11 and later), npm or Bun top-level `package.json#overrides`, and Bun `package.json#resolutions`. Without a readable lockfile, pnpm and npm projects fall back to workspace manifests and attach a `hint` so you can review transitive security pins before removing them; Bun projects with only binary `bun.lockb` report a workspace diagnostic and emit no unused-override finding until a text `bun.lock` exists. Delete the override, refresh a stale lockfile, or add the entry to `ignoreDependencyOverrides` if you keep it intentionally. See also `fallow/misconfigured-dependency-override`.",
         docs_path: "rules/unused-dependency-override",
     },
     RuleDef {
@@ -324,7 +324,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dependencies",
         name: "Misconfigured dependency override",
         short: "Package-manager override has an unparsable key or value",
-        full: "An entry in `pnpm-workspace.yaml#overrides` (skipped when `packageManager` names a pnpm version that ignores it: pnpm before 10.5.1, or pnpm 10 or earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), `package.json#pnpm.overrides` (skipped when `packageManager` names pnpm 11 or later, which does not read it), npm or Bun's top-level `package.json#overrides`, or Bun's `package.json#resolutions` whose key or value cannot be interpreted in that source's override grammar. Common shapes include an empty key, an empty value, a malformed version selector (`@types/react@<<18`), or an unbalanced parent matcher (`react>`). The active package manager may reject or ignore the entry. To fix: correct the key or value according to that package manager's grammar, or remove the entry. See also: fallow/unused-dependency-override.",
+        full: "A package-manager override whose key or value does not match its package manager's override grammar. Supported sources are `pnpm-workspace.yaml#overrides` (skipped for pnpm before 10.5.1, or pnpm 10 and earlier when the root `package.json` declares non-empty `pnpm.overrides` or `resolutions`), `package.json#pnpm.overrides` (skipped for pnpm 11 and later), npm or Bun top-level `package.json#overrides`, and Bun `package.json#resolutions`. Common mistakes include an empty key or value, a malformed version selector (`@types/react@<<18`), or an unbalanced parent matcher (`react>`). The package manager may reject or ignore the entry. Fix the key or value to match the package manager's syntax, or delete the entry. See also `fallow/unused-dependency-override`.",
         docs_path: "rules/misconfigured-dependency-override",
     },
     RuleDef {
@@ -332,7 +332,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Invalid client export",
         short: "\"use client\" file exports a server-only / route-config name",
-        full: "A file carrying the `\"use client\"` directive also exports a Next.js server-only or route-segment config name (such as `metadata`, `generateMetadata`, `revalidate`, `generateStaticParams`, or a route HTTP method like `GET`/`POST`). Next.js rejects this combination at build time. Move the server-only export to a non-client module (a server component, a `route.ts`, or a separate config file), or remove the `\"use client\"` directive if the module does not need to be a client boundary. The check runs only when the project declares `next`.",
+        full: "A file with the `\"use client\"` directive also exports a Next.js server-only or route-segment config name (such as `metadata`, `generateMetadata`, `revalidate`, `generateStaticParams`, or an HTTP method like `GET` or `POST`). Next.js rejects this at build time. Move the server-only export to a server component, `route.ts`, or separate module without `\"use client\"`, or remove the directive if the file does not need to be a client boundary. Runs only when the project depends on `next`.",
         docs_path: "rules/invalid-client-export",
     },
     RuleDef {
@@ -340,7 +340,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Mixed client/server barrel",
         short: "Barrel re-exports both a \"use client\" module and a server-only module",
-        full: "A barrel file (a module whose exports are `export ... from` re-exports) forwards a name from a `\"use client\"` module alongside a name from a server-only module (one carrying `\"use server\"`, importing the `server-only` package, or importing a server-only Next.js API such as `next/headers`). Importing one name from such a barrel drags the other's directive context across the React Server Components boundary, a known Next.js App Router problem. Type-only re-exports are ignored (erased at build), and a barrel re-exporting a client module alongside an ordinary undirected utility is not reported. To fix: split the barrel so client and server-only modules are re-exported from separate entry points. The check runs only when the project declares a React Server Components bundler: `next`, `waku`, `@lazarv/react-server`, `react-server-dom-webpack`, `react-server-dom-vite`, `react-server-dom-parcel` or `@vitejs/plugin-rsc`.",
+        full: "A barrel file re-exports from both a `\"use client\"` module and a server-only module (a module with `\"use server\"`, an import of `server-only`, or a server-only Next.js API such as `next/headers`). Importing one export from a mixed barrel pulls the other side across the React Server Components boundary. Type-only re-exports are ignored, and re-exporting a client module alongside a plain utility with no directive is allowed. Split the barrel file so client and server-only modules are re-exported separately. Runs only when the project depends on a React Server Components bundler: `next`, `waku`, `@lazarv/react-server`, `react-server-dom-webpack`, `react-server-dom-vite`, `react-server-dom-parcel`, or `@vitejs/plugin-rsc`.",
         docs_path: "rules/mixed-client-server-barrel",
     },
     RuleDef {
@@ -348,7 +348,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Misplaced directive",
         short: "\"use client\" / \"use server\" directive is not in the leading position and is ignored",
-        full: "A `\"use client\"` or `\"use server\"` directive string appears as an expression statement after a non-directive statement (an `import`, a `const`). React Server Components bundlers only honor a directive in the leading prologue, before any other statement; once any statement precedes it the string is parsed as an ordinary expression and silently ignored. The intended client/server boundary never takes effect, so the file is treated as a server module. To fix: move the directive to the very top of the file, above every import. The check runs only when the project declares a React Server Components bundler: `next`, `waku`, `@lazarv/react-server`, `react-server-dom-webpack`, `react-server-dom-vite`, `react-server-dom-parcel` or `@vitejs/plugin-rsc`.",
+        full: "A `\"use client\"` or `\"use server\"` directive appears after another statement such as an `import` or `const`. React Server Components bundlers recognize these directives only at the top of the file before any other statement; placed later, the string is parsed as a no-op expression and ignored, leaving the file treated as a server module. Move the directive to the top of the file, above every import. Runs only when the project depends on a React Server Components bundler: `next`, `waku`, `@lazarv/react-server`, `react-server-dom-webpack`, `react-server-dom-vite`, `react-server-dom-parcel`, or `@vitejs/plugin-rsc`.",
         docs_path: "rules/misplaced-directive",
     },
     RuleDef {
@@ -356,7 +356,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unprovided injects",
         short: "inject() / getContext() reads a key that no provide() / setContext() supplies",
-        full: "A Vue `inject(KEY)` or Svelte `getContext(KEY)` reads a dependency-injection key (an imported or module-local symbol) that no matching `provide(KEY)` / `setContext(KEY)` supplies anywhere in the project. The read resolves to undefined at runtime, surfaced only at render. To fix: add a matching provider for the key, or remove the dead inject. Defaults to warn, not error: a provider may live outside the analyzed graph (an app-level provide registered elsewhere, a plugin, a host application). String-literal keys and keys imported from a package are abstained.",
+        full: "A Vue `inject(KEY)` or Svelte `getContext(KEY)` call reads an imported or module-local symbol key that no matching `provide(KEY)` or `setContext(KEY)` supplies anywhere in the project. The read resolves to `undefined` at render time. Add a matching provider or remove the unused inject. Defaults to `warn` because a provider may be registered outside the analyzed project (for example in a plugin or host app). String-literal keys and keys imported from external packages are skipped.",
         docs_path: "rules/unprovided-inject",
     },
     RuleDef {
@@ -364,7 +364,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unrendered components",
         short: "A component is reachable through a barrel but rendered nowhere",
-        full: "A component is reachable in the module graph (a barrel re-exports it) but rendered nowhere in the project. The rule covers Vue, Svelte and Astro single-file components (the default export of a `.vue`, `.svelte` or `.astro` file), Angular components with an element selector, and Lit elements. For a single-file component: no `<Tag>`, no `:is` / `this=` binding, no `components` / `app.component` registration, no `h()` / auto-import use, and no script value-read. It survives unused-file (the barrel keeps it reachable) and unused-export (the re-export counts as a use), yet no file actually renders it. To fix: render the component somewhere, or delete it and drop the dead re-export. Defaults to warn, not error: a component can be rendered reflectively (a dynamic `<component :is>` resolved from a non-literal value), so analyzer confidence is lower. Components that are themselves entry points (route pages, layouts, `App.vue`) and components re-exported from a non-private package entry point are abstained.",
+        full: "A component is reachable in the module graph (typically via a barrel file re-export) but rendered nowhere in the project. Covers Vue, Svelte, and Astro single-file components, Angular components with an element selector, and Lit elements. For single-file components, fallow checks for `<Tag>` usage, `:is` or `this=` bindings, `components` or `app.component` registration, `h()` or auto-import calls, and script value reads. The component escapes `unused-file` and `unused-export` because the barrel file re-exports it, yet nothing renders it. Render the component or delete both the component and its re-export. Defaults to `warn` because dynamic rendering (such as `<component :is>` with a non-literal value) cannot be resolved statically. Entry-point components (route pages, layouts, `App.vue`) and components re-exported from a non-private package entry point are skipped.",
         docs_path: "rules/unrendered-component",
     },
     RuleDef {
@@ -372,7 +372,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Absent optional component props",
         short: "Known reachable callers omit an optional prop consumed inside its component",
-        full: "A used optional component input is supplied by none of its inspected reachable callers. The finding includes the declaration, framework, default presence and caller locations. Enable absent-component-props explicitly; it defaults to off. Supported contracts cover React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit and Ember. Unknown spreads, dynamic or escaped component references, ambiguous bindings, incomplete contracts and externally exposed APIs abstain. Review defaults and API intent manually; static analysis does not prove runtime unreachability.",
+        full: "An optional component prop is read inside the component, yet none of its inspected reachable callers ever pass it. Each finding includes the declaration, framework, whether a default exists, and caller locations. Supports React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit, and Ember. Components with unknown prop spreads, dynamic or escaped references, ambiguous bindings, incomplete signatures, or public API exports are skipped. Opt-in: enable `absent-component-props` explicitly (defaults to `off`). Review defaults and API intent manually, since static analysis cannot prove runtime unreachability.",
         docs_path: "rules/absent-component-prop",
     },
     RuleDef {
@@ -380,7 +380,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Constant parameters",
         short: "Each visible call passes a function parameter in the same way",
-        full: "A parameter of a module-scope function gets the same literal at each visible call (reason identical-argument), or an optional parameter is passed by no call (reason never-passed). The finding lists the value, the call count, the calls, and the count of conditions that test the parameter; a condition that tests a constant points at a branch that cannot run. Enable constant-parameters explicitly; it defaults to off. The rule fires only when each caller is visible. It abstains for public API and entry-point exports, exports that a plugin marks as used, dynamic imports, CommonJS, escaped namespaces, a function used as a value or through call/apply/bind, template hosts that can import the function, direct eval, classic scripts, framework auto-imports, open contracts (arguments, overloads, a reassigned binding, decorators, generators), a module with a parse error that can import the function, and fewer than 2 calls. A self-call that passes an optional parameter on blocks never-passed. For an object-pattern parameter, the rule reports each option key on its own: a key that no call sets (never-passed), or a key that each call sets to the same literal (identical-argument). A written or rest parameter, an array pattern, and an object pattern with a default other than {} give no finding. In the default mode a test file is a caller; with --production only production callers count. Review the parameter manually; static analysis does not prove that no caller outside the project exists.",
+        full: "A parameter of a module-scope function receives the same literal at every visible call (`identical-argument`), or an optional parameter is never passed (`never-passed`). Each finding reports the constant value, call count, call sites, and how many conditions test that parameter (highlighting branches that cannot run). Opt-in: enable `constant-parameters` explicitly (defaults to `off`). Reported only when every caller is statically visible and at least two calls exist. Skipped for public API and entry-point exports, plugin-referenced exports, dynamic imports, CommonJS, escaped namespaces, functions passed as values or invoked via `call`, `apply`, or `bind`, template hosts, direct `eval`, classic scripts, framework auto-imports, open contracts (`arguments`, overloads, reassigned bindings, decorators, generators), and modules with parse errors that could import the function. Recursive self-calls forwarding an optional parameter prevent `never-passed`. For object-pattern parameters, fallow checks each option key independently (never set, or always set to the same literal). Reassigned parameters, rest parameters, array patterns, and object patterns with a default other than `{}` are skipped. Default mode includes test callers; `--production` counts only production callers. Review manually, because static analysis cannot rule out external callers.",
         docs_path: "rules/constant-parameter",
     },
     RuleDef {
@@ -388,7 +388,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component props",
         short: "A Vue, Svelte, or React component prop is referenced nowhere in its own component",
-        full: "A declared component prop referenced nowhere inside its own component, in these framework shapes: a Vue `<script setup>` defineProps prop, a Svelte 5 `$props()` prop, or a React/Preact prop destructured from a component's first parameter and read nowhere in its body. Framework type checkers check caller-side prop correctness, not this in-component dead-input direction. Conservative: Vue abstains on `$attrs` fallthrough, whole-object props use, defineExpose, defineModel, and imported prop-type aliases; Svelte abstains on rest, computed, nested, and whole-object `$props()` shapes; React abstains on rest spread (`{...rest}`), props forwarded by spread, props passed wholesale to a hook, `forwardRef` / imported-interface props, and exported public-API component props. Default warn; suppress or remove the prop.",
+        full: "A declared component prop that is never read inside its component: a Vue `<script setup>` `defineProps` prop, a Svelte 5 `$props()` prop, or a React or Preact prop destructured from the first parameter. Framework type checkers validate caller-side prop types but do not catch unread props inside the component. Skips cases where props may be forwarded or used dynamically: Vue `$attrs` fallthrough, whole-object props access, `defineExpose`, `defineModel`, and imported prop-type aliases; Svelte rest, computed, nested, and whole-object `$props()` patterns; React rest spreads (`{...rest}`), spread-forwarded props, props passed as an object to a hook, `forwardRef` or imported-interface props, and exported public-API components. Defaults to `warn`; remove the prop or suppress the finding.",
         docs_path: "rules/unused-component-prop",
     },
     RuleDef {
@@ -396,7 +396,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component emits",
         short: "A Vue <script setup> defineEmits event is emitted nowhere in its own component",
-        full: "A Vue `<script setup>` defineEmits declared event that is emitted nowhere in its own component (no `emit('<name>')` call). vue-tsc / Volar check caller-side emit correctness, not this in-component dead-output direction. Conservative: abstains on `$attrs` fallthrough, whole-object emit use, defineExpose, defineModel, and imported emit-type aliases. Default warn; suppress or remove the emit.",
+        full: "A Vue `<script setup>` `defineEmits` event that is never emitted inside the component (no matching `emit('<name>')` call). `vue-tsc` and Volar validate caller-side listeners but do not flag events the component never fires. Skips components with `$attrs` fallthrough, whole-object emit usage, `defineExpose`, `defineModel`, or imported emit-type aliases. Defaults to `warn`; remove the event or suppress the finding.",
         docs_path: "rules/unused-component-emit",
     },
     RuleDef {
@@ -404,7 +404,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component inputs",
         short: "An Angular @Input() / signal input() / model() input is read nowhere in its own component",
-        full: "An Angular `@Input()` / signal `input()` / `model()` declared input that is read nowhere in its own component (neither the inline / external template nor the class body). The Angular compiler never flags a declared-but-unread `@Input`, and there is no `@angular-eslint` rule for it. Conservative: usage detection over-credits by design (a template sentinel ref, any class-body member access by that name, or a bare identifier read counts as used), and the whole component abstains on an unresolved `extends` heritage clause (a base class in another file may read the input). A `model()` is recorded as an input only. Default warn; suppress or remove the input. The check runs only when the project declares `@angular/core`.",
+        full: "An Angular `@Input()`, signal `input()`, or `model()` declaration that is never read in the component's template (inline or external) or class body. Neither the Angular compiler nor `@angular-eslint` flags unread inputs. Detection errs on the side of caution: any template reference, class-body member access, or bare identifier read with that name counts as used, and components with an unresolved `extends` clause are skipped because a base class may read the input. `model()` declarations are checked only as inputs. Defaults to `warn`; remove the input or suppress the finding. Runs only when the project depends on `@angular/core`.",
         docs_path: "rules/unused-component-input",
     },
     RuleDef {
@@ -412,7 +412,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component outputs",
         short: "An Angular @Output() / signal output() output is emitted nowhere in its own component",
-        full: "An Angular `@Output()` / signal `output()` declared output that is emitted nowhere in its own component (no `this.<output>.emit(...)`). The Angular compiler never flags a declared-but-unemitted `@Output`, and there is no `@angular-eslint` rule for it. Conservative: usage detection over-credits by design (a `this.<output>.emit` call site, or any value read of `this.<output>` that might forward it, counts as used), and the whole component abstains on an unresolved `extends` heritage clause. A `model()`-derived implicit output is never flagged. Default warn; suppress or remove the output. The check runs only when the project declares `@angular/core`.",
+        full: "An Angular `@Output()` or signal `output()` declaration that is never emitted inside the component (no `this.<output>.emit(...)` call). Neither the Angular compiler nor `@angular-eslint` flags unemitted outputs. Any `this.<output>.emit` call or value read of `this.<output>` that could forward the emitter counts as used, and components with an unresolved `extends` clause are skipped. Implicit outputs from `model()` are never flagged. Defaults to `warn`; remove the output or suppress the finding. Runs only when the project depends on `@angular/core`.",
         docs_path: "rules/unused-component-output",
     },
     RuleDef {
@@ -420,7 +420,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Svelte events",
         short: "A Svelte component dispatches a createEventDispatcher event whose name is listened to nowhere in the project",
-        full: "A Svelte component that dispatches a custom event via `createEventDispatcher` (`const dispatch = createEventDispatcher(); dispatch('save')`) whose event name is listened to nowhere in the analyzed project. This is the cross-file dead-output direction: the component fires an event nothing handles. No native tool covers the listener side: eslint-plugin-svelte and svelte-check are single-file / type-only. fallow builds a project-wide listened-event set from every component-tag `on:<name>` binding (event forwarding, an `on:<name>` with no handler, counts as a listen), then flags a dispatched event whose name is in no listened set. Conservative (zero false positives): the whole component abstains on a dynamic `dispatch(<nonLiteral>)` (the event name is unknowable) or a `dispatch` reference forwarded as a value; a DOM `on:click` on a lowercase element is not a custom event and is ignored; and any listener on any component anywhere credits the name (the liberal over-credit, false-negative-safe direction). Default warn; remove the dispatched event or wire a listener. The check runs only when the project declares `svelte`.",
+        full: "A Svelte component dispatches a custom event via `createEventDispatcher` (for example `dispatch('save')`) that no component in the project listens for. Single-file tools like `eslint-plugin-svelte` and `svelte-check` cannot detect missing listeners across files. fallow collects every `on:<name>` binding on component tags across the project (including bare event forwarding) and flags dispatched event names with no listener. Components that call `dispatch` with a non-literal event name or pass `dispatch` as a value are skipped. Lowercase DOM element events like `on:click` are ignored, and any listener matching the name on any component marks it as used. Defaults to `warn`; remove the unused event or add a listener. Runs only when the project depends on `svelte`.",
         docs_path: "rules/unused-svelte-event",
     },
     RuleDef {
@@ -428,7 +428,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused Effect layers",
         short: "An Effect layer is composed only into layers that nothing uses",
-        full: "An Effect `Layer` definition (a module-scope const or a class static property such as `static layer = Layer.effect(this, make)`) whose every reference sits inside other layer definitions that are themselves unused. The layer never reaches `Effect.provide`, `ManagedRuntime.make`, `Layer.launch` or any other runtime use. fallow builds a layer graph from `Layer.*` initializers and `.pipe(Layer.*)` chains. Any value reference outside a layer definition is a root, including references in functions and tests. A layer with zero references is not reported here: `unused-export` or `unused-class-member` reports it, so the rule reports the tail of a dead composition and names the unused consumers. Default warn. The check runs only when the project declares `effect`.",
+        full: "An Effect `Layer` definition (a module-scope `const` or class static property such as `static layer = Layer.effect(this, make)`) referenced only inside other unused layer definitions, never reaching `Effect.provide`, `ManagedRuntime.make`, `Layer.launch`, or any other runtime call. fallow builds a dependency graph from `Layer.*` initializers and `.pipe(Layer.*)` chains, treating any value reference outside a layer definition (including functions and tests) as a root. Layers with zero references are handled by `unused-export` or `unused-class-member`; this rule catches the remaining unused layers in a dead composition and lists the unused layers that reference them. Defaults to `warn`. Runs only when the project depends on `effect`.",
         docs_path: "rules/unused-effect-layer",
     },
     RuleDef {
@@ -436,7 +436,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused tagged errors",
         short: "An Effect tagged error class is referenced only as a type or a catchTag string, and no code constructs or fails with it",
-        full: "A class that extends `Data.TaggedError(\"X\")` or `Schema.TaggedError<Self>()(\"X\", ...)` that type positions or `catchTag(\"X\")` handlers reference, but that no code reads as a value. Any value reference counts as a producer: `new X()`, `X.make`, `Schema.Union(X)`, an API or RPC error declaration that decodes the error at a boundary, or passing the class to a function. Only type positions and catch-tag strings do not count. A class with zero references is left to `unused-export`. The finding lists the `catchTag` handlers of the tag. Default warn. The check runs only when the project declares `effect`.",
+        full: "A class extending `Data.TaggedError(\"X\")` or `Schema.TaggedError<Self>()(\"X\", ...)` that appears in type positions or `catchTag(\"X\")` handlers but is never used as a runtime value. Any value reference counts as producing the error, including `new X()`, `X.make`, `Schema.Union(X)`, API or RPC error declarations, or passing the class to a function. Classes with zero references are reported by `unused-export` instead. Each finding lists the matching `catchTag` handlers. Defaults to `warn`. Runs only when the project depends on `effect`.",
         docs_path: "rules/unused-tagged-error",
     },
     RuleDef {
@@ -444,7 +444,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unproduced catch tags",
         short: "A catchTag handler names a project error tag that no code produces",
-        full: "A `catchTag(\"X\", ...)` or `catchTags({ X: ... })` handler where every project class with tag `X` is never constructed or failed with, and no object literal `_tag: \"X\"` or tagged constructor produces the tag. A tag that no project class declares can come from a package, so the rule abstains. Effect built-in tags such as `TimeoutException` are never reported. The rule reports a handler only when no `unused-tagged-error` finding covers its classes: the error rule is off, or its finding is suppressed. Default warn. The check runs only when the project declares `effect`.",
+        full: "A `catchTag(\"X\", ...)` or `catchTags({ X: ... })` handler whose matching project error classes are never constructed or failed with, and where no `_tag: \"X\"` object literal or tagged constructor produces that tag. Tags not declared by any project class are skipped because they may come from dependencies, and built-in Effect tags such as `TimeoutException` are ignored. Reported only when `unused-tagged-error` does not already report the class (because that rule is off or suppressed). Defaults to `warn`. Runs only when the project depends on `effect`.",
         docs_path: "rules/unproduced-catch-tag",
     },
     RuleDef {
@@ -452,7 +452,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused server actions",
         short: "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project",
-        full: "A Next.js Server Action (an export of a `\"use server\"` file) that no code in the project references: no import-and-call, no `action={fn}` JSX binding, no `<form action={fn}>`. This is the cross-graph \"declared but zero consumers\" direction, reclassified out of `unused-export` for `\"use server\"` files so the finding carries the action-specific signal. eslint-plugin-next is single-file and cannot see cross-file usage. It does not mean the endpoint is unreachable: Next.js still registers a generated action id, so it stays POST-able; it means no project code references it (likely forgotten or dead, and a candidate for removal to shrink surface area). Default warn; wire the action to a consumer or remove it. The check runs only when the project declares `next`.",
+        full: "A Next.js Server Action exported from a `\"use server\"` file that no code in the project references via an import call, `action={fn}` prop, or `<form action={fn}>`. Next.js still registers a generated action ID for exported server actions, so an unused action remains a reachable HTTP endpoint even when nothing in the app calls it. Single-file linters like `eslint-plugin-next` cannot detect cross-file usage. Defaults to `warn`; connect the action to a caller or delete it. Runs only when the project depends on `next`.",
         docs_path: "rules/unused-server-action",
     },
     RuleDef {
@@ -460,7 +460,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused load data keys",
         short: "A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer",
-        full: "The rule checks route data producers in SvelteKit, React Router and Remix. A SvelteKit route `load()` (in `+page.ts` / `+page.server.ts` and the `.js` variants) returns an object whose keys become the route's `data` prop. A React Router or Remix route module exports a `loader` (or `clientLoader`) whose returned keys reach the route component through `useLoaderData()`. A returned key that no consumer reads is dead: it runs a real server-side fetch or database cost on every request for data that nothing renders. For SvelteKit, fallow credits the sibling `+page.svelte`'s `data.<key>` reads and project-wide `page.data.<key>` (Svelte 5 `$app/state`) or `$page.data.<key>` (Svelte 4 `$app/stores`) reads. For React Router and Remix, fallow credits `useLoaderData()` reads and `loaderData.<key>` prop reads in the same route module. The detector abstains on a spread, non-literal, multi-return, computed-key or wrapped producer, on a consumer that passes the whole `data` or loader data object on, on a `+page.server.ts` whose universal `+page.ts` sibling forwards its `data`, and project-wide for SvelteKit when any whole-object use of `page.data` / `$page.data` is seen. It also skips a resource route (a route module with a `loader` and no default export component) and a `Response.json(...)` return, because an HTTP client reads that body, not a component. Default warn; delete the key or wire a consumer. A load fetch can have side effects, so there is no safe auto-fix. The check runs only when the project declares `@sveltejs/kit`, `react-router`, `react-router-dom`, `@react-router/dev` or a `@remix-run/*` runtime package.",
+        full: "A key returned by a SvelteKit route `load()` (`+page.ts`, `+page.server.ts`, and `.js` variants) or a React Router or Remix route `loader` or `clientLoader` that no component reads. Unused keys still execute server fetches or database queries on every request even though nothing renders them. For SvelteKit, fallow tracks `data.<key>` in the sibling `+page.svelte` and `page.data.<key>` (`$app/state`) or `$page.data.<key>` (`$app/stores`) project-wide. For React Router and Remix, it tracks `useLoaderData()` and `loaderData.<key>` reads in the route module. Skips spreads, non-literal, multi-return, computed-key, or wrapped return values; routes forwarding the whole `data` object; `+page.server.ts` files whose universal `+page.ts` sibling forwards `data`; resource routes without a default export component; `Response.json(...)` returns; and all SvelteKit routes if `page.data` or `$page.data` is used as a whole object anywhere. Defaults to `warn` with no auto-fix (fetches can have side effects); remove the key or read it in a component. Runs only when the project depends on `@sveltejs/kit`, `react-router`, `react-router-dom`, `@react-router/dev`, or a `@remix-run/*` package.",
         docs_path: "rules/unused-load-data-key",
     },
     RuleDef {
@@ -468,7 +468,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Prop drilling",
         short: "A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer",
-        full: "A React/Preact prop is received by a component and forwarded unchanged to a child, which forwards it unchanged again, until a component uses it. One intermediate \"pass-through\" component is enough: the prop then passes unchanged through two components before the consumer. The high-confidence signal is that the received identifier appears only as the root of forwarded child-JSX attribute values (so `<Child userName={user.name}/>` counts: the prop `user` is projected forward), not the attribute name matching. fallow emits located per-chain records (the source, each pass-through hop, and the consumer with file + line + component name) so CI and an agent can act: colocate the consumer with the data, lift the value to a React context/provider at a mid-chain hop, or compose the component so the intermediates no longer thread the prop. This is a graph-derived health signal, not a correctness error. The rule defaults to off (opt-in), like private-type-leak and the security rules: enable it with `prop-drilling: \"warn\"` in `rules`. Set `prop-drilling: \"error\"` to enforce remaining chains in CI. Warnings remain advisory even with strict flags. File overrides resolve at the source hop and can activate the rule when the base setting is off. Suppressed or baselined chains do not gate. Zero false positives by construction: any `{...props}` spread, `cloneElement`, element-as-prop / render-prop / children-as-function, or context `*.Provider` anywhere in the chain abstains the whole chain, as does an ambiguous or unresolvable hop. The check runs only when the project declares `react` / `react-dom` / `next` / `preact`.",
+        full: "A React or Preact prop is forwarded unchanged through two or more components before a component actually reads it (at least one pass-through component between the source and target). Detection matches when the received identifier appears only as the root of forwarded JSX attributes (so `<Child userName={user.name}/>` counts as forwarding `user`), regardless of attribute renaming. Each finding records the source, every pass-through hop, and the final component with file, line, and name, so you can colocate the component with its data, move the value into React context, or use component composition instead. Opt-in health signal (defaults to `off`): set `prop-drilling: \"warn\"` or `\"error\"` in `rules`. Warnings never fail a gate even with strict flags. Per-file overrides match the source hop and can enable the rule locally; suppressed and baselined chains do not gate. Chains containing `{...props}` spreads, `cloneElement`, render props, children-as-function, context providers (`*.Provider`), or ambiguous hops are skipped. Runs only when the project depends on `react`, `react-dom`, `next`, or `preact`.",
         docs_path: "rules/prop-drilling",
     },
     RuleDef {
@@ -476,7 +476,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Thin wrapper",
         short: "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining)",
-        full: "A React/Preact component whose entire body is structural indirection: it returns exactly one capitalized component element that forwards the component's own props via a bare spread (`return <Child {...props}/>`), with no host-element wrapper, no extra children, no named attributes alongside the spread, no hooks, no branching, and no other statements. Such a component adds nothing of its own: it is a candidate for inlining at its call sites or deleting, not a correctness error. fallow emits a located per-wrapper record (file + line + the wrapper and child component names) so CI and an agent can act. The rule defaults to off (opt-in), like prop-drilling and the security rules: enable it with `thin-wrapper: \"warn\"` in `rules`. Zero false positives by construction: a `forwardRef` / `memo` wrapper (the sanctioned way to make a child ref-able or set a perf boundary), an exported component (a public-API re-brand / encapsulation), a context `*.Provider` wrapper, a `cloneElement` / render-prop forward, a wrapper that passes any named attribute alongside the spread (a fixed configuration), a self-render, or an unresolvable / member-expression child all abstain. A TypeScript-only type-narrowing wrapper (`const StrictButton = (p: StrictProps) => <Button {...p}/>`) is a known limitation, because fallow reads syntax and does not resolve types; suppress it with the inline comment. The check runs only when the project declares `react` / `react-dom` / `next` / `preact`.",
+        full: "A React or Preact component whose entire body returns a single capitalized component forwarding its own props via a bare spread (`return <Child {...props}/>`), with no host wrapper, extra children, named attributes, hooks, branches, or other statements. Because it adds no behavior, it is a candidate for inlining at call sites or deleting. Opt-in (defaults to `off`): enable with `thin-wrapper: \"warn\"` in `rules`. Skips `forwardRef` and `memo` wrappers, exported components, context providers (`*.Provider`), `cloneElement` and render-prop forwards, wrappers passing any named attribute alongside the spread, self-renders, and unresolvable or member-expression children. TypeScript-only type-narrowing wrappers (`const StrictButton = (p: StrictProps) => <Button {...p}/>`) are a known limitation because fallow analyzes syntax without resolving types; suppress them inline. Runs only when the project depends on `react`, `react-dom`, `next`, or `preact`.",
         docs_path: "rules/thin-wrapper",
     },
     RuleDef {
@@ -484,7 +484,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Duplicate prop shape",
         short: "Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type)",
-        full: "Three or more distinct React/Preact components, living in two or more files, whose statically-harvested prop name set is byte-for-byte identical after (a) excluding a fixed denylist of ubiquitous DOM / render-passthrough prop names (className, style, id, children, key, ref, the common event handlers, plus data-* / aria-* by prefix) and (b) requiring the remaining significant set to have four or more members. Identity is over names only, never types (fallow does not resolve types). This is a structural-refactor health signal: the recurring shape is a missing shared abstraction, so extract one shared `Props` type (or a base component) that every member reuses. It is never a correctness error and never an auto-fix. fallow emits one located record per participating component, each naming the shared `shape`, the `group_size`, and the other members in `sharing_components`. The rule defaults to off (opt-in), like thin-wrapper and the security rules: enable it with `duplicate-prop-shape: \"warn\"` in `rules`. Anti-noise gates (defended as rule-of-three plus a denylist-survivor floor, not tuned magic): the four-significant-prop floor turns `{label, onClick}` buttons into non-findings; the three-component floor is the rule-of-three abstraction trigger; the two-file floor keeps a local same-shaped variant pair (a render-prop pair, a Foo/FooImpl split) unflagged. A component whose props are not fully harvestable (a rest/spread signature, a forwardRef/memo over an imported interface) abstains, because a partial prop set can never be proven identical. Exact full-set identity only: a superset / subset relationship does not group, so a four-prop group and a five-prop superset form two findings (the price of zero invalid groups: the finding always fits one extracted shared type). The check runs only when the project declares `react` / `react-dom` / `next` / `preact`.",
+        full: "Three or more React or Preact components across at least two files that declare the exact same set of prop names after excluding common DOM and passthrough props (`className`, `style`, `id`, `children`, `key`, `ref`, standard event handlers, and `data-*` or `aria-*` prefixes), with at least four remaining props. Comparison checks prop names only, not TypeScript types. Each participating component gets a finding listing the shared `shape`, `group_size`, and sibling components in `sharing_components`, pointing to a candidate shared `Props` type or base component. Opt-in (defaults to `off`): enable with `duplicate-prop-shape: \"warn\"` in `rules`. Components with rest or spread props or `forwardRef` or `memo` over an imported interface are skipped because their full prop list is not statically visible. Matching is exact: a four-prop group and a five-prop superset stay separate so each group maps cleanly to one shared type. Runs only when the project depends on `react`, `react-dom`, `next`, or `preact`.",
         docs_path: "rules/duplicate-prop-shape",
     },
     RuleDef {
@@ -492,7 +492,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Route collision",
         short: "Two or more Next.js App Router route files resolve to the same URL",
-        full: "Two or more App Router route files (a `page` or a `route` handler) resolve to the same URL within one app-root. Route groups `(name)` and parallel slots `@name` do not change the URL, so `app/(marketing)/about/page.tsx` and `app/(shop)/about/page.tsx` both own `/about`. Next.js fails the build (\"You cannot have two parallel pages that resolve to the same path\") because a URL can have at most one owner, whether a Page or a Route Handler. fallow surfaces every colliding file at once; the build error names only one. Buckets are scoped per app-root (per workspace package), so a monorepo with several independent Next apps sharing a path is not flagged. Files under a private `_folder` or an intercepting marker `(.)`/`(..)`/`(...)` are excluded. There is no safe auto-fix: move or merge one of the files so each URL has a single owner. The check runs only when the project declares `next`.",
+        full: "Two or more Next.js App Router route files (`page` or `route` handlers) resolve to the same URL within an app root. Route groups `(name)` and parallel slots `@name` do not affect the URL, so `app/(marketing)/about/page.tsx` and `app/(shop)/about/page.tsx` both map to `/about`. Next.js fails the build when a URL maps to more than one page or route handler; fallow reports all colliding files at once instead of only the first. Checks are scoped per app root, so independent Next.js apps in a monorepo can share paths. Files under private `_folder` directories or intercepting markers `(.)`, `(..)`, and `(...)` are excluded. Move or merge the conflicting files manually. Runs only when the project depends on `next`.",
         docs_path: "rules/route-collision",
     },
     RuleDef {
@@ -500,7 +500,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Policy",
         name: "Dynamic segment name conflict",
         short: "Sibling Next.js dynamic route segments use different slug names at the same position",
-        full: "Two or more sibling dynamic route segments at the same App Router tree position use different param spellings (`[id]` vs `[slug]`, or a catch-all `[...x]` vs an optional catch-all `[[...x]]`). Next.js throws \"You cannot use different slug names for the same dynamic path\" at dev and production runtime when the position is hit. Each position has one slot for a single segment, one for a catch-all, and one for an optional catch-all. Each slot takes one param name, and a catch-all and an optional catch-all cannot be siblings. A single segment next to a catch-all (`[slug]` and `[...rest]`) is valid and gives no finding. `next build` does not catch this (the build succeeds), so CI passes while the route crashes on its first request; fallow's static catch closes that gap. Route groups are transparent to the position and parallel slots fork it, so only genuinely-sibling segments conflict. To fix: rename the dynamic segments at the position to one consistent slug name. The check runs only when the project declares `next`.",
+        full: "Two or more sibling dynamic segments at the same Next.js App Router path level use different parameter names (such as `[id]` and `[slug]`, or a catch-all `[...x]` alongside an optional catch-all `[[...x]]`). Next.js builds succeed, but both dev and production throw \"You cannot use different slug names for the same dynamic path\" on the first request. Each level allows one name for single segments and one for either a catch-all or an optional catch-all (not both). A single segment beside a catch-all (`[slug]` and `[...rest]`) is valid. Route groups are transparent and parallel slots branch independently, so only true sibling segments conflict. Rename the conflicting segments to one consistent parameter name. Runs only when the project depends on `next`.",
         docs_path: "rules/dynamic-segment-name-conflict",
     },
 ];
@@ -808,12 +808,12 @@ fn own_rule_guide(id: &str) -> Option<RuleGuide> {
 fn flags_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/feature-flag" => RuleGuide {
-            example: "`src/checkout.ts` checks `process.env.FEATURE_NEW_CHECKOUT === 'true'`, or calls `client.variation('new-checkout', user, false)` of a flag SDK.",
-            how_to_fix: "Check if the flag still switches behavior. Run `fallow flags --retirement` to list the flags that are ready to go, then remove the flag check and the branch that production no longer runs.",
+            example: "`src/checkout.ts` checks `process.env.FEATURE_NEW_CHECKOUT === 'true'`, or calls a flag SDK method like `client.variation('new-checkout', user, false)`.",
+            how_to_fix: "Check whether the flag still switches real behavior. Run `fallow flags --retirement` to list retirement candidates, then remove the flag check and the inactive branch.",
         },
         "fallow/flag-retirement-candidate" => RuleGuide {
-            example: "`FEATURE_NEW_CHECKOUT` has one read site, and `--flag-state` shows that the vendor rolled the flag out to all users.",
-            how_to_fix: "Confirm with the owner of the flag that the rollout is done. Remove the flag check, keep the branch that production runs, delete the other branch, then remove the flag from the vendor.",
+            example: "`FEATURE_NEW_CHECKOUT` has a single read site, and `--flag-state` shows the vendor rolled it out to 100% of users.",
+            how_to_fix: "Confirm with the flag owner that rollout is complete. Remove the flag check, keep the active production branch, delete the inactive branch, and clean up the flag in your vendor dashboard.",
         },
         _ => return None,
     })
@@ -823,23 +823,23 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/weakened-tests" => RuleGuide {
             example: "A change turns `it('charges tax', ...)` into `it.skip('charges tax', ...)`, or lowers `coverage.thresholds.lines` from 90 to 70.",
-            how_to_fix: "Decide if the weaker test or threshold is intended. If it is, suppress the finding with `// fallow-ignore-next-line weakened-tests` (or `fallow-ignore-file` for a file-level kind), or set the rule to `off` for the path in `overrides`.",
+            how_to_fix: "Check whether weakening the test or threshold is intentional. If so, suppress the finding with `// fallow-ignore-next-line weakened-tests` (or `fallow-ignore-file` for file-level changes), or disable the rule for that path in `overrides`.",
         },
         "fallow/added-suppression" => RuleGuide {
-            example: "A change adds `// @ts-expect-error` above a call instead of a correct type.",
-            how_to_fix: "Decide if the suppression is necessary. If it is, keep it and suppress the finding with `// fallow-ignore-next-line added-suppression`, or turn the rule off for the path.",
+            example: "A change adds `// @ts-expect-error` above a call instead of fixing the underlying type error.",
+            how_to_fix: "Check whether the suppression is necessary. If it is, acknowledge it with `// fallow-ignore-next-line added-suppression` or disable the rule for that path in `overrides`.",
         },
         "fallow/test-only-branch" => RuleGuide {
             example: "A change adds `if (process.env.NODE_ENV === 'test') return cached;` to `src/pricing.ts`.",
-            how_to_fix: "Prefer a seam that tests can inject, such as a parameter or a module mock. If the branch is intended, suppress it with `// fallow-ignore-next-line test-only-branch`.",
+            how_to_fix: "Inject test behavior through a parameter or module mock instead. If the branch is intentional, suppress it with `// fallow-ignore-next-line test-only-branch`.",
         },
         "fallow/diverged-clone-sibling" => RuleGuide {
-            example: "`src/a/total.ts` and `src/b/total.ts` held the same function. The change fixes a bug in the first copy only.",
-            how_to_fix: "Check the unchanged copies in `related`. Apply the same change there, or extract a shared function. If the copies must differ, suppress with `// fallow-ignore-next-line diverged-clone-sibling`.",
+            example: "`src/a/total.ts` and `src/b/total.ts` shared the same function, and the change fixes a bug in only the first instance.",
+            how_to_fix: "Inspect the unchanged instances listed in `related`. Apply the same fix there or extract a shared function. If they are meant to diverge, suppress with `// fallow-ignore-next-line diverged-clone-sibling`.",
         },
         "fallow/added-dependency" => RuleGuide {
             example: "A change adds `\"left-pad\": \"^1.3.0\"` to `dependencies`.",
-            how_to_fix: "Check that the package exists, is maintained, and is not already covered by a dependency of the project. Suppress through `overrides` because `package.json` cannot hold a comment.",
+            how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Suppress via `overrides` in your fallow config file, since `package.json` does not allow comments.",
         },
         _ => return None,
     })
@@ -848,42 +848,42 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
 fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/unused-file" => RuleGuide {
-            example: "src/old-widget.ts is not imported by any entry point, route, script, or config file.",
-            how_to_fix: "Delete the file if it is genuinely dead. If a framework or a tool loads it implicitly, add the file to `entry`, to `supportEntry` for a file that only tests or tooling load, or to `dynamicallyLoaded` for a file that the code loads at runtime by a computed path.",
+            example: "`src/old-widget.ts` is not imported by any entry point, route, script, or config file.",
+            how_to_fix: "Delete the file if nothing uses it. If a framework or tool loads it implicitly, add it to `entry`, use `supportEntry` for files loaded only by tests or tooling, or use `dynamicallyLoaded` for files loaded at runtime via computed paths.",
         },
         "fallow/unused-export" => RuleGuide {
-            example: "export const formatPrice = ... exists in src/money.ts, but no module imports formatPrice.",
-            how_to_fix: "Remove the export or make it file-local. If it is public API, import it from an entry point or add an intentional suppression with context. To treat exported Effect schemas as type contracts, set effect.schemaExportsAsTypes: fallow then reports them as unused types.",
+            example: "`export const formatPrice = ...` is declared in `src/money.ts`, but no other module imports `formatPrice`.",
+            how_to_fix: "Remove the export or make it file-local. If it is part of a public API, re-export it from an entry point or add a suppression comment with a reason. To treat exported Effect schemas as type contracts, enable `effect.schemaExportsAsTypes` so fallow reports them as unused types instead.",
         },
         "fallow/unused-type" => RuleGuide {
-            example: "export interface LegacyProps is exported, but no module imports the type.",
-            how_to_fix: "Remove the type export, inline it, or keep it behind an explicit API entry point when consumers rely on it. With effect.schemaExportsAsTypes, this rule also reports unused Effect schema exports.",
+            example: "`export interface LegacyProps` is exported, but no other module imports it.",
+            how_to_fix: "Remove the type export, inline it, or re-export it from an explicit API entry point if external callers rely on it. When `effect.schemaExportsAsTypes` is enabled, this rule also covers unused Effect schema exports.",
         },
         "fallow/private-type-leak" => RuleGuide {
-            example: "export function makeUser(): InternalUser exposes InternalUser even though InternalUser is not exported.",
-            how_to_fix: "Export the referenced type, change the public signature to an exported type, or keep the helper private.",
+            example: "`export function makeUser(): InternalUser` exposes `InternalUser` even though `InternalUser` is not exported.",
+            how_to_fix: "Export the referenced type, update the public signature to use an exported type, or keep the function unexported.",
         },
         "fallow/deprecated-export-in-use" => RuleGuide {
-            example: "/** @deprecated Use formatMoney. */ export function formatPrice() is still imported by src/cart.ts and src/checkout.ts.",
-            how_to_fix: "Move each consumer to the replacement the message names, then remove the export. For the full consumer list, run `fallow dead-code --trace <file>:<export>`. Enable the rule with `deprecated-exports-in-use: \"warn\"` in `rules`, or pass `--deprecated-exports-in-use` for one run.",
+            example: "`/** @deprecated Use formatMoney. */ export function formatPrice()` is still imported by `src/cart.ts` and `src/checkout.ts`.",
+            how_to_fix: "Migrate each caller to the replacement named in the deprecation message, then remove the export. Run `fallow dead-code --trace <file>:<export>` to list all callers. Enable with `deprecated-exports-in-use: \"warn\"` in `rules`, or pass `--deprecated-exports-in-use` for a single run.",
         },
         "fallow/unused-dependency"
         | "fallow/unused-dev-dependency"
         | "fallow/unused-optional-dependency" => RuleGuide {
-            example: "package.json lists left-pad, but no source, script, config, or plugin-recognized file imports it.",
-            how_to_fix: "Remove the dependency after checking runtime/plugin usage. If another workspace uses it, move the dependency to that workspace.",
+            example: "`package.json` lists `left-pad`, but no source file, script, config file, or plugin-recognized file imports it.",
+            how_to_fix: "Verify no runtime tool or plugin loads the package implicitly, then remove it. If another workspace uses it, move the dependency to that workspace's `package.json`.",
         },
         "fallow/type-only-dependency" => RuleGuide {
-            example: "zod is in dependencies but only appears in import type declarations.",
-            how_to_fix: "Move the package to devDependencies unless runtime code imports it as a value.",
+            example: "`zod` is listed in `dependencies` but appears only in `import type` statements.",
+            how_to_fix: "Move the package to `devDependencies` unless runtime code imports it as a value.",
         },
         "fallow/test-only-dependency" => RuleGuide {
-            example: "vitest is listed in dependencies, but only test files import it.",
-            how_to_fix: "Move the package to devDependencies unless production code imports it at runtime.",
+            example: "`vitest` is listed in `dependencies`, but only test files import it.",
+            how_to_fix: "Move the package to `devDependencies` unless production code imports it at runtime.",
         },
         "fallow/dev-dependency-in-production" => RuleGuide {
-            example: "yaml is in devDependencies, but src/config.ts imports { parse } from 'yaml' and runs it at runtime.",
-            how_to_fix: "Move the package to dependencies when the deployment installs them, so a production-only install keeps it. Leave it in devDependencies if the build inlines it into the output, if the only production imports are `import type`, or if another manifest section (dependencies / peer / optional) already provides it.",
+            example: "`yaml` is in `devDependencies`, yet `src/config.ts` imports `{ parse } from 'yaml'` at runtime.",
+            how_to_fix: "Move the package to `dependencies` if your deployment runs a production-only install. Leave it in `devDependencies` if the build bundles it into the output, if production code uses only `import type`, or if `dependencies`, `peerDependencies`, or `optionalDependencies` already provides it.",
         },
         _ => return None,
     })
@@ -892,100 +892,100 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
 fn member_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/unused-enum-member" => RuleGuide {
-            example: "Status.Legacy remains in an exported enum, but no code reads that member.",
-            how_to_fix: "Remove the member after checking serialized/API compatibility, or suppress it with a reason when external data still uses it.",
+            example: "`Status.Legacy` is declared in an exported enum, but nothing reads it.",
+            how_to_fix: "Verify serialized and API compatibility, then remove the member. If external data still uses that value, suppress the finding with a reason.",
         },
         "fallow/unused-class-member" => RuleGuide {
-            example: "class Parser has a public parseLegacy method that is never called in the project.",
-            how_to_fix: "Remove or privatize the member. For reflection/framework lifecycle hooks, configure or suppress the intentional entry point.",
+            example: "`class Parser` declares a public `parseLegacy` method that nothing in the project calls.",
+            how_to_fix: "Remove the member or make it private. For reflection or framework lifecycle hooks, add it to `usedClassMembers` or suppress it with a reason.",
         },
         "fallow/unused-store-member" => RuleGuide {
-            example: "useCartStore declares a discountTotal getter that no component, composable, or other store ever reads.",
-            how_to_fix: "Remove the unused state property, getter, or action. If it is consumed reflectively (a Pinia plugin, $onAction, or dynamic dispatch), suppress the line with // fallow-ignore-next-line unused-store-member.",
+            example: "`useCartStore` defines a `discountTotal` getter that no component, composable, or store ever reads.",
+            how_to_fix: "Remove the unused state property, getter, or action. If accessed dynamically via a Pinia plugin, `$onAction`, or dynamic dispatch, suppress the line with `// fallow-ignore-next-line unused-store-member`.",
         },
         "fallow/unused-protected-class-member" => RuleGuide {
-            example: "class Shape declares protected unusedHelper(), and neither Shape nor a subclass calls this.unusedHelper() or super.unusedHelper().",
-            how_to_fix: "Remove the member, or make it private when only the class reads it. If a subclass outside the project reads it, suppress the line with // fallow-ignore-next-line unused-protected-class-member.",
+            example: "`class Shape` declares `protected unusedHelper()`, and neither `Shape` nor any subclass calls `this.unusedHelper()` or `super.unusedHelper()`.",
+            how_to_fix: "Remove the member, or make it `private` if only the declaring class uses it. If external subclasses depend on it, suppress the line with `// fallow-ignore-next-line unused-protected-class-member`.",
         },
         "fallow/namespace-escape" => RuleGuide {
-            example: "src/index.ts has import * as formats from \"./formats\" and spreads formats into an object, so formatDate and formatPrice are not checked.",
-            how_to_fix: "Read the members by name (formats.formatDate) or import them by name, so fallow can check the other exports. When the whole object is the intent, add // fallow-ignore-next-line namespace-escape above the import.",
+            example: "`src/index.ts` imports `import * as formats from \"./formats\"` and spreads `formats` into an object, preventing fallow from checking `formatDate` and `formatPrice`.",
+            how_to_fix: "Access members directly (`formats.formatDate`) or switch to named imports so fallow can check the remaining exports. If you intentionally need the whole namespace object, add `// fallow-ignore-next-line namespace-escape` above the import.",
         },
         "fallow/test-only-export" => RuleGuide {
-            example: "src/price.ts exports legacyFormat. Only src/price.test.ts imports it, and no production file calls it.",
-            how_to_fix: "When the export is dead code that its tests keep alive, remove the export and those tests. When it is a seam for tests only, test the behavior through the public functions of the module and make the item internal. When the export is deliberate, add // fallow-ignore-next-line test-only-export above it. See also unused-export.",
+            example: "`src/price.ts` exports `legacyFormat`, which only `src/price.test.ts` imports and no production file calls.",
+            how_to_fix: "If the export is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
         },
         "fallow/unused-namespace-member" => RuleGuide {
-            example: "src/lib/legacy.ts exports namespace Legacy with a member unusedInner that no file reads as Legacy.unusedInner.",
-            how_to_fix: "Remove the unused member, or remove its export keyword when only the namespace body uses it. For generated code, turn the rule off for those files in overrides. Suppress an intentional member with // fallow-ignore-next-line unused-namespace-member.",
+            example: "`src/lib/legacy.ts` exports `namespace Legacy` with a member `unusedInner` that nothing reads as `Legacy.unusedInner`.",
+            how_to_fix: "Remove the unused member, or drop its `export` keyword if only the namespace body uses it. For generated code, disable the rule for those paths in `overrides`, or suppress an intentional member with `// fallow-ignore-next-line unused-namespace-member`.",
         },
         "fallow/unprovided-inject" => RuleGuide {
-            example: "A component calls inject(ThemeKey) (Vue) or getContext(ThemeKey) (Svelte) with an imported symbol key, but no provide(ThemeKey) / setContext(ThemeKey) exists anywhere in the project.",
-            how_to_fix: "Add a matching provide() / setContext() for the key, or remove the dead inject() / getContext(). If a provider lives outside the analyzed graph (an app-level provide registered elsewhere, a plugin, a host app), suppress the line with // fallow-ignore-next-line unprovided-inject.",
+            example: "A component calls `inject(ThemeKey)` in Vue or `getContext(ThemeKey)` in Svelte with an imported symbol key, but no matching `provide(ThemeKey)` or `setContext(ThemeKey)` exists in the project.",
+            how_to_fix: "Add a matching `provide()` or `setContext()` for the key, or remove the unused call. If a provider is registered outside the analyzed project (such as in a plugin or host app), suppress the line with `// fallow-ignore-next-line unprovided-inject`.",
         },
         "fallow/unrendered-component" => RuleGuide {
-            example: "components/Orphan.vue is re-exported from a barrel (export { default as Orphan } from './Orphan.vue') but no template, registration, h() call, or dynamic import ever renders it.",
-            how_to_fix: "Render the component where it belongs, or delete it and remove the dead barrel re-export. If it is rendered reflectively (a dynamic <component :is> from a non-literal value), suppress the line with // fallow-ignore-next-line unrendered-component.",
+            example: "`components/Orphan.vue` is re-exported from a barrel file (`export { default as Orphan } from './Orphan.vue'`), yet no template, registration, `h()` call, or dynamic import renders it.",
+            how_to_fix: "Render the component where needed, or delete it along with the unused barrel re-export. If it is rendered dynamically (for example via `<component :is>` with a variable), suppress the line with `// fallow-ignore-next-line unrendered-component`.",
         },
         "fallow/constant-parameter" => RuleGuide {
-            example: "format(value, compact, locale?) is called 14 times in the project, each time as format(n, true). compact is always true, so the branch for false cannot run, and no call passes locale.",
-            how_to_fix: "Review the calls and the intent of the parameter. Remove the parameter and move the value into the function, or keep it when the flexibility is deliberate. Add a fallow-ignore-next-line constant-parameter comment above the parameter or the function to keep it. This candidate has no automatic fix.",
+            example: "`format(value, compact, locale?)` is called 14 times, always as `format(n, true)`. `compact` is always `true` (so its `false` branch cannot run), and `locale` is never passed.",
+            how_to_fix: "Review the call sites and parameter intent. Inline the constant value and remove the parameter, or suppress it with `// fallow-ignore-next-line constant-parameter` above the parameter or function if you intentionally keep it configurable. No automatic fix is available.",
         },
         "fallow/absent-component-prop" => RuleGuide {
-            example: "Card declares highlight?: boolean with a false default, reads highlight in its render body, and every inspected reachable caller renders <Card /> without highlight.",
-            how_to_fix: "Review inspected callers, defaults and API intent. Keep intentional stable props, update the component manually, or add a declaration-line fallow-ignore-next-line absent-component-prop comment. This candidate has no automatic fix.",
+            example: "`Card` declares `highlight?: boolean` with a `false` default and reads it during render, yet every inspected reachable caller renders `<Card />` without `highlight`.",
+            how_to_fix: "Review the callers, defaults, and API intent. Remove the prop and simplify the component manually, or keep an intentional API prop with `// fallow-ignore-next-line absent-component-prop` on the declaration line. No automatic fix is available.",
         },
         "fallow/unused-component-prop" => RuleGuide {
-            example: "Widget.vue declares defineProps<{ size: string }>(), or a React Widget({ size }) destructures `size`, but `size` is referenced nowhere in the component (Vue: its script or template; React: its function body or JSX).",
-            how_to_fix: "Remove the unused prop, or reference it in the component (Vue: the script / template; React: the function body or JSX). If the prop is part of a deliberately-stable public component API, suppress the line with // fallow-ignore-next-line unused-component-prop.",
+            example: "`Widget.vue` declares `defineProps<{ size: string }>()`, or a React component `Widget({ size })` destructures `size`, without reading `size` anywhere in the component.",
+            how_to_fix: "Remove the unused prop or use it inside the component. If it is kept for a stable public component API, suppress the line with `// fallow-ignore-next-line unused-component-prop`.",
         },
         "fallow/unused-component-emit" => RuleGuide {
-            example: "Widget.vue declares defineEmits<{ close: [] }>() but `emit('close')` is called nowhere in the component's script.",
-            how_to_fix: "Remove the unused emit, or emit it in the script. If the emit is part of a deliberately-stable public component API, suppress the line with // fallow-ignore-next-line unused-component-emit.",
+            example: "`Widget.vue` declares `defineEmits<{ close: [] }>()`, but the script never calls `emit('close')`.",
+            how_to_fix: "Remove the unused emit or call it in the script. If it is kept for a stable public component API, suppress the line with `// fallow-ignore-next-line unused-component-emit`.",
         },
         "fallow/unused-component-input" => RuleGuide {
-            example: "user-card.component.ts declares @Input() size: string (or size = input<string>()) but `size` is read nowhere in the template or the class body.",
-            how_to_fix: "Remove the unused input, or read it in the template or class body. If the input is part of a deliberately-stable public component API, suppress the line with // fallow-ignore-next-line unused-component-input.",
+            example: "`user-card.component.ts` declares `@Input() size: string` (or `size = input<string>()`) without reading `size` in the template or class body.",
+            how_to_fix: "Remove the unused input or read it in the template or class body. If it is kept for a stable public component API, suppress the line with `// fallow-ignore-next-line unused-component-input`.",
         },
         "fallow/unused-component-output" => RuleGuide {
-            example: "user-card.component.ts declares @Output() close = new EventEmitter<void>() (or close = output<void>()) but `this.close.emit(...)` is called nowhere in the class.",
-            how_to_fix: "Remove the unused output, or emit it from the class. If the output is part of a deliberately-stable public component API, suppress the line with // fallow-ignore-next-line unused-component-output.",
+            example: "`user-card.component.ts` declares `@Output() close = new EventEmitter<void>()` (or `close = output<void>()`) without calling `this.close.emit(...)` in the class.",
+            how_to_fix: "Remove the unused output or emit it from the class. If it is kept for a stable public component API, suppress the line with `// fallow-ignore-next-line unused-component-output`.",
         },
         "fallow/unused-svelte-event" => RuleGuide {
-            example: "Child.svelte calls const dispatch = createEventDispatcher(); dispatch('dead'), but no parent listens for it (no <Child on:dead> anywhere in the project).",
-            how_to_fix: "Remove the dispatched event, or listen for it on the component (<Child on:dead={...}> or forward it via <Child on:dead>). If the event is dispatched reflectively (a dynamic name) or is part of a deliberately-stable public component API, suppress the line with // fallow-ignore-next-line unused-svelte-event.",
+            example: "`Child.svelte` calls `dispatch('dead')` via `createEventDispatcher()`, but no component in the project listens with `<Child on:dead>`.",
+            how_to_fix: "Remove the unused event or handle it in a parent (`<Child on:dead={...}>` or forward it with `<Child on:dead>`). If it is part of a public component API, suppress the line with `// fallow-ignore-next-line unused-svelte-event`.",
         },
         "fallow/unused-effect-layer" => RuleGuide {
-            example: "services.ts defines const CacheLive = Cache.layer.pipe(Layer.provide(Db.layer)) and export const OrphanLive = Layer.mergeAll(CacheLive), but nothing provides OrphanLive.",
-            how_to_fix: "Remove the unused consumer layers first, then this layer, or compose the layer into a layer that reaches a runtime. If code outside the analyzed project composes it, suppress the line with // fallow-ignore-next-line unused-effect-layer.",
+            example: "`services.ts` defines `const CacheLive = Cache.layer.pipe(Layer.provide(Db.layer))` and `export const OrphanLive = Layer.mergeAll(CacheLive)`, but nothing provides `OrphanLive`.",
+            how_to_fix: "Remove the unused layers referencing it first and then delete this layer, or compose it into a layer that reaches a runtime. If external code composes it, suppress the line with `// fallow-ignore-next-line unused-effect-layer`.",
         },
         "fallow/unused-tagged-error" => RuleGuide {
-            example: "errors.ts declares class Expired extends Data.TaggedError(\"Expired\"), signatures list it in the error channel and a handler calls catchTag(\"Expired\"), but no code constructs Expired or fails with it.",
-            how_to_fix: "Fail with the error where the condition occurs, or remove the class, its type references and its catchTag handlers. If consumers outside the project construct or decode it, suppress the line with // fallow-ignore-next-line unused-tagged-error.",
+            example: "`errors.ts` declares `class Expired extends Data.TaggedError(\"Expired\")`, signatures reference it as an error type, and a handler calls `catchTag(\"Expired\")`, yet nothing constructs `Expired` or fails with it.",
+            how_to_fix: "Fail with the error where the condition occurs, or remove the class, its type references, and its `catchTag` handlers. If external callers construct or decode it, suppress the line with `// fallow-ignore-next-line unused-tagged-error`.",
         },
         "fallow/unproduced-catch-tag" => RuleGuide {
-            example: "main.ts calls Effect.catchTag(\"Expired\", ...), the only class with tag Expired is never constructed, and the unused-tagged-error finding for it is suppressed.",
-            how_to_fix: "Remove the handler, or fail with the error where the condition occurs. If a package or code outside the project produces the tag, suppress the line with // fallow-ignore-next-line unproduced-catch-tag.",
+            example: "`main.ts` calls `Effect.catchTag(\"Expired\", ...)`, the only project class with tag `Expired` is never constructed, and its `unused-tagged-error` finding is suppressed.",
+            how_to_fix: "Remove the dead handler or fail with the error where the condition occurs. If an external package produces the tag, suppress the line with `// fallow-ignore-next-line unproduced-catch-tag`.",
         },
         "fallow/unused-server-action" => RuleGuide {
-            example: "app/actions.ts has \"use server\" and exports submitForm, but no component imports it, binds it via action={submitForm}, or uses it in <form action={submitForm}>.",
-            how_to_fix: "Wire the action to a consumer (an import-and-call, an action={fn} binding, or a <form action={fn}>), or remove it. If it is invoked reflectively (an action registry dispatching by id, or a non-JS caller), suppress the line with // fallow-ignore-next-line unused-server-action.",
+            example: "`app/actions.ts` has `\"use server\"` and exports `submitForm`, yet nothing imports it or binds it to `action={submitForm}` or `<form action={submitForm}>`.",
+            how_to_fix: "Call the action from a component (via import, `action={fn}`, or `<form action={fn}>`), or delete it. If it is invoked dynamically via an action registry or non-JS caller, suppress the line with `// fallow-ignore-next-line unused-server-action`.",
         },
         "fallow/unused-load-data-key" => RuleGuide {
-            example: "src/routes/blog/+page.ts returns { posts, draftCount } but +page.svelte only reads data.posts and no component reads page.data.draftCount. In React Router, app/routes/home.tsx has a loader that returns { posts, draftCount } but the route component only reads posts from useLoaderData().",
-            how_to_fix: "Delete the unused key from the load() or loader return (and skip its fetch), or wire a consumer (read data.<key> in +page.svelte, page.data.<key> in a shared component, or the key from useLoaderData() in the route component). If the fetch has a side effect you must keep, suppress the line with // fallow-ignore-next-line unused-load-data-key.",
+            example: "`src/routes/blog/+page.ts` returns `{ posts, draftCount }`, but `+page.svelte` reads only `data.posts` and nothing reads `page.data.draftCount`. In React Router, a loader in `app/routes/home.tsx` returns `{ posts, draftCount }` while the component reads only `posts` from `useLoaderData()`.",
+            how_to_fix: "Remove the unused key from the `load()` or `loader` return value and drop its query, or read it in `+page.svelte` (`data.<key>`), a shared Svelte component (`page.data.<key>`), or the route component (`useLoaderData()`). If the fetch has a required side effect, suppress the line with `// fallow-ignore-next-line unused-load-data-key`.",
         },
         "fallow/prop-drilling" => RuleGuide {
-            example: "Page receives `user` and renders <Layout user={user}/>; Layout only re-passes it to <Sidebar user={user}/>; Sidebar only re-passes it to <Profile user={user}/>, which finally reads user.name. The prop is drilled through Layout and Sidebar untouched.",
-            how_to_fix: "Collapse the chain: colocate the consumer with the data, lift the value into a React context/provider at a mid-chain hop and consume it there, or compose the component (pass the rendered child as children) so the intermediates no longer thread the prop. Enable the rule with rules.prop-drilling = \"warn\" (it defaults to off). To accept one chain, suppress the source prop with // fallow-ignore-next-line prop-drilling.",
+            example: "`Page` passes `user` to `<Layout user={user}/>`, which forwards it to `<Sidebar user={user}/>`, which forwards it to `<Profile user={user}/>`, where `user.name` is finally read.",
+            how_to_fix: "Shorten the chain by colocating the reading component with its data, moving the value into a React context provider higher in the tree, or passing rendered elements via `children` composition. Enable with `rules.prop-drilling = \"warn\"` (defaults to `off`). To allow a specific chain, add `// fallow-ignore-next-line prop-drilling` on the source prop.",
         },
         "fallow/thin-wrapper" => RuleGuide {
-            example: "const ButtonWrapper = (props) => <Button {...props}/>; the wrapper has no own markup, hooks, or logic, so it only re-points at Button.",
-            how_to_fix: "Inline the wrapper at its call sites (use <Button .../> directly) or delete it. Keep it only if it is a deliberate seam (a planned divergence point, a public-API re-brand): an exported wrapper already abstains. Enable the rule with rules.thin-wrapper = \"warn\" (it defaults to off). To accept one wrapper, suppress it with // fallow-ignore-next-line thin-wrapper above the component definition.",
+            example: "`const ButtonWrapper = (props) => <Button {...props}/>` adds no markup, hooks, or logic and only forwards props to `Button`.",
+            how_to_fix: "Inline `<Button .../>` at each call site and delete the wrapper. Exported wrappers are already skipped. Enable with `rules.thin-wrapper = \"warn\"` (defaults to `off`). To keep an intentional internal wrapper, add `// fallow-ignore-next-line thin-wrapper` above the component.",
         },
         "fallow/duplicate-prop-shape" => RuleGuide {
-            example: "FieldText, FieldNumber, and FieldSelect (across three files) each declare exactly { name, label, value, error, hint, onChange }. The four significant prop names (label, value, error, hint) are identical, so they form one duplicate-prop-shape group.",
-            how_to_fix: "Extract one shared Props type (e.g. type FieldProps = { name; label; value; onChange; error }) that every member reuses, or a base component the variants compose. Keep them separate only if a per-variant prop divergence is planned. Enable the rule with rules.duplicate-prop-shape = \"warn\" (it defaults to off). To accept one member, suppress it with // fallow-ignore-next-line duplicate-prop-shape above the component definition; the suppressed member still appears in its siblings' sharing_components because the group is real regardless of suppression.",
+            example: "`FieldText`, `FieldNumber`, and `FieldSelect` across three files each declare `{ name, label, value, error, hint, onChange }`. Their four significant prop names (`label`, `value`, `error`, `hint`) match identically.",
+            how_to_fix: "Extract a shared `Props` type (such as `type FieldProps = { name; label; value; error; hint; onChange }`) or a shared base component that each variant reuses. Enable with `rules.duplicate-prop-shape = \"warn\"` (defaults to `off`). To ignore one component, add `// fallow-ignore-next-line duplicate-prop-shape` above its definition (it still appears in its siblings' `sharing_components`).",
         },
         _ => return None,
     })
@@ -994,24 +994,24 @@ fn member_rule_guide(id: &str) -> Option<RuleGuide> {
 fn import_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/unresolved-import" => RuleGuide {
-            example: "src/app.ts imports ./routes/admin, but no matching file exists after extension and index resolution.",
-            how_to_fix: "Fix the specifier, restore the missing file, install the package, or align tsconfig path aliases with the runtime resolver.",
+            example: "`src/app.ts` imports `./routes/admin`, but no matching file exists after extension and index resolution.",
+            how_to_fix: "Fix the import path, restore the missing file, install the package, or align `tsconfig` path aliases with the runtime resolver.",
         },
         "fallow/unlisted-dependency" => RuleGuide {
-            example: "Root src/app.ts imports @acme/shared, an npm workspace package. The root package.json lists workspaces but does not list @acme/shared as a dependency, so the import is unlisted even when npm links it into node_modules.",
-            how_to_fix: "Declare the imported package in the owning package.json, including the root manifest for root code. Use dependencies for runtime needs or devDependencies for tooling/tests, with a version accepted by your package manager. Self-references need no declaration. For deliberately ambient packages, use ignoreDependencies as an explicit opt-out.",
+            example: "Root `src/app.ts` imports workspace package `@acme/shared`. The root `package.json` configures `workspaces` without listing `@acme/shared` as a dependency, so the import is unlisted even though npm links it in `node_modules`.",
+            how_to_fix: "Add the package to the owning `package.json` (including the root manifest for root code), using `dependencies` for runtime imports or `devDependencies` for tests and tooling. Self-references need no declaration. For intentionally ambient packages, add them to `ignoreDependencies`.",
         },
         "fallow/duplicate-export-alias" => RuleGuide {
-            example: "src/worker.ts has export const handler = createHandler() and export default handler, so one binding has the names handler and default.",
-            how_to_fix: "Keep one export name and update the importers of the other names. If the names are an intentional public API, add them to ignoreExports, or suppress the line with // fallow-ignore-next-line duplicate-export-alias.",
+            example: "`src/worker.ts` has both `export const handler = createHandler()` and `export default handler`, exporting the same binding as both `handler` and `default`.",
+            how_to_fix: "Keep one export name and update callers importing the alias. If both names are intentional public API, add them to `ignoreExports` or suppress the line with `// fallow-ignore-next-line duplicate-export-alias`.",
         },
         "fallow/unlisted-binary" => RuleGuide {
-            example: "The package.json script `pack` runs `gnome-extensions pack ext`, and src/capture.ts calls `spawnSync(\"hyprctl\", [\"version\"])`. No installed package provides either binary.",
-            how_to_fix: "Add the package that provides the binary to devDependencies. When the operating system or the CI image provides it, add the name to ignoreBinaries.",
+            example: "The `package.json` script `pack` runs `gnome-extensions pack ext`, and `src/capture.ts` calls `spawnSync(\"hyprctl\", [\"version\"])`, while no installed package provides either binary.",
+            how_to_fix: "Add the package providing the binary to `devDependencies`. If the operating system or CI image supplies it, add the binary name to `ignoreBinaries`.",
         },
         "fallow/duplicate-export" => RuleGuide {
-            example: "Button is exported from both src/ui/button.ts and src/components/button.ts.",
-            how_to_fix: "Rename or consolidate the exports so consumers have one intentional import target.",
+            example: "`Button` is exported from both `src/ui/button.ts` and `src/components/button.ts`.",
+            how_to_fix: "Rename or consolidate the exports so callers have a single unambiguous import target.",
         },
         _ => return None,
     })
@@ -1020,35 +1020,35 @@ fn import_rule_guide(id: &str) -> Option<RuleGuide> {
 fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/circular-dependency" => RuleGuide {
-            example: "src/cart.ts imports src/order.ts, and src/order.ts imports src/cart.ts.",
+            example: "`src/cart.ts` imports `src/order.ts`, and `src/order.ts` imports `src/cart.ts`.",
             how_to_fix: "Extract shared code to a third module, invert the dependency, or split initialization-time side effects from type-only contracts.",
         },
         "fallow/boundary-violation" => RuleGuide {
-            example: "features/billing imports app/admin even though the configured boundary only allows imports from shared and entities.",
-            how_to_fix: "Move the shared contract to an allowed zone, invert the dependency, or update the boundary config only if the architecture rule was wrong.",
+            example: "`features/billing` imports `app/admin` even though the configured boundary allows imports only from `shared` and `entities`.",
+            how_to_fix: "Move the shared code to an allowed zone, invert the dependency, or update the boundary config file if the architecture rule is wrong.",
         },
         "fallow/boundary-coverage" => RuleGuide {
-            example: "src/generated/client.ts is reachable but does not match any boundaries.zones[].patterns entry.",
-            how_to_fix: "Add the file to the intended zone pattern, move it under a zoned directory, or add a generated-file glob to boundaries.coverage.allowUnmatched.",
+            example: "`src/generated/client.ts` is analyzed by fallow but matches no `boundaries.zones[].patterns` entry.",
+            how_to_fix: "Add the file to the intended zone pattern, move it into a zoned directory, or add a glob to `boundaries.coverage.allowUnmatched`.",
         },
         "fallow/boundary-call-violation" => RuleGuide {
-            example: "src/domain/policy.ts calls execSync from node:child_process while boundaries.calls.forbidden bans child_process.* from the domain zone.",
-            how_to_fix: "Move the call into a zone that may perform the effect, route it through an allowed abstraction, or narrow the forbidden pattern if the rule was wrong. To suppress, use the boundary family token: `// fallow-ignore-next-line boundary-violation` governs import, coverage, and call findings alike (the rule-id-shaped `boundary-call-violation` is accepted as an alias).",
+            example: "`src/domain/policy.ts` calls `execSync` from `node:child_process`, which `boundaries.calls.forbidden` bans in the `domain` zone.",
+            how_to_fix: "Move the call into a zone allowed to perform that effect, route it through an allowed abstraction, or narrow the forbidden pattern. To suppress, add `// fallow-ignore-next-line boundary-violation` (or its alias `boundary-call-violation`).",
         },
         "fallow/policy-violation" => RuleGuide {
-            example: "src/app.ts imports moment while a rule pack bans the moment specifier with the message 'Use date-fns.'",
-            how_to_fix: "Follow the rule's message to replace banned usage or remove a banned export. For a GDP proof producer, move proof factory creation into an allowed file, or correct the rule's allowedFiles and optional proofKinds if the ownership policy was wrong. For a banned-import rule with allowNames, import a listed name by name. To waive one rule, use `// fallow-ignore-next-line policy-violation:<pack>/<rule-id>` or the file-level form. Use bare `policy-violation` only when you intend to suppress every rule-pack finding at that scope.",
+            example: "`src/app.ts` imports `moment` while a rule pack bans `moment` with the message `'Use date-fns.'`",
+            how_to_fix: "Follow the rule's message to replace the banned usage or remove the banned export. For a GDP proof producer, move proof factory creation into an allowed file or update `allowedFiles` and `proofKinds`. For a banned-import rule with `allowNames`, import allowed names explicitly. Suppress a single rule with `// fallow-ignore-next-line policy-violation:<pack>/<rule-id>` (or the file-level form); use bare `policy-violation` only to suppress all rule-pack findings at that scope.",
         },
         "fallow/stale-suppression" => RuleGuide {
-            example: "`// fallow-ignore-next-line unused-export` stays above an export that another module imports, so no unused-export finding remains for the comment to suppress.",
-            how_to_fix: "Remove the suppression. If a different issue is still intentional, replace it with a current, specific suppression.",
+            example: "`// fallow-ignore-next-line unused-export` appears above an export that another module imports, leaving no `unused-export` finding to suppress.",
+            how_to_fix: "Remove the unused suppression comment. If a different finding is still intentional, replace it with a specific suppression for that rule.",
         },
         id if crate::explain_guides::is_structure_rule(id) => {
             return crate::explain_guides::structure_rule_guide(id);
         }
         "fallow/missing-suppression-reason" => RuleGuide {
-            example: "`// fallow-ignore-next-line unused-export` appears without a reason after the token, while `requireSuppressionReason` is on.",
-            how_to_fix: "Add a concise reason after the suppression token, or remove the suppression if the issue is no longer intentional.",
+            example: "`// fallow-ignore-next-line unused-export` omits a reason while `requireSuppressionReason` is enabled.",
+            how_to_fix: "Add a short reason after the suppression token, or remove the suppression if it is unnecessary.",
         },
         _ => return None,
     })
@@ -1057,39 +1057,39 @@ fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
 fn catalog_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/unused-catalog-entry" => RuleGuide {
-            example: "The catalog source declares `catalog: { is-even: ^1.0.0 }`, but no workspace package.json declares `\"is-even\": \"catalog:\"`.",
-            how_to_fix: "Delete the entry from the catalog source file. If any consumer uses a hardcoded version (surfaced in `hardcoded_consumers`), switch that consumer to `catalog:` first to keep versions aligned.",
+            example: "The catalog declares `catalog: { is-even: ^1.0.0 }`, but no workspace `package.json` references `\"is-even\": \"catalog:\"`.",
+            how_to_fix: "Delete the entry from the catalog file. If workspaces listed in `hardcoded_consumers` still pin a hardcoded version, switch them to `catalog:` first to keep versions aligned.",
         },
         "fallow/empty-catalog-group" => RuleGuide {
-            example: "The catalog source declares `catalogs: { react17: {} }` after the last react17 entry was removed.",
-            how_to_fix: "Delete the empty named group from the catalog source file. Comments between the deleted header and the next sibling can stay in place for manual review.",
+            example: "The catalog declares `catalogs: { react17: {} }` after the last `react17` entry was removed.",
+            how_to_fix: "Delete the empty named group from the catalog file. Any surrounding comments can stay for manual review.",
         },
         "fallow/unresolved-catalog-reference" => RuleGuide {
-            example: "packages/app/package.json declares `\"old-react\": \"catalog:react17\"`, but `catalogs.react17` in the catalog source does not declare `old-react`. The package manager install will fail.",
-            how_to_fix: "If `available_in_catalogs` is non-empty, change the reference to one of those catalogs (e.g. `catalog:react18`). Otherwise add the package to the named catalog in the catalog source, or remove the catalog reference and pin a hardcoded version. For staged migrations where the catalog edit lands separately, add the (package, catalog, consumer) triple to `ignoreCatalogReferences` in your fallow config.",
+            example: "`packages/app/package.json` declares `\"old-react\": \"catalog:react17\"`, but `catalogs.react17` does not define `old-react`, causing installs to fail.",
+            how_to_fix: "If `available_in_catalogs` is non-empty, switch to one of those catalogs (such as `catalog:react18`). Otherwise add the package to the named catalog or pin an explicit version. For staged migrations where the catalog update merges separately, add the `(package, catalog, consumer)` triple to `ignoreCatalogReferences` in your fallow config file.",
         },
         "fallow/unused-dependency-override" => RuleGuide {
-            example: "The root package.json declares `overrides: { axios: ^1.6.0 }`, but no workspace package.json declares `axios` and the active lockfile does not resolve it.",
-            how_to_fix: "Delete the entry from its reported declaration source. If the finding is caused by a stale or missing readable lockfile, refresh the active lockfile and rerun fallow. If the override is intentionally retained, add it to `ignoreDependencyOverrides` in your fallow config.",
+            example: "The root `package.json` declares `overrides: { axios: ^1.6.0 }`, yet no workspace declares `axios` and the active lockfile does not resolve it.",
+            how_to_fix: "Delete the override from its declaration file. If the lockfile is stale or missing, refresh the lockfile and rerun fallow. To keep the override intentionally, add it to `ignoreDependencyOverrides` in your fallow config file.",
         },
         "fallow/misconfigured-dependency-override" => RuleGuide {
-            example: "The root package.json declares `overrides: { \"axios\": \"\" }`. An empty override value is invalid and the active package manager will reject or ignore it.",
-            how_to_fix: "Fix the key or value to match the active package manager's grammar. For pnpm this includes bare or scoped package names, version selectors, parent matchers, and the supported `-`, `$ref`, and `npm:alias` values. For npm or Bun, preserve the supported nested object shape. Remove experimental entries that should not remain.",
+            example: "The root `package.json` declares `overrides: { \"axios\": \"\" }`. The empty value is invalid, so the package manager will reject or ignore it.",
+            how_to_fix: "Update the key or value to match your package manager's override syntax. For pnpm, use valid bare or scoped package names, version selectors, parent matchers, and supported `-`, `$ref`, or `npm:alias` values. For npm or Bun, keep the supported nested object shape, or remove invalid entries.",
         },
         _ => return None,
     })
 }
 
 /// The fix text of the two static test reachability rules.
-const UNTESTED_FIX: &str = "Add or wire a test that imports the runtime path, or update entry-point/test discovery if the existing test is invisible to fallow.";
+const UNTESTED_FIX: &str = "Add a test that imports the runtime path, or update entry-point and test discovery in your fallow config file if an existing test is not detected.";
 
 /// The fix text of the three function complexity rules.
-const COMPLEXITY_FIX: &str = "For function findings, add or confirm tests that pin the current behavior, then make the function easier to read: use guard clauses, a named predicate, a lookup table, or one branch for cases that repeat. A lower score is welcome, but it is not the goal. Do not extract a helper only to pass the threshold: a helper with one call site that takes many locals of the caller, or that writes to the state of the caller, is worse than the original. When a part is complex because the problem is complex, that part can stay. For `<template>` findings, flatten nested control flow and move branch selection out of the markup: Angular `@if`/`@for`/`@switch`/`@defer` and legacy `*ngIf`/`*ngFor` into computed signals on the component class, Vue `v-if`/`v-else-if`/`v-for` into computed properties, Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}` into derived state, Astro control flow into props resolved in the frontmatter. In Svelte, moving a repeated or deeply nested block into a top-level `{#snippet}` gives it its own `<snippet:NAME>` unit with nesting rebased to zero, so the in-file extraction moves the score; splitting a large template into child components lowers the score in every dialect. For `<component>` rollup findings, attack the larger half first; the per-half breakdown lives in `component_rollup`. To report these findings without a failed run, set the `complexity-cyclomatic` or `complexity-cognitive` rule to `warn`.";
+const COMPLEXITY_FIX: &str = "For function findings, confirm you have tests covering current behavior, then simplify control flow with guard clauses, named predicates, lookup tables, or merged branches for repeating cases. Avoid extracting a single-use helper solely to clear the threshold if it takes many caller locals or mutates caller state; if the domain logic itself is genuinely complex, leave it intact. For `<template>` findings, flatten nested control flow and move branching out of markup: move Angular `@if`/`@for`/`@switch`/`@defer` and `*ngIf`/`*ngFor` into computed signals, Vue `v-if`/`v-else-if`/`v-for` into computed properties, Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}` into derived state, and Astro branches into frontmatter props. In Svelte, moving repeated or deeply nested markup into a top-level `{#snippet}` creates a separate `<snippet:NAME>` unit with nesting reset to zero; splitting a large template into child components lowers the score in every framework. For `<component>` rollups, simplify the heavier half first using the breakdown in `component_rollup`. To report findings without failing the run, set `complexity-cyclomatic` or `complexity-cognitive` to `warn`.";
 
 fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/high-cyclomatic-complexity" => RuleGuide {
-            example: "`function route(req)` has a `switch` with 14 `case` labels and two `if` checks. Its cyclomatic complexity is 17, while `health.maxCyclomatic` is 15.",
+            example: "`function route(req)` has a `switch` with 14 `case` labels and two `if` checks. Its cyclomatic complexity is 17, exceeding `health.maxCyclomatic` when set to 15.",
             how_to_fix: COMPLEXITY_FIX,
         },
         "fallow/high-cognitive-complexity" => RuleGuide {
@@ -1097,27 +1097,27 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
             how_to_fix: COMPLEXITY_FIX,
         },
         "fallow/high-complexity" => RuleGuide {
-            example: "`parseRow` has a cyclomatic complexity of 24 and a cognitive complexity of 31, so the function exceeds both thresholds: it has many paths, and the paths are deeply nested.",
+            example: "`parseRow` has a cyclomatic complexity of 24 and a cognitive complexity of 31, exceeding both thresholds with many deeply nested paths.",
             how_to_fix: COMPLEXITY_FIX,
         },
         "fallow/high-crap-score" => RuleGuide {
-            example: "A complex function has little or no matching Istanbul coverage, so its CRAP score crosses the configured gate. Synthetic template-family units (the `<template>` units on Angular, Vue, Svelte and Astro markup, and Svelte `<snippet:NAME>` units) are not scored on this dimension: a template carries no direct coverage of its own, so fallow gates templates on the cyclomatic and cognitive dimensions instead.",
-            how_to_fix: "Add focused tests for the risky branches first: `fallow health --coverage-gaps` lists the files and exports that no test reaches, and `fallow mutation` shows the code changes that no test detects. Simplify the function only when full coverage cannot bring the score under the threshold. Template findings never carry this rule, so a `maxCrap` override scoped to a template unit buys nothing and can be removed. To report these findings without a failed run, set the `complexity-crap` rule to `warn`.",
+            example: "A complex function has little or no Istanbul coverage, pushing its CRAP score above the configured threshold. Template units (`<template>` in Angular, Vue, Svelte, and Astro, plus Svelte `<snippet:NAME>`) are not scored for CRAP because they have no direct coverage and gate on cyclomatic and cognitive complexity instead.",
+            how_to_fix: "Add focused tests for untested branches first: `fallow health --coverage-gaps` lists untested files and exports, and `fallow mutation` highlights mutations no test catches. Simplify the function if even full coverage cannot bring the score below the threshold. Template units are never scored for CRAP, so any template-scoped `maxCrap` override can be removed. To report findings without failing the run, set `complexity-crap` to `warn`.",
         },
         "fallow/long-file" => RuleGuide {
-            example: "A module grew to 900 physical lines while `health.maxFileLines` is 500. Blank lines and comment lines count; a final newline does not add a line.",
-            how_to_fix: "Move cohesive groups of exports into their own modules, and remove unused code. In `fallow audit`, a long file that did not grow stays inherited, so you can enable the threshold on an existing project and stop further growth. To report these findings without a failed run, set the `complexity-file-lines` rule to `warn`. To raise the ceiling for generated files, use `thresholdOverrides[].maxFileLines`.",
+            example: "A file reaches 900 physical lines while `health.maxFileLines` is 500 (blank lines and comments count; a trailing newline does not).",
+            how_to_fix: "Split cohesive groups of exports into dedicated modules and remove unused code. In `fallow audit`, existing long files stay inherited unless they grow, so you can enable the limit immediately to stop further growth. Set `complexity-file-lines` to `warn` to report without failing, or raise the limit for generated files via `thresholdOverrides[].maxFileLines`.",
         },
         "fallow/refactoring-target" => RuleGuide {
             example: "A file combines high complexity density, churn, fan-in, and dead-code signals.",
             how_to_fix: "Start with the listed evidence: remove dead exports, extract complex functions, then reduce fan-out or cycles in small steps.",
         },
         "fallow/shallow-directory" => RuleGuide {
-            example: "`src/utils` holds 10 functions in 2 files. `src/main.ts` and `src/report.ts` use 8 of them through the barrel, and `src/utils` keeps 2 helpers inside.",
-            how_to_fix: "Group the items by the concern of their callers, and move each group into a module with a small interface, or next to its only caller. When the width is on purpose, for example a published helper set, add the directory to `health.shallowDirectories.ignore`.",
+            example: "`src/utils` contains 10 functions across 2 files: `src/main.ts` and `src/report.ts` import 8 of them through its barrel file, leaving only 2 internal helpers.",
+            how_to_fix: "Group functions by caller domain into smaller modules with focused APIs, or colocate single-caller helpers next to their caller. If a wide helper directory is intentional, add it to `health.shallowDirectories.ignore`.",
         },
         "fallow/untested-file" => RuleGuide {
-            example: "`src/routes/checkout.ts` imports `src/billing/invoice.ts`, but no test file imports either module, directly or through other modules.",
+            example: "`src/routes/checkout.ts` imports `src/billing/invoice.ts`, and no test file imports either module directly or transitively.",
             how_to_fix: UNTESTED_FIX,
         },
         "fallow/untested-export" => RuleGuide {
@@ -1138,7 +1138,7 @@ fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/code-duplication" => RuleGuide {
             example: "Two files contain the same normalized token sequence across a multi-line block.",
-            how_to_fix: "Extract the shared logic when the duplicated behavior should evolve together. Leave it duplicated when the similarity is accidental and likely to diverge. To keep one intended copy out of the report, suppress it with `// fallow-ignore-next-line code-duplication`. To make a new copy fail `fallow audit`, set the `introduced-clone-group` rule to `error`.",
+            how_to_fix: "Extract the shared logic if the duplicated behavior should evolve together, or leave it as-is if the similarity is coincidental and likely to diverge. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
         },
         _ => return None,
     })
@@ -1147,22 +1147,22 @@ fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
 fn security_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "security/tainted-sink" => RuleGuide {
-            example: "A non-literal request field reaches a catalogue sink such as security/sql-injection or security/dangerous-html. The finding is a candidate, not proof of exploitability.",
-            how_to_fix: "Trace the source, sink, sanitization, and runtime context. Fix confirmed issues with parameterization, escaping, validation, or safer APIs, and suppress only reviewed false positives with context.",
+            example: "A non-literal request field reaches a sink such as `security/sql-injection` or `security/dangerous-html`. The finding is an unverified candidate that needs trace review.",
+            how_to_fix: "Trace the source, sink, sanitization, and runtime context. Fix confirmed vulnerabilities with parameterization, escaping, validation, or safer APIs, and suppress reviewed false positives with a reason.",
         },
         "security/client-server-leak" => RuleGuide {
-            example: "A module marked `use client` imports code that reads a non-public `process.env` or `import.meta.env` value through a static path.",
-            how_to_fix: "Keep non-public env reads on the server side, move the value behind an API boundary, or rename only intentionally public values to the framework's public prefix. For a `server-only-import` candidate, the fix depends on the sink. For a React Router `.server` module, move the call into `loader`, `action`, `middleware` or `headers`, or move the code that the client needs out of the `.server` module. For other server-only code in Next.js, keep the import out of the `use client` cone; a module that only `next/dynamic(..., { ssr: false })` loads is a false positive.",
+            example: "A `\"use client\"` module imports code that statically reads a non-public `process.env` or `import.meta.env` variable.",
+            how_to_fix: "Keep non-public environment reads on the server, expose needed values through an API boundary, or rename intentionally public variables with your framework's public prefix. For `server-only-import` findings in a React Router `.server` module, move the call into `loader`, `action`, `middleware`, or `headers`, or move client-needed code out of the `.server` module. In Next.js, keep server-only imports out of the `\"use client\"` import graph (`next/dynamic(..., { ssr: false })`-only loads are excluded automatically, though wrappers fallow does not model may still need suppression).",
         },
         "security/hardcoded-secret" => RuleGuide {
-            example: "A provider-prefixed token-shaped literal is assigned to a secret-shaped variable, and the hardcoded-secret category is explicitly included.",
-            how_to_fix: "Rotate real credentials, move them to a secret manager or environment variable, and keep test-only literals clearly fake so they do not resemble provider tokens.",
+            example: "A provider-prefixed token literal is assigned to a secret-named variable while `hardcoded-secret` is enabled in `security.categories.include`.",
+            how_to_fix: "Rotate any real credentials, move them to a secret manager or environment variable, and make test placeholders clearly fake so they do not resemble real provider tokens.",
         },
         id if id.starts_with("security/") => RuleGuide {
             example: crate::explain_rationale::security_category_example(id).unwrap_or(
-                "A `fallow security` candidate uses this catalogue category as its SARIF rule id, for example security/sql-injection for a matched SQL sink.",
+                "A `fallow security` candidate using this category as its SARIF rule ID, such as `security/sql-injection` for a matched SQL sink.",
             ),
-            how_to_fix: "Review the candidate trace before acting. Confirm attacker control, missing sanitization, and reachable runtime context, then fix with the category-appropriate safer API or add a reviewed suppression.",
+            how_to_fix: "Inspect the trace before acting. Verify attacker control, missing sanitization, and runtime reachability, then switch to a safer API or add a reviewed suppression with a reason.",
         },
         _ => return None,
     })
@@ -1171,7 +1171,7 @@ fn security_rule_guide(id: &str) -> Option<RuleGuide> {
 fn mutation_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/mutation-survived" => RuleGuide {
-            example: "The tests call `isAdult(30)` and `isAdult(10)` only. Changing `>=` to `>` in `isAdult` makes no test fail, because no test checks the age `18`.",
+            example: "Tests call `isAdult(30)` and `isAdult(10)` but never test the boundary value `18`, so mutating `>=` to `>` in `isAdult` passes every test.",
             how_to_fix: "Add or change a test so that it fails on this change. To see the code, run `fallow mutation inspect` with the mutant ID that the finding names.",
         },
         _ => return None,
@@ -1180,8 +1180,8 @@ fn mutation_rule_guide(id: &str) -> Option<RuleGuide> {
 
 fn fallback_rule_guide() -> RuleGuide {
     RuleGuide {
-        example: "Run the relevant command with --format json --quiet --explain to inspect this rule in context.",
-        how_to_fix: "Use the issue action hints, source location, and docs URL to decide whether to remove, move, configure, or suppress the finding.",
+        example: "Run the command with `--format json --quiet --explain` to inspect this rule in context.",
+        how_to_fix: "Use the finding's action hints, source location, and docs link to decide whether to remove, move, configure, or suppress it.",
     }
 }
 
@@ -1217,6 +1217,9 @@ fn explain_with_labels(
     if matches!(issue_type, "shared-state" | "fallow/shared-state") {
         return Ok(crate::shared_state_explain::explain());
     }
+    if is_mirrored_directory_token(issue_type) {
+        return Ok(crate::mirrored_directory_explain::explain());
+    }
     let Some(rule) = rule_by_token(issue_type) else {
         return Err(unknown_explain_error(issue_type));
     };
@@ -1234,6 +1237,26 @@ fn explain_with_labels(
         how_to_fix: guide.how_to_fix.to_string(),
         docs: rule_docs_url(rule),
     })
+}
+
+/// Whether `token` names the mirrored directory pairs of `fallow dupes`, in
+/// the singular or plural, with or without the `fallow/` prefix, and with a
+/// hyphen, an underscore (the JSON field is `mirrored_directories`) or a space
+/// (the label `Mirrored directory`).
+fn is_mirrored_directory_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    let normalized = trimmed
+        .strip_prefix("fallow/")
+        .unwrap_or(trimmed)
+        .replace('_', "-")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "mirrored-directory" | "mirrored-directories"
+    )
 }
 
 /// Serialize standalone explain output using the programmatic API contract.
@@ -1290,6 +1313,7 @@ fn nearest_explain_token(issue_type: &str) -> Option<&'static str> {
         .replace('_', "-");
     let candidates: Vec<&'static str> = all_rules()
         .flat_map(|rule| [bare_rule_id(rule), rule.id])
+        .chain(["shared-state", "mirrored-directory"])
         .collect();
     fallow_config::levenshtein::closest_match(&normalized, candidates)
 }
@@ -1311,7 +1335,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "High Cyclomatic Complexity",
         short: "Function has high cyclomatic complexity",
-        full: "McCabe cyclomatic complexity exceeds the configured threshold. Cyclomatic complexity counts the number of independent paths through a function (1 + decision points: if/else, switch cases, loops, ternary, logical operators). High values indicate functions that are hard to test exhaustively. fallow also emits this rule on synthetic `<template>` findings across every supported template dialect (Angular .html templates and inline `@Component({ template: ... })` literals, Vue SFC `<template>` blocks, Svelte markup, Astro markup), counting each dialect's control-flow blocks (Angular `@if`/`@else if`/`@for`/`@case`/`@defer (when ...)` and legacy `*ngIf`/`*ngFor`; Vue `v-if`/`v-else-if`/`v-for`; Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}`; the Astro equivalents) plus ternary and logical operators inside bound attributes and interpolations; on each top-level Svelte `{#snippet name(...)}` block, emitted as its own `<snippet:NAME>` unit; and on synthetic `<component>` rollup findings whose `cyclomatic` is the worst class method's score plus the template's. Ranking and `--targets` use the rollup total; JSON exposes the per-half breakdown under `component_rollup`.",
+        full: "McCabe cyclomatic complexity exceeds the configured threshold. Cyclomatic complexity counts independent paths through a function (1 plus each decision point: `if`/`else`, `switch` cases, loops, ternaries, and logical operators). High scores mean the function takes many test cases to cover thoroughly. fallow also scores `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro, counting dialect control-flow blocks (Angular `@if`/`@else if`/`@for`/`@case`/`@defer (when ...)` and `*ngIf`/`*ngFor`; Vue `v-if`/`v-else-if`/`v-for`; Svelte `{#if}`/`{:else if}`/`{#each}`/`{#await}`/`{#key}`; and Astro equivalents) plus ternaries and logical operators in bindings and interpolations. Top-level Svelte `{#snippet name(...)}` blocks are scored separately as `<snippet:NAME>`. Synthetic `<component>` rollups combine the highest class-method score with the template score; ranking and `--targets` use the rollup total, while JSON includes both halves under `component_rollup`.",
         docs_path: "rules/high-cyclomatic-complexity",
     },
     RuleDef {
@@ -1319,7 +1343,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "High Cognitive Complexity",
         short: "Function has high cognitive complexity",
-        full: "SonarSource cognitive complexity exceeds the configured threshold. Unlike cyclomatic complexity, cognitive complexity penalizes nesting depth and non-linear control flow (breaks, continues, early returns). It measures how hard a function is to understand when reading sequentially. fallow also emits this rule on synthetic `<template>` findings across every supported template dialect (Angular .html templates and inline `@Component({ template: ... })` literals, Vue SFC `<template>` blocks, Svelte markup, Astro markup), where nesting penalties accumulate on stacked control-flow blocks: Angular `@if`/`@for`/`@switch`, Vue `v-if`/`v-for`, Svelte `{#if}`/`{#each}`/`{#await}`; on each top-level Svelte `{#snippet name(...)}` block, emitted as its own `<snippet:NAME>` unit with nesting rebased to zero so in-file snippet extraction lowers the parent template's score; and on synthetic `<component>` rollup findings whose `cognitive` is the worst class method's score plus the template's. Ranking and `--targets` use the rollup total; JSON exposes the per-half breakdown under `component_rollup`.",
+        full: "SonarSource cognitive complexity exceeds the configured threshold. Cognitive complexity penalizes nesting depth and non-linear control flow (`break`, `continue`, early returns), reflecting how hard a function is to read from top to bottom. fallow also scores `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro, adding nesting penalties for stacked control-flow blocks (Angular `@if`/`@for`/`@switch`, Vue `v-if`/`v-for`, Svelte `{#if}`/`{#each}`/`{#await}`). Top-level Svelte `{#snippet name(...)}` blocks are scored as separate `<snippet:NAME>` units with nesting reset to zero, so extracting nested markup into a snippet lowers the parent template's score. Synthetic `<component>` rollups combine the highest class-method score with the template score; ranking and `--targets` use the rollup total, while JSON includes both halves under `component_rollup`.",
         docs_path: "rules/high-cognitive-complexity",
     },
     RuleDef {
@@ -1327,7 +1351,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "High Complexity (Both)",
         short: "Function exceeds both complexity thresholds",
-        full: "Function exceeds both cyclomatic and cognitive complexity thresholds. This is the strongest signal that a function needs refactoring, it has many paths and is hard to understand. The same rule fires on synthetic `<template>` findings in every supported template dialect (Angular .html templates and inline `@Component({ template: ... })` literals, Vue SFC `<template>` blocks, Svelte markup, Astro markup) when both metrics exceed their thresholds, and on synthetic `<component>` rollup findings whose totals are the worst class method's score plus the template's. Ranking and `--targets` use the rollup totals; JSON exposes the per-half breakdown under `component_rollup`.",
+        full: "A function exceeds both the cyclomatic and cognitive complexity thresholds, meaning it has many execution paths and is hard to read. Also reported on `<template>` blocks in Angular (`.html` and inline `@Component({ template: ... })`), Vue SFCs, Svelte, and Astro when both metrics exceed their thresholds, and on synthetic `<component>` rollups combining the highest class-method score with the template score. Ranking and `--targets` use the rollup totals, while JSON includes both halves under `component_rollup`.",
         docs_path: "rules/high-complexity",
     },
     RuleDef {
@@ -1335,7 +1359,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "High CRAP Score",
         short: "Function has a high CRAP score (complexity combined with low coverage)",
-        full: "The function's CRAP (Change Risk Anti-Patterns) score meets or exceeds the configured threshold. CRAP combines cyclomatic complexity with test coverage using the Savoia and Evans (2007) formula: `CC^2 * (1 - coverage/100)^3 + CC`. High CRAP indicates changes to this function carry high risk because it is complex and poorly tested. Pair with `--coverage` for accurate per-function scoring; without it fallow estimates coverage from the module graph. This rule fires on functions only: synthetic template-family units (`<template>`, Svelte `<snippet:NAME>`) are excluded from the CRAP dimension, because a template is exercised only through its component and carries no coverage the formula could measure. Templates gate on the cyclomatic and cognitive dimensions instead.",
+        full: "The function's CRAP (Change Risk Anti-Patterns) score meets or exceeds the configured threshold. CRAP combines cyclomatic complexity with test coverage using the Savoia and Evans (2007) formula: `CC^2 * (1 - coverage/100)^3 + CC`. High scores point to complex, poorly tested functions that are risky to edit. Pass `--coverage` for exact per-function coverage; without it, fallow estimates coverage from the module graph. Applies to functions only: `<template>` and Svelte `<snippet:NAME>` units are excluded because templates have no direct line coverage and gate on cyclomatic and cognitive complexity instead.",
         docs_path: "rules/high-crap-score",
     },
     RuleDef {
@@ -1343,7 +1367,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Long File",
         short: "File has more lines than the file-length threshold",
-        full: "The file has more physical lines than `health.maxFileLines` (or `--max-file-lines`, or a `thresholdOverrides[].maxFileLines` entry for the file). Every line counts, also blank lines and comment lines; a final newline does not add a line. The threshold is off (`0`) by default. The finding is a complexity finding with `exceeded: \"file_lines\"`, the name `<file>`, the line count in `line_count`, and the ceiling in `max_file_lines`. The `complexity-file-lines` rule sets its gate severity. In `fallow audit`, a long file that did not grow by at least 5 lines stays inherited, and one that grew is worsened.",
+        full: "The file exceeds the physical line limit set by `health.maxFileLines`, `--max-file-lines`, or a matching `thresholdOverrides[].maxFileLines` entry. Blank lines and comments count; a trailing newline does not. Disabled (`0`) by default. Emitted as a complexity finding with `exceeded: \"file_lines\"`, name `<file>`, `line_count`, and `max_file_lines`, gated by the `complexity-file-lines` rule. In `fallow audit`, an already-long file stays inherited unless the change adds at least 5 lines, in which case it is reported as worsened.",
         docs_path: "rules/long-file",
     },
     RuleDef {
@@ -1359,7 +1383,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Shallow Directory",
         short: "Directory shows as many interface items as it hides",
-        full: "Files outside the directory use at least as many of its interface items as it keeps inside, and it shows at least `health.shallowDirectories.minInterface` items (default 8). An interface item is a module-scope function or an exported class with a method; types, constants, enums, UI components and exports that a package entry publishes are no items. Only runtime imports from files that are not tests or stories count. A catalog (about one item per file), a family of functions with one parameter list, and items with about one outside user are not reported. The section is opt-in with `fallow health --shallow-directories`, advisory, and has no health score weight.",
+        full: "Files outside the directory import at least as many of its interface items as the directory keeps internal, with at least `health.shallowDirectories.minInterface` exported items (default 8). Interface items are module-scope functions and exported classes with methods; types, constants, enums, UI components, and package entry-point exports are excluded. Only runtime imports from non-test, non-story files count. Catalog directories (roughly one item per file), function families sharing one parameter signature, and items with roughly one external caller are skipped. Opt-in via `fallow health --shallow-directories`; does not affect the health score.",
         docs_path: "rules/shallow-directory",
     },
     RuleDef {
@@ -1367,7 +1391,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "CSS Token Drift",
         short: "CSS or CSS-in-JS hardcoded styling value bypasses the design token system",
-        full: "A styling value appears to bypass the project's design token system, for example a Tailwind arbitrary value in markup. The finding is advisory by default and does not affect the audit verdict unless rules.css-token-drift is set to error. Verify the value and replace it with an existing scale token when appropriate.",
+        full: "A styling value bypasses the project's design token system, such as a Tailwind arbitrary value or raw hex color. Defaults to `warn` and does not fail `fallow audit` unless `rules.css-token-drift` is set to `error`. Verify the value and replace it with a scale token where appropriate.",
         docs_path: "rules/css-token-drift",
     },
     RuleDef {
@@ -1375,7 +1399,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "CSS Duplicate Block",
         short: "CSS or CSS-in-JS declaration block is duplicated across rules",
-        full: "A style rule declaration block is repeated across selectors, suggesting copy-pasted styling that can often be consolidated. The finding is advisory by default and does not affect the audit verdict unless rules.css-duplicate-block is set to error.",
+        full: "Identical CSS or CSS-in-JS declaration blocks appear under multiple selectors and can often be consolidated. Defaults to `warn` and does not fail `fallow audit` unless `rules.css-duplicate-block` is set to `error`.",
         docs_path: "rules/css-duplicate-block",
     },
     RuleDef {
@@ -1383,7 +1407,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "CSS Selector Complexity",
         short: "CSS selector, nesting, or important usage is structurally complex",
-        full: "A CSS or CSS-in-JS rule crosses the structural floor for selector specificity, selector complexity, nesting depth, or important usage. The finding is advisory by default and does not affect the audit verdict unless rules.css-selector-complexity is set to error.",
+        full: "A CSS or CSS-in-JS rule exceeds the threshold for selector specificity, selector complexity, nesting depth, or `!important` usage. Defaults to `warn` and does not fail `fallow audit` unless `rules.css-selector-complexity` is set to `error`.",
         docs_path: "rules/css-selector-complexity",
     },
     RuleDef {
@@ -1391,7 +1415,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "CSS Dead Surface",
         short: "CSS or CSS-in-JS surface appears unused",
-        full: "A styling surface appears unused in the analyzed project, such as a scoped SFC class with no component-local use. The finding is advisory by default and does not affect the audit verdict unless rules.css-dead-surface is set to error. Verify dynamic consumers before deleting.",
+        full: "A style rule appears unused in the project, such as a scoped single-file component class referenced nowhere in its component. Defaults to `warn` and does not fail `fallow audit` unless `rules.css-dead-surface` is set to `error`. Check for dynamic class references before deleting.",
         docs_path: "rules/css-dead-surface",
     },
     RuleDef {
@@ -1399,7 +1423,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "CSS Broken Reference",
         short: "CSS or CSS-in-JS reference resolves to no stylesheet definition",
-        full: "A styling reference appears unresolved, such as a class token or keyframes name that has no stylesheet definition in the analyzed project. The finding is advisory by default and does not affect the audit verdict unless rules.css-broken-reference is set to error. Verify external or CSS-in-JS definitions before fixing.",
+        full: "A class name or `@keyframes` reference has no matching stylesheet definition in the project. Defaults to `warn` and does not fail `fallow audit` unless `rules.css-broken-reference` is set to `error`. Check for external stylesheets or CSS-in-JS definitions before changing it.",
         docs_path: "rules/css-broken-reference",
     },
     RuleDef {
@@ -1407,7 +1431,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Untested File",
         short: "Runtime-reachable file has no test dependency path",
-        full: "A file is reachable from runtime entry points but not from any discovered test entry point. This indicates production code that no test imports, directly or transitively, according to the static module graph.",
+        full: "A file is reachable from runtime entry points but not from any test entry point. In the static module graph, no test imports this production file directly or transitively.",
         docs_path: "rules/untested-file",
     },
     RuleDef {
@@ -1415,7 +1439,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Untested Export",
         short: "Runtime-reachable export has no test dependency path",
-        full: "A value export is reachable from runtime entry points but no test-reachable module references it. This is a static test dependency gap rather than line coverage, and highlights exports exercised only through production entry paths.",
+        full: "A value export is reachable from runtime entry points, yet no test-reachable module references it. This measures static test reachability, identifying exports exercised only through production paths.",
         docs_path: "rules/untested-export",
     },
     RuleDef {
@@ -1423,7 +1447,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Production Safe To Delete",
         short: "Statically unused and never invoked in production",
-        full: "The function is both statically unreachable in the module graph and was never invoked during the observed runtime coverage window. This is the highest-confidence delete signal fallow emits.",
+        full: "The function is statically unreachable in the module graph and was never called during the runtime coverage window. This is fallow's highest-confidence deletion signal.",
         docs_path: "rules/runtime-safe-to-delete",
     },
     RuleDef {
@@ -1431,7 +1455,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Production Review Required",
         short: "Statically used but never invoked in production",
-        full: "The function is reachable in the module graph (or exercised by tests / untracked call sites) but was not invoked during the observed runtime coverage window. Needs a human look: may be seasonal, error-path only, or legitimately unused.",
+        full: "The function is reachable in the module graph (or called by tests or untracked sites) but was never invoked during the runtime coverage window. Review it manually to check whether it is seasonal, an error path, or unused.",
         docs_path: "rules/runtime-review-required",
     },
     RuleDef {
@@ -1439,7 +1463,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Production Low Traffic",
         short: "Function was invoked below the low-traffic threshold",
-        full: "The function was invoked in production but below the configured `--low-traffic-threshold` fraction of total trace count (spec default 0.1%). Effectively dead for the current period.",
+        full: "The function ran in production, but at a rate below `--low-traffic-threshold` (default 0.1% of total recorded calls), making it a candidate for deprecation or removal.",
         docs_path: "rules/runtime-low-traffic",
     },
     RuleDef {
@@ -1447,7 +1471,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Runtime Coverage Unavailable",
         short: "Runtime coverage could not be resolved for this function",
-        full: "The function could not be matched to a V8-tracked coverage entry. Common causes: the function lives in a worker thread (separate V8 isolate), it is lazy-parsed and never reached the JIT tier, or its source map did not resolve to the expected source path. This is advisory, not a dead-code signal.",
+        full: "The function could not be matched to a V8 runtime coverage entry. Common causes include running in a worker thread (a separate V8 isolate), lazy parsing before JIT compilation, or a source map that did not resolve to this file. Treat this as missing data and do not delete code based on it.",
         docs_path: "rules/runtime-coverage-unavailable",
     },
     RuleDef {
@@ -1455,7 +1479,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Runtime Coverage",
         short: "Runtime coverage gave no verdict for this function",
-        full: "A runtime coverage finding whose verdict no other `runtime-*` rule covers. This is the `unknown` verdict: the runtime data did not lead to a verdict for the function, for example when a newer version of the runtime coverage add-on gives a verdict that this fallow version does not know. Functions with the `active` verdict are not reported.",
+        full: "A runtime coverage finding with an `unknown` verdict that no specific `runtime-*` rule covers. This happens when runtime coverage does not produce a known verdict, such as when a newer coverage collector emits a verdict this version of fallow does not recognize. Functions with an `active` verdict are not reported.",
         docs_path: "rules/runtime-coverage",
     },
     RuleDef {
@@ -1463,7 +1487,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Coverage Intelligence Risky Change",
         short: "Changed hot path combines high CRAP and low test coverage",
-        full: "Coverage intelligence combined change scope, runtime hot-path evidence, low test coverage, and high CRAP into a risky-change finding. Add focused tests or split the change before merging.",
+        full: "A changed function is a hot path in production, has low test coverage, and exceeds the CRAP threshold. Add focused tests or split the change before merging.",
         docs_path: "rules/coverage-intelligence-risky-change",
     },
     RuleDef {
@@ -1471,7 +1495,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Coverage Intelligence Delete",
         short: "Static and runtime evidence indicate code can be deleted",
-        full: "Coverage intelligence combined static unused status, runtime cold evidence, and lack of test reachability into a high-confidence delete recommendation.",
+        full: "Code that is statically unused, never called in runtime coverage, and unreachable from tests, making it a high-confidence deletion candidate.",
         docs_path: "rules/coverage-intelligence-delete",
     },
     RuleDef {
@@ -1479,7 +1503,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Coverage Intelligence Review",
         short: "Cold reachable uncovered code needs owner review",
-        full: "Coverage intelligence found code that is statically reachable but cold in runtime evidence, uncovered by tests, and ownership-risky. Route it to an owner before changing or deleting it.",
+        full: "Code that is statically reachable, never called in runtime coverage, uncovered by tests, and missing an active owner. Assign an owner to review it before modifying or deleting it.",
         docs_path: "rules/coverage-intelligence-review",
     },
     RuleDef {
@@ -1487,7 +1511,7 @@ pub const HEALTH_RULES: &[RuleDef] = &[
         category: "Health",
         name: "Coverage Intelligence Refactor",
         short: "Hot covered code has high CRAP and should be refactored carefully",
-        full: "Coverage intelligence found hot production code that is covered by tests but still has high CRAP. Refactor carefully while preserving behavior.",
+        full: "Hot production code that has test coverage but still exceeds the CRAP threshold. Refactor in small steps while keeping behavior intact.",
         docs_path: "rules/coverage-intelligence-refactor",
     },
 ];
@@ -1498,7 +1522,7 @@ pub const DUPES_RULES: &[RuleDef] = &[RuleDef {
     category: "Duplication",
     name: "Code Duplication",
     short: "Duplicated code block",
-    full: "A block of code that appears in multiple locations with identical or near-identical token sequences. Clone detection compares normalized token sequences. The `duplicates.mode` setting selects the normalization: `strict` and `mild` keep identifiers and literal values, `weak` ignores string values, and `semantic` ignores identifiers, string values and numeric values. The `duplicates.normalization` settings override each of these mode defaults. Duplicated line counts and percentages include every instance, including the first. Overlapping line ranges in the same file count once. Redundant token counts exclude one retained copy per clone group. In `fallow audit`, the `introduced-clone-group` rule sets how a clone group takes part in the verdict: `warn` (the default) gives `warn`, `error` fails the audit, and `off` removes the group from the verdict. Under `--gate new-only`, only a group that the change introduced counts. Under `--gate all`, every clone group in the changed files counts. With `overrides`, the most severe result over the instance files applies. The `duplicates.threshold` gate is independent of the rule.",
+    full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplicates.mode` controls normalization: `strict` and `mild` keep identifiers and literal values, `weak` ignores string values, and `semantic` ignores identifiers, string values and numeric values. Individual `duplicates.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplicates.threshold` gate works independently of this rule.",
     docs_path: "rules/code-duplication",
 }];
 
@@ -1509,7 +1533,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Weakened Tests",
         short: "The change weakens tests or a coverage threshold",
-        full: "`fallow audit` compares the base and head text of each changed file. The `kind` field tells how the change weakened the tests: `skip-only` (a new `.skip`, `.only`, `xit` or `fit` marker), `removed-tests` (fewer test cases in a file, while the total of all changed test files also dropped), `assertion-drop` (fewer `expect`, `assert` or `should` calls in a test file with no test case removed), `coverage-threshold` (a coverage or quality threshold that is less strict), `rule-severity` (a rule severity in the Fallow config that is less strict, such as `error` to `off`, a removed rule whose default is weaker, or a new `overrides` entry that turns a rule off for some paths), or `ignore-pattern` (a new or broader entry in a config key that removes files or findings from the analysis or makes code count as used, or a removed `!` exception of `ignorePatterns` or `ignoreFindings`). The keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplicates.ignore`, `duplicates.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides` and `boundaries.coverage.allowUnmatched`. The evidence names the key. A new entry that a base entry or a built-in default already covers does not report. The config check follows each relative `extends` file, so a change in an extended file or in the `extends` list reports too. A value that an `npm:` package or an `https://` URL can set does not compare, because the audit cannot read it at the base. A `rule-severity` or `ignore-pattern` finding takes the stricter of the base and head `weakened-tests` severity, so a change that turns off `weakened-tests` still reports. A suppression comment in the head config does not hide it, and it has no suppression action. A drop does not report when the lost test lines name code that the change removed, such as a deleted function or a deleted fixture directory: the tests went with that code. A name of a deleted file that a changed file still holds, a name that a deleted file only imports, a directory that still exists, and a reserved word such as `import` do not count. An assertion drop reports only when assertions are at least half of the code lines that the file lost, so a test rewrite that moves setup checks into a helper does not report. The finding is a fact about the change, not a proof that coverage dropped. Defaults to `warn`.",
+        full: "`fallow audit` compares the base and head versions of each changed file and reports how tests or gates were weakened in `kind`: `skip-only` (a new `.skip`, `.only`, `xit`, or `fit`), `removed-tests` (fewer test cases in a file when the total across changed test files also dropped), `assertion-drop` (fewer `expect`, `assert`, or `should` calls in a test file with no test case removed), `coverage-threshold` (a looser coverage or quality threshold), `rule-severity` (a weaker rule severity in the fallow config file, such as `error` to `off`, a removed rule with a weaker default, or a new `overrides` entry disabling a rule for some paths), or `ignore-pattern` (a new or broader ignore entry, or a removed `!` negation in `ignorePatterns` or `ignoreFindings`). Tracked config keys are `ignorePatterns`, `ignoreFindings`, `production.ignore`, `health.ignore`, `duplicates.ignore`, `duplicates.ignoredClones`, `entry`, `supportEntry`, `dynamicallyLoaded`, `publicPackages`, `usedClassMembers`, `ignoreDependencies`, `ignoreBinaries`, `ignoreUnresolvedImports`, `ignoreExports`, `ignoreCatalogReferences`, `ignoreDependencyOverrides`, and `boundaries.coverage.allowUnmatched`. Entries already covered by the base config file or built-in defaults are skipped. Config checks follow relative `extends` files (skipping `npm:` packages and `https://` URLs that cannot be read at the base commit). For `rule-severity` and `ignore-pattern`, fallow applies the stricter of the base and head `weakened-tests` severities and ignores suppression comments in the head config file, so disabling the rule in the same diff still triggers it. Removed tests or assertions are skipped when the deleted lines reference symbols or fixture directories removed in the same diff (excluding names still defined in changed files, names only imported by deleted files, existing directories, and reserved words like `import`). An assertion drop triggers only when assertions make up at least half of the removed code lines, avoiding noise when setup moves into a helper. Defaults to `warn`.",
         docs_path: "rules/weakened-tests",
     },
     RuleDef {
@@ -1517,7 +1541,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Added Suppressions",
         short: "The change adds a suppression comment",
-        full: "`fallow audit` reports a comment line that the change adds with a lint, type-check, coverage or Fallow suppression: `eslint-disable`, `oxlint-disable`, `biome-ignore`, `deno-lint-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `istanbul ignore`, `c8 ignore`, `v8 ignore`, `fallow-override-threshold-next-line` or `fallow-ignore`. A moved comment is not added. A `fallow-ignore` comment that names only diff-risk rules does not count. Files below a fixture or generated directory (`fixture`, `fixtures`, `__fixtures__`, `__snapshots__`, `generated`, `__generated__`) do not report, because a tool writes them or a test reads them as data. Defaults to `warn`.",
+        full: "`fallow audit` flags newly added lint, type-check, coverage, or fallow suppression comments: `eslint-disable`, `oxlint-disable`, `biome-ignore`, `deno-lint-ignore`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `istanbul ignore`, `c8 ignore`, `v8 ignore`, `fallow-override-threshold-next-line`, or `fallow-ignore`. Comments that merely moved within a file and `fallow-ignore` comments targeting only diff-risk rules are skipped. Files under fixture or generated directories (`fixture`, `fixtures`, `__fixtures__`, `__snapshots__`, `generated`, `__generated__`) are excluded. Defaults to `warn`.",
         docs_path: "rules/added-suppression",
     },
     RuleDef {
@@ -1525,7 +1549,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Test-Only Branches",
         short: "The change adds a test-environment branch to source code",
-        full: "`fallow audit` reports a line that the change adds to a non-test source file and that checks the test environment: `process.env.NODE_ENV` compared with `'test'`, `process.env.VITEST` or `process.env.JEST_WORKER_ID`. Such a branch lets the tests take a path that production does not take. A Vitest in-source test block (`if (import.meta.vitest)`) is test code and is not reported. Tool config files are skipped. A check that only keeps `console` output quiet in tests (`if (process.env.NODE_ENV !== 'test') console.warn(...)`), and a check that picks an env file (`'.env.test'`), do not report. Defaults to `warn`.",
+        full: "`fallow audit` flags lines added to non-test source files that branch on the test environment (`process.env.NODE_ENV` compared against `'test'`, `process.env.VITEST`, or `process.env.JEST_WORKER_ID`), letting tests execute code paths that production never runs. Vitest in-source test blocks (`if (import.meta.vitest)`), tool config files, checks that only silence `console` calls in tests (`if (process.env.NODE_ENV !== 'test') console.warn(...)`), and env-file selection (`'.env.test'`) are skipped. Defaults to `warn`.",
         docs_path: "rules/test-only-branch",
     },
     RuleDef {
@@ -1533,7 +1557,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Diverged Clone Siblings",
         short: "The change edits one copy of duplicated code but not its siblings",
-        full: "`fallow audit` reports a base clone group where the change edited exactly one copy, the edit broke the clone, and every other copy kept its text. The siblings can need the same change. A cosmetic edit that keeps the clone, a removed copy, a change that edits every copy, and an edit to a test or story copy do not report. Needs the base snapshot of `--gate new-only`. Opt-in: defaults to `off`, because copies often differ on purpose, for example an input and an output type, or a legacy copy. Set it to `warn` or `error` to review every diverged copy.",
+        full: "`fallow audit` flags a base clone group when a change edits only one instance, breaking its match with the group while every sibling instance stays unchanged. Cosmetic edits that preserve the clone group, deleted instances, changes touching all instances, and edits in test or story files are skipped. Requires the base comparison of `--gate new-only`. Opt-in (defaults to `off`) because instances often diverge intentionally, such as separate input and output types or legacy code; set to `warn` or `error` to review every diverged instance.",
         docs_path: "rules/diverged-clone-sibling",
     },
     RuleDef {
@@ -1541,7 +1565,7 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         category: "Audit",
         name: "Added Dependencies",
         short: "The change adds a dependency",
-        full: "`fallow audit` reports a dependency that the change adds to a `package.json`. A new dependency is often correct, so the rule defaults to `off`. Set it to `warn` or `error` to review every new package. An invented package name already fails as an unresolved import or an unlisted dependency.",
+        full: "`fallow audit` flags dependencies added to `package.json` in the change. Defaults to `off` because new dependencies are often intentional; set to `warn` or `error` to review every newly added package. Non-existent package names are already caught as unresolved imports or unlisted dependencies.",
         docs_path: "rules/added-dependency",
     },
 ];
@@ -1553,7 +1577,7 @@ pub const FLAGS_RULES: &[RuleDef] = &[
         category: "Flags",
         name: "Feature Flags",
         short: "Detected feature flag pattern",
-        full: "A feature flag pattern detected by `fallow flags`: environment-variable checks, flag SDK calls (LaunchDarkly, Unleash, and similar), or config-object lookups. Long-lived flags accumulate dead branches; review old flags for retirement and pair with dead-code analysis to find branches that can no longer execute.",
+        full: "A feature flag detected by `fallow flags`, including environment-variable checks, flag SDK calls (such as LaunchDarkly or Unleash), and config-object lookups. Long-lived flags accumulate dead branches; review old flags for retirement and combine with dead-code analysis to find unreachable branches.",
         docs_path: "rules/feature-flag",
     },
     RuleDef {
@@ -1561,7 +1585,7 @@ pub const FLAGS_RULES: &[RuleDef] = &[
         category: "Flags",
         name: "Flag Retirement Candidate",
         short: "Feature flag is a retirement candidate",
-        full: "A feature flag that `fallow flags --retirement` lists with at least one retirement reason: one read site, reads only in tests, a literal constant, identical or empty guard branches, guarded dead code, a definition that no code reads, or a vendor state from `--flag-state` (rolled out, archived, missing in the vendor export, or in the export only). The report is advisory. A person decides to remove the flag; Fallow does not remove code.",
+        full: "A feature flag flagged by `fallow flags --retirement` for at least one reason: a single read site, reads only in tests, a literal constant value, identical or empty guard branches, guarded dead code, an unread definition, or a vendor state from `--flag-state` (rolled out, archived, missing from the vendor export, or present only in the export). Removing a flag is always a manual decision; fallow does not delete flag code automatically.",
         docs_path: "rules/flag-retirement-candidate",
     },
 ];
@@ -1572,7 +1596,7 @@ pub const MUTATION_RULES: &[RuleDef] = &[RuleDef {
     category: "Tests",
     name: "Survived Mutants",
     short: "A small code change made no test fail",
-    full: "`fallow mutation` makes one small change to the code, such as `>=` to `>`, and runs the tests that reach the changed line. A survived mutant is a change that made no test fail, so the tests do not check that behavior. The CI integrations report a survived mutant on a changed line as a warning finding (CodeClimate severity `minor`). The finding names the operator, the function and the mutant id, and never the source text. A mutant that no test reaches (`no_coverage`) is not a finding. No `rules.*` key gates the finding: the mutation score gate (`--min-score` or `mutation.minScore`) decides the exit code.",
+    full: "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`); no `rules.*` key applies.",
     docs_path: "rules/mutation-survived",
 }];
 
@@ -1585,11 +1609,11 @@ macro_rules! security_catalogue_rule {
             short: concat!("Catalogue security candidate for CWE-", $cwe),
             full: concat!(
                 $name,
-                " is a data-driven `fallow security` tainted-sink catalogue category with CWE-",
-                $cwe,
-                " metadata. fallow reports it as an unverified candidate when a captured sink shape matches this category. Use it to understand or filter `security/",
+                " (`security/",
                 $id,
-                "` findings, then inspect the trace, source, sink, sanitization, and application context before treating it as exploitable."
+                "`, CWE-",
+                $cwe,
+                ") is a `fallow security` tainted-sink category. fallow reports an unverified candidate whenever a matched sink fits this pattern. Inspect the trace, source, sink, sanitization, and application context before treating a finding as exploitable."
             ),
             docs_path: concat!("rules/", $id),
         }
@@ -1604,7 +1628,7 @@ pub const SECURITY_RULES: &[RuleDef] = &[
         category: "Security",
         name: "Tainted Sink Candidates",
         short: "Syntactic security sink candidates require verification",
-        full: "The `tainted-sink` family covers data-driven `fallow security` catalogue categories. These findings are unverified candidates, not confirmed vulnerabilities. fallow can connect known source signals to captured sink shapes and add CWE metadata, but it does not prove attacker control, missing sanitization, exploitability, or business impact.",
+        full: "Covers all `fallow security` tainted-sink categories. Findings are unverified candidates that link known input sources to matched sinks with CWE metadata; they do not prove attacker control, missing sanitization, or exploitability.",
         docs_path: "rules/tainted-sink",
     },
     RuleDef {
@@ -1612,7 +1636,7 @@ pub const SECURITY_RULES: &[RuleDef] = &[
         category: "Security",
         name: "Client-server Secret Leak Candidates",
         short: "Client-bound code reaches a non-public env read",
-        full: "`client-server-leak` reports a candidate when a `use client` module can transitively reach a static non-public `process.env` or `import.meta.env` read. Public-by-convention env prefixes are treated as public. The finding is advisory and still needs bundle, framework, and runtime verification before treating it as a real exposure.",
+        full: "Reports when a `\"use client\"` module can transitively reach a static non-public `process.env` or `import.meta.env` read. Variables with framework-public prefixes are skipped. Verify the final bundle and runtime behavior before treating a finding as a real leak.",
         docs_path: "rules/client-server-leak",
     },
     RuleDef {
@@ -1620,7 +1644,7 @@ pub const SECURITY_RULES: &[RuleDef] = &[
         category: "Security",
         name: "Hardcoded Secret Candidates",
         short: "Provider-prefixed or contextual secret literals require verification",
-        full: "`hardcoded-secret` reports opt-in candidates for provider-prefixed or contextual secret-shaped literals. The category is include-required and only runs when listed in `security.categories.include`. It avoids raw entropy alone, but every result still requires review, secret rotation decisions, and context before acting.",
+        full: "Opt-in detection for provider-prefixed or contextually named secret literals. Runs only when explicitly listed in `security.categories.include`. Matching does not rely on raw entropy alone, but every finding still needs manual review before rotating credentials.",
         docs_path: "rules/hardcoded-secret",
     },
     security_catalogue_rule!("dangerous-html", "Dangerous HTML sink", "79"),

@@ -36,8 +36,8 @@ impl Plugin for OpenCodePlugin {
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         deps.iter()
             .any(|dep| ENABLERS.iter().any(|enabler| dep.starts_with(enabler)))
-            || root.join("opencode.json").is_file()
-            || root.join(".opencode").is_dir()
+            || crate::discover::project_read::is_probed_file(&root.join("opencode.json"))
+            || crate::discover::project_read::is_probed_dir(&root.join(".opencode"))
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

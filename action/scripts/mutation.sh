@@ -82,6 +82,25 @@ has_mutation_command() {
   grep -q 'fallow mutation' <<< "$help"
 }
 
+# True when the CLI has the `--reach-selection` flag of `fallow mutation`.
+has_reach_selection_flag() {
+  local help
+  # Capture first: `grep -q` can close the pipe early, and with pipefail the
+  # SIGPIPE of the writer reads as no match.
+  help=$(fallow mutation --help 2> /dev/null) || return 1
+  grep -q -- '--reach-selection' <<< "$help"
+}
+
+# The reach selection keeps its record in the cache. A fork pull request
+# restores the cache but never saves it, so it would pay for the record on
+# each run and never use it. The selection is then off. A CLI without the
+# flag has no selection by default.
+select_reach_selection() {
+  if is_fork_pr && has_reach_selection_flag; then
+    export FALLOW_MUTATION_REACH_SELECTION=off
+  fi
+}
+
 # Writes the result files of a CLI without the mutation command: a tool
 # failure with a fixed-text error envelope that names the version.
 write_missing_command_result() {
@@ -131,7 +150,10 @@ run_step() {
     write_missing_command_result "$out"
     rc=2
   else
-    [ -n "$FALLOW_MUTATION_REFUSE_REASON" ] || select_changed_scope
+    if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ]; then
+      select_changed_scope
+      select_reach_selection
+    fi
     fallow_mutation_main || rc=$?
   fi
 
@@ -178,7 +200,10 @@ run_step() {
 test_step() {
   FALLOW_MUTATION_REFUSE_REASON=$(event_refusal_reason)
   export FALLOW_MUTATION_REFUSE_REASON
-  [ -n "$FALLOW_MUTATION_REFUSE_REASON" ] || select_changed_scope
+  if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ]; then
+    select_changed_scope
+    select_reach_selection
+  fi
   local rc=0
   fallow_mutation_test_command || rc=$?
   if [ "$rc" -ne 0 ]; then

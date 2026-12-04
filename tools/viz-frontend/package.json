@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "rolldown -c rolldown.config.mjs && node build-css.mjs && cp src/shell.html ../crates/cli/viz-assets/shell.html",
+    "build": "rolldown -c rolldown.config.mjs && node build-css.mjs && cp src/shell.html ../../crates/cli/viz-assets/shell.html",
     "lint": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -22,6 +22,6 @@
     "@types/d3-zoom": "^3.0.9",
     "rolldown": "1.3.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }

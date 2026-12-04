@@ -3,6 +3,7 @@
 //! records during the walk.
 
 use super::*;
+use fallow_types::extract::SanitizerScope;
 
 impl ModuleInfoExtractor {
     /// Record a same-file function whose body returns `new Class()` so a later
@@ -888,7 +889,13 @@ impl ModuleInfoExtractor {
             // direct source read seeds hop 1 first, so the dedup min-merge in
             // `push_tainted_binding` keeps the direct depth.
             self.record_chained_tainted_binding(id.name.as_str(), init);
-            let sanitizer_scope = self.sanitizer_scope_for_expr(init);
+            // Only a `const` keeps its literal path prefix: a reassignment of a
+            // `let` can replace the whole target.
+            let sanitizer_scope = self.sanitizer_scope_for_expr(init).or_else(|| {
+                (decl.kind == VariableDeclarationKind::Const
+                    && has_literal_same_origin_path_prefix(init, self))
+                .then_some(SanitizerScope::SameOriginPath)
+            });
             self.record_sanitizer_binding(id.name.as_str(), sanitizer_scope);
             let allowlist = decl.kind == VariableDeclarationKind::Const
                 && is_literal_string_allowlist_expr(init);

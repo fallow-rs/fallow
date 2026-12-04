@@ -77,6 +77,7 @@ use member_detectors::run_member_detectors;
 #[cfg(test)]
 mod test_support;
 
+pub(crate) use jsx_runtime_credits::push_jsx_runtime_trace_credits;
 pub use predicates::is_builtin_module;
 pub(crate) use predicates::is_implicit_dependency;
 #[cfg(test)]

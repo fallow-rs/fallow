@@ -54,8 +54,8 @@ impl Plugin for SupabasePlugin {
     /// `supabase/functions/` directory are the robust activation signals.
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         deps.iter().any(|dep| dep == "supabase")
-            || root.join("supabase/config.toml").is_file()
-            || root.join("supabase/functions").is_dir()
+            || crate::discover::project_read::is_probed_file(&root.join("supabase/config.toml"))
+            || crate::discover::project_read::is_probed_dir(&root.join("supabase/functions"))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {

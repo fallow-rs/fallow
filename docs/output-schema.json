@@ -3189,7 +3189,7 @@
           "items": {
             "$ref": "#/definitions/MirroredDirectory"
           },
-          "description": "Detected mirrored directory trees (directories with many identical files)."
+          "description": "Directory pairs whose same-named files are mostly copies."
         },
         "range_marker_problems": {
           "type": "array",
@@ -7297,11 +7297,11 @@
           "items": {
             "type": "string"
           },
-          "description": "Filenames shared between the two directories."
+          "description": "Names of the files that are mostly copies in both directories."
         },
         "total_lines": {
           "type": "integer",
-          "description": "Total duplicated lines across all shared files."
+          "description": "Total duplicated lines across the shared files."
         }
       },
       "required": [
@@ -7310,7 +7310,7 @@
         "shared_files",
         "total_lines"
       ],
-      "description": "A detected mirrored directory pattern: two directory prefixes that contain\nidentical files (e.g., `src/` and `deno/lib/`)."
+      "description": "A mirrored directory pair: two directories with at least 3 same-named\nfiles that are mostly copies of each other (e.g., `src/` and `deno/lib/`).\nA file counts when duplicated code covers at least 80% of its code lines\nin both directories. `fallow explain mirrored-directory` describes the check."
     },
     "VitalSignsCounts": {
       "type": "object",
@@ -9317,15 +9317,15 @@
         {
           "type": "string",
           "const": "new-only",
-          "description": "Fail only on findings the current changeset introduced, determined by\na base-snapshot attribution pass. An unused file or unused export\noutside the changed files counts when the base does not report it.\nThe default."
+          "description": "Fail only on findings introduced by the current change, determined by comparing against a base snapshot (default). Unused files or exports outside the changed files still count if the base snapshot did not report them."
         },
         {
           "type": "string",
           "const": "all",
-          "description": "Fail on every finding in changed files, skipping the attribution pass."
+          "description": "Fail on every finding in changed files and skip the base-snapshot comparison."
         }
       ],
-      "description": "Value of `audit.gate`: which findings drive the `fallow audit` verdict."
+      "description": "Value of `audit.gate`: which findings determine the `fallow audit` verdict."
     },
     "CoverageSetupSchemaVersion": {
       "oneOf": [
@@ -16999,20 +16999,20 @@
         {
           "type": "string",
           "const": "error",
-          "description": "Report and set a non-zero exit code."
+          "description": "Report findings and exit with a non-zero code."
         },
         {
           "type": "string",
           "const": "warn",
-          "description": "Report without an effect on the exit code."
+          "description": "Report findings without changing the exit code."
         },
         {
           "type": "string",
           "const": "off",
-          "description": "Do not detect or report."
+          "description": "Disable detection and reporting."
         }
       ],
-      "description": "Severity level for rules.\n\nControls whether an issue type sets a non-zero exit code (`error`), is\nreported without an effect on the exit code (`warn`), or is suppressed\nentirely (`off`). `--fail-on-issues` promotes `warn` to `error`. The\ndead-code count gate of the GitHub Action counts `warn` findings unless its\n`fail-on-issues` input is `false`."
+      "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`."
     },
     "SecuritySummaryOutput": {
       "type": "object",
@@ -31922,7 +31922,7 @@
       "properties": {
         "reason": {
           "type": "string",
-          "description": "The evidence: `plugin-config` when the plugin that declares the\ndependency found its own config file, `plugin-reference` when a\npackage.json script, a CI workflow or a git hook runs one of that\nplugin's packages, `plugin-dependency` when a manifest lists the\ntooling of an active plugin in `dependencies`, `implicit-dependency`\nfor a name such as `react-dom` or an `@types/` package that the check\nnever reports in `dependencies` or `optionalDependencies`,\n`ambient-types` for a type package that declares globals,\n`types-target` when the project declares or imports the\npackage that a `@types/` package types, `types-config` when a config\nfile, such as a tsconfig `types` entry, names the type package,\n`known-tooling` for a library from the tooling catalogue,\n`known-tooling-config` when a command-line tool from the catalogue has\nits own config file, `own-peer` when the same manifest lists the\ndevDependency in `peerDependencies`, and `virtual-module-import` when\na source file imports a virtual module that the package provides, such\nas the SvelteKit `$app/state`. The set is open."
+          "description": "The evidence: `plugin-config` when the plugin that declares the\ndependency found its own config file, `plugin-reference` when a\npackage.json script, a CI workflow or a git hook runs one of that\nplugin's packages, `plugin-dependency` when a manifest lists the\ntooling of an active plugin in `dependencies`, `implicit-dependency`\nfor a name such as `react-dom` or an `@types/` package that the check\nnever reports in `dependencies` or `optionalDependencies`,\n`ambient-types` for a type package that declares globals,\n`types-target` when the project declares or imports the\npackage that a `@types/` package types, `types-config` when a config\nfile, such as a tsconfig `types` entry, names the type package,\n`known-tooling` for a library from the tooling catalogue,\n`known-tooling-config` when a command-line tool from the catalogue has\nits own config file, `own-peer` when the same manifest lists the\ndevDependency in `peerDependencies`, `virtual-module-import` when\na source file imports a virtual module that the package provides, such\nas the SvelteKit `$app/state`, and `jsx-runtime` when a file with JSX\nand no runtime pragma uses the automatic JSX runtime. The set is open."
         },
         "plugin": {
           "type": [
@@ -31936,14 +31936,14 @@
             "string",
             "null"
           ],
-          "description": "The config file found, relative to the project root, for\n`plugin-config` and `known-tooling-config`. A `package.json` path when\nthe config is a package.json key. For `own-peer`, the manifest that\nlists the dependency. For `plugin-dependency`, the first manifest,\nroot first, that lists the dependency in `dependencies`. For\n`implicit-dependency`, the first manifest, root first, that lists it\nin `dependencies` or `optionalDependencies`. For\n`virtual-module-import`, the first source file in path order that\nimports one of the virtual modules."
+          "description": "The config file found, relative to the project root, for\n`plugin-config` and `known-tooling-config`. A `package.json` path when\nthe config is a package.json key. For `own-peer`, the manifest that\nlists the dependency. For `plugin-dependency`, the first manifest,\nroot first, that lists the dependency in `dependencies`. For\n`implicit-dependency`, the first manifest, root first, that lists it\nin `dependencies` or `optionalDependencies`. For\n`virtual-module-import`, the first source file in path order that\nimports one of the virtual modules. For `jsx-runtime`, the config or\nmanifest file that selects the automatic JSX runtime."
         },
         "reference": {
           "type": [
             "string",
             "null"
           ],
-          "description": "The package that a script, CI workflow or git hook runs, for\n`plugin-reference`, or the package that a `@types/` package types,\nfor `types-target`. For `virtual-module-import`, the imported\nspecifier."
+          "description": "The package that a script, CI workflow or git hook runs, for\n`plugin-reference`, or the package that a `@types/` package types,\nfor `types-target`. For `virtual-module-import`, the imported\nspecifier. For `jsx-runtime`, the first JSX file in path order that\nuses the automatic runtime."
         }
       },
       "required": [
@@ -34670,6 +34670,23 @@
           ],
           "description": "The 1-based first line of the enclosing function."
         },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
         "rank": {
           "type": [
             "integer",
@@ -35250,6 +35267,23 @@
           ],
           "description": "The 1-based first line of the enclosing function."
         },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
         "rank": {
           "type": [
             "integer",
@@ -35451,6 +35485,23 @@
             "null"
           ],
           "description": "The 1-based last line. `null` for code outside each function."
+        },
+        "span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the function in the original file. Two functions\ncan share the file, the name and the first line, for example two\ncallbacks on one line. The span tells them apart: it equals the\n`function_span` of each mutant of the entry. Absent for code outside\neach function, and in a report that an older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "in_diff": {
           "type": "boolean",
@@ -35868,6 +35919,23 @@
             "null"
           ],
           "description": "The 1-based first line of the enclosing function."
+        },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "rank": {
           "type": [
@@ -36472,20 +36540,20 @@
         {
           "type": "string",
           "const": "warn",
-          "description": "A worsened finding makes the verdict at least `warn` and does not fail\nthe run. The default."
+          "description": "Set the verdict to at least `warn` without failing the run (default)."
         },
         {
           "type": "string",
           "const": "error",
-          "description": "A worsened finding counts like an introduced finding."
+          "description": "Treat worsened findings like introduced findings."
         },
         {
           "type": "string",
           "const": "off",
-          "description": "Growth only in metrics that the finding does not exceed stays\ninherited. Growth of an exceeded metric stays worsened and gives at\nleast `warn`."
+          "description": "Keep growth in non-exceeded metrics inherited, while growth in an already exceeded metric still produces at least `warn`."
         }
       ],
-      "description": "Value of `audit.worsened`: how a worsened complexity finding affects the\n`fallow audit` verdict."
+      "description": "Value of `audit.worsened`: how a worsened complexity finding affects the `fallow audit` verdict."
     },
     "AuditFindingAttribution": {
       "oneOf": [
@@ -36631,15 +36699,15 @@
         {
           "type": "string",
           "const": "standard",
-          "description": "Count every decision point, `&&`, `||`, and `??` operator (`McCabe`)."
+          "description": "Count every decision point, including `&&`, `||`, and `??` operators\n(standard McCabe count)."
         },
         {
           "type": "string",
           "const": "literal-membership",
-          "description": "Count a literal membership chain as one predicate. A chain such as\n`kind === \"a\" || kind === \"b\" || kind === \"c\"` adds no cyclomatic\nincrements for its `||` operators. Only strict equality checks of one\nidentifier against string, number, bigint, boolean, or `null` literals\nqualify. Member access, calls, mixed operators, and different operands\nkeep the standard count."
+          "description": "Count a literal membership chain as a single predicate.\n\nChains like `kind === \"a\" || kind === \"b\" || kind === \"c\"` do not add\ncyclomatic increments for their `||` operators. Only strict equality\nchecks comparing one identifier against string, number, bigint, boolean,\nor `null` literals qualify. Member accesses, calls, mixed operators, and\ncomparisons on different operands use the standard count."
         }
       ],
-      "description": "How `fallow health` counts cyclomatic complexity for its gates.\n\nThe policy changes the cyclomatic value that the `maxCyclomatic` gate reads\nand the cyclomatic value in every CRAP score. It does not change the health\nscore, the complexity density, or the hotspot ranking: those keep the\nstandard count so that grades stay comparable across projects."
+      "description": "How `fallow health` counts cyclomatic complexity for its gates.\n\nApplies to the `maxCyclomatic` gate and to CRAP scores. The health score,\ncomplexity density, and hotspot ranking always use the standard count so\ngrades stay comparable across projects."
     },
     "MutationResumeOutput": {
       "type": "object",
@@ -41288,12 +41356,16 @@
           "description": "The mode of the run. In a `check` run, the dry run ran each test\nfile, and `violations` compares the covering tests with the dropped\nfiles.",
           "$ref": "#/definitions/MutationReachSelectionMode"
         },
+        "source": {
+          "description": "Where the mode comes from: `flag` (`--reach-selection` or a\nprogrammatic option), `config` (`mutation.reachSelection`) or\n`default` (neither is set).",
+          "$ref": "#/definitions/MutationReachSelectionSource"
+        },
         "disabled": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the run did not select by reach, when it did not:\n`kill-matrix-targets` (a target needs the dry run of its file) or\n`runner-shares-modules` (the workers of the runner keep the modules\nof one test file for the next one, for example Vitest with\n`isolate: false`, so no record is complete)."
+          "description": "Why the run did not select by reach, when it did not:\n`kill-matrix-targets` (a target needs the dry run of its file) or\n`runner-shares-modules` (the workers of the runner keep the modules\nof one test file for the next one, for example Vitest with\n`isolate: false`, so no record is complete). With source `default`,\nonly `runner-shares-modules` occurs, on the run that learns it."
         },
         "dropped": {
           "type": "integer",
@@ -41338,6 +41410,7 @@
       },
       "required": [
         "mode",
+        "source",
         "dropped",
         "dropped_files",
         "kept",
@@ -41647,6 +41720,26 @@
         "status_code_return"
       ],
       "description": "A function that exists on head, is reached from the function of a cleared\nfinding, and has a name that no function of the file had on base."
+    },
+    "MutationReachSelectionSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "flag",
+          "description": "`--reach-selection`, or the option of a programmatic caller."
+        },
+        {
+          "type": "string",
+          "const": "config",
+          "description": "The `mutation.reachSelection` config key."
+        },
+        {
+          "type": "string",
+          "const": "default",
+          "description": "Neither the flag nor the config key is set."
+        }
+      ],
+      "description": "Where the mode of the reach selection comes from."
     }
   }
 }

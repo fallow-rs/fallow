@@ -150,7 +150,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: npm
-    directory: /viz-frontend
+    directory: /tools/viz-frontend
     schedule:
       interval: weekly
     cooldown:

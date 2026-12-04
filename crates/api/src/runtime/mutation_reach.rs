@@ -1,22 +1,29 @@
 //! The reach selection of a `fallow mutation` run: the probed run files, the
 //! scheduler config, and the report part (see `dry_run_cache::reach`).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use fallow_config::MutationRunner;
 use fallow_engine::mutation::MutationPlan;
 use fallow_output::{
     MutationKeptByOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
-    MutationReachViolation,
+    MutationReachSelectionSource, MutationReachViolation,
 };
 use rustc_hash::FxHashSet;
 
-use crate::mutation::ReachSelectionMode;
-use crate::mutation::dry_run_cache::{DryRunCache, ReachFacts};
+use fallow_engine::session::AnalysisSession;
+
+use super::mutation_runner_options::{runner_config, runner_projects};
+use crate::analysis_context::ProgrammaticAnalysisContext;
+use crate::mutation::dry_run_cache::{DryRunCache, ReachFacts, shares_modules, shares_modules_key};
 use crate::mutation::run_dir::RunFile;
+use crate::mutation::runner_select::Runner;
 use crate::mutation::scheduler::{
     KeptBy, ReachConfig, ReachLookup, ScheduleIssue, ScheduleOutcome,
 };
+use crate::mutation::{MutationRunOptions, ReachSelectionMode, ReachSelectionSource};
 
 /// The most entries of `kept_by` in the report.
 const MAX_KEPT_BY: usize = 50;
@@ -52,10 +59,96 @@ pub(super) fn run_files(plan: &MutationPlan) -> Vec<RunFile<'_>> {
     files
 }
 
-/// True when the run selects by reach. The selection needs the dry-run
-/// cache, and a kill matrix target needs a dry run of each target file.
-pub(super) fn enabled(mode: ReachSelectionMode, no_cache: bool, targets: bool) -> bool {
-    mode != ReachSelectionMode::Off && !no_cache && !targets
+/// True when the plan of the run may need probes. The selection needs the
+/// dry-run cache, and a kill matrix target needs a dry run of each target
+/// file. The default mode applies to Vitest only, so a configured runner
+/// other than Vitest needs no probes. With `auto`, the runner is known only
+/// after the first plan, and [`keeps_probes`] decides before the probe step.
+pub(super) fn enabled(options: &MutationRunOptions, configured: MutationRunner) -> bool {
+    options.reach_selection != ReachSelectionMode::Off
+        && !options.analysis.no_cache
+        && options.kill_matrix_targets.is_empty()
+        && (options.reach_selection_source != ReachSelectionSource::Default
+            || matches!(configured, MutationRunner::Auto | MutationRunner::Vitest))
+}
+
+/// True when the default mode gives way to the facts of a test run at the
+/// commit of `root`. The facts replace the dry run, so the selection has
+/// nothing to narrow, and the probes would only cost time.
+pub(super) fn yields_to_test_run(
+    options: &MutationRunOptions,
+    cache_dir: &Path,
+    root: &Path,
+) -> bool {
+    options.reach_selection_source == ReachSelectionSource::Default
+        && super::mutation_test_run_facts::planned_at_head(&cache_dir.join("mutation"), root)
+}
+
+/// True when the default mode covers a run of `runner`: the evidence that
+/// the selection is sound exists for Vitest only.
+fn default_covers(options: &MutationRunOptions, runner: Runner) -> bool {
+    options.reach_selection_source == ReachSelectionSource::Default && runner == Runner::Vitest
+}
+
+/// True when a plan that asked for probes keeps them, once the runner is
+/// known. An explicit mode keeps them for each runner. The default mode
+/// keeps them for Vitest, unless an earlier run learned that the workers of
+/// this project keep the modules of one test file for the next one
+/// (`shares_modules`): no record of such a project is complete.
+pub(super) fn keeps_probes(
+    options: &MutationRunOptions,
+    runner: Runner,
+    shares_modules: impl FnOnce() -> bool,
+) -> bool {
+    options.reach_selection_source != ReachSelectionSource::Default
+        || default_covers(options, runner) && !shares_modules()
+}
+
+/// The probe choice of a plan of `runner`, when the request asked for
+/// probes (`requested`), and the [`shares_modules_key`] that a default mode
+/// run of Vitest reads to make the choice.
+pub(super) fn plan_probes(
+    requested: bool,
+    options: &MutationRunOptions,
+    runner: Runner,
+    context: (&AnalysisSession, (&ProgrammaticAnalysisContext, &Path)),
+    plan: &MutationPlan,
+) -> (bool, Option<String>) {
+    let (session, (resolved, cache_dir)) = context;
+    let mut key = None;
+    let probes = requested
+        && keeps_probes(options, runner, || {
+            let shares = shares_key(options, session, (resolved, cache_dir), plan);
+            let known = shares_modules(&cache_dir.join("mutation"), &shares);
+            key = Some(shares);
+            known
+        });
+    (probes, key)
+}
+
+/// The [`shares_modules_key`] of a Vitest run of `plan`. An invalid runner
+/// config or project selection fails the run after the plan, so the key
+/// leaves them out here.
+pub(super) fn shares_key(
+    options: &MutationRunOptions,
+    session: &AnalysisSession,
+    (resolved, cache_dir): (&ProgrammaticAnalysisContext, &Path),
+    plan: &MutationPlan,
+) -> String {
+    let root = resolved.root();
+    let mut config_files = plan.config_support_files.clone();
+    if let Ok(Some(selected)) = runner_config(options, session, root, Runner::Vitest)
+        && !config_files.contains(&selected)
+    {
+        config_files.push(selected);
+    }
+    let projects = runner_projects(options, session, Runner::Vitest).unwrap_or_default();
+    shares_modules_key(
+        &cache_dir.join("mutation"),
+        root,
+        Runner::Vitest.name(),
+        (config_files, projects),
+    )
 }
 
 /// The dry-run cache with the reach facts of `plan`, when the run selects by
@@ -94,15 +187,33 @@ pub(super) fn schedule_config(
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ReachRequest {
     pub mode: ReachSelectionMode,
+    pub source: ReachSelectionSource,
     pub disabled: Option<&'static str>,
 }
 
 impl ReachRequest {
-    pub(super) fn new(mode: ReachSelectionMode, targets: bool) -> Self {
+    /// The request of a run. In the default mode, a run that the default
+    /// does not cover gives no report part, as a run with `off`.
+    pub(super) fn new(options: &MutationRunOptions) -> Self {
+        let mode = options.reach_selection;
+        let explicit = options.reach_selection_source != ReachSelectionSource::Default;
+        let disabled = (mode != ReachSelectionMode::Off
+            && explicit
+            && !options.kill_matrix_targets.is_empty())
+        .then_some("kill-matrix-targets");
         Self {
             mode,
-            disabled: (mode != ReachSelectionMode::Off && targets).then_some("kill-matrix-targets"),
+            source: options.reach_selection_source,
+            disabled,
         }
+    }
+}
+
+const fn source_output(source: ReachSelectionSource) -> MutationReachSelectionSource {
+    match source {
+        ReachSelectionSource::Flag => MutationReachSelectionSource::Flag,
+        ReachSelectionSource::Config => MutationReachSelectionSource::Config,
+        ReachSelectionSource::Default => MutationReachSelectionSource::Default,
     }
 }
 
@@ -119,9 +230,11 @@ pub(super) fn finish(
         ReachSelectionMode::On => MutationReachSelectionMode::On,
         ReachSelectionMode::Check => MutationReachSelectionMode::Check,
     };
+    let source = source_output(request.source);
     let Some(reach) = outcome.reach.as_ref() else {
         return request.disabled.map(|reason| MutationReachSelectionOutput {
             mode,
+            source,
             disabled: Some(reason.to_owned()),
             dropped: 0,
             dropped_files: Vec::new(),
@@ -144,6 +257,7 @@ pub(super) fn finish(
     let (kept_by, kept_by_omitted) = kept_by_output(&reach.selection.kept_by);
     let output = MutationReachSelectionOutput {
         mode,
+        source,
         disabled: reach.selection.disabled.map(str::to_owned),
         dropped: reach.selection.dropped.len(),
         dropped_files: reach.selection.dropped.clone(),
@@ -259,3 +373,26 @@ mod kept_by_tests {
         assert_eq!(kept_by_output(&kept_by[..3]).1, 0);
     }
 }
+
+/// The test files whose static reach holds each instrumented source file of
+/// `plan`.
+pub(super) fn reaching_test_files(plan: &MutationPlan) -> BTreeMap<String, Vec<String>> {
+    let sources: FxHashSet<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
+    let mut reaching: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (test_file, reach) in &plan.test_file_reach {
+        let paths = reach
+            .iter()
+            .filter_map(|&index| plan.reach_files.get(index as usize));
+        for path in paths.filter(|path| sources.contains(path.as_str())) {
+            reaching
+                .entry(path.clone())
+                .or_default()
+                .push(test_file.clone());
+        }
+    }
+    reaching
+}
+
+#[cfg(test)]
+#[path = "mutation_reach_tests.rs"]
+mod tests;

@@ -18,6 +18,7 @@
   ],
   "files": [
     "fallow",
-    "fallow.sig"
+    "fallow.sig",
+    "fallow.mldsa65.sig"
   ]
 }

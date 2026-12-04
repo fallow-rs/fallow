@@ -145,7 +145,7 @@ fallow health --format json --quiet --trend
 ```json
 {
   "kind": "health",
-  "schema_version": 7,
+  "schema_version": 13,
   "version": "3.53.0",
   "elapsed_ms": 32,
   "summary": {

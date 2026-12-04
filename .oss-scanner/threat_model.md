@@ -60,7 +60,7 @@ Out of scope:
 
 - `benchmarks/`, `tests/fixtures/`, `examples/`, `fuzz/corpus/`: test data.
   Some fixtures contain deliberate bad code.
-- `editors/`, `viz-frontend/`, `npm/`, `action/`, `ci/`: not part of this
+- `editors/`, `tools/viz-frontend/`, `npm/`, `action/`, `ci/`: not part of this
   build.
 
 ## How to exercise it
