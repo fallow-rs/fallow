@@ -24,7 +24,7 @@ const params = (overrides: Partial<AnalysisCompleteParams> = {}): AnalysisComple
 });
 
 const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => ({
-  schema_version: 14,
+  schema_version: 15,
   version: "3.43.2",
   command: "audit",
   verdict,

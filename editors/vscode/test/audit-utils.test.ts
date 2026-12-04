@@ -48,7 +48,7 @@ describe("buildAuditArgs remote extends", () => {
  * dropped; nothing under test reads them.
  */
 const passAudit: AuditOutput = {
-  schema_version: 14,
+  schema_version: 15,
   version: "2.88.3",
   command: "audit",
   verdict: "pass",
@@ -82,7 +82,7 @@ const passAudit: AuditOutput = {
  * (one changed file with a dead-code finding, exit code 1).
  */
 const failAudit: AuditOutput = {
-  schema_version: 14,
+  schema_version: 15,
   version: "2.88.3",
   command: "audit",
   verdict: "fail",
@@ -115,6 +115,7 @@ const stylingHealth = (
   effectiveSeverity: "warn" | "error",
   introduced?: boolean,
 ): NonNullable<AuditOutput["complexity"]> => ({
+  schema_version: 13,
   findings: [],
   summary: {
     files_analyzed: 1,
