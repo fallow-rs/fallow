@@ -143,7 +143,8 @@ pub struct PluginResult {
     replace_entry_patterns: bool,
     /// When true, a replacing config removes only the static defaults, and the
     /// replacing configs of one plugin run add their patterns together. When
-    /// false, the last replacing config of the plugin wins.
+    /// false, the last replacing config of the plugin wins. The same rule
+    /// applies to `used_exports` under `replace_used_export_rules`.
     accumulate_config_entry_patterns: bool,
     /// When true, `used_exports` from config replace the plugin's static
     /// `used_export_rules()` defaults instead of adding to them.

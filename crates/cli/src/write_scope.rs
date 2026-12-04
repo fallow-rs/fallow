@@ -1,6 +1,7 @@
 //! Confine the files that `--save-baseline`, `--save-regression-baseline`,
-//! `--save-snapshot`, `--output-file`, `--sarif-file` and `viz --out` write to
-//! the project, and keep the default cache directory inside it.
+//! `--save-snapshot`, `--output-file`, `--sarif-file`, `--json-file` and
+//! `viz --out` write to the project, and keep the default cache directory
+//! inside it.
 //!
 //! A relative path resolves against the working directory, as it always did,
 //! so the matching read path (`--baseline`, `--regression-baseline`) still
@@ -126,34 +127,57 @@ fn is_existing_special_file(path: &Path) -> bool {
         || std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }
 
-/// `--output-file` is opened, and so truncated, before `fallow report` reads
-/// its saved inputs. An output file that is one of those inputs would erase
-/// the saved report before it is parsed, so refuse it up front.
+/// `--output-file` and `--json-file` are opened, and so truncated, before the
+/// command reads its inputs. An output file that is one of those inputs would
+/// erase the input before it is parsed, so refuse it up front.
 fn report_input_alias_error(cli: &Cli) -> Option<String> {
-    let output_file = cli.output_file.as_deref()?;
-    let Some(Command::Report {
+    let inputs = read_inputs(cli);
+    [
+        ("--output-file", cli.output_file.as_deref()),
+        ("--json-file", cli.json_file.as_deref()),
+    ]
+    .into_iter()
+    .find_map(|(output_flag, output)| {
+        let output = output?;
+        inputs.iter().find_map(|(flag, input)| {
+            same_file(input, output).then(|| {
+                format!(
+                    "{output_flag} {} is the same file as {flag} {}. Write the report to another file, so that the input stays readable.",
+                    output.display(),
+                    input.display()
+                )
+            })
+        })
+    })
+}
+
+/// The files that the command line names for the run to read.
+fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
+    let mut inputs: Vec<(&'static str, &Path)> = [
+        ("--config", cli.config.as_deref()),
+        ("--diff-file", cli.diff_file.as_deref()),
+        ("--churn-file", cli.churn_file.as_deref()),
+        ("--baseline", cli.baseline.as_deref()),
+        ("--regression-baseline", cli.regression_baseline.as_deref()),
+        ("--coverage", cli.coverage.as_deref()),
+        ("--dupes-baseline", cli.dupes_baseline.as_deref()),
+        ("--health-baseline", cli.health_baseline.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(flag, path)| Some((flag, path?)))
+    .collect();
+    if let Some(Command::Report {
         from,
         mutation_report,
         ..
     }) = cli.command.as_ref()
-    else {
-        return None;
-    };
-    [
-        ("--from", Some(from.as_path())),
-        ("--mutation-report", mutation_report.as_deref()),
-    ]
-    .into_iter()
-    .find_map(|(flag, input)| {
-        let input = input?;
-        same_file(input, output_file).then(|| {
-            format!(
-                "--output-file {} is the same file as {flag} {}. Write the report to another file, so that the saved report stays readable.",
-                output_file.display(),
-                input.display()
-            )
-        })
-    })
+    {
+        inputs.push(("--from", from.as_path()));
+        if let Some(path) = mutation_report.as_deref() {
+            inputs.push(("--mutation-report", path));
+        }
+    }
+    inputs
 }
 
 /// Whether `output` names the existing file `input`, through a symlink,
@@ -254,9 +278,11 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     } else {
         Vec::new()
     };
-    // `--output-file` is opened before any command runs. `--sarif-file` is
-    // written only by the commands below; another command either ignores it
-    // or rejects it with its own error, which stays the error the user sees.
+    // `--output-file` and `--json-file` are opened before any command runs,
+    // and the option table rejects `--json-file` on the commands without a
+    // JSON report. `--sarif-file` is written only by the commands below;
+    // another command either ignores it or rejects it with its own error,
+    // which stays the error the user sees.
     let writes_sarif = matches!(
         cli.command,
         None | Some(
@@ -274,6 +300,7 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
             "--sarif-file",
             cli.sarif_file.as_deref().filter(|_| writes_sarif),
         ),
+        ("--json-file", cli.json_file.as_deref()),
     ] {
         if let Some(path) = path.filter(|path| !path.as_os_str().is_empty()) {
             targets.push((flag, path.to_path_buf(), WriteTarget::Path));

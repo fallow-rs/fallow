@@ -21,7 +21,7 @@ use merge_config::{read_each_config, read_last_config, read_last_match};
 mod multi_config;
 use multi_config::find_default_export_array;
 #[path = "config_parser_string_values.rs"]
-mod string_values;
+pub(crate) mod string_values;
 pub(crate) use multi_config::{
     extract_each_config_entries, extract_each_config_path_aliases,
     extract_each_config_require_strings, extract_each_config_shallow_strings, find_config_objects,

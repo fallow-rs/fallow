@@ -2563,6 +2563,79 @@
       }
     },
     {
+      "id": "json_file",
+      "long": "--json-file",
+      "short": null,
+      "aliases": [],
+      "value_name": "PATH",
+      "value_names": [
+        "PATH"
+      ],
+      "value_optional": false,
+      "action": "set",
+      "takes_value": true,
+      "multiple": false,
+      "possible_values": [],
+      "default": null,
+      "env": null,
+      "help": "Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": true,
+      "global": true,
+      "help_heading": "Output",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
       "id": "output_file",
       "long": "--output-file",
       "short": "-o",

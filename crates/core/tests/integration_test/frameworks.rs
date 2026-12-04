@@ -247,6 +247,104 @@ fn nextjs_config_referenced_dependencies_are_not_flagged_unused() {
 }
 
 #[test]
+fn nextjs_page_extensions_replace_default_route_patterns() {
+    let root = fixture_path("nextjs-page-extensions");
+    let config = create_config(root.clone());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    assert!(
+        unused_files.iter().any(|path| path == "pages/Unused.tsx"),
+        "a file without a configured page extension should not be a route, unused files: {unused_files:?}"
+    );
+    for path in [
+        "pages/index.page.tsx",
+        "pages/Header.tsx",
+        "app/docs/page.mdx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should not be reported, unused files: {unused_files:?}"
+        );
+    }
+
+    // A colocated component under `pages/` is not a route, so Next.js never
+    // reads its `getStaticProps`.
+    let unused_exports: Vec<(String, String)> = results
+        .unused_exports
+        .iter()
+        .map(|e| {
+            (
+                e.export
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap_or(&e.export.path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                e.export.export_name.clone(),
+            )
+        })
+        .collect();
+    assert!(
+        unused_exports
+            .iter()
+            .any(|(file, export)| file == "pages/Header.tsx" && export == "getStaticProps"),
+        "getStaticProps of a non-route file should be unused, unused exports: {unused_exports:?}"
+    );
+}
+
+/// The root run also reads the next.config of a workspace app. That config
+/// must replace the defaults of the workspace only, and keep the root routes.
+#[test]
+fn nextjs_page_extensions_of_a_workspace_keep_root_routes() {
+    let root = fixture_path("nextjs-page-extensions-workspace");
+    let config = create_config(root.clone());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    assert!(
+        unused_files
+            .iter()
+            .any(|path| path == "apps/web/pages/Unused.tsx"),
+        "a workspace file without a configured page extension should not be a route, unused files: {unused_files:?}"
+    );
+    for path in [
+        "app/page.tsx",
+        "apps/web/pages/index.page.tsx",
+        "apps/web/pages/Header.tsx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should not be reported, unused files: {unused_files:?}"
+        );
+    }
+}
+
+#[test]
 fn issue_613_opennext_cloudflare_config_is_framework_used() {
     let root = fixture_path("issue-613-opennext-cloudflare");
     let config = create_config(root.clone());

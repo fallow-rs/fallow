@@ -14,6 +14,7 @@
 
 use std::process::ExitCode;
 
+use fallow_config::OutputFormat;
 pub use fallow_output::{
     CoordinationGapFact, DiffTriage, GraphFacts, ImpactClosureFacts, PartitionFacts,
     ReviewBriefSchemaVersion, ReviewBriefSubtractSections, ReviewDeltas, ReviewEffort,
@@ -1738,8 +1739,7 @@ pub fn print_brief_result(
     show_deprioritized: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    use fallow_config::OutputFormat;
-
+    crate::json_file::write(|style| print_brief_json(result, diff_index, style));
     match result.output {
         OutputFormat::Json => print_brief_json(result, diff_index, json_style),
         OutputFormat::Human | OutputFormat::Compact | OutputFormat::Markdown => {
@@ -1767,8 +1767,6 @@ pub fn print_decision_surface_result(
     quiet: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    use fallow_config::OutputFormat;
-
     let surface = result.decision_surface.clone().unwrap_or_default();
     match result.output {
         OutputFormat::Json => {
@@ -1894,8 +1892,6 @@ pub fn print_walkthrough_human_result(
     quiet: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    use fallow_config::OutputFormat;
-
     let guide = crate::audit_walkthrough::build_guide_from_result(result);
     crate::walkthrough_state::record_guide_marks(&guide, root, cache_dir, mark_viewed);
     if matches!(result.output, OutputFormat::Json) {
@@ -1932,7 +1928,6 @@ pub fn print_walkthrough_human_result(
 
 #[cfg(test)]
 mod tests {
-    use fallow_config::OutputFormat;
     use fallow_output::REVIEW_BRIEF_SCHEMA_VERSION;
     use rustc_hash::FxHashSet;
 

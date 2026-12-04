@@ -110,7 +110,7 @@ use helpers::{
 fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
     matches!(
         plugin_name,
-        "eslint" | "docusaurus" | "jest" | "storybook" | "tanstack-router" | "vitest"
+        "eslint" | "docusaurus" | "jest" | "nextjs" | "storybook" | "tanstack-router" | "vitest"
     )
 }
 
@@ -443,6 +443,13 @@ pub struct AggregatedPluginResult {
     /// replacing config of a plugin that sets
     /// `accumulate_config_entry_patterns` keeps these patterns.
     pub config_entry_patterns: FxHashSet<(String, String)>,
+    /// Plugins whose config already replaced their static used-export rules.
+    /// It has the same role for used-export rules as `replaced_entry_plugins`.
+    pub replaced_used_export_plugins: FxHashSet<String>,
+    /// The `(plugin, path pattern)` pairs of the used-export rules that config
+    /// files added. It has the same role for used-export rules as
+    /// `config_entry_patterns`.
+    pub config_used_export_patterns: FxHashSet<(String, String)>,
     /// Coverage role for each plugin contributing entry point patterns.
     pub entry_point_roles: rustc_hash::FxHashMap<String, EntryPointRole>,
     /// All config file patterns from active plugins.
@@ -730,6 +737,8 @@ impl AggregatedPluginResult {
             // Only the config pass of one plugin run reads this field.
             replaced_entry_plugins: _,
             config_entry_patterns: _,
+            replaced_used_export_plugins: _,
+            config_used_export_patterns: _,
             entry_point_roles,
             config_patterns,
             always_used,

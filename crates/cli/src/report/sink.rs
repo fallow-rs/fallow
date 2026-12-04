@@ -38,6 +38,9 @@ struct SinkInner {
     wrote: bool,
     /// State of stdout after the last report write.
     stdout: StdoutState,
+    /// `Some` while [`capture`] collects report content. Takes precedence over
+    /// the file sink and stdout.
+    capture: Option<String>,
 }
 
 /// Result of the stdout writes so far.
@@ -57,6 +60,7 @@ static SINK: Mutex<SinkInner> = Mutex::new(SinkInner {
     error: None,
     wrote: false,
     stdout: StdoutState::Open,
+    capture: None,
 });
 
 fn lock() -> std::sync::MutexGuard<'static, SinkInner> {
@@ -101,6 +105,11 @@ pub fn flush() -> io::Result<()> {
 /// file sink when redirected, else stdout. Backs the `outln!` macro.
 pub fn write_fmt_line(args: fmt::Arguments<'_>) {
     let mut inner = lock();
+    if let Some(buffer) = inner.capture.as_mut() {
+        buffer.push_str(&fmt::format(args));
+        buffer.push('\n');
+        return;
+    }
     if inner.error.is_some() {
         return;
     }
@@ -113,6 +122,20 @@ pub fn write_fmt_line(args: fmt::Arguments<'_>) {
     if let Err(error) = result {
         inner.error = Some(error);
     }
+}
+
+/// Run `render` and return the report content that it wrote through
+/// `outln!`, instead of the file sink or stdout. Backs `--json-file`, which
+/// writes the output of the `--format json` renderer of a command to its own
+/// file.
+pub fn capture<R>(render: impl FnOnce() -> R) -> (String, R) {
+    let previous = lock().capture.replace(String::new());
+    let value = render();
+    let mut inner = lock();
+    let text = inner.capture.take().unwrap_or_default();
+    inner.capture = previous;
+    drop(inner);
+    (text, value)
 }
 
 /// Write a line to stdout, also when `--output-file` is set. Backs the
@@ -256,14 +279,14 @@ macro_rules! stdoutln {
 pub(crate) use stdoutln;
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::Read;
 
     // The sink is process-global; these tests mutate it and must not run
-    // concurrently with each other. They run serially within this module via a
-    // shared guard.
-    static TEST_GUARD: Mutex<()> = Mutex::new(());
+    // concurrently with each other or with the `--json-file` tests. They run
+    // serially via a shared guard.
+    pub static TEST_GUARD: Mutex<()> = Mutex::new(());
 
     fn reset() {
         let mut inner = lock();
@@ -374,6 +397,27 @@ mod tests {
 
         reset();
         assert!(!is_redirected());
+    }
+
+    #[test]
+    fn capture_collects_content_and_restores_the_sink() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.txt");
+        set_file_sink(std::fs::File::create(&path).expect("create"));
+
+        let (text, value) = capture(|| {
+            outln!("{{\"a\":1}}");
+            7
+        });
+        assert_eq!(text, "{\"a\":1}\n");
+        assert_eq!(value, 7);
+
+        outln!("after");
+        flush().expect("flush ok");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "after\n");
+        reset();
     }
 
     #[test]

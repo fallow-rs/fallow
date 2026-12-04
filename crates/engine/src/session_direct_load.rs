@@ -19,7 +19,7 @@ impl AnalysisSession {
     /// Returns an error when config loading fails.
     pub fn load(root: &Path, config_path: Option<&Path>) -> EngineResult<Self> {
         let project_config = config_for_project(root, config_path)?;
-        Ok(Self::from_project_config(project_config))
+        Ok(Self::from_project_config(project_config, None))
     }
 
     /// Load config, apply one caller-supplied config adjustment, then discover
@@ -66,6 +66,7 @@ impl AnalysisSession {
         configure(&mut project_config.config);
         Ok(Self::from_project_config(
             project_config.without_workspace_metadata(),
+            None,
         ))
     }
 
@@ -84,12 +85,12 @@ impl AnalysisSession {
     ) -> Self {
         let mut project_config = default_project_config(root);
         configure(&mut project_config.config);
-        Self::from_project_config(project_config)
+        Self::from_project_config(project_config, None)
     }
 
     /// Build a session from a project config of a direct load.
     #[must_use]
     pub fn from_config(project_config: ProjectConfig) -> Self {
-        Self::from_project_config(project_config)
+        Self::from_project_config(project_config, None)
     }
 }

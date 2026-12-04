@@ -71,6 +71,7 @@ mod health;
 mod impact;
 mod init;
 mod inspect;
+mod json_file;
 mod json_style;
 mod license;
 mod list;
@@ -823,6 +824,11 @@ fn dispatch_and_finalize(
     {
         return Err(code);
     }
+    if let Some(path) = cli.json_file.as_deref()
+        && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
+    {
+        return Err(emit_input_error(&message, output));
+    }
 
     let exit_code = if command.is_some() && cli_has_bare_coverage_input(cli) {
         emit_input_error(bare_coverage_subcommand_error_message(), output)
@@ -840,6 +846,7 @@ fn dispatch_and_finalize(
         }
     };
 
+    let exit_code = json_file::finish(exit_code);
     if let Some(path) = output_file
         && let Err(code) = finalize_report_file(path, quiet, output)
     {

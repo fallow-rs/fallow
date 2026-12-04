@@ -1452,6 +1452,7 @@ mod tests {
             object_property_keys_complete: false,
             arg_idents: Vec::new(),
             arg_source_paths: Vec::new(),
+            arg_reads_only_identifiers: false,
             span_start: 0,
             span_end: 1,
             url_arg_literal: None,

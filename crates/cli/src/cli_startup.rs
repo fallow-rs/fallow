@@ -745,6 +745,7 @@ pub fn bare_combined_baseline_subcommand_error_message(flag: &str) -> String {
 /// for each subcommand.
 fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
     sarif_file_without_sarif_error(cli)
+        .or_else(|| json_file_without_report_error(cli))
         .map(str::to_owned)
         .or_else(|| regression_flag_without_baseline_error(cli))
         .or_else(|| analysis_flag_without_analysis_error(cli))
@@ -777,6 +778,45 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
         "This run does not include the health analysis, which reads the churn file, so `--churn-file` has no effect. Include health in the run, or use `fallow health --churn-file`.".to_owned()
     })
 }
+
+/// Reject `--json-file` on a run that prints no JSON analysis report: a trace
+/// option replaces the report, and the audit walkthrough views have none.
+fn json_file_without_report_error(cli: &Cli) -> Option<&'static str> {
+    cli.json_file.as_ref()?;
+    match cli.command.as_ref() {
+        Some(Command::Check {
+            trace,
+            trace_file,
+            trace_dependency,
+            impact_closure,
+            symbol_impact,
+            ..
+        }) if [
+            trace,
+            trace_file,
+            trace_dependency,
+            impact_closure,
+            symbol_impact,
+        ]
+        .iter()
+        .any(|option| option.is_some()) =>
+        {
+            Some(TRACE_JSON_FILE_MESSAGE)
+        }
+        Some(Command::Dupes { trace: Some(_), .. }) => Some(TRACE_JSON_FILE_MESSAGE),
+        Some(Command::Audit {
+            walkthrough_guide,
+            walkthrough,
+            walkthrough_file,
+            ..
+        }) if *walkthrough_guide || *walkthrough || walkthrough_file.is_some() => Some(
+            "The walkthrough views have no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with `fallow audit` or `fallow audit --brief`.",
+        ),
+        _ => None,
+    }
+}
+
+const TRACE_JSON_FILE_MESSAGE: &str = "A trace option replaces the report of the command, so `--json-file` has no JSON report to write. Remove the trace option or `--json-file`.";
 
 /// Reject `--sarif-file` on a bare run without the dead-code analysis.
 ///

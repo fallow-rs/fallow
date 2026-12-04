@@ -161,13 +161,17 @@ fn lean_table_cap(cli: &Cli) -> Option<usize> {
 
 /// Error text when `--pretty` or `--lean` cannot apply to this run.
 pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static str> {
-    if cli.json.pretty && !fmt.payload_is_json {
+    if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
         return Some(
-            "--pretty requires JSON output. Use --format json --pretty, or remove --pretty.",
+            "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",
         );
     }
     if cli.json.lean && !fmt.payload_is_json {
-        return Some("--lean requires JSON output. Use --format json --lean, or remove --lean.");
+        return Some(if cli.json_file.is_some() {
+            "--lean requires JSON output on stdout. Use --format json --lean, or remove --lean. The file of --json-file is always the full report."
+        } else {
+            "--lean requires JSON output. Use --format json --lean, or remove --lean."
+        });
     }
     unsupported_lean_use(cli)
 }

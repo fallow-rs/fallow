@@ -869,6 +869,45 @@ fn merge_entry_patterns(
     );
 }
 
+/// Merge the used-export rules of one config result. A plugin that sets
+/// `accumulate_config_entry_patterns` keeps the rules of its earlier configs,
+/// as it does for entry patterns.
+fn merge_used_export_rules(
+    pname: &str,
+    plugin_result: &mut PluginResult,
+    result: &mut AggregatedPluginResult,
+) {
+    let accumulate = plugin_result.accumulate_config_entry_patterns;
+    if plugin_result.replace_used_export_rules && !plugin_result.used_exports.is_empty() {
+        let first_replacement = result
+            .replaced_used_export_plugins
+            .insert(pname.to_string());
+        if !accumulate {
+            result.used_exports.retain(|rule| rule.plugin_name != pname);
+        } else if first_replacement {
+            let config_patterns = &result.config_used_export_patterns;
+            result.used_exports.retain(|rule| {
+                rule.plugin_name != pname
+                    || config_patterns
+                        .contains(&(rule.plugin_name.clone(), rule.rule.path.pattern.clone()))
+            });
+        }
+    }
+    if accumulate {
+        result.config_used_export_patterns.extend(
+            plugin_result
+                .used_exports
+                .iter()
+                .map(|rule| (pname.to_string(), rule.path.pattern.clone())),
+        );
+    }
+    result.used_exports.extend(
+        std::mem::take(&mut plugin_result.used_exports)
+            .into_iter()
+            .map(|rule| PluginUsedExportRule::new(pname.to_string(), rule)),
+    );
+}
+
 /// Merge the path aliases of one plugin result. An alias replaces an earlier
 /// alias with the same prefix, and it also decides whether that prefix is
 /// checked.
@@ -907,15 +946,7 @@ fn merge_plugin_result_fields(
     result: &mut AggregatedPluginResult,
 ) {
     merge_entry_patterns(pname, &mut plugin_result, result);
-    if plugin_result.replace_used_export_rules && !plugin_result.used_exports.is_empty() {
-        result.used_exports.retain(|rule| rule.plugin_name != pname);
-    }
-    result.used_exports.extend(
-        plugin_result
-            .used_exports
-            .into_iter()
-            .map(|rule| PluginUsedExportRule::new(pname.to_string(), rule)),
-    );
+    merge_used_export_rules(pname, &mut plugin_result, result);
     result.config_export_credits.extend(
         plugin_result
             .entry_export_credits

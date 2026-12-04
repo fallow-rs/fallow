@@ -5,6 +5,7 @@ use issue_filters::{check_issue_filters_core, check_issue_filters_framework};
 
 #[path = "dispatch_coverage_upload.rs"]
 mod coverage_upload;
+use coverage_upload::path_from_env;
 
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
@@ -1524,6 +1525,7 @@ fn dispatch_check_run(
                 || args.scope.is_some(),
         ),
         retain_modules_for_health: false,
+        walked_files: None,
         defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
         explain_skipped: cli.explain_skipped,
@@ -1941,12 +1943,6 @@ pub fn resolve_coverage_inputs(
 
     fallow_api::resolve_coverage_inputs(explicit, env, config_health.as_ref())
         .map_err(|err| emit_input_error(&err.to_string(), output))
-}
-
-fn path_from_env(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
 }
 
 fn validate_health_report_only_gate(

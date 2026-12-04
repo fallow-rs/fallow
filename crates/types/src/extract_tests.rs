@@ -878,6 +878,7 @@ fn sink_site_span_reconstructs_from_offsets() {
         object_property_keys_complete: false,
         arg_idents: Vec::new(),
         arg_source_paths: Vec::new(),
+        arg_reads_only_identifiers: false,
         span_start: 5,
         span_end: 15,
         url_arg_literal: None,
