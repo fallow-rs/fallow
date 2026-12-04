@@ -509,6 +509,26 @@ fn append_static_url_prefix(
     }
 }
 
+/// Whether a non-literal URL starts with `/` and one more literal character
+/// other than `/` or `\`, for example `/o/${x}` or `/settings?tab=${x}`. A URL
+/// parser reads such a target as a path on the current origin, whatever the
+/// dynamic part holds. A dynamic first character (`/${x}`) can make the target
+/// protocol-relative (`//host`), so it does not qualify.
+pub(super) fn has_literal_same_origin_path_prefix(
+    expr: &Expression<'_>,
+    extractor: &ModuleInfoExtractor,
+) -> bool {
+    let mut prefix = String::new();
+    append_static_url_prefix(expr, extractor, &mut prefix);
+    // URL parsers remove ASCII tabs and line breaks anywhere in the input, so
+    // `/\t/host` parses as `//host`.
+    if prefix.chars().any(char::is_control) {
+        return false;
+    }
+    let mut chars = prefix.trim_start().chars();
+    chars.next() == Some('/') && chars.next().is_some_and(|next| !matches!(next, '/' | '\\'))
+}
+
 fn has_fixed_url_origin_or_root(prefix: &str, complete: bool) -> bool {
     // URL parsers remove ASCII tabs and line breaks before recognizing authority.
     // Keep ambiguous control-character prefixes for downstream verification.
