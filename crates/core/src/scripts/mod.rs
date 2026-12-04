@@ -58,7 +58,7 @@ pub use resolve::{
     project_bin_map, resolve_binary_to_packages, resolve_known_dependency_binary,
 };
 use shell::is_builtin_command;
-pub use shell::{command_substitutions, split_shell_operators};
+pub use shell::{command_substitutions, split_shell_operators, split_unquoted_tokens};
 pub use workspace_selection::WorkspacePackages;
 use workspace_selection::{PackageSelector, WorkspacePackage, relative_dir};
 

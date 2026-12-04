@@ -47,6 +47,12 @@ fn shell_word_end(source: &str) -> Option<usize> {
             // Keep `${...}` parameter expansions intact so spaces in operands do not split words.
             '$' if quote != Some('\'') && bytes.get(i + 1) == Some(&b'{') => {
                 let end = closing_delimiter(bytes, i + 2, b'{', b'}', quote.is_none())?;
+                // A command substitution in the operand, as in
+                // `${F:-$(git ls-files)}`, makes the word dynamic too.
+                let body = &bytes[i + 2..end];
+                if body.contains(&b'`') || body.windows(2).any(|pair| pair == b"$(") {
+                    return None;
+                }
                 i = end + 1;
                 continue;
             }
@@ -349,11 +355,13 @@ pub(super) fn split_shell_commands<'a>(
         double: sink.state.in_double_quote,
     };
 
+    let mut expansions = ExpansionScan::default();
+
     while i < len {
         let b = bytes[i];
 
         if !quotes.single
-            && let Some(end) = parameter_expansion_end(bytes, i, quotes.double)
+            && let Some(end) = expansions.end(bytes, i, quotes.double)
         {
             i = end + 1;
             continue;
@@ -579,14 +587,55 @@ fn backtick_end(bytes: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// Index of the closing `}` when `bytes` at `i` starts a `${...}` parameter
-/// expansion. Single quotes inside outer double quotes are literal bytes.
-fn parameter_expansion_end(bytes: &[u8], i: usize, in_double_quote: bool) -> Option<usize> {
-    if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
-        closing_delimiter(bytes, i + 2, b'{', b'}', !in_double_quote)
-    } else {
-        None
+/// Finds the ends of `${...}` parameter expansions in one script.
+#[derive(Default)]
+struct ExpansionScan {
+    /// Set after the first `${` without a closing `}`. That scan read to the
+    /// end of the script, so the scanner stops there. Each later `${` is then
+    /// ordinary text, and a script with many open `${` stays linear.
+    unclosed: bool,
+}
+
+impl ExpansionScan {
+    /// Index of the closing `}` when `bytes` at `i` starts a `${...}`
+    /// parameter expansion. Single quotes inside outer double quotes are
+    /// literal bytes.
+    fn end(&mut self, bytes: &[u8], i: usize, in_double_quote: bool) -> Option<usize> {
+        if self.unclosed || bytes[i] != b'$' || bytes.get(i + 1) != Some(&b'{') {
+            return None;
+        }
+        let end = closing_delimiter(bytes, i + 2, b'{', b'}', !in_double_quote);
+        self.unclosed = end.is_none();
+        end
     }
+}
+
+/// Split a command segment on whitespace. A balanced `${...}` parameter
+/// expansion stays in one token, so `repo=${REPO:?must be a/b}` is one
+/// token. Quotes are not decoded.
+pub fn split_unquoted_tokens(segment: &str) -> Vec<&str> {
+    let bytes = segment.as_bytes();
+    let mut expansions = ExpansionScan::default();
+    let mut tokens = Vec::new();
+    let mut start = None;
+    let mut i = 0;
+    while let Some(ch) = segment[i..].chars().next() {
+        if ch.is_whitespace() {
+            if let Some(token_start) = start.take() {
+                tokens.push(&segment[token_start..i]);
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        start.get_or_insert(i);
+        i = expansions
+            .end(bytes, i, false)
+            .map_or_else(|| i + ch.len_utf8(), |end| end + 1);
+    }
+    if let Some(token_start) = start {
+        tokens.push(&segment[token_start..]);
+    }
+    tokens
 }
 
 /// Index of the `close` byte that matches an `open` byte before `from`.
@@ -1026,6 +1075,48 @@ mod tests {
         assert_eq!(
             split_shell_operators(r#"repo="${REPO:?must be "a && b; (c)"}" && eslint ."#),
             vec![r#"repo="${REPO:?must be "a && b; (c)"}" "#, " eslint ."]
+        );
+    }
+
+    #[test]
+    fn command_substitution_inside_parameter_expansion_ends_the_words() {
+        let words = split_words("eslint ${F:-$(git ls-files)} src/a.ts");
+        assert_eq!(
+            words
+                .iter()
+                .map(|word| word.value.as_ref())
+                .collect::<Vec<_>>(),
+            vec!["eslint"]
+        );
+        let words = split_words("eslint ${F:-`git ls-files`} src/a.ts");
+        assert_eq!(words.len(), 1);
+    }
+
+    #[test]
+    fn unclosed_parameter_expansion_leaves_later_text_unscanned() {
+        assert_eq!(
+            split_shell_operators("echo ${A x ${B:-y && z}"),
+            vec!["echo ${A x ${B:-y ", " z}"]
+        );
+        assert_eq!(
+            split_shell_operators("echo ${B:-y && z} && ${A"),
+            vec!["echo ${B:-y && z} ", " ${A"]
+        );
+    }
+
+    #[test]
+    fn unquoted_tokens_keep_parameter_expansions_whole() {
+        assert_eq!(
+            split_unquoted_tokens("  repo=${REPO:?must be a/b}\tnode  x.js "),
+            vec!["repo=${REPO:?must be a/b}", "node", "x.js"]
+        );
+        assert_eq!(
+            split_unquoted_tokens("a=${X:-${Y:-b c}} \u{a0}d ${open e"),
+            vec!["a=${X:-${Y:-b c}}", "d", "${open", "e"]
+        );
+        assert_eq!(
+            split_unquoted_tokens("PORT=$(get-port) node 'a b'.js"),
+            vec!["PORT=$(get-port)", "node", "'a", "b'.js"]
         );
     }
 
