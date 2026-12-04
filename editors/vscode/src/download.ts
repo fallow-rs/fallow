@@ -126,7 +126,7 @@ const MLDSA65_PUBLIC_KEY_HEX = [
 const MLDSA_REQUIRED_AFTER_VERSION = "3.53.0";
 
 /** The two public keys that check a release binary. */
-export interface ReleaseKeys {
+interface ReleaseKeys {
   readonly ed25519: Buffer;
   readonly mldsa65: Uint8Array;
 }
