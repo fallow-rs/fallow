@@ -1476,6 +1476,36 @@ fn process_config_result_second_replacing_config_keeps_first_config_patterns() {
 }
 
 #[test]
+fn process_config_result_accumulating_configs_keep_each_used_export_rule() {
+    let mut aggregated = AggregatedPluginResult::default();
+    aggregated.used_exports.push(PluginUsedExportRule::new(
+        "nextjs",
+        UsedExportRule::new("pages/**/*.{ts,tsx}", ["default"]),
+    ));
+
+    for pattern in ["pages/**/*.{page.tsx}", "pages/**/*.{mdx}"] {
+        let config_result = PluginResult {
+            used_exports: vec![UsedExportRule::new(pattern, ["default"])],
+            replace_used_export_rules: true,
+            accumulate_config_entry_patterns: true,
+            ..Default::default()
+        };
+        process_config_result("nextjs", config_result, &mut aggregated, None).unwrap();
+    }
+
+    let patterns: Vec<&str> = aggregated
+        .used_exports
+        .iter()
+        .map(|rule| rule.rule.path.pattern.as_str())
+        .collect();
+    assert_eq!(
+        patterns,
+        vec!["pages/**/*.{page.tsx}", "pages/**/*.{mdx}"],
+        "the static rule goes, and the rules of both configs stay"
+    );
+}
+
+#[test]
 fn process_config_result_first_replacing_config_keeps_earlier_config_patterns() {
     let mut aggregated = AggregatedPluginResult::default();
     aggregated

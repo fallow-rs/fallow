@@ -4,7 +4,12 @@
 use fallow_extract::JsText;
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
-use super::{PathScope, find_property, find_stable_binding_init, path_string_in};
+use std::path::Path;
+
+use super::{
+    PathScope, expression_to_string, extract_from_source, find_property, find_stable_binding_init,
+    get_nested_expression, path_string_in, read_last_config,
+};
 use crate::plugins::config_parser_array_pushes::collect_added_entries;
 
 /// The strings of a string, an array, an object with string or array values,
@@ -104,4 +109,35 @@ fn array_binding_values(name: &str, scope: PathScope<'_>) -> Option<Vec<String>>
             .filter_map(|argument| path_string_in(argument, scope)),
     );
     Some(values)
+}
+
+/// Extract a string array from a property at a nested path only when every
+/// element is a static string. A spread, an identifier, or a template with an
+/// expression gives `None`, because the full list is not known. The last
+/// config object that sets the property wins.
+#[must_use]
+pub fn extract_config_static_string_array(
+    source: &str,
+    path: &Path,
+    prop_path: &[&str],
+) -> Option<Vec<String>> {
+    extract_from_source(source, path, |program| {
+        read_last_config(program, prop_path, |obj, key_path| {
+            static_string_array(get_nested_expression(obj, key_path)?)
+        })
+    })
+}
+
+fn static_string_array(expr: &Expression) -> Option<Vec<String>> {
+    match expr {
+        Expression::ArrayExpression(arr) => arr
+            .elements
+            .iter()
+            .map(|el| el.as_expression().and_then(expression_to_string))
+            .collect(),
+        Expression::ParenthesizedExpression(paren) => static_string_array(&paren.expression),
+        Expression::TSAsExpression(ts_as) => static_string_array(&ts_as.expression),
+        Expression::TSSatisfiesExpression(ts_sat) => static_string_array(&ts_sat.expression),
+        _ => None,
+    }
 }
