@@ -247,6 +247,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_local_function_return_types(program);
         self.preseed_direct_object_binding_targets(&program.body);
         self.record_module_vars(&program.body);
+        self.record_program_written_names(program);
         self.record_trusted_literal_keys(program);
         self.record_program_local_import_loaders(program);
         self.record_program_component_loader_imports(program);
@@ -1681,7 +1682,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.visit_expression(&stmt.test);
         let values = self.push_conditional_binding_scope(&narrowings);
-        let guards = self.push_equality_guards(&stmt.test, &stmt.consequent);
+        let guards = self.push_equality_guards(&stmt.test);
         self.visit_statement(&stmt.consequent);
         self.pop_equality_guards(guards);
         let consequent = self.pop_conditional_binding_scope(values);

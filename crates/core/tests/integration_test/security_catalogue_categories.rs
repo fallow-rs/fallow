@@ -437,6 +437,16 @@ fn sql_injection_value_outside_the_equality_guard_still_fires() {
 }
 
 #[test]
+fn sql_injection_writes_outside_the_guard_still_fire() {
+    let results = analyze_with_security_sink("security-sql-injection");
+    assert_eq!(
+        anchored_count(&results, "src/guard-escape-review.ts"),
+        4,
+        "a nested var, a wrapped write, a closure write and a write in the test must each fire"
+    );
+}
+
+#[test]
 fn sql_injection_parameterized_template_and_object_do_not_fire() {
     // A bare parameterized `sql`${x}`` tagged template binds safely (no bare-sql
     // matcher row), and the object-form `.execute({ sql, args })` is the

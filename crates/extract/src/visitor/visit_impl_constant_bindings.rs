@@ -7,13 +7,17 @@
 //! declaration stack, so the innermost declaration of a name decides its value.
 //!
 //! An `if (name === <static value>)` test fixes `name` in the consequent. The
-//! guard does not apply in the alternate, after a write to `name` anywhere in
-//! the consequent, in a nested function, or under an inner declaration of the
-//! same name.
+//! guard does not apply in the alternate, in a nested function, or under an
+//! inner declaration of the same name.
+//!
+//! A write to a name anywhere in the file, or a `var` declaration of it,
+//! disables both rules for that name. A closure, a hoisted `var` or a call can
+//! change a binding outside the code that reads it, and the visitor has no
+//! symbol identity, so the check uses the name.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::template_usage::StaticSinkValue;
 
@@ -53,6 +57,8 @@ struct EqualityGuard {
 pub(in crate::visitor) struct ConstantBindings {
     scoped: Vec<FxHashMap<String, LocalConstValue>>,
     guards: Vec<EqualityGuard>,
+    /// Names that the file writes or declares with `var`.
+    written: FxHashSet<String>,
 }
 
 impl ConstantBindings {
@@ -65,19 +71,40 @@ impl ConstantBindings {
     }
 }
 
-/// Finds a write to `name`: an assignment, an update, a `for...in` or
-/// `for...of` head, or a destructuring assignment.
-struct WriteFinder<'n> {
-    name: &'n str,
-    found: bool,
+/// Collects the names that a program writes: an assignment, an update, a
+/// `for...in` or `for...of` head, a destructuring assignment, a write through
+/// a TypeScript wrapper such as `(x as T) = v`, or a `var` declaration.
+struct WrittenNames<'s> {
+    names: &'s mut FxHashSet<String>,
 }
 
-impl<'a> Visit<'a> for WriteFinder<'_> {
+fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
+    match unwrap_static_expr(expr) {
+        Expression::Identifier(ident) => Some(ident.name.as_str()),
+        _ => None,
+    }
+}
+
+impl<'a> Visit<'a> for WrittenNames<'_> {
     fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target
-            && id.name == self.name
-        {
-            self.found = true;
+        let name = match target {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.as_str()),
+            SimpleAssignmentTarget::TSAsExpression(wrapped) => {
+                wrapped_identifier(&wrapped.expression)
+            }
+            SimpleAssignmentTarget::TSSatisfiesExpression(wrapped) => {
+                wrapped_identifier(&wrapped.expression)
+            }
+            SimpleAssignmentTarget::TSNonNullExpression(wrapped) => {
+                wrapped_identifier(&wrapped.expression)
+            }
+            SimpleAssignmentTarget::TSTypeAssertion(wrapped) => {
+                wrapped_identifier(&wrapped.expression)
+            }
+            _ => None,
+        };
+        if let Some(name) = name {
+            self.names.insert(name.to_string());
         }
         walk::walk_simple_assignment_target(self, target);
     }
@@ -86,20 +113,35 @@ impl<'a> Visit<'a> for WriteFinder<'_> {
         &mut self,
         property: &AssignmentTargetPropertyIdentifier<'a>,
     ) {
-        if property.binding.name == self.name {
-            self.found = true;
-        }
+        self.names.insert(property.binding.name.to_string());
         walk::walk_assignment_target_property_identifier(self, property);
+    }
+
+    fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
+        if declaration.kind == VariableDeclarationKind::Var {
+            for declarator in &declaration.declarations {
+                for id in declarator.id.get_binding_identifiers() {
+                    self.names.insert(id.name.to_string());
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, declaration);
     }
 }
 
-fn writes_to(statement: &Statement<'_>, name: &str) -> bool {
-    let mut finder = WriteFinder { name, found: false };
-    finder.visit_statement(statement);
-    finder.found
-}
-
 impl ModuleInfoExtractor {
+    /// Record the names that `program` writes. An SFC visits several
+    /// programs with one extractor, so the set keeps the names of each.
+    pub(in crate::visitor) fn record_program_written_names(&mut self, program: &Program<'_>) {
+        if self.skip_security {
+            return;
+        }
+        WrittenNames {
+            names: &mut self.constant_bindings.written,
+        }
+        .visit_program(program);
+    }
+
     /// Record the value of a `const` (or the absence of one for `let` and
     /// `var`) in the frame that declares the name.
     pub(in crate::visitor) fn record_local_const_value(
@@ -163,7 +205,7 @@ impl ModuleInfoExtractor {
         else {
             return LocalBinding::NotLocal;
         };
-        if self.is_catch_param_name(name) {
+        if self.is_catch_param_name(name) || self.constant_bindings.written.contains(name) {
             return LocalBinding::Local(None);
         }
         LocalBinding::Local(
@@ -192,11 +234,7 @@ impl ModuleInfoExtractor {
 
     /// Open the equality guards of an `if` test for its consequent. Returns
     /// the guard count to pass to [`Self::pop_equality_guards`].
-    pub(in crate::visitor) fn push_equality_guards(
-        &mut self,
-        test: &Expression<'_>,
-        consequent: &Statement<'_>,
-    ) -> usize {
+    pub(in crate::visitor) fn push_equality_guards(&mut self, test: &Expression<'_>) -> usize {
         let previous = self.constant_bindings.guards.len();
         if self.skip_security || self.namespace_depth > 0 {
             return previous;
@@ -204,7 +242,7 @@ impl ModuleInfoExtractor {
         let mut pairs = Vec::new();
         self.collect_equality_guards(test, &mut pairs);
         for (name, value) in pairs {
-            if writes_to(consequent, &name) {
+            if self.constant_bindings.written.contains(&name) {
                 continue;
             }
             self.constant_bindings.guards.push(EqualityGuard {
