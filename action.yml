@@ -60,7 +60,7 @@ inputs:
     description: 'Save current results as a baseline file. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Fail the job when the loaded baseline has entries that match nothing this run. The staleness warning itself needs no input: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This input only decides whether that verdict fails the job. On the combined run it also judges health-baseline and dupes-baseline. When the run still cannot judge the baseline (`production`, `workspace`, `changed-workspaces`, or a positional path passed through `args`) it warns and stands down instead of passing silently. Independent of `fail-on-issues`.'
+    description: 'Fail the job when the loaded baseline has entries that match nothing this run. The staleness warning itself needs no input: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This input only decides whether that verdict fails the job. A baseline that the baselines section of the fallow config names counts the same as the baseline input. On the combined run it also judges health-baseline and dupes-baseline, and the health and dupes keys of that section. When the run still cannot judge the baseline (`production`, `workspace`, `changed-workspaces`, or a positional path passed through `args`) it warns and stands down instead of passing silently. Independent of `fail-on-issues`.'
     required: false
     default: 'false'
   version:
@@ -399,7 +399,7 @@ outputs:
     description: 'true when the baseline has entries that match nothing and the run could judge it, or when the loaded file is not this command''s own baseline. That is what fail-on-stale-baseline exits on. Gate on this in a downstream step to report staleness without failing the job.'
     value: ${{ steps.analyze.outputs.baseline_gate_trips }}
   baseline-path:
-    description: 'The baseline the run compared against, as the baseline input spelled it. Empty when no baseline was loaded and when one reached the run through the args input, where this action never sees the path.'
+    description: 'The baseline the run compared against, as the baseline input spelled it. Without the input, the path that the baselines section of the fallow config names, relative to the workspace. Empty when no baseline was loaded and when one reached the run through the args input, where this action never sees the path.'
     value: ${{ steps.analyze.outputs.baseline_path }}
   gates-failed:
     description: 'Comma-separated names of the gates whose status is fail. A gate appears here whether or not its owning input made it fail the job.'
@@ -515,6 +515,8 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_COMMAND: ${{ inputs.command }}
         INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
+        INPUT_ARGS: ${{ inputs.args }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
         INPUT_DIFF_FILE: ${{ inputs.diff-file }}

@@ -336,18 +336,93 @@ validate_action_scalars() {
 }
 
 # True when the run reads a per-analysis baseline beside the `baseline` input:
-# the bare run forwards `health-baseline` and `dupes-baseline`.
+# the bare run reads `health-baseline` and `dupes-baseline`, or the `health`
+# and `dupes` keys of the `baselines` config section.
 # A flag in the `args` input counts too: the run then loads the baseline,
 # although this script never sees its path.
 bare_run_has_section_baseline() {
   [ -z "${INPUT_COMMAND:-}" ] || return 1
-  [ -n "${INPUT_HEALTH_BASELINE:-}" ] || [ -n "${INPUT_DUPES_BASELINE:-}" ] \
+  [ -n "${RESOLVED_HEALTH_BASELINE:-}" ] || [ -n "${RESOLVED_DUPES_BASELINE:-}" ] \
     || bare_section_flag_in_args health || bare_section_flag_in_args dupes
 }
 
 # True when the `args` input passes `--<label>-baseline` itself.
 bare_section_flag_in_args() {
-  printf '%s' " ${INPUT_ARGS:-}" | grep -qE -- " --${1}-baseline([ =]|\$)"
+  args_have_flag "${1}-baseline"
+}
+
+# The key of the `baselines` config section that a command reads.
+baseline_config_key() {
+  case "$1" in
+    ""|dead-code|check|architecture) printf 'deadCode' ;;
+    health) printf 'health' ;;
+    dupes) printf 'dupes' ;;
+  esac
+}
+
+# True when the bare run skips the named analysis through the `only` or `skip`
+# input. The CLI reads no config baseline for a skipped analysis.
+bare_run_skips() {
+  local name=$1
+  if [ -n "${INPUT_ONLY:-}" ]; then
+    case ",${INPUT_ONLY// /}," in
+      *",${name},"*) return 1 ;;
+      *) return 0 ;;
+    esac
+  fi
+  case ",${INPUT_SKIP// /}," in
+    *",${name},"*) return 0 ;;
+  esac
+  return 1
+}
+
+# A config path is relative to the project root. The step outputs and the log
+# lines name it relative to the workspace, like the baseline inputs.
+config_path_from_workspace() {
+  local path=$1 root="${INPUT_ROOT:-.}"
+  root="${root%/}"
+  case "$path" in
+    ""|/*) printf '%s' "$path" ;;
+    *)
+      if [ -z "$root" ] || [ "$root" = "." ]; then
+        printf '%s' "$path"
+      else
+        printf '%s/%s' "${root#./}" "$path"
+      fi
+      ;;
+  esac
+}
+
+# The baseline of each analysis that the run reads: an input, else the key of
+# the `baselines` config section. A flag in `args` wins over the config, and
+# this script does not know its path, so the value then stays empty.
+# RESOLVED_BASELINE describes the `baseline` input: the baseline of the
+# command, or the dead-code baseline of the bare run.
+resolve_run_baselines() {
+  local key saves=""
+  RESOLVED_BASELINE="${INPUT_BASELINE:-}"
+  RESOLVED_HEALTH_BASELINE=""
+  RESOLVED_DUPES_BASELINE=""
+  key=$(baseline_config_key "${INPUT_COMMAND:-}")
+  if [ -z "$RESOLVED_BASELINE" ] && [ -n "$key" ] && ! args_have_flag baseline \
+      && { [ -n "${INPUT_COMMAND:-}" ] || ! bare_run_skips dead-code; }; then
+    run_saves_baseline && saves=saves
+    load_config_baselines || true
+    RESOLVED_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run "$key" "$saves")")
+  fi
+  [ -z "${INPUT_COMMAND:-}" ] || return 0
+  RESOLVED_HEALTH_BASELINE="${INPUT_HEALTH_BASELINE:-}"
+  if [ -z "$RESOLVED_HEALTH_BASELINE" ] && ! bare_section_flag_in_args health \
+      && ! bare_run_skips health; then
+    load_config_baselines || true
+    RESOLVED_HEALTH_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run health)")
+  fi
+  RESOLVED_DUPES_BASELINE="${INPUT_DUPES_BASELINE:-}"
+  if [ -z "$RESOLVED_DUPES_BASELINE" ] && ! bare_section_flag_in_args dupes \
+      && ! bare_run_skips dupes; then
+    load_config_baselines || true
+    RESOLVED_DUPES_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run dupes)")
+  fi
 }
 
 validate_action_scalars
@@ -392,14 +467,24 @@ if [ "$INPUT_COMMAND" = "audit" ] && printf '%s' "${INPUT_ARGS:-}" | grep -q -- 
   exit 2
 fi
 
+case "$INPUT_COMMAND" in
+  fix|audit|security) RESOLVED_BASELINE="${INPUT_BASELINE:-}" RESOLVED_HEALTH_BASELINE="" RESOLVED_DUPES_BASELINE="" ;;
+  *) resolve_run_baselines ;;
+esac
+
 # The stale-baseline gate reads the analysis envelope, so it needs a baseline to
 # judge and a command that reports one. Saying so here beats a silent pass.
 if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
-  if [ -z "${INPUT_BASELINE:-}" ] && ! bare_run_has_section_baseline; then
-    if [ -z "${INPUT_COMMAND:-}" ]; then
-      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline', 'health-baseline' or 'dupes-baseline' input, or turn the gate off."
+  if [ -z "${RESOLVED_BASELINE:-}" ] && ! args_have_flag baseline \
+      && ! bare_run_has_section_baseline; then
+    # A config that `fallow config` cannot read can still name a baseline. An
+    # older binary rejects the `baselines` key there, so its error is the cause.
+    if [ "$CONFIG_BASELINES_STATE" = "failed" ]; then
+      printf '%s\n' "::error::fail-on-stale-baseline cannot tell whether the config names a baseline, because fallow config failed: ${CONFIG_BASELINES_ERROR}"
+    elif [ -z "${INPUT_COMMAND:-}" ]; then
+      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline', 'health-baseline' or 'dupes-baseline' input or the 'baselines' section of the config, or turn the gate off."
     else
-      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline' input, or turn the gate off."
+      echo "::error::fail-on-stale-baseline has no baseline to judge. Set the 'baseline' input or the 'baselines' section of the config, or turn the gate off."
     fi
     exit 2
   fi
@@ -905,8 +990,10 @@ run_stale_gate_analysis() {
 # baseline is an ordinary configuration, and warning on every pull request about
 # a judgement nobody requested is noise the repository cannot turn off. The CLI
 # itself is silent there, so the notice level matches it.
+STALE_GATE_STOOD_DOWN=false
 stale_baseline_stand_down() {
   local reason=$1 remedy=$2
+  STALE_GATE_STOOD_DOWN=true
   if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
     echo "::warning::fallow: baseline staleness could not be judged on this run because ${reason}. fail-on-stale-baseline stood down. ${remedy}"
   else
@@ -922,20 +1009,20 @@ stale_baseline_stand_down() {
 # bound to the `baseline` input. These two baselines get their own lines and
 # arm the same gate. Each row is label:jq-section:command:input-variable.
 BARE_SECTION_ROWS=(
-  'health:.health.summary:health:INPUT_HEALTH_BASELINE'
-  'dupes:.dupes:dupes:INPUT_DUPES_BASELINE'
+  'health:.health.summary:health:RESOLVED_HEALTH_BASELINE'
+  'dupes:.dupes:dupes:RESOLVED_DUPES_BASELINE'
 )
 BARE_SECTION_GATE_FAILURES=()
 
 # True when a bare-run section baseline covers only part of the project and
-# every channel that narrowed it is one the unscoped re-read removes.
+# every channel that narrowed it is one the unscoped re-read removes. The
+# envelope tells which baselines the run loaded, from an input, a flag in
+# `args` or the config.
 bare_sections_need_rerun() {
-  local file=$1 row section input
-  bare_run_has_section_baseline || return 1
+  local file=$1 row section
+  [ -z "${INPUT_COMMAND:-}" ] || return 1
   for row in "${BARE_SECTION_ROWS[@]}"; do
     section=$(printf '%s' "$row" | cut -d: -f2)
-    input=${row##*:}
-    [ -n "${!input:-}" ] || bare_section_flag_in_args "${row%%:*}" || continue
     [ "$(read_staleness_field "$file" change_scoped "$section")" = "true" ] || continue
     if action_can_rerun_unscoped "$(read_staleness_scope_reasons "$file" "$section")"; then
       return 0
@@ -958,23 +1045,26 @@ bare_input_for_writer() {
 bare_section_baseline_report() {
   local file=$1 row label section command input path entries stale
   local advisory trips scoped reasons unrecognised saved_by home resave where
-  bare_run_has_section_baseline || return 0
+  [ -z "${INPUT_COMMAND:-}" ] || return 0
   for row in "${BARE_SECTION_ROWS[@]}"; do
     label=${row%%:*}
     section=$(printf '%s' "$row" | cut -d: -f2)
     command=$(printf '%s' "$row" | cut -d: -f3)
     input=${row##*:}
     path=${!input:-}
+    entries=$(read_staleness_field "$file" baseline_entries "$section")
     if [ -n "$path" ]; then
       where="at ${path}"
       resave="Re-save it with \`fallow ${command} --save-baseline ${path}\`."
     elif bare_section_flag_in_args "$label"; then
       where="passed through args"
       resave="Re-save it with \`fallow ${command} --save-baseline\`."
+    elif [ -n "$entries" ]; then
+      where="that this run loaded"
+      resave="Re-save it with \`fallow ${command} --save-baseline\`."
     else
       continue
     fi
-    entries=$(read_staleness_field "$file" baseline_entries "$section")
     if [ -z "$entries" ]; then
       if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
         stale_baseline_stand_down "it reported no staleness for the ${label} baseline" "A fallow that predates this feature cannot report it: pin a current version."
@@ -1024,7 +1114,7 @@ bare_section_baseline_report() {
 }
 
 STALE_REREAD=false
-if [ -n "${INPUT_BASELINE:-}" ] && [ -z "$BASELINE_ENTRIES" ]; then
+if [ -n "${RESOLVED_BASELINE:-}" ] && [ -z "$BASELINE_ENTRIES" ]; then
   if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ]; then
     stale_baseline_stand_down "it reported no baseline staleness" "A fallow that predates this feature cannot report it: pin a current version, or run the gate on dead-code, dupes or health."
   fi
@@ -1063,6 +1153,16 @@ fi
 
 if [ -n "$SECTION_STALENESS_FILE" ]; then
   bare_section_baseline_report "$SECTION_STALENESS_FILE"
+fi
+
+# The checks before the run count a config baseline that the run may still not
+# load. The envelope tells whether it did, so a gate with nothing to judge says
+# so here instead of a silent pass.
+if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "false" ] \
+    && [ -z "$BASELINE_ENTRIES" ] && [ -n "$SECTION_STALENESS_FILE" ] \
+    && ! jq -e '[.health.summary.baseline_staleness?, .dupes.baseline_staleness?] | any(. != null)' \
+      "$SECTION_STALENESS_FILE" > /dev/null 2>&1; then
+  stale_baseline_stand_down "the run loaded no baseline" "Check the baseline inputs and the 'baselines' section of the config."
 fi
 if [ "${STALE_REREAD:-false}" = "true" ]; then
   rm -f "$GATE_RESULTS_RAW_FILE" "$GATE_RESULTS_FILE" "$GATE_STDERR_FILE"
@@ -1165,14 +1265,14 @@ fi
 # to report is `warning: none` with `gate_trips: true`, and that is exactly the
 # case issue #2673 was filed about.
 if [ "${BASELINE_UNRECOGNISED:-}" = "true" ] && [ -n "${BASELINE_SAVED_BY:-}" ]; then
-  if [ -n "${INPUT_BASELINE:-}" ]; then
-    echo "::warning::fallow: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline at ${INPUT_BASELINE}, so this command reads nothing from it and it suppresses nothing."
+  if [ -n "${RESOLVED_BASELINE:-}" ]; then
+    echo "::warning::fallow: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline at ${RESOLVED_BASELINE}, so this command reads nothing from it and it suppresses nothing."
   else
     echo "::warning::fallow: \`fallow ${BASELINE_SAVED_BY}\` saved the loaded baseline, so this command reads nothing from it and it suppresses nothing."
   fi
 elif [ "${BASELINE_UNRECOGNISED:-}" = "true" ]; then
-  if [ -n "${INPUT_BASELINE:-}" ]; then
-    echo "::warning::fallow: the baseline at ${INPUT_BASELINE} has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
+  if [ -n "${RESOLVED_BASELINE:-}" ]; then
+    echo "::warning::fallow: the baseline at ${RESOLVED_BASELINE} has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
   else
     echo "::warning::fallow: the loaded baseline has no entries this command recognises. It may be a baseline saved by another command, or an empty file. Either way it suppresses nothing."
   fi
@@ -1350,7 +1450,7 @@ gate_detail() {
       ;;
     stale-baseline)
       printf '%s of %s entries in %s matched nothing this run' \
-        "${BASELINE_STALE_ENTRIES:-?}" "${BASELINE_ENTRIES:-?}" "${INPUT_BASELINE:-the baseline}"
+        "${BASELINE_STALE_ENTRIES:-?}" "${BASELINE_ENTRIES:-?}" "${RESOLVED_BASELINE:-the baseline}"
       ;;
     type-aware-require)
       printf 'semantic analysis was unavailable or partial'
@@ -1415,14 +1515,14 @@ record_gate_failure() {
       # counts are all zero: re-saving is not the remedy there, and "0 of 0
       # entries matched nothing" names nothing the reader can act on.
       if [ "${BASELINE_UNRECOGNISED:-}" = "true" ] && [ -n "${BASELINE_SAVED_BY:-}" ]; then
-        GATE_FAILURES+=("Fallow baseline gate failed: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline ${INPUT_BASELINE:-passed to this run}, so it suppresses nothing. Point the baseline input at this command's own baseline, or set fail-on-stale-baseline: false.")
+        GATE_FAILURES+=("Fallow baseline gate failed: \`fallow ${BASELINE_SAVED_BY}\` saved the baseline ${RESOLVED_BASELINE:-passed to this run}, so it suppresses nothing. Point the baseline input at this command's own baseline, or set fail-on-stale-baseline: false.")
         return
       fi
       if [ "${BASELINE_UNRECOGNISED:-}" = "true" ]; then
-        GATE_FAILURES+=("Fallow baseline gate failed: the baseline ${INPUT_BASELINE:-passed to this run} has no entries this command recognises, so it suppresses nothing. Point the baseline input at this command's own baseline, or set fail-on-stale-baseline: false.")
+        GATE_FAILURES+=("Fallow baseline gate failed: the baseline ${RESOLVED_BASELINE:-passed to this run} has no entries this command recognises, so it suppresses nothing. Point the baseline input at this command's own baseline, or set fail-on-stale-baseline: false.")
         return
       fi
-      GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${INPUT_BASELINE} matched nothing this run. Re-save the baseline, or set fail-on-stale-baseline: false.")
+      GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run. Re-save the baseline, or set fail-on-stale-baseline: false.")
       return
       ;;
     type-aware-require)
@@ -1536,7 +1636,7 @@ if [ "$HAS_GATE_OUTCOMES" = "true" ]; then
     # here would print a stand-down beside that block's own error and list the
     # gate in both gates_skipped and gates_failed.
     if [ "$gate_key" = "stale-baseline" ] \
-      && { [ -n "${INPUT_BASELINE:-}" ] || bare_run_has_section_baseline; }; then
+      && { [ -n "${RESOLVED_BASELINE:-}" ] || bare_run_has_section_baseline; }; then
       continue
     fi
     classify_gate "$gate_key" "$(read_gate_member "$gate_key" status)" "$(read_gate_member "$gate_key" enforced)"
@@ -1890,7 +1990,7 @@ fi
     "requests_unapplied=${REQUESTS_UNAPPLIED}"
   # A path is free text. The input check above rejects a control character, and
   # the delimiter form keeps the file format intact for any value.
-  write_delimited_output "baseline_path" "${INPUT_BASELINE:-}"
+  write_delimited_output "baseline_path" "${RESOLVED_BASELINE:-}"
   if [ -f "$SARIF_FILE" ]; then
     printf '%s\n' "sarif=${SARIF_FILE}"
   fi

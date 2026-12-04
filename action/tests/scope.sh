@@ -26,6 +26,10 @@ if [ "${1:-}" = "report" ] && [ "${2:-}" = "--help" ]; then
   printf '%s\n' "${MOCK_REPORT_HELP:-Usage: fallow report --from <PATH>}"
   exit 0
 fi
+if [ "${1:-}" = "config" ]; then
+  printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}"
+  exit 0
+fi
 case "$*" in
   *"--help"*) printf '%s\n' 'Usage: fallow dead-code --sarif-file <PATH>' ;;
   *) printf '%s\n' '{"total_issues":0}' ;;
@@ -384,6 +388,7 @@ run_scope_case() {
   local diff_file=$5
   local root=${6:-.}
   local config=${7:-}
+  local args=${8:-}
   local work="$SC_TMP/scope-$case_name"
   mkdir -p "$work/$root"
   rm -f "$work.env" "$work.output"
@@ -401,6 +406,7 @@ run_scope_case() {
     EVENT_NAME="pull_request"
     PR_BASE_SHA="base1234"
     INPUT_BASELINE="$baseline"
+    INPUT_ARGS="$args"
   )
   sc_run_scope "$work" "${step_env[@]}" INPUT_DIFF_FILE="$diff_file"
   sc_run_analyze "$work" "${step_env[@]}" INPUT_FORMAT="json"
@@ -427,6 +433,21 @@ assert_contains "$ARGS" "--changed-since base1234" "scope: source baseline auto-
 assert_contains "$OUTPUTS" "changed_since=base1234" "scope: source baseline auto-scope keeps changed_since output"
 assert_contains "$ENV_OUT" "FALLOW_DIFF_FILE=" "scope: source baseline auto-scope writes auto diff file"
 assert_contains "$OUT" "Fallow analyzes the files changed since the PR base base123." "scope: auto-scope notice names the base"
+
+# A baseline that only the `baselines` config section names counts the same
+# as the input (issue #5726).
+OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  run_scope_case "config-section-baseline-auto" ".fallowrc.json" "" "" "")
+ARGS=$(cat "$SC_TMP/scope-config-section-baseline-auto/fallow-analysis-args.sh")
+assert_not_contains "$ARGS" "--changed-since" "scope: config section baseline auto-scope removes changed-since"
+assert_contains "$OUT" "dead-code baseline comparison is running unscoped because '.fallowrc.json' changed" \
+  "scope: config section baseline auto-scope warns"
+
+# `--no-baseline` turns the config baselines off, so the run stays scoped.
+OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  run_scope_case "config-section-no-baseline-flag" ".fallowrc.json" "" "" "" "." "" "--no-baseline")
+ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/fallow-analysis-args.sh")
+assert_contains "$ARGS" "--changed-since base1234" "scope: --no-baseline keeps changed-since with a config section baseline"
 
 OUT=$(run_scope_case "config-no-baseline" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-no-baseline/fallow-analysis-args.sh")
