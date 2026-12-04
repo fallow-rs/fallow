@@ -445,25 +445,50 @@ fn run_combined_check_and_dupes(
     check_result: &mut Option<CheckResult>,
     dupes_result: &mut Option<DupesResult>,
 ) -> Result<(), ExitCode> {
-    if let (Some(check_opts), true) = (check_opts, opts.run_dupes)
-        && !can_share_dupes_files_with_check(opts)
-    {
-        let (check_res, dupes_res) = rayon::join(
-            || crate::check::execute_check(check_opts),
-            || run_combined_dupes(opts, None),
-        );
-        *check_result = Some(check_res?);
-        *dupes_result = dupes_res?;
-        return Ok(());
-    }
-
-    if let Some(check_opts) = check_opts {
-        *check_result = Some(crate::check::execute_check(check_opts)?);
-    }
-    if opts.run_dupes {
-        *dupes_result = run_combined_dupes(opts, check_result.as_ref())?;
+    match (check_opts, opts.run_dupes) {
+        (Some(check_opts), true) => match check_dupes_schedule(opts) {
+            CheckDupesSchedule::DupesThenCheck => {
+                *dupes_result = run_combined_dupes(opts)?;
+                *check_result = Some(crate::check::execute_check(check_opts)?);
+            }
+            CheckDupesSchedule::Concurrent => {
+                let (check_res, dupes_res) = rayon::join(
+                    || crate::check::execute_check(check_opts),
+                    || run_combined_dupes(opts),
+                );
+                *check_result = Some(check_res?);
+                *dupes_result = dupes_res?;
+            }
+        },
+        (Some(check_opts), false) => {
+            *check_result = Some(crate::check::execute_check(check_opts)?);
+        }
+        (None, true) => *dupes_result = run_combined_dupes(opts)?,
+        (None, false) => {}
     }
     Ok(())
+}
+
+/// The order of the dead-code pass and the duplication pass of a combined run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckDupesSchedule {
+    /// The duplication pass runs first, then the dead-code pass. The peak
+    /// memory of the duplication pass then does not overlap with the parsed
+    /// modules that the dead-code pass keeps for health.
+    DupesThenCheck,
+    /// The two passes run at the same time.
+    Concurrent,
+}
+
+/// The dead-code pass keeps its parsed modules for health when health shares
+/// its parse, that is, when all production modes match. The duplication pass
+/// then runs first.
+fn check_dupes_schedule(opts: &CombinedOptions<'_>) -> CheckDupesSchedule {
+    if opts.run_health && combined_production_flags(opts).modes().all_match() {
+        CheckDupesSchedule::DupesThenCheck
+    } else {
+        CheckDupesSchedule::Concurrent
+    }
 }
 
 fn print_combined_deferred_performance(
@@ -476,9 +501,7 @@ fn print_combined_deferred_performance(
         && let Some(ref mut timings) = check.timings
     {
         timings.duplication_ms = dupes_result.map(|dupes| dupes.elapsed.as_secs_f64() * 1000.0);
-        // `run_combined_check_and_dupes` joins the two passes only when they
-        // cannot share one file walk.
-        let duplication_concurrent = !can_share_dupes_files_with_check(opts);
+        let duplication_concurrent = check_dupes_schedule(opts) == CheckDupesSchedule::Concurrent;
         // Combined mode does not clock its report output, so no process spans.
         report::print_performance(
             timings,
@@ -718,25 +741,12 @@ fn attach_combined_type_coupling(
     Ok(())
 }
 
-/// Build the dupes options and dispatch to either `execute_dupes` or
-/// `execute_dupes_with_files` depending on whether dead-code already produced
-/// a reusable file list (set when both health and dupes share dead-code's
-/// production setting). Extracted out of `run_combined` to keep that function
-/// under the cognitive-complexity / line-count limits.
-fn run_combined_dupes(
-    opts: &CombinedOptions<'_>,
-    check_result: Option<&CheckResult>,
-) -> Result<Option<DupesResult>, ExitCode> {
+/// Run the duplication pass of a combined run. The pass discovers its own
+/// files, so it can run before or beside the dead-code pass.
+fn run_combined_dupes(opts: &CombinedOptions<'_>) -> Result<Option<DupesResult>, ExitCode> {
     let dupes_cfg = load_combined_dupes_config(opts)?;
     let dupes_opts = build_combined_dupes_options(opts, &dupes_cfg);
-    let dupes_files = shared_dupes_files(opts, check_result);
-
-    let dupes_run = if let Some(files) = dupes_files {
-        crate::dupes::execute_dupes_with_files(&dupes_opts, files)
-    } else {
-        crate::dupes::execute_dupes(&dupes_opts)
-    };
-    dupes_run.map(Some)
+    crate::dupes::execute_dupes(&dupes_opts).map(Some)
 }
 
 fn load_combined_dupes_config(opts: &CombinedOptions<'_>) -> Result<DuplicatesConfig, ExitCode> {
@@ -822,8 +832,8 @@ fn build_combined_dupes_options<'a>(
 /// programmatic combined runner (`should_precompute_duplication_for_combined_health`).
 ///
 /// The report must cover the same files with the same duplicates config:
-/// - dead code, duplication and health share one file list (all production
-///   modes match, and the dead-code pass runs);
+/// - dead code, duplication and health discover the same file list (all
+///   production modes match, and the dead-code pass runs);
 /// - no `--dupes-*` flag overrides the duplicates config;
 /// - no `--changed-since`, because duplication then runs a focused detection;
 /// - no workspace scope, because health then detects over the scoped files.
@@ -836,17 +846,6 @@ fn health_can_reuse_dupes_report(opts: &CombinedOptions<'_>) -> bool {
         && opts.workspace.is_none()
         && opts.changed_workspaces.is_none()
         && opts.dupes.is_empty()
-}
-
-fn shared_dupes_files(
-    opts: &CombinedOptions<'_>,
-    check_result: Option<&CheckResult>,
-) -> Option<Vec<fallow_engine::discover::DiscoveredFile>> {
-    if !can_share_dupes_files_with_check(opts) {
-        return None;
-    }
-
-    check_result.and_then(|r| r.shared_parse.as_ref().map(|sp| sp.files.clone()))
 }
 
 /// The analysis of the resolved run of the combined run, when it has one.
@@ -866,10 +865,6 @@ const fn combined_production_flags(opts: &CombinedOptions<'_>) -> ProductionFlag
         opts.production_health,
         opts.production_dupes,
     )
-}
-
-fn can_share_dupes_files_with_check(opts: &CombinedOptions<'_>) -> bool {
-    opts.run_health && combined_production_flags(opts).modes().all_match()
 }
 
 fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
@@ -956,9 +951,9 @@ mod tests {
     use crate::dupes::DupesOverrides;
     use crate::regression::{RegressionOpts, SaveRegressionTarget, Tolerance};
 
-    use super::can_share_dupes_files_with_check;
     use super::orientation::is_non_production_path;
     use super::resolve_analyses;
+    use super::{CheckDupesSchedule, check_dupes_schedule};
 
     static TEST_CONFIG_PATH: Option<PathBuf> = None;
 
@@ -1216,22 +1211,28 @@ mod tests {
     }
 
     #[test]
-    fn dupes_files_share_only_when_health_scope_matches() {
+    fn dupes_run_before_check_only_when_health_shares_the_parse() {
         let mut opts = test_combined_options();
 
-        assert!(can_share_dupes_files_with_check(&opts));
+        assert_eq!(
+            check_dupes_schedule(&opts),
+            CheckDupesSchedule::DupesThenCheck
+        );
 
         opts.run_health = false;
-        assert!(!can_share_dupes_files_with_check(&opts));
+        assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 
         opts.run_health = true;
         opts.production_dupes = Some(true);
-        assert!(!can_share_dupes_files_with_check(&opts));
+        assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 
         opts.production = true;
         opts.production_dead_code = Some(false);
         opts.production_health = Some(false);
         opts.production_dupes = Some(false);
-        assert!(can_share_dupes_files_with_check(&opts));
+        assert_eq!(
+            check_dupes_schedule(&opts),
+            CheckDupesSchedule::DupesThenCheck
+        );
     }
 }
