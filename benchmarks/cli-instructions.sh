@@ -26,6 +26,8 @@
 # Options:
 #   --fallow-bin PATH   The fallow binary (required).
 #   --work-dir DIR      Corpus and config directory (default: target/cli-instructions).
+#   --walltime          Add the walltime-only benchmarks. The `walltime-cli`
+#                       job passes it to `prepare` and `config`.
 
 set -euo pipefail
 
@@ -43,6 +45,11 @@ PROJECTS=(
 
 # Commands per project.
 COMMANDS=("dead-code")
+# Commands that start a child process, so only the walltime job runs them.
+# "bare" is the bare `fallow` run with no subcommand: dead code, duplication
+# and health in one process. Health reads the git history for churn and the
+# commit of its vital signs.
+WALLTIME_COMMANDS=("bare")
 CACHE_STATES=("cold" "warm")
 
 # The measured run must start no child process. See the header.
@@ -64,6 +71,7 @@ while [[ $# -gt 0 ]]; do
         --fallow-bin=*) FALLOW_BIN="${1#*=}"; shift ;;
         --work-dir)     WORK_DIR="$2"; shift 2 ;;
         --work-dir=*)   WORK_DIR="${1#*=}"; shift ;;
+        --walltime)     COMMANDS+=("${WALLTIME_COMMANDS[@]}"); shift ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -91,7 +99,11 @@ CONFIG_FILE="${WORK_DIR}/fallow-bench.json"
 BENCH_ARGS=()
 benchmark_args() {
     local project_dir="$1" command="$2" state="$3"
-    BENCH_ARGS=("${FALLOW_BIN}" "${command}" --quiet --format json --threads 1
+    BENCH_ARGS=("${FALLOW_BIN}")
+    if [[ "${command}" != "bare" ]]; then
+        BENCH_ARGS+=("${command}")
+    fi
+    BENCH_ARGS+=(--quiet --format json --threads 1
         --config "${CONFIG_FILE}" --root "${project_dir}")
     if [[ "${state}" == "cold" ]]; then
         BENCH_ARGS+=(--no-cache)
