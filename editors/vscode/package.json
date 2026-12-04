@@ -1075,7 +1075,7 @@
     "ovsx": "1.4.0",
     "playwright-core": "1.65.1",
     "typescript": "7.0.2",
-    "vitest": "5.1.1",
+    "vitest": "5.1.2",
     "yauzl": "3.4.0"
   }
 }
