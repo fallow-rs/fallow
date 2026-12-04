@@ -2543,8 +2543,7 @@ pub fn run_audit_with_type_aware(
         Ok(mut result) => {
             let _ = record_audit_impact(opts, host_root, gate_marker, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
-            crate::report::notices::print_run_notices(head.notices(), opts.output, opts.quiet);
-            notes::print_run_notes(opts, type_aware, &result);
+            notes::print_run_notes(opts, type_aware, &result, head);
             if report_exit != ExitCode::SUCCESS {
                 return report_exit;
             }
