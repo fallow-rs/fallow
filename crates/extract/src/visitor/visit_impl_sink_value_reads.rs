@@ -18,6 +18,9 @@ pub(super) fn reads_only_identifier_values(expr: &Expression<'_>) -> bool {
 }
 
 fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
+    if let Some(inner) = transparent_inner(expr) {
+        return only_identifier_reads(inner, reads);
+    }
     match expr {
         Expression::StringLiteral(_)
         | Expression::NumericLiteral(_)
@@ -32,23 +35,27 @@ fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
             *reads += 1;
             flatten_member_path(expr).is_some_and(|path| is_identifier_path(&path))
         }
-        Expression::ParenthesizedExpression(paren) => {
-            only_identifier_reads(&paren.expression, reads)
-        }
-        Expression::TSAsExpression(ts_as) => only_identifier_reads(&ts_as.expression, reads),
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            only_identifier_reads(&ts_sat.expression, reads)
-        }
-        Expression::TSNonNullExpression(ts_non_null) => {
-            only_identifier_reads(&ts_non_null.expression, reads)
-        }
-        Expression::TSTypeAssertion(assertion) => {
-            only_identifier_reads(&assertion.expression, reads)
-        }
-        Expression::AwaitExpression(await_expr) => {
-            only_identifier_reads(&await_expr.argument, reads)
-        }
-        Expression::UnaryExpression(unary) => only_identifier_reads(&unary.argument, reads),
+        _ => compound_reads_only_identifiers(expr, reads),
+    }
+}
+
+/// The operand of a wrapper that passes its operand's value through, such as
+/// a parenthesis, a type assertion, `await` or a unary operator.
+fn transparent_inner<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => Some(&paren.expression),
+        Expression::TSAsExpression(ts_as) => Some(&ts_as.expression),
+        Expression::TSSatisfiesExpression(ts_sat) => Some(&ts_sat.expression),
+        Expression::TSNonNullExpression(ts_non_null) => Some(&ts_non_null.expression),
+        Expression::TSTypeAssertion(assertion) => Some(&assertion.expression),
+        Expression::AwaitExpression(await_expr) => Some(&await_expr.argument),
+        Expression::UnaryExpression(unary) => Some(&unary.argument),
+        _ => None,
+    }
+}
+
+fn compound_reads_only_identifiers(expr: &Expression<'_>, reads: &mut usize) -> bool {
+    match expr {
         Expression::BinaryExpression(bin) => {
             only_identifier_reads(&bin.left, reads) && only_identifier_reads(&bin.right, reads)
         }
@@ -56,29 +63,41 @@ fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
             only_identifier_reads(&logical.left, reads)
                 && only_identifier_reads(&logical.right, reads)
         }
-        Expression::ConditionalExpression(cond) => {
-            only_identifier_reads(&cond.test, reads)
-                && only_identifier_reads(&cond.consequent, reads)
-                && only_identifier_reads(&cond.alternate, reads)
-        }
+        Expression::ConditionalExpression(cond) => [&cond.test, &cond.consequent, &cond.alternate]
+            .into_iter()
+            .all(|expr| only_identifier_reads(expr, reads)),
         Expression::TemplateLiteral(tpl) => tpl
             .expressions
             .iter()
             .all(|expr| only_identifier_reads(expr, reads)),
-        Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| match prop {
-            ObjectPropertyKind::ObjectProperty(prop) => {
-                !prop.computed && only_identifier_reads(&prop.value, reads)
-            }
-            ObjectPropertyKind::SpreadProperty(_) => false,
-        }),
-        Expression::ArrayExpression(array) => array.elements.iter().all(|element| match element {
-            ArrayExpressionElement::Elision(_) => true,
-            ArrayExpressionElement::SpreadElement(_) => false,
-            _ => element
-                .as_expression()
-                .is_some_and(|expr| only_identifier_reads(expr, reads)),
-        }),
+        Expression::ObjectExpression(obj) => obj
+            .properties
+            .iter()
+            .all(|prop| property_reads_only_identifiers(prop, reads)),
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .all(|element| element_reads_only_identifiers(element, reads)),
         _ => false,
+    }
+}
+
+fn property_reads_only_identifiers(prop: &ObjectPropertyKind<'_>, reads: &mut usize) -> bool {
+    match prop {
+        ObjectPropertyKind::ObjectProperty(prop) => {
+            !prop.computed && only_identifier_reads(&prop.value, reads)
+        }
+        ObjectPropertyKind::SpreadProperty(_) => false,
+    }
+}
+
+fn element_reads_only_identifiers(element: &ArrayExpressionElement<'_>, reads: &mut usize) -> bool {
+    match element {
+        ArrayExpressionElement::Elision(_) => true,
+        ArrayExpressionElement::SpreadElement(_) => false,
+        _ => element
+            .as_expression()
+            .is_some_and(|expr| only_identifier_reads(expr, reads)),
     }
 }
 
