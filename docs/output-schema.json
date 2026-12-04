@@ -34670,6 +34670,23 @@
           ],
           "description": "The 1-based first line of the enclosing function."
         },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
         "rank": {
           "type": [
             "integer",
@@ -35250,6 +35267,23 @@
           ],
           "description": "The 1-based first line of the enclosing function."
         },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
         "rank": {
           "type": [
             "integer",
@@ -35451,6 +35485,23 @@
             "null"
           ],
           "description": "The 1-based last line. `null` for code outside each function."
+        },
+        "span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the function in the original file. Two functions\ncan share the file, the name and the first line, for example two\ncallbacks on one line. The span tells them apart: it equals the\n`function_span` of each mutant of the entry. Absent for code outside\neach function, and in a report that an older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "in_diff": {
           "type": "boolean",
@@ -35868,6 +35919,23 @@
             "null"
           ],
           "description": "The 1-based first line of the enclosing function."
+        },
+        "function_span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the enclosing function. It equals the `span` of the\n`functions[]` entry that counts the mutant. Absent in a report that\nan older version wrote.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
         },
         "rank": {
           "type": [

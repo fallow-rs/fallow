@@ -1,5 +1,6 @@
 ---
 source: crates/cli/tests/integration/mutation_tests.rs
+assertion_line: 91
 expression: "serde_json::to_string_pretty(&value).unwrap()"
 ---
 {
@@ -34,6 +35,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "return-value",
       "function": "add",
       "function_line": 1,
+      "function_span": [
+        7,
+        69
+      ],
       "change": {
         "from": "<expression>",
         "to": "undefined"
@@ -56,6 +61,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "arithmetic-operator",
       "function": "add",
       "function_line": 1,
+      "function_span": [
+        7,
+        69
+      ],
       "change": {
         "from": "+",
         "to": "-"
@@ -78,6 +87,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "return-value",
       "function": "isPositive",
       "function_line": 5,
+      "function_span": [
+        78,
+        137
+      ],
       "change": {
         "from": "<expression>",
         "to": "undefined"
@@ -100,6 +113,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "relational-operator",
       "function": "isPositive",
       "function_line": 5,
+      "function_span": [
+        78,
+        137
+      ],
       "change": {
         "from": "<expression>",
         "to": "false"
@@ -122,6 +139,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "relational-operator",
       "function": "isPositive",
       "function_line": 5,
+      "function_span": [
+        78,
+        137
+      ],
       "change": {
         "from": ">",
         "to": ">="
@@ -144,6 +165,10 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "operator": "relational-operator",
       "function": "isPositive",
       "function_line": 5,
+      "function_span": [
+        78,
+        137
+      ],
       "change": {
         "from": ">",
         "to": "!="

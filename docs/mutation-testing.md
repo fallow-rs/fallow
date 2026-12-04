@@ -3944,6 +3944,11 @@ fallow mutation tasks              # what is still open
   also true for the mutants of the files outside the run. The summary, the
   score and `functions` count the merged set. The kill matrix stays the
   evidence of this run, so it has no data of a carried mutant.
+- A carried mutant counts in the `functions` entry whose `span` equals the
+  `function_span` of the mutant. Two callbacks on one line, for example
+  `xs.map((x) => x + 1).filter((y) => y > 0)`, have the same path, name and
+  first line, and the span tells them apart. An earlier report without these
+  spans counts each mutant of such a pair in the first entry.
 - An earlier result applies only while its file has the SHA-256 digest of
   the earlier report. An earlier kill also needs each test file of its
   killing tests (`killed_by` and `killing_tests`). The report leaves out the

@@ -420,6 +420,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
             operator: "arithmetic-operator".to_owned(),
             function: Some("add".to_owned()),
             function_line: Some(1),
+            function_span: None,
             rank: Some(rank),
             change: None,
         },
