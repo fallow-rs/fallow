@@ -38,6 +38,15 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 pub(crate) mod vite_plugin_call;
 pub(crate) use vite_plugin_call::extract_vite_plugin_call_option_path;
 use vite_plugin_call::is_plugin_binding_call;
+#[path = "config_parser_wrapped_config.rs"]
+mod wrapped_config;
+use wrapped_config::{
+    MAX_CONFIG_WRAPPER_DEPTH, find_variable_init_object, resolve_call_config_object,
+    resolve_config_argument, resolve_wrapped_config_object, unwrap_to_identifier_name, with_budget,
+};
+#[cfg(test)]
+#[path = "config_parser_wrapped_const_tests.rs"]
+mod wrapped_const_tests;
 
 /// Extract all import source specifiers from JS/TS source code.
 #[must_use]
@@ -1368,6 +1377,7 @@ fn push_unique_string(items: &mut Vec<String>, value: String) {
 /// - `export default { ... } satisfies Config` / `export default { ... } as Config`
 /// - `const config = { ... }; export default config;`
 /// - `const config: Config = { ... }; export default config;`
+/// - `export default isDev ? config : withPlugin(config)`
 /// - `module.exports = { ... }`
 /// - Top-level JSON object (for .json files)
 pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectExpression<'a>> {
@@ -1384,8 +1394,7 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                     _ => decl.declaration.as_expression(),
                 };
                 if let Some(expr) = expr {
-                    if let Some(obj) =
-                        resolve_call_config_object(program, expr, MAX_CONFIG_WRAPPER_DEPTH)
+                    if let Some(obj) = with_budget(|b| resolve_call_config_object(program, expr, b))
                     {
                         return Some(obj);
                     }
@@ -1393,9 +1402,11 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                         return Some(obj);
                     }
                     if let Some(name) = unwrap_to_identifier_name(expr) {
-                        return find_variable_init_object(program, name);
+                        return with_budget(|b| find_variable_init_object(program, name, b));
                     }
-                    if let Some(obj) = resolve_wrapped_config_object(program, expr) {
+                    if let Some(obj) =
+                        with_budget(|b| resolve_wrapped_config_object(program, expr, b))
+                    {
                         return Some(obj);
                     }
                 }
@@ -1404,18 +1415,19 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                 if let Expression::AssignmentExpression(assign) = &expr_stmt.expression
                     && is_module_exports_target(&assign.left)
                 {
+                    let right = &assign.right;
                     if let Some(obj) =
-                        resolve_call_config_object(program, &assign.right, MAX_CONFIG_WRAPPER_DEPTH)
+                        with_budget(|b| resolve_call_config_object(program, right, b))
                     {
                         return Some(obj);
                     }
-                    if let Some(obj) = extract_object_from_expression(&assign.right) {
+                    if let Some(obj) = extract_object_from_expression(right) {
                         return Some(obj);
                     }
-                    if let Some(name) = unwrap_to_identifier_name(&assign.right) {
-                        return find_variable_init_object(program, name);
+                    if let Some(name) = unwrap_to_identifier_name(right) {
+                        return with_budget(|b| find_variable_init_object(program, name, b));
                     }
-                    return resolve_wrapped_config_object(program, &assign.right);
+                    return with_budget(|b| resolve_wrapped_config_object(program, right, b));
                 }
             }
             _ => {}
@@ -1609,39 +1621,6 @@ fn is_module_exports_target(target: &AssignmentTarget) -> bool {
     false
 }
 
-/// Unwrap TS annotations and return the identifier name if the expression resolves to one.
-///
-/// Handles `config`, `config satisfies Type`, `config as Type`.
-fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
-    match expr {
-        Expression::Identifier(id) => Some(&id.name),
-        Expression::TSSatisfiesExpression(ts_sat) => unwrap_to_identifier_name(&ts_sat.expression),
-        Expression::TSAsExpression(ts_as) => unwrap_to_identifier_name(&ts_as.expression),
-        _ => None,
-    }
-}
-
-/// Find a top-level variable declaration by name and extract its init as an object expression.
-///
-/// Handles `const config = { ... }`, `const config: Type = { ... }`,
-/// and `const config = defineConfig({ ... })`.
-fn find_variable_init_object<'a>(
-    program: &'a Program,
-    name: &str,
-) -> Option<&'a ObjectExpression<'a>> {
-    for decl in top_level_variable_declarations(program) {
-        for declarator in &decl.declarations {
-            if let BindingPattern::BindingIdentifier(id) = &declarator.id
-                && id.name == name
-                && let Some(init) = &declarator.init
-            {
-                return extract_object_from_expression(init);
-            }
-        }
-    }
-    None
-}
-
 /// The init expression of the first top-level variable declaration of `name`.
 fn find_variable_init<'a>(program: &'a Program<'a>, name: &str) -> Option<&'a Expression<'a>> {
     top_level_variable_declarations(program)
@@ -1712,7 +1691,7 @@ pub(crate) fn find_config_merge_arguments<'a>(
         if config_call(program, expr, true).is_some_and(|nested| nested.arguments.len() > 1) {
             return None;
         }
-        resolve_config_argument(program, expr, MAX_CONFIG_WRAPPER_DEPTH)
+        with_budget(|budget| resolve_config_argument(program, expr, budget.without_branches()))
     };
     Some(call.arguments.iter().map(resolve).collect())
 }
@@ -1751,120 +1730,6 @@ pub(crate) fn find_stable_binding_init<'a>(
         return None;
     }
     find_variable_init_expression(program, name)
-}
-
-/// Resolve a config object that is passed as a NAMED CONST to a wrapper call:
-/// `export default withMDX(nextConfig)`, `module.exports = createJestConfig(cfg)`,
-/// nested `withMDX(withFoo(nextConfig))`, and curried `compose(...)(nextConfig)`.
-/// This is the call-argument analog of the bare `export default config` identifier
-/// resolution already done via [`unwrap_to_identifier_name`] +
-/// [`find_variable_init_object`]; it lets the official `@next/mdx` /
-/// `withSentry(nextConfig)` / `next-compose-plugins` idioms resolve so their
-/// `pageExtensions` / plugin config is extracted instead of silently dropped.
-///
-/// Returns the first argument (scanning nested wrapper calls) that resolves to a
-/// local `const NAME = { ... }`. Inline object and callback arguments are handled
-/// by [`resolve_call_config_object`], which the caller tries first.
-fn resolve_wrapped_config_object<'a>(
-    program: &'a Program,
-    expr: &'a Expression<'a>,
-) -> Option<&'a ObjectExpression<'a>> {
-    let call = match expr {
-        Expression::CallExpression(call) => call,
-        Expression::ParenthesizedExpression(paren) => {
-            return resolve_wrapped_config_object(program, &paren.expression);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            return resolve_wrapped_config_object(program, &ts_sat.expression);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            return resolve_wrapped_config_object(program, &ts_as.expression);
-        }
-        _ => return None,
-    };
-    for arg in &call.arguments {
-        let Some(arg_expr) = arg.as_expression() else {
-            continue;
-        };
-        if let Some(name) = unwrap_to_identifier_name(arg_expr)
-            && let Some(obj) = find_variable_init_object(program, name)
-        {
-            return Some(obj);
-        }
-        if let Some(obj) = resolve_wrapped_config_object(program, arg_expr) {
-            return Some(obj);
-        }
-    }
-    None
-}
-
-/// Maximum wrapper nesting resolved by [`resolve_call_config_object`].
-///
-/// Covers the shapes seen in the wild (`defineConfig(mergeConfig(base, defineConfig({..})))`)
-/// while keeping a hand-written config from driving unbounded recursion.
-const MAX_CONFIG_WRAPPER_DEPTH: u8 = 3;
-
-/// Resolve the config object carried by a wrapper call, giving each argument the
-/// full resolution chain in source order.
-///
-/// Config wrappers take the config first and their own options after it, as in
-/// `withSentryConfig(nextConfig, { org, project })` or
-/// `mergeConfig(viteConfig, defineConfig({ test }))`. Scanning the whole argument
-/// list for the first object literal therefore picks up the wrapper's options
-/// object whenever the config itself arrives as an identifier or a nested call,
-/// silently reading the wrong object. Resolving argument by argument, chain-first,
-/// keeps the config's own position winning.
-fn resolve_call_config_object<'a>(
-    program: &'a Program,
-    expr: &'a Expression<'a>,
-    depth: u8,
-) -> Option<&'a ObjectExpression<'a>> {
-    if depth == 0 {
-        return None;
-    }
-    let call = match expr {
-        Expression::CallExpression(call) => call,
-        Expression::ParenthesizedExpression(paren) => {
-            return resolve_call_config_object(program, &paren.expression, depth);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            return resolve_call_config_object(program, &ts_sat.expression, depth);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            return resolve_call_config_object(program, &ts_as.expression, depth);
-        }
-        _ => return None,
-    };
-
-    call.arguments
-        .iter()
-        .filter_map(oxc_ast::ast::Argument::as_expression)
-        .find_map(|arg| resolve_config_argument(program, arg, depth))
-}
-
-/// Resolve one wrapper argument to the object it stands for.
-fn resolve_config_argument<'a>(
-    program: &'a Program,
-    expr: &'a Expression<'a>,
-    depth: u8,
-) -> Option<&'a ObjectExpression<'a>> {
-    match expr {
-        Expression::ObjectExpression(obj) => Some(obj),
-        Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
-        Expression::FunctionExpression(func) => extract_object_from_function(func),
-        Expression::ParenthesizedExpression(paren) => {
-            resolve_config_argument(program, &paren.expression, depth)
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            resolve_config_argument(program, &ts_sat.expression, depth)
-        }
-        Expression::TSAsExpression(ts_as) => {
-            resolve_config_argument(program, &ts_as.expression, depth)
-        }
-        Expression::CallExpression(_) => resolve_call_config_object(program, expr, depth - 1),
-        _ => unwrap_to_identifier_name(expr)
-            .and_then(|name| find_variable_init_object(program, name)),
-    }
 }
 
 /// Find a named property in an object expression.
@@ -3769,6 +3634,19 @@ mod tests {
         "#;
         assert_eq!(
             extract_config_string_array(source, &ts_path(), &["pageExtensions"]),
+            vec!["page.tsx"]
+        );
+    }
+
+    #[test]
+    fn conditional_export_reads_first_branch_that_resolves() {
+        let source = r#"
+            import base from "./base";
+            const nextConfig = { pageExtensions: ["page.tsx"] };
+            module.exports = process.env.CI ? base : withSentryConfig(nextConfig, {});
+        "#;
+        assert_eq!(
+            extract_config_string_array(source, &js_path(), &["pageExtensions"]),
             vec!["page.tsx"]
         );
     }
