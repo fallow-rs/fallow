@@ -1120,6 +1120,70 @@ mod tests {
         );
     }
 
+    /// A stopped snippet is killed at once. The kill must come before the close
+    /// of stdin: a process that sees the close starts its normal exit, and a
+    /// kill in that exit cuts its work, such as the write of a coverage
+    /// profile. The fake process creates `marker` when it sees the close.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_snippet_process_is_killed_before_it_sees_the_close() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ready = format!(
+            r#"{{"kind":"ready","protocol":{PROTOCOL_VERSION},"version":"{BUILD_VERSION}"}}"#
+        );
+        for attempt in 0..5 {
+            let pid_file = dir.path().join(format!("pid-{attempt}"));
+            let started_file = dir.path().join(format!("started-{attempt}"));
+            let marker = dir.path().join(format!("saw-the-close-{attempt}"));
+            let script = format!(
+                "echo $$ > '{}'; printf '%s\\n' '{ready}'; read start; : > '{}'; \
+                 while read line; do :; done; : > '{}'",
+                pid_file.display(),
+                started_file.display(),
+                marker.display()
+            );
+            let worker = CodeModeWorker::with_args(PathBuf::from("/bin/sh"), &["-c", &script]);
+            let request = CancellationToken::new();
+            let cancel = request.clone();
+            let canceller = thread::spawn(move || {
+                let waited = Instant::now();
+                while !started_file.exists() && waited.elapsed() < Duration::from_secs(10) {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                cancel.cancel();
+            });
+            let output = execute_isolated_in(
+                Some(&worker),
+                "fallow".to_string(),
+                params("return 1;", 30_000),
+                Some(&request),
+                dir.path(),
+            )
+            .expect_err("the cancel must stop the snippet");
+            canceller.join().expect("canceller");
+            assert_eq!(error_of(&output), CANCELLED_BY_CLIENT);
+
+            let pid = std::fs::read_to_string(&pid_file).expect("pid file");
+            let started = Instant::now();
+            while std::process::Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                assert!(
+                    started.elapsed() < Duration::from_secs(5),
+                    "the stopped process {pid} still runs"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                !marker.exists(),
+                "attempt {attempt}: the stopped process saw the close of its stdin before the kill"
+            );
+        }
+    }
+
     /// A snippet process that answers one snippet, and after the close of its
     /// stdin waits 0.3 s and then creates `marker`. The wait stands for the
     /// work of a normal exit, such as the write of a coverage profile.
