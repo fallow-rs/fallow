@@ -643,7 +643,10 @@ test("CLI reference flag descriptions regenerate from the manifest help", () => 
   assert.match(out, /\| `--trace` \| `bool` \| `false` \| Trace export usage \|/);
   assert.match(out, /\| `--mode` \| `strict\\\|mild` \| `mild` \| Detection mode \|/);
   assert.match(out, /\| `-o, --output-file` \| `string` \| - \| Write the report to a file \|/);
-  assert.doesNotMatch(out, /Curated trace description|Curated mode prose|Curated output file prose/);
+  assert.doesNotMatch(
+    out,
+    /Curated trace description|Curated mode prose|Curated output file prose/,
+  );
   assert.doesNotMatch(out, /Old global row should move out/);
   assert.doesNotMatch(out, /--removed/);
   assert.doesNotMatch(out, /--removed-global/);

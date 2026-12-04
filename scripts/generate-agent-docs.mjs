@@ -519,7 +519,7 @@ const flagDescription = (flag) =>
     )
     .join(" ");
 
-const flagRows = (flags, existing) =>
+const flagRows = (flags) =>
   flags.map((flag) => [
     flagDisplayCell(flag),
     flagTypeCell(flag),
@@ -562,16 +562,13 @@ const deadCodeFilterFlags = (schema) =>
       .map((issue) => issue.filter_flag),
   );
 
-const renderGlobalFlagsSection = (schema, existing) =>
-  renderTable(
-    ["Flag", "Type", "Default", "Description"],
-    flagRows(schema.global_flags ?? [], existing),
-  );
+const renderGlobalFlagsSection = (schema, _existing) =>
+  renderTable(["Flag", "Type", "Default", "Description"], flagRows(schema.global_flags ?? []));
 
-const renderCombinedFlagsSection = (schema, existing) => {
+const renderCombinedFlagsSection = (schema, _existing) => {
   const flags = COMBINED_MODE_FLAGS.map((name) => flagByName(schema, name));
   return [
-    renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags, existing)),
+    renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags)),
     "",
     "These are global flags with behavior specific to bare `fallow` combined mode.",
   ].join("\n");
@@ -603,7 +600,7 @@ const renderCommandFlags = (schema, existing, sectionId) => {
   const flags = currentFlags(nonArgumentFlags(command.flags ?? [])).filter(
     (flag) => !issueFilters.has(flag.name) && !excludedFlags.has(flag.name),
   );
-  const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags, existing));
+  const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags));
   return `${table}${globalFlagNote(schema, config.globalRefs)}`;
 };
 
@@ -631,10 +628,7 @@ const renderDeadCodeFiltersSection = (schema, existing) => {
     .map(([filterFlag, issues]) => {
       const flag = flagsByName.get(filterFlag) ?? { name: filterFlag };
       const seed = [...new Set(issues.map((issue) => issue.description))].join("; ");
-      return [
-        flagDisplayCell(flag),
-        curatedCell(existing, filterFlag, "Issue Type", seed),
-      ];
+      return [flagDisplayCell(flag), curatedCell(existing, filterFlag, "Issue Type", seed)];
     });
   return renderTable(["Flag", "Issue Type"], rows);
 };
