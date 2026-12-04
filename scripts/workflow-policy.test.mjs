@@ -3049,7 +3049,11 @@ test("main scheduling conditions execute release checks and fail closed", async 
   const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const context = {
-    github: { event_name: "push", event: { head_commit: { message: "chore: release v1.2.3" } } },
+    github: {
+      event_name: "push",
+      ref: "refs/heads/main",
+      event: { head_commit: { message: "chore: release v1.2.3" } },
+    },
     needs: { changes: { outputs: { "main-full": "true" } } },
     startsWith: (value, prefix) => value.startsWith(prefix),
     always: () => true,
@@ -4625,4 +4629,50 @@ test("every Linux release target turns off the eager arena commit of mimalloc", 
       `the [env] table of .cargo/config.toml sets ${key} with -DMI_DEFAULT_ARENA_EAGER_COMMIT=0`,
     );
   }
+});
+
+test("Check uses the mbx cache and the prune job matches its cache keys", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const action = readWorkflow(".github/actions/setup-rust/action.yml");
+  const checkJob = indentedBlock(workflow, "check", 2);
+  const pruneJob = indentedBlock(workflow, "check-cache-prune", 2);
+  const aggregate = indentedBlock(workflow, "ci-ok", 2);
+
+  assert.match(
+    checkJob,
+    /uses: \.\/\.github\/actions\/setup-rust\n\s+with:\n\s+cache-backend: mbx\n/u,
+  );
+  // The action builds keys as `<os>-<arch>-mbx-<cache-generation>-...`, and the
+  // generation is the job id. A prefix that does not match deletes nothing.
+  assert.match(action, /cache-generation: \$\{\{ github\.job \}\}-v1\n/u);
+  assert.match(pruneJob, /prefix='linux-x64-mbx-check-v1-'/u);
+  assert.match(pruneJob, /needs: \[changes, check\]\n/u);
+  assert.match(
+    pruneJob,
+    /if: always\(\) && !cancelled\(\) && github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && needs\.changes\.outputs\.main-full != 'false'\n/u,
+  );
+  assert.match(pruneJob, /permissions:\n\s+actions: write\n\s+steps:/u);
+  assert.doesNotMatch(pruneJob, /actions\/checkout/u);
+  assert.match(aggregate, /check-cache-prune/u);
+});
+
+test("setup-rust refuses an unknown cache backend and rust-cache inputs for mbx", () => {
+  const action = readWorkflow(".github/actions/setup-rust/action.yml");
+  const resolve = action.slice(
+    action.indexOf("- name: Resolve toolchain"),
+    action.indexOf("- uses: dtolnay"),
+  );
+  const script = resolve.slice(resolve.indexOf("run: |") + "run: |".length).replace(/^ {8}/gmu, "");
+  const run = (env) =>
+    runProcess("bash", ["-c", script], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: "/dev/null", RUNNER_OS: "Linux", ...env },
+    });
+
+  assert.equal(run({ INPUT_CACHE_BACKEND: "rust-cache", INPUT_SAVE_IF: "false" }).status, 0);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "mbx" }).status, 0);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", INPUT_SAVE_IF: "false" }).status, 2);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", INPUT_SHARED_KEY: "x" }).status, 2);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", RUNNER_OS: "Windows" }).status, 2);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "sccache" }).status, 2);
 });
