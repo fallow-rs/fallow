@@ -348,6 +348,25 @@ evidence_template = "x"
         assert_eq!(row.arguments, ArgumentSelector::AnyNonLiteral);
     }
 
+    /// The extractor classifies identifier-only arguments only for a callee
+    /// that ends in a log method name, so each log row must end in one.
+    #[test]
+    fn log_row_methods_are_known_to_the_extractor() {
+        let row = catalogue()
+            .matchers()
+            .iter()
+            .find(|m| m.id == "secret-pii-log")
+            .unwrap();
+        for pattern in &row.callee_patterns {
+            let method = pattern.raw().rsplit('.').next().unwrap_or_default();
+            assert!(
+                fallow_types::extract::LOG_SINK_METHODS.contains(&method),
+                "{} ends in a method that LOG_SINK_METHODS does not list",
+                pattern.raw()
+            );
+        }
+    }
+
     /// The rows that set `this_receiver` name exactly the library methods
     /// that a `this` root reached before the canonical call: the markup
     /// parsers and the raw SQL methods.

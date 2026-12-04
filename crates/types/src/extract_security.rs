@@ -245,6 +245,12 @@ pub enum SinkArgKind {
     Other,
 }
 
+/// The method names of the log calls that the `secret-pii-log` category
+/// reads, such as `info` in `logger.info`. The extractor computes
+/// [`SinkSite::arg_reads_only_identifiers`] only for a callee that ends in
+/// one of these names, so other sinks pay no cost for it.
+pub const LOG_SINK_METHODS: &[&str] = &["log", "error", "warn", "info", "debug"];
+
 /// A captured sink site. The visitor records every existing non-literal call /
 /// member-assign / member-call / tagged-template / jsx-attr sink site, and a
 /// small allowlist of literal-aware sites where the literal value is the signal.
@@ -291,6 +297,15 @@ pub struct SinkSite {
     /// `process.env`) so direct source expressions can be matched without an
     /// intermediate local binding.
     pub arg_source_paths: Vec<String>,
+    /// Whether every value that the captured argument reads is a record
+    /// identifier field, such as `id`, `input.userId` or `ids` (issue #5400).
+    /// False for a non-identifier field, a credential name such as
+    /// `sessionId`, a call, a computed member, an expression shape that the
+    /// extractor does not classify, and every sink other than a non-literal
+    /// argument of a call whose method is in [`LOG_SINK_METHODS`]. The `secret-pii-log` category does not report such an
+    /// argument. The check reads names, not where a value comes from, so a
+    /// local `id` that holds another field still counts as an identifier.
+    pub arg_reads_only_identifiers: bool,
     /// Byte offset of the sink span start. Stored as `u32` (not `Span`) so the
     /// struct is bitcode-encodable and can be persisted directly in the cache.
     pub span_start: u32,
