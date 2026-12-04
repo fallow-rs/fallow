@@ -402,7 +402,7 @@ allow = [
     { path = "crates/config/src/config/resolution.rs", max = 1 },
     { path = "crates/config/src/workspace/mod.rs", max = 1 },
     { path = "crates/core/src/analyze/members/mod.rs", max = 1 },
-    { path = "crates/core/src/discover/entry_points.rs", max = 1 },
+    { path = "crates/core/src/discover/default_index.rs", max = 1 },
     { path = "crates/core/src/plugins/graphql_config.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/helpers.rs", max = 2 },
     { path = "crates/core/src/plugins/registry/mod.rs", max = 1 },

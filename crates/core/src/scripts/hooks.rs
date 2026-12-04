@@ -15,6 +15,7 @@
 
 use std::path::Path;
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::project_read::ProjectReader;
@@ -134,6 +135,40 @@ pub fn analyze_hook_files(root: &Path, context: &HookContext<'_>) -> FxHashSet<S
     used
 }
 
+/// Analyze git hook, staged-file and agent hook commands for binary
+/// invocations and merge the invoked packages into the script-used set.
+///
+/// Hooks run on a developer machine, never in production, so production mode
+/// skips them, like the non-production package.json scripts.
+pub fn analyze_hook_scripts(
+    config: &fallow_config::ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+    context: &HookContext<'_>,
+    plugin_result: &mut crate::plugins::AggregatedPluginResult,
+) {
+    if config.production {
+        return;
+    }
+    let roots: Vec<&Path> = std::iter::once(config.root.as_path())
+        .chain(
+            workspaces
+                .iter()
+                .map(|ws| ws.root.as_path())
+                .filter(|root| *root != config.root.as_path()),
+        )
+        .collect();
+    // Each root probes its own hook files. The result is a set union, so the
+    // roots run in parallel.
+    let trace = crate::trace_context::TraceContext::current();
+    let used: Vec<FxHashSet<String>> = roots
+        .par_iter()
+        .map(|root| trace.run(|| analyze_hook_files(root, context)))
+        .collect();
+    for packages in used {
+        plugin_result.script_used_packages.extend(packages);
+    }
+}
+
 /// Gather every `hooks.<Event>[].hooks[].command` string of the agent hook
 /// configs under `root`.
 fn collect_agent_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<(&'static str, String)> {
@@ -195,7 +230,18 @@ fn collect_hook_commands(reader: &ProjectReader, root: &Path) -> Vec<String> {
         }
     }
 
-    if let Some(manifest) = read_json(reader, &root.join("package.json")) {
+    // Only a `\u` escape spells a key without its text, so a manifest
+    // without either has none of the keys and needs no parse.
+    let manifest = reader
+        .read_file(&root.join("package.json"))
+        .filter(|content| {
+            content.contains("\\u")
+                || MANIFEST_COMMAND_KEYS
+                    .iter()
+                    .any(|key| content.contains(key))
+        })
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
+    if let Some(manifest) = manifest {
         for key in MANIFEST_COMMAND_KEYS {
             if let Some(value) = manifest.get(*key) {
                 collect_json_strings(value, &mut commands);
@@ -514,6 +560,20 @@ mod tests {
                 "staged-runner".to_string()
             ]
         );
+    }
+
+    /// A key spelled with a `\u` escape has no plain text in the manifest,
+    /// so the text check before the parse must not skip it.
+    #[test]
+    fn an_escaped_manifest_key_credits_invoked_tools() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            r#"{ "lint\u002dstaged": { "*.ts": "lint-tool --fix" } }"#,
+        );
+        assert_eq!(used(root, &["lint-tool"]), vec!["lint-tool".to_string()]);
     }
 
     #[test]

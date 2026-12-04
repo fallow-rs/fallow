@@ -110,7 +110,7 @@ impl Plugin for GraphqlConfigPlugin {
             None => {
                 ROOT_CONFIG_NAMES
                     .iter()
-                    .any(|name| root.join(name).is_file())
+                    .any(|name| crate::discover::project_read::is_probed_file(&root.join(name)))
                     || discovered_files.iter().any(|file| {
                         file.starts_with(root)
                             && file
@@ -123,7 +123,10 @@ impl Plugin for GraphqlConfigPlugin {
 
     fn is_enabled_with_package_json(&self, _pkg: &PackageJson, root: &Path) -> bool {
         // `PackageJson` does not keep the `graphql` key, so read the manifest.
+        // Only a `\u` escape spells the key without its text, so a manifest
+        // without either has no such key and needs no parse.
         crate::discover::project_read::read_project_file(root, &root.join("package.json"))
+            .filter(|content| content.contains(PACKAGE_JSON_KEY) || content.contains("\\u"))
             .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
             .is_some_and(|manifest| {
                 manifest
@@ -414,6 +417,21 @@ mod tests {
         std::fs::write(dir.path().join("package.json"), r#"{ "name": "app" }"#).unwrap();
         assert!(
             !GraphqlConfigPlugin.is_enabled_with_package_json(&PackageJson::default(), dir.path())
+        );
+    }
+
+    /// A key spelled with a `\u` escape has no plain text in the manifest,
+    /// so the text check before the parse must not skip it.
+    #[test]
+    fn an_escaped_package_json_graphql_key_activates() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "app", "\u0067raphql": { "schema": "schema.graphql" } }"#,
+        )
+        .unwrap();
+        assert!(
+            GraphqlConfigPlugin.is_enabled_with_package_json(&PackageJson::default(), dir.path())
         );
     }
 

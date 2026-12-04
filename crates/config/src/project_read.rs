@@ -37,19 +37,63 @@ pub enum ProjectEntry {
 /// root.
 #[must_use]
 pub fn project_scope_base(root: &Path) -> PathBuf {
+    if !root.is_absolute() {
+        return shared_scope_base(root).0;
+    }
+    // The plugin readers of all workspace packages ask for the base of the
+    // same few roots from all worker threads. A copy per thread answers a
+    // repeated call without the lock of the shared cache.
+    let generation = scope_generation();
+    let known = THREAD_GIVEN_BASES
+        .try_with(|cache| {
+            let cache = cache.borrow();
+            (cache.0 == generation)
+                .then(|| cache.1.get(root).cloned())
+                .flatten()
+        })
+        .ok()
+        .flatten();
+    if let Some(base) = known {
+        return base;
+    }
+    let (base, kept) = shared_scope_base(root);
+    if kept {
+        let _ = THREAD_GIVEN_BASES.try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.0 != generation {
+                cache.1.clear();
+                cache.0 = generation;
+            }
+            cache.1.insert(root.to_path_buf(), base.clone());
+        });
+    }
+    base
+}
+
+std::thread_local! {
+    /// The scope base of each absolute root that this thread asked for, by
+    /// the root as the caller gave it, with the [`scope_generation`] of the
+    /// entries. A clear changes the generation, so old entries are not used.
+    static THREAD_GIVEN_BASES: std::cell::RefCell<(u64, FxHashMap<PathBuf, PathBuf>)> =
+        std::cell::RefCell::default();
+}
+
+/// [`project_scope_base`] through the shared cache, and whether the shared
+/// cache keeps the result. A root that does not resolve is not kept.
+fn shared_scope_base(root: &Path) -> (PathBuf, bool) {
     let cache = SCOPE_BASES.get_or_init(Mutex::default);
     if root.is_absolute()
         && let Ok(bases) = cache.lock()
         && let Some(base) = bases.given_bases.get(root)
     {
-        return base.clone();
+        return (base.clone(), true);
     }
     let Ok(resolved) = dunce::canonicalize(root) else {
-        return root.to_path_buf();
+        return (root.to_path_buf(), false);
     };
     let (generation, known) = match cache.lock() {
         Ok(bases) => (bases.generation, bases.bases.get(&resolved).cloned()),
-        Err(_) => return uncached_scope_base(&resolved),
+        Err(_) => return (uncached_scope_base(&resolved), false),
     };
     let base = known.unwrap_or_else(|| uncached_scope_base(&resolved));
     // A clear during the search makes the result stale, so it is not kept.
@@ -60,8 +104,9 @@ pub fn project_scope_base(root: &Path) -> PathBuf {
             bases.given_bases.insert(root.to_path_buf(), base.clone());
         }
         bases.bases.insert(resolved, base.clone());
+        return (base, true);
     }
-    base
+    (base, false)
 }
 
 /// The scope bases that [`project_scope_base`] found, by resolved root, and

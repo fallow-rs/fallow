@@ -66,7 +66,9 @@ impl Plugin for EslintPlugin {
         if enablers.iter().any(|e| deps.iter().any(|d| d == e)) {
             return true;
         }
-        ESLINT_CONFIG_FILES.iter().any(|f| root.join(f).exists())
+        ESLINT_CONFIG_FILES
+            .iter()
+            .any(|f| crate::discover::project_read::probed_exists(&root.join(f)))
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {
@@ -436,7 +438,13 @@ pub(super) fn find_package_dir(start: &Path, pkg_name: &str) -> Option<PathBuf> 
     for dir in
         fallow_types::audit_snapshot::lookup_ancestors(start).take(MAX_NODE_MODULES_WALK_DEPTH)
     {
-        let candidate = dir.join("node_modules").join(pkg_name);
+        let node_modules = dir.join("node_modules");
+        // The directories above a workspace package are the same for each
+        // package, so the listing of each one answers most of these probes.
+        if crate::discover::project_read::is_listed_absent(&node_modules) {
+            continue;
+        }
+        let candidate = node_modules.join(pkg_name);
         if candidate.join("package.json").exists() {
             return Some(candidate);
         }

@@ -47,7 +47,7 @@ impl Plugin for MkdocsPlugin {
         // the root activates the plugin, as for the other sentinel plugins.
         CONFIG_PATTERNS.iter().any(|name| match candidate_index {
             Some(index) => index.any_descendant_contains(root, OsStr::new(name)),
-            None => root.join(name).is_file(),
+            None => crate::discover::project_read::is_probed_file(&root.join(name)),
         })
     }
 

@@ -85,7 +85,7 @@ impl Plugin for KibanaPlugin {
     }
 
     fn is_enabled_with_deps(&self, _deps: &[String], root: &Path) -> bool {
-        root.join(MANIFEST_FILE_NAME).is_file()
+        crate::discover::project_read::is_probed_file(&root.join(MANIFEST_FILE_NAME))
     }
 
     fn is_enabled_with_files(

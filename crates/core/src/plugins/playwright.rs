@@ -72,7 +72,10 @@ impl Plugin for PlaywrightPlugin {
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         let has = |name: &str| deps.iter().any(|dep| dep == name);
         has(TEST_RUNNER_PACKAGE)
-            || (has(CORE_PACKAGE) && CONFIG_FILES.iter().any(|file| root.join(file).is_file()))
+            || (has(CORE_PACKAGE)
+                && CONFIG_FILES
+                    .iter()
+                    .any(|file| crate::discover::project_read::is_probed_file(&root.join(file))))
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {
