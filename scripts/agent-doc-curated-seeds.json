@@ -1612,6 +1612,12 @@
     },
     {
       "section": "flags:global",
+      "row": "--json-file",
+      "column": "Description",
+      "seed": "Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
+    },
+    {
+      "section": "flags:global",
       "row": "--lean",
       "column": "Description",
       "seed": "Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output"

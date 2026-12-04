@@ -689,7 +689,16 @@ pub struct HealthPrintOptions<'a> {
 }
 
 pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_>) -> ExitCode {
-    let ctx = health_report_context(result, options);
+    let mut ctx = health_report_context(result, options);
+    report::write_json_file(&mut ctx, |ctx| {
+        report::print_health_report(
+            &result.report,
+            result.grouping.as_ref(),
+            result.group_resolver.as_ref(),
+            ctx,
+            OutputFormat::Json,
+        )
+    });
     let report_code = report::print_health_report(
         &result.report,
         result.grouping.as_ref(),

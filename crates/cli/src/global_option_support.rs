@@ -205,6 +205,7 @@ const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression ba
 const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
 const GROUP_MESSAGE: &str = "--group is valid with `fallow health --group-by` only.";
 const SARIF_COMMAND_MESSAGE: &str = "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
+const JSON_FILE_MESSAGE: &str = "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.";
 const SARIF_OTHER_MESSAGE: &str = "This command does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
 
 // Reasons.
@@ -365,6 +366,20 @@ const SARIF_COMMANDS: &[CommandSupport] = &[
     rejected("dupes", SARIF_COMMAND_MESSAGE),
     rejected("health", SARIF_COMMAND_MESSAGE),
     rejected("audit", SARIF_COMMAND_MESSAGE),
+];
+
+/// The commands that write the file of `--json-file`. The security
+/// subcommands have their own reports.
+const JSON_FILE_COMMANDS: &[CommandSupport] = &[
+    supported(BARE_RUN),
+    supported("dead-code"),
+    supported("architecture"),
+    supported("dupes"),
+    supported("health"),
+    supported("audit"),
+    supported("security"),
+    rejected("security survivors", JSON_FILE_MESSAGE),
+    rejected("security blind-spots", JSON_FILE_MESSAGE),
 ];
 
 /// The commands that read the regression options, and the analysis commands
@@ -586,6 +601,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SIMILAR_CODE,
             SECURITY_SUBCOMMANDS,
         ],
+    },
+    GlobalOptionSupport {
+        option: "--json-file",
+        default: Support::Rejected {
+            message: JSON_FILE_MESSAGE,
+        },
+        commands: &[JSON_FILE_COMMANDS],
     },
     row(
         "--output-file",

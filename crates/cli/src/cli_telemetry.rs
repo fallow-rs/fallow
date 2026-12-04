@@ -226,7 +226,7 @@ fn telemetry_output_destination_for_command(
     {
         return telemetry::OutputDestination::CiComment;
     }
-    if cli.output_file.is_some() || cli.sarif_file.is_some() {
+    if cli.output_file.is_some() || cli.sarif_file.is_some() || cli.json_file.is_some() {
         return telemetry::OutputDestination::File;
     }
     telemetry::OutputDestination::Stdout

@@ -23,6 +23,9 @@ pub fn print_audit_report(
     result: &mut AuditResult,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    // The file of `--json-file` is the complete report, as `--format json`
+    // is, so it is written before `--quiet` filters the result.
+    crate::json_file::write(|style| super::print_audit_json(result, style));
     if opts.quiet && quiet_filters_format(opts.output) {
         retain_actionable(result);
     }

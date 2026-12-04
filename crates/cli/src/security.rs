@@ -9,9 +9,11 @@
 //! and reachability context are the only honest signals.
 
 use crate::report::colorize::Colorize;
+use crate::report::plural;
 use crate::report::sink::outln;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -264,6 +266,7 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
     // which is the one point where the artefact's fate is known and the report
     // has not yet been rendered (issue #2734).
     output.request_outcomes = crate::requests::request_outcomes();
+    crate::json_file::write_rendered(|style| render_json_with_style(&output, style));
 
     let rendered = match render_security_output(opts, &output) {
         Ok(rendered) => rendered,
@@ -1773,9 +1776,6 @@ fn render_survivors_json_with_style(
 
 #[must_use]
 fn render_survivors_human(output: &SecuritySurvivorsOutput) -> String {
-    use crate::report::plural;
-    use std::fmt::Write as _;
-
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -1830,8 +1830,6 @@ fn push_survivor_group(
     title: &str,
     survivors: &BTreeMap<String, SecuritySurvivor>,
 ) {
-    use std::fmt::Write as _;
-
     if survivors.is_empty() {
         return;
     }
@@ -1979,9 +1977,6 @@ fn render_blind_spots_json_with_style(
 
 #[must_use]
 fn render_blind_spots_human(output: &SecurityBlindSpotsOutput) -> String {
-    use crate::report::plural;
-    use std::fmt::Write as _;
-
     let mut out = String::new();
     let callee_count = output.summary.unresolved_callee_sites;
     let edge_count = output.summary.unresolved_edge_files;
