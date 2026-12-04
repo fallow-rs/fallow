@@ -1107,8 +1107,9 @@ fn print_audit_status_line(result: &AuditResult) {
         let findings = match result.verdict {
             AuditVerdict::Pass => format!("0 {} in {files_str}", pass_issue_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
-                "{} \u{00b7} {files_str}",
-                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ")
+                "{}{} \u{00b7} {files_str}",
+                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
+                fail_on_warnings_reason(result)
             ),
         };
         eprintln!(
@@ -1123,6 +1124,15 @@ fn print_audit_status_line(result: &AuditResult) {
         print_audit_verdict_line(result, &files_str, &elapsed_str);
     }
     print_audit_inherited_note(result);
+}
+
+/// The note that `--fail-on-warnings` failed the verdict on `warn` findings,
+/// or an empty string.
+fn fail_on_warnings_reason(result: &AuditResult) -> String {
+    result
+        .failed_on_warnings
+        .map(|switch| format!(" (warn, fails under {switch})"))
+        .unwrap_or_default()
 }
 
 /// The status line of an audit whose exit follows its verdict alone.
@@ -1150,9 +1160,10 @@ fn print_audit_verdict_line(result: &AuditResult, files_str: &str, elapsed_str: 
         }
         AuditVerdict::Fail => {
             let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
+            let reason = fail_on_warnings_reason(result);
             eprintln!(
                 "{}",
-                format!("\u{2717} {summary} \u{00b7} {files_str} ({elapsed_str})")
+                format!("\u{2717} {summary}{reason} \u{00b7} {files_str} ({elapsed_str})")
                     .red()
                     .bold()
             );

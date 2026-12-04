@@ -2710,6 +2710,26 @@
           ]
         },
         {
+          "name": "--fail-on-warnings",
+          "type": "bool",
+          "required": false,
+          "description": "Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "--no-fail-on-warnings",
+          "type": "bool",
+          "required": false,
+          "description": "Keep `warn` findings advisory for this run, also when the config sets `audit.failOnWarnings`",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--runtime-coverage",
           "type": "string",
           "required": false,

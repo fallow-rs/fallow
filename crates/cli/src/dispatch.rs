@@ -1628,6 +1628,10 @@ struct AuditDispatchArgs {
     no_css_deep: bool,
     gate: Option<AuditGateArg>,
     worsened: Option<AuditWorsenedArg>,
+    /// `--fail-on-warnings`.
+    fail_on_warnings: bool,
+    /// `--no-fail-on-warnings`.
+    no_fail_on_warnings: bool,
     runtime_coverage: Option<PathBuf>,
     min_invocations_hot: u64,
     /// Saved `fallow mutation` report for the `mutation` focus component.
@@ -1742,6 +1746,23 @@ fn audit_css_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchAr
     !args.no_css && config.css.unwrap_or(true)
 }
 
+/// `--fail-on-warnings` and `--no-fail-on-warnings` override
+/// `audit.failOnWarnings`.
+fn audit_fail_on_warnings(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> audit::FailOnWarnings {
+    if args.no_fail_on_warnings {
+        audit::FailOnWarnings::Off
+    } else if args.fail_on_warnings {
+        audit::FailOnWarnings::Flag
+    } else if config.fail_on_warnings == Some(true) {
+        audit::FailOnWarnings::Config
+    } else {
+        audit::FailOnWarnings::Off
+    }
+}
+
 fn audit_css_deep_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchArgs) -> bool {
     audit_css_enabled(config, args)
         && !args.no_css_deep
@@ -1806,6 +1827,7 @@ fn run_resolved_audit(
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
+            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
             include_entry_exports: cli.include_entry_exports,
             show_cascade: cli.show_cascade,
             fail_on_parse_error: cli.fail_on_parse_error,

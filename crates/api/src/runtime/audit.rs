@@ -110,6 +110,7 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
             root: resolved.root(),
             gate: options.gate.unwrap_or_default(),
             worsened: options.worsened.unwrap_or_default(),
+            fail_on_warnings: options.fail_on_warnings.unwrap_or(false),
             base_ref: &resolved_base.git_ref,
             cache_dir: Some(&config.cache_dir),
             changed_files,
@@ -365,6 +366,7 @@ fn options_with_audit_config(
     let fallow_config::AuditConfig {
         gate,
         worsened,
+        fail_on_warnings,
         // The run plan reads these keys.
         dead_code: _,
         health: _,
@@ -399,6 +401,12 @@ fn options_with_audit_config(
     AuditOptions {
         gate: Some(options.gate.unwrap_or(*gate)),
         worsened: Some(options.worsened.unwrap_or(*worsened)),
+        fail_on_warnings: Some(
+            options
+                .fail_on_warnings
+                .or(*fail_on_warnings)
+                .unwrap_or(false),
+        ),
         dead_code: Some(plan.dead_code.runs()),
         health: Some(plan.health.runs()),
         duplication: Some(plan.duplication.runs()),

@@ -133,6 +133,17 @@ impl DeadCodeAuditLedger {
             .iter()
             .any(|record| record.introduced && record.effective_severity == Severity::Warn)
     }
+    /// Whether a counted finding has effective warning severity: a finding
+    /// that the CLI counts as an issue, not an advisory component-health
+    /// warning. With `introduced_only`, only an introduced finding counts.
+    #[must_use]
+    pub fn has_counted_warnings(&self, introduced_only: bool) -> bool {
+        self.records.iter().any(|record| {
+            (record.introduced || !introduced_only)
+                && record.effective_severity == Severity::Warn
+                && is_counted_dead_code_finding(record.collection, record.effective_severity)
+        })
+    }
     /// Demote introduced findings that have no syntactic counterpart in the
     /// current head run to inherited (advisory) status.
     ///

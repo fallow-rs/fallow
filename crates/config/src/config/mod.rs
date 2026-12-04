@@ -710,7 +710,7 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regression: Option<RegressionConfig>,
 
-    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.
+    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
@@ -1010,6 +1010,12 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "AuditWorsened::is_default")]
     pub worsened: AuditWorsened,
 
+    /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).
+    ///
+    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `dupes: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on_warnings: Option<bool>,
+
     /// Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.
     ///
     /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.
@@ -1071,6 +1077,7 @@ impl AuditConfig {
     pub fn is_empty(&self) -> bool {
         self.gate.is_default()
             && self.worsened.is_default()
+            && self.fail_on_warnings.is_none()
             && self.dead_code.is_none()
             && self.health.is_none()
             && self.dupes.is_none()

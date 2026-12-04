@@ -1007,6 +1007,7 @@ fn a_reused_head_run_keeps_the_head_keys_as_the_base_snapshot() {
             root: &repo,
             gate: AuditGate::NewOnly,
             worsened: fallow_config::AuditWorsened::Warn,
+            fail_on_warnings: false,
             base_ref: "HEAD",
             cache_dir: None,
             changed_files: changed,

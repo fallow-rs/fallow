@@ -23,6 +23,9 @@ pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branch
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
     pub verdict: AuditVerdict,
+    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict
+    /// into `fail`.
+    pub failed_on_warnings: Option<&'static str>,
     pub summary: AuditSummary,
     pub attribution: AuditAttribution,
     /// Which diff decided the new-only duplication demotion check; `None`
@@ -144,6 +147,9 @@ pub struct AuditOptions<'a> {
     /// How a worsened complexity finding affects the verdict
     /// (`--worsened` / `audit.worsened`).
     pub worsened: AuditWorsened,
+    /// Fail the verdict on a counted `warn` finding
+    /// (`--fail-on-warnings` / `audit.failOnWarnings`).
+    pub fail_on_warnings: FailOnWarnings,
     /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
     pub include_entry_exports: bool,
     /// Keep the export and member findings of unused files (`--show-cascade`).
@@ -204,6 +210,36 @@ pub struct AuditOptions<'a> {
     /// analyses, attribution, and verdict, so the whole audit reads as the
     /// scoped slice. `None` means whole-project scope.
     pub scope: Option<std::path::PathBuf>,
+}
+
+/// The switch that turned on `--fail-on-warnings`, so output can name it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FailOnWarnings {
+    /// `warn` findings do not fail the verdict.
+    #[default]
+    Off,
+    /// The `--fail-on-warnings` flag.
+    Flag,
+    /// The `audit.failOnWarnings` config key.
+    Config,
+}
+
+impl FailOnWarnings {
+    /// Whether a counted `warn` finding fails the verdict.
+    #[must_use]
+    pub const fn is_on(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// The name of the switch, as the user wrote it.
+    #[must_use]
+    pub const fn switch(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Flag => Some("--fail-on-warnings"),
+            Self::Config => Some("audit.failOnWarnings"),
+        }
+    }
 }
 
 #[path = "audit_selection.rs"]
@@ -638,6 +674,7 @@ fn run_audit_base_analyses(
 
 struct AuditResultParts {
     verdict: AuditVerdict,
+    failed_on_warnings: Option<&'static str>,
     summary: AuditSummary,
     attribution: AuditAttribution,
     dupe_demotion_diff_source: Option<DupeDemotionDiffSource>,
@@ -1204,6 +1241,7 @@ fn execute_audit_for_host(
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
+            fail_on_warnings: opts.fail_on_warnings.is_on(),
             base_ref: &base_ref,
             cache_dir: Some(opts.cache_dir),
             changed_files,
@@ -1307,6 +1345,10 @@ fn finish_audit_result(
 
     build_audit_result(AuditResultParts {
         verdict: outcome.verdict,
+        failed_on_warnings: outcome
+            .failed_on_warnings
+            .then(|| opts.fail_on_warnings.switch())
+            .flatten(),
         summary,
         attribution: outcome.attribution,
         dupe_demotion_diff_source: outcome.dupe_demotion_diff_source,
@@ -1578,6 +1620,7 @@ fn attribute_preloaded_run(
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
+            fail_on_warnings: opts.fail_on_warnings.is_on(),
             base_ref: "benchmark-base",
             base: fallow_api::audit_run::AuditBase {
                 snapshot: Some(base_snapshot),
@@ -2163,6 +2206,7 @@ fn compute_dependency_anchors(
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
     AuditResult {
         verdict: parts.verdict,
+        failed_on_warnings: parts.failed_on_warnings,
         summary: parts.summary,
         attribution: parts.attribution,
         dupe_demotion_diff_source: parts.dupe_demotion_diff_source,
@@ -2224,6 +2268,7 @@ fn empty_audit_result(
 
     AuditResult {
         verdict: AuditVerdict::Pass,
+        failed_on_warnings: None,
         summary: AuditSummary {
             dead_code_issues: 0,
             dead_code_has_errors: false,

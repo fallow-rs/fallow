@@ -463,7 +463,7 @@
       ]
     },
     "audit": {
-      "description": "In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.",
+      "description": "In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.",
       "$ref": "#/$defs/AuditConfig"
     },
     "baselines": {
@@ -3983,6 +3983,13 @@
         "worsened": {
           "description": "Controls how a worsened complexity finding affects the `fallow audit` verdict under `gate: new-only` (default: `warn`; CLI override: `--worsened`).\n\nA finding is worsened if it already existed in the base snapshot and a measured value increased: any increase in cyclomatic complexity, cognitive complexity, or CRAP counts, and line count (including comments and blank lines) must increase by at least 5 lines. If an exceeded metric increases, the finding stays worsened within the same severity tier (`moderate`, `high`, `critical`) and becomes introduced if it moves to a higher tier or exceeds a metric that the base finding did not exceed.\n\n`warn` sets the verdict to at least `warn` without failing the run. `error` treats worsened findings like introduced findings. `off` ignores growth in metrics that do not exceed their threshold, while growth in an already exceeded metric still produces at least `warn`.",
           "$ref": "#/$defs/AuditWorsened"
+        },
+        "failOnWarnings": {
+          "description": "Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).\n\nUnder `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `dupes: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "deadCode": {
           "description": "Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.\n\nSet to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.",
