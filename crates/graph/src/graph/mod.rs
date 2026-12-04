@@ -1660,6 +1660,37 @@ impl ModuleGraph {
             Some((edge.target, all_type_only, Some(span), all_client_only))
         })
     }
+
+    /// The names that `file_id` imports as values from `target`, for the
+    /// symbols that load the target and whose import span start is not in
+    /// `excluded_span_starts`. A re-export gives `None`, because its edge
+    /// symbol does not name the exports that it forwards.
+    pub fn value_import_names_with_exclusions<'a>(
+        &'a self,
+        file_id: FileId,
+        target: FileId,
+        excluded_span_starts: &'a FxHashSet<u32>,
+    ) -> impl Iterator<Item = Option<&'a ImportedName>> + 'a {
+        let range = self
+            .modules
+            .get(file_id.0 as usize)
+            .map_or(0..0, |node| node.edge_range.clone());
+        self.edges[range]
+            .iter()
+            .filter(move |edge| edge.target == target)
+            .flat_map(|edge| edge.symbols.iter())
+            .filter(move |symbol| {
+                symbol.loads_target()
+                    && !symbol.is_type_only
+                    && !self.names_only_type_exports(target, &symbol.imported_name)
+                    && !excluded_span_starts.contains(&symbol.import_span.start)
+            })
+            .map(|symbol| {
+                let re_export = symbol.import_span.is_empty()
+                    && matches!(symbol.imported_name, ImportedName::SideEffect);
+                (!re_export).then_some(&symbol.imported_name)
+            })
+    }
 }
 
 impl ModuleGraph {
