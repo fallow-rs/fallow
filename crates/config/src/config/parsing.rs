@@ -1873,7 +1873,7 @@ impl FallowConfig {
     /// so Bulletproof-style presets whose authored rule references logical
     /// groups (`features`) still load cleanly.
     ///
-    /// Call sites (`runtime_support::load_config_for_analysis` in the CLI,
+    /// Call sites (the config validation of `fallow_engine::resolved_run`,
     /// `core::lib::config_for_project` for LSP and programmatic embedders)
     /// surface every collected error in a single rendered diagnostic, then
     /// exit with code 2. A failure that only emits `tracing::error!` and

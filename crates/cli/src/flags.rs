@@ -30,16 +30,13 @@ use crate::regression::{
 /// Options for the `fallow flags` subcommand.
 pub struct FlagsOptions<'a> {
     pub root: &'a Path,
-    pub config_path: &'a Option<std::path::PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     pub no_cache: bool,
-    pub threads: usize,
     pub quiet: bool,
-    pub allow_remote_extends: bool,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
-    pub run: Option<crate::cli_production::DeadCodeRun<'a>>,
+    pub run: crate::cli_production::DeadCodeRun<'a>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub changed_since: Option<&'a str>,
@@ -556,27 +553,8 @@ fn warn_on_stale_export(state: &RetirementVendorState) {
 
 fn load_flags_config<'a>(
     opts: &FlagsOptions<'a>,
-) -> Result<
-    (
-        Option<fallow_engine::resolved_run::Runnable<'a>>,
-        ResolvedConfig,
-    ),
-    ExitCode,
-> {
-    crate::cli_production::dead_code_config(opts.run, || {
-        crate::runtime_support::load_config(
-            opts.root,
-            opts.config_path,
-            crate::runtime_support::LoadConfigArgs {
-                output: opts.output,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production: false,
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-        )
-    })
+) -> Result<(fallow_engine::resolved_run::Runnable<'a>, ResolvedConfig), ExitCode> {
+    crate::cli_production::dead_code_config(opts.run)
 }
 
 /// The files a flags run reports on, from `--changed-since`, `--workspace`
@@ -1445,9 +1423,6 @@ mod tests {
     use fallow_types::results::FlagConfidence;
     use std::path::PathBuf;
 
-    /// No explicit `--config`; static so the `&Option<PathBuf>` field borrows it.
-    const NO_CONFIG: Option<PathBuf> = None;
-
     fn flags_fixture_root() -> PathBuf {
         std::path::PathBuf::from(
             std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
@@ -1475,14 +1450,15 @@ mod tests {
     fn flags_opts(root: &Path, output: OutputFormat) -> FlagsOptions<'_> {
         FlagsOptions {
             root,
-            config_path: &NO_CONFIG,
             output,
             json_style: crate::json_style::JsonStyle::Compact,
             no_cache: true,
-            threads: 1,
             quiet: true,
-            allow_remote_extends: false,
-            run: None,
+            run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
+                root,
+                fallow_config::CommandKind::Flags,
+                output,
+            )),
             workspace: None,
             changed_workspaces: None,
             changed_since: None,

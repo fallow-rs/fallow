@@ -291,12 +291,14 @@ fn validate_external_plugins(root: &Path, config: &FallowConfig) -> EngineResult
 }
 
 /// Validate the external plugins, the boundaries and the rule packs.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn validate_config(root: &Path, config: &FallowConfig) -> EngineResult<()> {
     validate_external_plugins(root, config)?;
     validate_boundaries_and_rule_packs(root, config)
 }
 
 /// Validate the boundaries and the rule packs.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn validate_boundaries_and_rule_packs(
     root: &Path,
     config: &FallowConfig,

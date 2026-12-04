@@ -57,7 +57,7 @@ fn security_runtime_health_config(
     health_opts: &HealthOptions<'_>,
 ) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
     let runnable = crate::cli_production::dead_code_runnable(opts.run, opts.output)?;
-    crate::health::load_health_config_in(health_opts, Some(runnable))
+    crate::health::load_health_config_in(health_opts, runnable)
 }
 
 /// Build the `HealthOptions` used to compute runtime coverage context for

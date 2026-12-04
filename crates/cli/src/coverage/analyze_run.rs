@@ -3,11 +3,12 @@
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
-use fallow_engine::resolved_run::ResolvedRun;
+use fallow_engine::resolved_run::{ResolvedRun, Runnable};
 
-use super::{AnalyzeArgs, local_health_options};
+use super::AnalyzeArgs;
 use crate::coverage::RunContext;
 use crate::error::emit_input_error;
+use crate::health::HealthOptions;
 
 /// One dead-code analysis run, kept together with the session so callers can
 /// still read the resolved root and config after the artifacts are produced.
@@ -65,10 +66,87 @@ pub(super) fn local_health(
     runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
 ) -> Result<crate::health::HealthResult, ExitCode> {
     let run = command_run(ctx, args.production)?;
-    let dead_code = crate::cli_production::dead_code_runnable(&run, ctx.output)?;
+    let (options, dead_code) = local_health_inputs(args, ctx, runtime_coverage, &run)?;
+    crate::health::execute_health_in(&options, dead_code)
+}
+
+/// The health options of a local `coverage analyze` run and the dead-code
+/// analysis of `run`. The options use the production mode of that analysis.
+pub(super) fn local_health_inputs<'a, 'run>(
+    args: &AnalyzeArgs,
+    ctx: &RunContext<'a>,
+    runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
+    run: &'run ResolvedRun,
+) -> Result<(HealthOptions<'a>, Runnable<'run>), ExitCode> {
+    let dead_code = crate::cli_production::dead_code_runnable(run, ctx.output)?;
     let mut options = local_health_options(args, ctx, runtime_coverage);
     options.production = *dead_code.production().value();
-    crate::health::execute_health_in(&options, Some(dead_code))
+    Ok((options, dead_code))
+}
+
+/// Build the `HealthOptions` for a local `coverage analyze` run. Complexity,
+/// hotspots and gates are off, so the run reads only the runtime coverage.
+fn local_health_options<'a>(
+    args: &AnalyzeArgs,
+    ctx: &RunContext<'a>,
+    runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
+) -> HealthOptions<'a> {
+    HealthOptions {
+        root: ctx.root,
+        config_path: ctx.config_path,
+        output: ctx.output,
+        no_cache: ctx.no_cache,
+        threads: ctx.threads,
+        quiet: ctx.quiet,
+        thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
+        top: args.top,
+        sort: fallow_engine::health::HealthSort::Cyclomatic,
+        production: args.production,
+        production_override: Some(args.production),
+        allow_remote_extends: ctx.allow_remote_extends,
+        changed_since: None,
+        diff_index: None,
+        use_shared_diff_index: true,
+        workspace: None,
+        changed_workspaces: None,
+        baseline: None,
+        save_baseline: None,
+        baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
+        baseline_mode_explicit: false,
+        complexity: false,
+        file_scores: false,
+        coverage_gaps: false,
+        shallow_directories: false,
+        config_activates_coverage_gaps: false,
+        hotspots: false,
+        ownership: false,
+        ownership_emails: None,
+        targets: false,
+        css: false,
+        css_deep: false,
+        force_full: false,
+        score_only_output: false,
+        enforce_coverage_gap_gate: false,
+        effort: None,
+        score: false,
+        gates: fallow_engine::health::HealthGateOptions::default(),
+        since: None,
+        min_commits: None,
+        explain: ctx.explain,
+        summary: false,
+        save_snapshot: None,
+        trend: false,
+        coverage_inputs: fallow_engine::health::HealthCoverageInputs::default(),
+        performance: false,
+        runtime_coverage: Some(runtime_coverage),
+        churn_file: None,
+        analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
+        complexity_breakdown: false,
+        group_by: None,
+        group_filter: None,
+        trend_from: None,
+        scope: None,
+    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,9 @@ pub fn benchmark_dead_code_json(
     threads: usize,
 ) -> Result<(usize, usize), ExitCode> {
     let config_path = None;
+    let run =
+        crate::cli_production::benchmark_run(root, fallow_config::CommandKind::DeadCode, threads)?;
+    let dead_code = crate::cli_production::dead_code_runnable(&run, OutputFormat::Json)?;
     let filters = IssueFilters::default();
     let trace_opts = TraceOptions {
         trace_export: None,
@@ -21,10 +24,7 @@ pub fn benchmark_dead_code_json(
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
-        threads,
         quiet: true,
-        allow_remote_extends: false,
         fail_on_issues: false,
         filters: &filters,
         changed_since: None,
@@ -38,9 +38,7 @@ pub fn benchmark_dead_code_json(
         save_baseline: None,
         fail_on_stale_baseline: false,
         sarif_file: None,
-        production: false,
-        production_override: Some(false),
-        run: None,
+        run: dead_code,
         workspace: None,
         changed_workspaces: None,
         group_by: None,

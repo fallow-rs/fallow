@@ -144,9 +144,16 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             CommandRoute::new(Kind::Audit, every_analysis_named("decision-surface"), Full)
         }
         Command::Inspect { .. } => CommandRoute::new(Kind::Inspect, all_by_default(), Full),
+        // A baseline file names its analysis, so the run executes each
+        // analysis also when the config turns it off. Prune then runs only
+        // the analyses of its target files.
         Command::Baselines {
             subcommand: BaselinesCli::Prune { .. },
-        } => CommandRoute::new(Kind::BaselinesPrune, all_by_default(), Full),
+        } => CommandRoute::new(
+            Kind::BaselinesPrune,
+            every_analysis_named("baselines prune"),
+            Full,
+        ),
         Command::Trace {
             dependency, path, ..
         } => {

@@ -1,15 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
-use fallow_config::{
-    FallowConfig, OutputFormat, PartialRulesConfig, ProductionAnalysis, ResolvedConfig, RulesConfig,
-};
-use fallow_engine::project_config::{
-    ConfigFile, ConfigFileOptions, ConfigLoadError, ProductionFlags, ResolveOptions,
-};
+use fallow_config::{FallowConfig, OutputFormat, PartialRulesConfig, RulesConfig};
+use fallow_engine::project_config::{ConfigFile, ConfigFileOptions, ConfigLoadError};
 use fallow_output::GroupByMode;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 static CONFIG_LOADED_LOGGED: LazyLock<Mutex<FxHashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(FxHashSet::default()));
@@ -98,52 +94,6 @@ pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig
             );
         }
     }
-}
-
-/// The `--max-file-size` global flag value, set once from `main()` after clap
-/// parse. `Some(Some(mb))` means the flag was passed; `Some(None)` / unset
-/// means it was not. Held in a `OnceLock` rather than threaded through the ten
-/// `load_config_for_analysis` callers (the skill-endorsed set-once-read-by-many
-/// pattern; avoids `set_var`, which is unsafe under edition 2024).
-static MAX_FILE_SIZE_OVERRIDE: OnceLock<Option<u32>> = OnceLock::new();
-
-/// Record the `--max-file-size` flag value (megabytes; `Some(0)` = unlimited).
-/// Called once from `main()` before dispatch. Subsequent calls are ignored.
-pub fn set_max_file_size_override(max_file_size_mb: Option<u32>) {
-    let _ = MAX_FILE_SIZE_OVERRIDE.set(max_file_size_mb);
-}
-
-/// The `--max-file-size` flag value in megabytes, when the flag was passed.
-/// The engine applies `FALLOW_MAX_FILE_SIZE` when it resolves the config, and
-/// the flag then replaces that value. `Some(0)` means unlimited.
-fn max_file_size_flag_mb() -> Option<u32> {
-    MAX_FILE_SIZE_OVERRIDE.get().copied().flatten()
-}
-
-/// The cache directories of the analysis roots in the temporary worktrees of
-/// `fallow audit`: the staged index of `--staged`, and the base snapshot. The
-/// config of such a root uses its directory here, also when
-/// `FALLOW_CACHE_DIR` or `cache.dir` names another one. A shared directory
-/// would get the caches of a temporary root, and the module graph cache of
-/// the checkout would no longer match.
-static ROOT_CACHE_DIR_OVERRIDES: LazyLock<Mutex<FxHashMap<PathBuf, PathBuf>>> =
-    LazyLock::new(|| Mutex::new(FxHashMap::default()));
-
-/// Give the config of `root` the cache directory `cache_dir` for the rest of
-/// the process.
-pub fn set_root_cache_dir_override(root: &Path, cache_dir: PathBuf) {
-    ROOT_CACHE_DIR_OVERRIDES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(root.to_path_buf(), cache_dir);
-}
-
-fn root_cache_dir_override(root: &Path) -> Option<PathBuf> {
-    ROOT_CACHE_DIR_OVERRIDES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(root)
-        .cloned()
 }
 
 /// Analysis types for --only/--skip selection.
@@ -283,120 +233,6 @@ fn should_log_config_loaded(path: &Path) -> bool {
     CONFIG_LOADED_LOGGED
         .lock()
         .is_ok_and(|mut logged| logged.insert(key))
-}
-
-#[derive(Clone, Copy)]
-pub struct ConfigLoadOptions {
-    pub output: OutputFormat,
-    pub no_cache: bool,
-    pub threads: usize,
-    pub production_override: Option<bool>,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-}
-
-/// The scalar config-loading knobs for [`load_config`], bundled so the entry
-/// point takes the root + config path plus one args struct instead of seven
-/// positional parameters.
-#[derive(Clone, Copy)]
-pub struct LoadConfigArgs {
-    pub output: OutputFormat,
-    pub no_cache: bool,
-    pub threads: usize,
-    pub production: bool,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-}
-
-#[expect(clippy::ref_option, reason = "&Option matches clap's field type")]
-pub fn load_config(
-    root: &Path,
-    config_path: &Option<PathBuf>,
-    args: LoadConfigArgs,
-) -> Result<ResolvedConfig, ExitCode> {
-    let LoadConfigArgs {
-        output,
-        no_cache,
-        threads,
-        production,
-        quiet,
-        allow_remote_extends,
-    } = args;
-    load_config_for_analysis(
-        root,
-        config_path,
-        ConfigLoadOptions {
-            output,
-            no_cache,
-            threads,
-            production_override: production.then_some(true),
-            quiet,
-            allow_remote_extends,
-        },
-        ProductionAnalysis::DeadCode,
-    )
-}
-
-#[expect(clippy::ref_option, reason = "&Option matches clap's field type")]
-pub fn load_config_for_analysis(
-    root: &Path,
-    config_path: &Option<PathBuf>,
-    options: ConfigLoadOptions,
-    analysis: ProductionAnalysis,
-) -> Result<ResolvedConfig, ExitCode> {
-    let file = load_config_file(
-        root,
-        config_path.as_deref(),
-        options.allow_remote_extends,
-        options.output,
-    )?;
-    if let Some(path) = &file.path {
-        log_config_loaded(path, options.output, options.quiet);
-    }
-    let loaded_user_config = file.path.is_some();
-    let file = file.for_analysis(
-        analysis,
-        ProductionFlags {
-            global: options.production_override,
-            ..ProductionFlags::default()
-        },
-    );
-    crate::telemetry::note_config_shape(config_shape_for(&file.config, loaded_user_config));
-
-    // A rule pack that fails to load must fail the run: silently skipping
-    // policy is the exact failure mode rule packs document themselves as
-    // preventing.
-    file.validate(root)
-        .map_err(|err| crate::error::emit_input_error(err.message(), options.output))?;
-
-    let mut resolved = file.resolve(
-        root,
-        ResolveOptions {
-            output: options.output,
-            threads: options.threads,
-            no_cache: options.no_cache,
-            quiet: options.quiet,
-        },
-    );
-    if let Some(mb) = max_file_size_flag_mb() {
-        resolved.max_file_size_bytes = fallow_config::resolve_max_file_size_bytes(Some(mb));
-    }
-    if let Some(cache_dir) = root_cache_dir_override(root) {
-        resolved.cache_dir = cache_dir;
-    }
-    crate::cache_notice::record_candidate(
-        root,
-        &resolved.cache_dir,
-        options.output,
-        options.quiet,
-        resolved.no_cache,
-    );
-
-    report_workspace_diagnostics(root, &resolved, &options)?;
-    warn_unknown_security_categories(&resolved.security);
-    crate::output_runtime::set_workspace_patterns(&resolved.workspace_patterns);
-
-    Ok(resolved)
 }
 
 /// The side effects of a config load for a resolved run: the `loaded config`
@@ -553,35 +389,6 @@ pub fn loaded_config(
 ) -> Option<FallowConfig> {
     let file = fallow_engine::project_config::load_config_file(root, config_path, options).ok()?;
     file.path.map(|_| file.config)
-}
-
-/// Discover and stash workspace diagnostics, surfacing a one-line stderr notice
-/// in human mode when any are present.
-fn report_workspace_diagnostics(
-    root: &Path,
-    resolved: &ResolvedConfig,
-    options: &ConfigLoadOptions,
-) -> Result<(), ExitCode> {
-    match fallow_engine::discover::discover_workspace_packages_for_config(
-        root,
-        &resolved.ignore_patterns,
-        &resolved.workspace_patterns,
-    ) {
-        Ok((_, diagnostics)) => {
-            fallow_config::stash_workspace_diagnostics(root, diagnostics.clone());
-            if !diagnostics.is_empty()
-                && matches!(options.output, OutputFormat::Human)
-                && !options.quiet
-            {
-                eprintln!("{}", workspace_diagnostics_notice(diagnostics.len()));
-            }
-            Ok(())
-        }
-        Err(err) => Err(crate::error::emit_input_error(
-            err.message(),
-            options.output,
-        )),
-    }
 }
 
 /// Render the one-line stderr notice that workspace discovery produced

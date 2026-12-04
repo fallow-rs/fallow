@@ -113,14 +113,13 @@ protocol and package parity.
   `[dev-dependencies]` entry may turn that feature on; the test
   `crates/cli/src/testing_feature_tests.rs` reads each manifest and fails on
   another entry.
-- Two parts of the CLI still build a config or a session without a run:
-  the fallback of an option struct with `run: None` (benchmark hooks and unit
-  tests) through `runtime_support::load_config_for_analysis`, and its session
-  through `AnalysisSession::from_resolved_config`. So
-  `from_resolved_config`, `ProductionFlags` and
-  `ConfigFile::{for_analysis, validate, resolve}` stay public. Issue
-  [#4875](https://github.com/fallow-rs/fallow/issues/4875) tracks the move.
-  `crates/cli/src/config_load_guard_tests.rs` counts each such call.
+- Each CLI command option struct takes a resolved run. A benchmark hook or a
+  unit test resolves its run through `cli_production::benchmark_run`.
+  `AnalysisSession::from_resolved_config`, `ProductionFlags` and
+  `ConfigFile::{for_analysis, validate, resolve}` exist only under
+  `cfg(test)` and the `testing` feature of `fallow-engine`.
+  `crates/cli/src/config_load_guard_tests.rs` counts each CLI production call
+  that loads a config outside the resolver.
 - The resolver reads each run variable of `fallow_config::EnvVar` from the
   `EnvSnapshot` of the run. `crates/cli/src/env_read_guard_tests.rs` fails
   when a production file outside its list holds a string literal that is the

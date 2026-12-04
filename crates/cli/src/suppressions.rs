@@ -22,16 +22,12 @@ use crate::error::emit_input_error;
 /// Options for the `fallow suppressions` subcommand.
 pub struct SuppressionsOptions<'a> {
     pub root: &'a Path,
-    pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
-    pub threads: usize,
     pub quiet: bool,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
-    pub run: Option<crate::cli_production::DeadCodeRun<'a>>,
-    pub allow_remote_extends: bool,
+    pub run: crate::cli_production::DeadCodeRun<'a>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub changed_since: Option<&'a str>,
@@ -106,27 +102,8 @@ fn validate_suppressions_output(output: OutputFormat) -> Result<(), ExitCode> {
 
 fn load_suppressions_config<'a>(
     opts: &SuppressionsOptions<'a>,
-) -> Result<
-    (
-        Option<fallow_engine::resolved_run::Runnable<'a>>,
-        ResolvedConfig,
-    ),
-    ExitCode,
-> {
-    crate::cli_production::dead_code_config(opts.run, || {
-        crate::runtime_support::load_config(
-            opts.root,
-            opts.config_path,
-            crate::runtime_support::LoadConfigArgs {
-                output: opts.output,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production: false,
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-        )
-    })
+) -> Result<(fallow_engine::resolved_run::Runnable<'a>, ResolvedConfig), ExitCode> {
+    crate::cli_production::dead_code_config(opts.run)
 }
 
 /// Apply `--changed-since`, `--workspace` / `--changed-workspaces`, and
@@ -327,9 +304,6 @@ mod tests {
     use super::*;
     use crate::exit_codes::exit_invalid_input;
 
-    /// No explicit `--config`; static so the `&Option<PathBuf>` field borrows it.
-    const NO_CONFIG: Option<PathBuf> = None;
-
     fn fixture_root() -> PathBuf {
         std::path::PathBuf::from(
             std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
@@ -340,14 +314,14 @@ mod tests {
     fn suppressions_opts(root: &Path, output: OutputFormat) -> SuppressionsOptions<'_> {
         SuppressionsOptions {
             root,
-            config_path: &NO_CONFIG,
             output,
             json_style: crate::json_style::JsonStyle::Compact,
-            no_cache: true,
-            threads: 1,
             quiet: true,
-            run: None,
-            allow_remote_extends: false,
+            run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
+                root,
+                fallow_config::CommandKind::Suppressions,
+                output,
+            )),
             workspace: None,
             changed_workspaces: None,
             changed_since: None,
@@ -389,9 +363,11 @@ mod tests {
         let root = Path::new("/proj");
         let mut active = vec![supp("/proj/src/a.ts"), supp("/proj/src/b.ts")];
         let files = vec![PathBuf::from("src/a.ts")];
+        let fixture = fixture_root();
         let opts = SuppressionsOptions {
+            root,
             file: &files,
-            ..suppressions_opts(root, OutputFormat::Json)
+            ..suppressions_opts(&fixture, OutputFormat::Json)
         };
 
         apply_file_scope(&mut active, &opts);

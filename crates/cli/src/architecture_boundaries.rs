@@ -590,7 +590,7 @@ fn include_dupes_reuses_dead_code_discovery_artifacts() {
         .expect("read check output module");
     assert!(
         check.contains("opts.include_dupes")
-            && check.contains("AnalysisSession::from_resolved_config")
+            && check.contains("cli_production::open_session(opts.run")
             && check.contains(".analyze_dead_code_retaining_files"),
         "check --include-dupes must retain discovered files from the shared AnalysisSession dead-code run"
     );
@@ -610,7 +610,7 @@ fn check_command_dead_code_routes_through_analysis_session() {
     let check = read_source_without_line_comments("crates/cli/src/check/mod.rs")
         .expect("read check module");
     assert!(
-        check.contains("AnalysisSession::from_resolved_config"),
+        check.contains("cli_production::open_session(opts.run"),
         "check must build an AnalysisSession before dead-code variants"
     );
     for forbidden in [

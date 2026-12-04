@@ -93,4 +93,16 @@ impl AnalysisSession {
     pub fn from_config(project_config: ProjectConfig) -> Self {
         Self::from_project_config(project_config, None)
     }
+
+    /// Build a session from a resolved config. Duplication analyzes the
+    /// files of this config, so the caller resolves it in the production mode
+    /// of each analysis that the session runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an engine error when root manifest loading fails during
+    /// workspace discovery, matching `ProjectConfig::load`.
+    pub fn from_resolved_config(config: ResolvedConfig) -> EngineResult<Self> {
+        Self::from_config_without_run(config)
+    }
 }

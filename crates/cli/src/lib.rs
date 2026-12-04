@@ -139,10 +139,8 @@ use cli_startup::{
 use cli_telemetry::{TelemetryRun, fallback_failure_reason_for, telemetry_workflow_for_command};
 use cli_telemetry::{record_run_epilogue, start_telemetry_run};
 use error::{emit_error, emit_input_error};
+pub(crate) use runtime_support::build_ownership_resolver;
 pub(crate) use runtime_support::{AnalysisKind, GroupBy};
-pub(crate) use runtime_support::{
-    ConfigLoadOptions, build_ownership_resolver, load_config_for_analysis,
-};
 #[cfg(test)]
 use security_help::SecurityHelpTarget;
 use security_help::{render_security_help, security_help_target};
@@ -509,19 +507,20 @@ fn run_command() -> ExitCode {
 #[doc(hidden)]
 pub fn benchmark_fix_dry_run(root: &Path, threads: usize) -> (ExitCode, usize) {
     let config_path = None;
+    let run = match cli_production::benchmark_run(root, fallow_config::CommandKind::Fix, threads) {
+        Ok(run) => run,
+        Err(code) => return (code, 0),
+    };
     fix::run_fix_with_count(&fix::FixOptions {
         root,
         config_path: &config_path,
         output: fallow_config::OutputFormat::Json,
         json_style: json_style::JsonStyle::Compact,
-        no_cache: true,
-        threads,
         quiet: true,
         emit_output: false,
-        allow_remote_extends: false,
         dry_run: true,
         yes: false,
-        run: None,
+        run: cli_production::DeadCodeRun::resolved(&run),
         no_create_config: true,
         type_aware: None,
         type_aware_projects: &[],
@@ -1026,7 +1025,7 @@ fn run_combined_scoped(
         production_dead_code: Some(production.dead_code),
         production_health: Some(production.health),
         production_dupes: Some(production.dupes),
-        run: Some(run),
+        run,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         group_by: cli.group_by,

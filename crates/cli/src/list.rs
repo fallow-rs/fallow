@@ -4,17 +4,13 @@ use fallow_config::OutputFormat;
 
 use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report::format_display_path;
-use crate::runtime_support::{LoadConfigArgs, load_config};
 use fallow_api::{BoundaryData, ListJsonEnvelope, ListJsonOutputInput};
 use fallow_output::{WorkspaceInfo, display_text};
 
 pub struct ListOptions<'a> {
     pub root: &'a std::path::Path,
-    pub config_path: &'a Option<std::path::PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub threads: usize,
-    pub no_cache: bool,
     pub entry_points: bool,
     pub files: bool,
     pub plugins: bool,
@@ -26,8 +22,7 @@ pub struct ListOptions<'a> {
     pub entry_weight_gate: Option<crate::regression::EntryWeightGate<'a>>,
     /// The resolved run of the command. `None` in a benchmark hook, which
     /// loads the config without production mode.
-    pub run: Option<crate::cli_production::DeadCodeRun<'a>>,
-    pub allow_remote_extends: bool,
+    pub run: crate::cli_production::DeadCodeRun<'a>,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
     /// the root. Narrows the file and entry-point inventory to the scope;
     /// plugins, boundaries metadata, and workspaces stay whole-project.
@@ -110,14 +105,12 @@ pub fn benchmark_list_json(
     root: &std::path::Path,
     threads: usize,
 ) -> Result<(usize, usize, usize, usize), ExitCode> {
-    let config_path = None;
+    let run =
+        crate::cli_production::benchmark_run(root, fallow_config::CommandKind::List, threads)?;
     let opts = ListOptions {
         root,
-        config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        threads,
-        no_cache: true,
         entry_points: false,
         files: false,
         plugins: false,
@@ -125,8 +118,7 @@ pub fn benchmark_list_json(
         workspaces: false,
         entry_weight: false,
         entry_weight_gate: None,
-        run: None,
-        allow_remote_extends: false,
+        run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
     let (data, rendered_bytes) = benchmark_list_data_json(&opts)?;
@@ -151,14 +143,12 @@ pub fn benchmark_list_boundaries_json(
     root: &std::path::Path,
     threads: usize,
 ) -> Result<(usize, usize, usize, usize), ExitCode> {
-    let config_path = None;
+    let run =
+        crate::cli_production::benchmark_run(root, fallow_config::CommandKind::List, threads)?;
     let opts = ListOptions {
         root,
-        config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        threads,
-        no_cache: true,
         entry_points: false,
         files: false,
         plugins: false,
@@ -166,8 +156,7 @@ pub fn benchmark_list_boundaries_json(
         workspaces: false,
         entry_weight: false,
         entry_weight_gate: None,
-        run: None,
-        allow_remote_extends: false,
+        run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
     let (data, rendered_bytes) = benchmark_list_data_json(&opts)?;
@@ -188,25 +177,12 @@ fn list_config<'a>(
     opts: &ListOptions<'a>,
 ) -> Result<
     (
-        Option<fallow_engine::resolved_run::Runnable<'a>>,
+        fallow_engine::resolved_run::Runnable<'a>,
         fallow_config::ResolvedConfig,
     ),
     ExitCode,
 > {
-    let (run, mut config) = crate::cli_production::dead_code_config(opts.run, || {
-        load_config(
-            opts.root,
-            opts.config_path,
-            LoadConfigArgs {
-                output: opts.output,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production: false,
-                quiet: true,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-        )
-    })?;
+    let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
     config.quiet = true;
     Ok((run, config))
 }
@@ -238,7 +214,7 @@ fn benchmark_list_data_json(opts: &ListOptions<'_>) -> Result<(ListData, usize),
 fn collect_list_data(
     opts: &ListOptions<'_>,
     config: &fallow_config::ResolvedConfig,
-    run: Option<fallow_engine::resolved_run::Runnable<'_>>,
+    run: fallow_engine::resolved_run::Runnable<'_>,
 ) -> Result<ListData, ExitCode> {
     let show_all = should_show_all(opts);
 
@@ -1085,11 +1061,8 @@ mod tests {
     ) -> ListOptions<'static> {
         ListOptions {
             root: std::path::Path::new("/project"),
-            config_path: &None,
             output: OutputFormat::Human,
             json_style: crate::json_style::JsonStyle::Compact,
-            threads: 4,
-            no_cache: false,
             entry_points,
             files,
             plugins,
@@ -1097,8 +1070,11 @@ mod tests {
             workspaces: false,
             entry_weight: false,
             entry_weight_gate: None,
-            run: None,
-            allow_remote_extends: false,
+            run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
+                &crate::cli_production::crate_dir(),
+                fallow_config::CommandKind::List,
+                OutputFormat::Human,
+            )),
             scope: None,
         }
     }

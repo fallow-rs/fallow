@@ -8,7 +8,7 @@ use fallow_types::duplicates::{DefaultIgnoreSkips, DuplicationReport};
 use crate::baseline::{DuplicationBaselineData, filter_new_clone_groups};
 use crate::check::resolve_workspace_scope;
 use crate::report;
-use crate::{error::emit_input_error, exit_codes::INVALID_INPUT, load_config_for_analysis};
+use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
 use fallow_engine::duplicates::apply_top;
 use fallow_engine::saved_file::{json_error_position as position, read_saved_file};
 use fallow_engine::workspace_scope::WorkspaceScope;
@@ -134,13 +134,10 @@ impl DupesOverrides {
 
 pub struct DupesOptions<'a> {
     pub root: &'a std::path::Path,
-    pub config_path: &'a Option<std::path::PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     pub no_cache: bool,
-    pub threads: usize,
     pub quiet: bool,
-    pub allow_remote_extends: bool,
     /// CLI overrides of the `duplicates` config.
     pub overrides: DupesOverrides,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
@@ -161,10 +158,8 @@ pub struct DupesOptions<'a> {
     /// `--fail-on-issues` or `--ci`: fail the run when a clone group remains
     /// after the baseline and suppression filters.
     pub fail_on_issues: bool,
-    pub production: bool,
-    pub production_override: Option<bool>,
-    /// The duplication analysis of the resolved run. `None` loads the config.
-    pub run: Option<fallow_engine::resolved_run::Runnable<'a>>,
+    /// The duplication analysis of the resolved run.
+    pub run: fallow_engine::resolved_run::Runnable<'a>,
     pub trace: Option<&'a str>,
     pub changed_since: Option<&'a str>,
     pub diff_index: Option<&'a crate::report::ci::diff_filter::DiffIndex>,
@@ -328,31 +323,6 @@ pub fn execute_dupes_with_files(
     execute_dupes_inner(opts, Some(files))
 }
 
-/// The resolved config of a duplication run: the config of the resolved run,
-/// else a load with the CLI/config production precedence.
-fn load_dupes_config_for_analysis(opts: &DupesOptions<'_>) -> Result<ResolvedConfig, ExitCode> {
-    if let Some(runnable) = opts.run {
-        return Ok(runnable.config().clone());
-    }
-    load_config_for_analysis(
-        opts.root,
-        opts.config_path,
-        crate::ConfigLoadOptions {
-            output: opts.output,
-            no_cache: opts.no_cache,
-            threads: opts.threads,
-            production_override:
-                fallow_engine::project_config::ProductionFlags::single_analysis_override(
-                    opts.production,
-                    opts.production_override,
-                ),
-            quiet: opts.quiet,
-            allow_remote_extends: opts.allow_remote_extends,
-        },
-        fallow_config::ProductionAnalysis::Dupes,
-    )
-}
-
 /// Apply the changed-files, diff-index, workspace-scope, and top-N filters to
 /// the duplication report in order. Mirrors the standalone scoping pipeline.
 fn filter_dupes_report(
@@ -458,7 +428,7 @@ fn execute_dupes_inner(
 
     validate_dupes_flag_combination(opts)?;
 
-    let config = load_dupes_config_for_analysis(opts)?;
+    let config = opts.run.config().clone();
 
     let dupes_config = build_dupes_config(opts, &config.duplicates);
 
@@ -1353,17 +1323,15 @@ mod tests {
 
     /// A `DupesOptions` with the command-default scalars (`min_tokens=50`,
     /// `min_lines=5`, `threshold=0.0`) as override values. A test of the config
-    /// fallback sets the scalars to `None` before `build_dupes_config`.
+    /// fallback sets the scalars to `None` before `build_dupes_config`. The
+    /// run is a run of the crate directory: these tests read only the options.
     fn default_opts_for_config(root: &Path, mode: DupesMode) -> DupesOptions<'_> {
         DupesOptions {
             root,
-            config_path: &None,
             output: OutputFormat::Human,
             json_style: crate::json_style::JsonStyle::Compact,
             no_cache: true,
-            threads: 1,
             quiet: true,
-            allow_remote_extends: false,
             overrides: DupesOverrides {
                 mode: Some(mode),
                 min_tokens: Some(50),
@@ -1378,9 +1346,15 @@ mod tests {
             save_baseline_path: None,
             fail_on_stale_baseline: false,
             fail_on_issues: false,
-            production: false,
-            production_override: None,
-            run: None,
+            run: crate::cli_production::runnable(
+                crate::cli_production::test_run(
+                    &crate::cli_production::crate_dir(),
+                    fallow_config::CommandKind::Dupes,
+                    OutputFormat::Human,
+                ),
+                fallow_config::PlannedAnalysis::Duplication,
+            )
+            .expect("a dupes run selects the duplication analysis"),
             trace: None,
             changed_since: None,
             diff_index: None,

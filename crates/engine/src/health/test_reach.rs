@@ -43,7 +43,7 @@ impl TestReachGraph {
         }
         let mut full_config = config.clone();
         full_config.production = false;
-        let artifacts = AnalysisSession::from_resolved_config(full_config)
+        let artifacts = AnalysisSession::from_config_without_run(full_config)
             .and_then(|session| session.analyze_dead_code_retaining_files(false, true))
             .inspect_err(|error| {
                 tracing::warn!(

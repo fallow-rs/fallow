@@ -9,7 +9,6 @@ use fallow_types::results::AnalysisResults;
 
 use crate::baseline::BaselineData;
 use crate::baseline_gate::LoadedBaselineStaleness;
-use crate::load_config_for_analysis;
 use crate::process_clock::{self, ProcessSpan};
 use crate::regression::{self, RegressionOpts, RegressionOutcome};
 use crate::report;
@@ -261,10 +260,7 @@ pub struct CheckOptions<'a> {
     pub config_path: &'a Option<std::path::PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
-    pub threads: usize,
     pub quiet: bool,
-    pub allow_remote_extends: bool,
     pub fail_on_issues: bool,
     pub filters: &'a IssueFilters,
     pub changed_since: Option<&'a str>,
@@ -288,10 +284,8 @@ pub struct CheckOptions<'a> {
     /// Fail the run when a loaded `baseline` has entries that match nothing.
     pub fail_on_stale_baseline: bool,
     pub sarif_file: Option<&'a std::path::Path>,
-    pub production: bool,
-    pub production_override: Option<bool>,
-    /// The dead-code analysis of the resolved run. `None` loads the config.
-    pub run: Option<fallow_engine::resolved_run::Runnable<'a>>,
+    /// The dead-code analysis of the resolved run.
+    pub run: fallow_engine::resolved_run::Runnable<'a>,
     /// A file walk that an earlier analysis of the run made. The session of
     /// this analysis takes it over in place of a second walk. `None`, or an
     /// empty slot, walks the files.
@@ -576,14 +570,11 @@ fn run_check_analysis(
     let walked = opts
         .walked_files
         .and_then(|slot| slot.lock().ok().and_then(|mut walked| walked.take()));
-    let session = match (opts.run, walked) {
-        (Some(runnable), Some(walked)) => {
-            runnable.open_session_adjusted_with_walk(|decided| *decided = config.clone(), walked)
-        }
-        (Some(runnable), None) => {
-            runnable.open_session_adjusted(|decided| *decided = config.clone())
-        }
-        (None, _) => fallow_engine::session::AnalysisSession::from_resolved_config(config.clone()),
+    let session = match walked {
+        Some(walked) => opts
+            .run
+            .open_session_adjusted_with_walk(|decided| *decided = config.clone(), walked),
+        None => crate::cli_production::open_session(opts.run, config),
     }
     .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))?;
     // Resolve the package map before the analysis, so a map that names no

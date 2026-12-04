@@ -2231,11 +2231,7 @@ fn run_audit_dupes<'a>(
     else {
         return Ok(None);
     };
-    let dupes_cfg = &runnable.config().duplicates;
-    let mut dupes_opts = build_audit_dupes_options(opts, changed_since, changed_files, dupes_cfg);
-    dupes_opts.production = *runnable.production().value();
-    dupes_opts.production_override = Some(dupes_opts.production);
-    dupes_opts.run = Some(runnable);
+    let dupes_opts = build_audit_dupes_options(opts, changed_since, changed_files, runnable);
     let dupes_run = if let Some(files) = pre_discovered {
         crate::dupes::execute_dupes_with_files(&dupes_opts, files)
     } else {
@@ -2252,17 +2248,15 @@ fn build_audit_dupes_options<'a>(
     opts: &'a AuditOptions<'a>,
     changed_since: Option<&'a str>,
     changed_files: Option<&'a FxHashSet<PathBuf>>,
-    dupes_cfg: &fallow_config::DuplicatesConfig,
+    runnable: fallow_engine::resolved_run::Runnable<'a>,
 ) -> DupesOptions<'a> {
+    let dupes_cfg = &runnable.config().duplicates;
     DupesOptions {
         root: opts.root,
-        config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
         no_cache: opts.no_cache,
-        threads: opts.threads,
         quiet: opts.quiet,
-        allow_remote_extends: opts.allow_remote_extends,
         overrides: DupesOverrides {
             mode: Some(DupesMode::from(dupes_cfg.mode)),
             near: dupes_cfg.near,
@@ -2283,9 +2277,7 @@ fn build_audit_dupes_options<'a>(
         fail_on_stale_baseline: false,
         // Audit ignores `--fail-on-issues`; its own verdict gates clone groups.
         fail_on_issues: false,
-        production: false,
-        production_override: None,
-        run: None,
+        run: runnable,
         trace: None,
         changed_since,
         diff_index: None,
@@ -2340,10 +2332,9 @@ fn run_audit_health<'a>(
     health_opts.production = *runnable.production().value();
     health_opts.production_override = Some(health_opts.production);
     let health_run = if let Some(shared) = shared_parse {
-        let run = Some(runnable);
-        crate::health::execute_health_with_shared_parse_in(&health_opts, shared, None, run)
+        crate::health::execute_health_with_shared_parse_in(&health_opts, shared, None, runnable)
     } else {
-        crate::health::execute_health_in(&health_opts, Some(runnable))
+        crate::health::execute_health_in(&health_opts, runnable)
     };
     match health_run {
         Ok(mut r) => {

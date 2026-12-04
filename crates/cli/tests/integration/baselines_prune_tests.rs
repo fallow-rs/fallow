@@ -221,6 +221,26 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
     }
 }
 
+/// A dupes baseline names the duplication analysis, so prune runs it also when
+/// `duplicates.enabled` is `false` in the config.
+#[test]
+fn prune_runs_duplication_for_a_dupes_baseline_when_the_config_disables_it() {
+    let dir = project();
+    save_all(&dir);
+    write(
+        dir.path(),
+        ".fallowrc.json",
+        r#"{
+  "duplicates": { "enabled": false },
+  "audit": { "dupesBaseline": "baselines/dupes.json" }
+}
+"#,
+    );
+    let (output, json) = prune(&dir, &["--check"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(file_status(&json, "dupes")["status"], "unchanged", "{json}");
+}
+
 #[test]
 fn check_reports_prunable_entries_and_writes_nothing() {
     let dir = project();

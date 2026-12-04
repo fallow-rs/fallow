@@ -25,7 +25,6 @@ use crate::coverage::cloud_join::{
 use crate::coverage::cloud_rows;
 use crate::coverage::upload_common::parse_git_remote_to_project_id;
 use crate::coverage::upload_inventory::extension_supported;
-use crate::health::HealthOptions;
 use crate::health::optimization_target::StaticCost;
 use crate::{
     error::{emit_error, emit_input_error},
@@ -91,7 +90,7 @@ impl fmt::Debug for AnalyzeArgs {
 
 #[path = "analyze_run.rs"]
 mod static_run;
-use static_run::{command_run, run_static_analysis, static_run};
+use static_run::{command_run, local_health_inputs, run_static_analysis, static_run};
 
 pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
     if let Err(message) = validate_output_format(ctx.output) {
@@ -199,10 +198,12 @@ pub fn benchmark_local_json(
         license_jwt: String::new(),
         watermark: None,
     };
-    let options = local_health_options(&args, &ctx, runtime_coverage);
+    let run = command_run(&ctx, args.production)?;
+    let (options, dead_code) = local_health_inputs(&args, &ctx, runtime_coverage, &run)?;
     let request_len = std::cell::Cell::new(0);
     let result = crate::health::benchmark_execute_health_with_response(
         &options,
+        dead_code,
         response_bytes,
         &request_len,
     )?;
@@ -221,71 +222,6 @@ pub fn benchmark_local_json(
         request_len.get(),
         rendered,
     ))
-}
-
-/// Build the `HealthOptions` for a local `coverage analyze` run. Complexity,
-/// hotspots and gates are off, so the run reads only the runtime coverage.
-fn local_health_options<'a>(
-    args: &AnalyzeArgs,
-    ctx: &RunContext<'a>,
-    runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
-) -> HealthOptions<'a> {
-    HealthOptions {
-        root: ctx.root,
-        config_path: ctx.config_path,
-        output: ctx.output,
-        no_cache: ctx.no_cache,
-        threads: ctx.threads,
-        quiet: ctx.quiet,
-        thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
-        top: args.top,
-        sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: args.production,
-        production_override: Some(args.production),
-        allow_remote_extends: ctx.allow_remote_extends,
-        changed_since: None,
-        diff_index: None,
-        use_shared_diff_index: true,
-        workspace: None,
-        changed_workspaces: None,
-        baseline: None,
-        save_baseline: None,
-        baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        baseline_mode_explicit: false,
-        complexity: false,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
-        ownership_emails: None,
-        targets: false,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
-        effort: None,
-        score: false,
-        gates: fallow_engine::health::HealthGateOptions::default(),
-        since: None,
-        min_commits: None,
-        explain: ctx.explain,
-        summary: false,
-        save_snapshot: None,
-        trend: false,
-        coverage_inputs: fallow_engine::health::HealthCoverageInputs::default(),
-        performance: false,
-        runtime_coverage: Some(runtime_coverage),
-        churn_file: None,
-        analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
-        group_by: None,
-        group_filter: None,
-        trend_from: None,
-        scope: None,
-    }
 }
 
 fn run_cloud(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {

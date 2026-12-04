@@ -103,7 +103,7 @@ fn scan_on_this_thread(
     scan_config.production = false;
     scan_config.quiet = true;
     scan_config.cache_dir = config.cache_dir.join(SCAN_CACHE_DIR);
-    let session = AnalysisSession::from_resolved_config(scan_config)?;
+    let session = AnalysisSession::from_config_without_run(scan_config)?;
     let graph = session.build_module_graph()?;
     Ok(collect_importers(
         graph.as_graph(),
