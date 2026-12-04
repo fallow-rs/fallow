@@ -7,17 +7,19 @@ use serde::Serialize;
 
 /// Current schema version for `fallow audit --format json`.
 ///
-/// Version 14 tracks the embedded health contract: the runtime coverage summary fields
-/// `functions_tracked`, `functions_unhit` and `coverage_percent` are nullable
-/// (null for a positive-only capture), and `capture_policy` is new.
-pub const AUDIT_SCHEMA_VERSION: u32 = 14;
+/// The version covers the root fields only. Each embedded section
+/// (`dead_code`, `duplication`, `complexity`) carries the `schema_version` of
+/// its standalone envelope, so a section change does not move this version.
+/// Version 15 is the first version with this rule (#5767).
+pub const AUDIT_SCHEMA_VERSION: u32 = 15;
 
 /// Current schema version for bare combined JSON output.
 ///
-/// Version 15 tracks the embedded health contract: the runtime coverage summary fields
-/// `functions_tracked`, `functions_unhit` and `coverage_percent` are nullable
-/// (null for a positive-only capture), and `capture_policy` is new.
-pub const COMBINED_SCHEMA_VERSION: u32 = 15;
+/// The version covers the root fields only. Each embedded section (`check`,
+/// `dupes`, `health`) carries the `schema_version` of its standalone envelope,
+/// so a section change does not move this version. Version 16 is the first
+/// version with this rule (#5767).
+pub const COMBINED_SCHEMA_VERSION: u32 = 16;
 
 /// Schema projection for the audit envelope's exact version.
 #[cfg(feature = "schema")]
@@ -104,6 +106,22 @@ where
     apply_root_kind(&mut value, "combined");
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
+}
+
+/// Put the `schema_version` of an embedded section first in its object.
+///
+/// The audit and combined envelopes embed the bodies of standalone envelopes
+/// without their root header. The section version lets a consumer pin the
+/// section contract apart from the root contract. A value that is not an
+/// object is left as it is.
+pub fn insert_section_schema_version(section: &mut serde_json::Value, version: u32) {
+    if let serde_json::Value::Object(map) = section {
+        map.shift_insert(
+            0,
+            "schema_version".to_string(),
+            serde_json::Value::from(version),
+        );
+    }
 }
 
 /// Apply a document-root discriminator.

@@ -606,6 +606,9 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[cfg(test)]
+#[path = "schema_emit_parts/version_refs.rs"]
+mod version_refs;
 
 fn derived_definition_names() -> &'static [&'static str] {
     static NAMES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
@@ -1784,6 +1787,10 @@ mod drift_tests {
                 fallow_output::FEATURE_FLAGS_SCHEMA_VERSION,
             ),
             ("HealthSchemaVersion", fallow_output::HEALTH_SCHEMA_VERSION),
+            (
+                "DupesSectionSchemaVersion",
+                fallow_output::DUPES_SCHEMA_VERSION,
+            ),
             ("DoctorSchemaVersion", fallow_output::DOCTOR_SCHEMA_VERSION),
             (
                 "ReviewBriefSchemaVersion",
@@ -1830,26 +1837,7 @@ mod drift_tests {
                 "{name} must include current version {version}"
             );
         }
-        let envelope_refs = [
-            ("AuditOutput", "AuditSchemaVersion"),
-            ("CheckGroupedOutput", "CheckSchemaVersion"),
-            ("CheckOutput", "CheckSchemaVersion"),
-            ("ArchitectureGroupedOutput", "ArchitectureSchemaVersion"),
-            ("ArchitectureOutput", "ArchitectureSchemaVersion"),
-            ("CombinedOutput", "CombinedSchemaVersion"),
-            ("CoverageAnalyzeOutput", "CoverageAnalyzeSchemaVersion"),
-            ("CrossRepoImpactReport", "CrossRepoImpactSchemaVersion"),
-            ("DupesOutput", "DupesSchemaVersion"),
-            ("FeatureFlagsOutput", "FeatureFlagsSchemaVersion"),
-            ("HealthOutput", "HealthSchemaVersion"),
-            ("ImpactReport", "ImpactReportSchemaVersion"),
-            ("ReviewBriefWireOutput", "ReviewBriefSchemaVersion"),
-            ("SecurityOutput", "SecuritySchemaVersion"),
-            ("SecuritySummaryOutput", "SecuritySchemaVersion"),
-            ("DoctorOutput", "DoctorSchemaVersion"),
-            ("TypeAwareStatusOutput", "TypeAwareStatusSchemaVersion"),
-        ];
-        for (envelope, version_type) in envelope_refs {
+        for &(envelope, version_type) in super::version_refs::ENVELOPE_VERSION_REFS {
             let expected_ref = format!("#/definitions/{version_type}");
             assert_eq!(
                 derived

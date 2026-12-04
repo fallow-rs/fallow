@@ -23,6 +23,22 @@ pub const HEALTH_SCHEMA_VERSION: u32 = 13;
 #[schemars(extend("const" = HEALTH_SCHEMA_VERSION))]
 struct HealthSchemaVersion(u32);
 
+/// Health report embedded as the `complexity` section of the audit envelope
+/// or the `health` section of the bare combined envelope.
+///
+/// The section carries the version of the standalone health envelope, so a
+/// consumer of the section pins this version and not the root version.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct HealthReportSection {
+    /// Health output schema version of the section body.
+    #[cfg_attr(feature = "schema", schemars(with = "HealthSchemaVersion"))]
+    pub schema_version: SchemaVersion,
+    /// Health report body, flattened into the section.
+    #[serde(flatten)]
+    pub report: crate::HealthReport,
+}
+
 /// Envelope emitted by `fallow health --format json` (plus the `health` block
 /// inside the combined and audit envelopes).
 ///

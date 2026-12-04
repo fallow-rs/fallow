@@ -8506,7 +8506,7 @@ fn audit_embeds_a_health_baseline_staleness_that_agrees_with_the_stood_down_gate
     ]);
     let envelope = parse_json(&output);
     assert_eq!(
-        envelope["schema_version"], 14,
+        envelope["schema_version"], 15,
         "the embedded staleness object is additive, so the audit envelope does not bump: {}",
         output.stdout
     );
@@ -9600,4 +9600,44 @@ fn audit_arbitrary_value_new_in_a_changed_file_is_introduced() {
         findings[0]["introduced"], true,
         "the changed file did not use the value at the base: {findings:#?}"
     );
+}
+
+/// Each embedded section carries the version of its standalone envelope, so a
+/// section change does not move the root version (#5767).
+#[test]
+fn audit_json_sections_carry_their_own_schema_version() {
+    let dir = create_audit_fixture("section-versions");
+    fs::write(
+        dir.path().join("src/added.ts"),
+        "export const added = (value: number) => value + 1;\n",
+    )
+    .unwrap();
+
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    let json = parse_json(&output);
+    assert_eq!(
+        json["schema_version"].as_u64(),
+        Some(u64::from(fallow_output::AUDIT_SCHEMA_VERSION))
+    );
+    for (section, version) in [
+        ("dead_code", fallow_output::CHECK_SCHEMA_VERSION),
+        ("duplication", fallow_output::DUPES_SCHEMA_VERSION),
+        ("complexity", fallow_output::HEALTH_SCHEMA_VERSION),
+    ] {
+        assert_eq!(
+            json[section]["schema_version"].as_u64(),
+            Some(u64::from(version)),
+            "{section} must carry its own schema_version. stdout: {}",
+            output.stdout
+        );
+    }
 }

@@ -4283,7 +4283,7 @@ fn adding_baseline_staleness_moved_no_schema_version() {
             .to_str()
             .expect("temp path is UTF-8"),
     ]);
-    assert_eq!(parse_json(&combined)["schema_version"], 15);
+    assert_eq!(parse_json(&combined)["schema_version"], 16);
 }
 
 /// The bare combined run is the action's default shape.

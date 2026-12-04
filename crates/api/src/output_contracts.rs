@@ -7,15 +7,15 @@ pub type AuditOutput = fallow_output::AuditOutput<
     crate::AuditSummary,
     crate::AuditAttribution,
     fallow_output::CheckOutput,
-    crate::DupesReportPayload,
-    fallow_output::HealthReport,
+    crate::CombinedDupesSection,
+    fallow_output::HealthReportSection,
 >;
 
 /// Concrete combined check + dupes + health envelope for full analyses.
 pub type CombinedOutput = fallow_output::CombinedOutput<
     fallow_output::CheckOutput,
     crate::CombinedDupesSection,
-    fallow_output::HealthReport,
+    fallow_output::HealthReportSection,
 >;
 
 /// Concrete `fallow list boundaries` envelope with config-crate group and

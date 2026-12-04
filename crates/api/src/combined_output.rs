@@ -4,9 +4,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use fallow_output::{
-    COMBINED_SCHEMA_VERSION, CombinedMeta, CombinedOutput, HealthReport, check_meta, dupes_meta,
-    harmonize_dead_code_health_suppress_line_actions, health_meta, retain_reported_rules,
-    serialize_combined_json_output, strip_root_prefix,
+    COMBINED_SCHEMA_VERSION, CombinedMeta, CombinedOutput, DUPES_SCHEMA_VERSION,
+    HEALTH_SCHEMA_VERSION, HealthReport, check_meta, dupes_meta,
+    harmonize_dead_code_health_suppress_line_actions, health_meta, insert_section_schema_version,
+    retain_reported_rules, serialize_combined_json_output, strip_root_prefix,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::output::NextStep;
@@ -191,6 +192,7 @@ pub fn serialize_combined_dupes_json(
     let mut json = serde_json::to_value(payload)?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
+    insert_section_schema_version(&mut json, DUPES_SCHEMA_VERSION);
     Ok(Some(json))
 }
 
@@ -209,6 +211,7 @@ pub fn serialize_combined_health_json(
     let mut json = serde_json::to_value(report)?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
+    insert_section_schema_version(&mut json, HEALTH_SCHEMA_VERSION);
     Ok(Some(json))
 }
 
@@ -373,6 +376,41 @@ mod tests {
         assert_eq!(
             output["health"]["findings"][0]["actions"][0]["comment"],
             "// fallow-ignore-next-line unused-export, complexity"
+        );
+    }
+
+    #[test]
+    fn combined_json_sections_carry_their_own_schema_version() {
+        let dupes = crate::DupesReportPayload::from_report(
+            &fallow_types::duplicates::DuplicationReport::default(),
+        );
+        let health = HealthReport::default();
+        let output = serialize_combined_json(CombinedJsonOutputInput {
+            package_baselines: Vec::new(),
+            gate_outcomes: None,
+            request_outcomes: None,
+            check: None,
+            dupes: Some(&dupes),
+            health: Some(&health),
+            root: std::path::Path::new("."),
+            elapsed: Duration::ZERO,
+            explain: false,
+            type_aware: None,
+            health_type_aware: None,
+            workspace_diagnostics: Vec::new(),
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: None,
+            skipped: Vec::new(),
+        })
+        .expect("combined JSON");
+
+        assert_eq!(
+            output["dupes"]["schema_version"],
+            fallow_output::DUPES_SCHEMA_VERSION
+        );
+        assert_eq!(
+            output["health"]["schema_version"],
+            fallow_output::HEALTH_SCHEMA_VERSION
         );
     }
 

@@ -447,14 +447,22 @@ pub struct DupesReportPayload {
     pub clone_regions: Vec<CloneRegionFinding>,
 }
 
-/// Wire shape of the `dupes` section inside the bare combined envelope.
+/// Wire shape of the `dupes` section inside the bare combined envelope and of
+/// the `duplication` section inside the audit envelope.
 ///
-/// The section is the standalone payload plus the view of the loaded
-/// duplication baseline. The standalone `dupes` envelope carries the same
-/// `baseline_staleness` key at its root.
+/// The section is the standalone payload plus its own `schema_version` and the
+/// view of the loaded duplication baseline. The standalone `dupes` envelope
+/// carries the same `baseline_staleness` key at its root.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CombinedDupesSection {
+    /// Duplication output schema version of the section body: the version of
+    /// the standalone `dupes` envelope.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "fallow_output::DupesSectionSchemaVersion")
+    )]
+    pub schema_version: fallow_types::envelope::SchemaVersion,
     /// The duplication payload, flattened into the section.
     #[serde(flatten)]
     pub payload: DupesReportPayload,

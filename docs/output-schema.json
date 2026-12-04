@@ -94,7 +94,7 @@
         "health": {
           "anyOf": [
             {
-              "$ref": "#/definitions/HealthReport"
+              "$ref": "#/definitions/HealthReportSection"
             },
             {
               "type": "null"
@@ -233,7 +233,7 @@
         "duplication": {
           "anyOf": [
             {
-              "$ref": "#/definitions/DupesReportPayload"
+              "$ref": "#/definitions/CombinedDupesSection"
             },
             {
               "type": "null"
@@ -244,7 +244,7 @@
         "complexity": {
           "anyOf": [
             {
-              "$ref": "#/definitions/HealthReport"
+              "$ref": "#/definitions/HealthReportSection"
             },
             {
               "type": "null"
@@ -27108,7 +27108,7 @@
     },
     "AuditSchemaVersion": {
       "type": "integer",
-      "const": 14,
+      "const": 15,
       "description": "Schema projection for the audit envelope's exact version."
     },
     "CheckSchemaVersion": {
@@ -27118,7 +27118,7 @@
     },
     "CombinedSchemaVersion": {
       "type": "integer",
-      "const": 15,
+      "const": 16,
       "description": "Schema projection for the combined envelope's exact version."
     },
     "DupesSchemaVersion": {
@@ -30352,6 +30352,10 @@
     "CombinedDupesSection": {
       "type": "object",
       "properties": {
+        "schema_version": {
+          "description": "Duplication output schema version of the section body: the version of\nthe standalone `dupes` envelope.",
+          "$ref": "#/definitions/DupesSectionSchemaVersion"
+        },
         "clone_groups": {
           "type": "array",
           "items": {
@@ -30411,11 +30415,12 @@
         }
       },
       "required": [
+        "schema_version",
         "clone_groups",
         "clone_families",
         "stats"
       ],
-      "description": "Wire shape of the `dupes` section inside the bare combined envelope.\n\nThe section is the standalone payload plus the view of the loaded\nduplication baseline. The standalone `dupes` envelope carries the same\n`baseline_staleness` key at its root."
+      "description": "Wire shape of the `dupes` section inside the bare combined envelope and of\nthe `duplication` section inside the audit envelope.\n\nThe section is the standalone payload plus its own `schema_version` and the\nview of the loaded duplication baseline. The standalone `dupes` envelope\ncarries the same `baseline_staleness` key at its root."
     },
     "EffectiveSeverity": {
       "oneOf": [
@@ -41740,6 +41745,282 @@
         }
       ],
       "description": "Where the mode of the reach selection comes from."
+    },
+    "DupesSectionSchemaVersion": {
+      "type": "integer",
+      "const": 10,
+      "description": "Schema projection for the duplication section of the audit and combined\nenvelopes. The section always carries the CLI version lineage."
+    },
+    "HealthReportSection": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Health output schema version of the section body.",
+          "$ref": "#/definitions/HealthSchemaVersion"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HealthFinding"
+          },
+          "description": "Functions and synthetic template entries exceeding complexity\nthresholds, sorted by the --sort criteria. Each entry wraps its\ninner `ComplexityViolation` payload (flattened on the wire) with\nthe typed `actions` list and an optional audit-mode `introduced`\nflag."
+        },
+        "summary": {
+          "description": "Summary statistics.",
+          "$ref": "#/definitions/HealthSummary"
+        },
+        "sections": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/HealthSection"
+          },
+          "description": "The sections that this run produced, in a fixed order. A renderer\nreads it to tell an empty section from a section that the run did not\nproduce: `findings` is the complexity list only when `complexity` is\nin this array. The value set is open (see [`HealthSection`]). Absent\nin an envelope from a fallow version before this member, and on a\nreport that no health run built."
+        },
+        "threshold_overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ThresholdOverrideState"
+          },
+          "description": "Configured threshold override states. Entries are emitted for active\nexceptions, stale exceptions, and full-run no-match cleanup hints."
+        },
+        "inline_threshold_overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InlineThresholdOverrideState"
+          },
+          "description": "`fallow-override-threshold-next-line` comment states, one row per\ncomment and threshold dimension. The status values are the values of\n`threshold_overrides`. Absent when the project has no such comment."
+        },
+        "inline_threshold_override_problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InlineThresholdOverrideProblem"
+          },
+          "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
+        },
+        "vital_signs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VitalSigns"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide vital signs (always computed from available data)."
+        },
+        "health_score": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-wide health score. A plain `fallow health` run prints it. A run\nthat selects sections prints it only with `--score`, `--min-score` or\n`--trend`."
+        },
+        "file_scores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FileHealthScore"
+          },
+          "description": "Per-file health scores. A plain `fallow health` run prints them. A run\nthat selects sections prints them only with `--file-scores`. Sorted\nby risk-aware triage concern, combining low maintainability and high\nCRAP risk. Zero-function files (barrels) are excluded by default."
+        },
+        "coverage_gaps": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CoverageGaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Static coverage gaps.\n\nPopulated when coverage gaps are explicitly requested, or when the\ntop-level `health` command allows config severity to surface them in the\ndefault report."
+        },
+        "prop_drilling_chains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PropDrillingChainFinding"
+          },
+          "description": "Located prop-drilling chains (React/Preact props forwarded unchanged\nthrough 2 or more components). Only present when the opt-in\n`prop-drilling` rule is enabled (it defaults to off). Each entry carries\nthe source, every pass-through hop, and the consumer with file + line +\ncomponent, so CI / an agent can act. Surfaced alongside hotspots as a\ngraph-derived health signal."
+        },
+        "hotspots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HotspotFinding"
+          },
+          "description": "Hotspot entries combining git churn with complexity. Only present when\n--hotspots is used. Sorted by score descending (highest risk first).\nEach entry wraps its inner `HotspotEntry` payload (flattened on the\nwire) with a typed `actions` list."
+        },
+        "hotspot_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HotspotSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hotspot analysis summary.\n\nSet whenever the run measured churn, which needs readable git history;\n`--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing\nbeside it rather than gating this summary."
+        },
+        "change_coupling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChangeCouplingReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hidden change coupling: file pairs that change together in the git\nhistory without an import or re-export chain between them. Present\nwhen the hotspots section ran and the run read the git history.\nAdvisory: no health score weight."
+        },
+        "shallow_directories": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ShallowDirectoriesReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Directories whose interface is as large as what they hide. Present\nwhen the run has `--shallow-directories`. Advisory: no health score\nweight."
+        },
+        "runtime_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RuntimeCoverageReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Runtime coverage findings from the runtime coverage add-on (only\npopulated with `--runtime-coverage`)."
+        },
+        "mutation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthMutationSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The join of a saved mutation report with the complexity findings\n(only populated with `--mutation-report`). It never changes the CRAP\nscores or the health score."
+        },
+        "coverage_intelligence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CoverageIntelligenceReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Combined coverage, runtime, complexity, and change-scope verdicts."
+        },
+        "large_functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LargeFunctionEntry"
+          },
+          "description": "Functions exceeding 60 LOC (very high risk). Only present when unit size\nvery-high-risk bin >= 3%. Sorted by line count descending."
+        },
+        "large_functions_omitted": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of large functions that `--top` cut from `large_functions`.\nOmitted when no row was cut. The full count is\n`large_functions.length + large_functions_omitted`."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RefactoringTargetFinding"
+          },
+          "description": "Ranked refactoring recommendations. Only present when --targets is used.\nSorted by efficiency (priority/effort) descending. Each entry wraps\nits inner `RefactoringTarget` payload (flattened on the wire) with\na typed `actions` list."
+        },
+        "target_thresholds": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TargetThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Adaptive thresholds used for target scoring (only set with `--targets`)."
+        },
+        "health_trend": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthTrend"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Health trend comparison against a previous snapshot (only set with `--trend`)."
+        },
+        "actions_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HealthActionsMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Audit breadcrumb explaining systemic action-array adjustments. Present\nonly when at least one adjustment was made (e.g., health finding\nsuppression hints omitted because a baseline is active). When --group-by\nis active, each entry of `groups` may carry its own `actions_meta`\ndescribing the same omission so per-group consumers do not need to walk\nback to the report root."
+        },
+        "framework_health": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FrameworkHealthDiagnostics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional framework-specific detector coverage. Present only when the\nhealth run already needed the dead-code analysis output."
+        },
+        "css_analytics": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CssAnalyticsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Structural CSS analytics (specificity hotspots, `!important` density,\nover-complex selectors, deep nesting). Present only with `--css`."
+        },
+        "styling_health": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StylingHealth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Styling-health score and letter grade: a second health axis derived from\nthe CSS analytics (the design-system axis), orthogonal to the JS/TS code\n`health_score`. Present only with `--css` (the same condition as\n`css_analytics`), so a plain `fallow health` run is byte-unchanged. The\ncode score is never affected by this field."
+        },
+        "styling_findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StylingFinding"
+          },
+          "description": "Advisory styling findings: the graduation of the descriptive css\ncandidates into first-class, severity-aware, suppressible findings\nsurfaced in `fallow audit`. Verdict-neutral by default (the rule defaults\nto `warn`); the styling domain's OWN findings collection, not the dead-code\n`AnalysisResults`. Present only with `--css`; empty is skipped so a plain\nrun is byte-unchanged."
+        }
+      },
+      "required": [
+        "schema_version",
+        "findings",
+        "summary"
+      ],
+      "description": "Health report embedded as the `complexity` section of the audit envelope\nor the `health` section of the bare combined envelope.\n\nThe section carries the version of the standalone health envelope, so a\nconsumer of the section pins this version and not the root version."
     }
   }
 }

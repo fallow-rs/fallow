@@ -309,8 +309,110 @@ pub fn validate_saved_schema(
             envelope_kind_label(kind)
         ));
     }
+    validate_saved_section_versions(kind, envelope)?;
     if !saved_schema_is_legacy(kind, envelope) {
         validate_current_saved_envelope(kind, envelope)?;
+    }
+    Ok(())
+}
+
+/// One embedded section of a multi-analysis envelope.
+#[derive(Clone, Copy)]
+struct SavedSection {
+    /// The key of the section in the envelope.
+    name: &'static str,
+    /// The kind of the standalone envelope whose `schema_version` the
+    /// section carries.
+    kind: EnvelopeKind,
+    /// The section version when the root version of the envelope stopped
+    /// moving for section changes (audit 15, combined 16). A saved section
+    /// with an older version cannot come from such an envelope, so only a
+    /// version from this one on counts as a legacy section.
+    first_decoupled_version: u32,
+}
+
+const AUDIT_SECTIONS: &[SavedSection] = &[
+    SavedSection {
+        name: "dead_code",
+        kind: EnvelopeKind::DeadCode,
+        first_decoupled_version: 11,
+    },
+    SavedSection {
+        name: "duplication",
+        kind: EnvelopeKind::Dupes,
+        first_decoupled_version: 10,
+    },
+    SavedSection {
+        name: "complexity",
+        kind: EnvelopeKind::Health,
+        first_decoupled_version: 13,
+    },
+];
+
+const COMBINED_SECTIONS: &[SavedSection] = &[
+    SavedSection {
+        name: "check",
+        kind: EnvelopeKind::DeadCode,
+        first_decoupled_version: 11,
+    },
+    SavedSection {
+        name: "dupes",
+        kind: EnvelopeKind::Dupes,
+        first_decoupled_version: 10,
+    },
+    SavedSection {
+        name: "health",
+        kind: EnvelopeKind::Health,
+        first_decoupled_version: 13,
+    },
+];
+
+/// The embedded sections of a multi-analysis envelope. The root version of
+/// these envelopes does not move for a section change (#5767), so a saved
+/// section is checked against its own version.
+const fn saved_sections(kind: EnvelopeKind) -> &'static [SavedSection] {
+    match kind {
+        EnvelopeKind::Audit => AUDIT_SECTIONS,
+        EnvelopeKind::Combined => COMBINED_SECTIONS,
+        EnvelopeKind::DeadCode
+        | EnvelopeKind::Architecture
+        | EnvelopeKind::Dupes
+        | EnvelopeKind::Health
+        | EnvelopeKind::Security
+        | EnvelopeKind::Fix => &[],
+    }
+}
+
+fn validate_saved_section_versions(
+    kind: EnvelopeKind,
+    envelope: &serde_json::Value,
+) -> Result<(), String> {
+    for &SavedSection {
+        name,
+        kind: section_kind,
+        ..
+    } in saved_sections(kind)
+    {
+        let Some(value) = envelope
+            .get(name)
+            .and_then(|section| section.get("schema_version"))
+        else {
+            continue;
+        };
+        let label = envelope_kind_label(kind);
+        let Some(version) = value.as_u64() else {
+            return Err(format!(
+                "saved {label} section `{name}` has a non-numeric `schema_version`"
+            ));
+        };
+        let Some(current) = current_schema_version(section_kind) else {
+            continue;
+        };
+        if version == 0 || version > u64::from(current) {
+            return Err(format!(
+                "unsupported saved {label} section `{name}` schema version {version}; this Fallow version supports versions 1 through {current}"
+            ));
+        }
     }
     Ok(())
 }
@@ -648,6 +750,23 @@ pub fn saved_schema_is_legacy(kind: EnvelopeKind, envelope: &serde_json::Value) 
         _ => current_schema_version(kind),
     };
     strict_floor.is_some_and(|floor| version < u64::from(floor))
+        || saved_sections(kind)
+            .iter()
+            .any(|section| saved_section_is_legacy(*section, envelope))
+}
+
+/// A section from a version of its standalone envelope that this Fallow
+/// version no longer reads strictly, inside a parent whose root version did
+/// not move with it.
+fn saved_section_is_legacy(section: SavedSection, envelope: &serde_json::Value) -> bool {
+    let Some(value) = envelope.get(section.name) else {
+        return false;
+    };
+    value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|version| version >= u64::from(section.first_decoupled_version))
+        && saved_schema_is_legacy(section.kind, value)
 }
 
 fn current_schema_version(kind: EnvelopeKind) -> Option<u32> {
