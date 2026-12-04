@@ -40,7 +40,7 @@
 use std::path::Path;
 
 use fallow_output::{
-    AuditFindingAttribution, AuditGateExemption, CoverageSource, DEFAULT_COGNITIVE_CRITICAL,
+    AuditFindingAttribution, AuditGateExemption, DEFAULT_COGNITIVE_CRITICAL,
     DEFAULT_COGNITIVE_HIGH, DEFAULT_CYCLOMATIC_CRITICAL, DEFAULT_CYCLOMATIC_HIGH,
     ExceededThreshold, FindingSeverity, WorsenedMetric, WorsenedMetricKind,
     compute_finding_severity,
@@ -83,7 +83,7 @@ impl ComplexityMetrics {
             line_count: finding.line_count,
             exceeded: finding.exceeded,
             severity: finding.severity,
-            crap_estimated: crap_is_estimated(finding),
+            crap_estimated: finding.crap_is_estimated(),
         }
     }
 
@@ -350,7 +350,7 @@ fn measured_crap_grew(head: &fallow_output::ComplexityViolation, base: &Complexi
 }
 
 fn crap_is_comparable(head: &fallow_output::ComplexityViolation, base: &ComplexityMetrics) -> bool {
-    head.crap.is_some() && base.crap.is_some() && !crap_is_estimated(head) && !base.crap_estimated
+    head.crap.is_some() && base.crap.is_some() && !head.crap_is_estimated() && !base.crap_estimated
 }
 
 /// Whether the severity tier of `head` is higher than the tier of `base`.
@@ -378,21 +378,11 @@ fn complexity_tier(cognitive: u16, cyclomatic: u16) -> FindingSeverity {
     )
 }
 
-/// Whether the CRAP score of the finding comes from estimated coverage, not
-/// from a measured coverage map (`--coverage` or runtime coverage).
-#[must_use]
-pub const fn crap_is_estimated(finding: &fallow_output::ComplexityViolation) -> bool {
-    matches!(
-        finding.coverage_source,
-        Some(CoverageSource::Estimated | CoverageSource::EstimatedComponentInherited)
-    )
-}
-
 /// Whether CRAP from estimated coverage is the only threshold that the
 /// finding exceeds.
 #[must_use]
 pub const fn exceeds_only_estimated_crap(finding: &fallow_output::ComplexityViolation) -> bool {
-    matches!(finding.exceeded, ExceededThreshold::Crap) && crap_is_estimated(finding)
+    matches!(finding.exceeded, ExceededThreshold::Crap) && finding.crap_is_estimated()
 }
 
 /// Give the gate severity `warn` to each finding that exceeds only CRAP from
@@ -825,7 +815,8 @@ mod tests {
     use std::path::PathBuf;
 
     use fallow_output::{
-        ComplexityViolation, ExceededThreshold, FindingSeverity, HealthFinding, HealthReport,
+        ComplexityViolation, CoverageSource, ExceededThreshold, FindingSeverity, HealthFinding,
+        HealthReport,
     };
 
     use super::*;

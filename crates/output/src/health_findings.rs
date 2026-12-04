@@ -183,7 +183,7 @@ pub fn build_health_finding_actions(
             inherited_from,
         )
     {
-        actions.push(action);
+        actions.push(with_estimated_coverage_note(action, violation));
     }
 
     let is_template = fallow_types::extract::is_synthetic_template_unit(name);
@@ -431,6 +431,25 @@ fn suppress_line_action(description: &str, comment: &str, placement: &str) -> He
         placement: Some(placement.to_string()),
         target_path: None,
     }
+}
+
+/// Appended to the note of the coverage action when the CRAP score uses
+/// estimated coverage. A reader that cannot see the estimate treats the score
+/// as a measurement and refactors a function that only needs tests.
+const ESTIMATED_COVERAGE_ACTION_NOTE: &str = "This CRAP score uses estimated coverage from static test reachability (`coverage_source`), not a measurement; pass `--coverage <coverage-final.json>` for a measured score";
+
+fn with_estimated_coverage_note(
+    mut action: HealthFindingAction,
+    violation: &ComplexityViolation,
+) -> HealthFindingAction {
+    if violation.crap_is_estimated() {
+        let note = match action.note.take() {
+            Some(note) => format!("{note}. {ESTIMATED_COVERAGE_ACTION_NOTE}"),
+            None => ESTIMATED_COVERAGE_ACTION_NOTE.to_string(),
+        };
+        action.note = Some(note);
+    }
+    action
 }
 
 /// Build the coverage-leaning action for a CRAP-contributing finding.
@@ -1225,6 +1244,53 @@ mod crap_action_tests {
         let action = build_crap_coverage_action("parseExpression", None, true, None)
             .expect("an untested function gets an action");
         assert!(matches!(action.kind, HealthFindingActionType::AddTests));
+    }
+
+    fn crap_only_violation(source: Option<crate::CoverageSource>) -> crate::ComplexityViolation {
+        crate::ComplexityViolation {
+            path: std::path::PathBuf::from("src/reducer.ts"),
+            name: "reduce".to_string(),
+            line: 1,
+            cyclomatic: 8,
+            cognitive: 1,
+            exceeded: ExceededThreshold::Crap,
+            crap: Some(72.0),
+            coverage_tier: Some(CoverageTier::None),
+            coverage_source: source,
+            ..Default::default()
+        }
+    }
+
+    fn crap_action_context() -> HealthActionContext {
+        HealthActionContext {
+            opts: HealthActionOptions::default(),
+            max_cyclomatic_threshold: 20,
+            max_cognitive_threshold: 15,
+            max_crap_threshold: 30.0,
+            crap_refactor_band: 5,
+        }
+    }
+
+    #[test]
+    fn estimated_crap_coverage_action_says_the_score_is_an_estimate() {
+        let actions = build_health_finding_actions(
+            &crap_only_violation(Some(crate::CoverageSource::Estimated)),
+            &crap_action_context(),
+        );
+        let note = actions[0].note.as_deref().unwrap_or_default();
+        assert!(matches!(actions[0].kind, HealthFindingActionType::AddTests));
+        assert!(note.contains("estimated coverage"), "{note}");
+        assert!(note.contains("--coverage <coverage-final.json>"), "{note}");
+    }
+
+    #[test]
+    fn measured_crap_coverage_action_has_no_estimate_note() {
+        let actions = build_health_finding_actions(
+            &crap_only_violation(Some(crate::CoverageSource::Istanbul)),
+            &crap_action_context(),
+        );
+        let note = actions[0].note.as_deref().unwrap_or_default();
+        assert!(!note.contains("estimated coverage"), "{note}");
     }
 
     #[test]
