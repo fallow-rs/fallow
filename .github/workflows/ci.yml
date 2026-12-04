@@ -354,6 +354,12 @@ jobs:
               - 'action/**'
             npm-package:
               - 'npm/fallow/**'
+              - 'npm/fallow-similar-code/**'
+              - 'scripts/bundle-mldsa-verifier.mjs'
+              - 'editors/vscode/package.json'
+              - 'tests/fixtures/release-signing/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
               - 'schema.json'
               - '.github/scripts/**'
               - 'scripts/check-temp-leaks.mjs'
@@ -1211,6 +1217,11 @@ jobs:
       - name: Validate bundled Agent Skill
         run: npx --no-install intent validate npm/fallow/skills
 
+      # The npm wrappers and the Action load this bundle when node:crypto has
+      # no ML-DSA-65 support. The check rebuilds it from the pinned source.
+      - name: ML-DSA-65 verifier bundle drift
+        run: node scripts/bundle-mldsa-verifier.mjs --check
+
       - name: Check npm package contents
         run: |
           cp schema.json npm/fallow/schema.json
@@ -1250,6 +1261,7 @@ jobs:
             'rule-pack-schema.json',
             'capabilities.json',
             'issue-registry.json',
+            'scripts/vendor/ml-dsa65.bundle.js',
           ];
           const missing = required.filter((file) => !files.has(`package/${file}`));
           if (missing.length > 0) {
@@ -1265,6 +1277,9 @@ jobs:
 
       - name: Run npm wrapper unit tests
         run: npm --prefix npm/fallow test
+
+      - name: Run similar-code wrapper unit tests
+        run: npm --prefix npm/fallow-similar-code test
 
       - name: Smoke that no postinstall runs on install
         # The bin wrappers must work when npm disables lifecycle scripts.
@@ -1313,6 +1328,30 @@ jobs:
           test -f node_modules/fallow/scripts/lazy-verify.js
           test -f node_modules/fallow/scripts/sentinel-path.js
           test -f node_modules/fallow/scripts/run-binary.js
+          test -f node_modules/fallow/scripts/vendor/ml-dsa65.bundle.js
+
+      # The last steps: they switch the job to the lowest Node.js release
+      # that the wrappers support. Node.js 22 has no ML-DSA-65 in
+      # node:crypto, so only the bundled verifier checks the
+      # release-signing test vector on this runtime.
+      - name: Read the wrapper Node.js floor
+        id: wrapper-floor
+        run: |
+          floor=$(jq -er '.engines.node' npm/fallow/package.json)
+          test "$floor" = "$(jq -er '.engines.node' npm/fallow-similar-code/package.json)"
+          [[ "$floor" =~ ^\>=([0-9]+)(\.([0-9]+))?(\.([0-9]+))?$ ]]
+          echo "node=${BASH_REMATCH[1]}.${BASH_REMATCH[3]:-0}.${BASH_REMATCH[5]:-0}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.wrapper-floor.outputs.node }}
+
+      - name: Check ML-DSA-65 on the lowest supported Node.js
+        env:
+          NODE_FLOOR: ${{ steps.wrapper-floor.outputs.node }}
+        run: |
+          test "$(node --version)" = "v$NODE_FLOOR"
+          node --test npm/fallow/scripts/verify-binary-mldsa-vector.test.js
+          node --test npm/fallow-similar-code/scripts/verify-binary-mldsa-vector.test.js
 
   action-current:
     name: Action with current binary

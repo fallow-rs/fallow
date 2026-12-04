@@ -106,8 +106,8 @@ Every verifier applies the same policy:
 - When `<file>.mldsa65.sig` exists, it must verify. The Ed25519 signature must also verify. Any failure refuses the artifact.
 - When `<file>.mldsa65.sig` is missing, the verifier refuses an artifact whose version is known and later than 3.53.0, the last release without ML-DSA-65 signatures. It accepts the Ed25519 signature alone only for a plain `major.minor.patch` version of 3.53.0 or older, and when it cannot know the version. A pre-release or build label always requires the ML-DSA-65 signature.
 - The exception for 3.53.0 and older trusts the version label of the artifact. It is a transition rule for releases made before the ML-DSA-65 key existed.
-- The npm wrapper and the GitHub Action use `node:crypto`. When the Node.js runtime cannot verify ML-DSA-65, they check the Ed25519 signature and the SHA-256 digest only, and print one warning. They still refuse a later release whose `.mldsa65.sig` file is missing.
-- The VS Code extension bundles a pure JavaScript ML-DSA implementation, so it checks ML-DSA-65 on every VS Code version.
+- The npm wrappers and the GitHub Action use `node:crypto` when the Node.js runtime supports ML-DSA-65. On an older runtime, such as the Node.js 22 line, they use a bundled pure JavaScript ML-DSA implementation. So they check ML-DSA-65 on every supported Node.js version.
+- The VS Code extension bundles the same pure JavaScript ML-DSA implementation, so it checks ML-DSA-65 on every VS Code version.
 
 ### Verification surfaces
 

@@ -66,6 +66,7 @@ const realKeys = () => {
       mldsaSignature: crypto.sign(null, binary, mldsa65.privateKey),
     }),
     signMldsa: (binary) => crypto.sign(null, binary, mldsa65.privateKey),
+    mldsaRaw: mldsa65.publicKey.export({ format: "der", type: "spki" }).subarray(-1952),
     options: {
       createPublicKey: ({ key }) => (key.length > 100 ? mldsa65.publicKey : ed25519.publicKey),
       mldsaSupported: true,
@@ -135,18 +136,22 @@ test("a missing ML-DSA-65 signature follows the package version", (t) => {
   }
 });
 
-test("a runtime without ML-DSA-65 support checks Ed25519 alone and says so", (t) => {
+test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with the bundled verifier", (t) => {
   const binary = Buffer.from("signed trusted binary");
   const keys = realKeys();
-  const fixture = makeFixture(t, {
-    binary,
-    signature: keys.sign(binary).signature,
-    mldsaSignature: Buffer.alloc(MLDSA65_SIGNATURE_BYTES),
-  });
-  assert.deepEqual(verifyBinary(fixture.artifact, { ...keys.options, mldsaSupported: false }), {
-    ok: true,
-    mldsa65: "unsupported",
-  });
+  const fixture = makeFixture(t, { binary, ...keys.sign(binary) });
+  const bundled = { ...keys.options, mldsaSupported: false, mldsaPublicKey: keys.mldsaRaw };
+  assert.deepEqual(verifyBinary(fixture.artifact, bundled), { ok: true });
+
+  fs.writeFileSync(`${fixture.artifact.binaryPath}.mldsa65.sig`, Buffer.alloc(3309));
+  const forged = verifyBinary(fixture.artifact, bundled);
+  assert.equal(forged.code, "sig-invalid");
+  assert.match(forged.message, /ML-DSA-65 signature verification failed/);
+
+  const tampered = keys.signMldsa(binary);
+  tampered[10] ^= 1;
+  fs.writeFileSync(`${fixture.artifact.binaryPath}.mldsa65.sig`, tampered);
+  assert.equal(verifyBinary(fixture.artifact, bundled).code, "sig-invalid");
 });
 
 test("rejects the legacy path-only call instead of falling back to signature-only", () => {
