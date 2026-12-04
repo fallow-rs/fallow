@@ -28,6 +28,7 @@ use fallow_types::results::{
 use fallow_types::security_stable_id::SecurityStableIdInput;
 use fallow_types::suppress::IssueKind;
 
+use super::browser_only::BrowserOnly;
 use super::rank::module_input_source_kinds;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
@@ -38,6 +39,9 @@ use fallow_security::{AliasedCallee, CalleePattern, Matcher, ProvenanceBindings,
 /// The inline suppression kind token for the tainted-sink catalogue rule. ONE
 /// token covers every catalogue category.
 const SUPPRESS_KIND: &str = "security-sink";
+
+/// The catalogue category of a server-side request forgery sink.
+const SSRF_CATEGORY: &str = "ssrf";
 
 /// Include/exclude scope over catalogue category ids. Built from
 /// `config.security.categories`; both unset admits every category.
@@ -52,6 +56,15 @@ impl CategoryFilter {
     #[must_use]
     pub fn new(include: Option<Vec<String>>, exclude: Option<Vec<String>>) -> Self {
         Self { include, exclude }
+    }
+
+    /// Build a filter from the `security.categories` config section.
+    #[must_use]
+    pub fn from_categories(categories: Option<&fallow_config::SecurityCategories>) -> Self {
+        Self::new(
+            categories.and_then(|c| c.include.clone()),
+            categories.and_then(|c| c.exclude.clone()),
+        )
     }
 
     /// Whether the given category id is admitted. When `include` is set, only
@@ -373,6 +386,8 @@ pub struct TaintedSinkContext<'a> {
     pub category_filter: &'a CategoryFilter,
     pub request_receivers: &'a FxHashSet<String>,
     pub root: &'a std::path::Path,
+    /// The React Router `.client` modules, which run only in the browser.
+    pub client_modules: &'a FxHashSet<FileId>,
 }
 
 /// Whether a catalogue category is include-required (opt-in only).
@@ -611,10 +626,12 @@ pub fn find_tainted_sinks(
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
         modules.iter().map(|m| (m.file_id, m)).collect();
 
+    let browser_only = BrowserOnly::new(graph, &modules_by_id, context.client_modules);
     let run = TaintedSinkRun {
         active: &active,
         graph,
         modules_by_id: &modules_by_id,
+        browser_only: &browser_only,
         suppressions,
         line_offsets_by_file,
         declared_deps,
@@ -656,6 +673,7 @@ struct TaintedSinkRun<'a> {
     active: &'a [bool],
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
+    browser_only: &'a BrowserOnly<'a>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
     declared_deps: &'a FxHashSet<String>,
@@ -897,6 +915,18 @@ fn calls_imported_inert_function(
 /// finding per admitted, non-sanitized sink. A sink that an inline comment
 /// suppresses goes to `suppressed` instead. Low-value-anchor and
 /// file-level-suppressed modules are skipped wholesale.
+/// Whether a server-side request candidate sits in code that only the
+/// browser runs (issue #5397). A request from the browser is not a
+/// server-side request.
+fn is_browser_only_request(
+    run: &TaintedSinkRun<'_>,
+    matcher: &Matcher,
+    file_id: FileId,
+    sink: &SinkSite,
+) -> bool {
+    matcher.id == SSRF_CATEGORY && run.browser_only.runs_code_at(file_id, sink.span_start)
+}
+
 fn collect_module_tainted_sinks(
     run: &TaintedSinkRun<'_>,
     node: &ModuleNode,
@@ -934,6 +964,7 @@ fn collect_module_tainted_sinks(
 
         if sink_is_sanitized_for_matcher(matcher, module, sink)
             || calls_imported_inert_function(run, module, sink)
+            || is_browser_only_request(run, matcher, file_id, sink)
         {
             continue;
         }

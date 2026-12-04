@@ -214,7 +214,14 @@ fn statement_role(statement: &Statement<'_>) -> StatementRole {
         {
             StatementRole::ServerExport
         }
-        Statement::ExportDeclaration(export) if export.declaration.is_typescript_syntax() => {
+        // A TS namespace or enum is type syntax for oxc, but it runs code in
+        // the client build, so only a type alias and an interface are inert.
+        Statement::ExportDeclaration(export)
+            if matches!(
+                export.declaration,
+                Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_)
+            ) =>
+        {
             StatementRole::Inert
         }
         Statement::FunctionDeclaration(_)
@@ -442,6 +449,17 @@ mod tests {
              export default function Page() { return shared() }\n",
         );
         assert_eq!(names, ["sign"]);
+    }
+
+    #[test]
+    fn an_exported_namespace_or_enum_keeps_its_imports() {
+        let names = split(
+            "import { key } from './key'\nimport { max } from './max'\n\
+             export namespace Config { export const value = key }\n\
+             export enum Limit { Max = max }\n\
+             export function loader() { return 1 }\n",
+        );
+        assert!(names.is_empty(), "{names:?}");
     }
 
     #[test]

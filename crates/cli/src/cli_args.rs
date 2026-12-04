@@ -1273,6 +1273,22 @@ pub enum Command {
         #[arg(long, value_enum, help_heading = "Gates")]
         worsened: Option<AuditWorsenedArg>,
 
+        /// Fail the audit on a `warn` finding that the gate counts. Overrides
+        /// `audit.failOnWarnings` in the config file.
+        ///
+        /// A counted `warn` dead-code, complexity or clone-group finding then
+        /// fails the verdict with exit code 1. Each finding keeps its
+        /// configured severity. Diff-risk findings and worsened findings that
+        /// the gate does not count stay `warn`. Use with `--only dead-code` to
+        /// gate on new dead code only.
+        #[arg(long, help_heading = "Gates")]
+        fail_on_warnings: bool,
+
+        /// Keep `warn` findings advisory for this run, also when the config
+        /// sets `audit.failOnWarnings`.
+        #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
+        no_fail_on_warnings: bool,
+
         /// Path to runtime coverage input (a V8 directory, a single V8 JSON
         /// file, or an Istanbul `coverage-final.json`). Adds an informational
         /// `hot-path-touched` signal alongside audit findings without changing

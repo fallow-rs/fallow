@@ -4092,6 +4092,17 @@ if [ "${1:-}" = "report" ]; then
   printf '{}\n'
   exit 0
 fi
+# `fallow config` prints the merged config. MOCK_CONFIG_JSON is that config,
+# and MOCK_CONFIG_FAIL=1 answers like a binary that rejects the config.
+if [ "${1:-}" = "config" ]; then
+  printf 'config %s\n' "$*" >> "$MOCK_ANALYSIS_LOG"
+  if [ "${MOCK_CONFIG_FAIL:-}" = "1" ]; then
+    printf '{"error":true,"message":"unknown field `baselines`","exit_code":2}\n'
+    exit 2
+  fi
+  printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}"
+  exit 0
+fi
 printf 'analysis %s\n' "$*" >> "$MOCK_ANALYSIS_LOG"
 if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
   printf 'diff_file=set\n' >> "$MOCK_ANALYSIS_LOG"
@@ -4210,7 +4221,8 @@ if [ "${MOCK_UNRECOGNISED:-}" = "1" ]; then
     unrecognised="${unrecognised},\"saved_by\":null"
   fi
 fi
-printf '{"schema_version":9,"total_issues":%s,"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s}}\n' \
+# `stats.clone_groups` is the issue count of `fallow dupes`.
+printf '{"schema_version":9,"total_issues":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s}}\n' \
   "${MOCK_TOTAL_ISSUES:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$unrecognised"
 if [ "${MOCK_EXIT_ONE:-}" = "1" ]; then
   exit 1
@@ -4475,6 +4487,219 @@ fi
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true"
 assert_contains "$STALE_STDOUT" "has no baseline to judge" \
   "stale gate: the gate without a baseline is rejected"
+
+# 12b. The `baselines` config section names a baseline that every command
+# reads without a flag (issue #5726). The checks before the run read it
+# through `fallow config`, and the checks after the run read the envelope.
+read_stale_baseline_path() {
+  awk '
+    index($0, "baseline_path<<") == 1 { delim = substr($0, 16); reading = 1; next }
+    reading && $0 == delim { exit }
+    reading { print }
+  ' "$STALE_OUTPUT_FILE"
+}
+
+for config_case in \
+  'dead-code:deadCode' \
+  'health:health' \
+  'dupes:dupes'
+do
+  config_command=${config_case%%:*}
+  config_key=${config_case##*:}
+  run_stale_analyze INPUT_COMMAND="$config_command" INPUT_FAIL_ON_STALE_BASELINE="true" \
+    MOCK_CONFIG_JSON="{\"baselines\":{\"${config_key}\":\"fallow-baselines/${config_command}.json\"}}"
+  assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
+    "config baselines: ${config_command} counts the config baseline before the run"
+  assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/${config_command}.json matched nothing this run" \
+    "config baselines: ${config_command} judges the config baseline and names its path"
+  if [ "$STALE_EXIT" -eq 1 ]; then
+    pass "config baselines: ${config_command} fails the job on a stale config baseline"
+  else
+    fail "config baselines: ${config_command} fails the job on a stale config baseline" "exit ${STALE_EXIT}"
+  fi
+  if [ "$(read_stale_baseline_path)" = "fallow-baselines/${config_command}.json" ]; then
+    pass "config baselines: ${config_command} names the config path in baseline_path"
+  else
+    fail "config baselines: ${config_command} names the config path in baseline_path" "got '$(read_stale_baseline_path)'"
+  fi
+done
+
+# A key of another analysis is no baseline of this command.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: a health key is no baseline of dead-code"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "config baselines: a key of another analysis still exits 2"
+else
+  fail "config baselines: a key of another analysis still exits 2" "exit ${STALE_EXIT}"
+fi
+
+# The CLI reads the `audit` keys only for `fallow audit`.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"audit":{"deadCodeBaseline":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: audit.deadCodeBaseline is no baseline of dead-code"
+
+# `--no-baseline` turns the config baselines off for one run.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  INPUT_ARGS="--no-baseline" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --no-baseline in args turns the config baseline off"
+
+# A run that saves the baseline reads no config baseline of that kind.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  INPUT_SAVE_BASELINE="new.json" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: a save run reads no config baseline"
+
+# The input wins over the config, as the flag wins in the CLI.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
+  INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+if [ "$(read_stale_baseline_path)" = "baseline.json" ]; then
+  pass "config baselines: the baseline input wins over the config"
+else
+  fail "config baselines: the baseline input wins over the config" "got '$(read_stale_baseline_path)'"
+fi
+assert_not_contains "$STALE_ANALYSIS_LOG" "config " \
+  "config baselines: a job with a baseline input does not read the config"
+
+# A config path is relative to the project root, and the output names it
+# relative to the workspace, like the input.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_ROOT="packages/app" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+if [ "$(read_stale_baseline_path)" = "packages/app/fallow-baselines/dead-code.json" ]; then
+  pass "config baselines: baseline_path joins the root and the config path"
+else
+  fail "config baselines: baseline_path joins the root and the config path" "got '$(read_stale_baseline_path)'"
+fi
+
+# A pull-request run is scoped, so a config baseline earns the unscoped re-read.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_CHANGED_SINCE="abc123" \
+  INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+STALE_RUN_COUNT=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep -c '^analysis ' || true)
+if [ "$STALE_RUN_COUNT" = "2" ]; then
+  pass "config baselines: a scoped run re-reads the config baseline unscoped"
+else
+  fail "config baselines: a scoped run re-reads the config baseline unscoped" "ran ${STALE_RUN_COUNT} times"
+fi
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
+  "config baselines: the re-read judges the config baseline"
+
+# The bare run reads the health and dupes keys as section baselines.
+run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="1" \
+  INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: the bare run counts the health key"
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 4 of 6 entries in the health baseline at fallow-baselines/health.json matched nothing this run" \
+  "config baselines: the bare run judges the health key"
+if [ "$STALE_EXIT" -eq 1 ]; then
+  pass "config baselines: a stale health key fails the bare run"
+else
+  fail "config baselines: a stale health key fails the bare run" "exit ${STALE_EXIT}"
+fi
+
+run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="1" \
+  INPUT_CHANGED_SINCE="abc123" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+STALE_RUN_COUNT=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep -c '^analysis ' || true)
+if [ "$STALE_RUN_COUNT" = "2" ]; then
+  pass "config baselines: a scoped bare run re-reads the health key unscoped"
+else
+  fail "config baselines: a scoped bare run re-reads the health key unscoped" "ran ${STALE_RUN_COUNT} times"
+fi
+
+run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="2" \
+  INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"dupes":"fallow-baselines/dupes.json"}}'
+assert_not_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: the bare run counts the dupes key"
+if [ "$STALE_EXIT" -eq 1 ]; then
+  pass "config baselines: a dupes key can fail the bare run"
+else
+  fail "config baselines: a dupes key can fail the bare run" "exit ${STALE_EXIT}"
+fi
+
+run_stale_analyze INPUT_COMMAND="" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
+  "config baselines: the bare run judges the deadCode key"
+
+# The CLI reads no config baseline for a skipped analysis.
+run_stale_analyze INPUT_COMMAND="" INPUT_SKIP="health" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: a skipped analysis has no config baseline"
+
+# A skip or only flag in `args` skips the analysis too, and so its config
+# baseline.
+run_stale_analyze INPUT_COMMAND="" INPUT_ARGS="--skip health" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --skip in args gives a skipped analysis no config baseline"
+run_stale_analyze INPUT_COMMAND="" INPUT_ARGS="--only=dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --only= in args gives a skipped analysis no config baseline"
+
+# The analysis splits `args` on tabs too, so a flag after a tab counts.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  INPUT_ARGS="$(printf -- '--quiet\t--no-baseline')" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --no-baseline after a tab turns the config baseline off"
+
+# A config path reaches workflow commands, so a control character in it fails
+# the job before the run and never reaches a log line.
+run_stale_analyze INPUT_COMMAND="dead-code" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\n::error::injected"}}'
+assert_contains "$STALE_STDOUT" "::error::baselines.deadCode in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a config path is rejected"
+assert_not_contains "$STALE_STDOUT" "::error::injected" \
+  "config baselines: a config path cannot start a workflow command"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "config baselines: a control character in a config path exits 2"
+else
+  fail "config baselines: a control character in a config path exits 2" "exit ${STALE_EXIT}"
+fi
+run_stale_analyze INPUT_COMMAND="" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"h.json\r::error::injected"}}'
+assert_contains "$STALE_STDOUT" "::error::baselines.health in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a health config path is rejected"
+
+# An older binary rejects the `baselines` key. The job fails with its error
+# before the run, not with a silent pass.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_FAIL="1"
+assert_contains "$STALE_STDOUT" "::error::fail-on-stale-baseline cannot tell whether the config names a baseline, because fallow config failed: unknown field \`baselines\`" \
+  "config baselines: a config that fallow config rejects names the cause"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "config baselines: a rejected config exits 2"
+else
+  fail "config baselines: a rejected config exits 2" "exit ${STALE_EXIT}"
+fi
+
+# Without the gate, a config that fallow config rejects does not stop the job
+# before the run: the run reports the error itself.
+run_stale_analyze INPUT_COMMAND="dead-code" MOCK_CONFIG_FAIL="1"
+STALE_RUN_COUNT=$(printf '%s\n' "$STALE_ANALYSIS_LOG" | grep -c '^analysis ' || true)
+if [ "$STALE_RUN_COUNT" = "1" ]; then
+  pass "config baselines: without the gate a rejected config still reaches the run"
+else
+  fail "config baselines: without the gate a rejected config still reaches the run" "ran ${STALE_RUN_COUNT} times"
+fi
+
+# A baseline that the checks before the run counted, but that the run did not
+# load, stands the gate down with a warning.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  INPUT_ARGS="--baseline from-args.json" MOCK_NO_STALENESS="1"
+assert_contains "$STALE_STDOUT" "because the run loaded no baseline" \
+  "config baselines: a gate with nothing loaded stands down with a warning"
 
 # 13. `fix` loads no baseline, so a baseline input with the gate off is
 # rejected before the run instead of a silent pass.
@@ -4866,8 +5091,8 @@ if [ "$STALE_EXIT" -eq 2 ]; then
 else
   fail "bare baselines: command: health with only health-baseline still rejects the gate" "exit ${STALE_EXIT}"
 fi
-assert_contains "$STALE_STDOUT" "Set the 'baseline' input, or turn the gate off." \
-  "bare baselines: the rejection on other commands keeps its wording"
+assert_contains "$STALE_STDOUT" "Set the 'baseline' input or the 'baselines' section of the config, or turn the gate off." \
+  "bare baselines: the rejection on other commands names the input and the config"
 
 run_stale_analyze INPUT_COMMAND="" INPUT_FAIL_ON_STALE_BASELINE="true"
 assert_contains "$STALE_STDOUT" "Set the 'baseline', 'health-baseline' or 'dupes-baseline' input" \

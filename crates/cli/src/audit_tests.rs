@@ -3260,6 +3260,7 @@ fn audit_base_snapshot_cache_roundtrips_from_disk() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3364,6 +3365,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3469,6 +3471,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3562,6 +3565,7 @@ fn audit_gate_all_skips_base_snapshot() {
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3675,6 +3679,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3789,6 +3794,7 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -3902,6 +3908,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4086,6 +4093,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4214,6 +4222,7 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4323,6 +4332,7 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4478,6 +4488,7 @@ export function App() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4640,6 +4651,7 @@ export function App() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4742,6 +4754,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4839,6 +4852,7 @@ fn audit_base_uses_current_discovered_config_for_attribution() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -4945,6 +4959,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -5027,12 +5042,9 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
     let focused_code = "export function focused(input: number): number {\n  const doubled = input * 2;\n  const shifted = doubled + 10;\n  return shifted / 2;\n}\n";
     let untouched_code = "export function untouched(input: string): string {\n  const lowered = input.toLowerCase();\n  const padded = lowered.padStart(10, \"x\");\n  return padded.slice(0, 8);\n}\n";
     fs::write(root.join("src/changed.ts"), focused_code).expect("changed should be written");
-    fs::write(root.join("src/focused-copy.ts"), focused_code)
-        .expect("focused copy should be written");
-    fs::write(root.join("src/untouched-a.ts"), untouched_code)
-        .expect("untouched a should be written");
-    fs::write(root.join("src/untouched-b.ts"), untouched_code)
-        .expect("untouched b should be written");
+    fs::write(root.join("src/focused-copy.ts"), focused_code).expect("focused copy");
+    fs::write(root.join("src/untouched-a.ts"), untouched_code).expect("untouched a");
+    fs::write(root.join("src/untouched-b.ts"), untouched_code).expect("untouched b");
 
     git(root, &["init", "-b", "main"]);
     git(root, &["add", "."]);
@@ -5080,6 +5092,7 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,
@@ -5261,6 +5274,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
+        fail_on_warnings: super::FailOnWarnings::Off,
         include_entry_exports: false,
         show_cascade: false,
         fail_on_parse_error: false,

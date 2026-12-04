@@ -894,11 +894,11 @@ impl ModuleInfoExtractor {
         // not a dynamic argument.
         let arg_is_static = arg_value.is_some();
         let arg_literal = arg_value.and_then(StaticSinkValue::known);
-        // A path built only from trusted module-relative bases and literal
-        // segments is treated like a literal (issue #3711).
+        // A value built only from literals, constants and trusted path bases
+        // is treated like a literal (issues #3711 and #5399).
         let arg_is_non_literal = !arg_is_static
             && is_non_literal_arg(arg_expr)
-            && !self.is_trusted_static_path_expr(arg_expr);
+            && self.fixed_value_trust(arg_expr).is_none();
         if arg_is_non_literal
             && should_skip_clamped_resource_amplification_arg(
                 callee_path,
@@ -1408,6 +1408,20 @@ impl ModuleInfoExtractor {
             .catch_param_names
             .iter()
             .any(|names| names.contains(name))
+    }
+
+    /// The count of enclosing catch clauses.
+    pub(in crate::visitor) fn catch_scope_depth(&self) -> usize {
+        self.sink_aliases.catch_param_names.len()
+    }
+
+    /// Whether a catch clause inside the first `depth` enclosing ones binds
+    /// `name`.
+    pub(in crate::visitor) fn is_catch_param_name_since(&self, depth: usize, name: &str) -> bool {
+        self.sink_aliases
+            .catch_param_names
+            .get(depth..)
+            .is_some_and(|scopes| scopes.iter().any(|names| names.contains(name)))
     }
 
     pub(super) fn pop_catch_clause_scope(&mut self) {

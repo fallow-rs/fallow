@@ -89,11 +89,6 @@ const MLDSA65_SIGNATURE_BYTES = 3309;
 // must ship a .mldsa65.sig next to the binary.
 const MLDSA_REQUIRED_AFTER_VERSION = "3.53.0";
 
-const MLDSA_UNSUPPORTED_WARNING =
-  "this Node.js runtime cannot verify ML-DSA-65 signatures, so fallow-similar-code checked " +
-  "the Ed25519 signature and the SHA-256 digest only. Use a Node.js release with ML-DSA " +
-  "support in node:crypto to check both signatures.";
-
 const failure = (code, message) => ({ ok: false, code, message });
 
 const validateArtifact = (artifact) => {
@@ -215,6 +210,8 @@ const verifySignature = (binary, signature, verify, createPublicKey) => {
 };
 
 // True when node:crypto of this runtime can verify an ML-DSA-65 signature.
+// When it returns false (the Node.js 22 line), the bundled pure JavaScript
+// verifier in vendor/ml-dsa65.bundle.js checks the signature.
 const isMldsaSupported = () => {
   try {
     const key = crypto.createPublicKey({
@@ -258,10 +255,21 @@ const readMldsaSignature = (binaryPath, readFile) => {
   }
 };
 
+// The bundle loads only on a runtime without ML-DSA-65 support in
+// node:crypto, so other runtimes do not parse it.
+const verifyWithBundle = (signature, binary, publicKey) => {
+  const { ml_dsa65 } = require("./vendor/ml-dsa65.bundle.js");
+  return ml_dsa65.verify(
+    new Uint8Array(signature),
+    new Uint8Array(binary),
+    new Uint8Array(publicKey),
+  );
+};
+
 const verifyMldsaSignature = (
   binary,
   artifact,
-  { readFile, verify, createPublicKey, supported },
+  { readFile, verify, createPublicKey, supported, publicKey },
 ) => {
   const read = readMldsaSignature(artifact.binaryPath, readFile);
   if (!read.ok) return read;
@@ -270,19 +278,23 @@ const verifyMldsaSignature = (
       ? failure("sig-missing", "ML-DSA-65 signature is missing")
       : { ok: true };
   }
-  if (!supported) return { ok: true, mldsa65: "unsupported" };
   if (read.signature.length !== MLDSA65_SIGNATURE_BYTES) {
     return failure("sig-invalid", "ML-DSA-65 signature has an unexpected length");
   }
   try {
-    const key = createPublicKey({
-      key: Buffer.concat([MLDSA65_SPKI_HEADER, MLDSA65_PUBLIC_KEY]),
-      format: "der",
-      type: "spki",
-    });
-    return verify(null, binary, key, read.signature)
-      ? { ok: true }
-      : failure("sig-invalid", "ML-DSA-65 signature verification failed");
+    const valid = supported
+      ? verify(
+          null,
+          binary,
+          createPublicKey({
+            key: Buffer.concat([MLDSA65_SPKI_HEADER, publicKey]),
+            format: "der",
+            type: "spki",
+          }),
+          read.signature,
+        )
+      : verifyWithBundle(read.signature, binary, publicKey);
+    return valid ? { ok: true } : failure("sig-invalid", "ML-DSA-65 signature verification failed");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return failure("sig-invalid", `ML-DSA-65 signature verification failed: ${message}`);
@@ -304,6 +316,7 @@ const verifyBinary = (
     verify = crypto.verify,
     createPublicKey = crypto.createPublicKey,
     mldsaSupported = isMldsaSupported(),
+    mldsaPublicKey = MLDSA65_PUBLIC_KEY,
   } = {},
 ) => {
   const artifactResult = validateArtifact(artifact);
@@ -331,20 +344,18 @@ const verifyBinary = (
     verify,
     createPublicKey,
     supported: mldsaSupported,
+    publicKey: mldsaPublicKey,
   });
   if (!mldsaVerification.ok) return mldsaVerification;
 
   const digestVerification = verifyDigest(binaryResult.bytes, manifestResult.digest);
   if (!digestVerification.ok) return digestVerification;
-  return mldsaVerification.mldsa65
-    ? { ok: true, mldsa65: mldsaVerification.mldsa65 }
-    : { ok: true };
+  return { ok: true };
 };
 
 module.exports = {
   MLDSA65_PUBLIC_KEY,
   MLDSA_REQUIRED_AFTER_VERSION,
-  MLDSA_UNSUPPORTED_WARNING,
   isMldsaRequired,
   PUBLIC_KEY,
   SPKI_HEADER,

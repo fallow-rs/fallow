@@ -23,6 +23,9 @@ pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branch
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
     pub verdict: AuditVerdict,
+    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict
+    /// into `fail`.
+    pub failed_on_warnings: Option<&'static str>,
     pub summary: AuditSummary,
     pub attribution: AuditAttribution,
     /// Which diff decided the new-only duplication demotion check; `None`
@@ -144,6 +147,9 @@ pub struct AuditOptions<'a> {
     /// How a worsened complexity finding affects the verdict
     /// (`--worsened` / `audit.worsened`).
     pub worsened: AuditWorsened,
+    /// Fail the verdict on a counted `warn` finding
+    /// (`--fail-on-warnings` / `audit.failOnWarnings`).
+    pub fail_on_warnings: FailOnWarnings,
     /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
     pub include_entry_exports: bool,
     /// Keep the export and member findings of unused files (`--show-cascade`).
@@ -205,6 +211,13 @@ pub struct AuditOptions<'a> {
     /// scoped slice. `None` means whole-project scope.
     pub scope: Option<std::path::PathBuf>,
 }
+
+#[path = "audit_fail_on_warnings.rs"]
+mod fail_on_warnings;
+pub use fail_on_warnings::FailOnWarnings;
+#[path = "audit_empty_result.rs"]
+mod empty_result;
+use empty_result::empty_audit_result;
 
 #[path = "audit_selection.rs"]
 mod selection;
@@ -638,6 +651,7 @@ fn run_audit_base_analyses(
 
 struct AuditResultParts {
     verdict: AuditVerdict,
+    failed_on_warnings: Option<&'static str>,
     summary: AuditSummary,
     attribution: AuditAttribution,
     dupe_demotion_diff_source: Option<DupeDemotionDiffSource>,
@@ -1204,6 +1218,7 @@ fn execute_audit_for_host(
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
+            fail_on_warnings: opts.fail_on_warnings.is_on(),
             base_ref: &base_ref,
             cache_dir: Some(opts.cache_dir),
             changed_files,
@@ -1307,6 +1322,10 @@ fn finish_audit_result(
 
     build_audit_result(AuditResultParts {
         verdict: outcome.verdict,
+        failed_on_warnings: outcome
+            .failed_on_warnings
+            .then(|| opts.fail_on_warnings.switch())
+            .flatten(),
         summary,
         attribution: outcome.attribution,
         dupe_demotion_diff_source: outcome.dupe_demotion_diff_source,
@@ -1578,6 +1597,7 @@ fn attribute_preloaded_run(
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
+            fail_on_warnings: opts.fail_on_warnings.is_on(),
             base_ref: "benchmark-base",
             base: fallow_api::audit_run::AuditBase {
                 snapshot: Some(base_snapshot),
@@ -2163,6 +2183,7 @@ fn compute_dependency_anchors(
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
     AuditResult {
         verdict: parts.verdict,
+        failed_on_warnings: parts.failed_on_warnings,
         summary: parts.summary,
         attribution: parts.attribution,
         dupe_demotion_diff_source: parts.dupe_demotion_diff_source,
@@ -2191,80 +2212,6 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         graph_snapshot_hash: parts.graph_snapshot_hash,
         change_anchors: parts.change_anchors,
         diff_index: parts.diff_index,
-    }
-}
-
-/// Build an empty pass result when no files have changed.
-fn empty_audit_result(
-    base_ref: String,
-    base_description: Option<String>,
-    opts: &AuditOptions<'_>,
-    elapsed: Duration,
-) -> AuditResult {
-    crate::telemetry::note_final_result_count(0);
-
-    let base_sha = crate::base_worktree::git_short_merge_base(opts.root, &base_ref);
-    let head_sha = short_head_sha(opts.root);
-    // An empty changeset is a valid graph state: pin a hash on the brief path so
-    // the walkthrough guide still carries a stable snapshot pin (no findings, so
-    // the hash folds only the base ref + head sha).
-    let graph_snapshot_hash = if opts.brief {
-        // An empty changeset has no changed regions, so no change anchors.
-        Some(compute_graph_snapshot_hash(
-            None,
-            None,
-            None,
-            &base_ref,
-            head_sha.as_deref(),
-            &[],
-        ))
-    } else {
-        None
-    };
-
-    AuditResult {
-        verdict: AuditVerdict::Pass,
-        summary: AuditSummary {
-            dead_code_issues: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: !opts.analyses.dead_code,
-            complexity_skipped: !opts.analyses.health,
-            duplication_skipped: !opts.analyses.dupes,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        },
-        attribution: AuditAttribution {
-            gate: opts.gate,
-            worsened: opts.worsened,
-            ..AuditAttribution::default()
-        },
-        dupe_demotion_diff_source: None,
-        base_snapshot: None,
-        comparison: None,
-        base_snapshot_skipped: false,
-        changed_files_count: 0,
-        changed_files: Vec::new(),
-        shallow_clone_without_base: base_ref::shallow_clone_base_is_head(opts, &base_ref),
-        base_ref,
-        base_description,
-        base_sha,
-        head_sha,
-        output: opts.output,
-        performance: opts.performance,
-        check: None,
-        dupes: None,
-        health: None,
-        elapsed,
-        review_deltas: None,
-        weakening_signals: Vec::new(),
-        diff_risk: fallow_output::DiffRiskReport::default(),
-        routing: None,
-        ownership: None,
-        decision_surface: None,
-        graph_snapshot_hash,
-        change_anchors: Vec::new(),
-        diff_index: None,
     }
 }
 

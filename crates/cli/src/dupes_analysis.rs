@@ -5,7 +5,12 @@ use fallow_api::audit_run::DuplicationView;
 use fallow_config::ResolvedConfig;
 use fallow_engine::duplicates::DuplicationAnalysis;
 
-use super::{DupesOptions, DupesResult};
+use std::process::ExitCode;
+
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeRequest, PackageBaselineCache};
+
+use super::{DupesOptions, DupesResult, resolve_change_scope};
+use crate::error::emit_input_error;
 
 impl DupesResult {
     /// The duplication analysis of this result, as `fallow audit` reads it.
@@ -120,4 +125,28 @@ pub(super) fn print_run_notes(result: &DupesResult, opts: &DupesOptions<'_>) {
         opts.output,
         opts.quiet,
     );
+}
+
+/// Resolve the change scope when the caller discovered the files. The
+/// package map needs workspaces only when no earlier analysis of the run
+/// resolved it. They come from the resolved run, else from a discovery.
+pub(super) fn resolve_change_scope_for_pre_discovered_files(
+    opts: &DupesOptions<'_>,
+    config: &ResolvedConfig,
+    request: ChangeScopeRequest<'_>,
+) -> Result<ChangeScope, ExitCode> {
+    let resolved_earlier = request.cache.is_some_and(PackageBaselineCache::is_resolved);
+    if !request.reads_package_baselines(config) || resolved_earlier {
+        return resolve_change_scope(opts, config, request, &[]);
+    }
+    if let Some(runnable) = opts.run {
+        return resolve_change_scope(opts, config, request, runnable.workspaces());
+    }
+    let (workspaces, _) = fallow_engine::discover::discover_workspace_packages_for_config(
+        &config.root,
+        &config.ignore_patterns,
+        &config.workspace_patterns,
+    )
+    .map_err(|err| emit_input_error(&format!("Workspace discovery error: {err}"), opts.output))?;
+    resolve_change_scope(opts, config, request, &workspaces)
 }

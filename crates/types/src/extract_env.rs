@@ -19,6 +19,10 @@ pub const PUBLIC_ENV_PREFIXES: &[&str] = &[
 /// Exact env var names that are public by convention (no prefix).
 pub const PUBLIC_ENV_EXACT: &[&str] = &["NODE_ENV"];
 
+/// The env vars that Vite always defines on `import.meta.env` and inlines into
+/// the client bundle. `MODE` is public through [`PUBLIC_ENV_METADATA_TOKENS`].
+pub const VITE_BUILT_IN_ENV: &[&str] = &["BASE_URL", "DEV", "PROD", "SSR"];
+
 /// Env var-name tokens that usually describe public build or deployment
 /// metadata rather than secrets. Secret-shaped names win over these tokens.
 pub const PUBLIC_ENV_METADATA_TOKENS: &[&str] =
@@ -55,14 +59,24 @@ pub fn is_public_env_var(name: &str) -> bool {
         && !env_name_has_token(name, SECRET_ENV_TOKENS)
 }
 
+/// Whether a read of `var` on `object` (`process.env` or `import.meta.env`) is
+/// public: a public-by-convention name, or a Vite built-in on `import.meta.env`.
+#[must_use]
+pub fn is_public_env_read(object: &str, var: &str) -> bool {
+    is_public_env_var(var) || (object == "import.meta.env" && VITE_BUILT_IN_ENV.contains(&var))
+}
+
 /// Whether a flattened member path is a PUBLIC env-secret read
 /// (`process.env.NEXT_PUBLIC_X`, `import.meta.env.VITE_Y`), which must not be
 /// recorded as a secret source. Non-env paths (`req.query.id`) are never public.
 #[must_use]
 pub fn is_public_env_path(path: &str) -> bool {
-    for object in ["process.env.", "import.meta.env."] {
-        if let Some(var) = path.strip_prefix(object) {
-            return is_public_env_var(var);
+    for object in ["process.env", "import.meta.env"] {
+        if let Some(var) = path
+            .strip_prefix(object)
+            .and_then(|rest| rest.strip_prefix('.'))
+        {
+            return is_public_env_read(object, var);
         }
     }
     false

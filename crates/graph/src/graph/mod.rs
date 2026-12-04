@@ -691,7 +691,8 @@ pub struct OutgoingEdgeSummary<'a> {
     /// erases the import.
     pub all_type_only: bool,
     /// Byte offset of the first value symbol that loads the target, or of
-    /// the first loading symbol when all of them are type-only.
+    /// the first loading symbol when all of them are type-only. For a
+    /// re-export symbol, the offset of the re-exported specifier.
     pub span_start: Option<u32>,
     /// Every symbol of the edge, also the symbols that do not load the
     /// target. Filter with [`ImportedSymbol::loads_target`].
@@ -1559,23 +1560,49 @@ impl ModuleGraph {
     /// line; otherwise a `// fallow-ignore-next-line` above the type-only line
     /// would silently suppress the real violation.
     ///
+    /// The span start of a re-export edge is the start of the re-exported
+    /// specifier, not the empty `import_span` of the edge.
+    ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries(
         &self,
         file_id: FileId,
     ) -> impl Iterator<Item = OutgoingEdgeSummary<'_>> + '_ {
         self.outgoing_symbol_edges(file_id)
-            .filter_map(|(target, symbols)| {
+            .filter_map(move |(target, symbols)| {
                 let mut loading = symbols.iter().filter(|s| s.loads_target()).peekable();
                 let first = loading.peek().copied()?;
                 let value = loading.find(|s| !s.is_type_only);
                 Some(OutgoingEdgeSummary {
                     target,
                     all_type_only: value.is_none(),
-                    span_start: Some(value.unwrap_or(first).import_span.start),
+                    span_start: Some(self.edge_anchor_span_start(
+                        file_id,
+                        target,
+                        value.unwrap_or(first),
+                    )),
                     symbols,
                 })
             })
+    }
+
+    /// Byte offset of the statement that makes `anchor` on the edge from
+    /// `source` to `target`. A re-export symbol has an empty `import_span`,
+    /// so the offset is the start of the re-exported specifier. A re-export
+    /// through an inline loader has no re-export record and keeps offset 0.
+    fn edge_anchor_span_start(
+        &self,
+        source: FileId,
+        target: FileId,
+        anchor: &ImportedSymbol,
+    ) -> u32 {
+        if !anchor.import_span.is_empty() {
+            return anchor.import_span.start;
+        }
+        self.modules
+            .get(source.0 as usize)
+            .and_then(|node| node.re_export_span_start(target, anchor.is_type_only))
+            .unwrap_or(anchor.import_span.start)
     }
 
     /// Iterate outgoing edges with the symbols of each edge.
@@ -1620,8 +1647,8 @@ impl ModuleGraph {
     /// leak into a client bundle. Default, namespace, and side-effect imports,
     /// and names that do not resolve to a type, stay live.
     ///
-    /// The span start of a re-export edge is the start of the
-    /// `export ... from` declaration, not the empty `import_span` of the edge.
+    /// The span start of a re-export edge is the start of the re-exported
+    /// specifier, not the empty `import_span` of the edge.
     ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries_with_exclusions<'a>(
@@ -1643,14 +1670,7 @@ impl ModuleGraph {
             };
             let all_type_only = loading().all(|s| erased(&s));
             let anchor = loading().find(|s| !erased(s)).unwrap_or(first);
-            let span = if anchor.import_span.is_empty() {
-                self.modules
-                    .get(idx)
-                    .and_then(|node| node.re_export_span_start(edge.target, anchor.is_type_only))
-                    .unwrap_or(anchor.import_span.start)
-            } else {
-                anchor.import_span.start
-            };
+            let span = self.edge_anchor_span_start(file_id, edge.target, anchor);
             // `all_client_only`: there is at least one non-type-only symbol and
             // every such symbol's import span is in the excluded set. A
             // non-excluded value symbol keeps the edge live.
@@ -1659,6 +1679,37 @@ impl ModuleGraph {
                 && value_symbols.all(|s| excluded_span_starts.contains(&s.import_span.start));
             Some((edge.target, all_type_only, Some(span), all_client_only))
         })
+    }
+
+    /// The names that `file_id` imports as values from `target`, for the
+    /// symbols that load the target and whose import span start is not in
+    /// `excluded_span_starts`. A re-export gives `None`, because its edge
+    /// symbol does not name the exports that it forwards.
+    pub fn value_import_names_with_exclusions<'a>(
+        &'a self,
+        file_id: FileId,
+        target: FileId,
+        excluded_span_starts: &'a FxHashSet<u32>,
+    ) -> impl Iterator<Item = Option<&'a ImportedName>> + 'a {
+        let range = self
+            .modules
+            .get(file_id.0 as usize)
+            .map_or(0..0, |node| node.edge_range.clone());
+        self.edges[range]
+            .iter()
+            .filter(move |edge| edge.target == target)
+            .flat_map(|edge| edge.symbols.iter())
+            .filter(move |symbol| {
+                symbol.loads_target()
+                    && !symbol.is_type_only
+                    && !self.names_only_type_exports(target, &symbol.imported_name)
+                    && !excluded_span_starts.contains(&symbol.import_span.start)
+            })
+            .map(|symbol| {
+                let re_export = symbol.import_span.is_empty()
+                    && matches!(symbol.imported_name, ImportedName::SideEffect);
+                (!re_export).then_some(&symbol.imported_name)
+            })
     }
 }
 

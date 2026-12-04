@@ -804,6 +804,19 @@ fn is_public_env_path_import_meta_env_public_prefix() {
 }
 
 #[test]
+fn is_public_env_path_vite_built_ins_are_public_only_on_import_meta_env() {
+    for var in ["DEV", "PROD", "SSR", "BASE_URL", "MODE"] {
+        assert!(
+            is_public_env_path(&format!("import.meta.env.{var}")),
+            "{var}"
+        );
+    }
+    assert!(!is_public_env_path("process.env.DEV"));
+    assert!(!is_public_env_path("process.env.SSR"));
+    assert!(!is_public_env_path("import.meta.env.DEVELOPER_TOKEN"));
+}
+
+#[test]
 fn is_public_env_path_secret_env_vars_are_not_public() {
     assert!(!is_public_env_path("process.env.SECRET_KEY"));
     assert!(!is_public_env_path("process.env.DATABASE_PASSWORD"));

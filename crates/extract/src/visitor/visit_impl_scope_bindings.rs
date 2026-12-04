@@ -11,6 +11,7 @@ use fallow_types::extract::{SanitizerScope, SinkLiteralValue};
 
 use super::super::helpers::{array_element_type_from_type, map_value_type_from_type};
 use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
+use super::visit_constant_bindings::{LocalBinding, LocalConstValue};
 use super::{sink_literal_value, static_sink_literal_to_string, unwrap_static_expr};
 
 /// The longest string, in bytes, that a module binding or a folded template
@@ -25,7 +26,7 @@ const MAX_STATIC_SINK_LITERAL_BYTES: usize = 16 * 1024;
 
 /// `value`, or [`StaticSinkValue::Long`] when it is a string past
 /// [`MAX_STATIC_SINK_LITERAL_BYTES`].
-fn capped_static_sink_value(value: SinkLiteralValue) -> StaticSinkValue {
+pub(super) fn capped_static_sink_value(value: SinkLiteralValue) -> StaticSinkValue {
     match value {
         SinkLiteralValue::String(text) if text.len() > MAX_STATIC_SINK_LITERAL_BYTES => {
             StaticSinkValue::Long
@@ -461,6 +462,7 @@ impl ModuleInfoExtractor {
         // A string `const` in any scope can also name a dynamic import.
         self.record_const_specifier(decl, declarator, init);
         if !self.is_module_scope() {
+            self.record_local_const_value(decl, declarator, init);
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -548,6 +550,28 @@ impl ModuleInfoExtractor {
                 .any(|roots| roots.contains(name))
     }
 
+    /// The static value of the binding `name`: an equality guard, then the
+    /// innermost function or block `const`, then a module binding.
+    fn identifier_static_sink_value(&self, name: &str) -> Option<StaticSinkValue> {
+        if let Some(value) = self.equality_guard_value(name) {
+            return Some(value);
+        }
+        match self.local_const_binding(name) {
+            LocalBinding::Local(Some(LocalConstValue::Static(value))) => {
+                return Some(value.clone());
+            }
+            LocalBinding::Local(_) => return None,
+            LocalBinding::NotLocal => {}
+        }
+        if self.sink_literal_name_is_shadowed(name) {
+            return None;
+        }
+        self.module_static_sink_literals
+            .get(name)
+            .or_else(|| self.markup.sink_literal(name, name))
+            .cloned()
+    }
+
     /// The static value of `expr` with its text, or `None` when `expr` is
     /// not static or is a static string too long to keep.
     pub(super) fn static_sink_literal_value(
@@ -564,15 +588,7 @@ impl ModuleInfoExtractor {
             return Some(StaticSinkValue::Known(value));
         }
         match unwrap_static_expr(expr) {
-            Expression::Identifier(ident)
-                if !self.sink_literal_name_is_shadowed(ident.name.as_str()) =>
-            {
-                let name = ident.name.as_str();
-                self.module_static_sink_literals
-                    .get(name)
-                    .or_else(|| self.markup.sink_literal(name, name))
-                    .cloned()
-            }
+            Expression::Identifier(ident) => self.identifier_static_sink_value(ident.name.as_str()),
             Expression::StaticMemberExpression(member) => {
                 self.static_enum_member_value(&member.object, member.property.name.as_str())
             }
@@ -852,6 +868,7 @@ impl ModuleInfoExtractor {
             .map(|name| (name.clone(), None))
             .collect::<FxHashMap<_, _>>();
         self.nested_declaration_stack.push(scope);
+        self.constant_bindings.push_frame();
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames();
         self.scoped_non_instance_bindings.push(non_instance_scope);
@@ -874,6 +891,7 @@ impl ModuleInfoExtractor {
     /// Open the nested scope frames of a block. Outside a namespace only.
     pub(super) fn push_nested_scope_frames(&mut self) {
         self.nested_declaration_stack.push(FxHashSet::default());
+        self.constant_bindings.push_frame();
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames();
         self.scoped_non_instance_bindings.push(FxHashSet::default());
@@ -893,6 +911,7 @@ impl ModuleInfoExtractor {
     /// Close the frames that [`Self::push_nested_scope_frames`] opened.
     pub(super) fn pop_nested_scope_frames(&mut self) {
         self.nested_declaration_stack.pop();
+        self.constant_bindings.pop_frame();
         self.const_specifiers.pop_frame();
         self.pop_scoped_alias_frames();
         self.scoped_non_instance_bindings.pop();
@@ -939,6 +958,7 @@ impl ModuleInfoExtractor {
     pub(super) fn pop_function_declaration_scope(&mut self) {
         if self.namespace_depth == 0 {
             self.nested_declaration_stack.pop();
+            self.constant_bindings.pop_frame();
             self.const_specifiers.pop_frame();
             self.pop_scoped_alias_frames();
             self.scoped_non_instance_bindings.pop();

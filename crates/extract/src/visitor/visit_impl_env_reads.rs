@@ -9,7 +9,8 @@
 //! - `const { X } = process.env`, also with a rename or a default value.
 //!
 //! A computed key without a static name and a rest element name no var, so
-//! they give no read. A public var (`NEXT_PUBLIC_X`) gives no read.
+//! they give no read. A public var (`NEXT_PUBLIC_X`, or a Vite built-in such
+//! as `import.meta.env.DEV`) gives no read.
 
 use oxc_ast::ast::{
     BindingPattern, ComputedMemberExpression, Expression, StaticMemberExpression,
@@ -17,7 +18,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::GetSpan;
 
-use fallow_types::extract::{EnvRead, EnvReadForm, is_public_env_var};
+use fallow_types::extract::{EnvRead, EnvReadForm, is_public_env_read};
 
 use super::super::super::ModuleInfoExtractor;
 use crate::js_text::JsText;
@@ -39,7 +40,7 @@ fn env_object(object: &Expression<'_>) -> Option<&'static str> {
 
 impl ModuleInfoExtractor {
     fn push_env_read(&mut self, object: &str, var: &str, span_start: u32, form: EnvReadForm) {
-        if is_public_env_var(var) {
+        if is_public_env_read(object, var) {
             return;
         }
         self.env_reads.push(EnvRead {

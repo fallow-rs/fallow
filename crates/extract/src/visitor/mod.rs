@@ -1238,6 +1238,9 @@ pub(crate) struct ModuleInfoExtractor {
     module_static_sink_literals: FxHashMap<String, StaticSinkValue>,
     /// Module-scope `const` locals bound to a trusted module-relative path.
     module_trusted_path_bindings: FxHashSet<String>,
+    /// Function-scope constants and `if` equality guards for security sink
+    /// arguments.
+    constant_bindings: visit_impl::visit_constant_bindings::ConstantBindings,
     /// Nested lexical literal allowlist bindings.
     literal_allowlist_binding_stack: Vec<FxHashMap<String, bool>>,
     /// Module-scope locals initialized from risky literal regex patterns.

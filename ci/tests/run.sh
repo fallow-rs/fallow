@@ -407,6 +407,18 @@ RUNNER_TMP="$INSTALL_TMP/runner"
 mkdir -p "$RUNNER_TMP/bin" "$RUNNER_TMP/root"
 cat > "$RUNNER_TMP/bin/fallow" <<'SH'
 #!/usr/bin/env bash
+# `fallow config` prints the merged config. It is no analysis run, so it
+# stays out of FALLOW_TEST_LOG. MOCK_CONFIG_JSON is that config,
+# and MOCK_CONFIG_FAIL=1 answers like a binary that rejects the config.
+if [ "${1:-}" = "config" ]; then
+  [ -n "${MOCK_CONFIG_LOG:-}" ] && printf '%s\n' "$*" >> "$MOCK_CONFIG_LOG"
+  if [ "${MOCK_CONFIG_FAIL:-}" = "1" ]; then
+    printf '{"error":true,"message":"unknown field `baselines`","exit_code":2}\n'
+    exit 2
+  fi
+  printf '%s\n' "${MOCK_CONFIG_JSON:-{\}}"
+  exit 0
+fi
 if [ -n "${FALLOW_TEST_LOG:-}" ]; then
   printf 'fallow %s\n' "$*" >> "$FALLOW_TEST_LOG"
 fi
@@ -1127,8 +1139,8 @@ if [ "$BARE_SECTION_EXIT" -eq 2 ]; then
 else
   fail "bare baselines: FALLOW_COMMAND health with only FALLOW_HEALTH_BASELINE still rejects the gate" "exit $BARE_SECTION_EXIT"
 fi
-assert_contains "$OUT" "Set FALLOW_BASELINE, or turn the gate off." \
-  "bare baselines: the rejection on other commands keeps its wording"
+assert_contains "$OUT" "Set FALLOW_BASELINE or the baselines section of the config, or turn the gate off." \
+  "bare baselines: the rejection on other commands names the variable and the config"
 
 # A merge-request pipeline is scoped, so a section baseline alone earns the
 # unscoped re-read.
@@ -1303,6 +1315,216 @@ if [ "$cmd_status" -eq 2 ]; then
   pass "stale gate: an invalid combination exits 2"
 else
   fail "stale gate: an invalid combination exits 2" "exit $cmd_status"
+fi
+
+# The baselines config section names a baseline that every command reads
+# without a flag (issue #5726). The checks before the run read it through
+# fallow config, and the checks after the run read the envelope.
+for config_case in 'check:deadCode' 'dead-code:deadCode' 'health:health' 'dupes:dupes'; do
+  config_command=${config_case%%:*}
+  config_key=${config_case##*:}
+  rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+  CONFIG_EXIT=0
+  OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+    MOCK_BASELINE_STALENESS=1 \
+    FALLOW_COMMAND="$config_command" \
+    FALLOW_ROOT=. \
+    MOCK_CONFIG_JSON="{\"baselines\":{\"${config_key}\":\"fallow-baselines/${config_command}.json\"}}" \
+    FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || CONFIG_EXIT=$?
+  assert_not_contains "$OUT" "has no baseline to judge" \
+    "config baselines: ${config_command} counts the config baseline before the run"
+  assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/${config_command}.json matched nothing this run" \
+    "config baselines: ${config_command} judges the config baseline and names its path"
+  if [ "$CONFIG_EXIT" -eq 1 ]; then
+    pass "config baselines: ${config_command} fails the pipeline on a stale config baseline"
+  else
+    fail "config baselines: ${config_command} fails the pipeline on a stale config baseline" "exit $CONFIG_EXIT"
+  fi
+done
+
+# A key of another analysis, an audit key, --no-baseline and a save run give
+# the gate nothing to judge.
+for config_case in \
+  'health key:{"baselines":{"health":"h.json"}}:' \
+  'audit key:{"audit":{"deadCodeBaseline":"d.json"}}:' \
+  'no-baseline flag:{"baselines":{"deadCode":"d.json"}}:--no-baseline'
+do
+  config_label=${config_case%%:*}
+  config_rest=${config_case#*:}
+  config_json=${config_rest%:*}
+  config_args=${config_rest##*:}
+  rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+  OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+    MOCK_BASELINE_STALENESS=1 \
+    FALLOW_COMMAND=check \
+    FALLOW_ARGS="$config_args" \
+    MOCK_CONFIG_JSON="$config_json" \
+    FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+  assert_contains "$OUT" "has no baseline to judge" \
+    "config baselines: the ${config_label} gives check no baseline"
+done
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_COMMAND=check \
+  FALLOW_SAVE_BASELINE=new.json \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "has no baseline to judge" \
+  "config baselines: a save run reads no config baseline"
+
+# A variable wins over the config, and the config is then not read.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_LOG="$STALE_WORK/config.log"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_BASELINE=baseline.json \
+  MOCK_CONFIG_LOG="$CONFIG_LOG" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "entries in baseline.json matched nothing" \
+  "config baselines: FALLOW_BASELINE wins over the config"
+if [ ! -s "$CONFIG_LOG" ]; then
+  pass "config baselines: a pipeline with FALLOW_BASELINE does not read the config"
+else
+  fail "config baselines: a pipeline with FALLOW_BASELINE does not read the config" "$(cat "$CONFIG_LOG")"
+fi
+
+# An MR pipeline is scoped, so a config baseline earns the unscoped re-read.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+STALE_LOG="$STALE_WORK/fallow.log"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_TEST_LOG="$STALE_LOG" \
+  FALLOW_CHANGED_SINCE=abc123 \
+  FALLOW_ROOT=. \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "Re-reading the baseline over the whole project" \
+  "config baselines: a scoped pipeline re-reads the config baseline unscoped"
+assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
+  "config baselines: the re-read judges the config baseline"
+
+# The bare run reads the health and dupes keys as section baselines.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_BARE_SECTIONS=1 \
+  FALLOW_COMMAND= \
+  FALLOW_ROOT=. \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || CONFIG_EXIT=$?
+assert_not_contains "$OUT" "has no baseline to judge" \
+  "config baselines: the bare run counts the health key"
+assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 4 of 6 entries in the health baseline at fallow-baselines/health.json matched nothing this run" \
+  "config baselines: the bare run judges the health key"
+if [ "$CONFIG_EXIT" -eq 1 ]; then
+  pass "config baselines: a stale health key fails the bare run"
+else
+  fail "config baselines: a stale health key fails the bare run" "exit $CONFIG_EXIT"
+fi
+
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_BARE_SECTIONS=1 \
+  FALLOW_COMMAND= \
+  FALLOW_CHANGED_SINCE=abc123 \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}' 2>&1)
+assert_contains "$OUT" "Re-reading the baseline over the whole project" \
+  "config baselines: a scoped bare run re-reads the health key unscoped"
+
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_BARE_SECTIONS=2 \
+  FALLOW_COMMAND= \
+  MOCK_CONFIG_JSON='{"baselines":{"dupes":"fallow-baselines/dupes.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || CONFIG_EXIT=$?
+assert_not_contains "$OUT" "has no baseline to judge" \
+  "config baselines: the bare run counts the dupes key"
+if [ "$CONFIG_EXIT" -eq 1 ]; then
+  pass "config baselines: a dupes key can fail the bare run"
+else
+  fail "config baselines: a dupes key can fail the bare run" "exit $CONFIG_EXIT"
+fi
+
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_COMMAND= \
+  FALLOW_ROOT=. \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 5 of 8 entries in fallow-baselines/dead-code.json" \
+  "config baselines: the bare run judges the deadCode key"
+
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_COMMAND= \
+  FALLOW_SKIP=health \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "has no baseline to judge" \
+  "config baselines: a skipped analysis has no config baseline"
+
+# A skip or only flag in FALLOW_ARGS skips the analysis too, and so its
+# config baseline.
+for skip_args in "--skip health" "--only=dead-code"; do
+  rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+  OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+    MOCK_BASELINE_STALENESS=1 \
+    FALLOW_COMMAND= \
+    FALLOW_ARGS="$skip_args" \
+    MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}' \
+    FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+  assert_contains "$OUT" "has no baseline to judge" \
+    "config baselines: ${skip_args} in FALLOW_ARGS gives a skipped analysis no config baseline"
+done
+
+# The analysis splits FALLOW_ARGS on tabs too, so a flag after a tab counts.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_ARGS="$(printf -- '--quiet\t--no-baseline')" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "has no baseline to judge" \
+  "config baselines: --no-baseline after a tab turns the config baseline off"
+
+# A control character in a config path fails the pipeline before the run.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\nERROR: injected"}}' 2>&1) || CONFIG_EXIT=$?
+assert_contains "$OUT" "ERROR: baselines.deadCode in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a config path is rejected"
+assert_not_contains "$OUT" "ERROR: injected" \
+  "config baselines: a config path cannot forge a log line"
+if [ "$CONFIG_EXIT" -eq 2 ]; then
+  pass "config baselines: a control character in a config path exits 2"
+else
+  fail "config baselines: a control character in a config path exits 2" "exit $CONFIG_EXIT"
+fi
+
+# An older binary rejects the baselines key. The pipeline fails with its
+# error before the run, not with a silent pass.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_CONFIG_FAIL=1 \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || CONFIG_EXIT=$?
+assert_contains "$OUT" "ERROR: FALLOW_FAIL_ON_STALE_BASELINE cannot tell whether the config names a baseline, because fallow config failed: unknown field \`baselines\`" \
+  "config baselines: a config that fallow config rejects names the cause"
+if [ "$CONFIG_EXIT" -eq 2 ]; then
+  pass "config baselines: a rejected config exits 2"
+else
+  fail "config baselines: a rejected config exits 2" "exit $CONFIG_EXIT"
 fi
 
 INCOMPLETE_WORK="$RUNNER_TMP/type-aware-incomplete"

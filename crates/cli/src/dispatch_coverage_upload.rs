@@ -64,3 +64,10 @@ pub(super) fn map_coverage_upload_source_maps(sub: &CoverageCli) -> coverage::Co
         fail_fast: *fail_fast,
     })
 }
+
+/// The path in the environment variable `name`, when it is set and not empty.
+pub(super) fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}

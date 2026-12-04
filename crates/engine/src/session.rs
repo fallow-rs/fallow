@@ -140,20 +140,15 @@ pub struct AnalysisSessionArtifacts {
 }
 
 impl AnalysisSession {
-    /// Build a session from the project config of a mode entry.
+    /// Build a session from the project config of a mode entry. `walked` is a
+    /// file walk of the same decided config that the session takes over.
     #[must_use]
-    pub(crate) fn from_project_config(project_config: ProjectConfig) -> Self {
+    pub(crate) fn from_project_config(
+        project_config: ProjectConfig,
+        walked: Option<crate::discover::AnalysisDiscovery>,
+    ) -> Self {
         let uses_preloaded_workspaces = project_config.workspace_discovery_ms.is_some();
-        let discovery = if let Some(workspace_discovery_ms) = project_config.workspace_discovery_ms
-        {
-            crate::discover::prepare_analysis_discovery_with_workspaces(
-                &project_config.config,
-                &project_config.workspaces,
-                workspace_discovery_ms,
-            )
-        } else {
-            crate::discover::prepare_analysis_discovery(&project_config.config)
-        };
+        let discovery = crate::discover::session_discovery(&project_config, walked);
         let workspaces = if uses_preloaded_workspaces {
             project_config.workspaces
         } else {
@@ -404,16 +399,19 @@ impl AnalysisSession {
     pub fn from_resolved_config(config: ResolvedConfig) -> EngineResult<Self> {
         let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
             crate::project_config::collect_workspace_metadata(&config)?;
-        Ok(Self::from_project_config(ProjectConfig {
-            inputs: fallow_config::ConfigInputs::default(),
-            inputs_before_resolve: fallow_config::ConfigInputsSnapshot::default(),
-            config,
-            path: None,
-            workspaces,
-            workspace_diagnostics,
-            workspace_discovery_ms: Some(workspace_discovery_ms),
-            duplication: DuplicationScope::SameAsSession,
-        }))
+        Ok(Self::from_project_config(
+            ProjectConfig {
+                inputs: fallow_config::ConfigInputs::default(),
+                inputs_before_resolve: fallow_config::ConfigInputsSnapshot::default(),
+                config,
+                path: None,
+                workspaces,
+                workspace_diagnostics,
+                workspace_discovery_ms: Some(workspace_discovery_ms),
+                duplication: DuplicationScope::SameAsSession,
+            },
+            None,
+        ))
     }
 
     /// Resolved project root.

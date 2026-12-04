@@ -154,3 +154,38 @@ fn audit_selection(
         duplicates_off_in_config,
     }
 }
+
+/// `--no-css` overrides `audit.css`.
+pub(super) fn audit_css_enabled(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> bool {
+    !args.no_css && config.css.unwrap_or(true)
+}
+
+/// `--fail-on-warnings` and `--no-fail-on-warnings` override
+/// `audit.failOnWarnings`.
+pub(super) fn audit_fail_on_warnings(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> audit::FailOnWarnings {
+    if args.no_fail_on_warnings {
+        audit::FailOnWarnings::Off
+    } else if args.fail_on_warnings {
+        audit::FailOnWarnings::Flag
+    } else if config.fail_on_warnings == Some(true) {
+        audit::FailOnWarnings::Config
+    } else {
+        audit::FailOnWarnings::Off
+    }
+}
+
+/// Deep CSS analysis runs only when styling analytics run.
+pub(super) fn audit_css_deep_enabled(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> bool {
+    audit_css_enabled(config, args)
+        && !args.no_css_deep
+        && (args.css_deep || config.css_deep.unwrap_or(true))
+}

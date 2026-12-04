@@ -130,7 +130,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "io-st
 tokio-util = { version = "0.7", default-features = false }
 
 # File watching
-notify = "8"
+notify = "9"
 
 # Browser
 open = "5"

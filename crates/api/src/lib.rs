@@ -842,6 +842,9 @@ pub struct AuditOptions {
     /// How a worsened complexity finding affects the verdict; `None` defers
     /// to `audit.worsened` in config, which defaults to `warn`.
     pub worsened: Option<fallow_config::AuditWorsened>,
+    /// Fail the verdict on a `warn` finding that the gate counts; `None`
+    /// defers to `audit.failOnWarnings` in config, which defaults to off.
+    pub fail_on_warnings: Option<bool>,
     /// Fail the gate when a changed function exceeds this CRAP score.
     pub max_crap: Option<f64>,
     /// Test coverage report path for coverage-aware findings.

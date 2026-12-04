@@ -1638,6 +1638,10 @@ pub struct AuditParams {
     /// `audit.worsened`.
     pub worsened: Option<String>,
 
+    /// `true` fails the verdict on a counted `warn` finding; diff-risk stays
+    /// `warn`. Unset uses `audit.failOnWarnings`.
+    pub fail_on_warnings: Option<bool>,
+
     /// Path to a dead-code baseline file (produced by `fallow dead-code
     /// --save-baseline`). When set, dead-code issues present in the
     /// baseline are excluded from the audit verdict. Passed through to

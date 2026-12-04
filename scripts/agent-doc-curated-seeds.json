@@ -616,6 +616,12 @@
     },
     {
       "section": "flags:audit",
+      "row": "--fail-on-warnings",
+      "column": "Description",
+      "seed": "Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file"
+    },
+    {
+      "section": "flags:audit",
       "row": "--gate",
       "column": "Description",
       "seed": "Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison)"
@@ -673,6 +679,12 @@
       "row": "--no-css-deep",
       "column": "Description",
       "seed": "Disable project-wide CSS reachability while keeping local styling analytics enabled"
+    },
+    {
+      "section": "flags:audit",
+      "row": "--no-fail-on-warnings",
+      "column": "Description",
+      "seed": "Keep `warn` findings advisory for this run, also when the config sets `audit.failOnWarnings`"
     },
     {
       "section": "flags:audit",

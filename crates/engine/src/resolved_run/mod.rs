@@ -401,7 +401,57 @@ impl<'run> Runnable<'run> {
         Ok(self.session_from(config))
     }
 
+    /// Walk the source files of this analysis one time, so a later session
+    /// of an analysis in the same production mode can take over the walk.
+    pub fn walk_files(&self) -> WalkedFiles {
+        let entry = self.entry();
+        WalkedFiles {
+            decided: entry.config.clone(),
+            discovery: crate::discover::prepare_analysis_discovery_with_workspaces(
+                &entry.config,
+                &entry.workspaces,
+                entry.workspace_discovery_ms,
+            ),
+        }
+    }
+
+    /// [`Self::open_session_adjusted`] with the file walk of `walked`.
+    ///
+    /// The session walks the files itself when a decided field of `walked`
+    /// differs from this analysis, for example the production mode, or when
+    /// `adjust` changes the external plugins, which decide the hidden
+    /// directories of the walk.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open_session_adjusted`].
+    pub fn open_session_adjusted_with_walk(
+        &self,
+        adjust: impl FnOnce(&mut ResolvedConfig),
+        walked: WalkedFiles,
+    ) -> EngineResult<AnalysisSession> {
+        let decided = &self.entry().config;
+        let mut config = decided.clone();
+        adjust(&mut config);
+        if let Some(field) = changed_decided_field(decided, &config) {
+            return Err(EngineError::new(format!(
+                "a command adjustment changed the resolved field `{field}`"
+            )));
+        }
+        let reusable = changed_decided_field(&walked.decided, decided).is_none()
+            && same_external_plugins(&walked.decided, &config);
+        Ok(self.session_from_walk(config, reusable.then_some(walked.discovery)))
+    }
+
     fn session_from(&self, config: ResolvedConfig) -> AnalysisSession {
+        self.session_from_walk(config, None)
+    }
+
+    fn session_from_walk(
+        &self,
+        config: ResolvedConfig,
+        walked: Option<crate::discover::AnalysisDiscovery>,
+    ) -> AnalysisSession {
         let entry = self.entry();
         let project = ModeEntry {
             config,
@@ -415,7 +465,7 @@ impl<'run> Runnable<'run> {
             self.run.config_file.value().clone(),
             self.duplication_scope(),
         );
-        AnalysisSession::from_project_config(project)
+        AnalysisSession::from_project_config(project, walked)
     }
 
     /// The duplication files of a session of this analysis: the session files
@@ -435,6 +485,34 @@ impl<'run> Runnable<'run> {
             given: Box::new(self.run.given.clone()),
         }
     }
+}
+
+/// A file walk of the production mode of one analysis.
+///
+/// [`Runnable::walk_files`] makes it, and
+/// [`Runnable::open_session_adjusted_with_walk`] takes it over, so two
+/// analyses of one run in the same production mode walk the files once.
+pub struct WalkedFiles {
+    /// The decided config of the walk. A session takes the walk over only
+    /// when its own decided config is the same.
+    decided: ResolvedConfig,
+    discovery: crate::discover::AnalysisDiscovery,
+}
+
+impl WalkedFiles {
+    /// The source files of the walk.
+    #[must_use]
+    pub fn files(&self) -> &[fallow_types::discover::DiscoveredFile] {
+        self.discovery.files()
+    }
+}
+
+/// Whether the two configs have the same external plugins. The plugins decide
+/// the hidden directories that the file walk enters.
+fn same_external_plugins(left: &ResolvedConfig, right: &ResolvedConfig) -> bool {
+    left.external_plugins.len() == right.external_plugins.len()
+        && serde_json::to_value(&left.external_plugins).ok()
+            == serde_json::to_value(&right.external_plugins).ok()
 }
 
 /// The name of the first decided field that differs between the two configs.

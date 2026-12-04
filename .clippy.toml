@@ -17,6 +17,8 @@ disallowed-methods = [
     { path = "std::process::Command::new", reason = "Analysis crates forbid process spawning except narrowly expected engine-owned Git wrappers; the deny is scoped by crate-root attributes" },
     { path = "glob::glob", reason = "glob 0.3 matches `..` against a segment such as `.*`, and an unescaped root breaks on `[`; use fallow_config::glob_validation::expand_disk_glob" },
     { path = "glob::glob_with", reason = "glob 0.3 matches `..` against a segment such as `.*`, and an unescaped root breaks on `[`; use fallow_config::glob_validation::expand_disk_glob" },
+    { path = "oxc_ast::ast::Declaration::is_typescript_syntax", reason = "returns true for a TS namespace and enum, which run code on load; match TSTypeAliasDeclaration and TSInterfaceDeclaration instead" },
+    { path = "oxc_ast::ast::Statement::is_typescript_syntax", reason = "returns true for a TS namespace and enum, which run code on load; match the type-only statements instead" },
 ]
 
 # Maximum nesting depth before clippy::excessive_nesting fires.

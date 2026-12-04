@@ -33,6 +33,9 @@ mod codeclimate;
 mod complexity_notes;
 #[path = "audit_inherited_count.rs"]
 mod inherited_count;
+#[path = "audit_verdict_line.rs"]
+mod verdict_line;
+use verdict_line::{fail_on_warnings_reason, print_audit_verdict_line};
 #[path = "audit_quiet.rs"]
 mod quiet;
 #[cfg(test)]
@@ -1107,8 +1110,9 @@ fn print_audit_status_line(result: &AuditResult) {
         let findings = match result.verdict {
             AuditVerdict::Pass => format!("0 {} in {files_str}", pass_issue_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
-                "{} \u{00b7} {files_str}",
-                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ")
+                "{}{} \u{00b7} {files_str}",
+                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
+                fail_on_warnings_reason(result)
             ),
         };
         eprintln!(
@@ -1123,41 +1127,6 @@ fn print_audit_status_line(result: &AuditResult) {
         print_audit_verdict_line(result, &files_str, &elapsed_str);
     }
     print_audit_inherited_note(result);
-}
-
-/// The status line of an audit whose exit follows its verdict alone.
-fn print_audit_verdict_line(result: &AuditResult, files_str: &str, elapsed_str: &str) {
-    match result.verdict {
-        AuditVerdict::Pass => {
-            eprintln!(
-                "{}",
-                format!(
-                    "\u{2713} No {} in {files_str} ({elapsed_str})",
-                    pass_issue_noun(result)
-                )
-                .green()
-                .bold()
-            );
-        }
-        AuditVerdict::Warn => {
-            let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
-            eprintln!(
-                "{}",
-                format!("\u{26a0} {summary} (warn) \u{00b7} {files_str} ({elapsed_str})")
-                    .yellow()
-                    .bold()
-            );
-        }
-        AuditVerdict::Fail => {
-            let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
-            eprintln!(
-                "{}",
-                format!("\u{2717} {summary} \u{00b7} {files_str} ({elapsed_str})")
-                    .red()
-                    .bold()
-            );
-        }
-    }
 }
 
 /// The dimmed note about inherited findings that the audit gate left out.

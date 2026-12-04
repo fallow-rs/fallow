@@ -1,5 +1,6 @@
 //! Duplicate-analysis prefilters based on k-token shingles.
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashSet, FxHasher};
 use std::hash::Hasher;
 use std::path::PathBuf;
@@ -18,9 +19,12 @@ pub(super) fn filter_to_duplicate_candidates(files: &mut Vec<TokenizedFile>, min
     }
 
     let before = files.len();
-    files.retain(|file| {
-        has_matching_rolling_shingle(&file.hashed_tokens, window, &duplicate_shingles)
-    });
+    let keep: Vec<bool> = files
+        .par_iter()
+        .map(|file| has_matching_rolling_shingle(&file.hashed_tokens, window, &duplicate_shingles))
+        .collect();
+    let mut keep = keep.into_iter();
+    files.retain(|_| keep.next().unwrap_or(false));
     tracing::debug!(
         candidates_kept = files.len(),
         candidates_skipped = before.saturating_sub(files.len()),
@@ -97,23 +101,29 @@ fn insert_shingles(tokens: &[HashedToken], window: usize, out: &mut FxHashSet<u6
     }
 }
 
+/// The rolling shingle hashes that occur two or more times over all files,
+/// in one file or in different files.
+///
+/// The hashes of each file are computed on all cores, then sorted, so equal
+/// hashes are neighbors.
 fn find_duplicate_shingles(files: &[TokenizedFile], window: usize) -> FxHashSet<u64> {
-    let mut seen = FxHashSet::default();
-    let mut duplicates = FxHashSet::default();
-
-    for file in files {
-        if file.hashed_tokens.len() < window {
-            continue;
-        }
-
-        for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
-            if !seen.insert(hash) {
-                duplicates.insert(hash);
-            }
-        });
-    }
-
-    duplicates
+    let mut hashes: Vec<u64> = files
+        .par_iter()
+        .flat_map_iter(|file| {
+            let mut file_hashes =
+                Vec::with_capacity((file.hashed_tokens.len() + 1).saturating_sub(window));
+            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
+                file_hashes.push(hash);
+            });
+            file_hashes
+        })
+        .collect();
+    hashes.par_sort_unstable();
+    hashes
+        .windows(2)
+        .filter(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0])
+        .collect()
 }
 
 fn for_each_rolling_shingle_hash(
@@ -268,7 +278,51 @@ mod tests {
         assert!(!paths.contains(&PathBuf::from("unique.ts")));
     }
 
+    /// The set-based reference: a hash is a duplicate on its second sighting.
+    fn sequential_duplicate_shingles(files: &[TokenizedFile], window: usize) -> FxHashSet<u64> {
+        let mut seen = FxHashSet::default();
+        let mut duplicates = FxHashSet::default();
+        for file in files {
+            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
+                if !seen.insert(hash) {
+                    duplicates.insert(hash);
+                }
+            });
+        }
+        duplicates
+    }
+
     proptest! {
+        #[test]
+        fn duplicate_shingles_match_the_sequential_reference(
+            corpus in prop::collection::vec(prop::collection::vec(0_u64..6, 0..40), 0..12),
+            window in 1_usize..6,
+        ) {
+            let files: Vec<TokenizedFile> = corpus
+                .iter()
+                .enumerate()
+                .map(|(index, hashes)| file(&format!("f{index}.ts"), hashes))
+                .collect();
+
+            prop_assert_eq!(
+                find_duplicate_shingles(&files, window),
+                sequential_duplicate_shingles(&files, window)
+            );
+
+            let duplicates = sequential_duplicate_shingles(&files, window);
+            let expected: Vec<PathBuf> = files
+                .iter()
+                .filter(|file| {
+                    has_matching_rolling_shingle(&file.hashed_tokens, window, &duplicates)
+                })
+                .map(|file| file.path.clone())
+                .collect();
+            let mut kept = files;
+            filter_to_duplicate_candidates(&mut kept, window);
+            let kept: Vec<PathBuf> = kept.into_iter().map(|file| file.path).collect();
+            prop_assert_eq!(kept, expected);
+        }
+
         #[test]
         fn keeps_files_that_share_a_focus_shingle(
             shared in prop::collection::vec(1_u64..1_000, 5..20),

@@ -41,6 +41,12 @@ error by suppressing a downstream detector.
   Reachability does not gate them: a file that only a task runner executes is
   still real code. Such a file can get an `unused-files` finding and a
   boundary finding in the same run (issue #2937).
+  An import-rule finding names the line of the imported or re-exported
+  specifier. The graph gives a re-export edge an empty `import_span`, so
+  `ModuleGraph::outgoing_edge_summaries` looks up the re-export record.
+  Without the lookup, the finding names line 1 and a
+  `fallow-ignore-next-line` comment above the re-export does not suppress it
+  (issue #5818).
   Opt-in `gdp-proof-producer` rule-pack policies also check every analyzed
   file. They join scope-resolved imported call sites with resolved imports
   and re-exports to restrict gdp-ts factory creation. Each applicable rule
@@ -611,6 +617,23 @@ error by suppressing a downstream detector.
   local of the same name keeps the sink. It does not follow a re-export, a
   namespace import or a `require()`, and an external package has no module
   to read.
+- An `ssrf` candidate in code that only the browser runs is dropped
+  (issue #5397), because a request from the browser is not a server-side
+  request. `security/browser_only.rs` decides this at two levels. A whole
+  file is browser code when it imports the `client-only` package, is a
+  React Router `.client` module, or has a `"use client"` directive and no
+  server export (`getServerSideProps`, `getStaticProps`, `getStaticPaths`,
+  `loader`, `action`, `middleware`, `headers`). A module that is not an
+  entry point, and that only browser files import, is browser code too.
+  Other files are parsed again only when they have an `ssrf` candidate and
+  are JSX files or import React or Preact. A call site is browser code
+  inside an effect callback (`useEffect`, `useLayoutEffect`,
+  `useInsertionEffect`, imported from React or Preact), inside the value of
+  a JSX `on*` attribute, or inside a local function that the module does not
+  export and that only such places reference. A `useCallback` callback
+  counts as the function of its binding. Two limits are accepted for
+  precision: a `"use client"` component also renders on the server, and an
+  `on*` prop of a component can run during render.
 - The `client-server-leak` cone starts from `"use client"` files and from the
   client roots of the React Router plugin (`security/framework_roots.rs`).
   React Router removes the `loader`, `action`, `middleware` and `headers`
@@ -624,6 +647,20 @@ error by suppressing a downstream detector.
   (`ModuleInfo::env_reads`) in three forms: `process.env.X` (also
   `import.meta.env.X`), `process.env['X']` with a static key, and
   `const { X } = process.env`. A read inside a dead range does not count.
+- A client file runs only the code of a module that its imports reach
+  (issue #5396). `security/export_reads.rs` parses each module with a
+  non-public env read again and gives each read a reach. A read in code that
+  runs on load counts for every import. A read in a function counts only
+  when the cone imports an export that reaches the function. A function
+  declaration, and a variable declaration whose initializers are all
+  functions, run only when live code calls them. Liveness spreads through the
+  value references between top-level statements, and an
+  `export { local as name }` specifier links the export name to the local
+  binding. The cone collects the names of its edges into the module with
+  `ModuleGraph::value_import_names_with_exclusions`. A namespace import, a
+  re-export edge and a file that does not parse count every read. The
+  Vite built-ins `import.meta.env.DEV`, `PROD`, `SSR` and `BASE_URL` are
+  public, like `MODE`.
 - A module loads a server-only module through a static import, a re-export
   or an `import()`. `analyze::server_only::server_only_loads` lists the three
   forms. The analysis releases `ModuleInfo::dynamic_imports` after
@@ -634,9 +671,10 @@ error by suppressing a downstream detector.
   `import_span` start of its graph edge. A re-export edge starts at 0. A route
   split and the `next/dynamic` `ssr: false` set skip a load by this offset.
 - A trace hop names the line where a module loads the next hop.
-  `ModuleGraph::outgoing_edge_summaries_with_exclusions` gives that offset. A
+  `ModuleGraph::outgoing_edge_summaries_with_exclusions` and
+  `ModuleGraph::outgoing_edge_summaries` give that offset. A
   re-export edge starts at 0, so the summary gives the start of the
-  `export ... from` declaration instead. `--gate new` matches a hop line to
+  re-exported specifier instead. `--gate new` matches a hop line to
   the changed lines, so line 1 would hide a re-export that a change appends.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
@@ -647,8 +685,8 @@ error by suppressing a downstream detector.
   of the human output and of the LSP hover reads that phrase, so the two
   texts agree.
 - A `client-server-leak` finding points at the first secret read of the
-  module, or at its first server-only import. The `secret-source` trace hop
-  lists every read in `secret_reads`, and `fallow security --gate new` keeps
+  module that the cone can run, or at its first server-only import. The
+  `secret-source` trace hop lists each of these reads in `secret_reads`, and `fallow security --gate new` keeps
   the finding when one of these lines is added.
 - A non-terminal hop of a `client-server-leak` trace points at the import of
   the next hop. `fallow security --gate new` keeps the finding when the line

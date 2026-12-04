@@ -163,6 +163,11 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
     push_str_flag(&mut args, "--gate", params.gate.as_deref());
     push_str_flag(&mut args, "--worsened", params.worsened.as_deref());
+    match params.fail_on_warnings {
+        Some(true) => args.push("--fail-on-warnings".to_string()),
+        Some(false) => args.push("--no-fail-on-warnings".to_string()),
+        None => {}
+    }
     push_audit_baseline_flags(&mut args, params);
     if params.explain_skipped == Some(true) {
         args.push("--explain-skipped".to_string());
@@ -373,6 +378,7 @@ pub(super) fn audit_options_from_params(
         css_deep: params.css_deep,
         gate,
         worsened,
+        fail_on_warnings: params.fail_on_warnings,
         max_crap: params.max_crap,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),

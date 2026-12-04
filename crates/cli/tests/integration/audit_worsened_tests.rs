@@ -742,3 +742,28 @@ fn inherited_review_comment_shows_a_lower_head_value() {
         "{old}"
     );
 }
+
+/// `--fail-on-warnings` fails only on a finding that the gate counts. A
+/// worsened finding under `--worsened warn` does not count, so the verdict
+/// stays `warn`.
+#[test]
+fn fail_on_warnings_keeps_an_uncounted_worsened_finding_at_warn() {
+    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), CONFIG);
+    let run = audit(tmp.path(), &["--fail-on-warnings"]);
+    assert_eq!(run.finding("work")["attribution"], "worsened");
+    assert_eq!(run.verdict(), "warn", "{:#}", run.json);
+    assert_eq!(run.code, 0);
+}
+
+/// Under `--worsened error`, the worsened finding counts. With its
+/// complexity rules at `warn`, `--fail-on-warnings` fails the verdict.
+#[test]
+fn fail_on_warnings_fails_a_counted_worsened_warn_finding() {
+    let config = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}, "rules": {"complexity-cyclomatic": "warn", "complexity-cognitive": "warn"}}"#;
+    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
+    let run = audit(tmp.path(), &["--worsened", "error"]);
+    assert_eq!(run.verdict(), "warn", "{:#}", run.json);
+    let run = audit(tmp.path(), &["--worsened", "error", "--fail-on-warnings"]);
+    assert_eq!(run.verdict(), "fail", "{:#}", run.json);
+    assert_eq!(run.code, 1);
+}

@@ -253,7 +253,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     for (const [name, args, reason] of [
       ["a test name filter", ["-t", "adds"], "test-name-filter"],
       ["a run without isolation", ["--no-isolate"], "isolate-false"],
-      ["a shard", ["--shard", "1/2"], "shard"],
+      ["a shard", ["extra/nohit.test.ts", "--shard", "1/2"], "shard"],
       ["concurrency on the command line", ["--sequence.concurrent"], "cli-option"],
       ["a test timeout on the command line", ["--testTimeout", "5000"], "cli-option"],
       ["an environment on the command line", ["--environment", "node"], "cli-option"],
