@@ -65,12 +65,12 @@ const fn effect(status: MutantStatus) -> Effect {
 ///
 /// Two callbacks on one line can give two groups with the same file, name
 /// and first line. A survivor is in the `survived` list of exactly one
-/// group, so that list decides. Other statuses have no such list, so a group
-/// that also spans the line of the mutant comes first. The report has no
-/// column span, so two callbacks that start and end on one line still share
-/// the key. A group that holds the count without the span still takes the
-/// move, because a `--recheck` merge counts carried mutants under the first
-/// group of the key and the counts must stay in step with the mutants.
+/// group, so that list decides. Other statuses have no such list, so the
+/// group whose `span` equals the `function_span` of the mutant comes first,
+/// then a group whose line range holds the mutant. A report of an older
+/// version has no spans, so two callbacks that start and end on one line
+/// share the key. Then the first group of the key that holds the count takes
+/// the move.
 fn move_in_function(report: &mut MutationReport, index: usize, from: MutantStatus) {
     let location = &report.mutants[index].location;
     let key = (
@@ -85,12 +85,21 @@ fn move_in_function(report: &mut MutationReport, index: usize, from: MutantStatu
         (group.file.as_str(), group.name.as_deref(), group.line) == key
             && count_of(&group.counts, from) > 0
     };
-    let spans =
+    let own = |group: &MutationFunctionResult| {
+        location.function_span.is_some() && group.span == location.function_span
+    };
+    let in_lines =
         |group: &MutationFunctionResult| group.end_line.is_none_or(|end| location.line <= end);
     let position = report
         .functions
         .iter()
-        .position(|group| holds(group) && spans(group))
+        .position(|group| holds(group) && own(group))
+        .or_else(|| {
+            report
+                .functions
+                .iter()
+                .position(|group| holds(group) && in_lines(group))
+        })
         .or_else(|| report.functions.iter().position(holds));
     let Some(group) = position.map(|position| &mut report.functions[position]) else {
         return;
@@ -257,6 +266,7 @@ mod tests {
                 operator: "arithmetic-operator".to_owned(),
                 function: Some("add".to_owned()),
                 function_line: Some(1),
+                function_span: None,
                 rank: Some(1),
                 change: None,
             },
@@ -319,6 +329,7 @@ mod tests {
                 name: Some("add".to_owned()),
                 line: Some(1),
                 end_line: Some(4),
+                span: None,
                 in_diff: true,
                 cyclomatic: Some(1),
                 counts,
@@ -518,6 +529,7 @@ mod tests {
                 name: None,
                 line: Some(1),
                 end_line: Some(end_line),
+                span: None,
                 in_diff: true,
                 cyclomatic: Some(1),
                 counts,
@@ -574,8 +586,44 @@ mod tests {
         assert_eq!(second.counts.equivalent, 1);
     }
 
-    /// A `--recheck` merge counts a carried mutant under the first group of
-    /// its key, also when the mutant sits past the end of that group.
+    #[test]
+    fn a_verdict_moves_an_uncovered_mutant_in_the_group_of_its_function_span() {
+        // `xs.map((x) => (y) => y + x)`: the `return-value` mutant of the
+        // outer callback has the span of the whole inner callback, and both
+        // callbacks end on line 1.
+        let outer = (7, 26);
+        let inner = (14, 26);
+        let nested = || {
+            let mut report = two_callbacks_on_one_line(
+                mutant("m1", MutantStatus::NoCoverage),
+                mutant("m2", MutantStatus::NoCoverage),
+                1,
+            );
+            report.mutants[0].location.span = inner;
+            report.mutants[0].location.function_span = Some(outer);
+            report.mutants[1].location.span = (23, 24);
+            report.mutants[1].location.function_span = Some(inner);
+            report.functions[0].span = Some(outer);
+            report.functions[1].span = Some(inner);
+            report
+        };
+        for (id, moved) in [("m1", 0), ("m2", 1)] {
+            let mut report = nested();
+            apply_mutation_verdicts(&mut report, &document(&[id])).unwrap();
+            for (index, group) in report.functions.iter().enumerate() {
+                let equivalent = usize::from(index == moved);
+                assert_eq!(group.counts.equivalent, equivalent, "{id} group {index}");
+                assert_eq!(
+                    group.counts.no_coverage,
+                    1 - equivalent,
+                    "{id} group {index}"
+                );
+            }
+        }
+    }
+
+    /// A report without group spans can count a mutant under the first group
+    /// of its key, also when the mutant sits past the end of that group.
     #[test]
     fn a_verdict_moves_a_mutant_that_only_the_first_group_of_its_key_counts() {
         let mut report = two_callbacks_on_one_line(

@@ -163,3 +163,102 @@ fn a_carried_narrow_survivor_keeps_the_merged_report_narrow() {
         Some(Covering)
     );
 }
+
+/// A mutant at the byte span `span` of an anonymous function that starts
+/// on line 1. `function_span: None` is a mutant of an older report.
+fn callback_mutant(
+    id: &str,
+    span: (u32, u32),
+    function_span: Option<(u32, u32)>,
+    status: &str,
+) -> fallow_output::MutantResult {
+    let mut value = mutant(id, 1, status);
+    value["span"] = serde_json::json!([span.0, span.1]);
+    value["function_line"] = serde_json::json!(1);
+    if let Some((start, end)) = function_span {
+        value["function_span"] = serde_json::json!([start, end]);
+    }
+    value["covering_tests"] = serde_json::json!([]);
+    value["killing_tests"] = serde_json::json!([]);
+    value["kill_matrix_complete"] = serde_json::json!(false);
+    serde_json::from_value(value).unwrap()
+}
+
+/// An anonymous function on line 1 with the byte span `span`, with
+/// `pruned` mutants. `span: None` is a function entry of an older report.
+fn callback(span: Option<(u32, u32)>, pruned: usize) -> fallow_output::MutationFunctionResult {
+    let mut value = serde_json::json!({
+        "file": "src/add.js", "name": null, "line": 1, "end_line": 1,
+        "in_diff": false, "score": null,
+    });
+    let mut counts = fallow_output::MutationStatusCounts::default();
+    for _ in 0..pruned {
+        counts.add(MutantStatus::Pruned);
+    }
+    value["counts"] = serde_json::to_value(counts).unwrap();
+    if let Some(span) = span {
+        value["span"] = serde_json::json!([span.0, span.1]);
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+// `xs.map((x) => x + 1).filter((y) => y > 0)`: two callbacks, one key.
+const FIRST: (u32, u32) = (7, 19);
+const SECOND: (u32, u32) = (27, 39);
+
+#[test]
+fn the_recount_puts_each_carried_mutant_in_its_own_callback_of_one_line() {
+    let mut functions = vec![callback(Some(FIRST), 0), callback(Some(SECOND), 0)];
+    let mutants = [
+        callback_mutant("first", (16, 17), Some(FIRST), "killed"),
+        callback_mutant("second", (36, 37), Some(SECOND), "survived"),
+    ];
+    merge::recount_functions(&mut functions, &mutants);
+    assert_eq!(functions[0].counts.killed, 1);
+    assert_eq!(functions[0].counts.survived, 0);
+    assert_eq!(functions[1].counts.killed, 0);
+    assert_eq!(functions[1].counts.survived, 1);
+    assert_eq!(functions[1].survived, ["second"]);
+}
+
+#[test]
+fn the_recount_keeps_a_mutant_of_an_outer_callback_that_spans_the_inner_one() {
+    // `xs.map((x) => (y) => y + x)`: the `return-value` mutant of the outer
+    // callback has the span of the whole inner callback.
+    let outer = (7, 26);
+    let inner = (14, 26);
+    let mut functions = vec![callback(Some(outer), 0), callback(Some(inner), 0)];
+    let mutants = [
+        callback_mutant("outer", inner, Some(outer), "killed"),
+        callback_mutant("inner", (23, 24), Some(inner), "survived"),
+    ];
+    merge::recount_functions(&mut functions, &mutants);
+    assert_eq!(functions[0].counts.killed, 1);
+    assert_eq!(functions[0].counts.survived, 0);
+    assert_eq!(functions[1].counts.killed, 0);
+    assert_eq!(functions[1].counts.survived, 1);
+}
+
+#[test]
+fn a_carried_mutant_moves_in_its_own_callback_of_one_line() {
+    let mut functions = vec![callback(Some(FIRST), 1), callback(Some(SECOND), 1)];
+    let second = callback_mutant("second", (36, 37), Some(SECOND), "pruned");
+    merge::move_in_function(&mut functions, &second, MutantStatus::Survived);
+    assert_eq!(functions[0].counts.pruned, 1);
+    assert_eq!(functions[1].counts.pruned, 0);
+    assert_eq!(functions[1].survived, ["second"]);
+}
+
+#[test]
+fn a_report_without_spans_keeps_the_first_entry_of_the_key() {
+    let mut functions = vec![callback(None, 0), callback(None, 0)];
+    let mutants = [callback_mutant("second", (36, 37), None, "killed")];
+    merge::recount_functions(&mut functions, &mutants);
+    assert_eq!(functions[0].counts.killed, 1);
+    assert_eq!(functions[1].counts.killed, 0);
+
+    let mut functions = vec![callback(Some(FIRST), 1), callback(Some(SECOND), 1)];
+    let older = callback_mutant("second", (36, 37), None, "pruned");
+    merge::move_in_function(&mut functions, &older, MutantStatus::Killed);
+    assert_eq!(functions[0].counts.killed, 1, "a mutant without a span");
+}

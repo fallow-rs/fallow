@@ -313,14 +313,17 @@ fn current_digest(root: &Path, file: &str) -> Option<String> {
 /// Counts the earlier function results of the files outside the run again
 /// from their carried `mutants`, so each count agrees with the mutants of
 /// the report.
-fn recount_functions(functions: &mut [MutationFunctionResult], mutants: &[MutantResult]) {
+pub(super) fn recount_functions(
+    functions: &mut [MutationFunctionResult],
+    mutants: &[MutantResult],
+) {
     for function in functions.iter_mut() {
         function.counts = MutationStatusCounts::default();
         function.survived.clear();
     }
     for mutant in mutants {
         let location = &mutant.location;
-        if let Some(group) = functions.iter_mut().find(|group| in_group(group, mutant)) {
+        if let Some(group) = group_of(functions, mutant, |_| true) {
             group.counts.add(mutant.status);
             if mutant.status == MutantStatus::Survived {
                 group.survived.push(location.mutant_id.clone());
@@ -332,32 +335,45 @@ fn recount_functions(functions: &mut [MutationFunctionResult], mutants: &[Mutant
     }
 }
 
-/// Whether `mutant` is in the function `group`: the same file, first line
-/// and function name.
-fn in_group(group: &MutationFunctionResult, mutant: &MutantResult) -> bool {
+/// The function group of `mutant` among the groups that `accepts`.
+///
+/// A group has the file, the first line and the name of its function. Two
+/// functions can share that key, for example two callbacks on one line, so
+/// the group whose `span` equals the `function_span` of the mutant comes
+/// first. A report of an older version has no spans. Then the first group of
+/// the key takes the mutant.
+fn group_of<'a>(
+    functions: &'a mut [MutationFunctionResult],
+    mutant: &MutantResult,
+    accepts: impl Fn(&MutationFunctionResult) -> bool,
+) -> Option<&'a mut MutationFunctionResult> {
     let location = &mutant.location;
-    (group.file.as_str(), group.line, group.name.as_deref())
-        == (
-            location.file.as_str(),
-            location.function_line,
-            location.function.as_deref(),
-        )
+    let key = (
+        location.file.as_str(),
+        location.function_line,
+        location.function.as_deref(),
+    );
+    let candidate = |group: &MutationFunctionResult| {
+        (group.file.as_str(), group.line, group.name.as_deref()) == key && accepts(group)
+    };
+    let own = |group: &MutationFunctionResult| {
+        location.function_span.is_some() && group.span == location.function_span
+    };
+    let index = functions
+        .iter()
+        .position(|group| candidate(group) && own(group))
+        .or_else(|| functions.iter().position(candidate))?;
+    functions.get_mut(index)
 }
 
 /// Moves one `not-selected` mutant of its function group to `status`. The
-/// group of a mutant has its file, the first line and the name of its
-/// function. Two functions with the same name on one line share that key,
-/// so the move takes the first such group that still counts a pruned
-/// mutant.
-fn move_in_function(
+/// group must still count a pruned mutant.
+pub(super) fn move_in_function(
     functions: &mut [MutationFunctionResult],
     mutant: &MutantResult,
     status: MutantStatus,
 ) {
-    let Some(group) = functions
-        .iter_mut()
-        .find(|group| in_group(group, mutant) && group.counts.pruned > 0)
-    else {
+    let Some(group) = group_of(functions, mutant, |group| group.counts.pruned > 0) else {
         return;
     };
     group.counts.remove(MutantStatus::Pruned);

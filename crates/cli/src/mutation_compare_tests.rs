@@ -38,6 +38,7 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
             operator: "x".to_owned(),
             function: None,
             function_line: None,
+            function_span: None,
             rank: None,
             change: None,
         },

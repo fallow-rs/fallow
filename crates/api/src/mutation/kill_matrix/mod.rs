@@ -362,6 +362,7 @@ mod tests {
                 operator: "arithmetic-operator".to_owned(),
                 function: None,
                 function_line: None,
+                function_span: None,
                 rank: None,
                 change: None,
             },

@@ -376,6 +376,11 @@ pub struct MutantLocation {
     /// The 1-based first line of the enclosing function.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_line: Option<u32>,
+    /// The byte span of the enclosing function. It equals the `span` of the
+    /// `functions[]` entry that counts the mutant. Absent in a report that
+    /// an older version wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_span: Option<(u32, u32)>,
     /// The 1-based execution rank of a planned mutant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<u32>,
@@ -675,6 +680,13 @@ pub struct MutationFunctionResult {
     pub line: Option<u32>,
     /// The 1-based last line. `null` for code outside each function.
     pub end_line: Option<u32>,
+    /// The byte span of the function in the original file. Two functions
+    /// can share the file, the name and the first line, for example two
+    /// callbacks on one line. The span tells them apart: it equals the
+    /// `function_span` of each mutant of the entry. Absent for code outside
+    /// each function, and in a report that an older version wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<(u32, u32)>,
     /// True when an added line of the diff is in the function.
     pub in_diff: bool,
     /// The cyclomatic complexity, when the analysis measured the function.

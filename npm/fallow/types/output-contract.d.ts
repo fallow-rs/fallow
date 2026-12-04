@@ -23255,6 +23255,15 @@ function?: (string | null)
  */
 function_line?: (number | null)
 /**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
+/**
  * The 1-based execution rank of a planned mutant.
  */
 rank?: (number | null)
@@ -23535,6 +23544,17 @@ line?: (number | null)
  * The 1-based last line. `null` for code outside each function.
  */
 end_line?: (number | null)
+/**
+ * The byte span of the function in the original file. Two functions
+ * can share the file, the name and the first line, for example two
+ * callbacks on one line. The span tells them apart: it equals the
+ * `function_span` of each mutant of the entry. Absent for code outside
+ * each function, and in a report that an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+span?: ([number, number] | null)
 /**
  * True when an added line of the diff is in the function.
  */
@@ -24124,6 +24144,15 @@ function?: (string | null)
  */
 function_line?: (number | null)
 /**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
+/**
  * The 1-based execution rank of a planned mutant.
  */
 rank?: (number | null)
@@ -24239,6 +24268,15 @@ function?: (string | null)
  * The 1-based first line of the enclosing function.
  */
 function_line?: (number | null)
+/**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
 /**
  * The 1-based execution rank of a planned mutant.
  */
