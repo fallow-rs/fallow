@@ -17,7 +17,9 @@ Without a selection flag, the command reports every architecture issue type.
 ```json
 {
   "kind": "architecture",
-  "schema_version": 1,
+  "schema_version": 2,
+  "version": "3.53.0",
+  "elapsed_ms": 38,
   "total_issues": 1,
   "circular_dependencies": [
     { "files": ["src/a.ts", "src/b.ts"], "length": 2, "finding_id": "dc1:circular-dependency:...", "actions": [] }

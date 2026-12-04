@@ -5,7 +5,7 @@
 ```json
 {
   "kind": "dead-code",
-  "schema_version": 7,
+  "schema_version": 11,
   "version": "3.53.0",
   "elapsed_ms": 45,
   "total_issues": 12,
@@ -167,7 +167,7 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
 ```json
 {
   "kind": "dupes",
-  "schema_version": 7,
+  "schema_version": 10,
   "version": "3.53.0",
   "elapsed_ms": 82,
   "total_clones": 15,
@@ -211,11 +211,11 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 ```json
 {
   "kind": "combined",
-  "schema_version": 7,
+  "schema_version": 15,
   "version": "3.53.0",
   "elapsed_ms": 159,
   "check": {
-    "schema_version": 7,
+    "schema_version": 11,
     "version": "3.53.0",
     "elapsed_ms": 45,
     "total_issues": 12,

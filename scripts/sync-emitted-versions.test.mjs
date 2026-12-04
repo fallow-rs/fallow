@@ -8,8 +8,13 @@ import { fileURLToPath } from "node:url";
 import { cliReferenceFiles } from "./generate-agent-docs.mjs";
 import {
   auditEmittedVersions,
+  auditSchemaVersions,
+  expectedSchemaVersion,
   findEmittedVersions,
+  findSchemaVersions,
+  loadOutputSchema,
   rewriteEmittedVersions,
+  rewriteSchemaVersions,
   rewriteServerCard,
   serverCardVersions,
   workspaceVersion,
@@ -252,4 +257,103 @@ test("the package script rejects a bad version before it reads a surface", () =>
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
   assert.equal(result.stderr, "--version expects a semantic version, got: not-a-version\n");
+});
+
+const schema = loadOutputSchema();
+const resolve = (site) => expectedSchemaVersion(site, { schema });
+
+test("the skill examples carry the schema_version the output schema gives", () => {
+  const result = auditSchemaVersions({});
+
+  assert.deepEqual(
+    result.drift.map((site) => `${site.file}:${site.line} ${site.raw} -> ${site.expected.raw}`),
+    [],
+  );
+  assert.deepEqual(
+    result.unidentified.map((site) => `${site.file}:${site.line} ${site.expected.reason}`),
+    [],
+  );
+  for (const kind of ["dead-code", "dupes", "combined", "audit", "health", "security"]) {
+    assert.ok(
+      result.sites.some((site) => site.kind === kind && site.path.length === 0),
+      `the gate must cover the ${kind} example`,
+    );
+  }
+});
+
+test("a stale nested section is checked against the definition of its parent property", () => {
+  const source = [
+    "```json",
+    "{",
+    '  "kind": "audit",',
+    '  "schema_version": 14,',
+    '  "dead_code": {',
+    '    "schema_version": 3,',
+    '    "unused_exports": [{ "path": "src/a.ts" }]',
+    "  },",
+    "  ...",
+    "```",
+  ].join("\n");
+
+  const sites = findSchemaVersions(source);
+  assert.deepEqual(
+    sites.map((site) => ({ kind: site.kind, path: site.path, raw: site.raw })),
+    [
+      { kind: "audit", path: [], raw: "14" },
+      { kind: "audit", path: ["dead_code"], raw: "3" },
+    ],
+  );
+  const check = resolve(sites[1]);
+  assert.ok(check.ok);
+  assert.notEqual(check.raw, "3");
+  assert.equal(
+    rewriteSchemaVersions(source, resolve),
+    source.replace('"schema_version": 3', `"schema_version": ${check.raw}`),
+  );
+});
+
+test("a string schema_version keeps its JSON type when it is rewritten", () => {
+  const source = '```json\n{ "kind": "security", "schema_version": "4" }\n```\n';
+  const rewritten = rewriteSchemaVersions(source, resolve);
+
+  assert.match(rewritten, /"schema_version": "\d+"/u);
+  assert.notEqual(rewritten, source);
+});
+
+test("an envelope the gate cannot identify fails instead of passing unchecked", () => {
+  const source = '```json\n{ "schema_version": 7, "version": "3.53.0", "total_flags": 0 }\n```\n';
+  const [site] = findSchemaVersions(source);
+
+  assert.equal(resolve(site).ok, false);
+  assert.equal(rewriteSchemaVersions(source, resolve), source);
+});
+
+test("a verdict document without kind matches its input definition", () => {
+  const source = '```json\n{ "schema_version": "1", "verdicts": [] }\n```\n';
+  const [site] = findSchemaVersions(source);
+
+  assert.deepEqual(resolve(site), { ok: true, raw: '"1"' });
+});
+
+test("a named format version and third-party objects are outside the schema gate", () => {
+  const source = [
+    "```json",
+    '[{ "schema_version": "fallow-security-verdict/v1", "finding_id": "sec-a" }]',
+    "```",
+    "```json",
+    '{ "name": "demo", "version": "1.0.0" }',
+    "```",
+  ].join("\n");
+
+  assert.deepEqual(findSchemaVersions(source), []);
+});
+
+test("an envelope outside the output schema reads its Rust constant", () => {
+  const source = '```json\n{ "kind": "agent-install", "schema_version": 1 }\n```\n';
+  const [site] = findSchemaVersions(source);
+  const constant = readFileSync("crates/cli/src/agent_install/mod.rs", "utf8").match(
+    /pub const SCHEMA_VERSION: u32 = (\d+);/u,
+  )[1];
+
+  assert.deepEqual(resolve(site), { ok: true, raw: constant });
 });

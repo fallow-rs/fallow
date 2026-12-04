@@ -74,8 +74,69 @@ const skipWhitespace = (text, index) => {
   return cursor;
 };
 
+const readJsonToken = (text, start) => {
+  if (text[start] === '"') {
+    const value = readJsonString(text, start);
+    return value && { raw: text.slice(start, value.end), start, end: value.end };
+  }
+  const number = /^-?\d+/u.exec(text.slice(start));
+  return number && { raw: number[0], start, end: start + number[0].length };
+};
+
+// JSON_LANGUAGES admits `jsonc` and `json5`, so a fenced block may carry
+// comments. Skip them outright rather than scanning their text: a comment
+// that merely quotes `"version":` would otherwise register as a real key,
+// and a commented-out third-party pin inside a genuine fallow envelope
+// would be rewritten to the workspace version. Both were reproduced before
+// this guard existed.
+const commentEnd = (text, index) => {
+  if (text[index] !== "/") {
+    return null;
+  }
+  if (text[index + 1] === "/") {
+    const lineEnd = text.indexOf("\n", index);
+    return lineEnd === -1 ? text.length : lineEnd + 1;
+  }
+  if (text[index + 1] === "*") {
+    const blockEnd = text.indexOf("*/", index + 2);
+    return blockEnd === -1 ? text.length : blockEnd + 2;
+  }
+  return null;
+};
+
+const recordAnchor = (scope, text, valueStart, offset) => {
+  const token = readJsonToken(text, valueStart);
+  scope.anchored = true;
+  scope.schemaVersion = token && {
+    raw: token.raw,
+    start: offset + token.start,
+    end: offset + token.end,
+  };
+};
+
+/** Record one key of an example object: the anchor, `kind`, or a version string. */
+const recordKey = (scope, key, text, valueStart, offset) => {
+  scope.keys.push(key);
+  if (key === OUTPUT_ANCHOR_KEY) {
+    recordAnchor(scope, text, valueStart, offset);
+    return;
+  }
+  const value = text[valueStart] === '"' ? readJsonString(text, valueStart) : null;
+  if (key === "kind") {
+    scope.kind = value?.value ?? null;
+  } else if (VERSION_KEYS.has(key) && value && SEMVER.test(value.value)) {
+    scope.candidates.push({
+      key,
+      version: value.value,
+      start: offset + value.valueStart,
+      end: offset + value.valueEnd,
+    });
+  }
+};
+
 /**
- * Collect the fallow-emitted version strings in one JSON example body.
+ * Collect the fallow-emitted version strings and schema versions in one JSON
+ * example body.
  *
  * Objects are tracked by brace depth so an anchor applies to its own object
  * only. A truncated example never closes its braces, so open scopes are
@@ -83,49 +144,45 @@ const skipWhitespace = (text, index) => {
  */
 const scanJsonExample = (text, offset) => {
   const emitted = [];
+  const schemaVersions = [];
   const scopes = [];
+  let pendingKey = null;
+  const openScope = () => {
+    scopes.push({
+      anchored: false,
+      candidates: [],
+      key: pendingKey,
+      keys: [],
+      kind: null,
+      parent: scopes.at(-1) ?? null,
+      schemaVersion: null,
+    });
+    pendingKey = null;
+  };
   const closeScope = () => {
     const scope = scopes.pop();
     if (scope?.anchored) {
       emitted.push(...scope.candidates);
     }
+    if (scope?.schemaVersion) {
+      schemaVersions.push({ ...scope.schemaVersion, scope });
+    }
   };
 
   let index = 0;
   while (index < text.length) {
+    const skipped = commentEnd(text, index);
+    if (skipped !== null) {
+      index = skipped;
+      continue;
+    }
     const character = text[index];
-    // JSON_LANGUAGES admits `jsonc` and `json5`, so a fenced block may carry
-    // comments. Skip them outright rather than scanning their text: a comment
-    // that merely quotes `"version":` would otherwise register as a real key,
-    // and a commented-out third-party pin inside a genuine fallow envelope
-    // would be rewritten to the workspace version. Both were reproduced before
-    // this guard existed.
-    if (character === "/" && text[index + 1] === "/") {
-      const lineEnd = text.indexOf("\n", index);
-      index = lineEnd === -1 ? text.length : lineEnd + 1;
-      continue;
-    }
-    if (character === "/" && text[index + 1] === "*") {
-      const blockEnd = text.indexOf("*/", index + 2);
-      index = blockEnd === -1 ? text.length : blockEnd + 2;
-      continue;
-    }
     if (character === "{") {
-      scopes.push({ anchored: false, candidates: [] });
-      index += 1;
-      continue;
-    }
-    if (character === "}") {
+      openScope();
+    } else if (character === "}") {
       closeScope();
-      index += 1;
-      continue;
     }
-    if (character !== '"') {
-      index += 1;
-      continue;
-    }
-
-    const key = readJsonString(text, index);
+    const key = character === '"' ? readJsonString(text, index) : null;
     if (!key) {
       index += 1;
       continue;
@@ -135,30 +192,19 @@ const scanJsonExample = (text, offset) => {
       index = key.end;
       continue;
     }
-
-    const scope = scopes.at(-1);
     const valueStart = skipWhitespace(text, colon + 1);
-    if (scope && key.value === OUTPUT_ANCHOR_KEY) {
-      scope.anchored = true;
+    const scope = scopes.at(-1);
+    if (scope) {
+      recordKey(scope, key.value, text, valueStart, offset);
     }
-    if (scope && VERSION_KEYS.has(key.value) && text[valueStart] === '"') {
-      const value = readJsonString(text, valueStart);
-      if (value && SEMVER.test(value.value)) {
-        scope.candidates.push({
-          key: key.value,
-          version: value.value,
-          start: offset + value.valueStart,
-          end: offset + value.valueEnd,
-        });
-      }
-    }
+    pendingKey = text[valueStart] === "{" ? key.value : null;
     index = valueStart;
   }
 
   while (scopes.length > 0) {
     closeScope();
   }
-  return emitted;
+  return { emitted, schemaVersions };
 };
 
 const jsonExampleBlocks = (source) => {
@@ -203,7 +249,7 @@ const lineNumber = (source, offset) => source.slice(0, offset).split("\n").lengt
 /** Every fallow-emitted version string in a markdown document, in file order. */
 export const findEmittedVersions = (source) =>
   jsonExampleBlocks(source)
-    .flatMap((block) => scanJsonExample(block.text, block.offset))
+    .flatMap((block) => scanJsonExample(block.text, block.offset).emitted)
     .map((entry) => ({ ...entry, line: lineNumber(source, entry.start) }))
     .toSorted((left, right) => left.start - right.start);
 
@@ -214,6 +260,187 @@ export const rewriteEmittedVersions = (source, version) => {
     output = `${output.slice(0, entry.start)}${version}${output.slice(entry.end)}`;
   }
   return output;
+};
+
+/**
+ * Output envelopes that `docs/output-schema.json` does not describe, mapped to
+ * the Rust constant that sets their `schema_version`.
+ */
+export const SCHEMA_CONSTANT_SOURCES = new Map([
+  ["agent-install", { path: "crates/cli/src/agent_install/mod.rs", constant: "SCHEMA_VERSION" }],
+  ["agent-uninstall", { path: "crates/cli/src/agent_install/mod.rs", constant: "SCHEMA_VERSION" }],
+]);
+
+const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
+
+/**
+ * A `schema_version` such as `"fallow-security-verdict/v1"` names its format
+ * and changes only with the name. The gate checks numeric versions only.
+ */
+const isNumericSchemaVersion = (raw) => /^(?:\d+|"\d+")$/u.test(raw);
+
+/** Every numeric `schema_version` in a markdown document, with its object context. */
+export const findSchemaVersions = (source) =>
+  jsonExampleBlocks(source)
+    .flatMap((block) => scanJsonExample(block.text, block.offset).schemaVersions)
+    .filter((entry) => isNumericSchemaVersion(entry.raw))
+    .map(({ scope, ...entry }) => {
+      const path = [];
+      let root = scope;
+      while (root.kind === null && root.parent !== null) {
+        path.unshift(root.key);
+        root = root.parent;
+      }
+      return {
+        ...entry,
+        kind: root.kind,
+        line: lineNumber(source, entry.start),
+        path,
+        rootKeys: root.keys,
+      };
+    })
+    .toSorted((left, right) => left.start - right.start);
+
+const definitionName = (ref) => ref.replace("#/definitions/", "");
+
+/** Follow a `$ref`, or the one non-null branch of an optional `anyOf`. */
+const resolveNode = (schema, node) => {
+  if (!node || typeof node !== "object") {
+    return null;
+  }
+  if (typeof node.$ref === "string") {
+    return schema.definitions[definitionName(node.$ref)] ?? null;
+  }
+  const branches = (node.anyOf ?? node.oneOf ?? []).filter((branch) => branch.type !== "null");
+  if (branches.length === 1 && branches[0].$ref) {
+    return resolveNode(schema, branches[0]);
+  }
+  return node;
+};
+
+const constValue = (schema, node) => {
+  const resolved = resolveNode(schema, node);
+  if (resolved?.const !== undefined) {
+    return resolved.const;
+  }
+  return resolved?.enum?.length === 1 ? resolved.enum[0] : undefined;
+};
+
+/** The newest `schema_version` a definition admits, as a JSON token, or null. */
+const currentSchemaVersion = (schema, definition) => {
+  const node = resolveNode(schema, definition.properties?.schema_version);
+  if (!node) {
+    return null;
+  }
+  const values =
+    node.const !== undefined
+      ? [node.const]
+      : (node.oneOf ?? node.anyOf ?? [])
+          .map((branch) => branch.const)
+          .filter((v) => v !== undefined);
+  const enumValues = node.enum ?? [];
+  const current = values.at(-1) ?? enumValues.at(-1);
+  return current === undefined ? null : JSON.stringify(current);
+};
+
+const rootDefinitions = (schema, site) => {
+  const definitions = Object.values(schema.definitions);
+  if (site.kind !== null) {
+    return definitions.filter(
+      (definition) => constValue(schema, definition.properties?.kind) === site.kind,
+    );
+  }
+  // A document without `kind`, such as a verdict file, matches each definition
+  // that has no `kind` and whose required keys the example carries.
+  return definitions.filter(
+    (definition) =>
+      definition.properties?.schema_version &&
+      !definition.properties.kind &&
+      (definition.required ?? []).every((key) => site.rootKeys.includes(key)),
+  );
+};
+
+const rustConstant = (root, { path, constant }) => {
+  const source = readFileSync(join(root, path), "utf8");
+  const value = source.match(new RegExp(`const ${constant}: u\\d+ = (\\d+);`, "u"))?.[1];
+  if (value === undefined) {
+    throw new Error(`${path} must declare ${constant}`);
+  }
+  return value;
+};
+
+const definitionAtPath = (schema, definition, path) =>
+  path.reduce(
+    (current, key) => (key === null ? null : resolveNode(schema, current?.properties?.[key])),
+    definition,
+  );
+
+const unidentifiedReason = (site, matches) => {
+  const subject = site.kind === null ? "a document without `kind`" : `kind \`${site.kind}\``;
+  const nested = site.path.length > 0 ? ` at \`${site.path.join(".")}\`` : "";
+  return matches === 0
+    ? `no output schema definition matches ${subject}${nested}`
+    : `${subject}${nested} matches definitions with different versions`;
+};
+
+/**
+ * The `schema_version` that the current source emits for one example object.
+ *
+ * Returns `{ ok: false }` when the gate cannot tell which envelope the object
+ * shows, so an unknown example fails the check instead of passing unchecked.
+ */
+export const expectedSchemaVersion = (site, { root = REPO_ROOT, schema }) => {
+  const constantSource = site.path.length === 0 && SCHEMA_CONSTANT_SOURCES.get(site.kind);
+  if (constantSource) {
+    return { ok: true, raw: rustConstant(root, constantSource) };
+  }
+  const expected = new Set(
+    rootDefinitions(schema, site)
+      .map((definition) => definitionAtPath(schema, definition, site.path))
+      .map((definition) => definition && currentSchemaVersion(schema, definition))
+      .filter((current) => current !== null),
+  );
+  return expected.size === 1
+    ? { ok: true, raw: [...expected][0] }
+    : { ok: false, reason: unidentifiedReason(site, expected.size) };
+};
+
+/** Rewrite each identified `schema_version` to the value the source emits. */
+export const rewriteSchemaVersions = (source, resolve) => {
+  let output = source;
+  for (const site of findSchemaVersions(source).toReversed()) {
+    const expected = resolve(site);
+    if (expected.ok && expected.raw !== site.raw) {
+      output = `${output.slice(0, site.start)}${expected.raw}${output.slice(site.end)}`;
+    }
+  }
+  return output;
+};
+
+export const loadOutputSchema = (root = REPO_ROOT) =>
+  JSON.parse(readFileSync(join(root, OUTPUT_SCHEMA_PATH), "utf8"));
+
+/**
+ * Compare every numeric `schema_version` in the markdown surfaces with the
+ * current schema constants.
+ */
+export const auditSchemaVersions = ({ root = REPO_ROOT, surfaces = [] } = {}) => {
+  const schema = loadOutputSchema(root);
+  const sites = [...MARKDOWN_SURFACES, ...surfaces].flatMap((surface) =>
+    markdownFilesUnder(join(root, surface)).flatMap((file) => {
+      const path = relative(root, file).split("\\").join("/");
+      return findSchemaVersions(readFileSync(file, "utf8")).map((site) => ({
+        ...site,
+        expected: expectedSchemaVersion(site, { root, schema }),
+        file: path,
+      }));
+    }),
+  );
+  return {
+    drift: sites.filter((site) => site.expected.ok && site.expected.raw !== site.raw),
+    sites,
+    unidentified: sites.filter((site) => !site.expected.ok),
+  };
 };
 
 /** The version fields of the MCP Registry server card, top level and per package. */
@@ -290,12 +517,14 @@ export const auditEmittedVersions = ({ root = REPO_ROOT, surfaces = [], version 
 /** Rewrite every emitted version string; returns the paths that changed. */
 export const writeEmittedVersions = ({ root = REPO_ROOT, surfaces = [], version } = {}) => {
   const target = version ?? workspaceVersion(root);
+  const schema = loadOutputSchema(root);
+  const resolve = (site) => expectedSchemaVersion(site, { root, schema });
   const changed = [];
 
   for (const surface of [...MARKDOWN_SURFACES, ...surfaces]) {
     for (const file of markdownFilesUnder(join(root, surface))) {
       const source = readFileSync(file, "utf8");
-      const updated = rewriteEmittedVersions(source, target);
+      const updated = rewriteSchemaVersions(rewriteEmittedVersions(source, target), resolve);
       if (updated !== source) {
         writeFileSync(file, updated);
         changed.push(relative(root, file).split("\\").join("/"));
@@ -347,6 +576,49 @@ const parseArguments = (args) => {
   return options;
 };
 
+/** Print each drift and unidentified site; return the number of problems. */
+const reportProblems = (result, schemaResult) => {
+  for (const site of result.drift) {
+    console.error(`${site.path}: ${site.label} is ${site.version}, expected ${result.version}`);
+  }
+  for (const site of schemaResult.drift) {
+    console.error(
+      `${site.file}: schema_version (line ${site.line}) is ${site.raw}, expected ${site.expected.raw}`,
+    );
+  }
+  for (const site of schemaResult.unidentified) {
+    console.error(`${site.file}: schema_version (line ${site.line}): ${site.expected.reason}`);
+  }
+  if (schemaResult.unidentified.length > 0) {
+    console.error(
+      "give each example the `kind` that the command emits, or add the envelope to SCHEMA_CONSTANT_SOURCES",
+    );
+  }
+  const drift = result.drift.length + schemaResult.drift.length;
+  if (drift > 0) {
+    console.error("re-run this command without --check to refresh these surfaces");
+  }
+  return drift + schemaResult.unidentified.length;
+};
+
+const checkSurfaces = (options) => {
+  const result = auditEmittedVersions(options);
+  const schemaResult = auditSchemaVersions(options);
+  if (result.sites.length === 0 || schemaResult.sites.length === 0) {
+    console.error(
+      "no fallow-emitted version strings found: the surface list or the detector is wrong",
+    );
+    return 1;
+  }
+  if (reportProblems(result, schemaResult) > 0) {
+    return 1;
+  }
+  console.log(
+    `emitted version strings match the workspace version ${result.version}, and schema_version values match the output schema`,
+  );
+  return 0;
+};
+
 export const main = (args = process.argv.slice(2)) => {
   const options = parseArguments(args);
 
@@ -354,31 +626,17 @@ export const main = (args = process.argv.slice(2)) => {
     const changed = writeEmittedVersions(options);
     const target = options.version ?? workspaceVersion();
     for (const path of changed) {
-      console.log(`  Updated ${path} → ${target}`);
+      console.log(`  Updated ${path}`);
     }
     if (changed.length === 0) {
-      console.log(`  Emitted version strings already at ${target}`);
+      console.log(
+        `  Emitted version strings already at ${target} and schema_version values current`,
+      );
     }
     return 0;
   }
 
-  const result = auditEmittedVersions(options);
-  if (result.sites.length === 0) {
-    console.error(
-      "no fallow-emitted version strings found: the surface list or the detector is wrong",
-    );
-    return 1;
-  }
-  if (result.drift.length > 0) {
-    for (const site of result.drift) {
-      console.error(`${site.path}: ${site.label} is ${site.version}, expected ${result.version}`);
-    }
-    console.error("re-run this command without --check to refresh these surfaces");
-    return 1;
-  }
-
-  console.log(`emitted version strings match the workspace version ${result.version}`);
-  return 0;
+  return checkSurfaces(options);
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

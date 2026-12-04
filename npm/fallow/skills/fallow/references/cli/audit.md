@@ -135,7 +135,7 @@ fallow audit \
 ```json
 {
   "kind": "audit",
-  "schema_version": 7,
+  "schema_version": 14,
   "version": "3.53.0",
   "command": "audit",
   "verdict": "fail",
@@ -163,7 +163,7 @@ fallow audit \
     "styling_inherited": 0
   },
   "dead_code": {
-    "schema_version": 3,
+    "schema_version": 11,
     "total_issues": 2,
     "unused_exports": [{ "path": "src/api.ts", "export_name": "oldApi", "introduced": true, "actions": [...] }]
   },

@@ -91,7 +91,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "4",
+  "schema_version": "8",
   "version": "3.53.0",
   "elapsed_ms": 42,
   "config": {
@@ -120,7 +120,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "4",
+  "schema_version": "8",
   "version": "3.53.0",
   "elapsed_ms": 42,
   "config": {
@@ -183,3 +183,72 @@ Every finding also carries an agent-actionable `candidate { source_kind, sink, b
 - `taint_flow`: present only when an untrusted source is import-reachable to the sink. `path` is the compact `{ intra_module, cross_module_hops }` shape; the full ordered hops stay in `reachability.untrusted_source_trace`.
 - `finding_id`: a location id, identical across runs for the same rule/path/line/column and identical to SARIF `partialFingerprints["fallowSecurity/v2"]`. Use it to join JSON with SARIF. An edit above the sink changes it. On upgrading from line-only IDs, regenerate candidates and their verdicts together, including ID-based evaluation labels. Saved candidate/verdict pairs from the same version remain usable; old review history does not transfer automatically to the new IDs.
 - `stable_finding_id`: a line-independent id of the form `sec1:<16 hex digits>`. It hashes the rule, the project-relative path and the exact text of the full sink expression (the full assignment, or the full call with all arguments), so whitespace, comments, line breaks, trailing commas and an edit above the sink do not change it. A new quote style changes the text of a string literal and gives a new id. A hard-coded secret hashes its binding name and provider family, never the value. A client-server leak hashes the paths of its first and last trace hop and the names of the env secrets that it reads. Identical sinks in one file get the suffix `~1`, `~2` and so on; an inline suppression does not move these suffixes. Key stored verdicts by this id. `fallow security survivors` accepts it or `finding_id` in a verdict. The field is absent for a sink in Vue, Svelte or Angular template markup and when fallow cannot read the anchor file; use `finding_id` then.
+
+## Verify candidates: `security survivors`
+
+`fallow security` reports candidates, not verified vulnerabilities. A verifier (a person or an agent) reads each candidate and writes one verdict for it. `fallow security survivors` then joins the candidates with the verdicts and reports the candidates that the verifier kept. Fallow does not write verdicts.
+
+1. Save the candidates:
+
+   ```bash
+   fallow security --format json --surface --quiet > fallow-security.json
+   ```
+
+2. Write a verdict file. Each verdict needs `schema_version` with the exact value `"fallow-security-verdict/v1"`, `finding_id` and `verdict`. A missing or different `schema_version` makes the command exit 2.
+
+   ```json
+   [
+     {
+       "schema_version": "fallow-security-verdict/v1",
+       "finding_id": "sec1:0123456789abcdef",
+       "verdict": "survivor",
+       "reason": "The request query value reaches execSync without validation.",
+       "impact": "Command injection through the id query parameter.",
+       "fix_direction": "avoid-shell"
+     }
+   ]
+   ```
+
+   - `finding_id` accepts the candidate `finding_id` or its `stable_finding_id`. Use `stable_finding_id` when the file must stay valid after an edit or a rebase.
+   - `verdict` is `survivor`, `dismissed` or `needs-human-review`.
+   - The optional fields `reason`, `rationale`, `confidence`, `impact` and `fix_direction` go into the survivor output. The command accepts other fields, such as `evidence_checked` and `dismissal_reason`, but does not show them.
+   - The file can also be a wrapper object: `{ "schema_version": "fallow-security-verdicts/v1", "verdicts": [ ... ] }`.
+   - The command rejects an unknown `verdict` value, two verdicts for one candidate (also when each uses a different id), an unsupported `schema_version`, and a verdict that matches no candidate.
+
+3. Render the survivors:
+
+   ```bash
+   fallow security survivors --candidates fallow-security.json \
+     --verdicts verdicts.json --require-verdict-for-each-candidate --format json
+   ```
+
+| Flag | Description |
+|---|---|
+| `--candidates <PATH>` | The saved `fallow security --format json` output (required) |
+| `--verdicts <PATH>` | The verdict file (required) |
+| `--require-verdict-for-each-candidate` | Exit 2 when a candidate has no verdict. Use it in CI |
+| `--format human\|json` | Output format, default `human` |
+| `-o, --output-file <PATH>` | Write the report to a file |
+
+The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_review` are objects keyed by the candidate `finding_id`. `summary.unverdicted` counts the candidates without a verdict:
+
+```json
+{
+  "kind": "security-survivors",
+  "schema_version": "2",
+  "version": "3.53.0",
+  "elapsed_ms": 3,
+  "summary": {
+    "candidates": 4,
+    "verdicts": 4,
+    "survivors": 1,
+    "dismissed": 2,
+    "needs_human_review": 1,
+    "unverdicted": 0
+  },
+  "survivors": { "5add87d1f71ac657": { "...": "..." } },
+  "needs_human_review": { "9c04e2b7a1d3f580": { "...": "..." } }
+}
+```
+
+The [Security agent verification](https://fallow.tools/docs/cli/security-agent-verification/) page gives the verifier packet, the prompt contract and the full verdict schema.
