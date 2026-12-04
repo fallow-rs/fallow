@@ -293,9 +293,12 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   must verify together with the Ed25519 signature. A missing one is refused
   when the artifact version is known and later than
   `MLDSA_REQUIRED_AFTER_VERSION` (3.53.0, the last release without ML-DSA-65
-  signatures). The npm wrapper and the Action fall back to Ed25519 alone with
-  one warning when `node:crypto` cannot verify ML-DSA-65. The VS Code
-  extension bundles `@noble/post-quantum`, so it never falls back.
+  signatures). No verifier falls back to Ed25519 alone. The VS Code
+  extension bundles `@noble/post-quantum`. The npm wrappers and the Action
+  use `node:crypto` when it supports ML-DSA-65, and otherwise the committed
+  bundle `npm/<package>/scripts/vendor/ml-dsa65.bundle.js`.
+  `scripts/bundle-mldsa-verifier.mjs` builds that bundle from the pinned
+  `@noble/post-quantum`, and the `npm Package` CI job fails when it is stale.
 - Keep `type-aware-bundle` outside the `release` environment, with no
   credential. It downloads only the npm tarballs that
   `tools/type-aware-sidecar/package-lock.json` pins, rejects a tarball whose

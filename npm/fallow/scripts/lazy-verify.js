@@ -27,9 +27,7 @@ const { resolveSentinelPath } = require("./sentinel-path");
 const {
   verifyInstalledSync,
   binaryTargetsForPlatform,
-  isMldsaSupported,
   isSkipRequested,
-  MLDSA_UNSUPPORTED_WARNING,
   SKIP_ENV,
 } = require("./verify-binary");
 
@@ -182,12 +180,13 @@ function sentinelBinariesMatch(parsed, platformPkgDir, platform) {
 // package name + install identity all match). Any failure mode (missing file,
 // malformed JSON, schema drift, stale mtime, mismatched bytes / name /
 // version, install-dir mismatch) returns false, triggering re-verify.
-// A sentinel that a runtime without ML-DSA-65 support wrote is not valid on
-// a runtime that can check ML-DSA-65, so that runtime checks both signatures.
-function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform, mldsaSupported) {
+// A sentinel with `mldsa65: "unsupported"` comes from an earlier wrapper on a
+// runtime without ML-DSA-65 support. It proves the Ed25519 signature only, so
+// it is not valid, and the wrapper checks both signatures again.
+function isSentinelValid(sentinelPath, platformPkgDir, manifest, platform) {
   const parsed = readSentinelFile(sentinelPath);
   if (!sentinelStructureMatches(parsed, manifest, platformPkgDir)) return false;
-  if (parsed.mldsa65 === "unsupported" && mldsaSupported) return false;
+  if (parsed.mldsa65 === "unsupported") return false;
   return sentinelBinariesMatch(parsed, platformPkgDir, platform);
 }
 
@@ -246,8 +245,6 @@ function writeSentinel(sentinelPath, payload) {
 //
 // Optional input (all dependency-injected for tests):
 //   verifyFn       - replaces verifyBinaryAt (sig check) in verifyInstalledSync
-//   mldsaSupported - replaces the ML-DSA-65 runtime probe for the sentinel
-//                    check (tests only)
 //   digestProvider - sync function returning a sha256 digest string; used when
 //                    fallowDigests is missing from the manifest (tests only;
 //                    production install path always has fallowDigests)
@@ -309,18 +306,6 @@ function persistSentinel(sentinel, platformPkgDir, manifest, platform, mldsa65) 
   );
 }
 
-// Tests set `input.mldsaSupported`; production uses the runtime probe.
-function resolveMldsaSupport(input) {
-  const injected = input ? input.mldsaSupported : undefined;
-  return typeof injected === "boolean" ? injected : isMldsaSupported();
-}
-
-function warnIfMldsaUnsupported(result) {
-  if (result.mldsa65 === "unsupported") {
-    warnOnce("mldsa-unsupported", MLDSA_UNSUPPORTED_WARNING);
-  }
-}
-
 function ensureVerified(input) {
   const {
     platformPkgDir,
@@ -362,10 +347,7 @@ function ensureVerified(input) {
     buildSentinelOptions(input || {}, platformPkgDir, packageName, env, platform),
   );
 
-  if (
-    sentinel.path &&
-    isSentinelValid(sentinel.path, platformPkgDir, manifest, platform, resolveMldsaSupport(input))
-  ) {
+  if (sentinel.path && isSentinelValid(sentinel.path, platformPkgDir, manifest, platform)) {
     emitVerifyLog(env, { outcome: "ok", cache: "hit", sentinel: sentinel.path });
     return { ok: true, cached: true, sentinelPath: sentinel.path };
   }
@@ -383,7 +365,6 @@ function ensureVerified(input) {
     return { ...result, package: packageName };
   }
 
-  warnIfMldsaUnsupported(result);
   persistSentinel(sentinel, platformPkgDir, manifest, platform, result.mldsa65);
   emitVerifyLog(env, { outcome: "ok", cache: "miss", sentinel: sentinel.path || "<none>" });
   return { ok: true, cached: false, sentinelPath: sentinel.path };

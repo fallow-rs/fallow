@@ -10,10 +10,11 @@
 // at editors/vscode/src/download.ts holds.
 //
 // ML-DSA-65 policy: a present .mldsa65.sig must verify. A missing one is
-// refused when the package version is above MLDSA_REQUIRED_AFTER_VERSION. A
-// Node.js runtime whose node:crypto cannot verify ML-DSA-65 checks the
-// Ed25519 signature alone and reports `mldsa65: "unsupported"`; the callers
-// print one warning.
+// refused when the package version is above MLDSA_REQUIRED_AFTER_VERSION.
+// node:crypto checks the signature when the runtime supports ML-DSA-65. On
+// an older runtime (the Node.js 22 line), the bundled pure JavaScript
+// verifier in vendor/ml-dsa65.bundle.js checks it. So every supported Node.js
+// release checks both signatures.
 //
 // SHA-256 digest source (in order of preference, refs #465 and #597):
 //   1. `fallowDigests` field in the platform package's package.json, written
@@ -148,6 +149,7 @@ const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
 let mldsaSupportCache;
 
 // True when node:crypto of this runtime can verify an ML-DSA-65 signature.
+// When it returns false, the bundled verifier checks the signature.
 // A runtime without ML-DSA support cannot import the ML-DSA-65 public key.
 function isMldsaSupported() {
   if (mldsaSupportCache === undefined) {
@@ -165,10 +167,25 @@ function isMldsaSupported() {
   return mldsaSupportCache;
 }
 
-const MLDSA_UNSUPPORTED_WARNING =
-  "this Node.js runtime cannot verify ML-DSA-65 signatures, so fallow checked the Ed25519 " +
-  "signature and the SHA-256 digest only. Use a Node.js release with ML-DSA support in " +
-  "node:crypto to check both signatures.";
+// Check an ML-DSA-65 signature with node:crypto when the runtime supports
+// it, else with the bundled verifier. The bundle loads only on that path, so
+// a runtime with ML-DSA support does not parse it. Returns true or false.
+function verifyMldsa65(binaryBytes, signature, rawMldsaKey, useNodeCrypto) {
+  if (useNodeCrypto) {
+    const publicKey = crypto.createPublicKey({
+      key: Buffer.concat([MLDSA65_SPKI_HEADER, rawMldsaKey]),
+      format: "der",
+      type: "spki",
+    });
+    return crypto.verify(null, binaryBytes, publicKey, signature);
+  }
+  const { ml_dsa65 } = require("./vendor/ml-dsa65.bundle.js");
+  return ml_dsa65.verify(
+    new Uint8Array(signature),
+    new Uint8Array(binaryBytes),
+    new Uint8Array(rawMldsaKey),
+  );
+}
 
 function buildPublicKey(rawPubKey) {
   if (!Buffer.isBuffer(rawPubKey) || rawPubKey.length !== 32) {
@@ -277,8 +294,8 @@ function isMldsaRequired(version) {
 }
 
 // Check the .mldsa65.sig sibling of a binary. Returns { ok: true, mldsa65 }
-// where `mldsa65` is "verified", "not-present" or "unsupported", or a failure.
-function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, supported) {
+// where `mldsa65` is "verified" or "not-present", or a failure.
+function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, useNodeCrypto) {
   const sigPath = `${binaryPath}.mldsa65.sig`;
   let signature;
   try {
@@ -300,9 +317,6 @@ function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, supp
     }
     return { ok: true, mldsa65: "not-present" };
   }
-  if (!supported) {
-    return { ok: true, mldsa65: "unsupported" };
-  }
   if (signature.length !== MLDSA65_SIGNATURE_BYTES) {
     return {
       ok: false,
@@ -312,14 +326,13 @@ function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, supp
   }
   let valid;
   try {
-    const publicKey = crypto.createPublicKey({
-      key: Buffer.concat([MLDSA65_SPKI_HEADER, rawMldsaKey]),
-      format: "der",
-      type: "spki",
-    });
-    valid = crypto.verify(null, binaryBytes, publicKey, signature);
+    valid = verifyMldsa65(binaryBytes, signature, rawMldsaKey, useNodeCrypto);
   } catch (err) {
-    return { ok: false, code: "sig-invalid", message: `crypto.verify threw: ${err.message}` };
+    return {
+      ok: false,
+      code: "sig-invalid",
+      message: `ML-DSA-65 verification threw: ${err.message}`,
+    };
   }
   if (!valid) {
     return {
@@ -332,7 +345,8 @@ function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, supp
 }
 
 // Check both signatures of a binary. `keys` is { ed25519, mldsa65 } with raw
-// public keys. `options.mldsaSupported` replaces the runtime probe (tests).
+// public keys. `options.mldsaSupported` replaces the runtime probe (tests):
+// false selects the bundled verifier.
 function _verifyWithKeys(binaryPath, keys, version, options) {
   let binaryBytes;
   try {
@@ -351,11 +365,11 @@ function _verifyWithKeys(binaryPath, keys, version, options) {
   if (!ed25519.ok) {
     return ed25519;
   }
-  const supported =
+  const useNodeCrypto =
     options && typeof options.mldsaSupported === "boolean"
       ? options.mldsaSupported
       : isMldsaSupported();
-  return _verifyMldsaWithKey(binaryPath, binaryBytes, keys.mldsa65, version, supported);
+  return _verifyMldsaWithKey(binaryPath, binaryBytes, keys.mldsa65, version, useNodeCrypto);
 }
 
 function verifyBinaryAt(binaryPath, version) {
@@ -745,11 +759,10 @@ async function verifyOneBinary(target, dir, pkg, manifestPath, verifyFn, digestP
   return { ok: true, mldsa65: sigResult.mldsa65 };
 }
 
-// The weakest ML-DSA-65 outcome over all binaries: "unsupported" before
-// "not-present" before "verified". An injected verifyFn without the field
-// leaves it undefined.
+// The weakest ML-DSA-65 outcome over all binaries: "not-present" before
+// "verified". An injected verifyFn without the field leaves it undefined.
 function combineMldsaOutcome(current, next) {
-  const rank = { unsupported: 0, "not-present": 1, verified: 2 };
+  const rank = { "not-present": 0, verified: 1 };
   if (current === undefined) return next;
   if (next === undefined) return current;
   return rank[next] < rank[current] ? next : current;
@@ -914,7 +927,6 @@ module.exports = {
   EMBEDDED_MLDSA65_PUBLIC_KEY,
   MLDSA65_SPKI_HEADER,
   MLDSA_REQUIRED_AFTER_VERSION,
-  MLDSA_UNSUPPORTED_WARNING,
   verifyDigestAt,
   verifyInstalled,
   verifyInstalledSync,

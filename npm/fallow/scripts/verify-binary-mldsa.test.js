@@ -158,21 +158,52 @@ test("a missing ML-DSA-65 signature is accepted at or below 3.53.0 and for an un
   }
 });
 
-test("a runtime without ML-DSA-65 support checks the Ed25519 signature alone", (t) => {
+test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with the bundled verifier", (t) => {
+  const signer = makeSigner();
+  const { binaryPath } = makeFixture(t, {
+    ed25519: signer.signEd25519(BINARY),
+    mldsa65: signer.signMldsa65(BINARY),
+  });
+  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false }), {
+    ok: true,
+    mldsa65: "verified",
+  });
+});
+
+test("the bundled verifier refuses a forged or foreign ML-DSA-65 signature", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, {
     ed25519: signer.signEd25519(BINARY),
     mldsa65: Buffer.alloc(3309),
   });
-  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false }), {
-    ok: true,
-    mldsa65: "unsupported",
-  });
-  fs.writeFileSync(binaryPath, Buffer.from("changed"));
+  const forged = _verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false });
+  assert.equal(forged.code, "sig-invalid");
+  assert.match(forged.message, /ML-DSA-65 verification failed/);
+
+  fs.writeFileSync(`${binaryPath}.mldsa65.sig`, makeSigner().signMldsa65(BINARY));
   assert.equal(
     _verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false }).code,
     "sig-invalid",
   );
+
+  const tampered = signer.signMldsa65(BINARY);
+  tampered[10] ^= 1;
+  fs.writeFileSync(`${binaryPath}.mldsa65.sig`, tampered);
+  assert.equal(
+    _verifyWithKeys(binaryPath, signer.keys, "3.54.0", { mldsaSupported: false }).code,
+    "sig-invalid",
+  );
+});
+
+test("the bundled verifier refuses an ML-DSA-65 signature with the wrong length", (t) => {
+  const signer = makeSigner();
+  const { binaryPath } = makeFixture(t, {
+    ed25519: signer.signEd25519(BINARY),
+    mldsa65: signer.signMldsa65(BINARY).subarray(0, 3308),
+  });
+  const result = _verifyWithKeys(binaryPath, signer.keys, undefined, { mldsaSupported: false });
+  assert.equal(result.code, "sig-invalid");
+  assert.match(result.message, /unexpected length 3308/);
 });
 
 test("a runtime without ML-DSA-65 support still refuses a missing signature above 3.53.0", (t) => {
@@ -227,17 +258,10 @@ const lazyFixture = (t, signer) => {
   return { dir, manifestPath };
 };
 
-test("lazy verify warns once and records an unsupported ML-DSA-65 runtime in the sentinel", (t) => {
+test("lazy verify re-checks a sentinel that records an unchecked ML-DSA-65 signature", (t) => {
   _resetWarningState();
   const signer = makeSigner();
   const { dir, manifestPath } = lazyFixture(t, signer);
-  const writes = [];
-  const writeSync = fs.writeSync;
-  t.mock.method(fs, "writeSync", (fd, text, ...rest) => {
-    if (fd !== 2) return writeSync(fd, text, ...rest);
-    writes.push(String(text));
-    return String(text).length;
-  });
   const input = {
     platformPkgDir: dir,
     packageName: "@fallow-cli/linux-x64-gnu",
@@ -246,27 +270,20 @@ test("lazy verify warns once and records an unsupported ML-DSA-65 runtime in the
     env: {},
     verifyFn: (binaryPath, version) =>
       _verifyWithKeys(binaryPath, signer.keys, version, { mldsaSupported: false }),
-    mldsaSupported: false,
   };
 
   const first = ensureVerified(input);
   assert.equal(first.ok, true);
   assert.equal(first.cached, false);
-  const sentinel = JSON.parse(fs.readFileSync(first.sentinelPath, "utf8"));
-  assert.equal(sentinel.mldsa65, "unsupported");
-  assert.equal(writes.filter((line) => line.includes("ML-DSA-65")).length, 1);
-
+  assert.equal(JSON.parse(fs.readFileSync(first.sentinelPath, "utf8")).mldsa65, "verified");
   assert.equal(ensureVerified(input).cached, true);
 
-  // A runtime that can check ML-DSA-65 does not trust that sentinel.
-  const upgraded = ensureVerified({
-    ...input,
-    verifyFn: (binaryPath, version) => _verifyWithKeys(binaryPath, signer.keys, version),
-    mldsaSupported: true,
-  });
-  assert.equal(upgraded.ok, true);
-  assert.equal(upgraded.cached, false);
-  const rewritten = JSON.parse(fs.readFileSync(upgraded.sentinelPath, "utf8"));
-  assert.equal(rewritten.mldsa65, "verified");
-  assert.equal(writes.filter((line) => line.includes("ML-DSA-65")).length, 1);
+  // An earlier wrapper on a runtime without ML-DSA-65 support wrote
+  // "unsupported". That sentinel proves only the Ed25519 signature.
+  const sentinel = JSON.parse(fs.readFileSync(first.sentinelPath, "utf8"));
+  fs.writeFileSync(first.sentinelPath, JSON.stringify({ ...sentinel, mldsa65: "unsupported" }));
+  const rechecked = ensureVerified(input);
+  assert.equal(rechecked.ok, true);
+  assert.equal(rechecked.cached, false);
+  assert.equal(JSON.parse(fs.readFileSync(rechecked.sentinelPath, "utf8")).mldsa65, "verified");
 });
