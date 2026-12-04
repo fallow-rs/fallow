@@ -52,7 +52,10 @@ use ci_dispatch::map_ci_subcommand;
 
 #[path = "dispatch_audit_inputs.rs"]
 mod audit_inputs;
-use audit_inputs::{ResolvedAuditInputs, resolve_audit_inputs};
+use audit_inputs::{
+    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
+    resolve_audit_inputs,
+};
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
 use audit_command::dispatch_audit_command;
@@ -1736,37 +1739,6 @@ fn note_inert_health_flags(args: &AuditDispatchArgs, analyses: audit::AuditAnaly
             inert.join(", ")
         );
     }
-}
-
-/// Resolve the sub-analyses of one audit with the bare `--only` / `--skip`
-/// semantics. `--only` replaces the `audit.*` selection and `--skip` removes
-/// from it. The review brief keeps every sub-analysis, because it reads the
-/// module graph and all three sections.
-fn audit_css_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchArgs) -> bool {
-    !args.no_css && config.css.unwrap_or(true)
-}
-
-/// `--fail-on-warnings` and `--no-fail-on-warnings` override
-/// `audit.failOnWarnings`.
-fn audit_fail_on_warnings(
-    config: &fallow_config::AuditConfig,
-    args: &AuditDispatchArgs,
-) -> audit::FailOnWarnings {
-    if args.no_fail_on_warnings {
-        audit::FailOnWarnings::Off
-    } else if args.fail_on_warnings {
-        audit::FailOnWarnings::Flag
-    } else if config.fail_on_warnings == Some(true) {
-        audit::FailOnWarnings::Config
-    } else {
-        audit::FailOnWarnings::Off
-    }
-}
-
-fn audit_css_deep_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchArgs) -> bool {
-    audit_css_enabled(config, args)
-        && !args.no_css_deep
-        && (args.css_deep || config.css_deep.unwrap_or(true))
 }
 
 fn run_resolved_audit(

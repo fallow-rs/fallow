@@ -348,74 +348,6 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
     }
 }
 
-/// Resolve the options against the `audit` config section with the
-/// precedence of `fallow audit`. `gate` and `css_deep` win over the config,
-/// as `--gate` and `--css-deep` / `--no-css-deep` do. `css` can only turn
-/// styling off, as `--no-css` does: the CLI has no flag that overrides
-/// `audit.css: false`. [`fallow_config::plan_run`] decides the three domains:
-/// the option wins, then the `audit` key, then `duplicates.enabled`.
-///
-/// The destructure names every field, so a new `audit` key does not compile
-/// until the typed route applies it, rejects it, or states why it does not
-/// apply.
-fn options_with_audit_config(
-    options: &AuditOptions,
-    config: &fallow_config::AuditConfig,
-    duplicates: &fallow_config::DuplicatesConfig,
-) -> AuditOptions {
-    let fallow_config::AuditConfig {
-        gate,
-        worsened,
-        fail_on_warnings,
-        // The run plan reads these keys.
-        dead_code: _,
-        health: _,
-        dupes: _,
-        css,
-        css_deep,
-        // `reject_config_baselines` refuses these keys.
-        dead_code_baseline: _,
-        health_baseline: _,
-        dupes_baseline: _,
-        // The typed audit uses a temporary base worktree, not the persistent
-        // snapshot cache that this key ages out.
-        cache_max_age_days: _,
-        // `type_aware_config::reject_config_type_aware` refuses this key when
-        // it turns on type-aware analysis.
-        type_aware: _,
-    } = config;
-    let css = options.css != Some(false) && css.unwrap_or(true);
-    let css_deep = css && options.css_deep.or(*css_deep).unwrap_or(true);
-    let plan = fallow_config::plan_run(
-        fallow_config::PlanSections {
-            duplicates,
-            audit: config,
-        },
-        fallow_config::RunRequest::from_options(
-            fallow_config::RunCommand::Audit,
-            options.dead_code,
-            options.duplication,
-            options.health,
-        ),
-    );
-    AuditOptions {
-        gate: Some(options.gate.unwrap_or(*gate)),
-        worsened: Some(options.worsened.unwrap_or(*worsened)),
-        fail_on_warnings: Some(
-            options
-                .fail_on_warnings
-                .or(*fail_on_warnings)
-                .unwrap_or(false),
-        ),
-        dead_code: Some(plan.dead_code.runs()),
-        health: Some(plan.health.runs()),
-        duplication: Some(plan.duplication.runs()),
-        css: Some(css),
-        css_deep: Some(css_deep),
-        ..options.clone()
-    }
-}
-
 /// A selection without any domain is an error, as in `fallow audit`.
 fn reject_empty_selection(options: &AuditOptions) -> ProgrammaticResult<()> {
     if options.dead_code == Some(false)
@@ -1024,6 +956,10 @@ fn audit_next_steps(
     );
     build_audit_next_steps(&input)
 }
+
+#[path = "audit_config_options.rs"]
+mod config_options;
+use config_options::options_with_audit_config;
 
 #[path = "audit_own_config.rs"]
 mod own_config;
