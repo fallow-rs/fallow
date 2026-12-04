@@ -991,14 +991,16 @@ fn dead_code_performance_reports_the_process_clock_and_span_tree() {
         ms(&timings, "workspaces_ms") <= ms(process, "config_ms") + 0.05,
         "the workspace discovery runs inside the config span: {timings}"
     );
-    // The parse runs beside the plugin stage of the pipeline, so it overlaps.
-    let pipeline_sum: f64 = ["discover_files_ms", "cache_update_ms", "total_ms"]
-        .iter()
-        .map(|key| ms(&timings, key))
-        .sum();
+    // The parse and its cache update run beside the plugin stage of the
+    // pipeline, so they overlap the pipeline clock and each count alone.
+    let analysis = ms(process, "analysis_ms") + 0.05;
     assert!(
-        pipeline_sum <= ms(process, "analysis_ms") + 0.05,
+        ms(&timings, "discover_files_ms") + ms(&timings, "total_ms") <= analysis,
         "the pipeline stages run inside the analysis span: {timings}"
+    );
+    assert!(
+        ms(&timings, "discover_files_ms") + ms(&timings, "cache_update_ms") <= analysis,
+        "the parse cache update runs inside the analysis span: {timings}"
     );
 
     let spans = timings["spans"].as_array().expect("spans array");
