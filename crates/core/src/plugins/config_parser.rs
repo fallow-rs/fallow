@@ -42,8 +42,11 @@ use vite_plugin_call::is_plugin_binding_call;
 mod wrapped_config;
 use wrapped_config::{
     MAX_CONFIG_WRAPPER_DEPTH, find_variable_init_object, resolve_call_config_object,
-    resolve_config_argument, resolve_wrapped_config_object,
+    resolve_config_argument, resolve_wrapped_config_object, unwrap_to_identifier_name, with_budget,
 };
+#[cfg(test)]
+#[path = "config_parser_wrapped_const_tests.rs"]
+mod wrapped_const_tests;
 
 /// Extract all import source specifiers from JS/TS source code.
 #[must_use]
@@ -1391,8 +1394,7 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                     _ => decl.declaration.as_expression(),
                 };
                 if let Some(expr) = expr {
-                    if let Some(obj) =
-                        resolve_call_config_object(program, expr, MAX_CONFIG_WRAPPER_DEPTH)
+                    if let Some(obj) = with_budget(|b| resolve_call_config_object(program, expr, b))
                     {
                         return Some(obj);
                     }
@@ -1400,9 +1402,11 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                         return Some(obj);
                     }
                     if let Some(name) = unwrap_to_identifier_name(expr) {
-                        return find_variable_init_object(program, name);
+                        return with_budget(|b| find_variable_init_object(program, name, b));
                     }
-                    if let Some(obj) = resolve_wrapped_config_object(program, expr) {
+                    if let Some(obj) =
+                        with_budget(|b| resolve_wrapped_config_object(program, expr, b))
+                    {
                         return Some(obj);
                     }
                 }
@@ -1411,18 +1415,19 @@ pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectE
                 if let Expression::AssignmentExpression(assign) = &expr_stmt.expression
                     && is_module_exports_target(&assign.left)
                 {
+                    let right = &assign.right;
                     if let Some(obj) =
-                        resolve_call_config_object(program, &assign.right, MAX_CONFIG_WRAPPER_DEPTH)
+                        with_budget(|b| resolve_call_config_object(program, right, b))
                     {
                         return Some(obj);
                     }
-                    if let Some(obj) = extract_object_from_expression(&assign.right) {
+                    if let Some(obj) = extract_object_from_expression(right) {
                         return Some(obj);
                     }
-                    if let Some(name) = unwrap_to_identifier_name(&assign.right) {
-                        return find_variable_init_object(program, name);
+                    if let Some(name) = unwrap_to_identifier_name(right) {
+                        return with_budget(|b| find_variable_init_object(program, name, b));
                     }
-                    return resolve_wrapped_config_object(program, &assign.right);
+                    return with_budget(|b| resolve_wrapped_config_object(program, right, b));
                 }
             }
             _ => {}
@@ -1616,18 +1621,6 @@ fn is_module_exports_target(target: &AssignmentTarget) -> bool {
     false
 }
 
-/// Unwrap TS annotations and return the identifier name if the expression resolves to one.
-///
-/// Handles `config`, `config satisfies Type`, `config as Type`.
-fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
-    match expr {
-        Expression::Identifier(id) => Some(&id.name),
-        Expression::TSSatisfiesExpression(ts_sat) => unwrap_to_identifier_name(&ts_sat.expression),
-        Expression::TSAsExpression(ts_as) => unwrap_to_identifier_name(&ts_as.expression),
-        _ => None,
-    }
-}
-
 /// The init expression of the first top-level variable declaration of `name`.
 fn find_variable_init<'a>(program: &'a Program<'a>, name: &str) -> Option<&'a Expression<'a>> {
     top_level_variable_declarations(program)
@@ -1698,7 +1691,7 @@ pub(crate) fn find_config_merge_arguments<'a>(
         if config_call(program, expr, true).is_some_and(|nested| nested.arguments.len() > 1) {
             return None;
         }
-        resolve_config_argument(program, expr, MAX_CONFIG_WRAPPER_DEPTH)
+        with_budget(|budget| resolve_config_argument(program, expr, budget))
     };
     Some(call.arguments.iter().map(resolve).collect())
 }

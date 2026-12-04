@@ -1,32 +1,45 @@
 //! Resolution of the config object behind a wrapper call, a conditional or a
 //! top-level variable, as in `export default withSentryConfig(nextConfig, {})`.
 
-use oxc_ast::ast::{BindingPattern, Expression, ObjectExpression, Program};
+use std::cell::Cell;
 
-use super::{
-    extract_object_from_arrow_function, extract_object_from_expression,
-    extract_object_from_function, top_level_variable_declarations, unwrap_to_identifier_name,
-};
+use oxc_ast::ast::{Expression, ObjectExpression, Program};
 
-/// Find a top-level variable declaration by name and extract its init as an object expression.
+use super::{extract_object_from_arrow_function, extract_object_from_function, find_variable_init};
+
+/// Unwrap TS annotations and return the identifier name if the expression resolves to one.
 ///
-/// Handles `const config = { ... }`, `const config: Type = { ... }`,
-/// and `const config = defineConfig({ ... })`.
+/// Handles `config`, `config satisfies Type`, `config as Type`.
+pub(super) fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
+    match expr {
+        Expression::Identifier(id) => Some(&id.name),
+        Expression::TSSatisfiesExpression(ts_sat) => unwrap_to_identifier_name(&ts_sat.expression),
+        Expression::TSAsExpression(ts_as) => unwrap_to_identifier_name(&ts_as.expression),
+        _ => None,
+    }
+}
+
+/// Resolve the init of the top-level variable `name` to the config object it
+/// stands for, with the same chain as a wrapper argument.
+///
+/// Handles `const config = { ... }`, `const config = defineConfig({ ... })`,
+/// `const config = withSentryConfig(nextConfig, { ... })` and
+/// `const config = isDev ? nextConfig : withPlugin(nextConfig)`. The init gets
+/// the full wrapper depth, because its nesting does not depend on where the
+/// variable is used. Each lookup spends one hop of `budget`, so
+/// `const a = b; const b = a` stops.
 pub(super) fn find_variable_init_object<'a>(
     program: &'a Program,
     name: &str,
+    budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
-    for decl in top_level_variable_declarations(program) {
-        for declarator in &decl.declarations {
-            if let BindingPattern::BindingIdentifier(id) = &declarator.id
-                && id.name == name
-                && let Some(init) = &declarator.init
-            {
-                return extract_object_from_expression(init);
-            }
-        }
-    }
-    None
+    let hops = budget.hops.get().checked_sub(1)?;
+    budget.hops.set(hops);
+    let budget = WrapperBudget {
+        depth: MAX_CONFIG_WRAPPER_DEPTH,
+        ..budget
+    };
+    resolve_config_argument(program, find_variable_init(program, name)?, budget)
 }
 
 /// Resolve a config object that is passed as a NAMED CONST to a wrapper call:
@@ -44,6 +57,7 @@ pub(super) fn find_variable_init_object<'a>(
 pub(super) fn resolve_wrapped_config_object<'a>(
     program: &'a Program,
     expr: &'a Expression<'a>,
+    budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
     let Expression::CallExpression(call) = expr.get_inner_expression() else {
         return None;
@@ -53,11 +67,11 @@ pub(super) fn resolve_wrapped_config_object<'a>(
             continue;
         };
         if let Some(name) = unwrap_to_identifier_name(arg_expr)
-            && let Some(obj) = find_variable_init_object(program, name)
+            && let Some(obj) = find_variable_init_object(program, name, budget)
         {
             return Some(obj);
         }
-        if let Some(obj) = resolve_wrapped_config_object(program, arg_expr) {
+        if let Some(obj) = resolve_wrapped_config_object(program, arg_expr, budget) {
             return Some(obj);
         }
     }
@@ -69,6 +83,28 @@ pub(super) fn resolve_wrapped_config_object<'a>(
 /// Covers the shapes seen in the wild (`defineConfig(mergeConfig(base, defineConfig({..})))`)
 /// while keeping a hand-written config from driving unbounded recursion.
 pub(super) const MAX_CONFIG_WRAPPER_DEPTH: u8 = 3;
+
+/// Maximum number of top-level variables that one config resolution looks up.
+/// Every branch of a conditional takes from the same count, so a cycle or a
+/// wide fan-out stops after a fixed number of lookups.
+const MAX_CONFIG_VARIABLE_HOPS: u8 = 8;
+
+/// The limits of one config resolution: the wrapper nesting `depth` that the
+/// current path has left, and the variable lookups that all paths share.
+#[derive(Clone, Copy)]
+pub(super) struct WrapperBudget<'h> {
+    depth: u8,
+    hops: &'h Cell<u8>,
+}
+
+/// Run `resolve` with a fresh [`WrapperBudget`] at the maximum limits.
+pub(super) fn with_budget<R>(resolve: impl FnOnce(WrapperBudget) -> R) -> R {
+    let hops = Cell::new(MAX_CONFIG_VARIABLE_HOPS);
+    resolve(WrapperBudget {
+        depth: MAX_CONFIG_WRAPPER_DEPTH,
+        hops: &hops,
+    })
+}
 
 /// Resolve the config object carried by a wrapper call, giving each argument the
 /// full resolution chain in source order.
@@ -83,15 +119,15 @@ pub(super) const MAX_CONFIG_WRAPPER_DEPTH: u8 = 3;
 pub(super) fn resolve_call_config_object<'a>(
     program: &'a Program,
     expr: &'a Expression<'a>,
-    depth: u8,
+    budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
-    if depth == 0 {
+    if budget.depth == 0 {
         return None;
     }
     let call = match expr.get_inner_expression() {
         Expression::CallExpression(call) => call,
         Expression::ConditionalExpression(_) => {
-            return resolve_config_argument(program, expr, depth);
+            return resolve_config_argument(program, expr, budget);
         }
         _ => return None,
     };
@@ -99,7 +135,7 @@ pub(super) fn resolve_call_config_object<'a>(
     call.arguments
         .iter()
         .filter_map(oxc_ast::ast::Argument::as_expression)
-        .find_map(|arg| resolve_config_argument(program, arg, depth))
+        .find_map(|arg| resolve_config_argument(program, arg, budget))
 }
 
 /// Resolve one wrapper argument to the object it stands for.
@@ -110,18 +146,21 @@ pub(super) fn resolve_call_config_object<'a>(
 pub(super) fn resolve_config_argument<'a>(
     program: &'a Program,
     expr: &'a Expression<'a>,
-    depth: u8,
+    budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
     match expr.get_inner_expression() {
         Expression::ObjectExpression(obj) => Some(obj),
         Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
         Expression::FunctionExpression(func) => extract_object_from_function(func),
         Expression::ConditionalExpression(conditional) => {
-            resolve_config_argument(program, &conditional.consequent, depth)
-                .or_else(|| resolve_config_argument(program, &conditional.alternate, depth))
+            resolve_config_argument(program, &conditional.consequent, budget)
+                .or_else(|| resolve_config_argument(program, &conditional.alternate, budget))
         }
-        Expression::CallExpression(_) => resolve_call_config_object(program, expr, depth - 1),
+        Expression::CallExpression(_) => {
+            let depth = budget.depth.saturating_sub(1);
+            resolve_call_config_object(program, expr, WrapperBudget { depth, ..budget })
+        }
         inner => unwrap_to_identifier_name(inner)
-            .and_then(|name| find_variable_init_object(program, name)),
+            .and_then(|name| find_variable_init_object(program, name, budget)),
     }
 }
