@@ -15,7 +15,7 @@ fallow config --resolved --for audit   # each decision of an audit run and its c
 <!-- generated:flags:config:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--path` | `bool` | `false` | Print only the config file path, no JSON |
+| `--path` | `bool` | `false` | Print only the config file path (one line, no JSON) |
 | `--resolved` | `bool` | `false` | Print each decision of a run and its cause as JSON: for each analysis whether it runs and its production mode, and the run settings, each with the flag, environment variable, config key or default that gave it. Environment variables show by name only |
 | `--for` | `combined\|audit\|dead-code\|dupes\|health` | - | The command whose rules `--resolved` applies. Without it, the rules of the bare `fallow` run apply |
 | `--only` | `dead-code\|dupes\|health\|architecture` | - | With `--resolved`: run only these analyses, as `--only` of the bare run or of `fallow audit` does |

@@ -11,6 +11,7 @@ mod clone_edge_tests;
 pub mod deepdive;
 pub mod detect;
 pub mod families;
+mod location;
 mod near;
 /// Token normalization and rolling-hash computation for detection modes that
 /// ignore identifier names and literal values.
@@ -334,7 +335,12 @@ fn detect_and_postprocess(
         report.stats = crate::duplicates::recompute_stats(&report);
     }
 
+    // Before the `ignoredClones` filter, so a hidden group keeps its tag.
+    location::tag_locations(&mut report, root, config);
     let ignored = apply_ignored_clones_filter(&mut report, &config.ignored_clones);
+    if location::apply_test_minimums(&mut report, config) {
+        report.stats = crate::duplicates::recompute_stats(&report);
+    }
     apply_min_occurrences_filter(&mut report, config.min_occurrences);
     // Families copy their groups, so mark the instances before the copy.
     mark_symlinked_instances(&mut report, root);

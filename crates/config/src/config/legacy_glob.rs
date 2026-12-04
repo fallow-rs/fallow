@@ -276,6 +276,10 @@ impl GroupCollector {
             self.push_list("overrides[].files", &entry.files);
         }
         self.push_list("duplicates.ignore", &config.duplicates.ignore);
+        self.push_list(
+            "duplicates.tests.patterns",
+            &config.duplicates.tests.patterns,
+        );
         self.push_list("similarCode.ignore", &config.similar_code.ignore);
         self.push_list("health.ignore", &config.health.ignore);
         for entry in &config.health.threshold_overrides {

@@ -557,6 +557,10 @@ pub enum Command {
     /// Pass `--dry-run` to preview source and config edits without writing.
     Fix {
         /// Preview planned edits without modifying files.
+        ///
+        /// For a fix that adds a config rule, the preview shows a unified diff
+        /// of the config file. In JSON output, the fix entry holds this diff in
+        /// `proposed_diff`.
         #[arg(long)]
         dry_run: bool,
 
@@ -566,9 +570,12 @@ pub enum Command {
         yes: bool,
 
         /// Do not create a new config file if none exists. Recommended for
-        /// pre-commit hooks, CI bots, and `fallow watch`. Skips adding
-        /// duplicate-export config rules with a note while still applying
-        /// source-file edits.
+        /// pre-commit hooks, CI bots, and `fallow watch`. Source-file edits
+        /// still apply.
+        ///
+        /// When no config file exists, fallow skips the duplicate-export config
+        /// rules and gives a `skip_reason`. An existing config file still gets
+        /// the rules.
         #[arg(long)]
         no_create_config: bool,
 
@@ -591,6 +598,10 @@ pub enum Command {
         toml: bool,
 
         /// Create a starter `AGENTS.md` guide for coding agents.
+        ///
+        /// Fills in only the commands that fallow can read from the project,
+        /// and leaves the other lines blank. Does not overwrite an existing
+        /// `AGENTS.md`.
         #[arg(long, conflicts_with_all = ["toml", "hooks", "branch"])]
         agents: bool,
 
@@ -811,6 +822,10 @@ pub enum Command {
         /// Trace clone groups at a file location (`FILE:LINE`, such as
         /// `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as
         /// `dup:f42424e8`).
+        ///
+        /// The trace of each group adds an extract-function suggestion and the
+        /// estimated savings. A proposed function name is added when fallow can
+        /// derive one.
         #[arg(long, help_heading = "Output")]
         #[arg(value_name = "FILE:LINE|dup:<fingerprint>")]
         trace: Option<String>,
@@ -845,6 +860,9 @@ pub enum Command {
         /// Maximum CRAP score threshold (overrides the config file; default:
         /// 30.0). Functions at or above this score are reported with complexity
         /// findings; pair with `--coverage` for measured scores.
+        ///
+        /// Without coverage data, fallow estimates the coverage of each
+        /// function from the test reachability in the module graph.
         #[arg(long, help_heading = "Detection")]
         max_crap: Option<f64>,
 
@@ -867,7 +885,8 @@ pub enum Command {
         #[arg(long, help_heading = "Output")]
         complexity_breakdown: bool,
 
-        /// Show only the N most complex functions.
+        /// Show only the N most complex functions. Also limits file scores,
+        /// hotspots and refactoring targets to N entries.
         #[arg(long, help_heading = "Output")]
         top: Option<usize>,
 
@@ -901,17 +920,27 @@ pub enum Command {
         /// Include ownership metrics on hotspot entries: bus factor,
         /// contributor count, CODEOWNERS owner, and ownership drift. Implies
         /// `--hotspots` and requires a Git repository.
+        ///
+        /// In JSON output, a hotspot can get the actions `low-bus-factor`,
+        /// `unowned-hotspot` and `ownership-drift`.
         #[arg(long, help_heading = "Sections")]
         ownership: bool,
 
         /// Privacy mode for author emails with `--ownership` (default:
         /// `handle`, local part only). Use `raw` for full addresses or
         /// `anonymized` for non-reversible pseudonyms. Implies `--ownership`.
+        ///
+        /// `hash` is an older name for `anonymized` and still works. Set the
+        /// default in `health.ownership.emailMode`.
         #[arg(long, value_name = "MODE", value_enum, help_heading = "Sections")]
         ownership_emails: Option<EmailModeArg>,
 
         /// Show only ranked refactoring targets based on complexity, coupling,
         /// churn, and dead-code signals.
+        ///
+        /// In JSON output, the `evidence` object of a target can hold
+        /// `direct_callers[]` and `clone_siblings[]`. A clone sibling has a
+        /// `dup:` fingerprint for `fallow dupes --trace`.
         #[arg(long, help_heading = "Sections")]
         targets: bool,
 
@@ -924,6 +953,10 @@ pub enum Command {
         /// density, complex selectors, deep nesting, and cleanup candidates.
         /// Standard CSS is parsed structurally; Sass and Less files are scanned
         /// conservatively.
+        ///
+        /// The analysis also gives `styling_health`, an A to F grade of the
+        /// CSS. This grade is separate from the health score and never changes
+        /// the exit code.
         #[arg(long, help_heading = "Sections")]
         css: bool,
 
@@ -934,6 +967,10 @@ pub enum Command {
 
         /// Show only the project health score (0 to 100) and letter grade (A to
         /// F). Included by default when no section flags are set.
+        ///
+        /// Plain `--score` leaves out the hotspot penalty, so it does not read
+        /// the Git history. Add `--hotspots` or `--targets` to include the
+        /// penalty. `--save-snapshot` and `--trend` always include it.
         #[arg(long, help_heading = "Sections")]
         score: bool,
 
@@ -961,6 +998,8 @@ pub enum Command {
 
         /// Git history window for hotspot analysis (default: `6m`). Accepts
         /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
+        ///
+        /// Has no effect with `--churn-file`.
         #[arg(long, value_name = "DURATION", help_heading = "Detection")]
         since: Option<String>,
 
@@ -1002,7 +1041,9 @@ pub enum Command {
         /// maps; scripts that differ from disk without a source map keep
         /// estimated coverage. Use `--coverage-root` if coverage was generated
         /// in another checkout path (CI or Docker). Affects CRAP scores only,
-        /// not `--coverage-gaps`.
+        /// not `--coverage-gaps`. A relative path resolves against `--root`.
+        /// Without this flag, fallow reads `FALLOW_COVERAGE`, then
+        /// `health.coverage`, then looks for coverage files in the project.
         #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         coverage: Option<PathBuf>,
 
@@ -1030,6 +1071,7 @@ pub enum Command {
         mutation_report: Option<PathBuf>,
 
         /// Minimum invocation count to classify a function as a hot path.
+        /// Applies only with `--runtime-coverage`.
         #[arg(long, default_value_t = 100, help_heading = "Coverage")]
         min_invocations_hot: u64,
 
@@ -1189,16 +1231,22 @@ pub enum Command {
 
         /// Compare dead-code findings against a saved baseline (created by
         /// `fallow dead-code --save-baseline`).
+        ///
+        /// Dead-code findings in the baseline do not count toward the verdict.
         #[arg(long, help_heading = "Baselines")]
         dead_code_baseline: Option<PathBuf>,
 
         /// Compare health findings against a saved baseline (created by
         /// `fallow health --save-baseline`).
+        ///
+        /// Health findings in the baseline do not count toward the verdict.
         #[arg(long, help_heading = "Baselines")]
         health_baseline: Option<PathBuf>,
 
         /// Compare clone groups against a saved baseline (created by
         /// `fallow dupes --save-baseline`).
+        ///
+        /// Clone groups in the baseline do not count toward the verdict.
         #[arg(long, help_heading = "Baselines")]
         dupes_baseline: Option<PathBuf>,
 
@@ -1212,6 +1260,8 @@ pub enum Command {
         /// (`NODE_V8_COVERAGE` directory or single JSON file) for measured CRAP
         /// scores. Also configurable via `FALLOW_COVERAGE` or
         /// `health.coverage`.
+        ///
+        /// A relative path resolves against `--root`.
         #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         coverage: Option<PathBuf>,
 
@@ -1257,6 +1307,10 @@ pub enum Command {
         /// Which findings affect the audit verdict: `new-only` (default, fail
         /// only on findings introduced by this change) or `all` (fail on every
         /// finding in changed files and skip base-snapshot comparison).
+        ///
+        /// With `new-only`, fallow also checks unused files and unused exports
+        /// outside the changed files. Such a finding gates only when the base
+        /// does not report it.
         #[arg(long, value_enum, help_heading = "Gates")]
         gate: Option<AuditGateArg>,
 
@@ -1367,9 +1421,9 @@ pub enum Command {
         #[arg(long, help_heading = "Review")]
         show_cleared: bool,
 
-        /// Expand deprioritized files in the human walkthrough focus map. JSON
-        /// output always includes the `deprioritized` list. Applies only with
-        /// `--walkthrough`.
+        /// Expand deprioritized files in the human focus map of the review
+        /// brief (`--brief` or `fallow review`). JSON output always includes
+        /// the `deprioritized` list.
         #[arg(long, help_heading = "Review")]
         show_deprioritized: bool,
 
@@ -1473,9 +1527,18 @@ pub enum Command {
         /// scopes output to matching anchors or trace hops.
         #[arg(long, value_name = "PATH")]
         file: Vec<std::path::PathBuf>,
-        /// Opt-in regression gate: exit with code 8 only if the change
-        /// introduces a new security-sink candidate on changed lines. Requires
-        /// a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`).
+        /// Opt-in regression gate: exit with code 8 when the change adds a
+        /// security-sink candidate (`new`) or makes one reachable from an entry
+        /// point (`newly-reachable`).
+        ///
+        /// `new` needs a diff source (`--changed-since`, `--diff-file`, or
+        /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
+        /// compares with the base tree of `--changed-since <ref>`; a diff-only
+        /// input exits with code 2.
+        ///
+        /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
+        /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
+        /// SARIF output holds the verdict in `run.properties.fallowGate`.
         #[arg(long, value_name = "MODE")]
         gate: Option<security::SecurityGateArg>,
         /// Include the attack-surface inventory in JSON output.

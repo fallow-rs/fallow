@@ -597,6 +597,7 @@ where
         token_count: group.token_count,
         line_count: group.line_count,
         similarity: group.similarity,
+        location: group.location,
         instances,
     }
 }

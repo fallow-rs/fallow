@@ -1094,6 +1094,14 @@ export type NodeModulesState = ("present" | "missing")
  */
 export type DupesSectionSchemaVersion = 10
 /**
+ * Where the instances of a clone group are.
+ *
+ * A test file is a file that a built-in test pattern (`** /*.test.*`,
+ * `** /*.spec.*`, `** /__tests__/**`, `** /test/**` and others) or a
+ * `duplicates.tests.patterns` glob matches.
+ */
+export type CloneLocation = ("source" | "test" | "mixed")
+/**
  * Discriminant for [`CloneGroupAction::kind`]. Mirrors the action types
  * emitted by the legacy `build_clone_group_actions` walker.
  */
@@ -8812,6 +8820,7 @@ line_count: number
  * groups omit this field.
  */
 similarity?: number
+location?: CloneLocation
 /**
  * Stable content fingerprint, usually `dup:<8hex>` and widened on rare
  * report collisions. Addressable via `fallow dupes --trace dup:<fp>` (and
@@ -9134,6 +9143,11 @@ duplication_percentage: number
  * This counter covers only the minimum-occurrence filter.
  */
 clone_groups_below_min_occurrences?: number
+/**
+ * Number of `test` clone groups hidden by `duplicates.tests.minTokens` or
+ * `duplicates.tests.minLines`. Absent (or `0`) when nothing was hidden.
+ */
+clone_groups_below_test_minimum?: number
 /**
  * Number of clone groups hidden by `duplicates.ignoredClones`.
  */
@@ -16858,6 +16872,7 @@ line_count: number
  * Lowest all-pairs similarity for a near-miss clone group.
  */
 similarity?: number
+location: CloneLocation
 /**
  * Each instance carries its own `owner` field alongside the standard
  * CloneInstance shape.

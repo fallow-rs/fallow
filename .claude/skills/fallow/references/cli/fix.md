@@ -7,9 +7,9 @@ Auto-removes unused exports, dependencies, enum members, and pnpm catalog entrie
 <!-- generated:flags:fix:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--dry-run` | `bool` | `false` | Show what would be removed without modifying files. For `add-to-config` actions, prints a unified-diff preview of the proposed config write; JSON mode includes the diff under a `proposed_diff` field on the fix entry. |
-| `--yes` | `bool` | `false` | Skip confirmation prompt (**required** in non-TTY) |
-| `--no-create-config` | `bool` | `false` | Refuse to create a new `.fallowrc.json` when none exists. The duplicate-export config-add path is skipped with `skip_reason: "no_create_config"`; source-file edits proceed normally. Use in pre-commit hooks, CI bots, and `fallow watch` where silently materialising a new top-level file would surprise the user. |
+| `--dry-run` | `bool` | `false` | Preview planned edits without modifying files. For a fix that adds a config rule, the preview shows a unified diff of the config file. In JSON output, the fix entry holds this diff in `proposed_diff`. |
+| `--yes` | `bool` | `false` | Skip the confirmation prompt (required in non-TTY environments such as CI or coding agents) |
+| `--no-create-config` | `bool` | `false` | Do not create a new config file if none exists. Recommended for pre-commit hooks, CI bots, and `fallow watch`. Source-file edits still apply. When no config file exists, fallow skips the duplicate-export config rules and gives a `skip_reason`. An existing config file still gets the rules. |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md).
 <!-- generated:flags:fix:end -->

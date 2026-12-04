@@ -1940,6 +1940,30 @@ code-duplication` suppress clones in a range of lines (issue #4706).
   the marker semantics needs a `DUPES_CACHE_VERSION` bump. `ModuleInfo`
   carries the problems for the inventory, which `CACHE_VERSION` covers.
 
+## Clone group location
+
+`duplication_detector::location` sets `CloneGroup::location` after the line
+suppressions and before the `ignoredClones` filter (issue #5249). A file is a
+test file when `fallow_core::discover::test_file_patterns()` or a
+`duplicates.tests.patterns` glob matches its root-relative path. The detector
+does not read the plugin test patterns: plugin detection costs about as much
+as the duplication pass, and `fallow dupes` does not run it.
+
+- After the `ignoredClones` filter, `apply_test_minimums` drops each `test`
+  group below `duplicates.tests.minTokens` or `duplicates.tests.minLines`, and
+  the stats are computed again. A `mixed` group keeps the global minimums.
+- `stats.clone_groups_below_test_minimum` counts the dropped groups, and
+  human output prints a note.
+- A test minimum at or below the global minimum has no effect: the detector
+  does not find groups below `minTokens` and `minLines`.
+- `DUPES_DEFAULT_IGNORES` removes `*.test.*`, `*.spec.*`, `__tests__` and
+  `__mocks__` files before detection. With the defaults on, a `test` group
+  comes from the other test patterns or from `duplicates.tests.patterns`.
+- A file outside the root is never a test file, so a `test` directory above
+  the root does not tag a group.
+- The token cache does not store the location, so a change of
+  `duplicates.tests` needs no `DUPES_CACHE_VERSION` bump.
+
 ## Stale clone suppressions
 
 `fallow dupes` reports a `code-duplication` marker that hides no clone in

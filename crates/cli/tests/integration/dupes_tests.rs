@@ -2395,3 +2395,173 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     let opted_out = parse_json(&run_fallow_in_root("dupes", dir.path(), &opt_out_args));
     assert_eq!(clone_group_files(&opted_out), vec![real, linked]);
 }
+
+/// Write three clone groups: `source`, `test` (one instance matches only
+/// the `duplicates.tests.patterns` glob) and `mixed`.
+fn write_location_fixture(root: &Path) {
+    let block = |name: &str, factor: u32| {
+        format!(
+            "export function {name}(input: number[]): number {{\n  let total = {factor};\n  for (const item of input) {{\n    if (item > {factor}) {{\n      total += item * {factor};\n    }} else {{\n      total -= item;\n    }}\n  }}\n  return total;\n}}\n"
+        )
+    };
+    let files = [
+        ("src/a.ts", block("sourceSum", 2)),
+        ("src/b.ts", block("sourceSum", 2)),
+        ("test/drop.ts", block("propSum", 3)),
+        ("src/drop.test-prop.ts", block("propSum", 3)),
+        ("src/c.ts", block("mixedSum", 4)),
+        ("tests/c.ts", block("mixedSum", 4)),
+    ];
+    for (path, source) in &files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+}
+
+fn write_tests_config(root: &Path, tests: &serde_json::Value) {
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        serde_json::json!({ "duplicates": { "tests": tests } }).to_string(),
+    )
+    .unwrap();
+}
+
+const fn location_args(format: &'static str) -> [&'static str; 8] {
+    [
+        "--min-tokens",
+        "20",
+        "--min-lines",
+        "3",
+        "--format",
+        format,
+        "--quiet",
+        "--no-cache",
+    ]
+}
+
+/// `(first instance file, location)` of each clone group, sorted.
+fn clone_group_locations(json: &serde_json::Value) -> Vec<(String, String)> {
+    let mut locations = json["clone_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            let first = group["instances"][0]["file"].as_str().unwrap().to_owned();
+            (first, group["location"].as_str().unwrap().to_owned())
+        })
+        .collect::<Vec<_>>();
+    locations.sort();
+    locations
+}
+
+fn pair(file: &str, location: &str) -> (String, String) {
+    (file.to_owned(), location.to_owned())
+}
+
+/// Each clone group has a `location` in JSON, SARIF and compact output
+/// (issue #5249).
+#[test]
+fn dupes_tag_clone_group_location() {
+    let dir = tempdir().expect("temp dir");
+    let root = dir.path();
+    write_location_fixture(root);
+    write_tests_config(
+        root,
+        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
+    );
+
+    let json = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+    assert_eq!(
+        clone_group_locations(&json),
+        [
+            pair("src/a.ts", "source"),
+            pair("src/c.ts", "mixed"),
+            pair("src/drop.test-prop.ts", "test"),
+        ]
+    );
+
+    let sarif = parse_json(&run_fallow_in_root("dupes", root, &location_args("sarif")));
+    let sarif_locations = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["ruleId"] == "fallow/code-duplication")
+        .map(|result| {
+            result["properties"]["location"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        sarif_locations.into_iter().collect::<Vec<_>>(),
+        ["mixed", "source", "test"]
+    );
+
+    let compact = run_fallow_in_root("dupes", root, &location_args("compact"));
+    assert!(
+        compact
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("code-duplication:test/drop.ts:")
+                && line.ends_with(",location=test")),
+        "compact output labels the test group: {}",
+        compact.stdout
+    );
+    assert!(
+        compact
+            .stdout
+            .lines()
+            .filter(|line| line.starts_with("code-duplication:src/a.ts:"))
+            .all(|line| !line.contains("location=")),
+        "compact output leaves a source group unlabeled: {}",
+        compact.stdout
+    );
+}
+
+/// `duplicates.tests.minTokens` drops only the small `test` groups, and the
+/// stats leave them out (issue #5249).
+#[test]
+fn dupes_test_minimum_drops_only_test_groups() {
+    let dir = tempdir().expect("temp dir");
+    let root = dir.path();
+    write_location_fixture(root);
+    write_tests_config(
+        root,
+        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
+    );
+    let before = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+
+    write_tests_config(
+        root,
+        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"], "minTokens": 1000 }),
+    );
+    let raised = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+    assert_eq!(
+        clone_group_locations(&raised),
+        [pair("src/a.ts", "source"), pair("src/c.ts", "mixed")],
+        "the test minimum drops only the test group"
+    );
+    assert_eq!(raised["stats"]["clone_groups"], 2);
+    assert_eq!(raised["stats"]["clone_groups_below_test_minimum"], 1);
+    assert!(before["stats"]["clone_groups_below_test_minimum"].is_null());
+    assert!(
+        raised["stats"]["duplicated_lines"].as_u64().unwrap()
+            < before["stats"]["duplicated_lines"].as_u64().unwrap(),
+        "the dropped test group leaves the stats"
+    );
+
+    let human = run_fallow_in_root(
+        "dupes",
+        root,
+        &["--min-tokens", "20", "--min-lines", "3", "--no-cache"],
+    );
+    assert!(
+        human
+            .stderr
+            .contains("note: hid 1 test clone group below the test minimum"),
+        "human output names the hidden test group: {}",
+        human.stderr
+    );
+}

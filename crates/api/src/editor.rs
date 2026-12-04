@@ -907,6 +907,8 @@ impl EditorAnalysisOutput {
         self.duplication.stats.duplicated_tokens += source.stats.duplicated_tokens;
         self.duplication.stats.clone_groups_below_min_occurrences +=
             source.stats.clone_groups_below_min_occurrences;
+        self.duplication.stats.clone_groups_below_test_minimum +=
+            source.stats.clone_groups_below_test_minimum;
         self.duplication.stats.clone_groups_ignored += source.stats.clone_groups_ignored;
         self.duplication.stats.near_candidates_skipped += source.stats.near_candidates_skipped;
         self.duplication.stats.duplication_percentage = if self.duplication.stats.total_lines > 0 {

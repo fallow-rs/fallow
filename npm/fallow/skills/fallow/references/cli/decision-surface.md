@@ -10,7 +10,7 @@ fallow decision-surface --base main --format json --quiet
 <!-- generated:flags:decision-surface:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--max-decisions` | `string` | `4` | Cap on the number of surfaced decisions (the working-memory limit). Default 4; clamped to the 3-5 band (4 plus or minus 1) |
+| `--max-decisions` | `string` | `4` | Maximum number of decisions to report (default: 4; clamped to 3..=5) |
 
 Common global flags for this command: [`--changed-since`](global-flags.md), [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--workspace`](global-flags.md), [`--root`](global-flags.md), [`--config`](global-flags.md).
 <!-- generated:flags:decision-surface:end -->

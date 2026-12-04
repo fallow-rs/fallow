@@ -1458,6 +1458,9 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::discover::HiddenDirMatch",
         "fallow_core::discover::discover_files_and_config_candidates",
         "fallow_core::discover::discover_files_config_candidates_and_diagnostics",
+        // The duplication location tag reads the test patterns that the
+        // fallow-core analyzers use, so both call the same files tests.
+        "fallow_core::discover::test_file_patterns",
         // Entry-point discovery has one implementation, in fallow-core.
         "fallow_core::discover::discover_entry_points",
         "fallow_core::discover::discover_plugin_entry_points",
@@ -1478,11 +1481,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
     ];
 
     for line in core_backend.lines() {
-        if !line.contains("fallow_core::") {
-            continue;
-        }
         assert!(
-            allowed.iter().any(|allowed| line.contains(allowed)),
+            !line.contains("fallow_core::") || allowed.iter().any(|allowed| line.contains(allowed)),
             "unexpected fallow-core adapter dependency in core_backend.rs: {line}"
         );
     }

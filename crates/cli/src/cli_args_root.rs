@@ -321,6 +321,9 @@ pub struct Cli {
     pub no_production: bool,
 
     /// Run dead-code analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence
+    /// over `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-dead-code",
@@ -329,6 +332,9 @@ pub struct Cli {
     pub production_dead_code: bool,
 
     /// Run health analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over
+    /// `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-health",
@@ -337,6 +343,9 @@ pub struct Cli {
     pub production_health: bool,
 
     /// Run duplication analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over
+    /// `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-dupes",
@@ -357,10 +366,17 @@ pub struct Cli {
 
     /// Scope output to workspaces changed since the given git ref. Requires Git
     /// and conflicts with `--workspace`.
+    ///
+    /// A ref that Git cannot resolve is an error (exit code 2).
     #[arg(long, global = true, value_name = "REF", help_heading = "Scope")]
     pub changed_workspaces: Option<String>,
 
-    /// Group output by owner or directory.
+    /// Group output by CODEOWNERS owner (`owner`), first path component
+    /// (`directory`), workspace package (`package`), or GitLab CODEOWNERS
+    /// section (`section`).
+    ///
+    /// Aliases: `team` and `codeowner` for `owner`, `workspace` and `pkg` for
+    /// `package`, `gl-section` for `section`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub group_by: Option<GroupBy>,
 
@@ -380,6 +396,9 @@ pub struct Cli {
     pub group: Option<Vec<String>>,
 
     /// Include metric definitions and rule descriptions in the output.
+    ///
+    /// JSON output adds the definitions under `_meta`. Human output prints a
+    /// `Description:` line under each section header.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub explain: bool,
 
@@ -543,6 +562,9 @@ pub struct Cli {
     pub tolerance: String,
 
     /// Path to the regression baseline file.
+    ///
+    /// Without this flag, fallow uses `regression.baseline` from the config
+    /// file.
     #[arg(
         hide_short_help = true,
         long,
@@ -565,10 +587,18 @@ pub struct Cli {
     pub save_regression_baseline: Option<Option<String>>,
 
     /// Run only the specified analyses in bare combined mode (comma-separated).
+    ///
+    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// `--only architecture` runs the dead-code analysis and reports only
+    /// import cycles, boundary violations and policy violations.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
+    ///
+    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// `--skip architecture` removes import cycles, boundary violations and
+    /// policy violations from the dead-code section.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 
@@ -685,6 +715,9 @@ pub struct Cli {
     pub score: bool,
 
     /// Compare current health metrics against the most recent saved snapshot.
+    ///
+    /// Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a
+    /// snapshot, fallow prints a note to stderr and the run continues.
     #[arg(hide_short_help = true, long, help_heading = "Health")]
     pub trend: bool,
 

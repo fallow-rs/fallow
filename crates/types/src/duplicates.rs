@@ -52,7 +52,7 @@ pub struct CloneInstance {
 
 /// A group of code clones -- the same (or normalized-equivalent) code appearing
 /// in multiple places.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloneGroup {
     /// All instances where this duplicated code appears.
@@ -66,6 +66,56 @@ pub struct CloneGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub similarity: Option<f64>,
+    /// Where the instances of the group are: `source` when no instance is in
+    /// a test file, `test` when every instance is in a test file, and `mixed`
+    /// when the group has instances of both kinds.
+    #[serde(default)]
+    pub location: CloneLocation,
+}
+
+/// Where the instances of a clone group are.
+///
+/// A test file is a file that a built-in test pattern (`**/*.test.*`,
+/// `**/*.spec.*`, `**/__tests__/**`, `**/test/**` and others) or a
+/// `duplicates.tests.patterns` glob matches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CloneLocation {
+    /// No instance is in a test file.
+    #[default]
+    Source,
+    /// Every instance is in a test file.
+    Test,
+    /// The group has instances in test files and in other files.
+    Mixed,
+}
+
+impl CloneLocation {
+    /// The location of a group whose instances have these test-file states.
+    #[must_use]
+    pub fn from_test_states(mut is_test: impl Iterator<Item = bool>) -> Self {
+        let Some(first) = is_test.next() else {
+            return Self::Source;
+        };
+        if is_test.any(|state| state != first) {
+            Self::Mixed
+        } else if first {
+            Self::Test
+        } else {
+            Self::Source
+        }
+    }
+
+    /// The JSON name of the location.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Test => "test",
+            Self::Mixed => "mixed",
+        }
+    }
 }
 
 /// Whether a clone group is exact or a near-miss match.
@@ -721,6 +771,10 @@ pub struct DuplicationStats {
     /// This counter covers only the minimum-occurrence filter.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub clone_groups_below_min_occurrences: usize,
+    /// Number of `test` clone groups hidden by `duplicates.tests.minTokens` or
+    /// `duplicates.tests.minLines`. Absent (or `0`) when nothing was hidden.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub clone_groups_below_test_minimum: usize,
     /// Number of clone groups hidden by `duplicates.ignoredClones`.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub clone_groups_ignored: usize,
@@ -771,7 +825,36 @@ mod tests {
             token_count,
             line_count,
             similarity: None,
+            location: CloneLocation::Source,
         }
+    }
+
+    #[test]
+    fn clone_location_follows_the_test_states_of_the_instances() {
+        assert_eq!(
+            CloneLocation::from_test_states([false, false].into_iter()),
+            CloneLocation::Source
+        );
+        assert_eq!(
+            CloneLocation::from_test_states([true, true].into_iter()),
+            CloneLocation::Test
+        );
+        assert_eq!(
+            CloneLocation::from_test_states([false, true].into_iter()),
+            CloneLocation::Mixed
+        );
+        assert_eq!(
+            CloneLocation::from_test_states([true, false, true].into_iter()),
+            CloneLocation::Mixed
+        );
+        assert_eq!(
+            CloneLocation::from_test_states(std::iter::empty()),
+            CloneLocation::Source
+        );
+        assert_eq!(
+            serde_json::to_value(CloneLocation::Mixed).unwrap(),
+            serde_json::json!("mixed")
+        );
     }
 
     #[test]

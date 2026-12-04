@@ -37,6 +37,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       ],
       "token_count": 25,
       "line_count": 11,
+      "location": "source",
       "fingerprint": "dup:77dc5951",
       "spread": 2,
       "actions": [
@@ -81,6 +82,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       ],
       "token_count": 18,
       "line_count": 8,
+      "location": "source",
       "fingerprint": "dup:58a0b88d",
       "spread": 0,
       "actions": [
@@ -151,6 +153,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
           "primary_owner": "lib",
           "token_count": 18,
           "line_count": 8,
+          "location": "source",
           "instances": [
             {
               "file": "lib/x.ts",
@@ -216,6 +219,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
           "primary_owner": "src",
           "token_count": 25,
           "line_count": 11,
+          "location": "source",
           "instances": [
             {
               "file": "src/a.ts",

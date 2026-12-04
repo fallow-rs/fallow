@@ -2736,13 +2736,12 @@ mod tests {
             ],
             token_count: 10,
             line_count: 3,
-            similarity: None,
+            ..Default::default()
         };
         let near = fallow_engine::duplicates::CloneGroup {
             instances: vec![clone_instance("/repo/src/a.ts", 7, 9)],
-            token_count: 10,
-            line_count: 3,
             similarity: Some(0.9),
+            ..exact
         };
         let report = fallow_engine::duplicates::DuplicationReport {
             clone_groups: vec![exact, near],

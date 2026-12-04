@@ -161,6 +161,7 @@ proptest! {
                 token_count: 10,
                 line_count: 1,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             ..DuplicationReport::default()
         };

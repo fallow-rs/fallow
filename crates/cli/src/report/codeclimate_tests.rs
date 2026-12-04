@@ -2332,6 +2332,7 @@ fn duplication_codeclimate_one_issue_per_instance() {
             token_count: 20,
             line_count: 10,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }],
         clone_families: vec![],
         mirrored_directories: vec![],
@@ -2380,6 +2381,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 5,
                 line_count: 8,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             },
             CloneGroup {
                 instances: vec![CloneInstance {
@@ -2395,6 +2397,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 3,
                 line_count: 6,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             },
         ],
         clone_families: vec![],
@@ -2500,6 +2503,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             token_count: 5,
             line_count: 4,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }],
         clone_families: vec![],
         mirrored_directories: vec![],
