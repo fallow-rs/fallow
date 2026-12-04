@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use super::default_index::{apply_default_fallback, files_are_sorted, files_below};
+use super::default_index::{PackageFiles, apply_default_fallback};
 use super::{
     project_read,
     source_probe::{
@@ -975,14 +975,14 @@ pub fn discover_entry_points(
         .iter()
         .map(|(ws, pkg)| (ws.root.as_path(), pkg))
         .collect();
-    let sorted = files_are_sorted(files);
+    let package_files = PackageFiles::new(files);
     let workspace_discovery: Vec<EntryPointDiscovery> = workspaces
         .par_iter()
         .map(|ws| {
             discover_workspace_package_entry_points(
                 &ws.root,
                 files,
-                sorted.then(|| files_below(files, &ws.root)),
+                Some(&package_files),
                 pkg_by_root.get(ws.root.as_path()).copied(),
                 IgnoredCommandEntries::new(&config.ignore_command_entries),
                 script_workspaces,
@@ -1103,7 +1103,7 @@ fn collect_nested_package_entries(
 pub fn discover_workspace_package_entry_points(
     ws_root: &Path,
     all_files: &[DiscoveredFile],
-    files_below_root: Option<&[DiscoveredFile]>,
+    package_files: Option<&PackageFiles<'_>>,
     pkg: Option<&PackageJson>,
     ignored: IgnoredCommandEntries<'_>,
     workspaces: ScriptWorkspaces<'_>,
@@ -1155,7 +1155,7 @@ pub fn discover_workspace_package_entry_points(
 
     if discovery.entries.is_empty() {
         discovery.entries = apply_default_fallback(
-            files_below_root.unwrap_or(all_files),
+            package_files.map_or(all_files, |files| files.below(ws_root)),
             ws_root,
             Some(ws_root),
         );

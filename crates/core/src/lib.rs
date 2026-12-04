@@ -1977,7 +1977,7 @@ fn discover_all_entry_points(
         .iter()
         .map(|(ws, pkg)| (ws.root.clone(), pkg))
         .collect();
-    let sorted = discover::files_are_sorted(input.files);
+    let package_files = discover::PackageFiles::new(input.files);
     let workspace_discovery: Vec<discover::EntryPointDiscovery> = input
         .workspaces
         .par_iter()
@@ -1986,7 +1986,7 @@ fn discover_all_entry_points(
             discover::discover_workspace_package_entry_points(
                 &ws.root,
                 input.files,
-                sorted.then(|| discover::files_below(input.files, &ws.root)),
+                Some(&package_files),
                 pkg,
                 scripts::IgnoredCommandEntries::new(&input.config.ignore_command_entries),
                 script_workspaces,

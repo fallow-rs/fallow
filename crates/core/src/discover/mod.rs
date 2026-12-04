@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
 
-pub(crate) use default_index::{files_are_sorted, files_below};
+pub(crate) use default_index::PackageFiles;
 pub use entry_points::{
     CategorizedEntryPoints, discover_entry_points, discover_plugin_entry_points,
 };

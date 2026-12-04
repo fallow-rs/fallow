@@ -27,9 +27,37 @@ pub fn default_index_matchers() -> &'static globset::GlobSet {
     })
 }
 
+/// The discovered files, for the default index fallback of many workspace
+/// packages. The order check runs once, and only when a package needs the
+/// fallback, because most packages declare an entry and need no file list.
+pub struct PackageFiles<'a> {
+    files: &'a [DiscoveredFile],
+    sorted: std::sync::OnceLock<bool>,
+}
+
+impl<'a> PackageFiles<'a> {
+    #[must_use]
+    pub const fn new(files: &'a [DiscoveredFile]) -> Self {
+        Self {
+            files,
+            sorted: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The files below `dir`, or all files when they are not in path order.
+    #[must_use]
+    pub fn below(&self, dir: &Path) -> &'a [DiscoveredFile] {
+        if *self.sorted.get_or_init(|| files_are_sorted(self.files)) {
+            files_below(self.files, dir)
+        } else {
+            self.files
+        }
+    }
+}
+
 /// Whether `files` is in path order, as discovery gives it.
 #[must_use]
-pub fn files_are_sorted(files: &[DiscoveredFile]) -> bool {
+fn files_are_sorted(files: &[DiscoveredFile]) -> bool {
     files.is_sorted_by(|a, b| a.path <= b.path)
 }
 
@@ -37,7 +65,7 @@ pub fn files_are_sorted(files: &[DiscoveredFile]) -> bool {
 /// [`files_are_sorted`]). Path order compares paths component by component,
 /// so the files below one directory form one run.
 #[must_use]
-pub fn files_below<'a>(files: &'a [DiscoveredFile], dir: &Path) -> &'a [DiscoveredFile] {
+fn files_below<'a>(files: &'a [DiscoveredFile], dir: &Path) -> &'a [DiscoveredFile] {
     let start = files.partition_point(|file| file.path.as_path() < dir);
     let len = files[start..].partition_point(|file| file.path.starts_with(dir));
     &files[start..start + len]
