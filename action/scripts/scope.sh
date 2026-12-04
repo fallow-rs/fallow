@@ -23,7 +23,7 @@
 #
 # Env: INPUT_ROOT, INPUT_CHANGED_SINCE, INPUT_AUTO_CHANGED_SINCE,
 # INPUT_DIFF_FILE (or FALLOW_DIFF_FILE), INPUT_ARTIFACTS_DIR, INPUT_COMMAND,
-# INPUT_BASELINE, INPUT_CONFIG, PR_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO,
+# INPUT_BASELINE, INPUT_SAVE_BASELINE, INPUT_ARGS, INPUT_CONFIG, PR_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO,
 # GH_TOKEN, GITHUB_WORKSPACE.
 
 # Replay a captured stderr file into the step log as ::debug:: lines, then
@@ -64,12 +64,90 @@ fallow_scope_validate_artifacts_dir() {
   fi
 }
 
+# The `baselines` section of the config, as `fallow config` prints it. The CLI
+# reads these paths without a flag, so a job whose config names a baseline
+# loads it although no baseline input is set. Read once per process.
+#
+# Returns 1 when `fallow config` fails, for example on an older binary that
+# rejects the `baselines` key. CONFIG_BASELINES_ERROR then holds its message.
+# The token is removed because the command needs no network.
+CONFIG_BASELINES_STATE=""
+CONFIG_BASELINES_JSON=""
+CONFIG_BASELINES_ERROR=""
+load_config_baselines() {
+  case "$CONFIG_BASELINES_STATE" in
+    ok) return 0 ;;
+    failed) return 1 ;;
+  esac
+  local -a cmd=(fallow config --root "${INPUT_ROOT:-.}")
+  [ -n "${INPUT_CONFIG:-}" ] && cmd+=(--config "$INPUT_CONFIG")
+  local out status
+  out=$(env -u GH_TOKEN -u GITHUB_TOKEN "${cmd[@]}" 2>/dev/null)
+  status=$?
+  if [ "$status" -eq 0 ] && printf '%s' "$out" | jq -e 'type == "object" and (.error != true)' >/dev/null 2>&1; then
+    CONFIG_BASELINES_JSON=$(printf '%s' "$out" | jq -c '.baselines // {} | if type == "object" then . else {} end')
+    CONFIG_BASELINES_STATE=ok
+    return 0
+  fi
+  # The message reaches a workflow command, so control characters go.
+  CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177')
+  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
+  CONFIG_BASELINES_STATE=failed
+  return 1
+}
+
+# True when the `args` input passes the flag `--<name>`, alone or with `=`.
+# The analysis splits `args` on spaces and tabs, so both separate a flag.
+args_have_flag() {
+  printf ' %s' "${INPUT_ARGS:-}" | grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)"
+}
+
+# Print each value that the `args` input gives the flag `--<name>`, one per
+# line, from `--<name> value` and `--<name>=value`.
+args_flag_values() {
+  local name=$1 prev="" word
+  local -a words=()
+  read -ra words <<< "${INPUT_ARGS:-}"
+  for word in ${words[@]+"${words[@]}"}; do
+    [ "$prev" = "--${name}" ] && printf '%s\n' "$word"
+    case "$word" in
+      "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
+    esac
+    prev=$word
+  done
+}
+
+# Print the path that the config names for one baseline key (`deadCode`,
+# `health` or `dupes`), when the run reads it. The CLI reads no config
+# baseline under `--no-baseline`, or for a baseline that the run saves. A
+# second argument "saves" marks that the run saves this baseline. Prints
+# nothing when the config cannot be read: the run itself reports that error.
+# Call load_config_baselines in the calling shell first: a command
+# substitution runs this function in a subshell, which keeps no state.
+config_baseline_for_run() {
+  local key=$1 saves=${2:-}
+  [ "$saves" = "saves" ] && return 0
+  args_have_flag no-baseline && return 0
+  load_config_baselines || return 0
+  printf '%s' "$CONFIG_BASELINES_JSON" | jq -r --arg key "$key" '.[$key] // empty | strings'
+}
+
+# True when the run saves the baseline that `--baseline` reads.
+run_saves_baseline() {
+  [ -n "${INPUT_SAVE_BASELINE:-}" ] || args_have_flag save-baseline
+}
+
 is_dead_code_baseline_command() {
-  [ -n "${INPUT_BASELINE:-}" ] || return 1
   case "${INPUT_COMMAND:-}" in
-    ""|dead-code|check|architecture) return 0 ;;
+    ""|dead-code|check|architecture) ;;
     *) return 1 ;;
   esac
+  [ -n "${INPUT_BASELINE:-}" ] && return 0
+  args_have_flag baseline && return 0
+  local saves=""
+  run_saves_baseline && saves=saves
+  load_config_baselines || true
+  [ -n "$(config_baseline_for_run deadCode "$saves")" ]
 }
 
 repo_relative_root() {
@@ -434,21 +512,23 @@ fallow_scope_main() {
     fi
   fi
 
-  if is_dead_code_baseline_command \
-      && printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
+  # The config change is checked first, so `fallow config` runs only when a
+  # config file changed.
+  CONFIG_SCOPE_TRIGGER=""
+  if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
     CONFIG_SCOPE_TRIGGER=$(find_changed_fallow_config "$_CHANGED_JSON" || true)
-    if [ -n "$CONFIG_SCOPE_TRIGGER" ]; then
-      if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
-        if [ "$USER_DIFF_FILE" = "true" ]; then
-          echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed, so auto changed-since scoping is disabled for dead-code baseline comparison. The explicit diff file remains active and may still hide baseline drift until an unscoped run." >&2
-        else
-          echo "::warning::fallow: dead-code baseline comparison is running unscoped because '${CONFIG_SCOPE_TRIGGER}' changed. Fallow config can change baseline membership; downstream PR filtering is disabled for this run." >&2
-        fi
-        INPUT_CHANGED_SINCE=""
-        rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
+  fi
+  if [ -n "$CONFIG_SCOPE_TRIGGER" ] && is_dead_code_baseline_command; then
+    if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
+      if [ "$USER_DIFF_FILE" = "true" ]; then
+        echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed, so auto changed-since scoping is disabled for dead-code baseline comparison. The explicit diff file remains active and may still hide baseline drift until an unscoped run." >&2
       else
-        echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed while dead-code baseline comparison is explicitly scoped. Fallow config can change baseline membership, so baseline drift may stay hidden until an unscoped run." >&2
+        echo "::warning::fallow: dead-code baseline comparison is running unscoped because '${CONFIG_SCOPE_TRIGGER}' changed. Fallow config can change baseline membership; downstream PR filtering is disabled for this run." >&2
       fi
+      INPUT_CHANGED_SINCE=""
+      rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
+    else
+      echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed while dead-code baseline comparison is explicitly scoped. Fallow config can change baseline membership, so baseline drift may stay hidden until an unscoped run." >&2
     fi
   fi
 
