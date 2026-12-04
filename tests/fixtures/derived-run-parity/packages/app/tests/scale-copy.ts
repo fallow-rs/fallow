@@ -1,0 +1,42 @@
+import { scaleA } from '../src/scale-a';
+
+export function scaleCopy(input: number): number {
+  let total = input;
+  total = total * 2 + 1;
+  total = total * 3 + 4;
+  total = total * 4 + 7;
+  total = total * 5 + 10;
+  total = total * 6 + 13;
+  total = total * 7 + 16;
+  total = total * 8 + 19;
+  total = total * 9 + 22;
+  total = total * 10 + 25;
+  total = total * 11 + 28;
+  total = total * 12 + 31;
+  total = total * 13 + 34;
+  total = total * 14 + 37;
+  total = total * 15 + 40;
+  total = total * 16 + 43;
+  total = total * 17 + 46;
+  total = total * 18 + 49;
+  total = total * 19 + 52;
+  total = total * 20 + 55;
+  total = total * 21 + 58;
+  total = total * 22 + 61;
+  total = total * 23 + 64;
+  total = total * 24 + 67;
+  total = total * 25 + 70;
+  total = total * 26 + 73;
+  total = total * 27 + 76;
+  total = total * 28 + 79;
+  total = total * 29 + 82;
+  total = total * 30 + 85;
+  total = total * 31 + 88;
+  total = total * 32 + 91;
+  total = total * 33 + 94;
+  total = total * 34 + 97;
+  total = total * 35 + 100;
+  total = total * 36 + 103;
+  total = total * 37 + 106;
+  return total;
+}

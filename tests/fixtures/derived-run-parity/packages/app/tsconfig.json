@@ -1,0 +1,1 @@
+{ "extends": "@derived/tsconfig/base.json", "compilerOptions": { "baseUrl": "." } }
