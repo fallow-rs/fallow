@@ -190,3 +190,29 @@ fn a_dot_server_module_stays_a_sink_through_a_re_export_and_an_import_call() {
         );
     }
 }
+
+/// The intermediate hop of a re-export from a `.server` module names the
+/// `export ... from` line. A `--gate new` run matches a candidate to the
+/// changed lines by this hop, so line 1 hides a re-export that a change
+/// appends to an existing module.
+#[test]
+fn the_intermediate_hop_of_a_dot_server_re_export_names_the_re_export_line() {
+    let results = analyze_fixture();
+    for route in ["reexport-server-module-late", "reexport-star-server-module"] {
+        let findings = server_only_on(&results, route);
+        assert_eq!(
+            findings.len(),
+            1,
+            "{route}: {:#?}",
+            results.security_findings
+        );
+        let trace = &findings[0].trace;
+        assert_eq!(trace.len(), 3, "{route}: {trace:#?}");
+        let hop = &trace[1];
+        assert!(
+            normalized(&hop.path).ends_with(&format!("app/utils/{route}.ts")),
+            "{route}: {hop:#?}"
+        );
+        assert_eq!(hop.line, 5, "{route}: {hop:#?}");
+    }
+}
