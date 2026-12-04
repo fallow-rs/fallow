@@ -328,11 +328,30 @@ test("an envelope the gate cannot identify fails instead of passing unchecked", 
   assert.equal(rewriteSchemaVersions(source, resolve), source);
 });
 
-test("a verdict document without kind matches its input definition", () => {
-  const source = '```json\n{ "schema_version": "1", "verdicts": [] }\n```\n';
-  const [site] = findSchemaVersions(source);
+test("a document without kind needs a schema pin on its fence", () => {
+  const unpinned = '```json\n{ "schema_version": "1", "verdicts": [] }\n```\n';
+  const pinned =
+    '```json schema=SimilarCodeVerdictInput\n{ "schema_version": "0", "verdicts": [] }\n```\n';
+  const unknown = '```json schema=NoSuchDefinition\n{ "schema_version": "1" }\n```\n';
 
-  assert.deepEqual(resolve(site), { ok: true, raw: '"1"' });
+  assert.equal(resolve(findSchemaVersions(unpinned)[0]).ok, false);
+  assert.deepEqual(resolve(findSchemaVersions(pinned)[0]), { ok: true, raw: '"1"' });
+  assert.equal(resolve(findSchemaVersions(unknown)[0]).ok, false);
+});
+
+test("an envelope inside an array names the array in its failure", () => {
+  const source = '```json\n{ "kind": "audit", "items": [{ "schema_version": 3 }] }\n```\n';
+  const result = resolve(findSchemaVersions(source)[0]);
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /at `\[\]`/u);
+});
+
+test("a decimal schema_version is never rewritten into a different number", () => {
+  const source = '```json\n{ "kind": "health", "schema_version": 2.5 }\n```\n';
+
+  assert.deepEqual(findSchemaVersions(source), []);
+  assert.equal(rewriteSchemaVersions(source, resolve), source);
 });
 
 test("a named format version and third-party objects are outside the schema gate", () => {

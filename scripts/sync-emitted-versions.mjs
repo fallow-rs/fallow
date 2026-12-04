@@ -15,6 +15,13 @@
  * third-party manifest example does. A dependency version nested inside a
  * fallow payload sits in its own object and is left alone.
  *
+ * Each numeric `schema_version` must equal the value that the current source
+ * emits. The gate reads it from `docs/output-schema.json`: a root object by its
+ * `kind`, and a nested section by the property that holds it. A document
+ * without `kind` names its definition on the fence:
+ * "```json schema=SimilarCodeVerdictInput". An example that the gate cannot
+ * identify fails the check.
+ *
  * Usage:
  *   node scripts/sync-emitted-versions.mjs                  rewrite to the workspace version
  *   node scripts/sync-emitted-versions.mjs --check          fail when a string is stale
@@ -79,7 +86,7 @@ const readJsonToken = (text, start) => {
     const value = readJsonString(text, start);
     return value && { raw: text.slice(start, value.end), start, end: value.end };
   }
-  const number = /^-?\d+/u.exec(text.slice(start));
+  const number = /^-?\d+(?:\.\d+)?/u.exec(text.slice(start));
   return number && { raw: number[0], start, end: start + number[0].length };
 };
 
@@ -207,6 +214,20 @@ const scanJsonExample = (text, offset) => {
   return { emitted, schemaVersions };
 };
 
+/**
+ * A fence such as "```json schema=SimilarCodeVerdictInput" names the output
+ * schema definition of an example that has no `kind`, such as a verdict file.
+ */
+const SCHEMA_PIN = /(?:^|\s)schema=([A-Za-z0-9_]+)/u;
+
+const openBlock = (fence, offset) => ({
+  definition: fence[3].match(SCHEMA_PIN)?.[1] ?? null,
+  language: fence[2].toLowerCase(),
+  lines: [],
+  marker: fence[1],
+  offset,
+});
+
 const jsonExampleBlocks = (source) => {
   const blocks = [];
   let open = null;
@@ -214,22 +235,19 @@ const jsonExampleBlocks = (source) => {
 
   const closeBlock = () => {
     if (JSON_LANGUAGES.has(open.language)) {
-      blocks.push({ offset: open.offset, text: open.lines.join("\n") });
+      blocks.push({
+        definition: open.definition,
+        offset: open.offset,
+        text: open.lines.join("\n"),
+      });
     }
     open = null;
   };
 
   for (const line of source.split("\n")) {
-    const fence = line.match(/^\s*(`{3,})\s*(\S*)/u);
+    const fence = line.match(/^\s*(`{3,})\s*(\S*)(.*)$/u);
     if (open === null) {
-      if (fence) {
-        open = {
-          language: fence[2].toLowerCase(),
-          lines: [],
-          marker: fence[1],
-          offset: offset + line.length + 1,
-        };
-      }
+      open = fence && openBlock(fence, offset + line.length + 1);
     } else if (fence && fence[2] === "" && fence[1].length >= open.marker.length) {
       closeBlock();
     } else {
@@ -282,7 +300,12 @@ const isNumericSchemaVersion = (raw) => /^(?:\d+|"\d+")$/u.test(raw);
 /** Every numeric `schema_version` in a markdown document, with its object context. */
 export const findSchemaVersions = (source) =>
   jsonExampleBlocks(source)
-    .flatMap((block) => scanJsonExample(block.text, block.offset).schemaVersions)
+    .flatMap((block) =>
+      scanJsonExample(block.text, block.offset).schemaVersions.map((entry) => ({
+        ...entry,
+        pinned: block.definition,
+      })),
+    )
     .filter((entry) => isNumericSchemaVersion(entry.raw))
     .map(({ scope, ...entry }) => {
       const path = [];
@@ -296,7 +319,8 @@ export const findSchemaVersions = (source) =>
         kind: root.kind,
         line: lineNumber(source, entry.start),
         path,
-        rootKeys: root.keys,
+        // A pin names the definition of the outermost object of the block.
+        pinned: root.parent === null && root.kind === null ? entry.pinned : null,
       };
     })
     .toSorted((left, right) => left.start - right.start);
@@ -350,14 +374,8 @@ const rootDefinitions = (schema, site) => {
       (definition) => constValue(schema, definition.properties?.kind) === site.kind,
     );
   }
-  // A document without `kind`, such as a verdict file, matches each definition
-  // that has no `kind` and whose required keys the example carries.
-  return definitions.filter(
-    (definition) =>
-      definition.properties?.schema_version &&
-      !definition.properties.kind &&
-      (definition.required ?? []).every((key) => site.rootKeys.includes(key)),
-  );
+  const pinned = site.pinned === null ? undefined : schema.definitions[site.pinned];
+  return pinned ? [pinned] : [];
 };
 
 const rustConstant = (root, { path, constant }) => {
@@ -376,8 +394,14 @@ const definitionAtPath = (schema, definition, path) =>
   );
 
 const unidentifiedReason = (site, matches) => {
-  const subject = site.kind === null ? "a document without `kind`" : `kind \`${site.kind}\``;
-  const nested = site.path.length > 0 ? ` at \`${site.path.join(".")}\`` : "";
+  const subject =
+    site.kind !== null
+      ? `kind \`${site.kind}\``
+      : site.pinned !== null
+        ? `\`schema=${site.pinned}\``
+        : "a document without `kind` or a `schema=` fence pin";
+  const segments = site.path.map((key) => key ?? "[]");
+  const nested = segments.length > 0 ? ` at \`${segments.join(".")}\`` : "";
   return matches === 0
     ? `no output schema definition matches ${subject}${nested}`
     : `${subject}${nested} matches definitions with different versions`;
@@ -591,7 +615,7 @@ const reportProblems = (result, schemaResult) => {
   }
   if (schemaResult.unidentified.length > 0) {
     console.error(
-      "give each example the `kind` that the command emits, or add the envelope to SCHEMA_CONSTANT_SOURCES",
+      "give each example the `kind` that the command emits, pin a document without `kind` with a fence such as ```json schema=<Definition>, or add the envelope to SCHEMA_CONSTANT_SOURCES",
     );
   }
   const drift = result.drift.length + schemaResult.drift.length;
