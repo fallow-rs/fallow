@@ -91,6 +91,9 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # Hashing
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 sha2 = "0.11"
+# Pure-Rust ML-DSA (FIPS 204). Release artifacts carry an ML-DSA-65 signature
+# next to the Ed25519 one.
+ml-dsa = { version = "=0.1.2", default-features = false }
 rustc-hash = "2"
 
 # HTTP

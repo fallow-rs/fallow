@@ -73,7 +73,7 @@ const GROUPS = {
     parent: "fallow",
     install: "npm install --save-dev fallow",
     verification:
-      "Before the first run, the `fallow` package checks the Ed25519 signature (`fallow.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, `fallow` does not run the binary.",
+      "Before the first run, the `fallow` package checks the Ed25519 signature (`fallow.sig`), the ML-DSA-65 signature (`fallow.mldsa65.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, `fallow` does not run the binary.",
   },
   "similar-code": {
     what: (label) =>
@@ -81,7 +81,7 @@ const GROUPS = {
     parent: "fallow-similar-code",
     install: "npm install --save-dev fallow fallow-similar-code",
     verification:
-      "Before the first run, `fallow-similar-code` checks the Ed25519 signature (`fallow-similar-code.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, it does not run the binary.",
+      "Before the first run, `fallow-similar-code` checks the Ed25519 signature (`fallow-similar-code.sig`), the ML-DSA-65 signature (`fallow-similar-code.mldsa65.sig`) and the SHA-256 digest (`fallowDigests` in `package.json`) of the binary. When a check fails, it does not run the binary.",
   },
   napi: {
     what: (label) =>

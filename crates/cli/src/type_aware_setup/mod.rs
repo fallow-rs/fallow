@@ -3,8 +3,9 @@
 //! Setup installs the signed type-aware bundle of this Fallow version into
 //! the user setup directory, for a binary that has no npm launcher. The
 //! command asks Node for its platform, gets the bundle from the GitHub
-//! release (or from `--from <file>`), checks the detached signature with the
-//! release key that this binary holds, and unpacks it into a versioned
+//! release (or from `--from <file>`), checks the detached Ed25519 and
+//! ML-DSA-65 signatures with the release keys that this binary holds, and
+//! unpacks it into a versioned
 //! directory. Discovery checks that directory after `FALLOW_TYPE_AWARE_BIN`
 //! and the sibling of the executable.
 
@@ -18,8 +19,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_api::type_aware_setup::{
-    BUNDLE_MANIFEST, BundleManifest, BundlePlatform, CleanupPlan, bundle_platform, cleanup_plan,
-    store_root, verify_bundle_signature_with_key, version_dir,
+    BUNDLE_MANIFEST, BundleManifest, BundlePlatform, CleanupPlan, DetachedSignatures,
+    MLDSA65_SIGNATURE_SUFFIX, ReleaseKeys, bundle_platform, cleanup_plan, store_root,
+    verify_bundle_signature_with_keys, version_dir,
 };
 use fallow_config::OutputFormat;
 
@@ -30,7 +32,7 @@ use crate::json_style::JsonStyle;
 const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/fallow-rs/fallow/releases/download";
 const SIGNATURE_SUFFIX: &str = ".sig";
 const MAX_BUNDLE_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_SIGNATURE_BYTES: u64 = 1024;
+const MAX_SIGNATURE_BYTES: u64 = 8 * 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 30;
 const DOWNLOAD_TIMEOUT_SECS: u64 = 600;
 /// Prefix of the temporary directory of an install that is not complete.
@@ -41,21 +43,32 @@ const PREVIOUS_PREFIX: &str = ".previous-";
 /// directories.
 const SETUP_LOCK: &str = ".setup.lock";
 
-/// Public key that checks a bundle signature: the release key, or under the
-/// `test-sidecar-key` feature the key of the public test seed `[0xAA; 32]`.
-/// `crates/cli/src/health/coverage.rs` refuses that feature in release builds.
+/// Public keys that check the bundle signatures: the release keys, or under
+/// the `test-sidecar-key` feature the keys of the public test seed
+/// `[0xAA; 32]`. `crates/cli/src/health/coverage.rs` refuses that feature in
+/// release builds.
 #[cfg(not(feature = "test-sidecar-key"))]
-fn bundle_key() -> [u8; 32] {
-    fallow_api::type_aware_setup::release_signing_key()
+fn bundle_keys() -> ReleaseKeys {
+    fallow_api::type_aware_setup::release_signing_keys()
 }
 
 #[cfg(feature = "test-sidecar-key")]
-fn bundle_key() -> [u8; 32] {
-    [
-        0xe7, 0x34, 0xea, 0x6c, 0x2b, 0x62, 0x57, 0xde, 0x72, 0x35, 0x5e, 0x47, 0x2a, 0xa0, 0x5a,
-        0x4c, 0x48, 0x7e, 0x6b, 0x46, 0x3c, 0x02, 0x9e, 0xd3, 0x06, 0xdf, 0x2f, 0x01, 0xb5, 0x63,
-        0x6b, 0x58,
-    ]
+fn bundle_keys() -> ReleaseKeys {
+    use ml_dsa::{KeyExport as _, Keypair as _};
+    let mldsa65 = ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&[0xAA; 32].into())
+        .verifying_key()
+        .to_bytes();
+    ReleaseKeys {
+        ed25519: [
+            0xe7, 0x34, 0xea, 0x6c, 0x2b, 0x62, 0x57, 0xde, 0x72, 0x35, 0x5e, 0x47, 0x2a, 0xa0,
+            0x5a, 0x4c, 0x48, 0x7e, 0x6b, 0x46, 0x3c, 0x02, 0x9e, 0xd3, 0x06, 0xdf, 0x2f, 0x01,
+            0xb5, 0x63, 0x6b, 0x58,
+        ],
+        mldsa65: mldsa65
+            .as_slice()
+            .try_into()
+            .unwrap_or([0; fallow_api::type_aware_setup::MLDSA65_PUBLIC_KEY_BYTES]),
+    }
 }
 
 /// Inputs of `fallow type-aware setup`.
@@ -139,7 +152,7 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
         eprintln!(
             "  License: the bundle holds TypeScript (Apache-2.0); THIRD_PARTY_NOTICES.md lists the notices."
         );
-        eprintln!("  Fallow checks the signature with its release key before it unpacks.");
+        eprintln!("  Fallow checks both signatures with its release keys before it unpacks.");
         eprint!("Type `yes` to continue: ");
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
@@ -148,14 +161,17 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
         }
     }
 
-    let (archive, signature) = match fetch(&source) {
-        Ok(bytes) => bytes,
+    let fetched = match fetch(&source) {
+        Ok(fetched) => fetched,
         Err((error, code)) => return fail(&error, code),
     };
     if let Err(error) = install(&InstallRequest {
-        archive: &archive,
-        signature: &signature,
-        key: &bundle_key(),
+        archive: &fetched.archive,
+        signatures: DetachedSignatures {
+            ed25519: &fetched.ed25519,
+            mldsa65: fetched.mldsa65.as_deref(),
+        },
+        keys: &bundle_keys(),
         platform,
         store: &store,
         version: env!("CARGO_PKG_VERSION"),
@@ -188,28 +204,60 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
     }
 }
 
-fn fetch(source: &Source) -> Result<(Vec<u8>, Vec<u8>), (String, ErrorExitCode)> {
+/// A bundle and its detached signatures. `mldsa65` is `None` when the
+/// bundle has no `.mldsa65.sig` file.
+struct FetchedBundle {
+    archive: Vec<u8>,
+    ed25519: Vec<u8>,
+    mldsa65: Option<Vec<u8>>,
+}
+
+fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut sibling = path.as_os_str().to_os_string();
+    sibling.push(suffix);
+    PathBuf::from(sibling)
+}
+
+fn fetch(source: &Source) -> Result<FetchedBundle, (String, ErrorExitCode)> {
     match source {
         Source::File(path) => {
-            let mut signature_path = path.clone().into_os_string();
-            signature_path.push(SIGNATURE_SUFFIX);
-            let signature_path = PathBuf::from(signature_path);
             let archive = read_bounded(path, MAX_BUNDLE_BYTES).map_err(|e| (e, INVALID_INPUT))?;
-            let signature = read_bounded(&signature_path, MAX_SIGNATURE_BYTES)
+            let ed25519 = read_bounded(&sibling_path(path, SIGNATURE_SUFFIX), MAX_SIGNATURE_BYTES)
                 .map_err(|e| (e, INVALID_INPUT))?;
-            Ok((archive, signature))
+            let mldsa_path = sibling_path(path, MLDSA65_SIGNATURE_SUFFIX);
+            let mldsa65 = match std::fs::symlink_metadata(&mldsa_path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                _ => Some(
+                    read_bounded(&mldsa_path, MAX_SIGNATURE_BYTES)
+                        .map_err(|e| (e, INVALID_INPUT))?,
+                ),
+            };
+            Ok(FetchedBundle {
+                archive,
+                ed25519,
+                mldsa65,
+            })
         }
         Source::Release(url) => {
             let agent =
                 crate::api::try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, DOWNLOAD_TIMEOUT_SECS)
                     .map_err(|error| (error.to_string(), NETWORK_FAILURE))?;
             let archive = download(&agent, url, MAX_BUNDLE_BYTES)?;
-            let signature = download(
+            let ed25519 = download(
                 &agent,
                 &format!("{url}{SIGNATURE_SUFFIX}"),
                 MAX_SIGNATURE_BYTES,
             )?;
-            Ok((archive, signature))
+            let mldsa65 = download_optional(
+                &agent,
+                &format!("{url}{MLDSA65_SIGNATURE_SUFFIX}"),
+                MAX_SIGNATURE_BYTES,
+            )?;
+            Ok(FetchedBundle {
+                archive,
+                ed25519,
+                mldsa65,
+            })
         }
     }
 }
@@ -234,18 +282,32 @@ fn download(
     url: &str,
     limit: u64,
 ) -> Result<Vec<u8>, (String, ErrorExitCode)> {
-    let mut response = agent
-        .get(url)
-        .call()
-        .map_err(|error| (format!("cannot download {url}: {error}"), NETWORK_FAILURE))?;
-    let status = response.status().as_u16();
-    if status == 404 {
-        return Err((
+    download_optional(agent, url, limit)?.ok_or_else(|| {
+        (
             format!(
                 "{url} does not exist. The type-aware bundle is published with each release; a development build has none. Use `--from <file>` with a bundle of this version."
             ),
             NETWORK_FAILURE,
-        ));
+        )
+    })
+}
+
+/// [`download`], with `None` for HTTP 404.
+fn download_optional(
+    agent: &ureq::Agent,
+    url: &str,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, (String, ErrorExitCode)> {
+    let mut response = match agent.get(url).call() {
+        Ok(response) => response,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(error) => {
+            return Err((format!("cannot download {url}: {error}"), NETWORK_FAILURE));
+        }
+    };
+    let status = response.status().as_u16();
+    if status == 404 {
+        return Ok(None);
     }
     if !(200..300).contains(&status) {
         return Err((format!("GET {url} returned HTTP {status}"), NETWORK_FAILURE));
@@ -255,13 +317,14 @@ fn download(
         .with_config()
         .limit(limit)
         .read_to_vec()
+        .map(Some)
         .map_err(|error| (format!("cannot read {url}: {error}"), NETWORK_FAILURE))
 }
 
 struct InstallRequest<'a> {
     archive: &'a [u8],
-    signature: &'a [u8],
-    key: &'a [u8; 32],
+    signatures: DetachedSignatures<'a>,
+    keys: &'a ReleaseKeys,
     platform: BundlePlatform,
     store: &'a Path,
     version: &'a str,
@@ -269,7 +332,12 @@ struct InstallRequest<'a> {
 
 /// Check, unpack and move a bundle into `<store>/<version>`.
 fn install(request: &InstallRequest<'_>) -> Result<PathBuf, String> {
-    verify_bundle_signature_with_key(request.archive, request.signature, request.key)?;
+    verify_bundle_signature_with_keys(
+        request.archive,
+        &request.signatures,
+        request.keys,
+        request.version,
+    )?;
     let files = archive::read_bundle(request.archive)?;
     let manifest = bundle_manifest(&files)?;
     check_manifest(&manifest, request.platform, request.version)?;

@@ -6,7 +6,7 @@ const os = require("node:os");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const { getPlatformPackage, isPlatformPackage } = require("./platform-package");
-const { verifyBinary } = require("./verify-binary");
+const { MLDSA_UNSUPPORTED_WARNING, verifyBinary } = require("./verify-binary");
 const ownManifest = require("../package.json");
 
 const SETUP_PROCESS_TIMEOUT_MS = 55 * 60 * 1000;
@@ -181,6 +181,9 @@ const run = async (args) => {
     const verification = verifyBinary(artifact);
     if (!verification.ok) {
       throw new Error(`binary verification failed: ${verification.message}`);
+    }
+    if (verification.mldsa65 === "unsupported") {
+      process.stderr.write(`fallow-similar-code: ${MLDSA_UNSUPPORTED_WARNING}\n`);
     }
     const result =
       setupTimeoutFor(args) === null

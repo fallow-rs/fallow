@@ -25,6 +25,7 @@ dunce = { workspace = true }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 flate2 = { workspace = true }
 globset = { workspace = true }
+ml-dsa = { workspace = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }

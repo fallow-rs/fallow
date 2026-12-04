@@ -1977,6 +1977,69 @@ test("release verifies committed signing-key parity before signing", () => {
   assert.doesNotMatch(parityBlock, /ED25519_BINARY_SIGNING_PRIVATE_KEY|secrets\./u);
 });
 
+test("release makes and checks an ML-DSA-65 signature next to every Ed25519 signature", () => {
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const step = (name) => {
+    const start = workflow.indexOf(`- name: ${name}\n`);
+    assert.notEqual(start, -1, `missing release step: ${name}`);
+    const end = workflow.indexOf("\n      - ", start + 1);
+    return workflow.slice(start, end === -1 ? undefined : end);
+  };
+
+  for (const name of ["Sign raw binaries", "Sign type-aware bundles"]) {
+    const block = step(name);
+    assert.match(
+      block,
+      /MLDSA65_BINARY_SIGNING_PRIVATE_KEY: \$\{\{ secrets\.MLDSA65_BINARY_SIGNING_PRIVATE_KEY \}\}/u,
+      name,
+    );
+    assert.match(
+      block,
+      /MLDSA65_BINARY_SIGNING_PUBLIC_KEY: \$\{\{ vars\.MLDSA65_BINARY_SIGNING_PUBLIC_KEY \}\}/u,
+      name,
+    );
+    assert.match(block, /node \.github\/scripts\/sign-binary-mldsa\.mjs /u, name);
+    assert.match(block, /node \.github\/scripts\/verify-binary-mldsa\.mjs /u, name);
+  }
+
+  const parityBlocks = workflow.split("- name: Verify binary-signing public key parity").slice(1);
+  assert.equal(parityBlocks.length, 2);
+  for (const block of parityBlocks) {
+    const parity = block.slice(0, block.indexOf("\n      - "));
+    assert.match(
+      parity,
+      /MLDSA65_BINARY_SIGNING_PUBLIC_KEY: \$\{\{ vars\.MLDSA65_BINARY_SIGNING_PUBLIC_KEY \}\}/u,
+    );
+    assert.doesNotMatch(parity, /secrets\./u);
+  }
+
+  // Every uploaded or staged Ed25519 signature has an ML-DSA-65 sibling.
+  const ed25519Paths = [
+    ...workflow.matchAll(
+      /^\s+((?:unsigned-binaries|npm-payload|unsigned-type-aware)\/.+)\.sig$/gmu,
+    ),
+  ]
+    .map((match) => match[1])
+    .filter((path) => !path.endsWith(".mldsa65"));
+  assert.ok(ed25519Paths.length >= 7, ed25519Paths.join("\n"));
+  for (const path of ed25519Paths) {
+    assert.ok(
+      workflow.includes(`${path}.mldsa65.sig`),
+      `missing ML-DSA-65 sibling for ${path}.sig`,
+    );
+  }
+  const staging = step("Stage npm platform payload (multicall binary as fallow)");
+  assert.match(staging, /"npm-payload\/fallow\$\{ext\}\.mldsa65\.sig"/u);
+  assert.match(staging, /"npm-payload\/fallow-similar-code\$\{ext\}\.mldsa65\.sig"/u);
+
+  const provider = step("Verify signed provider and release size ceiling");
+  assert.match(
+    provider,
+    /verify-binary-mldsa\.mjs "\$SIDECAR_BIN" "\$\{SIDECAR_BIN\}\.mldsa65\.sig"/u,
+  );
+  assert.match(provider, /signing-key-parity\.mjs --print-mldsa65-spki/u);
+});
+
 test("VS Code CI runs the extension-host integration suite with a pinned cached download", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const vscodeJob = indentedBlock(workflow, "vscode", 2);
@@ -4132,28 +4195,38 @@ ${block}`;
       },
     });
   };
-  const signing = "ED25519_BINARY_SIGNING_PRIVATE_KEY";
-  const azure = run("azure", "oidc", [], [signing]);
+  const signingKeys = ["ED25519_BINARY_SIGNING_PRIVATE_KEY", "MLDSA65_BINARY_SIGNING_PRIVATE_KEY"];
+  const azure = run("azure", "oidc", [], [...signingKeys]);
   assert.equal(azure.status, 0, azure.stderr);
   const client = "18767c00-8be6-4496-8b73-e2cccd03a87a";
-  assert.equal(run("azure", "oidc", [], [signing], client, "off").status, 0);
-  assert.notEqual(run("azure", "oidc", [], [signing], client, "invalid").status, 0);
-  assert.equal(run("oidc", "oidc", [], [signing]).status, 0);
-  assert.notEqual(run("azure", "oidc", [], [signing], "invalid").status, 0);
-  assert.notEqual(run("invalid", "oidc", [], [signing]).status, 0);
-  assert.notEqual(run("azure", "invalid", [], [signing]).status, 0);
-  const missing = run("", "", [], [signing]);
+  assert.equal(run("azure", "oidc", [], [...signingKeys], client, "off").status, 0);
+  assert.notEqual(run("azure", "oidc", [], [...signingKeys], client, "invalid").status, 0);
+  assert.equal(run("oidc", "oidc", [], [...signingKeys]).status, 0);
+  assert.notEqual(run("azure", "oidc", [], [...signingKeys], "invalid").status, 0);
+  assert.notEqual(run("invalid", "oidc", [], [...signingKeys]).status, 0);
+  assert.notEqual(run("azure", "invalid", [], [...signingKeys]).status, 0);
+  const missing = run("", "", [], [...signingKeys]);
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /VSCE_PAT is missing/u);
-  assert.equal(run("pat", "pat", [], [signing, "VSCE_PAT", "OVSX_PAT"]).status, 0);
-  const retained = run("azure", "oidc", ["VSCE_PAT", "OVSX_PAT"], [signing]);
+  assert.equal(run("pat", "pat", [], [...signingKeys, "VSCE_PAT", "OVSX_PAT"]).status, 0);
+  const retained = run("azure", "oidc", ["VSCE_PAT", "OVSX_PAT"], [...signingKeys]);
   assert.equal(retained.status, 0, retained.stderr);
   assert.match(retained.stderr, /VSCE_PAT is a repository secret/u);
   assert.match(retained.stderr, /OVSX_PAT is a repository secret/u);
-  const duplicate = run("azure", "oidc", ["VSCE_PAT"], [signing, "VSCE_PAT"]);
+  const duplicate = run("azure", "oidc", ["VSCE_PAT"], [...signingKeys, "VSCE_PAT"]);
   assert.notEqual(duplicate.status, 0);
   assert.match(duplicate.stderr, /VSCE_PAT exists at both levels/u);
   assert.notEqual(run("azure", "oidc", [], []).status, 0);
+  for (const key of signingKeys) {
+    const absent = run(
+      "azure",
+      "oidc",
+      [],
+      signingKeys.filter((name) => name !== key),
+    );
+    assert.notEqual(absent.status, 0);
+    assert.match(absent.stderr, new RegExp(`${key} is missing`, "u"));
+  }
 });
 
 const NODE_SCRIPT_COMMAND = /\bnode\s+(?:\.\/)?([\w./-]+\.mjs)\b/gu;

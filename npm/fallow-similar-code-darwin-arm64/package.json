@@ -15,6 +15,7 @@
   ],
   "files": [
     "fallow-similar-code",
-    "fallow-similar-code.sig"
+    "fallow-similar-code.sig",
+    "fallow-similar-code.mldsa65.sig"
   ]
 }

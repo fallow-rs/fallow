@@ -72,7 +72,7 @@ test("resolveInstalledPlatformPackage returns the first installed candidate", ()
   assert.equal(resolveInstalledPlatformPackage(candidates, resolve), null);
 });
 
-test("main platform packages ship only the fallow binary and its signature", () => {
+test("main platform packages ship only the fallow binary and its signatures", () => {
   const path = require("node:path");
   const npmRoot = path.join(__dirname, "..", "..");
   const { optionalDependencies } = require("../package.json");
@@ -84,6 +84,10 @@ test("main platform packages ship only the fallow binary and its signature", () 
     const dir = name.slice("@fallow-cli/".length);
     const manifest = require(path.join(npmRoot, dir, "package.json"));
     const ext = dir.startsWith("win32-") ? ".exe" : "";
-    assert.deepEqual(manifest.files, [`fallow${ext}`, `fallow${ext}.sig`], name);
+    assert.deepEqual(
+      manifest.files,
+      [`fallow${ext}`, `fallow${ext}.sig`, `fallow${ext}.mldsa65.sig`],
+      name,
+    );
   }
 });

@@ -19,7 +19,9 @@ const cleanMessage = (value) => String(value).replace(/[\r\n]+/g, " ");
 
 const runVerification = async () => {
   const require = createRequire(import.meta.url);
-  const { verifyInstalled, SKIP_ENV } = require(process.env.ACTION_VERIFY_SCRIPT);
+  const { verifyInstalled, SKIP_ENV, MLDSA_UNSUPPORTED_WARNING } = require(
+    process.env.ACTION_VERIFY_SCRIPT,
+  );
   const result = await verifyInstalled({ resolveFrom: process.env.FALLOW_VERIFY_RESOLVE_FROM });
 
   if (result.skipped) {
@@ -36,8 +38,15 @@ const runVerification = async () => {
     return 1;
   }
 
+  // `mldsa65` is "verified", "not-present" (a release without ML-DSA-65
+  // signatures) or "unsupported" (this Node.js cannot check ML-DSA-65).
+  if (result.mldsa65 === "unsupported") {
+    console.log(`::warning::${cleanMessage(MLDSA_UNSUPPORTED_WARNING)}`);
+  }
+  const signatures =
+    result.mldsa65 === "verified" ? "Ed25519 and ML-DSA-65 signatures" : "Ed25519 signatures";
   console.log(
-    `Verified Ed25519 signatures and SHA-256 digests on fallow binaries (package ${result.package}@${result.version})`,
+    `Verified ${signatures} and SHA-256 digests on fallow binaries (package ${result.package}@${result.version})`,
   );
   return 0;
 };

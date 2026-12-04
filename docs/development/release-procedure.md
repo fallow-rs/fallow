@@ -78,7 +78,7 @@ invariants in this file.
      pat|oidc) ;;
      *) echo "Unsupported OVSX_AUTH_MODE: $ovsx_mode" >&2; exit 1 ;;
    esac
-   for name in VSCE_PAT OVSX_PAT ED25519_BINARY_SIGNING_PRIVATE_KEY; do
+   for name in VSCE_PAT OVSX_PAT ED25519_BINARY_SIGNING_PRIVATE_KEY MLDSA65_BINARY_SIGNING_PRIVATE_KEY; do
      required=1
      [ "$name" != VSCE_PAT ] || [ "$vsce_mode" = pat ] || required=0
      [ "$name" != OVSX_PAT ] || [ "$ovsx_mode" = pat ] || required=0
@@ -538,7 +538,7 @@ invariants in this file.
     is non-empty. Confirm it contains the seven target VSIX files,
     `inventory.json`, `SHA256SUMS`, and the four
     `fallow-type-aware-<platform>-<arch>.tar.gz` bundles with their `.sig`
-    files. Only then create and push the signed tag
+    and `.mldsa65.sig` files. Only then create and push the signed tag
     and create the immutable GitHub Release. Do this right after
     `release-ready` without other work in between: from the moment the VSIX is
     public until the GitHub Release exists, an extension that updates cannot
@@ -582,8 +582,8 @@ invariants in this file.
 
 `fallow type-aware setup` installs the type-aware companion for a binary that
 did not come from npm. It downloads
-`fallow-type-aware-<platform>-<arch>.tar.gz` and its `.sig` file from the
-GitHub release of its own version. The platforms are the Node platforms
+`fallow-type-aware-<platform>-<arch>.tar.gz`, its `.sig` file and its
+`.mldsa65.sig` file from the GitHub release of its own version. The platforms are the Node platforms
 `darwin-arm64`, `darwin-x64`, `linux-arm64` and `linux-x64`.
 
 Two release jobs make the bundles:
@@ -598,9 +598,9 @@ Two release jobs make the bundles:
    `node` of another platform or architecture than the bundle stops with a
    clear message. The job then unpacks the linux-x64 bundle and checks that the
    companion answers a `status` request with the release version.
-2. `type-aware-bundle-sign` signs each bundle with the binary signing key,
-   checks the signature with the public key, and uploads the bundles as
-   `fallow-type-aware-bundles`. `release-assets` takes them into the GitHub
+2. `type-aware-bundle-sign` signs each bundle with the Ed25519 and ML-DSA-65
+   binary signing keys, checks both signatures with the public keys, and
+   uploads the bundles as `fallow-type-aware-bundles`. `release-assets` takes them into the GitHub
    asset bundle.
 
 To build a bundle on a local machine, run the script with one platform:
@@ -610,8 +610,8 @@ node scripts/type-aware-bundle.mjs --out /tmp/bundles --platform darwin-arm64
 ```
 
 A local bundle has no release signature. A debug build with the
-`test-sidecar-key` feature accepts a bundle that the public test seed
-`[0xAA; 32]` signed, so `fallow type-aware setup --yes --from <file>` can run
+`test-sidecar-key` feature accepts a bundle that the Ed25519 and ML-DSA-65
+keys of the public test seed `[0xAA; 32]` signed, so `fallow type-aware setup --yes --from <file>` can run
 end to end without a release.
 
 ## musl smoke

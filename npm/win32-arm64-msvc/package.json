@@ -15,6 +15,7 @@
   ],
   "files": [
     "fallow.exe",
-    "fallow.exe.sig"
+    "fallow.exe.sig",
+    "fallow.exe.mldsa65.sig"
   ]
 }
