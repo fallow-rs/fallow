@@ -550,8 +550,24 @@ variables:
           || bare_section_flag_in_args health || bare_section_flag_in_args dupes
       }
       # True when FALLOW_ARGS passes the flag --<name>, alone or with =.
+      # The analysis splits FALLOW_ARGS on spaces and tabs, so both separate
+      # a flag.
       args_have_flag() {
-        printf '%s' " ${FALLOW_ARGS:-}" | grep -qE -- " --${1}([ =]|\$)"
+        printf ' %s' "${FALLOW_ARGS:-}" | grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)"
+      }
+      # Print each value that FALLOW_ARGS gives the flag --<name>, one per
+      # line, from "--<name> value" and "--<name>=value".
+      args_flag_values() {
+        local name=$1 prev="" word
+        local -a words=()
+        read -ra words <<< "${FALLOW_ARGS:-}"
+        for word in ${words[@]+"${words[@]}"}; do
+          if [ "$prev" = "--${name}" ]; then printf '%s\n' "$word"; fi
+          case "$word" in
+            "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
+          esac
+          prev=$word
+        done
       }
       # True when FALLOW_ARGS passes --<label>-baseline itself.
       bare_section_flag_in_args() {
@@ -571,7 +587,8 @@ variables:
           ok) return 0 ;;
           failed) return 1 ;;
         esac
-        local -a cmd=(fallow config --root "${FALLOW_ROOT:-.}")
+        # The command needs no network, so the job tokens stay out of it.
+        local -a cmd=(env -u GITLAB_TOKEN -u CI_JOB_TOKEN fallow config --root "${FALLOW_ROOT:-.}")
         [ -n "$FALLOW_CONFIG" ] && cmd+=(--config "$FALLOW_CONFIG")
         local out status
         set +e
@@ -583,7 +600,7 @@ variables:
           CONFIG_BASELINES_STATE=ok
           return 0
         fi
-        CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 || true)
+        CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177' || true)
         [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
         CONFIG_BASELINES_STATE=failed
         return 1
@@ -603,20 +620,34 @@ variables:
         load_config_baselines || return 0
         printf '%s' "$CONFIG_BASELINES_JSON" | jq -r --arg key "$key" '.[$key] // empty | strings'
       }
-      # True when the bare run skips the named analysis through FALLOW_ONLY or
-      # FALLOW_SKIP. The CLI reads no config baseline for a skipped analysis.
+      # True when the bare run skips the named analysis through FALLOW_ONLY,
+      # FALLOW_SKIP, or --only or --skip in FALLOW_ARGS. The CLI reads no
+      # config baseline for a skipped analysis.
       bare_run_skips() {
-        local name=$1
-        if [ -n "${FALLOW_ONLY:-}" ]; then
-          case ",${FALLOW_ONLY// /}," in
+        local name=$1 only skip
+        only=$(printf '%s,%s' "${FALLOW_ONLY:-}" "$(args_flag_values only | tr '\n' ',')")
+        skip=$(printf '%s,%s' "${FALLOW_SKIP:-}" "$(args_flag_values skip | tr '\n' ',')")
+        only=${only// /}
+        skip=${skip// /}
+        if [ -n "${only//,/}" ]; then
+          case ",${only}," in
             *",${name},"*) return 1 ;;
             *) return 0 ;;
           esac
         fi
-        case ",${FALLOW_SKIP// /}," in
+        case ",${skip}," in
           *",${name},"*) return 0 ;;
         esac
         return 1
+      }
+      # A config path reaches the log and the MR note, so it gets a
+      # control-character check, like the baseline inputs of the Action.
+      reject_config_control() {
+        local LC_ALL=C
+        if [[ "$2" =~ [[:cntrl:]] ]]; then
+          echo "ERROR: baselines.${1} in the config must not contain ASCII control characters"
+          exit 2
+        fi
       }
       # A config path is relative to the project root. The log lines name it
       # relative to the job directory, like the baseline variables.
@@ -656,6 +687,7 @@ variables:
         fi
         load_config_baselines || true
         RESOLVED_BASELINE=$(config_path_from_job "$(config_baseline_for_run "$CONFIG_BASELINE_KEY" "$CONFIG_BASELINE_SAVES")")
+        reject_config_control "$CONFIG_BASELINE_KEY" "$RESOLVED_BASELINE"
       fi
       if [ -z "$FALLOW_COMMAND" ]; then
         RESOLVED_HEALTH_BASELINE="${FALLOW_HEALTH_BASELINE:-}"
@@ -663,12 +695,14 @@ variables:
             && ! bare_run_skips health; then
           load_config_baselines || true
           RESOLVED_HEALTH_BASELINE=$(config_path_from_job "$(config_baseline_for_run health)")
+          reject_config_control health "$RESOLVED_HEALTH_BASELINE"
         fi
         RESOLVED_DUPES_BASELINE="${FALLOW_DUPES_BASELINE:-}"
         if [ -z "$RESOLVED_DUPES_BASELINE" ] && ! bare_section_flag_in_args dupes \
             && ! bare_run_skips dupes; then
           load_config_baselines || true
           RESOLVED_DUPES_BASELINE=$(config_path_from_job "$(config_baseline_for_run dupes)")
+          reject_config_control dupes "$RESOLVED_DUPES_BASELINE"
         fi
       fi
       if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ]; then

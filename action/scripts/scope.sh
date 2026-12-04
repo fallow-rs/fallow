@@ -89,15 +89,32 @@ load_config_baselines() {
     CONFIG_BASELINES_STATE=ok
     return 0
   fi
-  CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1)
+  # The message reaches a workflow command, so control characters go.
+  CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177')
   [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
   CONFIG_BASELINES_STATE=failed
   return 1
 }
 
 # True when the `args` input passes the flag `--<name>`, alone or with `=`.
+# The analysis splits `args` on spaces and tabs, so both separate a flag.
 args_have_flag() {
-  printf '%s' " ${INPUT_ARGS:-}" | grep -qE -- " --${1}([ =]|\$)"
+  printf ' %s' "${INPUT_ARGS:-}" | grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)"
+}
+
+# Print each value that the `args` input gives the flag `--<name>`, one per
+# line, from `--<name> value` and `--<name>=value`.
+args_flag_values() {
+  local name=$1 prev="" word
+  local -a words=()
+  read -ra words <<< "${INPUT_ARGS:-}"
+  for word in ${words[@]+"${words[@]}"}; do
+    [ "$prev" = "--${name}" ] && printf '%s\n' "$word"
+    case "$word" in
+      "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
+    esac
+    prev=$word
+  done
 }
 
 # Print the path that the config names for one baseline key (`deadCode`,

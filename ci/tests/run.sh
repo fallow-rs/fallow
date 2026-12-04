@@ -1471,6 +1471,46 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
 assert_contains "$OUT" "has no baseline to judge" \
   "config baselines: a skipped analysis has no config baseline"
 
+# A skip or only flag in FALLOW_ARGS skips the analysis too, and so its
+# config baseline.
+for skip_args in "--skip health" "--only=dead-code"; do
+  rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+  OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+    MOCK_BASELINE_STALENESS=1 \
+    FALLOW_COMMAND= \
+    FALLOW_ARGS="$skip_args" \
+    MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}' \
+    FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+  assert_contains "$OUT" "has no baseline to judge" \
+    "config baselines: ${skip_args} in FALLOW_ARGS gives a skipped analysis no config baseline"
+done
+
+# The analysis splits FALLOW_ARGS on tabs too, so a flag after a tab counts.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  FALLOW_ARGS="$(printf -- '--quiet\t--no-baseline')" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"d.json"}}' \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1)
+assert_contains "$OUT" "has no baseline to judge" \
+  "config baselines: --no-baseline after a tab turns the config baseline off"
+
+# A control character in a config path fails the pipeline before the run.
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+CONFIG_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\nERROR: injected"}}' 2>&1) || CONFIG_EXIT=$?
+assert_contains "$OUT" "ERROR: baselines.deadCode in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a config path is rejected"
+assert_not_contains "$OUT" "ERROR: injected" \
+  "config baselines: a config path cannot forge a log line"
+if [ "$CONFIG_EXIT" -eq 2 ]; then
+  pass "config baselines: a control character in a config path exits 2"
+else
+  fail "config baselines: a control character in a config path exits 2" "exit $CONFIG_EXIT"
+fi
+
 # An older binary rejects the baselines key. The pipeline fails with its
 # error before the run, not with a silent pass.
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"

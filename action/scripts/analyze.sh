@@ -361,19 +361,34 @@ baseline_config_key() {
 }
 
 # True when the bare run skips the named analysis through the `only` or `skip`
-# input. The CLI reads no config baseline for a skipped analysis.
+# input, or through `--only` or `--skip` in `args`. The CLI reads no config
+# baseline for a skipped analysis.
 bare_run_skips() {
-  local name=$1
-  if [ -n "${INPUT_ONLY:-}" ]; then
-    case ",${INPUT_ONLY// /}," in
+  local name=$1 only skip
+  only=$(printf '%s,%s' "${INPUT_ONLY:-}" "$(args_flag_values only | tr '\n' ',')")
+  skip=$(printf '%s,%s' "${INPUT_SKIP:-}" "$(args_flag_values skip | tr '\n' ',')")
+  only=${only// /}
+  skip=${skip// /}
+  if [ -n "${only//,/}" ]; then
+    case ",${only}," in
       *",${name},"*) return 1 ;;
       *) return 0 ;;
     esac
   fi
-  case ",${INPUT_SKIP// /}," in
+  case ",${skip}," in
     *",${name},"*) return 0 ;;
   esac
   return 1
+}
+
+# A config path reaches workflow commands, so it gets the same check as the
+# baseline inputs.
+reject_config_control() {
+  local key=$1 value=$2
+  if contains_ascii_control "$value"; then
+    printf '%s\n' "::error::baselines.${key} in the config must not contain ASCII control characters"
+    exit 2
+  fi
 }
 
 # A config path is relative to the project root. The step outputs and the log
@@ -409,6 +424,7 @@ resolve_run_baselines() {
     run_saves_baseline && saves=saves
     load_config_baselines || true
     RESOLVED_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run "$key" "$saves")")
+    reject_config_control "$key" "$RESOLVED_BASELINE"
   fi
   [ -z "${INPUT_COMMAND:-}" ] || return 0
   RESOLVED_HEALTH_BASELINE="${INPUT_HEALTH_BASELINE:-}"
@@ -416,12 +432,14 @@ resolve_run_baselines() {
       && ! bare_run_skips health; then
     load_config_baselines || true
     RESOLVED_HEALTH_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run health)")
+    reject_config_control health "$RESOLVED_HEALTH_BASELINE"
   fi
   RESOLVED_DUPES_BASELINE="${INPUT_DUPES_BASELINE:-}"
   if [ -z "$RESOLVED_DUPES_BASELINE" ] && ! bare_section_flag_in_args dupes \
       && ! bare_run_skips dupes; then
     load_config_baselines || true
     RESOLVED_DUPES_BASELINE=$(config_path_from_workspace "$(config_baseline_for_run dupes)")
+    reject_config_control dupes "$RESOLVED_DUPES_BASELINE"
   fi
 }
 

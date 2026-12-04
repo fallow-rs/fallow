@@ -4636,6 +4636,42 @@ run_stale_analyze INPUT_COMMAND="" INPUT_SKIP="health" INPUT_FAIL_ON_STALE_BASEL
 assert_contains "$STALE_STDOUT" "has no baseline to judge" \
   "config baselines: a skipped analysis has no config baseline"
 
+# A skip or only flag in `args` skips the analysis too, and so its config
+# baseline.
+run_stale_analyze INPUT_COMMAND="" INPUT_ARGS="--skip health" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --skip in args gives a skipped analysis no config baseline"
+run_stale_analyze INPUT_COMMAND="" INPUT_ARGS="--only=dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"fallow-baselines/health.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --only= in args gives a skipped analysis no config baseline"
+
+# The analysis splits `args` on tabs too, so a flag after a tab counts.
+run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \
+  INPUT_ARGS="$(printf -- '--quiet\t--no-baseline')" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}'
+assert_contains "$STALE_STDOUT" "has no baseline to judge" \
+  "config baselines: --no-baseline after a tab turns the config baseline off"
+
+# A config path reaches workflow commands, so a control character in it fails
+# the job before the run and never reaches a log line.
+run_stale_analyze INPUT_COMMAND="dead-code" \
+  MOCK_CONFIG_JSON='{"baselines":{"deadCode":"b.json\n::error::injected"}}'
+assert_contains "$STALE_STDOUT" "::error::baselines.deadCode in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a config path is rejected"
+assert_not_contains "$STALE_STDOUT" "::error::injected" \
+  "config baselines: a config path cannot start a workflow command"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "config baselines: a control character in a config path exits 2"
+else
+  fail "config baselines: a control character in a config path exits 2" "exit ${STALE_EXIT}"
+fi
+run_stale_analyze INPUT_COMMAND="" \
+  MOCK_CONFIG_JSON='{"baselines":{"health":"h.json\r::error::injected"}}'
+assert_contains "$STALE_STDOUT" "::error::baselines.health in the config must not contain ASCII control characters" \
+  "config baselines: a control character in a health config path is rejected"
+
 # An older binary rejects the `baselines` key. The job fails with its error
 # before the run, not with a silent pass.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_FAIL_ON_STALE_BASELINE="true" \

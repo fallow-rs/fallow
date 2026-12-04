@@ -7,4 +7,5 @@
   The combined run judges the `health` and `dupes` keys of the section, and re-reads them over the whole project on a scoped run.
   The `baseline-path` output names the config path when the config gives the baseline.
   When `fallow config` fails, the gate without a baseline input exits 2 and names the cause. An older fallow that rejects the `baselines` key fails this way.
+  A config path with an ASCII control character fails the job with exit 2, as a baseline input does.
   (Closes [#5726](https://github.com/fallow-rs/fallow/issues/5726))
