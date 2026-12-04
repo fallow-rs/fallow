@@ -637,15 +637,35 @@ test("parseExistingTable honors escaped pipes inside cells", () => {
   assert.equal(rows.get("x").get("Description"), "uses a \\| pipe");
 });
 
-test("CLI reference flag sections regenerate from the manifest and preserve curated cells", () => {
+test("CLI reference flag descriptions regenerate from the manifest help", () => {
   const out = regenerateCliReferenceMd(DOC_CLI_REFERENCE, SCHEMA);
   assert.equal(regenerateCliReferenceMd(out, SCHEMA), out);
-  assert.match(out, /\| `--trace` \| `bool` \| `false` \| Curated trace description \|/);
-  assert.match(out, /\| `--mode` \| `strict\\\|mild` \| `mild` \| Curated mode prose \|/);
-  assert.match(out, /\| `-o, --output-file` \| `string` \| - \| Curated output file prose \|/);
+  assert.match(out, /\| `--trace` \| `bool` \| `false` \| Trace export usage \|/);
+  assert.match(out, /\| `--mode` \| `strict\\\|mild` \| `mild` \| Detection mode \|/);
+  assert.match(out, /\| `-o, --output-file` \| `string` \| - \| Write the report to a file \|/);
+  assert.doesNotMatch(out, /Curated trace description|Curated mode prose|Curated output file prose/);
   assert.doesNotMatch(out, /Old global row should move out/);
   assert.doesNotMatch(out, /--removed/);
   assert.doesNotMatch(out, /--removed-global/);
+});
+
+test("CLI reference flag descriptions prefer the long help and join its paragraphs as sentences", () => {
+  const schema = structuredClone(SCHEMA);
+  const trace = schema.commands[0].flags.find((flag) => flag.name === "--trace");
+  trace.long_description = "Trace export usage\n\nRelative paths resolve against `--root`";
+  const out = regenerateCliReferenceMd(DOC_CLI_REFERENCE, schema);
+  assert.match(
+    out,
+    /\| `--trace` \| `bool` \| `false` \| Trace export usage\. Relative paths resolve against `--root` \|/,
+  );
+});
+
+test("curated seeds no longer record flag descriptions", () => {
+  const seeds = curatedSeeds(SCHEMA, ["flags:global", "flags:dead-code", "flags:dupes"]);
+  assert.deepEqual(
+    seeds.filter((seed) => seed.section.startsWith("flags:") && seed.column === "Description"),
+    [],
+  );
 });
 
 test("CLI reference keeps issue filters separate from command flags", () => {
@@ -676,7 +696,7 @@ test("CLI reference combined mode uses the explicit allow-list", () => {
   assert.match(block, /\| `--dupes-mode` \|/);
   assert.match(block, /\| `--coverage` \|/);
   assert.match(block, /\| `--coverage-root` \|/);
-  assert.match(block, /\| `--only` \| `string` \| - \| Curated only prose \|/);
+  assert.match(block, /\| `--only` \| `string` \| - \| --only description \|/);
   assert.doesNotMatch(block, /--dupes-random/);
 });
 
@@ -897,7 +917,6 @@ test("curated seeds cover every curated column and carry the escaped manifest te
     "List architecture \\| boundary zones and access rules",
   );
   assert.equal(seedOf(seeds, "mcp-resources", "fallow://tools", "Description"), "Tool manifest");
-  assert.equal(seedOf(seeds, "flags:global", "--quiet", "Description"), "Suppress progress output");
   assert.equal(
     seedOf(seeds, "flags:dead-code-filters", "--unused-files", "Issue Type"),
     "File is not reachable from any entry point",
@@ -908,7 +927,6 @@ test("curated seeds cover every curated column and carry the escaped manifest te
   assert.deepEqual([...new Set(seeds.map((cell) => cell.section))].toSorted(), [
     "commands",
     "flags:dead-code-filters",
-    "flags:global",
     "issue-types",
     "mcp-resources",
     "mcp-tools",

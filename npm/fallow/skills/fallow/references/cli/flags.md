@@ -7,14 +7,14 @@ Detects feature flag patterns in the codebase. Identifies environment variable f
 <!-- generated:flags:flags:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--retirement` | `bool` | `false` | Add a retirement report: one row per flag, with the reasons the flag can be retired. Advisory only; nothing is removed |
-| `--reason` | `single-read-site\|test-only\|literal-constant\|identical-branches\|empty-branch\|guards-dead-code\|defined-never-read\|fully-rolled-out\|archived-in-vendor\|missing-in-vendor\|vendor-only` | - | Keep only retirement rows with this reason (repeatable) |
-| `--sort` | `age\|sites\|name` | `age` | Order of the retirement rows |
-| `--flag-age` | `blame\|pickaxe\|off` | `blame` | How to measure flag age: blame (lower bound), pickaxe (first commit with the name, slower) or off |
-| `--min-age` | `string` | - | Keep only retirement rows at least this many days old |
-| `--flag-state` | `string` | - | Vendor flag export (JSON, read offline) that adds the fully-rolled-out, archived-in-vendor, missing-in-vendor and vendor-only reasons |
+| `--retirement` | `bool` | `false` | Include a retirement report listing each flag and the reasons it can be retired. Advisory only; modifies nothing |
+| `--reason` | `single-read-site\|test-only\|literal-constant\|identical-branches\|empty-branch\|guards-dead-code\|defined-never-read\|fully-rolled-out\|archived-in-vendor\|missing-in-vendor\|vendor-only` | - | Keep only retirement rows matching this reason code (repeatable) |
+| `--sort` | `age\|sites\|name` | `age` | Sort order for retirement rows |
+| `--flag-age` | `blame\|pickaxe\|off` | `blame` | How to measure flag age: `blame` (fast lower bound), `pickaxe` (first commit adding the name, slower), or `off` |
+| `--min-age` | `string` | - | Keep only retirement rows for flags at least this many days old |
+| `--flag-state` | `string` | - | Path to an offline vendor flag export JSON file, enabling `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor`, and `vendor-only` reasons |
 | `--top` | `string` | - | Show only the top N flags |
-| `--max-flag-age` | `string` | - | Exit with code 1 when a flag in scope is older than this many days. Opt-in; needs a flag age |
+| `--max-flag-age` | `string` | - | Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--workspace`](global-flags.md).
 <!-- generated:flags:flags:end -->

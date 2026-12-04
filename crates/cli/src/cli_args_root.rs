@@ -357,6 +357,8 @@ pub struct Cli {
 
     /// Scope output to workspaces changed since the given git ref. Requires Git
     /// and conflicts with `--workspace`.
+    ///
+    /// A ref that Git cannot resolve is an error (exit code 2).
     #[arg(long, global = true, value_name = "REF", help_heading = "Scope")]
     pub changed_workspaces: Option<String>,
 
@@ -380,6 +382,9 @@ pub struct Cli {
     pub group: Option<Vec<String>>,
 
     /// Include metric definitions and rule descriptions in the output.
+    ///
+    /// JSON output adds the definitions under `_meta`. Human output prints a
+    /// `Description:` line under each section header.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub explain: bool,
 
@@ -527,6 +532,9 @@ pub struct Cli {
     pub tolerance: String,
 
     /// Path to the regression baseline file.
+    ///
+    /// Without this flag, fallow uses `regression.baseline` from the config
+    /// file.
     #[arg(
         hide_short_help = true,
         long,
@@ -549,10 +557,18 @@ pub struct Cli {
     pub save_regression_baseline: Option<Option<String>>,
 
     /// Run only the specified analyses in bare combined mode (comma-separated).
+    ///
+    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// `--only architecture` runs the dead-code analysis and reports only
+    /// import cycles, boundary violations and policy violations.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
+    ///
+    /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
+    /// `--skip architecture` removes import cycles, boundary violations and
+    /// policy violations from the dead-code section.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 
@@ -669,6 +685,9 @@ pub struct Cli {
     pub score: bool,
 
     /// Compare current health metrics against the most recent saved snapshot.
+    ///
+    /// Implies `--score`. Snapshots are in `.fallow/snapshots/`; without a
+    /// snapshot, the report says so and the run continues.
     #[arg(hide_short_help = true, long, help_heading = "Health")]
     pub trend: bool,
 

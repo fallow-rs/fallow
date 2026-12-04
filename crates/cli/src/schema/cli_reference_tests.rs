@@ -762,6 +762,75 @@ fn lean_help_names_its_commands_in_the_first_sentence() {
     );
 }
 
+fn command_option<'a>(
+    commands: &'a FxHashMap<String, Value>,
+    command: &str,
+    long: &str,
+) -> &'a Value {
+    commands[command]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["long"] == long)
+        .unwrap()
+}
+
+/// A flag with a multi-paragraph doc comment carries its long help, so the
+/// skill reference can render the full text (issue #4856).
+#[test]
+fn build_arg_schema_includes_long_description_only_for_long_help() {
+    let cmd = Cli::command();
+    let max_file_size = cmd
+        .get_arguments()
+        .find(|a| a.get_long() == Some("max-file-size"))
+        .unwrap();
+    let schema = super::super::build_arg_schema(max_file_size);
+    let long = schema["long_description"].as_str().unwrap();
+    assert!(long.contains("`.d.ts`"), "{long}");
+    assert!(!schema["description"].as_str().unwrap().contains("`.d.ts`"));
+
+    let quiet = cmd.get_arguments().find(|a| a.get_id() == "quiet").unwrap();
+    assert!(
+        super::super::build_arg_schema(quiet)
+            .get("long_description")
+            .is_none()
+    );
+}
+
+/// `security --gate` has two modes; the help names both and the base ref that
+/// `newly-reachable` needs (issue #4856).
+#[test]
+fn security_gate_help_names_both_modes() {
+    let doc = reference();
+    let commands = commands_by_path(&doc);
+    let gate = command_option(&commands, "security", "--gate");
+    let long_help = gate["long_help"].as_str().unwrap();
+    for needle in [
+        "`new`",
+        "`newly-reachable`",
+        "`--changed-since <ref>`",
+        "exit with code 8",
+    ] {
+        assert!(
+            long_help.contains(needle),
+            "{needle} is missing in: {long_help}"
+        );
+    }
+}
+
+/// `--show-deprioritized` acts on the review brief, not on `--walkthrough`
+/// (issue #4856).
+#[test]
+fn show_deprioritized_help_names_the_review_brief() {
+    let doc = reference();
+    let commands = commands_by_path(&doc);
+    let help = command_option(&commands, "audit", "--show-deprioritized")["help"]
+        .as_str()
+        .unwrap();
+    assert!(help.contains("review brief"), "{help}");
+    assert!(!help.contains("--walkthrough"), "{help}");
+}
+
 #[test]
 fn setup_hooks_about_says_that_the_command_is_deprecated() {
     let doc = reference();
