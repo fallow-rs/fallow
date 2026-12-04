@@ -2405,3 +2405,47 @@ mod member_fixtures;
 use member_fixtures::{
     namespace_escape_results, test_only_export_results, unused_protected_class_member_results,
 };
+
+/// `--fail-on-warnings` reads `has_counted_warnings`. An advisory
+/// component-health warning gives a `warn` verdict, but it is not a counted
+/// finding, so it must not fail the audit.
+#[test]
+fn counted_warnings_skip_advisory_component_health_warnings() {
+    let root = root();
+    let chain = PropDrillingChainFinding::with_actions(PropDrillingChain {
+        prop: "user".to_owned(),
+        depth: 3,
+        hops: vec![PropDrillHop {
+            file: root.join("src/Page.tsx"),
+            line: 4,
+            component: "Page".to_owned(),
+        }],
+    });
+    let advisory = AnalysisResults {
+        prop_drilling_chains: vec![chain],
+        ..Default::default()
+    };
+    let config: FallowConfig = serde_json::from_value(
+        json!({"rules": {"prop-drilling": "warn", "unused-exports": "warn"}}),
+    )
+    .expect("warn rules");
+    let config = config.resolve(root.clone(), OutputFormat::Json, 1, false, true, None);
+    let ledger = dead_code_audit_ledger(&advisory, &root, &config, Some(&FxHashSet::default()));
+    assert!(ledger.has_introduced_warnings());
+    assert!(!ledger.has_counted_warnings(true));
+    assert!(!ledger.has_counted_warnings(false));
+
+    let counted = AnalysisResults {
+        unused_exports: vec![export(&root.join("src/lib.ts"), "unusedRate")],
+        ..Default::default()
+    };
+    let ledger = dead_code_audit_ledger(&counted, &root, &config, Some(&FxHashSet::default()));
+    assert!(ledger.has_counted_warnings(true));
+    let base = dead_code_keys(&counted, &root);
+    let ledger = dead_code_audit_ledger(&counted, &root, &config, Some(&base));
+    assert!(
+        !ledger.has_counted_warnings(true),
+        "an inherited finding does not count under new-only"
+    );
+    assert!(ledger.has_counted_warnings(false));
+}

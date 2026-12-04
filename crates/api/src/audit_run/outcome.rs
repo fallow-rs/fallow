@@ -428,23 +428,71 @@ pub fn clone_group_effective_severity(
 }
 
 /// Attribution counts, verdict and summary of one comparison.
+#[derive(Debug)]
+pub struct ComparisonOutcome {
+    /// Introduced and inherited counts, and the gate.
+    pub attribution: AuditAttribution,
+    /// The verdict.
+    pub verdict: AuditVerdict,
+    /// `true` when `fail_on_warnings` turned a `warn` verdict into `fail`.
+    pub failed_on_warnings: bool,
+    /// Per-domain counts.
+    pub summary: AuditSummary,
+}
+
+/// The policy of one audit verdict: the gate, the worsened mode, and
+/// `--fail-on-warnings` (`audit.failOnWarnings`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VerdictPolicy {
+    /// Which findings count.
+    pub gate: AuditGate,
+    /// How a worsened complexity finding affects the verdict.
+    pub worsened: AuditWorsened,
+    /// Fail the verdict on a counted `warn` finding.
+    pub fail_on_warnings: bool,
+}
+
+/// Attribution counts, verdict and summary of one comparison.
 #[must_use]
 pub fn outcome(
-    gate: AuditGate,
-    worsened: AuditWorsened,
+    policy: VerdictPolicy,
     view: &AuditAnalysesView<'_>,
     comparison: &AuditComparison,
     has_base: bool,
-) -> (AuditAttribution, AuditVerdict, AuditSummary) {
+) -> ComparisonOutcome {
     let summary = summary(view, comparison);
-    (
-        attribution(gate, worsened, comparison, has_base),
-        verdict(gate, worsened, view, comparison, &summary),
+    let flags = verdict_flags(policy.gate, policy.worsened, view, comparison, &summary);
+    let failed_on_warnings = policy.fail_on_warnings && !flags.errors && flags.counted_warnings;
+    let verdict = if flags.errors || failed_on_warnings {
+        AuditVerdict::Fail
+    } else if flags.warnings {
+        AuditVerdict::Warn
+    } else {
+        AuditVerdict::Pass
+    };
+    ComparisonOutcome {
+        attribution: attribution(policy.gate, policy.worsened, comparison, has_base),
+        verdict,
+        failed_on_warnings,
         summary,
-    )
+    }
 }
 
-/// How each complexity finding takes part in the verdict: `(gates, warns)`.
+/// How the findings of one domain take part in the verdict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct VerdictFlags {
+    /// A counted finding blocks: the verdict fails.
+    errors: bool,
+    /// A counted finding is `warn`. `--fail-on-warnings` fails the verdict
+    /// on it.
+    counted_warnings: bool,
+    /// A finding gives at least `warn`: a counted `warn` finding, a worsened
+    /// complexity finding that the gate does not count, or an advisory
+    /// component-health warning.
+    warnings: bool,
+}
+
+/// How each complexity finding takes part in the verdict.
 ///
 /// Under `new-only`, an introduced finding gates. A worsened finding gates
 /// under `audit.worsened: error`, and gives at least `warn` under `warn`.
@@ -453,13 +501,12 @@ fn complexity_verdict_flags(
     worsened: AuditWorsened,
     view: &AuditAnalysesView<'_>,
     comparison: &AuditComparison,
-) -> (bool, bool) {
+) -> VerdictFlags {
     let new_only = matches!(gate, AuditGate::NewOnly);
+    let mut flags = VerdictFlags::default();
     let Some(health) = view.health.as_ref() else {
-        return (false, false);
+        return flags;
     };
-    let mut errors = false;
-    let mut warnings = false;
     for (index, (finding, introduced)) in health
         .report
         .findings
@@ -474,15 +521,16 @@ fn complexity_verdict_flags(
         let counts = !new_only || introduced || (is_worsened && worsened == AuditWorsened::Error);
         if counts {
             if finding.blocks() {
-                errors = true;
+                flags.errors = true;
             } else {
-                warnings = true;
+                flags.counted_warnings = true;
+                flags.warnings = true;
             }
         } else if is_worsened {
-            warnings = true;
+            flags.warnings = true;
         }
     }
-    (errors, warnings)
+    flags
 }
 
 /// How the clone groups take part in the verdict: `(gates, warns)`.
@@ -515,13 +563,14 @@ fn duplication_verdict_flags(
     (errors, warnings)
 }
 
-fn verdict(
+/// The verdict flags of all domains together.
+fn verdict_flags(
     gate: AuditGate,
     worsened: AuditWorsened,
     view: &AuditAnalysesView<'_>,
     comparison: &AuditComparison,
     summary: &AuditSummary,
-) -> AuditVerdict {
+) -> VerdictFlags {
     let new_only = matches!(gate, AuditGate::NewOnly);
     let dead_code_errors = if new_only {
         comparison.dead_code.has_introduced_errors()
@@ -537,11 +586,11 @@ fn verdict(
             .iter()
             .any(|record| record.effective_severity == Severity::Warn)
     };
+    let dead_code_counted_warnings = comparison.dead_code.has_counted_warnings(new_only);
     // The `complexity-*` rules decide if a finding blocks: `error` fails the
     // verdict and `warn` gives `warn`. The `new-only` gate reads only the
     // introduced findings.
-    let (complexity_errors, complexity_warnings) =
-        complexity_verdict_flags(gate, worsened, view, comparison);
+    let complexity = complexity_verdict_flags(gate, worsened, view, comparison);
     let styling_errors = view.health.as_ref().is_some_and(|health| {
         health
             .report
@@ -565,13 +614,16 @@ fn verdict(
             && duplication.threshold > 0.0
             && duplication.duplication_percentage > duplication.threshold
     });
-    if dead_code_errors || complexity_errors || styling_errors || duplication_errors || clone_errors
-    {
-        AuditVerdict::Fail
-    } else if dead_code_warnings || complexity_warnings || clone_warnings {
-        AuditVerdict::Warn
-    } else {
-        AuditVerdict::Pass
+    VerdictFlags {
+        errors: dead_code_errors
+            || complexity.errors
+            || styling_errors
+            || duplication_errors
+            || clone_errors,
+        counted_warnings: dead_code_counted_warnings
+            || complexity.counted_warnings
+            || clone_warnings,
+        warnings: dead_code_warnings || complexity.warnings || clone_warnings,
     }
 }
 

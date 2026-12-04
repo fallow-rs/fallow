@@ -1,0 +1,78 @@
+//! The result of an audit whose change set has no file.
+
+use super::*;
+
+/// Build an empty pass result when no files have changed.
+pub(super) fn empty_audit_result(
+    base_ref: String,
+    base_description: Option<String>,
+    opts: &AuditOptions<'_>,
+    elapsed: Duration,
+) -> AuditResult {
+    crate::telemetry::note_final_result_count(0);
+
+    let base_sha = crate::base_worktree::git_short_merge_base(opts.root, &base_ref);
+    let head_sha = short_head_sha(opts.root);
+    // An empty changeset is a valid graph state: pin a hash on the brief path so
+    // the walkthrough guide still carries a stable snapshot pin (no findings, so
+    // the hash folds only the base ref + head sha).
+    let graph_snapshot_hash = if opts.brief {
+        // An empty changeset has no changed regions, so no change anchors.
+        Some(compute_graph_snapshot_hash(
+            None,
+            None,
+            None,
+            &base_ref,
+            head_sha.as_deref(),
+            &[],
+        ))
+    } else {
+        None
+    };
+
+    AuditResult {
+        verdict: AuditVerdict::Pass,
+        failed_on_warnings: None,
+        summary: AuditSummary {
+            dead_code_issues: 0,
+            dead_code_has_errors: false,
+            dead_code_skipped: !opts.analyses.dead_code,
+            complexity_skipped: !opts.analyses.health,
+            duplication_skipped: !opts.analyses.dupes,
+            complexity_findings: 0,
+            max_cyclomatic: None,
+            duplication_clone_groups: 0,
+        },
+        attribution: AuditAttribution {
+            gate: opts.gate,
+            worsened: opts.worsened,
+            ..AuditAttribution::default()
+        },
+        dupe_demotion_diff_source: None,
+        base_snapshot: None,
+        comparison: None,
+        base_snapshot_skipped: false,
+        changed_files_count: 0,
+        changed_files: Vec::new(),
+        shallow_clone_without_base: base_ref::shallow_clone_base_is_head(opts, &base_ref),
+        base_ref,
+        base_description,
+        base_sha,
+        head_sha,
+        output: opts.output,
+        performance: opts.performance,
+        check: None,
+        dupes: None,
+        health: None,
+        elapsed,
+        review_deltas: None,
+        weakening_signals: Vec::new(),
+        diff_risk: fallow_output::DiffRiskReport::default(),
+        routing: None,
+        ownership: None,
+        decision_surface: None,
+        graph_snapshot_hash,
+        change_anchors: Vec::new(),
+        diff_index: None,
+    }
+}

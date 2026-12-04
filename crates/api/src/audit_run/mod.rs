@@ -45,9 +45,9 @@ pub use base_ref::{
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use outcome::{
-    DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, attribute_clone_regions,
-    clone_group_effective_severity, compare, outcome, realign_styling_introductions,
-    styling_finding_gates,
+    ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
+    attribute_clone_regions, clone_group_effective_severity, compare, outcome,
+    realign_styling_introductions, styling_finding_gates,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
 pub use scope::{
@@ -241,6 +241,8 @@ pub struct AuditRunInput<'a> {
     pub gate: AuditGate,
     /// How a worsened complexity finding affects the verdict.
     pub worsened: AuditWorsened,
+    /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
+    pub fail_on_warnings: bool,
     /// Resolved base ref.
     pub base_ref: &'a str,
     /// Cache directory of the run. A changed file inside it never blocks the
@@ -277,6 +279,8 @@ pub struct AuditAttributionInput<'a> {
     pub gate: AuditGate,
     /// How a worsened complexity finding affects the verdict.
     pub worsened: AuditWorsened,
+    /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
+    pub fail_on_warnings: bool,
     /// Resolved base ref, for the demotion diff.
     pub base_ref: &'a str,
     /// The base snapshot.
@@ -295,6 +299,8 @@ pub struct AuditAttributionInput<'a> {
 pub struct AuditOutcome {
     /// Overall verdict.
     pub verdict: AuditVerdict,
+    /// `true` when `--fail-on-warnings` turned a `warn` verdict into `fail`.
+    pub failed_on_warnings: bool,
     /// Per-domain counts.
     pub summary: AuditSummary,
     /// Introduced and inherited counts, and the gate.
@@ -319,10 +325,12 @@ pub struct AuditOutcome {
 impl AuditOutcome {
     /// Store the diff-risk findings and fold their severity into the verdict:
     /// an `error` finding fails the audit, a `warn` finding turns a pass into
-    /// a warn.
+    /// a warn. A diff-risk `error` fails the audit also without
+    /// `--fail-on-warnings`, so that flag is then not the reason of the fail.
     pub fn apply_diff_risk(&mut self, report: fallow_output::DiffRiskReport) {
         if report.has_errors() {
             self.verdict = AuditVerdict::Fail;
+            self.failed_on_warnings = false;
         } else if !report.is_empty() && self.verdict == AuditVerdict::Pass {
             self.verdict = AuditVerdict::Warn;
         }
@@ -400,6 +408,7 @@ pub fn run<B: AuditBackend>(
         root,
         gate,
         worsened,
+        fail_on_warnings,
         base_ref,
         cache_dir: _,
         changed_files,
@@ -470,6 +479,7 @@ pub fn run<B: AuditBackend>(
             root,
             gate,
             worsened,
+            fail_on_warnings,
             base_ref,
             base,
             renames: &renames,
@@ -533,6 +543,7 @@ pub fn attribute<A: AuditAnalyses>(
         root,
         gate,
         worsened,
+        fail_on_warnings,
         base_ref,
         base,
         renames,
@@ -578,7 +589,7 @@ pub fn attribute<A: AuditAnalyses>(
         analyses.record_type_aware_warning(warning);
     }
 
-    let (comparison, dupe_demotion_diff_source, (attribution, verdict, summary)) = {
+    let (comparison, dupe_demotion_diff_source, result) = {
         let view = analyses.view();
         let change = RunChange::new(root, base_ref, shared_diff, changed_files);
         let degraded = degrade_reason.is_some();
@@ -608,29 +619,41 @@ pub fn attribute<A: AuditAnalyses>(
             }),
         );
         realign_styling_introductions(&mut comparison, &view, base_snapshot.as_ref(), &change);
-        let result = outcome(gate, worsened, &view, &comparison, base_snapshot.is_some());
+        let policy = VerdictPolicy {
+            gate,
+            worsened,
+            fail_on_warnings,
+        };
+        let result = outcome(policy, &view, &comparison, base_snapshot.is_some());
         (comparison, source, result)
     };
 
     if base_snapshot.is_some() {
-        if let Some(results) = analyses.dead_code_results_mut() {
-            comparison.dead_code.annotate_results(results);
-        }
-        if let Some(report) = analyses.health_report_mut() {
-            annotate_health_report(report, &comparison);
-        }
+        annotate_introductions(analyses, &comparison);
     }
 
     AuditOutcome {
-        verdict,
-        summary,
-        attribution,
+        verdict: result.verdict,
+        failed_on_warnings: result.failed_on_warnings,
+        summary: result.summary,
+        attribution: result.attribution,
         comparison,
         base_snapshot,
         base_snapshot_skipped: skipped,
         dupe_demotion_diff_source,
         type_aware_degrade_warning,
         diff_risk: fallow_output::DiffRiskReport::default(),
+    }
+}
+
+/// Write the introduced flags of the comparison onto the dead-code results
+/// and the health report.
+fn annotate_introductions<A: AuditAnalyses>(analyses: &mut A, comparison: &AuditComparison) {
+    if let Some(results) = analyses.dead_code_results_mut() {
+        comparison.dead_code.annotate_results(results);
+    }
+    if let Some(report) = analyses.health_report_mut() {
+        annotate_health_report(report, comparison);
     }
 }
 

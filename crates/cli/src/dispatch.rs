@@ -52,7 +52,10 @@ use ci_dispatch::map_ci_subcommand;
 
 #[path = "dispatch_audit_inputs.rs"]
 mod audit_inputs;
-use audit_inputs::{ResolvedAuditInputs, resolve_audit_inputs};
+use audit_inputs::{
+    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
+    resolve_audit_inputs,
+};
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
 use audit_command::dispatch_audit_command;
@@ -1628,6 +1631,10 @@ struct AuditDispatchArgs {
     no_css_deep: bool,
     gate: Option<AuditGateArg>,
     worsened: Option<AuditWorsenedArg>,
+    /// `--fail-on-warnings`.
+    fail_on_warnings: bool,
+    /// `--no-fail-on-warnings`.
+    no_fail_on_warnings: bool,
     runtime_coverage: Option<PathBuf>,
     min_invocations_hot: u64,
     /// Saved `fallow mutation` report for the `mutation` focus component.
@@ -1734,20 +1741,6 @@ fn note_inert_health_flags(args: &AuditDispatchArgs, analyses: audit::AuditAnaly
     }
 }
 
-/// Resolve the sub-analyses of one audit with the bare `--only` / `--skip`
-/// semantics. `--only` replaces the `audit.*` selection and `--skip` removes
-/// from it. The review brief keeps every sub-analysis, because it reads the
-/// module graph and all three sections.
-fn audit_css_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchArgs) -> bool {
-    !args.no_css && config.css.unwrap_or(true)
-}
-
-fn audit_css_deep_enabled(config: &fallow_config::AuditConfig, args: &AuditDispatchArgs) -> bool {
-    audit_css_enabled(config, args)
-        && !args.no_css_deep
-        && (args.css_deep || config.css_deep.unwrap_or(true))
-}
-
 fn run_resolved_audit(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,
@@ -1806,6 +1799,7 @@ fn run_resolved_audit(
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
+            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
             include_entry_exports: cli.include_entry_exports,
             show_cascade: cli.show_cascade,
             fail_on_parse_error: cli.fail_on_parse_error,

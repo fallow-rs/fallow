@@ -269,6 +269,7 @@ impl DuplicatesConfig {
 const NO_AUDIT_KEYS: super::AuditConfig = super::AuditConfig {
     gate: super::AuditGate::NewOnly,
     worsened: super::AuditWorsened::Warn,
+    fail_on_warnings: None,
     dead_code: None,
     health: None,
     dupes: None,

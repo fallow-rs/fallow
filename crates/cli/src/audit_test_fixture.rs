@@ -11,6 +11,7 @@ use super::{AuditAttribution, AuditResult, AuditSummary, AuditVerdict};
 pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult {
     AuditResult {
         verdict,
+        failed_on_warnings: None,
         summary: AuditSummary {
             dead_code_issues: 0,
             dead_code_has_errors: false,
