@@ -53,6 +53,25 @@ fn explain_shared_state_in_each_supported_format() {
 }
 
 #[test]
+fn explain_mirrored_directory_in_each_supported_format() {
+    for token in [
+        "mirrored-directory",
+        "fallow/mirrored-directory",
+        "mirrored_directories",
+        "Mirrored directory",
+    ] {
+        for format in ["json", "human", "compact", "markdown"] {
+            let output = run_fallow_raw(&["explain", token, "--format", format]);
+            assert_eq!(output.code, 0, "{token} {format}: {}", output.stderr);
+            assert!(
+                output.stdout.contains("fallow/mirrored-directory"),
+                "{format}"
+            );
+        }
+    }
+}
+
+#[test]
 fn explain_accepts_issue_labels_with_spaces() {
     let output = run_fallow_raw(&["explain", "unused", "files", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
