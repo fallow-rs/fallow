@@ -5,83 +5,83 @@ Available on all commands:
 <!-- generated:flags:global:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `path` | `string` | - | Scope reported findings to this file or directory (default: whole project). The full project graph is still built; only reported items are narrowed |
+| `path` | `string` | - | Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings |
 | `-r, --root` | `string` | - | Project root directory |
-| `-c, --config` | `string` | - | Config file path |
+| `-c, --config` | `string` | - | Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`) |
 | `--allow-remote-extends` | `bool` | `false` | Allow trusted config files to extend HTTPS URLs |
-| `-f, --format` | `human\|json\|sarif\|compact\|markdown\|codeclimate\|pr-comment-github\|pr-comment-gitlab\|review-github\|review-gitlab\|badge\|github-annotations\|github-summary` | `human` | Output format (alias: --output) |
-| `--pretty` | `bool` | `false` | Indent JSON output for manual inspection. Requires the final output format to be JSON |
-| `--lean` | `bool` | `false` | Trim the JSON of dead-code, health and the combined report for agent context: leave out empty arrays and zero dead-code summary counts, group workspace diagnostics, cap health tables, and move repeated action text to `_meta.actions`. Other commands and other output formats exit with code 2. Run without `--lean` for the full diagnostic list and the complete tables |
-| `--full-tables` | `bool` | `false` | With `--lean`, keep every row of the health tables (`hotspots`, `file_scores`, `large_functions`) |
-| `-q, --quiet` | `bool` | `false` | Suppress progress output; `audit` also prints only actionable findings |
-| `--changed-since` | `string` | - | Only report issues in files changed since this git ref (e.g., main, HEAD~5) |
-| `--no-package-baselines` | `bool` | `false` | Ignore the per-package refs of `workspaces.changedSince` for this run |
-| `--diff-file` | `string` | - | Unified diff for line-level scoping. Use `-` to read from stdin. Project-level findings still bypass this filter. When both this and `--changed-since` are set, the diff filter wins for finding scope while `--changed-since` still drives file discovery |
-| `--diff-stdin` | `bool` | `false` | Read the unified diff from stdin. Equivalent to `--diff-file -` |
-| `--churn-file` | `string` | - | Import change history from a `fallow-churn/v1` JSON file instead of `git log`, powering hotspots, ownership, and bus-factor on projects with no git repository (Yandex Arc, Mercurial, Perforce). A small wrapper translates your VCS log into the contract. Resolved relative to `--root`. Affects `health --hotspots` / `--ownership` / `--targets` only; `audit`, `impact`, and `--changed-since` still require git |
-| `--max-file-size` | `string` | - | Skip source files larger than this many megabytes (default 5) instead of parsing them, guarding against the out-of-memory blowup a single multi-MB generated/vendored/bundled file causes on large repos. Use `0` for no limit. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from every analysis. Also settable via `FALLOW_MAX_FILE_SIZE` |
-| `--baseline` | `string` | - | Compare to baseline. On bare `fallow` it holds the dead-code baseline only; use `--health-baseline` and `--dupes-baseline` for the others |
-| `--baseline-mode` | `count\|identity` | - | How `--baseline` matches health findings: per file and category (`count`, the default) or per function identity (`identity`, strict, and only against a baseline saved with `--baseline-mode identity`; such a baseline still reads in count mode). Identity is file path plus function name, so renaming or moving a function that is still in the baseline reports it as new; re-save after that kind of refactor. |
-| `--parent-run` | `string` | - | Correlate this run with a previous telemetry analysis run |
-| `--save-baseline` | `string` | - | Save results as baseline. On bare `fallow` it saves the dead-code baseline only |
-| `--no-baseline` | `bool` | `false` | Ignore the baseline files that the `baselines` config section names (and `audit.*Baseline` on `fallow audit`) for this run, so the report shows every finding. A baseline file flag cannot be given together with it. Not the same as `--no-package-baselines`, which ignores the per-package Git refs of `workspaces.changedSince` |
-| `--production` | `bool` | `false` | Exclude test/dev files, only start/build scripts (applies to every analysis) |
-| `--no-production` | `bool` | `false` | Force production mode OFF for every analysis, overriding a project config's `production: true` (and `FALLOW_PRODUCTION`). Conflicts with `--production` |
-| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode when using bare combined mode |
-| `--production-health` | `bool` | `false` | Run health analysis in production mode when using bare combined mode |
-| `--production-dead-code` / `--production-health` / `--production-dupes` | `bool` | `false` | Per-analysis production mode for bare combined runs and `fallow audit`. Per-analysis env vars `FALLOW_PRODUCTION_DEAD_CODE`/`HEALTH`/`DUPES` mirror these flags. Per-analysis env beats global `FALLOW_PRODUCTION`. |
-| `-w, --workspace` | `string` | - | Scope to one or more workspaces (comma-separated, globs, `!` negation) |
-| `--changed-workspaces` | `string` | - | Git-derived monorepo CI scoping: scope to workspaces containing any file changed since `REF`. Mutually exclusive with `--workspace`. Missing ref is a hard error. |
-| `--group-by` | `owner\|directory\|package\|section` | - | Group output by CODEOWNERS ownership (`owner`), first path component (`directory`), workspace package (`package`, aliases: `workspace`, `pkg`), or GitLab CODEOWNERS `[Section]` headers (`section`, alias: `gl-section`). All output formats partition issues into labeled groups. `section` mode attaches an `owners` array to each group in JSON output |
-| `--group` | `string` | - | Keep only the matching groups of a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations. Values can be comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only |
-| `--explain` | `bool` | `false` | JSON: include metric definitions in `_meta`. Human: print a `Description:` line under each section header. Always on for MCP. |
-| `--explain-skipped` | `bool` | `false` | Human/markdown only: show per-pattern counts for files skipped by the default duplicates ignores. `dupes` prints only that breakdown; on `check`, `dead-code`, `audit` and the default run the same flag reports source files the built-in discovery ignores removed |
-| `--summary` | `bool` | `false` | Show only category counts without individual items. Useful for dashboards and quick overviews |
-| `--ci` | `bool` | `false` | CI mode: `--format sarif --fail-on-issues --quiet` |
-| `--fail-on-issues` | `bool` | `false` | Exit 1 if any issues found (promotes `warn` to `error`) |
-| `--sarif-file` | `string` | - | Write SARIF output to a file (in addition to the primary --format output). Used by bare `fallow`, `dead-code`, `architecture` and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory |
+| `-f, --format` | `human\|json\|sarif\|compact\|markdown\|codeclimate\|pr-comment-github\|pr-comment-gitlab\|review-github\|review-gitlab\|badge\|github-annotations\|github-summary` | `human` | Output format (alias: `--output`) |
+| `--pretty` | `bool` | `false` | Indent JSON output for readability. Requires JSON output |
+| `--lean` | `bool` | `false` | Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output. Run without `--lean` for the full diagnostic list and uncapped tables. |
+| `--full-tables` | `bool` | `false` | With `--lean`, keep all rows in health tables (`hotspots`, `file_scores`, `large_functions`) |
+| `-q, --quiet` | `bool` | `false` | Suppress progress output. On `audit`, print only actionable findings |
+| `--changed-since` | `string` | - | Report only findings in files changed since this git ref (for example `main` or `HEAD~5`). Replaces any per-package refs configured under `workspaces.changedSince` for this run. |
+| `--no-package-baselines` | `bool` | `false` | Ignore per-package refs in `workspaces.changedSince` for this run. Analyzes every workspace in full scope, such as when saving or gating a whole-project baseline. Global `--changed-since`, `--workspace`, and `--diff-file` scopes still apply. |
+| `--diff-file` | `string` | - | Unified diff file for line-level scoping. Pass `-` to read from stdin. Project-level findings still appear. If both `--diff-file` and `--changed-since` are set, the diff controls finding scope while `--changed-since` controls file discovery |
+| `--diff-stdin` | `bool` | `false` | Read a unified diff from stdin. Equivalent to `--diff-file -` |
+| `--churn-file` | `string` | - | Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git |
+| `--max-file-size` | `string` | - | Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit. Prevents out-of-memory errors from multi-megabyte generated or vendored files. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from analysis. Also settable via `FALLOW_MAX_FILE_SIZE`. |
+| `--baseline` | `string` | - | Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses |
+| `--baseline-mode` | `count\|identity` | - | How `--baseline` matches health findings: `count` (per file and category, default) or `identity` (per function identity). `identity` mode requires a baseline saved with `--baseline-mode identity` (such a baseline can still be read in `count` mode). A function's identity is its file path and function name, so renaming or moving a baselined function reports it as new; re-save the baseline after that refactor. Functions with the same name in one file, or unnamed functions, share an identity and can mask each other. Defaults to `count` if omitted. Saving without this flag refuses to overwrite an identity baseline; pass `--baseline-mode count` explicitly to downgrade it. |
+| `--parent-run` | `string` | - | Correlate this run with a previous opt-in telemetry run. Used only for opt-in telemetry follow-up measurement. Not treated as a path, repository, package, or user identifier. |
+| `--save-baseline` | `string` | - | Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
+| `--no-baseline` | `bool` | `false` | Ignore baseline files configured under `baselines` (and `audit.*Baseline` on `fallow audit`) for this run, reporting all findings. Cannot be combined with a baseline file flag. Unlike `--no-package-baselines`, this does not affect `workspaces.changedSince` refs |
+| `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
+| `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
+| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `-w, --workspace` | `string` | - | Scope output to selected workspaces. Accepts exact names, glob patterns, and `!`-prefixed negations, comma-separated or repeated |
+| `--changed-workspaces` | `string` | - | Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`. A ref that Git cannot resolve is an error (exit code 2). |
+| `--group-by` | `owner\|directory\|package\|section` | - | Group output by CODEOWNERS owner (`owner`), first path component (`directory`), workspace package (`package`), or GitLab CODEOWNERS section (`section`). Aliases: `team` and `codeowner` for `owner`, `workspace` and `pkg` for `package`, `gl-section` for `section`. |
+| `--group` | `string` | - | Keep only matching groups from a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations, comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only |
+| `--explain` | `bool` | `false` | Include metric definitions and rule descriptions in the output. JSON output adds the definitions under `_meta`. Human output prints a `Description:` line under each section header. |
+| `--explain-skipped` | `bool` | `false` | Show per-pattern counts of skipped files: default duplicate ignores on `dupes` and `audit`, and built-in discovery ignores on `dead-code`, `audit`, and bare `fallow` |
+| `--summary` | `bool` | `false` | Show only category counts without individual findings |
+| `--ci` | `bool` | `false` | CI mode: equivalent to `--format sarif --fail-on-issues --quiet` |
+| `--fail-on-issues` | `bool` | `false` | Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats) |
+| `--sarif-file` | `string` | - | Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--json-file` | `string` | - | Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
-| `-o, --output-file` | `string` | - | Write the report to a file instead of stdout, for any --format (no ANSI codes). Useful on large projects where the terminal scrollback truncates the top. Progress and the confirmation stay on stderr |
-| `--report-path-prefix` | `string` | - | Prefix prepended to every path in the CI-facing formats (`github-annotations`, `github-summary`, `codeclimate`, `review-github`, `review-gitlab`). CI platforms address files by repository-root-relative path, so when the analyzed project lives in a subdirectory (e.g. `packages/app/`), paths need that offset. fallow detects the offset via the git toplevel automatically; this flag overrides the detection. Pass an empty string to disable rebasing and emit paths relative to `--root` |
-| `--fail-on-regression` | `bool` | `false` | Fail if issue count increased beyond tolerance vs a regression baseline |
-| `--fail-on-stale-baseline` | `bool` | `false` | Exit with code 1 if a loaded --baseline has entries that match nothing in this run. Judges a dead-code baseline in the mode that the file records. Inert when the scope of the run differs from the file, and on `health` and `dupes` in production mode |
-| `--fail-on-baseline-growth` | `bool` | `false` | Exit with code 1 if a loaded baseline has a key that the same file at the base ref does not have |
-| `--baseline-base` | `string` | - | The git ref that --fail-on-baseline-growth compares the baseline with |
-| `--fail-on-parse-error` | `bool` | `false` | Exit with code 1 if fallow could not parse a source file cleanly |
-| `--tolerance` | `string` | `0` | Allowed increase: `"2%"` (percentage) or `"5"` (absolute). Default: `"0"` |
-| `--regression-baseline` | `string` | - | Path to a standalone regression baseline file. Without it, fallow uses `regression.baseline` from the config |
-| `--save-regression-baseline` | `string` | - | Save current issue counts. With no path, update `regression.baseline` in the discovered fallow config or create `.fallowrc.json`; with a path, write a standalone baseline file |
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only specific analyses (e.g., `--only dead-code,dupes`). Values: `dead-code` (alias: `check`), `dupes`, `health`, `architecture`. `architecture` alone runs the dead-code analysis and reports only import cycles, boundary violations and policy violations |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip specific analyses (e.g., `--skip health`). Values: `dead-code` (alias: `check`), `dupes`, `health`, `architecture`. `architecture` alone removes import cycles, boundary violations and policy violations from the dead-code section |
+| `-o, --output-file` | `string` | - | Write the report to a file instead of stdout, without ANSI colors, for any `--format`. Progress and confirmation messages stay on stderr. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
+| `--report-path-prefix` | `string` | - | Prefix prepended to file paths in CI formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab`). CI platforms expect repository-root-relative paths, so projects in a subdirectory (such as `packages/app/`) need that prefix. Fallow detects the offset from the Git repository root automatically; pass this flag to override it, or pass an empty string to emit paths relative to `--root`. |
+| `--fail-on-regression` | `bool` | `false` | Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline. With `list --entry-weight`, fails if any entry point's eager source bytes grow beyond the tolerance instead of only reporting the change. |
+| `--fail-on-stale-baseline` | `bool` | `false` | Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run. Stricter than the default warning: fails on any stale entry instead of waiting for a quarter of the baseline to go stale. Applies in every output format. JSON output always includes `gate_outcomes["stale-baseline"]`; this flag marks it `enforced`, sets the exit code to 1, and prints a line to stderr. Inactive if no baseline is loaded, on partial-project runs, on `health` or `dupes` in production mode, under `health --report-only`, or on `fallow audit` (which always analyzes changed files only); in those cases Fallow notes why the gate was skipped. |
+| `--fail-on-baseline-growth` | `bool` | `false` | Exit with code 1 if a loaded baseline adds any key that was absent from the same baseline file at the base ref. Keeps committed baselines shrink-only: adding a finding and re-saving the baseline in the same commit fails this gate and lists each new key on stderr. Renamed files and moved lines produce new keys and count as growth. Compares against `--baseline-base`, or the `fallow audit` base (`--changed-since` or `--base`, then `FALLOW_AUDIT_BASE`, then the merge-base with the upstream or remote default branch). A baseline file that does not exist at the base ref passes with a note; an unresolvable base ref (such as in a shallow clone) exits with code 2. Applies to `dead-code`, `architecture`, `dupes`, `health`, `audit`, and bare `fallow`, and sets `gate_outcomes["baseline-growth"]` in JSON output. |
+| `--baseline-base` | `string` | - | Git ref that `--fail-on-baseline-growth` compares the baseline against. Defaults to the `fallow audit` base resolution. Requires `--fail-on-baseline-growth` |
+| `--fail-on-parse-error` | `bool` | `false` | Exit with code 1 if Fallow cannot parse a source file cleanly. Enables the `parse-error` gate: any file with a `source-parse-degraded` or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run and is listed in `gate_outcomes["parse-error"]`. Off by default because valid syntax newer than the parser can trigger parse errors. Applies to `dead-code`, `architecture`, `health`, `audit`, and bare `fallow`, in every output format. Also configurable via `failOnParseError` in the config file. `health --report-only` never fails a run. |
+| `--tolerance` | `string` | `0` | Allowed finding count increase before flagging a regression (default: 0). With `list --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`). |
+| `--regression-baseline` | `string` | - | Path to the regression baseline file. Without this flag, fallow uses `regression.baseline` from the config file. |
+| `--save-regression-baseline` | `string` | - | Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
+| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--only architecture` runs the dead-code analysis and reports only import cycles, boundary violations and policy violations. |
+| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section. |
 | `--dupes-mode` | `strict\|mild\|weak\|semantic` | - | Override duplication detection mode in combined mode |
 | `--dupes-near` | `bool` | `false` | Enable function-scoped near-miss clone detection in combined mode |
-| `--dupes-threshold` | `string` | - | Override duplication threshold in combined mode |
-| `--dupes-min-tokens` | `string` | - | Override the minimum token count for clones in combined mode |
-| `--dupes-min-lines` | `string` | - | Override the minimum line count for clones in combined mode |
-| `--dupes-min-occurrences` | `string` | - | Override the minimum clone occurrences in combined mode (must be >= 2) |
-| `--dupes-skip-local` | `bool` | `false` | Only report cross-directory duplicates in combined mode |
+| `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
+| `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
+| `--dupes-min-lines` | `string` | - | Override the minimum line count for a clone group in combined mode |
+| `--dupes-min-occurrences` | `string` | - | Override the minimum number of instances for a clone group in combined mode (must be >= 2) |
+| `--dupes-skip-local` | `bool` | `false` | Report only cross-directory clone groups in combined mode |
 | `--dupes-cross-language` | `bool` | `false` | Enable cross-language duplicate detection in combined mode |
-| `--dupes-ignore-imports` | `bool` | `false` | Exclude module wiring from duplicate detection in combined mode |
-| `--dupes-no-ignore-imports` | `bool` | `false` | Count module wiring as clone candidates in combined mode (opt out of the default exclusion) |
-| `--dupes-ignore-symlinks` | `bool` | `false` | Omit clone instances whose path is a symlink, or lies under a symlinked directory, in combined mode |
-| `--dupes-no-ignore-symlinks` | `bool` | `false` | Report symlinked clone instances in combined mode (opt out of a config `duplicates.ignoreSymlinks: true`) |
-| `--score` | `bool` | `false` | Compute health score (0-100 with letter grade) in combined mode. Enables the health delta header in PR comments. JSON includes `health_score` object with `score`, `grade`, and `penalties` breakdown |
-| `--trend` | `bool` | `false` | Compare current health metrics against saved snapshot. Implies `--score`. Shows per-metric deltas with directional indicators. Requires at least one saved snapshot in `.fallow/snapshots/` |
-| `--trend-from` | `string` | - | Compare current health metrics against this snapshot file in combined mode. Implies --trend and --score |
-| `--save-snapshot` | `string` | - | Save vital signs snapshot for trend tracking. Default path: `.fallow/snapshots/<timestamp>.json`. Forces file-scores + hotspot computation |
+| `--dupes-ignore-imports` | `bool` | `false` | Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them |
+| `--dupes-no-ignore-imports` | `bool` | `false` | Include imports and re-exports in duplicate detection in combined mode, overriding the default exclusion |
+| `--dupes-ignore-symlinks` | `bool` | `false` | Exclude symlinked clone instances in combined mode |
+| `--dupes-no-ignore-symlinks` | `bool` | `false` | Include symlinked clone instances in combined mode, overriding `duplicates.ignoreSymlinks: true` in the config file |
+| `--score` | `bool` | `false` | Compute the health score in combined mode |
+| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
+| `--trend-from` | `string` | - | Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score` |
+| `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
-| `--coverage-root` | `string` | - | Absolute prefix to strip from Istanbul file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
-| `--dupes-baseline` | `string` | - | Compare duplication clone groups against a saved baseline in combined mode (produced by `fallow dupes --save-baseline`) |
-| `--health-baseline` | `string` | - | Compare health findings against a saved baseline in combined mode (produced by `fallow health --save-baseline`) |
-| `--include-entry-exports` | `bool` | `false` | Report unused exports in entry files instead of auto-marking them as used |
-| `--show-cascade` | `bool` | `false` | Also report the unused exports, types, class members and enum members of unused files. By default the report hides them, because deleting the file removes them, and counts them in `cascade_hidden` |
-| `--type-aware` | `bool` | `false` | Opt in to TypeScript semantic analysis for project-wide symbol evidence. This does not emit compiler diagnostics or typed lint findings |
-| `--no-type-aware` | `bool` | `false` | Disable TypeScript semantic analysis even when `typeAware.enabled` or `FALLOW_TYPE_AWARE` opts in, keeping this run fully syntactic |
-| `--type-aware-project` | `string` | - | TypeScript project config to use for type-aware analysis (repeatable) |
-| `--type-aware-require` | `best-effort\|complete` | - | Decide whether incomplete type-aware analysis is advisory or gating |
+| `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
+| `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`) |
+| `--health-baseline` | `string` | - | Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`) |
+| `--include-entry-exports` | `bool` | `false` | Report unused exports in entry points instead of marking them as used |
+| `--show-cascade` | `bool` | `false` | Include unused exports, types, class members, and enum members inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden` |
+| `--type-aware` | `bool` | `false` | Enable opt-in TypeScript type-aware analysis for project-wide symbol resolution. Does not emit compiler diagnostics or typed lint findings |
+| `--no-type-aware` | `bool` | `false` | Disable type-aware analysis even if `typeAware.enabled` or `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic |
+| `--type-aware-project` | `string` | - | Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable) |
+| `--type-aware-require` | `best-effort\|complete` | - | Control whether incomplete type-aware analysis is advisory (`best-effort`) or fails the gate (`complete`) |
 | `--no-cache` | `bool` | `false` | Disable incremental caching |
-| `--threads` | `string` | - | Number of parser threads |
-| `--performance` | `bool` | `false` | Show pipeline timing breakdown |
+| `--threads` | `string` | - | Number of worker threads to use |
+| `--performance` | `bool` | `false` | Print per-stage timing breakdown |
 <!-- generated:flags:global:end -->
 
 Type-aware candidate decisions are `confirmed-used`, `contract-preserved`,
@@ -98,26 +98,26 @@ guarded edits.
 <!-- generated:flags:fallow-combined:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only specific analyses when no subcommand is given |
-| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip specific analyses when no subcommand is given |
-| `--production` | `bool` | `false` | Production mode: exclude test/story/dev files, only start/build scripts, report type-only dependencies |
-| `--no-production` | `bool` | `false` | Force production mode OFF for every analysis, overriding a project config's `production: true` (and `FALLOW_PRODUCTION`). Conflicts with `--production` |
-| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode when using bare combined mode |
-| `--production-health` | `bool` | `false` | Run health analysis in production mode when using bare combined mode |
-| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode when using bare combined mode |
+| `--only` | `dead-code\|dupes\|health\|architecture` | - | Run only the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--only architecture` runs the dead-code analysis and reports only import cycles, boundary violations and policy violations. |
+| `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section. |
+| `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
+| `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
+| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--dupes-mode` | `strict\|mild\|weak\|semantic` | - | Override duplication detection mode in combined mode |
-| `--dupes-threshold` | `string` | - | Override duplication threshold in combined mode |
-| `--dupes-min-tokens` | `string` | - | Override the minimum token count for clones in combined mode |
-| `--dupes-min-lines` | `string` | - | Override the minimum line count for clones in combined mode |
-| `--dupes-min-occurrences` | `string` | - | Override the minimum clone occurrences in combined mode (must be >= 2) |
-| `--dupes-skip-local` | `bool` | `false` | Only report cross-directory duplicates in combined mode |
+| `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
+| `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
+| `--dupes-min-lines` | `string` | - | Override the minimum line count for a clone group in combined mode |
+| `--dupes-min-occurrences` | `string` | - | Override the minimum number of instances for a clone group in combined mode (must be >= 2) |
+| `--dupes-skip-local` | `bool` | `false` | Report only cross-directory clone groups in combined mode |
 | `--dupes-cross-language` | `bool` | `false` | Enable cross-language duplicate detection in combined mode |
-| `--dupes-ignore-imports` | `bool` | `false` | Exclude module wiring from duplicate detection in combined mode |
-| `--score` | `bool` | `false` | Compute health score in combined mode |
-| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot |
-| `--save-snapshot` | `string` | - | Save a vital signs snapshot for trend tracking in combined mode. Provide a path or omit for the default `.fallow/snapshots/` location |
+| `--dupes-ignore-imports` | `bool` | `false` | Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them |
+| `--score` | `bool` | `false` | Compute the health score in combined mode |
+| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
+| `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
-| `--coverage-root` | `string` | - | Absolute prefix to strip from Istanbul file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
+| `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
 
 These are global flags with behavior specific to bare `fallow` combined mode.
 <!-- generated:flags:fallow-combined:end -->

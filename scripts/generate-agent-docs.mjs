@@ -29,7 +29,10 @@
  * Merge-splice contract:
  * - IDENTITY columns are always regenerated from the manifest (row set, ids,
  *   filter flags, fixable, suppress comments; kind/license/key-params on
- *   mcp-tools; name/MIME/template on mcp-resources).
+ *   mcp-tools; name/MIME/template on mcp-resources; Flag, Type, Default and
+ *   Description on flag tables). A flag Description is the long help of the
+ *   flag when it has one, else the short help, so the clap doc comment is the
+ *   one source of flag prose.
  * - CURATED columns (`Purpose` and `Key Flags` on commands, `Description` on
  *   issue-types, mcp-tools, and mcp-resources) are hand-owned: existing cells are preserved
  *   across regenerations, keyed by the row id in the first column. New rows
@@ -479,11 +482,9 @@ const renderTaskMatrixSection = (schema) => {
 
 const flagDisplaySeed = (flag) => (flag.short ? `${flag.short}, ${flag.name}` : flag.name);
 
-const flagDisplayCell = (existing, flag) => {
-  const key = flag.name;
-  const cell = existing.rows.get(key)?.get("Flag");
-  return cell !== undefined && cell !== "" ? cell : code(flagDisplaySeed(flag));
-};
+/** The Flag cell names exactly one flag, so the generated Description of the
+ * row always describes the flag that the row shows. */
+const flagDisplayCell = (flag) => code(flagDisplaySeed(flag));
 
 const flagTypeCell = (flag) => {
   const values = (flag.possible_values ?? []).filter(
@@ -505,12 +506,25 @@ const flagDefaultCell = (flag) => {
   return "-";
 };
 
-const flagRows = (flags, existing) =>
+/** The Description cell of a flag: the long help when the flag has one, else
+ * the short help. The cell joins the paragraphs on one line, so each paragraph
+ * before the last ends as a sentence. */
+const flagDescription = (flag) =>
+  String(flag.long_description ?? flag.description ?? "")
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
+    .filter((paragraph) => paragraph !== "")
+    .map((paragraph, index, paragraphs) =>
+      index === paragraphs.length - 1 || /[.!?:]$/.test(paragraph) ? paragraph : `${paragraph}.`,
+    )
+    .join(" ");
+
+const flagRows = (flags) =>
   flags.map((flag) => [
-    flagDisplayCell(existing, flag),
+    flagDisplayCell(flag),
     flagTypeCell(flag),
     flagDefaultCell(flag),
-    curatedCell(existing, flag.name, "Description", flag.description ?? ""),
+    escapeCell(flagDescription(flag)),
   ]);
 
 const commandByName = (schema, name) => {
@@ -548,16 +562,13 @@ const deadCodeFilterFlags = (schema) =>
       .map((issue) => issue.filter_flag),
   );
 
-const renderGlobalFlagsSection = (schema, existing) =>
-  renderTable(
-    ["Flag", "Type", "Default", "Description"],
-    flagRows(schema.global_flags ?? [], existing),
-  );
+const renderGlobalFlagsSection = (schema, _existing) =>
+  renderTable(["Flag", "Type", "Default", "Description"], flagRows(schema.global_flags ?? []));
 
-const renderCombinedFlagsSection = (schema, existing) => {
+const renderCombinedFlagsSection = (schema, _existing) => {
   const flags = COMBINED_MODE_FLAGS.map((name) => flagByName(schema, name));
   return [
-    renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags, existing)),
+    renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags)),
     "",
     "These are global flags with behavior specific to bare `fallow` combined mode.",
   ].join("\n");
@@ -589,7 +600,7 @@ const renderCommandFlags = (schema, existing, sectionId) => {
   const flags = currentFlags(nonArgumentFlags(command.flags ?? [])).filter(
     (flag) => !issueFilters.has(flag.name) && !excludedFlags.has(flag.name),
   );
-  const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags, existing));
+  const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags));
   return `${table}${globalFlagNote(schema, config.globalRefs)}`;
 };
 
@@ -617,10 +628,7 @@ const renderDeadCodeFiltersSection = (schema, existing) => {
     .map(([filterFlag, issues]) => {
       const flag = flagsByName.get(filterFlag) ?? { name: filterFlag };
       const seed = [...new Set(issues.map((issue) => issue.description))].join("; ");
-      return [
-        flagDisplayCell(existing, flag),
-        curatedCell(existing, filterFlag, "Issue Type", seed),
-      ];
+      return [flagDisplayCell(flag), curatedCell(existing, filterFlag, "Issue Type", seed)];
     });
   return renderTable(["Flag", "Issue Type"], rows);
 };

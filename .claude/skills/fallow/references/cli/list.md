@@ -7,12 +7,12 @@ Inspect discovered files, entry points, detected frameworks, and architecture bo
 <!-- generated:flags:list:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--entry-points` | `bool` | `false` | List detected entry points |
-| `--files` | `bool` | `false` | List all discovered files |
-| `--plugins` | `bool` | `false` | List active framework plugins |
-| `--boundaries` | `bool` | `false` | Show architecture boundary zones, rules, per-zone file counts, and `logical_groups[]` for `autoDiscover` parents |
-| `--workspaces` | `bool` | `false` | Show discovered monorepo workspaces plus any workspace-discovery diagnostics (malformed `package.json`, unreachable glob matches, missing tsconfig references). Available as the `fallow workspaces` alias too. |
-| `--entry-weight` | `bool` | `false` | Show the startup import weight of each runtime entry point, in source bytes (not bundle size): eager, deferred and out-of-thread modules, eager packages, and the imports that keep the most bytes eager |
+| `--entry-points` | `bool` | `false` | Show discovered entry points |
+| `--files` | `bool` | `false` | Show all discovered files |
+| `--plugins` | `bool` | `false` | Show active plugins |
+| `--boundaries` | `bool` | `false` | Show architecture boundary zones, rules, and file counts per zone |
+| `--workspaces` | `bool` | `false` | Show monorepo workspaces and discovery diagnostics (malformed `package.json`, unmatched globs, or missing `tsconfig` references) |
+| `--entry-weight` | `bool` | `false` | Show the startup import weight of each runtime entry point in source bytes (not bundle size). Reports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. Source bytes include types and comments; imports without the `type` keyword count as eager even if TypeScript erases them at build time. |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md).
 <!-- generated:flags:list:end -->

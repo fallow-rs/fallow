@@ -7,11 +7,11 @@ Creates a config file in the project root.
 <!-- generated:flags:init:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--toml` | `bool` | `false` | Create `fallow.toml` instead of `.fallowrc.json` |
-| `--agents` | `bool` | `false` | Scaffold a starter `AGENTS.md` guide for coding agents. Prefills Install (from the `packageManager` field, or pnpm via `pnpm-workspace.yaml`), Test (only when exactly one of Vitest / Jest / Playwright is present), Typecheck (`tsc --noEmit` when `tsconfig.json` exists), and monorepo module-boundary lines; everything ambiguous stays blank (no lockfile sniffing). Prefilled command lines carry an HTML provenance comment. Refuses to overwrite an existing `AGENTS.md` |
-| `--hooks` | `bool` | `false` | Scaffold a pre-commit git hook that runs `fallow audit --staged --quiet --gate-marker pre-commit`. Alias for `fallow hooks install --target git` |
-| `--branch` | `string` | - | Has no effect. The pre-commit hook audits the staged changes against HEAD. Kept so that existing install scripts still run. Only used with `--hooks` |
-| `--decline` | `bool` | `false` | Record that this project deliberately stays unconfigured: persists a decline so the first-contact setup hint and the `setup` next-step stop appearing here. Writes no config file; idempotent |
+| `--toml` | `bool` | `false` | Generate `fallow.toml` instead of JSONC |
+| `--agents` | `bool` | `false` | Create a starter `AGENTS.md` guide for coding agents. Fills in only the commands that fallow can read from the project, and leaves the other lines blank. Does not overwrite an existing `AGENTS.md`. |
+| `--hooks` | `bool` | `false` | Install a Git pre-commit hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow hooks install --target git` |
+| `--branch` | `string` | - | Deprecated no-op. The pre-commit hook always runs `fallow audit --staged` against `HEAD` |
+| `--decline` | `bool` | `false` | Record that this project intentionally stays without a config file, suppressing setup prompts. Writes no config file and is idempotent |
 
 Common global flags for this command: [`--root`](global-flags.md), [`--config`](global-flags.md).
 <!-- generated:flags:init:end -->

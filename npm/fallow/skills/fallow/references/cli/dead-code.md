@@ -7,15 +7,15 @@ Analyzes the project for unused files, exports, dependencies, types, members, an
 <!-- generated:flags:dead-code:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--include-dupes` | `bool` | `false` | Cross-reference with duplication findings |
-| `--trace` | `string` | - | Trace export usage chain |
-| `--trace-file` | `string` | - | Show all edges for a file |
-| `--trace-dependency` | `string` | - | Trace where a dependency is used |
-| `--impact-closure` | `string` | - | Compute the impact closure for a file (the transitive affected-but-not-in-diff set + coordination gap). Walks reverse-deps and re-export chains; powers the `inspect_target` MCP tool |
-| `--symbol-impact` | `string` | - | Compute exact-symbol consumers, affected files, and targeted tests |
-| `--file` | `string` | - | Scope output to specific files. Only issues in the specified files are reported. Project-wide dependency issues are suppressed. Warns on non-existent paths. Useful for lint-staged |
-| `--finding-id` | `string` | - | Only report the findings with these `finding_id` values. Repeat the flag or pass a comma-separated list. Ids stay the same under every filter. The JSON output adds `finding_id_query`: a missing id means "resolved" only when `conclusive` is true |
-| `--top` | `string` | - | Show only the top N items per category |
+| `--include-dupes` | `bool` | `false` | Also run duplication analysis and cross-reference clone groups with dead code |
+| `--trace` | `string` | - | Trace why an export is used or unused (format: `FILE:EXPORT_NAME`) |
+| `--trace-file` | `string` | - | Trace all imports, exports, and importers for a file |
+| `--trace-dependency` | `string` | - | Trace where a package dependency is used |
+| `--impact-closure` | `string` | - | Compute the impact closure for a file: transitive affected files and coordination gaps along reverse dependencies and re-export chains. `fallow inspect` reports the same closure |
+| `--symbol-impact` | `string` | - | Compute callers, affected files, and targeted tests for an exported symbol |
+| `--file` | `string` | - | Only report findings in the specified files (repeatable). Fallow still builds the full project graph and filters only the reported findings. Useful for lint-staged pre-commit hooks |
+| `--finding-id` | `string` | - | Only report findings matching these `finding_id` values (repeatable or comma-separated). IDs remain stable across filters. JSON output adds `finding_id_query`, where a missing ID means resolved only if `conclusive` is true |
+| `--top` | `string` | - | Show only the top N findings per category in human output. JSON, SARIF, and CodeClimate outputs always include every finding because they control exit codes and CI baselines |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--output-file`](global-flags.md), [`--changed-since`](global-flags.md), [`--max-file-size`](global-flags.md), [`--production`](global-flags.md), [`--no-production`](global-flags.md), [`--production-dead-code`](global-flags.md), [`--baseline`](global-flags.md), [`--save-baseline`](global-flags.md), [`--workspace`](global-flags.md), [`--changed-workspaces`](global-flags.md), [`--include-entry-exports`](global-flags.md).
 <!-- generated:flags:dead-code:end -->

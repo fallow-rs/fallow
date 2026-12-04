@@ -714,6 +714,10 @@ fn build_arg_schema(arg: &clap::Arg) -> serde_json::Value {
         "description": arg.get_help().map(std::string::ToString::to_string),
     });
 
+    if let Some(long_help) = arg.get_long_help() {
+        schema["long_description"] = serde_json::json!(long_help.to_string());
+    }
+
     if let Some(short) = arg.get_short() {
         schema["short"] = serde_json::json!(format!("-{short}"));
     }
