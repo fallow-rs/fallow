@@ -1546,6 +1546,7 @@ dependencies = [
  "fallow-report-protocol",
  "fallow-types",
  "insta",
+ "memchr",
  "proptest",
  "rustc-hash",
  "schemars",
