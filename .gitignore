@@ -111,7 +111,11 @@ editors/vscode/LICENSE
 !.claude/agents/
 
 # Codex
-.codex/
+# Local Codex config stays out of Git. The generated custom agents are tracked.
+**/.codex/
+!/.codex/
+/.codex/*
+!/.codex/agents/
 AGENTS.md
 !/AGENTS.md
 !crates/cli/AGENTS.md

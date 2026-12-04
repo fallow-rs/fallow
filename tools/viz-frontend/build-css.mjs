@@ -1,4 +1,4 @@
-// Writes ../crates/cli/viz-assets/viz.css: the census font faces, inlined as
+// Writes ../../crates/cli/viz-assets/viz.css: the census font faces, inlined as
 // data URLs so the report renders offline in the fallow.tools type, followed
 // by src/styles.css. The fonts are the latin subsets of Barlow, Barlow Semi
 // Condensed and JetBrains Mono (SIL Open Font License 1.1, see src/fonts/).
@@ -30,6 +30,6 @@ const styles = readFileSync(new URL("./src/styles.css", import.meta.url), "utf8"
 const header =
   "/* Fonts: Barlow, Barlow Semi Condensed, JetBrains Mono. SIL Open Font License 1.1. */";
 writeFileSync(
-  new URL("../crates/cli/viz-assets/viz.css", import.meta.url),
+  new URL("../../crates/cli/viz-assets/viz.css", import.meta.url),
   `${header}\n${faces.join("\n")}\n${styles}`,
 );

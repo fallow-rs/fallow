@@ -219,7 +219,7 @@ def scan_agent() -> int:
     keyword_warnings: list[str] = []
     # Keyword-soup runs ONLY on the un-reviewed surface: untracked / gitignored
     # agent files (AGENTS.md, .codex/**, .claude/settings.local.json, .cursor/**,
-    # *.mcp.json). Tracked .claude/** files went through PR review, and they
+    # *.mcp.json). Tracked .claude/** and .codex/agents/** files went through PR review, and they
     # legitimately discuss shell commands (node -e, python -c) in reviewer prompts
     # and rule docs, so scanning them just produces false-positive fatigue. The
     # codepoint scan still covers every file regardless of tracked status.

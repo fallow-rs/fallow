@@ -85,7 +85,7 @@
       }
     },
     {
-      "files": ["viz-frontend/**/*.ts"],
+      "files": ["tools/viz-frontend/**/*.ts"],
       "rules": {
         "unicorn/no-new-array": "off"
       }

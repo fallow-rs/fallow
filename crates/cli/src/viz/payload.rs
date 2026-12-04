@@ -15,7 +15,7 @@
 //! encoder writes no tables at all and `tables` is false, so the page tells
 //! the decoder to leave such objects as they are.
 //!
-//! `viz-frontend/src/payload.ts` owns the decoder. Both sides pin the same
+//! `tools/viz-frontend/src/payload.ts` owns the decoder. Both sides pin the same
 //! fixture, so they cannot drift apart.
 
 use rustc_hash::FxHashSet;
@@ -200,7 +200,7 @@ mod tests {
 
     use super::*;
 
-    /// Mirror of `decodeTables` in `viz-frontend/src/payload.ts`.
+    /// Mirror of `decodeTables` in `tools/viz-frontend/src/payload.ts`.
     fn decode_tables(value: Value) -> Value {
         match value {
             Value::Array(items) => Value::Array(items.into_iter().map(decode_tables).collect()),
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn encoded_table_matches_the_frontend_fixture() {
-        // `viz-frontend/src/payload.test.ts` decodes this exact text.
+        // `tools/viz-frontend/src/payload.test.ts` decodes this exact text.
         let rows = json!([
             {"line": 1, "name": "a", "props": 2},
             {"line": 2, "name": "b"},

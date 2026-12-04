@@ -41,7 +41,7 @@ Use this file for a fast architectural map before editing or reviewing.
 - `npm/fallow-similar-code*/`: exact-version companion and platform packages.
 - `crates/benchmarks/`: internal Rust benchmark support.
 - `editors/vscode/`: VS Code extension and LSP client.
-- `viz-frontend/`: browser visualization source, tests, and generated assets.
+- `tools/viz-frontend/`: browser visualization source, tests, and generated assets.
 - `action/`: GitHub Action, scripts, jq filters, and tests.
 - `ci/`: GitLab template, scripts, jq filters, and tests.
 - `tests/fixtures/`: integration fixtures shared across crates.
@@ -131,7 +131,7 @@ Find the first incorrect stage before editing:
 - `editors/vscode/src/`: editor client and commands.
 - `crates/engine/src/viz.rs`: command-neutral visualization graph data.
 - `crates/cli/src/viz/mod.rs`: visualization command and asset serving.
-- `viz-frontend/src/`: browser rendering and interaction.
+- `tools/viz-frontend/src/`: browser rendering and interaction.
 - `action.yml`, `action/scripts/`, `action/jq/`: GitHub Action. The job
   summary and annotations come from the native `fallow report` formats.
   `action/jq/filter-changed.jq` and `summary-fix.jq` serve every fallow

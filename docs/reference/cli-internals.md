@@ -1227,26 +1227,26 @@ and the graph retained, then feeds `fallow_engine::viz::VizData` into a
 self-contained HTML shell. `render_html` inlines the CSS, the frontend bundle,
 and the payload into one file, so producer and consumer always ship together
 and the payload carries no version of its own. The prebuilt TypeScript
-frontend lives in `viz-frontend/` and is embedded from
+frontend lives in `tools/viz-frontend/` and is embedded from
 `crates/cli/viz-assets/viz.js` and `viz.css`; rebuild it with
-`cd viz-frontend && npm ci && npm run build` rather than editing the bundle.
+`cd tools/viz-frontend && npm ci && npm run build` rather than editing the bundle.
 
 The payload travels in `type="application/json"` script tags, not as a
 script literal. `crates/cli/src/viz/payload.rs` writes the core (files,
 edges, summary and each availability) into `#fallow-data`, and each large
 finding list into its own `data-fallow-lazy` tag. The per-file function
 lists travel as one column that aligns with `files`. The frontend
-(`viz-frontend/src/payload.ts`) parses a lazy section on the first read of
+(`tools/viz-frontend/src/payload.ts`) parses a lazy section on the first read of
 its property, so a lens that is not open costs no parse. The lens indexes in
 `buildIndex` are computed on first use for the same reason. Arrays of
 objects travel as `{"$k", "$r"}` tables to cut repeated keys; both sides pin
 one fixture for this encoding. Code that the first paint runs must not read
 a lazy section, or the deferral is lost.
 
-The page body starts with a static frame from `viz-frontend/src/shell.html`,
+The page body starts with a static frame from `tools/viz-frontend/src/shell.html`,
 which the frontend build copies to `crates/cli/viz-assets/shell.html`. It has
 the page rows (top bar with the project name, toolbar, context strip, stage and
-status line) with the ids in `viz-frontend/src/shell.ts`, so each row takes the
+status line) with the ids in `tools/viz-frontend/src/shell.ts`, so each row takes the
 same box before and after the script replaces the frame. Keep counts and other
 analysis text out of the frame: only the script derives them.
 
