@@ -2603,3 +2603,66 @@ fn codeclimate_result_contract_exclusions_are_explicit() {
     assert!(check_names.contains("fallow/thin-wrapper"));
     assert!(check_names.contains("fallow/duplicate-prop-shape"));
 }
+
+#[test]
+fn saved_section_bumped_after_decoupling_is_legacy() {
+    // A health section saved before a later health bump: the root version
+    // of its parent did not move, so only the section version shows it.
+    let section = SavedSection {
+        name: "complexity",
+        kind: EnvelopeKind::Health,
+        first_decoupled_version: fallow_output::HEALTH_SCHEMA_VERSION - 1,
+    };
+    let mut envelope = current_audit_envelope(&current_dead_code_section());
+    envelope["complexity"] = serde_json::json!({
+        "schema_version": fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        "findings": []
+    });
+    assert!(saved_section_is_legacy(section, &envelope));
+
+    envelope["complexity"]["schema_version"] = fallow_output::HEALTH_SCHEMA_VERSION.into();
+    assert!(!saved_section_is_legacy(section, &envelope));
+}
+
+#[test]
+fn saved_section_older_than_decoupling_is_not_legacy() {
+    // No Fallow version wrote this section version inside a decoupled
+    // parent, so the parent stays strict.
+    let mut envelope = current_audit_envelope(&current_dead_code_section());
+    envelope["complexity"] = serde_json::json!({
+        "schema_version": fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        "findings": [],
+        "summary": {}
+    });
+    assert!(!saved_schema_is_legacy(EnvelopeKind::Audit, &envelope));
+
+    let combined = serde_json::json!({
+        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "dupes": {
+            "schema_version": fallow_output::DUPES_SCHEMA_VERSION - 1,
+            "clone_groups": []
+        }
+    });
+    assert!(!saved_schema_is_legacy(EnvelopeKind::Combined, &combined));
+}
+
+#[test]
+fn saved_audit_with_a_newer_section_version_is_rejected() {
+    let mut envelope = current_audit_envelope(&current_dead_code_section());
+    let newer = fallow_output::HEALTH_SCHEMA_VERSION + 1;
+    envelope["complexity"] = serde_json::json!({
+        "schema_version": newer,
+        "findings": [],
+        "summary": {}
+    });
+
+    let error = validate_saved_schema(EnvelopeKind::Audit, &envelope)
+        .expect_err("a section from a newer Fallow version must fail closed");
+    assert_eq!(
+        error,
+        format!(
+            "unsupported saved audit section `complexity` schema version {newer}; this Fallow version supports versions 1 through {}",
+            fallow_output::HEALTH_SCHEMA_VERSION
+        )
+    );
+}

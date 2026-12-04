@@ -286,7 +286,7 @@ test("a stale nested section is checked against the definition of its parent pro
     "```json",
     "{",
     '  "kind": "audit",',
-    '  "schema_version": 14,',
+    '  "schema_version": 15,',
     '  "dead_code": {',
     '    "schema_version": 3,',
     '    "unused_exports": [{ "path": "src/a.ts" }]',
@@ -299,7 +299,7 @@ test("a stale nested section is checked against the definition of its parent pro
   assert.deepEqual(
     sites.map((site) => ({ kind: site.kind, path: site.path, raw: site.raw })),
     [
-      { kind: "audit", path: [], raw: "14" },
+      { kind: "audit", path: [], raw: "15" },
       { kind: "audit", path: ["dead_code"], raw: "3" },
     ],
   );

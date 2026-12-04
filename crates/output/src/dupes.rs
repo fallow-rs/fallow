@@ -30,6 +30,14 @@ pub const DUPES_PROGRAMMATIC_SCHEMA_VERSION: u32 = 4;
 ))]
 struct DupesSchemaVersion(u32);
 
+/// Schema projection for the duplication section of the audit and combined
+/// envelopes. The section always carries the CLI version lineage.
+#[cfg(feature = "schema")]
+#[expect(dead_code, reason = "schema-only type used by the field projection")]
+#[derive(schemars::JsonSchema)]
+#[schemars(extend("const" = DUPES_SCHEMA_VERSION))]
+pub struct DupesSectionSchemaVersion(u32);
+
 /// Envelope emitted by `fallow dupes --format json`.
 ///
 /// `Report` and `Group` are generic so the envelope can live in

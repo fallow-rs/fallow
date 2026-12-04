@@ -128,7 +128,7 @@ kind: "mutation-tasks"
 /**
  * Schema projection for the audit envelope's exact version.
  */
-export type AuditSchemaVersion = 14
+export type AuditSchemaVersion = 15
 /**
  * Fallow CLI version that produced this envelope. Renders to the JSON wire as
  * a bare string (e.g. `"2.74.0"`).
@@ -1089,6 +1089,11 @@ export type PnpmWorkspaceOverridesIgnoredCause = ("package-json-overrides" | "pn
  */
 export type NodeModulesState = ("present" | "missing")
 /**
+ * Schema projection for the duplication section of the audit and combined
+ * envelopes. The section always carries the CLI version lineage.
+ */
+export type DupesSectionSchemaVersion = 10
+/**
  * Where the instances of a clone group are.
  *
  * A test file is a file that a built-in test pattern (`** /*.test.*`,
@@ -1127,6 +1132,10 @@ export type RangeMarkerProblemKind = ("unclosed_start" | "unmatched_end" | "nest
  * The audit grade of a clone region.
  */
 export type CloneRegionGrade = ("introduced" | "inherited" | "inherited-edited")
+/**
+ * Exact schema version for [`HealthOutput`].
+ */
+export type HealthSchemaVersion = 13
 /**
  * Which complexity threshold was exceeded.
  */
@@ -1665,10 +1674,6 @@ export type CoverageAnalyzeSchemaVersion = ("1" | "2" | "3")
  */
 export type LogicalGroupStatus = ("ok" | "empty" | "invalid_path")
 /**
- * Exact schema version for [`HealthOutput`].
- */
-export type HealthSchemaVersion = 13
-/**
  * Resolver mode label for grouped envelopes (dead-code, dupes, health).
  *
  * `owner` groups by CODEOWNERS team, `directory` groups by top-level
@@ -1808,7 +1813,7 @@ export type SecurityBlindSpotsSchemaVersion = "1"
 /**
  * Schema projection for the combined envelope's exact version.
  */
-export type CombinedSchemaVersion = 15
+export type CombinedSchemaVersion = 16
 /**
  * The analysis of a [`SkippedAnalysis`].
  */
@@ -2235,11 +2240,11 @@ dead_code?: (CheckOutput | null)
 /**
  * Duplication findings scoped to the audit changeset.
  */
-duplication?: (DupesReportPayload | null)
+duplication?: (CombinedDupesSection | null)
 /**
  * Complexity findings scoped to the audit changeset.
  */
-complexity?: (HealthReport | null)
+complexity?: (HealthReportSection | null)
 /**
  * Diff-risk findings: facts about the change itself, such as weakened
  * tests or added suppressions. Every finding is introduced. Absent when
@@ -8738,17 +8743,15 @@ command: string
 reason: string
 }
 /**
- * Wire-shape payload for `fallow dupes --format json` (the body that
- * flattens into the `DupesOutput` envelope and is also
- * emitted under the `dupes` / `duplication` key inside the combined and
- * audit envelopes).
+ * Wire shape of the `dupes` section inside the bare combined envelope and of
+ * the `duplication` section inside the audit envelope.
  *
- * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
- * and `clone_families` carry the typed wrapper envelopes instead of bare
- * findings, so the schema (and any TS / agent consumer) sees the typed
- * `actions[]` natively.
+ * The section is the standalone payload plus its own `schema_version` and the
+ * view of the loaded duplication baseline. The standalone `dupes` envelope
+ * carries the same `baseline_staleness` key at its root.
  */
-export interface DupesReportPayload {
+export interface CombinedDupesSection {
+schema_version: DupesSectionSchemaVersion
 /**
  * All detected clone groups, each wrapped with typed actions.
  */
@@ -8784,6 +8787,13 @@ stats: DuplicationStats
  * counts these regions.
  */
 clone_regions?: CloneRegionFinding[]
+/**
+ * This run's view of the loaded duplication baseline, present only when
+ * `--dupes-baseline` loaded one. Read `change_scoped` before dividing
+ * `matched_entries` by `baseline_entries`: a narrowed run can report
+ * `matched_entries: 0` on a healthy baseline.
+ */
+baseline_staleness?: (BaselineStaleness | null)
 }
 /**
  * Wire-shape envelope for a [`CloneGroup`] finding. Flattens the bare
@@ -9211,9 +9221,14 @@ end_line: number
 added?: (boolean | null)
 }
 /**
- * Result of complexity analysis for reporting.
+ * Health report embedded as the `complexity` section of the audit envelope
+ * or the `health` section of the bare combined envelope.
+ *
+ * The section carries the version of the standalone health envelope, so a
+ * consumer of the section pins this version and not the root version.
  */
-export interface HealthReport {
+export interface HealthReportSection {
+schema_version: HealthSchemaVersion
 /**
  * Functions and synthetic template entries exceeding complexity
  * thresholds, sorted by the --sort criteria. Each entry wraps its
@@ -19498,7 +19513,7 @@ dupes?: (CombinedDupesSection | null)
 /**
  * Health section of the combined run.
  */
-health?: (HealthReport | null)
+health?: (HealthReportSection | null)
 /**
  * Workspace-discovery, source-discovery, and analysis-stage diagnostics
  * for the run (issue #2366). See `CheckOutput::workspace_diagnostics` for
@@ -19544,57 +19559,6 @@ health?: (Meta | null)
  * Telemetry identifiers for the run.
  */
 telemetry?: (TelemetryMeta | null)
-}
-/**
- * Wire shape of the `dupes` section inside the bare combined envelope.
- *
- * The section is the standalone payload plus the view of the loaded
- * duplication baseline. The standalone `dupes` envelope carries the same
- * `baseline_staleness` key at its root.
- */
-export interface CombinedDupesSection {
-/**
- * All detected clone groups, each wrapped with typed actions.
- */
-clone_groups: CloneGroupFinding[]
-/**
- * Clone families, each wrapped with typed actions. Inner `groups`
- * inside each `CloneFamilyFinding` are themselves wrapped as
- * `CloneGroupFinding` entries carrying their own `actions[]` (and
- * optional audit-mode `introduced` flag), so JSON-Schema strict
- * consumers and TS consumers reading `clone_families[].groups[]` see
- * the same shape as the top-level `clone_groups[]` array (preserves
- * the issue #393 regression contract).
- */
-clone_families: CloneFamilyFinding[]
-/**
- * Mirrored directory pairs.
- */
-mirrored_directories?: MirroredDirectory[]
-/**
- * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
- * A marker with a problem has no effect on clone detection.
- */
-range_marker_problems?: RangeMarkerFinding[]
-/**
- * `code-duplication` suppression markers that hide no clone. Absent
- * when the `stale-suppressions` rule is `off`.
- */
-stale_suppressions?: StaleSuppression[]
-stats: DuplicationStats
-/**
- * Set only by `fallow audit` with a base: the clone groups whose
- * instances overlap, graded as one finding each. The new-only gate
- * counts these regions.
- */
-clone_regions?: CloneRegionFinding[]
-/**
- * This run's view of the loaded duplication baseline, present only when
- * `--dupes-baseline` loaded one. Read `change_scoped` before dividing
- * `matched_entries` by `baseline_entries`: a narrowed run can report
- * `matched_entries: 0` on a healthy baseline.
- */
-baseline_staleness?: (BaselineStaleness | null)
 }
 /**
  * One analysis that a combined run skips.
@@ -20941,6 +20905,232 @@ owners: string[]
  * review it on its own.
  */
 separable: boolean
+}
+/**
+ * Wire-shape payload for `fallow dupes --format json` (the body that
+ * flattens into the `DupesOutput` envelope and is also
+ * emitted under the `dupes` / `duplication` key inside the combined and
+ * audit envelopes).
+ *
+ * Mirrors [`DuplicationReport`] field-for-field, except `clone_groups`
+ * and `clone_families` carry the typed wrapper envelopes instead of bare
+ * findings, so the schema (and any TS / agent consumer) sees the typed
+ * `actions[]` natively.
+ */
+export interface DupesReportPayload {
+/**
+ * All detected clone groups, each wrapped with typed actions.
+ */
+clone_groups: CloneGroupFinding[]
+/**
+ * Clone families, each wrapped with typed actions. Inner `groups`
+ * inside each `CloneFamilyFinding` are themselves wrapped as
+ * `CloneGroupFinding` entries carrying their own `actions[]` (and
+ * optional audit-mode `introduced` flag), so JSON-Schema strict
+ * consumers and TS consumers reading `clone_families[].groups[]` see
+ * the same shape as the top-level `clone_groups[]` array (preserves
+ * the issue #393 regression contract).
+ */
+clone_families: CloneFamilyFinding[]
+/**
+ * Mirrored directory pairs.
+ */
+mirrored_directories?: MirroredDirectory[]
+/**
+ * `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.
+ * A marker with a problem has no effect on clone detection.
+ */
+range_marker_problems?: RangeMarkerFinding[]
+/**
+ * `code-duplication` suppression markers that hide no clone. Absent
+ * when the `stale-suppressions` rule is `off`.
+ */
+stale_suppressions?: StaleSuppression[]
+stats: DuplicationStats
+/**
+ * Set only by `fallow audit` with a base: the clone groups whose
+ * instances overlap, graded as one finding each. The new-only gate
+ * counts these regions.
+ */
+clone_regions?: CloneRegionFinding[]
+}
+/**
+ * Result of complexity analysis for reporting.
+ */
+export interface HealthReport {
+/**
+ * Functions and synthetic template entries exceeding complexity
+ * thresholds, sorted by the --sort criteria. Each entry wraps its
+ * inner `ComplexityViolation` payload (flattened on the wire) with
+ * the typed `actions` list and an optional audit-mode `introduced`
+ * flag.
+ */
+findings: HealthFinding[]
+summary: HealthSummary
+/**
+ * The sections that this run produced, in a fixed order. A renderer
+ * reads it to tell an empty section from a section that the run did not
+ * produce: `findings` is the complexity list only when `complexity` is
+ * in this array. The value set is open (see [`HealthSection`]). Absent
+ * in an envelope from a fallow version before this member, and on a
+ * report that no health run built.
+ */
+sections?: (HealthSection[] | null)
+/**
+ * Configured threshold override states. Entries are emitted for active
+ * exceptions, stale exceptions, and full-run no-match cleanup hints.
+ */
+threshold_overrides?: ThresholdOverrideState[]
+/**
+ * `fallow-override-threshold-next-line` comment states, one row per
+ * comment and threshold dimension. The status values are the values of
+ * `threshold_overrides`. Absent when the project has no such comment.
+ */
+inline_threshold_overrides?: InlineThresholdOverrideState[]
+/**
+ * `fallow-override-threshold-next-line` comments with a problem. Such a
+ * comment has no effect.
+ */
+inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
+/**
+ * Project-wide vital signs (always computed from available data).
+ */
+vital_signs?: (VitalSigns | null)
+/**
+ * Project-wide health score. A plain `fallow health` run prints it. A run
+ * that selects sections prints it only with `--score`, `--min-score` or
+ * `--trend`.
+ */
+health_score?: (HealthScore | null)
+/**
+ * Per-file health scores. A plain `fallow health` run prints them. A run
+ * that selects sections prints them only with `--file-scores`. Sorted
+ * by risk-aware triage concern, combining low maintainability and high
+ * CRAP risk. Zero-function files (barrels) are excluded by default.
+ */
+file_scores?: FileHealthScore[]
+/**
+ * Static coverage gaps.
+ *
+ * Populated when coverage gaps are explicitly requested, or when the
+ * top-level `health` command allows config severity to surface them in the
+ * default report.
+ */
+coverage_gaps?: (CoverageGaps | null)
+/**
+ * Located prop-drilling chains (React/Preact props forwarded unchanged
+ * through 2 or more components). Only present when the opt-in
+ * `prop-drilling` rule is enabled (it defaults to off). Each entry carries
+ * the source, every pass-through hop, and the consumer with file + line +
+ * component, so CI / an agent can act. Surfaced alongside hotspots as a
+ * graph-derived health signal.
+ */
+prop_drilling_chains?: PropDrillingChainFinding[]
+/**
+ * Hotspot entries combining git churn with complexity. Only present when
+ * --hotspots is used. Sorted by score descending (highest risk first).
+ * Each entry wraps its inner `HotspotEntry` payload (flattened on the
+ * wire) with a typed `actions` list.
+ */
+hotspots?: HotspotFinding[]
+/**
+ * Hotspot analysis summary.
+ *
+ * Set whenever the run measured churn, which needs readable git history;
+ * `--hotspots` adds the per-file [`hotspots`](Self::hotspots) listing
+ * beside it rather than gating this summary.
+ */
+hotspot_summary?: (HotspotSummary | null)
+/**
+ * Hidden change coupling: file pairs that change together in the git
+ * history without an import or re-export chain between them. Present
+ * when the hotspots section ran and the run read the git history.
+ * Advisory: no health score weight.
+ */
+change_coupling?: (ChangeCouplingReport | null)
+/**
+ * Directories whose interface is as large as what they hide. Present
+ * when the run has `--shallow-directories`. Advisory: no health score
+ * weight.
+ */
+shallow_directories?: (ShallowDirectoriesReport | null)
+/**
+ * Runtime coverage findings from the runtime coverage add-on (only
+ * populated with `--runtime-coverage`).
+ */
+runtime_coverage?: (RuntimeCoverageReport | null)
+/**
+ * The join of a saved mutation report with the complexity findings
+ * (only populated with `--mutation-report`). It never changes the CRAP
+ * scores or the health score.
+ */
+mutation?: (HealthMutationSummary | null)
+/**
+ * Combined coverage, runtime, complexity, and change-scope verdicts.
+ */
+coverage_intelligence?: (CoverageIntelligenceReport | null)
+/**
+ * Functions exceeding 60 LOC (very high risk). Only present when unit size
+ * very-high-risk bin >= 3%. Sorted by line count descending.
+ */
+large_functions?: LargeFunctionEntry[]
+/**
+ * Number of large functions that `--top` cut from `large_functions`.
+ * Omitted when no row was cut. The full count is
+ * `large_functions.length + large_functions_omitted`.
+ */
+large_functions_omitted?: (number | null)
+/**
+ * Ranked refactoring recommendations. Only present when --targets is used.
+ * Sorted by efficiency (priority/effort) descending. Each entry wraps
+ * its inner `RefactoringTarget` payload (flattened on the wire) with
+ * a typed `actions` list.
+ */
+targets?: RefactoringTargetFinding[]
+/**
+ * Adaptive thresholds used for target scoring (only set with `--targets`).
+ */
+target_thresholds?: (TargetThresholds | null)
+/**
+ * Health trend comparison against a previous snapshot (only set with `--trend`).
+ */
+health_trend?: (HealthTrend | null)
+/**
+ * Audit breadcrumb explaining systemic action-array adjustments. Present
+ * only when at least one adjustment was made (e.g., health finding
+ * suppression hints omitted because a baseline is active). When --group-by
+ * is active, each entry of `groups` may carry its own `actions_meta`
+ * describing the same omission so per-group consumers do not need to walk
+ * back to the report root.
+ */
+actions_meta?: (HealthActionsMeta | null)
+/**
+ * Optional framework-specific detector coverage. Present only when the
+ * health run already needed the dead-code analysis output.
+ */
+framework_health?: (FrameworkHealthDiagnostics | null)
+/**
+ * Structural CSS analytics (specificity hotspots, `!important` density,
+ * over-complex selectors, deep nesting). Present only with `--css`.
+ */
+css_analytics?: (CssAnalyticsReport | null)
+/**
+ * Styling-health score and letter grade: a second health axis derived from
+ * the CSS analytics (the design-system axis), orthogonal to the JS/TS code
+ * `health_score`. Present only with `--css` (the same condition as
+ * `css_analytics`), so a plain `fallow health` run is byte-unchanged. The
+ * code score is never affected by this field.
+ */
+styling_health?: (StylingHealth | null)
+/**
+ * Advisory styling findings: the graduation of the descriptive css
+ * candidates into first-class, severity-aware, suppressible findings
+ * surfaced in `fallow audit`. Verdict-neutral by default (the rule defaults
+ * to `warn`); the styling domain's OWN findings collection, not the dead-code
+ * `AnalysisResults`. Present only with `--css`; empty is skipped so a plain
+ * run is byte-unchanged.
+ */
+styling_findings?: StylingFinding[]
 }
 /**
  * The brief's branching section.

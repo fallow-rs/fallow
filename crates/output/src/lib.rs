@@ -214,6 +214,8 @@ pub use doctor::{
     DOCTOR_SCHEMA_VERSION, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
     DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, serialize_doctor_json_output,
 };
+#[cfg(feature = "schema")]
+pub use dupes::DupesSectionSchemaVersion;
 pub use dupes::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
     DUPES_PROGRAMMATIC_SCHEMA_VERSION, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput,
@@ -249,7 +251,7 @@ pub use gate_outcomes::{
 };
 pub use health::{
     HEALTH_SCHEMA_VERSION, HealthJsonOutputInput, HealthOutput, HealthOutputInput,
-    serialize_health_json_output,
+    HealthReportSection, serialize_health_json_output,
 };
 pub use health_actions::HealthActionsMeta;
 pub use health_change_coupling::{
@@ -455,8 +457,8 @@ pub use review_envelopes::{
 pub use root_envelopes::{
     AUDIT_SCHEMA_VERSION, AuditCommand, AuditOutput, COMBINED_SCHEMA_VERSION, CombinedMeta,
     CombinedOutput, FallowOutput, SkipReasonName, SkippedAnalysis, SkippedAnalysisName,
-    attach_telemetry_meta, serialize_audit_json_output, serialize_combined_json_output,
-    serialize_named_json_output,
+    attach_telemetry_meta, insert_section_schema_version, serialize_audit_json_output,
+    serialize_combined_json_output, serialize_named_json_output,
 };
 pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,

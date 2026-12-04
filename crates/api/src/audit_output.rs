@@ -287,7 +287,28 @@ where
     Complexity: Serialize,
 {
     let header = audit_header_output(input.header);
-    let complexity = input.complexity.map(serde_json::to_value).transpose()?;
+    let duplication = input
+        .duplication
+        .map(serde_json::to_value)
+        .transpose()?
+        .map(|mut section| {
+            fallow_output::insert_section_schema_version(
+                &mut section,
+                fallow_output::DUPES_SCHEMA_VERSION,
+            );
+            section
+        });
+    let complexity = input
+        .complexity
+        .map(serde_json::to_value)
+        .transpose()?
+        .map(|mut section| {
+            fallow_output::insert_section_schema_version(
+                &mut section,
+                fallow_output::HEALTH_SCHEMA_VERSION,
+            );
+            section
+        });
     let output = fallow_output::AuditOutput {
         schema_version: header.schema_version,
         version: header.version,
@@ -304,7 +325,7 @@ where
         gate_outcomes: input.gate_outcomes,
         meta: input.meta,
         dead_code: input.dead_code,
-        duplication: input.duplication,
+        duplication,
         complexity,
         diff_risk: (!input.diff_risk.is_empty()).then_some(input.diff_risk),
         cleared_complexity: input.cleared_complexity,
@@ -671,6 +692,42 @@ mod tests {
         assert_eq!(value["kind"], "audit");
         assert_eq!(value["dead_code"]["total_issues"], 0);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-1");
+    }
+
+    #[test]
+    fn audit_json_sections_carry_their_own_schema_version() {
+        let value = serialize_audit_json(
+            AuditJsonOutputInput {
+                gate_outcomes: None,
+                header: header_input(),
+                meta: None,
+                dead_code: None::<serde_json::Value>,
+                duplication: Some(serde_json::json!({"clone_groups": []})),
+                complexity: Some(serde_json::json!({"findings": []})),
+                diff_risk: fallow_output::DiffRiskReport::default(),
+                cleared_complexity: None,
+                workspace_diagnostics: Vec::new(),
+                next_steps: Vec::new(),
+            },
+            None,
+        )
+        .expect("serialize audit output");
+
+        assert_eq!(
+            value["duplication"]["schema_version"],
+            fallow_output::DUPES_SCHEMA_VERSION
+        );
+        assert_eq!(
+            value["complexity"]["schema_version"],
+            fallow_output::HEALTH_SCHEMA_VERSION
+        );
+        for section in ["duplication", "complexity"] {
+            let first_key = value[section]
+                .as_object()
+                .and_then(|object| object.keys().next())
+                .cloned();
+            assert_eq!(first_key.as_deref(), Some("schema_version"), "{section}");
+        }
     }
 
     #[test]
