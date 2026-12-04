@@ -1368,6 +1368,7 @@ fn push_unique_string(items: &mut Vec<String>, value: String) {
 /// - `export default { ... } satisfies Config` / `export default { ... } as Config`
 /// - `const config = { ... }; export default config;`
 /// - `const config: Config = { ... }; export default config;`
+/// - `export default isDev ? config : withPlugin(config)`
 /// - `module.exports = { ... }`
 /// - Top-level JSON object (for .json files)
 pub(crate) fn find_config_object<'a>(program: &'a Program) -> Option<&'a ObjectExpression<'a>> {
@@ -1769,18 +1770,8 @@ fn resolve_wrapped_config_object<'a>(
     program: &'a Program,
     expr: &'a Expression<'a>,
 ) -> Option<&'a ObjectExpression<'a>> {
-    let call = match expr {
-        Expression::CallExpression(call) => call,
-        Expression::ParenthesizedExpression(paren) => {
-            return resolve_wrapped_config_object(program, &paren.expression);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            return resolve_wrapped_config_object(program, &ts_sat.expression);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            return resolve_wrapped_config_object(program, &ts_as.expression);
-        }
-        _ => return None,
+    let Expression::CallExpression(call) = expr.get_inner_expression() else {
+        return None;
     };
     for arg in &call.arguments {
         let Some(arg_expr) = arg.as_expression() else {
@@ -1822,16 +1813,10 @@ fn resolve_call_config_object<'a>(
     if depth == 0 {
         return None;
     }
-    let call = match expr {
+    let call = match expr.get_inner_expression() {
         Expression::CallExpression(call) => call,
-        Expression::ParenthesizedExpression(paren) => {
-            return resolve_call_config_object(program, &paren.expression, depth);
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            return resolve_call_config_object(program, &ts_sat.expression, depth);
-        }
-        Expression::TSAsExpression(ts_as) => {
-            return resolve_call_config_object(program, &ts_as.expression, depth);
+        Expression::ConditionalExpression(_) => {
+            return resolve_config_argument(program, expr, depth);
         }
         _ => return None,
     };
@@ -1843,26 +1828,25 @@ fn resolve_call_config_object<'a>(
 }
 
 /// Resolve one wrapper argument to the object it stands for.
+///
+/// A conditional such as `isDev ? nextConfig : withSentryConfig(nextConfig)`
+/// resolves to its first branch that gives an object, in source order, as a
+/// config callback with a `return` in each branch does.
 fn resolve_config_argument<'a>(
     program: &'a Program,
     expr: &'a Expression<'a>,
     depth: u8,
 ) -> Option<&'a ObjectExpression<'a>> {
-    match expr {
+    match expr.get_inner_expression() {
         Expression::ObjectExpression(obj) => Some(obj),
         Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
         Expression::FunctionExpression(func) => extract_object_from_function(func),
-        Expression::ParenthesizedExpression(paren) => {
-            resolve_config_argument(program, &paren.expression, depth)
-        }
-        Expression::TSSatisfiesExpression(ts_sat) => {
-            resolve_config_argument(program, &ts_sat.expression, depth)
-        }
-        Expression::TSAsExpression(ts_as) => {
-            resolve_config_argument(program, &ts_as.expression, depth)
+        Expression::ConditionalExpression(conditional) => {
+            resolve_config_argument(program, &conditional.consequent, depth)
+                .or_else(|| resolve_config_argument(program, &conditional.alternate, depth))
         }
         Expression::CallExpression(_) => resolve_call_config_object(program, expr, depth - 1),
-        _ => unwrap_to_identifier_name(expr)
+        inner => unwrap_to_identifier_name(inner)
             .and_then(|name| find_variable_init_object(program, name)),
     }
 }
@@ -3769,6 +3753,19 @@ mod tests {
         "#;
         assert_eq!(
             extract_config_string_array(source, &ts_path(), &["pageExtensions"]),
+            vec!["page.tsx"]
+        );
+    }
+
+    #[test]
+    fn conditional_export_reads_first_branch_that_resolves() {
+        let source = r#"
+            import base from "./base";
+            const nextConfig = { pageExtensions: ["page.tsx"] };
+            module.exports = process.env.CI ? base : withSentryConfig(nextConfig, {});
+        "#;
+        assert_eq!(
+            extract_config_string_array(source, &js_path(), &["pageExtensions"]),
             vec!["page.tsx"]
         );
     }

@@ -786,6 +786,30 @@ mod tests {
     }
 
     #[test]
+    fn resolve_config_page_extensions_through_conditional_wrapper() {
+        let source = r#"
+            import withBundleAnalyzer from "@next/bundle-analyzer";
+            import { withSentryConfig } from "@sentry/nextjs";
+            const isDev = process.env.NODE_ENV === "development";
+            const nextConfig: NextConfig = { pageExtensions: ["page.tsx", "api.ts"] };
+            export default withBundleAnalyzer()(
+                isDev ? nextConfig : (withSentryConfig(nextConfig, { silent: true }) as NextConfig),
+            );
+        "#;
+        let plugin = NextJsPlugin;
+        let result =
+            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|p| p.starts_with("app/**/page") && p.contains("page.tsx,api.ts")),
+            "a conditional config should still yield the custom page entry patterns: {:?}",
+            result.entry_patterns
+        );
+    }
+
+    #[test]
     fn resolve_config_page_extensions_includes_src_variants() {
         let source = r#"
             export default {
