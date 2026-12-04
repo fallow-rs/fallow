@@ -484,7 +484,8 @@ gets the skill of the same version as the tools, with no separate install.
   an analysis of the run. Each MCP tool on a typed route passes that code to
   `typed_tool_result`, which runs the CLI instead. The `no_baseline`
   parameter of `analyze`, `check_health`, `find_dupes`, `check_architecture`,
-  `audit` and `check_changed` passes `--no-baseline` to that CLI route. The
+  `audit`, `check_changed` and the code-mode `combined` call passes
+  `--no-baseline` to that CLI route. The
   drift case `i5_audit_config_section_agrees_across_surfaces` holds both
   routes to the CLI result.
 - The typed routes run type-aware analysis only when the caller sets

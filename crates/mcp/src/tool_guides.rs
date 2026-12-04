@@ -48,7 +48,7 @@ const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
 const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "config_baselines",
     summary: "How the `baselines` config section hides findings by default.",
-    detail: r"When the project config has a `baselines` section, a call without a baseline parameter loads the file that the section names for its analysis: `baselines.deadCode`, `baselines.health` or `baselines.dupes`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config`. A baseline parameter wins over the config key, with `source` set to `flag`. Set `no_baseline: true` to ignore the config keys for one call and see every finding. `no_baseline` cannot be combined with a baseline parameter.",
+    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.deadCode`, `baselines.health` or `baselines.dupes`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `check_health`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `dupes_baseline` on `audit`) wins over the config key, with `source` set to `flag`. A call with `save_baseline` does not read the config key of the baseline that it saves. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
 };
 
 const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[

@@ -200,6 +200,10 @@ pub struct CombinedParams {
     /// `cascade_hidden`. Passed through to the CLI's `--show-cascade` flag.
     pub show_cascade: Option<bool>,
 
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding.
+    pub no_baseline: Option<bool>,
+
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
