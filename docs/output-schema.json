@@ -29992,6 +29992,17 @@
             "$ref": "#/definitions/ScopeReason"
           },
           "description": "Which channels stop this run from judging the file, present and\nnon-empty exactly when `change_scoped` is true. Both members are derived\nfrom one function, so the boolean and the array cannot disagree.\n\nOn `dead-code`, `production` and `include-entry-exports` appear only when\nthe run and the file differ on that channel, and `issue-type-filter`\nappears only when the file holds a category that the run does not report.\n\nRead it to decide whether the narrowing is removable: a run narrowed\nonly by `diff`, `changed-since`, `changed-files`, `scope`, `file` or\n`issue-type-filter` can be repeated unscoped to judge the baseline,\nwhile `production`, `workspace` and `changed-workspaces` are the\ncaller's own choice about what to analyze and an unscoped repeat would\ncontradict it.\n\nThe name set is open and the names a command can emit differ per\ncommand; see [`ScopeReason`]."
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BaselineSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the path of the loaded baseline came from: `flag`, `config`\n(the `baselines` section) or `audit_config` (an `audit.*Baseline`\nkey). Absent when the caller does not know the source, for example on\nan envelope from an earlier fallow version."
         }
       },
       "required": [
@@ -42063,6 +42074,26 @@
         "summary"
       ],
       "description": "Health report embedded as the `complexity` section of the audit envelope\nor the `health` section of the bare combined envelope.\n\nThe section carries the version of the standalone health envelope, so a\nconsumer of the section pins this version and not the root version."
+    },
+    "BaselineSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "flag",
+          "description": "A baseline flag, for example `--baseline` or `--health-baseline`."
+        },
+        {
+          "type": "string",
+          "const": "config",
+          "description": "A key of the `baselines` config section."
+        },
+        {
+          "type": "string",
+          "const": "audit_config",
+          "description": "An `audit.*Baseline` config key. Only `fallow audit` reads these keys."
+        }
+      ],
+      "description": "Where the path of a loaded baseline came from.\n\nSerialized as snake_case in `baseline_staleness.source`. The value set is\nopen: a later release can add a source."
     }
   }
 }
