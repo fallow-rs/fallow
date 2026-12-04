@@ -22,7 +22,7 @@ use super::{
     fallback_policy::{
         baseline_requested, grouped_requested, regression_requested, type_aware_requested,
     },
-    push_baseline, push_global, push_regression, push_remote_extends, push_scope,
+    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, typed_validation_error_body,
 };
@@ -99,6 +99,7 @@ pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String>
         params.baseline.as_deref(),
         params.save_baseline.as_deref(),
     );
+    push_no_baseline(&mut args, params.no_baseline);
     push_regression(
         &mut args,
         params.fail_on_regression,

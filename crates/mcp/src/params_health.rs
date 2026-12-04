@@ -140,6 +140,10 @@ pub struct HealthParams {
     /// `saved_by` then names the command that wrote it, when fallow knows it.
     pub baseline: Option<String>,
 
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding. Not with `baseline`.
+    pub no_baseline: Option<bool>,
+
     /// Save current results as a baseline file for future comparisons. The path
     /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
     /// A relative path resolves against the working directory of the MCP

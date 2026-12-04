@@ -539,6 +539,13 @@ export type BaselineStalenessAdvisory = ("none" | "zero-overlap" | "partial")
  */
 export type ScopeReason = ("diff" | "changed-since" | "package-baselines" | "changed-files" | "workspace" | "changed-workspaces" | "scope" | "file" | "issue-type-filter" | "production" | "include-entry-exports")
 /**
+ * Where the path of a loaded baseline came from.
+ *
+ * Serialized as snake_case in `baseline_staleness.source`. The value set is
+ * open: a later release can add a source.
+ */
+export type BaselineSource = ("flag" | "config" | "audit_config")
+/**
  * One reason why a missing id does not prove that the finding is gone.
  *
  * Serialized as kebab-case inside `inconclusive_reasons`. The set is open: a
@@ -8462,6 +8469,13 @@ format?: string
  * command; see [`ScopeReason`].
  */
 scope_reasons?: ScopeReason[]
+/**
+ * Where the path of the loaded baseline came from: `flag`, `config`
+ * (the `baselines` section) or `audit_config` (an `audit.*Baseline`
+ * key). Absent when the caller does not know the source, for example on
+ * an envelope from an earlier fallow version.
+ */
+source?: (BaselineSource | null)
 }
 /**
  * The result of a `--finding-id` query, present only when the run received

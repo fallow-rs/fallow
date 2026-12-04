@@ -884,7 +884,7 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
     let Some(path) = baseline_path else {
         return;
     };
-    note_unrecognised_health_baseline(result, baseline_path, "--baseline");
+    annotate_loaded_health_baseline(result, baseline_path, "--baseline");
     let Some(staleness) = result.report.summary.baseline_staleness.as_ref() else {
         return;
     };
@@ -897,7 +897,9 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
     });
 }
 
-/// Say that the loaded baseline is not a health baseline.
+/// Write the source of the loaded health baseline into
+/// `baseline_staleness.source`, and say when the file is not a health
+/// baseline.
 ///
 /// Split from [`report_loaded_baseline`] because `fallow audit` needs the note
 /// and must not get the `recheck-baseline` record beside it: the audit envelope
@@ -913,7 +915,7 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 /// the known command that saved it, and writes that command into
 /// `baseline_staleness.saved_by`. The note, the gate line and the envelope all
 /// read that one value.
-pub fn note_unrecognised_health_baseline(
+pub fn annotate_loaded_health_baseline(
     result: &mut HealthResult,
     baseline_path: Option<&std::path::Path>,
     flag: &str,
@@ -924,6 +926,8 @@ pub fn note_unrecognised_health_baseline(
     let Some(staleness) = result.report.summary.baseline_staleness.as_mut() else {
         return;
     };
+    staleness.source =
+        crate::config_baselines::recorded_source(fallow_engine::baseline::BaselineKind::Health);
     if !staleness.unrecognised_format {
         return;
     }

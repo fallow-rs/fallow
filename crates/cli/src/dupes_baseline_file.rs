@@ -114,5 +114,8 @@ pub(super) fn apply_duplication_baseline(
         saved_by,
         legacy_keys,
         install_state: None,
+        source: crate::config_baselines::recorded_source(
+            fallow_engine::baseline::BaselineKind::Dupes,
+        ),
     }))
 }

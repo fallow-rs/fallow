@@ -1891,6 +1891,7 @@ fn baseline_staleness_fixture(
         saved_by: None,
         format: None,
         scope_reasons: BaselineScopeReasons::empty(),
+        source: None,
     }
 }
 
@@ -1914,6 +1915,7 @@ fn unrecognised_baseline_fixture() -> BaselineStaleness {
         saved_by: Some("health"),
         format: None,
         scope_reasons: BaselineScopeReasons::empty(),
+        source: None,
     }
 }
 

@@ -17,7 +17,7 @@ use super::{
         workspace_patterns_from_param,
     },
     fallback_policy::{baseline_requested, regression_requested},
-    push_baseline, push_global, push_regression, push_remote_extends, push_scope,
+    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool,
 };
@@ -87,6 +87,7 @@ pub fn build_check_changed_args(params: CheckChangedParams) -> Vec<String> {
         params.baseline.as_deref(),
         params.save_baseline.as_deref(),
     );
+    push_no_baseline(&mut args, params.no_baseline);
     push_regression(
         &mut args,
         params.fail_on_regression,
@@ -239,6 +240,7 @@ mod tests {
             production: None,
             workspace: None,
             baseline: None,
+            no_baseline: None,
             save_baseline: None,
             fail_on_regression: None,
             tolerance: None,

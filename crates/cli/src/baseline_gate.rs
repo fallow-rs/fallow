@@ -67,6 +67,8 @@ pub struct LoadedBaselineStaleness {
     /// baseline was saved in another install state than this run. Always
     /// `None` for `dupes` and `health`.
     pub install_state: Option<fallow_types::workspace::WorkspaceDiagnostic>,
+    /// Where the path of the file came from, for `baseline_staleness.source`.
+    pub source: Option<fallow_output::BaselineSource>,
 }
 
 /// Which channels narrowed the duplication comparison below the whole project.
@@ -108,6 +110,7 @@ impl LoadedBaselineStaleness {
             .filter(|_| self.unrecognised_format)
             .map(BaselineKind::as_str);
         envelope.format = self.legacy_keys.then_some(LEGACY_BASELINE_FORMAT);
+        envelope.source = self.source;
         envelope
     }
 }

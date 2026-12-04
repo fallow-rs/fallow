@@ -168,7 +168,8 @@ pub use audit_worsened::{
     format_metric_value,
 };
 pub use baseline_staleness::{
-    BaselineMode, BaselineScopeReasons, BaselineStaleness, BaselineStalenessAdvisory, ScopeReason,
+    BaselineMode, BaselineScopeReasons, BaselineSource, BaselineStaleness,
+    BaselineStalenessAdvisory, ScopeReason,
 };
 #[cfg(feature = "schema")]
 pub use check::ArchitectureSchemaVersion;

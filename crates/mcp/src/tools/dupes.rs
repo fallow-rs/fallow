@@ -18,7 +18,8 @@ use super::{
     },
     duplication_mode_from_param,
     fallback_policy::{baseline_requested, duplication_needs_cli},
-    min_occurrences_from_param, push_baseline, push_global, push_remote_extends, push_str_flag,
+    min_occurrences_from_param, push_baseline, push_global, push_no_baseline, push_remote_extends,
+    push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
 };
@@ -89,6 +90,7 @@ pub fn build_find_dupes_args(params: &FindDupesParams) -> Result<Vec<String>, St
         params.baseline.as_deref(),
         params.save_baseline.as_deref(),
     );
+    push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(
         &mut args,
         "--changed-since",

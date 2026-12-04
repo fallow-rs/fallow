@@ -105,6 +105,10 @@ pub struct AnalyzeParams {
     /// `saved_by` then names the command that wrote it, when fallow knows it.
     pub baseline: Option<String>,
 
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding. Not with `baseline`.
+    pub no_baseline: Option<bool>,
+
     /// Save current results as a baseline file for future comparisons. The path
     /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
     /// A relative path resolves against the working directory of the MCP
@@ -310,6 +314,10 @@ pub struct ArchitectureParams {
     /// Saved dead-code baseline file; only new findings are reported.
     pub baseline: Option<String>,
 
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding. Not with `baseline`.
+    pub no_baseline: Option<bool>,
+
     /// "owner", "directory", "package", or "section".
     pub group_by: Option<String>,
 
@@ -357,6 +365,10 @@ pub struct CheckChangedParams {
     /// It suppressed nothing, so use another path and do not re-save.
     /// `saved_by` then names the command that wrote it, when fallow knows it.
     pub baseline: Option<String>,
+
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding. Not with `baseline`.
+    pub no_baseline: Option<bool>,
 
     /// Save current results as a baseline file for future comparisons. The path
     /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
@@ -622,6 +634,10 @@ pub struct FindDupesParams {
     /// It suppressed nothing, so use another path and do not re-save.
     /// `saved_by` then names the command that wrote it, when fallow knows it.
     pub baseline: Option<String>,
+
+    /// Ignore the `baselines` config section, which hides findings by
+    /// default, and report every finding. Not with `baseline`.
+    pub no_baseline: Option<bool>,
 
     /// Save current results as a baseline file for future comparisons. The path
     /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
@@ -1665,6 +1681,11 @@ pub struct AuditParams {
     /// are excluded from the audit verdict. Passed through to the CLI's
     /// `--dupes-baseline` flag.
     pub dupes_baseline: Option<String>,
+
+    /// Ignore the `baselines` and `audit.*Baseline` config keys, which hide
+    /// findings by default, and count every finding. Not with a baseline
+    /// parameter.
+    pub no_baseline: Option<bool>,
 
     /// Show per-pattern counts for skipped files: the default duplicates
     /// ignores, and the built-in discovery ignores that removed source files

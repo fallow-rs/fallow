@@ -65,6 +65,7 @@ fn check_changed(since: &str) -> CheckChangedParams {
         production: None,
         workspace: None,
         baseline: None,
+        no_baseline: None,
         save_baseline: None,
         fail_on_regression: None,
         tolerance: None,
@@ -138,6 +139,7 @@ fn analyze_args_with_all_options() {
         ]),
         boundary_violations: None,
         baseline: Some("baseline.json".to_string()),
+        no_baseline: None,
         save_baseline: Some("new-baseline.json".to_string()),
         fail_on_regression: Some(true),
         tolerance: Some("2%".to_string()),
@@ -302,6 +304,7 @@ fn check_changed_args_with_all_options() {
         production: Some(true),
         workspace: Some("frontend".to_string()),
         baseline: Some("base.json".to_string()),
+        no_baseline: None,
         save_baseline: Some("new.json".to_string()),
         fail_on_regression: Some(true),
         tolerance: Some("5".to_string()),
@@ -771,6 +774,7 @@ fn find_dupes_args_with_all_options() {
         explain_skipped: Some(true),
         top: Some(5),
         baseline: Some("base.json".to_string()),
+        no_baseline: None,
         save_baseline: Some("new.json".to_string()),
         no_cache: Some(true),
         threads: Some(8),
@@ -1848,6 +1852,7 @@ fn health_args_with_all_options() {
         production: Some(true),
         save_snapshot: None,
         baseline: Some("base.json".to_string()),
+        no_baseline: None,
         save_baseline: Some("new.json".to_string()),
         baseline_mode: Some(crate::params::BaselineModeParam::Identity),
         no_cache: Some(true),
@@ -2544,6 +2549,7 @@ fn no_cache_false_is_omitted_across_all_tools() {
         production: None,
         workspace: None,
         baseline: None,
+        no_baseline: None,
         save_baseline: None,
         fail_on_regression: None,
         tolerance: None,
@@ -2652,6 +2658,7 @@ fn audit_args_with_all_options() {
         health_baseline: None,
         health_baseline_mode: None,
         dupes_baseline: None,
+        no_baseline: None,
         explain_skipped: Some(true),
         max_crap: Some(30.0),
         coverage: Some("coverage/coverage-final.json".to_string()),
@@ -3308,4 +3315,33 @@ fn get_cloud_deployment_changes_refuses_bad_filters() {
     let err = build_get_cloud_deployment_changes_args(&bad_limit).expect_err("limit");
     let body: serde_json::Value = serde_json::from_str(&err).expect("refusal is JSON");
     assert_eq!(body["code"], "cloud_limit_out_of_range");
+}
+
+/// `no_baseline` turns the `baselines` config section off for one call, as
+/// `--no-baseline` does on the CLI.
+#[test]
+fn analysis_tools_forward_no_baseline() {
+    fn params<T: serde::de::DeserializeOwned>(extra: &[(&str, &str)]) -> T {
+        let mut value = serde_json::json!({ "no_baseline": true });
+        for (key, field) in extra {
+            value[*key] = serde_json::json!(field);
+        }
+        serde_json::from_value(value).expect("params deserialize")
+    }
+    let no_baseline = "--no-baseline".to_string();
+    let arg_lists = [
+        build_analyze_args(&params(&[])).expect("analyze args"),
+        build_health_args(&params(&[])),
+        build_find_dupes_args(&params(&[])).expect("dupes args"),
+        crate::tools::build_architecture_args(&params(&[])),
+        build_audit_args(&params(&[])).expect("audit args"),
+        build_check_changed_args(params(&[("since", "main")])),
+    ];
+    for args in arg_lists {
+        assert!(args.contains(&no_baseline), "{args:?}");
+    }
+
+    let unset: AnalyzeParams = serde_json::from_value(serde_json::json!({})).expect("params");
+    let args = build_analyze_args(&unset).expect("analyze args");
+    assert!(!args.contains(&no_baseline), "{args:?}");
 }

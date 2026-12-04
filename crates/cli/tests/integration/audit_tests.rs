@@ -8653,6 +8653,14 @@ fn audit_publishes_staleness_for_every_baseline_it_loaded() {
         &serde_json::json!(["changed-files"]),
     );
 
+    for staleness in [
+        &envelope["dead_code"]["baseline_staleness"],
+        &envelope["duplication"]["baseline_staleness"],
+        &envelope["complexity"]["summary"]["baseline_staleness"],
+    ] {
+        assert_eq!(staleness["source"], "flag", "{envelope}");
+    }
+
     // One entry for up to three baselines, for the same reason the CLI prints
     // its note once. `skipped` and unenforced is the honest projection of a
     // gate that stood down rather than passed.

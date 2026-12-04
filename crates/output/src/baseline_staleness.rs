@@ -346,6 +346,22 @@ pub enum BaselineStalenessAdvisory {
     Partial,
 }
 
+/// Where the path of a loaded baseline came from.
+///
+/// Serialized as snake_case in `baseline_staleness.source`. The value set is
+/// open: a later release can add a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BaselineSource {
+    /// A baseline flag, for example `--baseline` or `--health-baseline`.
+    Flag,
+    /// A key of the `baselines` config section.
+    Config,
+    /// An `audit.*Baseline` config key. Only `fallow audit` reads these keys.
+    AuditConfig,
+}
+
 /// One run's machine-readable view of a loaded baseline.
 ///
 /// `stale` and `gate_trips` answer different questions and legitimately
@@ -502,6 +518,12 @@ pub struct BaselineStaleness {
         schemars(with = "std::collections::BTreeSet<ScopeReason>")
     )]
     pub scope_reasons: BaselineScopeReasons,
+    /// Where the path of the loaded baseline came from: `flag`, `config`
+    /// (the `baselines` section) or `audit_config` (an `audit.*Baseline`
+    /// key). Absent when the caller does not know the source, for example on
+    /// an envelope from an earlier fallow version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<BaselineSource>,
 }
 
 #[cfg(test)]
@@ -524,6 +546,7 @@ mod tests {
             saved_by: None,
             format: None,
             scope_reasons,
+            source: None,
         }
     }
 

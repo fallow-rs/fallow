@@ -2343,7 +2343,7 @@ fn run_audit_health<'a>(
             // health baseline was the one of its three that stayed silent about
             // it. The dead-code and duplication notes come from the load sites
             // audit shares.
-            crate::health::note_unrecognised_health_baseline(
+            crate::health::annotate_loaded_health_baseline(
                 &mut r,
                 opts.health_baseline,
                 "--health-baseline",

@@ -19,7 +19,7 @@ use super::{
         workspace_patterns_from_param,
     },
     fallback_policy::{baseline_requested, filled, grouped_requested, type_aware_requested},
-    push_baseline, push_global, push_remote_extends, push_scope, push_str_flag,
+    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool, validation_error_body,
 };
@@ -280,6 +280,7 @@ impl HealthArgsBuilder<'_> {
             self.params.baseline.as_deref(),
             self.params.save_baseline.as_deref(),
         );
+        push_no_baseline(&mut self.args, self.params.no_baseline);
         push_str_flag(
             &mut self.args,
             "--baseline-mode",

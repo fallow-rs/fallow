@@ -1001,6 +1001,7 @@ mod tests {
             saved_by: None,
             format: None,
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
+            source: None,
         };
         let unarmed = stale_baseline_outcome(Some(&staleness), false).expect("verdict published");
         assert_eq!(unarmed.status, GateStatus::Fail);
@@ -1029,6 +1030,7 @@ mod tests {
             format: None,
             scope_reasons: fallow_output::BaselineScopeReasons::empty()
                 .with(fallow_output::ScopeReason::Production),
+            source: None,
         };
         let outcome = stale_baseline_outcome(Some(&staleness), true).expect("verdict published");
         assert_eq!(outcome.status, GateStatus::Skipped);

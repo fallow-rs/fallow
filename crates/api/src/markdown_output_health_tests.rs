@@ -95,6 +95,7 @@ fn accepting_baseline() -> fallow_output::BaselineStaleness {
         saved_by: None,
         format: None,
         scope_reasons: fallow_output::BaselineScopeReasons::empty(),
+        source: None,
     }
 }
 
