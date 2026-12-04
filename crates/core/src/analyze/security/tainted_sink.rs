@@ -54,6 +54,15 @@ impl CategoryFilter {
         Self { include, exclude }
     }
 
+    /// Build a filter from the `security.categories` config section.
+    #[must_use]
+    pub fn from_categories(categories: Option<&fallow_config::SecurityCategories>) -> Self {
+        Self::new(
+            categories.and_then(|c| c.include.clone()),
+            categories.and_then(|c| c.exclude.clone()),
+        )
+    }
+
     /// Whether the given category id is admitted. When `include` is set, only
     /// listed ids are admitted; `exclude` then removes ids from the set.
     #[must_use]

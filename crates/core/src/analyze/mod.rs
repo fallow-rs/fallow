@@ -1729,11 +1729,7 @@ fn populate_tainted_sink_findings(
     ctx: &SecurityDetectionContext<'_, '_>,
     results: &mut AnalysisResults,
 ) {
-    let categories = ctx.config.security.categories.as_ref();
-    let filter = security::CategoryFilter::new(
-        categories.and_then(|c| c.include.clone()),
-        categories.and_then(|c| c.exclude.clone()),
-    );
+    let filter = security::CategoryFilter::from_categories(ctx.config.security.categories.as_ref());
     let sink_context = security::TaintedSinkContext {
         category_filter: &filter,
         request_receivers: ctx.request_receivers,
