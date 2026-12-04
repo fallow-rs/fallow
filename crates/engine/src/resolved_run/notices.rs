@@ -48,9 +48,17 @@ pub(super) fn run_notices(input: &NoticeInput<'_>) -> Vec<WorkspaceDiagnostic> {
     let notice = |path: PathBuf, kind| {
         WorkspaceDiagnostic::new(input.root, path, kind).into_root_relative(input.root)
     };
+    let null_oid_base = (!input.audit_base_given
+        && input
+            .env
+            .get(EnvVar::AuditBase)
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| crate::changed_files::is_git_null_oid(value.trim())))
+    .then_some(EnvVar::AuditBase);
     let mut notices: Vec<WorkspaceDiagnostic> = PRODUCTION_VARS
         .into_iter()
         .filter(|var| input.env.bool(*var) == EnvValue::Invalid)
+        .chain(null_oid_base)
         .map(|var| {
             notice(
                 input.root.to_path_buf(),
@@ -60,20 +68,6 @@ pub(super) fn run_notices(input: &NoticeInput<'_>) -> Vec<WorkspaceDiagnostic> {
             )
         })
         .collect();
-    if !input.audit_base_given
-        && input
-            .env
-            .get(EnvVar::AuditBase)
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| crate::changed_files::is_git_null_oid(value.trim()))
-    {
-        notices.push(notice(
-            input.root.to_path_buf(),
-            WorkspaceDiagnosticKind::EnvValueIgnored {
-                name: EnvVar::AuditBase.name().to_owned(),
-            },
-        ));
-    }
     if let Some(err) = input.fallback {
         notices.push(notice(
             input.root.to_path_buf(),
