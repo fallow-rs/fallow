@@ -47,6 +47,8 @@ use super::{
 mod visit_callback_properties;
 #[path = "visit_impl_chain_names.rs"]
 mod visit_chain_names;
+#[path = "visit_impl_constant_bindings.rs"]
+pub(super) mod visit_constant_bindings;
 #[path = "visit_impl_constructor_alternatives.rs"]
 mod visit_constructor_alternatives;
 #[path = "visit_impl_di.rs"]
@@ -1679,7 +1681,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.visit_expression(&stmt.test);
         let values = self.push_conditional_binding_scope(&narrowings);
+        let guards = self.push_equality_guards(&stmt.test, &stmt.consequent);
         self.visit_statement(&stmt.consequent);
+        self.pop_equality_guards(guards);
         let consequent = self.pop_conditional_binding_scope(values);
         let values = self.push_conditional_binding_scope(&[]);
         if let Some(alternate) = &stmt.alternate {

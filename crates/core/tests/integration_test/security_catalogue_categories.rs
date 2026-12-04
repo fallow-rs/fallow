@@ -418,6 +418,25 @@ fn sql_injection_literal_does_not_fire() {
 }
 
 #[test]
+fn sql_injection_constant_fragment_does_not_fire() {
+    let results = analyze_with_security_sink("security-sql-injection");
+    assert!(
+        !anchored_on(&results, "src/constant-fragment.ts"),
+        "a raw fragment that a local const, a literal conditional or an equality guard fixes must not be flagged"
+    );
+}
+
+#[test]
+fn sql_injection_value_outside_the_equality_guard_still_fires() {
+    let results = analyze_with_security_sink("security-sql-injection");
+    assert_eq!(
+        anchored_count(&results, "src/guard-escape.ts"),
+        5,
+        "a write in the guard, the else branch, an inequality guard, a closure and a loop head must each fire"
+    );
+}
+
+#[test]
 fn sql_injection_parameterized_template_and_object_do_not_fire() {
     // A bare parameterized `sql`${x}`` tagged template binds safely (no bare-sql
     // matcher row), and the object-form `.execute({ sql, args })` is the
@@ -533,11 +552,20 @@ fn ssrf_url_authority_boundaries_are_classified() {
         ("fixedQuery", SecurityUrlShape::FixedOriginDynamicPath),
         ("fixedFragment", SecurityUrlShape::FixedOriginDynamicPath),
         ("cookedPath", SecurityUrlShape::FixedOriginDynamicPath),
-        ("completeOrigin", SecurityUrlShape::FixedOriginDynamicPath),
         ("pathBackslash", SecurityUrlShape::FixedOriginDynamicPath),
-        ("completeRoot", SecurityUrlShape::FixedOriginDynamicPath),
     ];
     assert_authority_boundary_shapes(&results, "ssrf", &cases);
+    let constant_lines: Vec<u32> = results
+        .security_findings
+        .iter()
+        .filter(|finding| finding.path.ends_with("src/authority-boundaries.ts"))
+        .map(|finding| finding.line)
+        .filter(|line| matches!(line, 32 | 34))
+        .collect();
+    assert!(
+        constant_lines.is_empty(),
+        "a concatenation of constants only (`ORIGIN + \"\"`, `\"/\" + \"\"`) must not be reported: {constant_lines:?}"
+    );
     assert!(
         !anchored_on(&results, "src/static-values.ts"),
         "fully known const and template URLs must remain omitted"
@@ -696,6 +724,21 @@ fn path_traversal_trusted_module_relative_base_does_not_fire() {
         module_root.is_empty(),
         "module-relative paths from trusted bases and literal segments must not be flagged: {module_root:?}"
     );
+}
+
+#[test]
+fn path_traversal_function_scope_trusted_const_does_not_fire() {
+    let results = analyze_with_security_sink("security-path-traversal");
+    assert!(
+        !anchored_on(&results, "src/local-const-root.ts"),
+        "a function-scope const that holds a trusted path must not be flagged"
+    );
+}
+
+#[test]
+fn path_traversal_inner_binding_hides_the_trusted_const() {
+    let results = analyze_with_security_sink("security-path-traversal");
+    assert_candidate(&results, "src/local-const-shadow.ts", "path-traversal", 22);
 }
 
 #[test]

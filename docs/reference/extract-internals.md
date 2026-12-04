@@ -575,6 +575,22 @@ so `parse_source_without_bom` clears every security field. The mutation plan
 reads the sink sites, so its session sets `security_facts_requested` and the
 plan asserts this in debug builds.
 
+A sink site records a non-literal argument only when the argument can carry
+caller input. `push_security_sink_arg` treats these arguments as fixed:
+
+- a static value from `static_sink_value`. An identifier resolves through an
+  enclosing `if (name === <static>)` guard, then the innermost function or
+  block `const`, then a module-scope `const`;
+- a value from `fixed_value_trust`, built only from literals, constants,
+  literal-only conditionals and the trusted path bases of
+  `visit_impl_trusted_paths.rs`.
+
+`ConstantBindings` in `visit_impl_constant_bindings.rs` keeps one frame for
+each frame of `nested_declaration_stack`, so an inner declaration of the
+same name hides an outer constant. A catch parameter of the same name also
+hides it. An equality guard applies only in the consequent, only at the same
+function depth, and only when the consequent does not write the name.
+
 `CachedModule.flags_extracted`, `CachedModule.component_contracts_extracted`
 and `CachedModule.security_extracted` record whether the writer ran each scan. `cached_hit_to_module` refuses an
 entry that lacks a fact of the run, and `record_module` keeps the facts that
