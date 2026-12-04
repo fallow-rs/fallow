@@ -46,14 +46,7 @@ fn shell_word_end(source: &str) -> Option<usize> {
             '$' if quote != Some('\'') && bytes.get(i + 1) == Some(&b'(') => return None,
             // Keep `${...}` parameter expansions intact so spaces in operands do not split words.
             '$' if quote != Some('\'') && bytes.get(i + 1) == Some(&b'{') => {
-                let end = closing_delimiter(bytes, i + 2, b'{', b'}', quote.is_none())?;
-                // A command substitution in the operand, as in
-                // `${F:-$(git ls-files)}`, makes the word dynamic too.
-                let body = &bytes[i + 2..end];
-                if body.contains(&b'`') || body.windows(2).any(|pair| pair == b"$(") {
-                    return None;
-                }
-                i = end + 1;
+                i = static_expansion_end(bytes, i, quote.is_none())? + 1;
                 continue;
             }
             ch if quote.is_none() && ch.is_whitespace() => return Some(i),
@@ -62,6 +55,16 @@ fn shell_word_end(source: &str) -> Option<usize> {
         i += ch.len_utf8();
     }
     quote.is_none().then_some(source.len())
+}
+
+/// Index of the closing `}` of the `${...}` expansion at `i`. `None` when
+/// the expansion does not close, or when its operand runs a command, as in
+/// `${F:-$(git ls-files)}`: such a word is dynamic.
+fn static_expansion_end(bytes: &[u8], i: usize, unquoted: bool) -> Option<usize> {
+    let end = closing_delimiter(bytes, i + 2, b'{', b'}', unquoted)?;
+    let body = &bytes[i + 2..end];
+    let dynamic = body.contains(&b'`') || body.windows(2).any(|pair| pair == b"$(");
+    (!dynamic).then_some(end)
 }
 
 fn decode_shell_word(raw: &str) -> Cow<'_, str> {
