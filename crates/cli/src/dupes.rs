@@ -5,7 +5,8 @@ use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
 use fallow_types::duplicates::{DefaultIgnoreSkips, DuplicationReport};
 
-use crate::baseline::{DuplicationBaselineData, filter_new_clone_groups};
+use self::baseline_file::apply_duplication_baseline;
+use crate::baseline::DuplicationBaselineData;
 use crate::check::resolve_workspace_scope;
 use crate::report;
 use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
@@ -599,75 +600,6 @@ fn serialize_duplication_baseline(
             output,
         )
     })
-}
-
-fn apply_duplication_baseline(
-    report: &mut DuplicationReport,
-    config: &ResolvedConfig,
-    opts: &DupesOptions<'_>,
-    effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-) -> Result<Option<crate::baseline_gate::LoadedBaselineStaleness>, ExitCode> {
-    let Some(path) = opts.baseline_path else {
-        return Ok(None);
-    };
-
-    let (baseline_data, saved_by, unrecognised_format) =
-        baseline_file::read_duplication_baseline(opts.root, path, opts.output)?;
-    let saved_mode = baseline_data.saved_mode();
-    let baseline_entries = baseline_data.entry_count();
-    let legacy_keys = baseline_data.has_unparsed_collision_keys();
-    let before = report.clone_groups.len();
-    *report = filter_new_clone_groups(std::mem::take(report), &baseline_data, &config.root);
-    let matched = before.saturating_sub(report.clone_groups.len());
-    let scope_reasons =
-        crate::baseline_gate::duplication_comparison_scope_reasons(config, effective_changed_files);
-    let staleness = fallow_engine::baseline::BaselineStaleness {
-        entries: baseline_entries,
-        matched,
-        current_findings: before,
-        change_scoped: !scope_reasons.is_empty(),
-    };
-    if !opts.quiet {
-        let shown = fallow_output::display_path(path);
-        eprintln!("Comparing against duplication baseline: {shown}");
-        if legacy_keys && matches!(opts.output, OutputFormat::Human) {
-            eprintln!(
-                "Note: {shown} has clone keys that older versions shared between unrelated groups. Run --save-baseline to rewrite them."
-            );
-        }
-        fallow_engine::baseline::BaselineKind::Dupes.warn_on_staleness(
-            staleness,
-            path,
-            saved_mode,
-            &config.root,
-        );
-    }
-    crate::baseline_gate::note_unrecognised_baseline(
-        Some(path),
-        unrecognised_format,
-        saved_by,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        opts.baseline_flag,
-    );
-
-    crate::output_runtime::set_loaded_baseline(crate::output_runtime::LoadedBaselineRecheck {
-        saved_mode: fallow_output::BaselineMode::default(),
-        command: "dupes",
-        path: path.display().to_string(),
-        baseline_entries,
-        scope_reasons,
-    });
-    Ok(Some(crate::baseline_gate::LoadedBaselineStaleness {
-        saved_mode,
-        uncovered_categories: Vec::new(),
-        staleness,
-        path: path.to_path_buf(),
-        scope_reasons,
-        unrecognised_format,
-        saved_by,
-        legacy_keys,
-        install_state: None,
-    }))
 }
 
 /// Resolve `--changed-since` to a concrete file set up front so the focused
