@@ -34,6 +34,9 @@ pub(super) struct NoticeInput<'a> {
     pub(super) config_file: &'a Sourced<Option<PathBuf>>,
     /// The config error that made the run use the default config.
     pub(super) fallback: Option<&'a ResolveError>,
+    /// Whether the caller gave an audit base. It wins over
+    /// `FALLOW_AUDIT_BASE`, so a null OID there is not ignored, only unused.
+    pub(super) audit_base_given: bool,
 }
 
 /// The notices of one run, in a fixed order: the ignored variables, the
@@ -45,9 +48,17 @@ pub(super) fn run_notices(input: &NoticeInput<'_>) -> Vec<WorkspaceDiagnostic> {
     let notice = |path: PathBuf, kind| {
         WorkspaceDiagnostic::new(input.root, path, kind).into_root_relative(input.root)
     };
+    let null_oid_base = (!input.audit_base_given
+        && input
+            .env
+            .get(EnvVar::AuditBase)
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| crate::changed_files::is_git_null_oid(value.trim())))
+    .then_some(EnvVar::AuditBase);
     let mut notices: Vec<WorkspaceDiagnostic> = PRODUCTION_VARS
         .into_iter()
         .filter(|var| input.env.bool(*var) == EnvValue::Invalid)
+        .chain(null_oid_base)
         .map(|var| {
             notice(
                 input.root.to_path_buf(),
@@ -235,6 +246,44 @@ mod tests {
         assert!(!value.contains("perhaps"), "{value}");
         assert_eq!(kinds(&run), ["env-value-ignored"]);
         assert_eq!(run.notices()[0].path, std::path::Path::new("."));
+    }
+
+    #[test]
+    fn a_null_oid_audit_base_emits_env_value_ignored_for_audit_only() {
+        let (_dir, root) = project(&[]);
+        let sha1_null = "0".repeat(40);
+        let sha256_null = "0".repeat(64);
+        for null_oid in [&sha1_null, &sha256_null] {
+            let mut audit_inputs = RunInputs::new(
+                Surface::Cli,
+                EnvSnapshot::from_pairs(&[("FALLOW_AUDIT_BASE", null_oid)], Some(&root)),
+                CommandKind::Audit,
+                SelectionInput::Single(PlannedAnalysis::DeadCode),
+            );
+            audit_inputs.root = Some(Given {
+                value: root.clone(),
+                origin: Origin::ApiOption("test"),
+            });
+            let run = resolve_run(&audit_inputs).expect("audit run resolves");
+            assert_eq!(kinds(&run), ["env-value-ignored"], "{null_oid}");
+            let message = &run.notices()[0].message;
+            assert!(message.contains("FALLOW_AUDIT_BASE"), "{message}");
+            assert!(message.contains("null OID"), "{message}");
+            assert!(!message.contains("not a bool"), "{message}");
+            assert!(!message.contains(null_oid), "{message}");
+
+            // An explicit base wins over the variable, so the run does not ignore it.
+            audit_inputs.audit_base = Some(Given {
+                value: "main".to_owned(),
+                origin: Origin::ApiOption("test"),
+            });
+            let explicit_run = resolve_run(&audit_inputs).expect("audit run resolves");
+            assert!(kinds(&explicit_run).is_empty(), "{null_oid}");
+
+            // Commands other than `audit` do not read FALLOW_AUDIT_BASE and emit no notice.
+            let dead_code_run = resolve(&root, Surface::Cli, &[("FALLOW_AUDIT_BASE", null_oid)]);
+            assert!(kinds(&dead_code_run).is_empty(), "{null_oid}");
+        }
     }
 
     #[test]

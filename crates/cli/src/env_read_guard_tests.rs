@@ -90,6 +90,11 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "a next step is not offered when the diff file narrows it again",
     },
     NameOwner {
+        path: "crates/types/src/workspace_run_notices.rs",
+        names: 1,
+        why: "the notice of a null OID audit base has its own message, and the types crate cannot use EnvVar",
+    },
+    NameOwner {
         path: "crates/cli/src/dispatch.rs",
         names: 2,
         why: "the coverage variables are not run inputs yet",

@@ -91,3 +91,42 @@ fn an_empty_variable_is_unset() {
     ));
     assert_eq!(decision, AuditBaseDecision::default());
 }
+
+#[test]
+fn a_null_oid_audit_base_variable_is_unset() {
+    let sha1_null = "0".repeat(40);
+    let sha256_null = "0".repeat(64);
+    for raw in [
+        sha1_null.as_str(),
+        sha256_null.as_str(),
+        &format!("  {sha1_null}  "),
+        &format!("\t{sha256_null}\n"),
+    ] {
+        let decision = decide_audit_base(&inputs(
+            Surface::Cli,
+            CommandKind::Audit,
+            &[("FALLOW_AUDIT_BASE", raw)],
+        ));
+        assert_eq!(decision.named, None, "{raw:?}");
+    }
+
+    // On MCP, ignoring a null OID in FALLOW_AUDIT_BASE preserves the FALLOW_CHANGED_SINCE fallback.
+    let mcp = decide_audit_base(&inputs(
+        Surface::Mcp,
+        CommandKind::Audit,
+        &[
+            ("FALLOW_AUDIT_BASE", &sha1_null),
+            ("FALLOW_CHANGED_SINCE", "HEAD~1"),
+        ],
+    ));
+    assert_eq!(mcp.named, None);
+    assert_eq!(
+        mcp.fallback.as_ref().map(value),
+        Some((
+            "HEAD~1",
+            &Source::Environment {
+                name: "FALLOW_CHANGED_SINCE"
+            }
+        ))
+    );
+}

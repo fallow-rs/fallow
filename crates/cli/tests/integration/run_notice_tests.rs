@@ -269,3 +269,144 @@ fn a_misnamed_config_file_is_a_notice_and_a_note() {
         "an accepted config next to the near-miss file loads, so no notice: {json:#}"
     );
 }
+
+#[test]
+fn audit_with_null_oid_fallow_audit_base_auto_detects_and_emits_notice() {
+    let tmp = audited_project();
+    let dir = tmp.path();
+    let fork_point = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD~1"])
+        .current_dir(dir)
+        .output()
+        .expect("git rev-parse");
+    let fork_point = String::from_utf8(fork_point.stdout)
+        .expect("utf8 sha")
+        .trim()
+        .to_owned();
+    git(
+        dir,
+        &["update-ref", "refs/remotes/origin/main", &fork_point],
+    );
+    git(
+        dir,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let root = root_arg(&tmp);
+    let sha1_null = "0".repeat(40);
+    let sha256_null = "0".repeat(64);
+
+    for null_oid in [&sha1_null, &sha256_null] {
+        let output = run_fallow_raw_with_env(
+            &["audit", "--root", &root, "--format", "json", "--quiet"],
+            &[("FALLOW_AUDIT_BASE", null_oid)],
+        );
+        assert!(
+            output.code == 0 || output.code == 1,
+            "null OID in FALLOW_AUDIT_BASE must fall back to auto-detection, not exit 2. stderr: {}",
+            output.stderr
+        );
+        let json = parse_json(&output);
+        assert_eq!(
+            json["base_ref"].as_str(),
+            Some(fork_point.as_str()),
+            "{json:#}"
+        );
+        assert_eq!(
+            json["base_description"].as_str(),
+            Some("merge-base with origin/main"),
+            "{json:#}"
+        );
+        let ignored = notices(&json["workspace_diagnostics"], "env-value-ignored");
+        assert_eq!(ignored.len(), 1, "{json:#}");
+        assert_eq!(ignored[0]["name"], "FALLOW_AUDIT_BASE");
+        let message = ignored[0]["message"].as_str().expect("notice message");
+        assert!(message.contains("null OID"), "{message}");
+        assert!(!message.contains("not a bool"), "{message}");
+        assert!(!message.contains(null_oid), "{message}");
+
+        let human = run_fallow_raw_with_env(
+            &["audit", "--root", &root],
+            &[("FALLOW_AUDIT_BASE", null_oid)],
+        );
+        assert!(human.code == 0 || human.code == 1, "{}", human.stderr);
+        assert_eq!(
+            human
+                .stderr
+                .matches("Note: The value of FALLOW_AUDIT_BASE is an all-zero Git null OID")
+                .count(),
+            1,
+            "{}",
+            human.stderr
+        );
+
+        let quiet = run_fallow_raw_with_env(
+            &["audit", "--root", &root, "--quiet"],
+            &[("FALLOW_AUDIT_BASE", null_oid)],
+        );
+        assert!(
+            !quiet.stderr.contains("FALLOW_AUDIT_BASE"),
+            "{}",
+            quiet.stderr
+        );
+    }
+}
+
+#[test]
+fn audit_with_explicit_null_oid_base_exits_2_before_git_diff() {
+    let tmp = audited_project();
+    let root = root_arg(&tmp);
+    let sha1_null = "0".repeat(40);
+    let sha256_null = "0".repeat(64);
+
+    for null_oid in [&sha1_null, &sha256_null] {
+        let output = run_fallow_raw_with_env(
+            &[
+                "audit", "--root", &root, "--base", null_oid, "--format", "json", "--quiet",
+            ],
+            &[],
+        );
+        assert_eq!(
+            output.code, 2,
+            "explicit --base null OID must exit 2. stderr: {}",
+            output.stderr
+        );
+        let json = parse_json(&output);
+        assert_eq!(json["error"].as_bool(), Some(true), "{json:#}");
+        let message = json["message"].as_str().expect("error message");
+        assert!(message.contains("--base"), "{message}");
+        assert!(message.contains("github.event.before"), "{message}");
+        assert!(message.contains("FALLOW_AUDIT_BASE"), "{message}");
+        assert!(
+            !message.contains("could not determine changed files"),
+            "must fail before git diff: {message}"
+        );
+
+        // Non-audit commands reject the null OID with a command-neutral reason
+        // without suggesting audit-only flags or env vars.
+        let dead_code = run_fallow_raw_with_env(
+            &[
+                "dead-code",
+                "--root",
+                &root,
+                "--changed-since",
+                null_oid,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            &[],
+        );
+        assert_eq!(dead_code.code, 2, "{}", dead_code.stderr);
+        let dead_code_json = parse_json(&dead_code);
+        let dead_code_msg = dead_code_json["message"].as_str().expect("error message");
+        assert!(dead_code_msg.contains("null OID"), "{dead_code_msg}");
+        assert!(
+            !dead_code_msg.contains("--base") && !dead_code_msg.contains("FALLOW_AUDIT_BASE"),
+            "non-audit error should not suggest audit-only options: {dead_code_msg}"
+        );
+    }
+}

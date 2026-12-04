@@ -38,11 +38,11 @@ pub enum AuditBaseError {
 }
 
 /// Parse a raw `FALLOW_AUDIT_BASE` value: trimmed, and `None` when it is
-/// empty or only whitespace.
+/// empty, only whitespace, or an all-zero Git null OID (40 or 64 zeros).
 #[must_use]
 pub fn parse_audit_base_override(raw: Option<String>) -> Option<String> {
     let trimmed = raw?.trim().to_string();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || fallow_engine::validate::is_git_null_oid(&trimmed) {
         None
     } else {
         Some(trimmed)
@@ -86,7 +86,7 @@ fn resolve_audit_base_with_override(
             inherited_refs: Vec::new(),
         });
     }
-    if let Some(env_ref) = env_override {
+    if let Some(env_ref) = parse_audit_base_override(env_override) {
         validate(&env_ref, AuditBaseOrigin::Environment)?;
         return Ok(ResolvedAuditBase {
             description: Some(format!("FALLOW_AUDIT_BASE={env_ref}")),
@@ -205,6 +205,40 @@ mod tests {
                 }
             ),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn null_oid_override_is_unset_and_explicit_null_oid_is_refused() {
+        let sha1_null = "0".repeat(40);
+        let sha256_null = "0".repeat(64);
+        for null_oid in [&sha1_null, &sha256_null] {
+            assert_eq!(parse_audit_base_override(Some(null_oid.clone())), None);
+            assert_eq!(
+                parse_audit_base_override(Some(format!("  {null_oid}\n"))),
+                None
+            );
+
+            let error = resolve_audit_base_with_override(Path::new("."), Some(null_oid), None)
+                .expect_err("explicit null OID must be refused");
+            match error {
+                AuditBaseError::InvalidRef {
+                    origin: AuditBaseOrigin::Explicit,
+                    value,
+                    reason,
+                } => {
+                    assert_eq!(value, *null_oid);
+                    assert!(reason.contains("null OID"), "{reason}");
+                    assert!(reason.contains("github.event.before"), "{reason}");
+                }
+                other => panic!("expected explicit InvalidRef, got {other:?}"),
+            }
+        }
+        // Non-null-OID zero strings remain intact.
+        let near_miss = "0".repeat(39);
+        assert_eq!(
+            parse_audit_base_override(Some(near_miss.clone())),
+            Some(near_miss)
         );
     }
 }

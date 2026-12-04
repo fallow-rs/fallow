@@ -4,12 +4,15 @@
 
 use super::{AuditOptions, AuditResult, AuditTypeAwareOptions};
 
-/// Print every note that applies to this run.
+/// Print every note that applies to this run, with the run notices of
+/// `head` first.
 pub(super) fn print_run_notes(
     opts: &AuditOptions<'_>,
     type_aware: AuditTypeAwareOptions<'_>,
     result: &AuditResult,
+    head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
+    crate::report::notices::print_run_notices(head.notices(), opts.output, opts.quiet);
     note_stale_baseline_gate_inert(opts);
     note_type_aware_require_inert(opts, type_aware);
     note_empty_audit_scope(result);
