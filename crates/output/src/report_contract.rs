@@ -73,10 +73,19 @@ pub fn security_meta<'a>(rules: impl IntoIterator<Item = SecurityRuleMeta<'a>>) 
 pub fn dupes_meta() -> Meta {
     Meta {
         docs: Some(DUPES_DOCS.to_string()),
-        field_definitions: action_field_definitions(),
+        field_definitions: dupes_field_definitions(),
         metrics: dupes_metrics(),
         ..Meta::default()
     }
+}
+
+fn dupes_field_definitions() -> BTreeMap<String, String> {
+    let mut definitions = action_field_definitions();
+    definitions.insert(
+        "clone_groups[].location".to_string(),
+        "Where the instances of the clone group are: `source` (no instance in a test file), `test` (every instance in a test file) or `mixed`. Built-in test patterns and `duplicates.tests.patterns` define test files. `duplicates.tests.minTokens` and `duplicates.tests.minLines` set a separate minimum size for `test` groups.".to_string(),
+    );
+    definitions
 }
 
 fn dupes_metrics() -> BTreeMap<String, MetaMetric> {
@@ -145,7 +154,7 @@ fn dupes_size_metrics() -> [(String, MetaMetric); 6] {
     ]
 }
 
-fn dupes_triage_metrics() -> [(String, MetaMetric); 5] {
+fn dupes_triage_metrics() -> [(String, MetaMetric); 6] {
     [
         (
             "clone_groups".to_string(),
@@ -163,6 +172,15 @@ fn dupes_triage_metrics() -> [(String, MetaMetric); 5] {
                 "Number of clone groups detected but hidden by the `duplicates.minOccurrences` filter. Always 0 (or absent) when the filter is at its default of 2. Pre-filter group count = `clone_groups + clone_groups_below_min_occurrences`.",
                 Some("[0, ∞)"),
                 "high values suggest noisy pair-only duplication; lower `minOccurrences` to inspect",
+            ),
+        ),
+        (
+            "clone_groups_below_test_minimum".to_string(),
+            metric(
+                "Clone Groups Below the Test Minimum",
+                "Number of `test` clone groups hidden by `duplicates.tests.minTokens` or `duplicates.tests.minLines`. Absent when nothing was hidden.",
+                Some("[0, ∞)"),
+                "nonzero values show small test-only duplication omitted from the report",
             ),
         ),
         (
@@ -840,6 +858,10 @@ mod tests {
         let meta = dupes_meta();
         assert_eq!(meta.docs.as_deref(), Some(DUPES_DOCS));
         assert!(meta.field_definitions.contains_key("actions[]"));
+        assert!(
+            meta.field_definitions
+                .contains_key("clone_groups[].location")
+        );
         assert!(meta.metrics.contains_key("duplication_percentage"));
         assert!(
             meta.metrics

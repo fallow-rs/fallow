@@ -2947,7 +2947,7 @@ mod tests {
                 ],
                 token_count: 60,
                 line_count: 11,
-                similarity: None,
+                ..Default::default()
             }],
             stats: DuplicationStats {
                 total_files: 2,
@@ -2960,9 +2960,7 @@ mod tests {
                 clone_families: 0,
                 clone_instances: 2,
                 duplication_percentage: 22.0,
-                clone_groups_below_min_occurrences: 0,
-                clone_groups_ignored: 0,
-                near_candidates_skipped: 0,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -2999,7 +2997,7 @@ mod tests {
                 ],
                 token_count: 60,
                 line_count: 11,
-                similarity: None,
+                ..Default::default()
             }],
             stats: DuplicationStats::default(),
             ..Default::default()
@@ -3031,7 +3029,7 @@ mod tests {
                 }],
                 token_count: 60,
                 line_count: 11,
-                similarity: None,
+                ..Default::default()
             }],
             stats: DuplicationStats {
                 total_files: 1,
@@ -3044,9 +3042,7 @@ mod tests {
                 clone_families: 0,
                 clone_instances: 1,
                 duplication_percentage: 22.0,
-                clone_groups_below_min_occurrences: 0,
-                clone_groups_ignored: 0,
-                near_candidates_skipped: 0,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -3078,7 +3074,7 @@ mod tests {
                 ],
                 token_count: 50,
                 line_count: 11,
-                similarity: None,
+                ..Default::default()
             }],
             stats: DuplicationStats {
                 total_files: 2,
@@ -3091,9 +3087,7 @@ mod tests {
                 clone_families: 0,
                 clone_instances: 2,
                 duplication_percentage: 22.0,
-                clone_groups_below_min_occurrences: 0,
-                clone_groups_ignored: 0,
-                near_candidates_skipped: 0,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -3138,7 +3132,7 @@ mod tests {
                 ],
                 token_count: 50,
                 line_count: 10,
-                similarity: None,
+                ..Default::default()
             }],
             stats: DuplicationStats {
                 total_files: 2,
@@ -3151,9 +3145,7 @@ mod tests {
                 clone_families: 0,
                 clone_instances: 2,
                 duplication_percentage: 40.0,
-                clone_groups_below_min_occurrences: 0,
-                clone_groups_ignored: 0,
-                near_candidates_skipped: 0,
+                ..Default::default()
             },
             ..Default::default()
         };

@@ -633,3 +633,9 @@ impl BackendPluginRegistry {
         self.inner.discovery_hidden_dirs(pkg, root)
     }
 }
+
+/// The built-in test, spec, story, fixture and benchmark file patterns, the
+/// same set that the analyzers of fallow-core call test files.
+pub fn test_file_patterns() -> impl Iterator<Item = &'static str> {
+    fallow_core::discover::test_file_patterns()
+}

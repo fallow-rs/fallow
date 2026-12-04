@@ -106,6 +106,8 @@ pub struct CarriedCounters {
     pub clone_families: usize,
     /// Number of clone groups that the `minOccurrences` filter hid.
     pub clone_groups_below_min_occurrences: usize,
+    /// Number of `test` clone groups that `duplicates.tests` hid.
+    pub clone_groups_below_test_minimum: usize,
     /// Number of clone groups that `ignoredClones` hid.
     pub clone_groups_ignored: usize,
     /// Number of near-clone candidates that the work bound skipped.
@@ -183,6 +185,7 @@ impl<'a> CloneCoverage<'a> {
                 0.0
             },
             clone_groups_below_min_occurrences: carried.clone_groups_below_min_occurrences,
+            clone_groups_below_test_minimum: carried.clone_groups_below_test_minimum,
             clone_groups_ignored: carried.clone_groups_ignored,
             near_candidates_skipped: carried.near_candidates_skipped,
         }
@@ -318,6 +321,7 @@ pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
         CarriedCounters {
             clone_families: report.clone_families.len(),
             clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
+            clone_groups_below_test_minimum: report.stats.clone_groups_below_test_minimum,
             clone_groups_ignored: report.stats.clone_groups_ignored,
             near_candidates_skipped: report.stats.near_candidates_skipped,
         },
@@ -450,6 +454,7 @@ mod tests {
                 total_lines: 100,
                 total_tokens: 1_000,
                 clone_groups_below_min_occurrences: 4,
+                clone_groups_below_test_minimum: 0,
                 ..DuplicationStats::default()
             },
         }
@@ -465,6 +470,7 @@ mod tests {
             token_count: 50,
             line_count: 10,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let mut report = report(vec![group("src/a.ts"), group("src/b.ts")]);
         report.mirrored_directories = vec![fallow_types::duplicates::MirroredDirectory {
@@ -490,12 +496,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 5, 12), instance("src/c.ts", 40, 44)],
                 token_count: 20,
                 line_count: 8,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             },
         ]);
 
@@ -520,6 +528,7 @@ mod tests {
             token_count: 5,
             line_count: 1,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }]);
         report.stats.total_lines = 0;
 
@@ -545,6 +554,7 @@ mod tests {
             token_count: 5,
             line_count: 1,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }];
         let fingerprints = CloneFingerprintSet::from_groups(&groups);
         let fingerprint = fingerprints.fingerprint_for_group(&groups[0]);
@@ -559,6 +569,7 @@ mod tests {
             token_count,
             line_count: 0,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }
     }
 
@@ -642,6 +653,7 @@ mod tests {
         let carried = CarriedCounters {
             clone_families: 1,
             clone_groups_below_min_occurrences: 2,
+            clone_groups_below_test_minimum: 0,
             clone_groups_ignored: 3,
             near_candidates_skipped: 4,
         };

@@ -40,12 +40,7 @@ fn test_or_spec_globset() -> &'static globset::GlobSet {
     static SET: OnceLock<globset::GlobSet> = OnceLock::new();
     SET.get_or_init(|| {
         let mut builder = globset::GlobSetBuilder::new();
-        for pattern in crate::discover::PRODUCTION_EXCLUDE_PATTERNS {
-            // Skip the tooling-config arms (`*.config.*` and the `**/.*.{js,ts,..}`
-            // dotfile rows); they are not test/spec files.
-            if pattern.starts_with("*.config.") || pattern.starts_with("**/.*") {
-                continue;
-            }
+        for pattern in crate::discover::test_file_patterns() {
             if let Ok(glob) = globset::GlobBuilder::new(pattern)
                 .literal_separator(true)
                 .build()

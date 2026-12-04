@@ -9,8 +9,8 @@ use fallow_output::{
     normalize_uri,
 };
 use fallow_types::duplicates::{
-    CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats, MirroredDirectory,
-    RangeMarkerFinding, RefactoringSuggestion, clone_location_spread,
+    CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport, DuplicationStats,
+    MirroredDirectory, RangeMarkerFinding, RefactoringSuggestion, clone_location_spread,
 };
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::serde_path;
@@ -50,6 +50,8 @@ pub struct AttributedCloneGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub similarity: Option<f64>,
+    /// Where the instances of the group are: `source`, `test` or `mixed`.
+    pub location: CloneLocation,
     /// Each instance carries its own `owner` field alongside the standard
     /// CloneInstance shape.
     pub instances: Vec<AttributedInstance>,
@@ -742,6 +744,7 @@ mod tests {
             token_count: 100,
             line_count: 20,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }
     }
 
@@ -1039,6 +1042,7 @@ mod tests {
             token_count: 100,
             line_count: 20,
             similarity: None,
+            location: CloneLocation::Source,
             instances: vec![
                 AttributedInstance {
                     instance: instance("/root/src/a.ts"),
@@ -1087,6 +1091,7 @@ mod tests {
             token_count: 100,
             line_count: 3,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let finding = CloneGroupFinding::with_fingerprint(g, TEST_FINGERPRINT.to_string());
         assert_eq!(finding.suggested_name.as_deref(), Some("parseCsv"));
@@ -1215,6 +1220,7 @@ mod tests {
                 token_count: 42,
                 line_count: 5,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),

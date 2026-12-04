@@ -77,6 +77,7 @@ mod tests {
             token_count: 50,
             line_count: 10,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }
     }
 

@@ -1152,6 +1152,7 @@ fn print_min_occurrences_note(result: &DupesResult, quiet: bool, scope: DupesOpt
     ) {
         eprintln!("{line}");
     }
+    analysis::print_test_minimum_note(&result.report.stats);
 }
 
 /// The reviewed-clones note lines: how many groups `duplicates.ignoredClones`
@@ -1320,7 +1321,7 @@ mod tests {
             instances,
             token_count: tokens,
             line_count: lines,
-            similarity: None,
+            ..Default::default()
         }
     }
 
@@ -1344,9 +1345,7 @@ mod tests {
                 clone_families: 0,
                 clone_instances,
                 duplication_percentage: 0.0,
-                clone_groups_below_min_occurrences: 0,
-                clone_groups_ignored: 0,
-                near_candidates_skipped: 0,
+                ..Default::default()
             },
             ..Default::default()
         }

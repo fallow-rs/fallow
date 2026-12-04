@@ -96,9 +96,14 @@ fn write_duplication_groups(out: &mut String, report: &DuplicationReport, root: 
     out.push_str("### Duplicates\n\n");
     for (i, group) in report.clone_groups.iter().enumerate() {
         let instance_count = group.instances.len();
+        let location = match group.location {
+            fallow_types::duplicates::CloneLocation::Source => "",
+            fallow_types::duplicates::CloneLocation::Test => ", test",
+            fallow_types::duplicates::CloneLocation::Mixed => ", mixed",
+        };
         let _ = write!(
             out,
-            "**Clone group {}** ({} lines, {instance_count} instance{})\n\n",
+            "**Clone group {}** ({} lines, {instance_count} instance{}{location})\n\n",
             i + 1,
             group.line_count,
             plural(instance_count)

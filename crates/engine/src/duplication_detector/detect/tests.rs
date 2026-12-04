@@ -339,6 +339,7 @@ fn stats_computation() {
         token_count: 50,
         line_count: 5,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }];
 
     let stats = compute_stats(&groups, 10, 200, 1000);
@@ -1109,6 +1110,7 @@ fn stats_zero_total_lines() {
         token_count: 10,
         line_count: 1,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }];
 
     let stats = compute_stats(&groups, 2, 0, 100);
@@ -1155,6 +1157,7 @@ fn stats_duplicated_tokens_capped() {
         token_count: 100,
         line_count: 10,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }];
 
     let stats = compute_stats(&groups, 3, 30, 50);
@@ -1195,6 +1198,7 @@ fn stats_multiple_groups_same_file() {
             token_count: 20,
             line_count: 5,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         },
         CloneGroup {
             instances: vec![
@@ -1222,6 +1226,7 @@ fn stats_multiple_groups_same_file() {
             token_count: 30,
             line_count: 6,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         },
     ];
 
@@ -1257,12 +1262,14 @@ fn stats_coalesces_nested_adjacent_and_disjoint_ranges_per_file() {
             token_count: 10,
             line_count: 11,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         },
         CloneGroup {
             instances: vec![instance("b.ts", 5, 5), instance("b.ts", 9, 8)],
             token_count: 5,
             line_count: 1,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         },
     ];
 
@@ -1291,6 +1298,7 @@ fn stats_single_instance_no_duplicated_tokens() {
         token_count: 50,
         line_count: 5,
         similarity: None,
+        location: fallow_types::duplicates::CloneLocation::Source,
     }];
 
     let stats = compute_stats(&groups, 1, 100, 500);
@@ -1552,6 +1560,7 @@ mod proptests {
                 token_count: 1,
                 line_count: 1,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }];
 
             let stats = compute_stats(&groups, 1, 300, 300);

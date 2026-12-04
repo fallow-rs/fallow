@@ -3727,6 +3727,10 @@
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group."
         },
+        "location": {
+          "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
+          "$ref": "#/definitions/CloneLocation"
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -3739,6 +3743,7 @@
         "primary_owner",
         "token_count",
         "line_count",
+        "location",
         "instances"
       ],
       "description": "A clone group annotated with largest-owner attribution and per-instance\nowner keys."
@@ -6333,6 +6338,10 @@
         "similarity": {
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group. Exact clone\ngroups omit this field."
+        },
+        "location": {
+          "description": "Where the instances of the group are: `source` when no instance is in\na test file, `test` when every instance is in a test file, and `mixed`\nwhen the group has instances of both kinds.",
+          "$ref": "#/definitions/CloneLocation"
         }
       },
       "required": [
@@ -6501,6 +6510,10 @@
         "clone_groups_below_min_occurrences": {
           "type": "integer",
           "description": "Number of clone groups hidden by `duplicates.minOccurrences`. Absent (or\n`0`) when the filter is at its default of `2` and nothing was hidden.\nThis counter covers only the minimum-occurrence filter."
+        },
+        "clone_groups_below_test_minimum": {
+          "type": "integer",
+          "description": "Number of `test` clone groups hidden by `duplicates.tests.minTokens` or\n`duplicates.tests.minLines`. Absent (or `0`) when nothing was hidden."
         },
         "clone_groups_ignored": {
           "type": "integer",
@@ -13258,6 +13271,10 @@
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group."
         },
+        "location": {
+          "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
+          "$ref": "#/definitions/CloneLocation"
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -13285,6 +13302,7 @@
         "primary_owner",
         "token_count",
         "line_count",
+        "location",
         "instances",
         "fingerprint",
         "spread",
@@ -13403,6 +13421,10 @@
         "similarity": {
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group. Exact clone\ngroups omit this field."
+        },
+        "location": {
+          "description": "Where the instances of the group are: `source` when no instance is in\na test file, `test` when every instance is in a test file, and `mixed`\nwhen the group has instances of both kinds.",
+          "$ref": "#/definitions/CloneLocation"
         },
         "fingerprint": {
           "type": "string",
@@ -41740,6 +41762,26 @@
         }
       ],
       "description": "Where the mode of the reach selection comes from."
+    },
+    "CloneLocation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "source",
+          "description": "No instance is in a test file."
+        },
+        {
+          "type": "string",
+          "const": "test",
+          "description": "Every instance is in a test file."
+        },
+        {
+          "type": "string",
+          "const": "mixed",
+          "description": "The group has instances in test files and in other files."
+        }
+      ],
+      "description": "Where the instances of a clone group are.\n\nA test file is a file that a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**` and others) or a\n`duplicates.tests.patterns` glob matches."
     }
   }
 }

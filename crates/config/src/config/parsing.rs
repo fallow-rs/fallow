@@ -1681,6 +1681,11 @@ impl FallowConfig {
             errors,
         );
         validate_user_globs(&self.duplicates.ignore, "duplicates.ignore", errors);
+        validate_user_globs(
+            &self.duplicates.tests.patterns,
+            "duplicates.tests.patterns",
+            errors,
+        );
         validate_user_globs(&self.similar_code.ignore, "similarCode.ignore", errors);
         validate_user_globs(&self.health.ignore, "health.ignore", errors);
         validate_user_globs(

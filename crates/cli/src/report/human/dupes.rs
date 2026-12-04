@@ -7,7 +7,9 @@ use fallow_api::{
     AttributedCloneGroupFinding, AttributedInstance, DuplicationGroup, DuplicationGrouping,
 };
 use fallow_engine::duplicates::CloneFingerprintSet;
-use fallow_types::duplicates::{CloneFamily, CloneGroup, CloneInstance, DuplicationReport};
+use fallow_types::duplicates::{
+    CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport,
+};
 
 use super::{
     MAX_FLAT_ITEMS, format_path, plural, print_explain_tip_if_tty, push_docs_footer,
@@ -235,12 +237,13 @@ impl DuplicationHumanBuilder<'_> {
         };
 
         self.lines.push(format!(
-            "  {} lines  {} instance{}{}{}  {}",
+            "  {} lines  {} instance{}{}{}{}  {}",
             lc_colored,
             instance_count,
             plural(instance_count),
             spread_label,
             similarity_label,
+            location_label(group.location),
             fingerprints.fingerprint_for_group(group).dimmed(),
         ));
 
@@ -704,12 +707,13 @@ fn print_grouped_duplication_finding(
         })
         .unwrap_or_default();
     outln!(
-        "  {} lines  {} instance{}{}{}",
+        "  {} lines  {} instance{}{}{}{}",
         colored_clone_line_count(cg.line_count),
         cg.instances.len(),
         plural(cg.instances.len()),
         spread_label,
         similarity_label,
+        location_label(cg.location),
     );
     for inst in &cg.instances {
         let path_str = crate::report::format_display_path(&inst.instance.file, root);
@@ -726,6 +730,17 @@ fn print_grouped_duplication_finding(
         );
     }
     outln!();
+}
+
+/// A dimmed `  test` or `  mixed` label for a clone group with an instance
+/// in a test file. A `source` group has no label.
+fn location_label(location: CloneLocation) -> String {
+    match location {
+        CloneLocation::Source => String::new(),
+        location @ (CloneLocation::Test | CloneLocation::Mixed) => {
+            format!("  {}", location.as_str()).dimmed().to_string()
+        }
+    }
 }
 
 /// A dimmed ` (symlink)` marker for an instance whose path is a symlink.
@@ -868,6 +883,7 @@ mod tests {
             token_count: 50,
             line_count: 10,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         }
     }
 
@@ -1047,6 +1063,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![],
             mirrored_directories: vec![],
@@ -1087,6 +1104,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![],
             mirrored_directories: vec![],
@@ -1109,6 +1127,7 @@ mod tests {
             token_count: 30,
             line_count: 5,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1125,6 +1144,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
@@ -1157,6 +1177,7 @@ mod tests {
             token_count: 30,
             line_count: 5,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1173,6 +1194,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
@@ -1214,6 +1236,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
@@ -1222,6 +1245,7 @@ mod tests {
                     token_count: 30,
                     line_count: 5,
                     similarity: None,
+                    location: fallow_types::duplicates::CloneLocation::Source,
                 }],
                 total_duplicated_lines: 5,
                 total_duplicated_tokens: 30,
@@ -1245,6 +1269,7 @@ mod tests {
             token_count: 30,
             line_count: 5,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1261,6 +1286,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
@@ -1297,6 +1323,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             }],
             clone_families: vec![],
             mirrored_directories: vec![],
@@ -1331,12 +1358,14 @@ mod tests {
                     token_count: 100,
                     line_count: 10,
                     similarity: None,
+                    location: fallow_types::duplicates::CloneLocation::Source,
                 },
                 CloneGroup {
                     instances: vec![instance("packages/a/a.ts"), instance("packages/b/b.ts")],
                     token_count: 100,
                     line_count: 10,
                     similarity: None,
+                    location: fallow_types::duplicates::CloneLocation::Source,
                 },
             ],
             clone_families: Vec::new(),
@@ -1370,6 +1399,7 @@ mod tests {
             token_count: line_count * 5,
             line_count,
             similarity: None,
+            location: fallow_types::duplicates::CloneLocation::Source,
         };
         let mirror_family = |name: &str| CloneFamily {
             files: vec![

@@ -165,6 +165,7 @@ fn make_family_grouping_report(family_count: usize, groups_per_family: usize) ->
                 token_count: 30,
                 line_count: 6,
                 similarity: None,
+                location: fallow_types::duplicates::CloneLocation::Source,
             });
         }
     }

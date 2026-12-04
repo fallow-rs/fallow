@@ -48,7 +48,8 @@ pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplicates_config::{
-    DetectionMode, DuplicatesConfig, NormalizationConfig, ResolvedNormalization,
+    DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
+    ResolvedNormalization,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
