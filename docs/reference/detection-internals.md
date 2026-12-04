@@ -41,10 +41,10 @@ error by suppressing a downstream detector.
   Reachability does not gate them: a file that only a task runner executes is
   still real code. Such a file can get an `unused-files` finding and a
   boundary finding in the same run (issue #2937).
-  An import-rule finding names the line of the import or of the
-  `export ... from` declaration. The graph gives a re-export edge an empty
-  `import_span`, so `ModuleGraph::outgoing_edge_summaries` looks up the
-  re-export declaration. Without the lookup, the finding names line 1 and a
+  An import-rule finding names the line of the imported or re-exported
+  specifier. The graph gives a re-export edge an empty `import_span`, so
+  `ModuleGraph::outgoing_edge_summaries` looks up the re-export record.
+  Without the lookup, the finding names line 1 and a
   `fallow-ignore-next-line` comment above the re-export does not suppress it
   (issue #5818).
   Opt-in `gdp-proof-producer` rule-pack policies also check every analyzed
@@ -674,7 +674,7 @@ error by suppressing a downstream detector.
   `ModuleGraph::outgoing_edge_summaries_with_exclusions` and
   `ModuleGraph::outgoing_edge_summaries` give that offset. A
   re-export edge starts at 0, so the summary gives the start of the
-  `export ... from` declaration instead. `--gate new` matches a hop line to
+  re-exported specifier instead. `--gate new` matches a hop line to
   the changed lines, so line 1 would hide a re-export that a change appends.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into

@@ -692,7 +692,7 @@ pub struct OutgoingEdgeSummary<'a> {
     pub all_type_only: bool,
     /// Byte offset of the first value symbol that loads the target, or of
     /// the first loading symbol when all of them are type-only. For a
-    /// re-export symbol, the offset of its `export ... from` declaration.
+    /// re-export symbol, the offset of the re-exported specifier.
     pub span_start: Option<u32>,
     /// Every symbol of the edge, also the symbols that do not load the
     /// target. Filter with [`ImportedSymbol::loads_target`].
@@ -1560,8 +1560,8 @@ impl ModuleGraph {
     /// line; otherwise a `// fallow-ignore-next-line` above the type-only line
     /// would silently suppress the real violation.
     ///
-    /// The span start of a re-export edge is the start of the
-    /// `export ... from` declaration, not the empty `import_span` of the edge.
+    /// The span start of a re-export edge is the start of the re-exported
+    /// specifier, not the empty `import_span` of the edge.
     ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries(
@@ -1588,7 +1588,8 @@ impl ModuleGraph {
 
     /// Byte offset of the statement that makes `anchor` on the edge from
     /// `source` to `target`. A re-export symbol has an empty `import_span`,
-    /// so the offset is the start of the `export ... from` declaration.
+    /// so the offset is the start of the re-exported specifier. A re-export
+    /// through an inline loader has no re-export record and keeps offset 0.
     fn edge_anchor_span_start(
         &self,
         source: FileId,
@@ -1646,8 +1647,8 @@ impl ModuleGraph {
     /// leak into a client bundle. Default, namespace, and side-effect imports,
     /// and names that do not resolve to a type, stay live.
     ///
-    /// The span start of a re-export edge is the start of the
-    /// `export ... from` declaration, not the empty `import_span` of the edge.
+    /// The span start of a re-export edge is the start of the re-exported
+    /// specifier, not the empty `import_span` of the edge.
     ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries_with_exclusions<'a>(

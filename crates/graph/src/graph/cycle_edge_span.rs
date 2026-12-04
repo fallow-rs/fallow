@@ -23,7 +23,7 @@ impl ModuleGraph {
     /// runtime-cycle diagnostics and line suppressions anchor on the import
     /// that actually participates in the cycle. With lazy edges skipped, a
     /// lazy `import()` on a mixed edge is not part of the cycle. An edge that
-    /// only a re-export makes anchors on the `export ... from` declaration.
+    /// only a re-export makes anchors on the re-exported specifier.
     /// Returns `None` if no edge exists or the edge has no symbols.
     #[must_use]
     pub fn find_import_span_start(&self, source: FileId, target: FileId) -> Option<u32> {
