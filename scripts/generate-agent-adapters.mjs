@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Generate Claude skill and reviewer-agent adapters from the client-neutral
+ * Generate skill and reviewer-agent adapters from the client-neutral
  * `.agents/skills` and `.agents/agents` source trees.
  *
- * Codex and other Agent Skills clients consume `.agents/skills` and
- * `.agents/agents` directly. Claude receives byte-stable generated copies
- * under `.claude/skills` and `.claude/agents`.
+ * Codex and other Agent Skills clients consume `.agents/skills` directly.
+ * Claude receives byte-stable generated copies under `.claude/skills` and
+ * `.claude/agents`. Codex loads custom agents only from `.codex/agents/*.toml`,
+ * so each reviewer agent also gets a generated TOML file there.
  *
  * Some maintainer skills are themselves generated: `.agents/skills/<name>`
  * mirrors each released skill under `npm/fallow/skills/<name>`.
@@ -29,6 +30,8 @@ import { RELEASED_SKILLS_ROOT, releasedSkillNames } from "./released-skills.mjs"
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SKILL_GENERATED_MARKER = "<!-- Generated from .agents/skills. Do not edit. -->";
 const AGENT_GENERATED_MARKER = "<!-- Generated from .agents/agents. Do not edit. -->";
+const CODEX_AGENT_GENERATED_MARKER = "# Generated from .agents/agents. Do not edit.";
+const ADAPTER_ROOTS = [".claude", ".codex"];
 const AGENT_TEMPLATE_NAME = "_template.md";
 const MAINTAINER_SKILLS_ROOT = [".agents", "skills"];
 
@@ -48,12 +51,12 @@ const renderAdapter = ({ body, frontmatter }, marker) =>
   `---\n${frontmatter}\n---\n${marker}\n${body}`;
 
 /**
- * Repository-relative paths under `.claude` that the index tracks, or `null`
+ * Repository-relative paths under the adapter roots that the index tracks, or `null`
  * when git cannot answer.
  *
  * Ownership of an adapter is a property of repository content, not of what
  * happens to sit on disk. A host keeps its own skill and agent directories
- * under `.claude`, and those carry the same generated marker once they were
+ * under `.claude` and `.codex`, and those carry the same generated marker once they were
  * copied from a released contract, so the marker alone cannot tell a stale
  * adapter from someone's local file. `null` means unknown, never "nothing is
  * tracked": the caller then falls back to judging by marker alone.
@@ -65,7 +68,7 @@ const renderAdapter = ({ body, frontmatter }, marker) =>
  * repository's top level, so a top-relative spelling would match nothing.
  */
 const trackedAdapterPaths = (repoRoot) => {
-  const result = spawnSync("git", ["ls-files", "-z", "--", ".claude"], {
+  const result = spawnSync("git", ["ls-files", "-z", "--", ...ADAPTER_ROOTS], {
     cwd: repoRoot,
     encoding: "utf8",
     env: gitEnv(),
@@ -379,38 +382,79 @@ const canonicalAgents = (repoRoot = REPO_ROOT) => {
     .toSorted((left, right) => left.name.localeCompare(right.name));
 };
 
-const agentAdapterPath = (repoRoot, name) => join(repoRoot, ".claude", "agents", `${name}.md`);
+/**
+ * Render a Codex custom agent. Codex requires `name`, `description` and
+ * `developer_instructions`. The Claude-only `tools` and `model` keys have no
+ * Codex equivalent, so the agent inherits them from the parent session.
+ */
+const renderCodexAgent = ({ body, frontmatter, name }, sourcePath) => {
+  const description = frontmatter.match(/^description:\s*(.+?)\s*$/m)?.[1];
+  if (description === undefined) {
+    throw new Error(`${sourcePath}: missing description`);
+  }
+  const instructions = body.replace(/^\n+/, "");
+  if (instructions.includes("'''")) {
+    throw new Error(`${sourcePath}: body contains ''', which ends a TOML literal string`);
+  }
+  const terminated = instructions.endsWith("\n") ? instructions : `${instructions}\n`;
+  // JSON string escapes are a subset of TOML basic string escapes.
+  return [
+    CODEX_AGENT_GENERATED_MARKER,
+    `name = ${JSON.stringify(name)}`,
+    `description = ${JSON.stringify(description)}`,
+    `developer_instructions = '''\n${terminated}'''`,
+    "",
+  ].join("\n");
+};
 
-const staleGeneratedAgentAdapters = (repoRoot, names) => {
-  const root = join(repoRoot, ".claude", "agents");
+const AGENT_TARGETS = [
+  {
+    extension: ".md",
+    marker: AGENT_GENERATED_MARKER,
+    render: (agent) => renderAdapter(agent, AGENT_GENERATED_MARKER),
+    root: [".claude", "agents"],
+  },
+  {
+    extension: ".toml",
+    marker: CODEX_AGENT_GENERATED_MARKER,
+    render: renderCodexAgent,
+    root: [".codex", "agents"],
+  },
+];
+
+const staleGeneratedAgentAdapters = (repoRoot, names, target) => {
+  const root = join(repoRoot, ...target.root);
   if (!existsSync(root)) {
     return [];
   }
   return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .filter((entry) => !names.has(basename(entry.name, ".md")))
+    .filter((entry) => entry.isFile() && entry.name.endsWith(target.extension))
+    .filter((entry) => !names.has(basename(entry.name, target.extension)))
     .map((entry) => join(root, entry.name))
-    .filter((path) => readFileSync(path, "utf8").includes(AGENT_GENERATED_MARKER));
+    .filter((path) => readFileSync(path, "utf8").includes(target.marker));
 };
 
-const generateAgentDefinitionAdapters = (repoRoot, check, tracked, onSkip) => {
-  const agents = canonicalAgents(repoRoot);
+const writeAgentAdapters = (repoRoot, agents, target, check) => {
   const drifted = [];
   for (const agent of agents) {
-    const destination = agentAdapterPath(repoRoot, agent.name);
-    const expected = renderAdapter(agent, AGENT_GENERATED_MARKER);
+    const destination = join(repoRoot, ...target.root, `${agent.name}${target.extension}`);
+    const expected = target.render(agent, repoPath(repoRoot, agent.sourcePath));
     const current = existsSync(destination) ? readFileSync(destination, "utf8") : null;
-    if (current !== expected) {
-      drifted.push(relative(repoRoot, destination));
-      if (!check) {
-        mkdirSync(dirname(destination), { recursive: true });
-        writeFileSync(destination, expected);
-      }
+    if (current === expected) {
+      continue;
+    }
+    drifted.push(repoPath(repoRoot, destination));
+    if (!check) {
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, expected);
     }
   }
+  return drifted;
+};
 
-  const names = new Set(agents.map(({ name }) => name));
-  for (const stalePath of staleGeneratedAgentAdapters(repoRoot, names)) {
+const retireStaleAgentAdapters = (repoRoot, names, target, check, tracked, onSkip) => {
+  const drifted = [];
+  for (const stalePath of staleGeneratedAgentAdapters(repoRoot, names, target)) {
     const staleRelative = repoPath(repoRoot, stalePath);
     if (!isTracked(tracked, staleRelative)) {
       onSkip(staleRelative);
@@ -422,6 +466,15 @@ const generateAgentDefinitionAdapters = (repoRoot, check, tracked, onSkip) => {
     }
   }
   return drifted;
+};
+
+const generateAgentDefinitionAdapters = (repoRoot, check, tracked, onSkip) => {
+  const agents = canonicalAgents(repoRoot);
+  const names = new Set(agents.map(({ name }) => name));
+  return AGENT_TARGETS.flatMap((target) => [
+    ...writeAgentAdapters(repoRoot, agents, target, check),
+    ...retireStaleAgentAdapters(repoRoot, names, target, check, tracked, onSkip),
+  ]);
 };
 
 export const generateAgentAdapters = ({

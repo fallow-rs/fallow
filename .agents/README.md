@@ -38,16 +38,20 @@ Canonical reviewer agent definitions live at:
 .agents/agents/<agent-name>.md
 ```
 
-Codex and other Agent Skills clients discover this tree directly. Claude
-adapters under `.claude/agents/` are generated from it, the same way skills
-are:
+The generator writes two adapters from each definition:
+
+- a Claude agent at `.claude/agents/<agent-name>.md`;
+- a Codex custom agent at `.codex/agents/<agent-name>.toml`.
+
+Codex loads custom agents only from `.codex/agents/`. Run the generator the
+same way as for skills:
 
 ```bash
 npm run generate:agent-adapters
 npm run check:agent-adapters
 ```
 
-Never edit generated Claude agent copies. `.agents/agents/_template.md` is a
+Never edit generated Claude or Codex agent copies. `.agents/agents/_template.md` is a
 starting point for new agents and is not itself emitted as an adapter.
 
 ## Runtime-specific configuration
