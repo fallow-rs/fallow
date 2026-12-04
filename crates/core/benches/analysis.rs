@@ -189,6 +189,26 @@ fn full_pipeline_10_files(c: &mut Criterion) {
     });
 }
 
+/// Packages of the plugin workspace fixture.
+const PLUGIN_WORKSPACE_PACKAGE_COUNT: usize = 60;
+
+fn full_pipeline_plugin_workspace_60_packages(c: &mut Criterion) {
+    c.bench_function("full_pipeline_plugin_workspace_60_packages", |bencher| {
+        bencher.iter_batched_ref(
+            || {
+                let (temp_dir, config) =
+                    helpers::create_plugin_workspace_project(PLUGIN_WORKSPACE_PACKAGE_COUNT);
+                ConfigInput {
+                    _temp_dir: temp_dir,
+                    config,
+                }
+            },
+            |input| fallow_core::analyze(&input.config),
+            BatchSize::LargeInput,
+        );
+    });
+}
+
 fn create_synthetic_config_input(name: &str, file_count: usize) -> ConfigInput {
     let (temp_dir, config) = helpers::create_synthetic_project(name, file_count);
     ConfigInput {
@@ -1833,6 +1853,7 @@ fn full_pipeline_unscoped_banned_effect(c: &mut Criterion) {
 
 criterion_group!(
     benches,
+    full_pipeline_plugin_workspace_60_packages,
     full_pipeline_unscoped_banned_effect,
     star_barrel_monorepo,
     full_pipeline_workspace_plugin_rules,
