@@ -1605,3 +1605,63 @@ fn barrel_hop_uses_its_own_import_kind() {
         pair_set(&[("src/kit/index.ts", "src/core/shape.ts")])
     );
 }
+
+/// A re-export edge has an empty `import_span` in the graph. The finding
+/// must name the `export ... from` line, so a `fallow-ignore-next-line`
+/// comment above that line suppresses it (issue #5818).
+#[test]
+fn re_export_violation_names_the_export_from_line() {
+    let root = fixture_path("boundary-reexport-line");
+    let boundaries = BoundaryConfig {
+        zones: vec![
+            BoundaryZone {
+                name: "ui".to_string(),
+                patterns: vec!["src/ui/**".to_string()],
+                auto_discover: vec![],
+                root: None,
+                public_files: vec![],
+            },
+            BoundaryZone {
+                name: "db".to_string(),
+                patterns: vec!["src/db/**".to_string()],
+                auto_discover: vec![],
+                root: None,
+                public_files: vec![],
+            },
+        ],
+        rules: vec![BoundaryRule {
+            from: "ui".to_string(),
+            allow: vec![],
+            allow_type_only: vec![],
+        }],
+        ..BoundaryConfig::default()
+    };
+    let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let lines: std::collections::BTreeSet<(String, u32)> = results
+        .boundary_violations
+        .iter()
+        .map(|v| {
+            let path = v
+                .violation
+                .from_path
+                .strip_prefix(&root)
+                .expect("finding path is inside the fixture")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (path, v.violation.line)
+        })
+        .collect();
+    let expected: std::collections::BTreeSet<(String, u32)> = [
+        ("src/ui/named.ts".to_string(), 3),
+        ("src/ui/star.ts".to_string(), 3),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        lines, expected,
+        "each re-export finding names its `export ... from` line, and the comment \
+         above the re-export in suppressed.ts suppresses its finding"
+    );
+}
