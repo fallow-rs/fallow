@@ -356,6 +356,7 @@ jobs:
               - 'npm/fallow/**'
               - 'npm/fallow-similar-code/**'
               - 'scripts/bundle-mldsa-verifier.mjs'
+              - 'editors/vscode/package.json'
               - 'tests/fixtures/release-signing/**'
               - 'package.json'
               - 'pnpm-lock.yaml'

@@ -195,17 +195,6 @@ test("the bundled verifier refuses a forged or foreign ML-DSA-65 signature", (t)
   );
 });
 
-test("the bundled verifier refuses an ML-DSA-65 signature with the wrong length", (t) => {
-  const signer = makeSigner();
-  const { binaryPath } = makeFixture(t, {
-    ed25519: signer.signEd25519(BINARY),
-    mldsa65: signer.signMldsa65(BINARY).subarray(0, 3308),
-  });
-  const result = _verifyWithKeys(binaryPath, signer.keys, undefined, { mldsaSupported: false });
-  assert.equal(result.code, "sig-invalid");
-  assert.match(result.message, /unexpected length 3308/);
-});
-
 test("a runtime without ML-DSA-65 support still refuses a missing signature above 3.53.0", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });

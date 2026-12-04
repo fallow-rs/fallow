@@ -293,7 +293,8 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   must verify together with the Ed25519 signature. A missing one is refused
   when the artifact version is known and later than
   `MLDSA_REQUIRED_AFTER_VERSION` (3.53.0, the last release without ML-DSA-65
-  signatures). No verifier falls back to Ed25519 alone. The VS Code
+  signatures). No verifier skips a present ML-DSA-65 signature because of
+  the runtime. The VS Code
   extension bundles `@noble/post-quantum`. The npm wrappers and the Action
   use `node:crypto` when it supports ML-DSA-65, and otherwise the committed
   bundle `npm/<package>/scripts/vendor/ml-dsa65.bundle.js`.

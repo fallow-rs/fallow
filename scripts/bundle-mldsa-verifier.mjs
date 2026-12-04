@@ -43,9 +43,19 @@ const require = createRequire(import.meta.url);
 const sourcePackageDir = () =>
   dirname(require.resolve(`${SOURCE_PACKAGE}/ml-dsa.js`, { paths: [REPO_ROOT] }));
 
+// The VS Code extension bundles the same library. Both pins must agree, so
+// every verifier runs the same ML-DSA-65 code.
 const pinnedVersion = () => {
-  const root = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-  return root.devDependencies[SOURCE_PACKAGE];
+  const readPin = (manifest, field) =>
+    JSON.parse(readFileSync(join(REPO_ROOT, manifest), "utf8"))[field]?.[SOURCE_PACKAGE];
+  const root = readPin("package.json", "devDependencies");
+  const extension = readPin("editors/vscode/package.json", "dependencies");
+  if (root !== extension) {
+    throw new Error(
+      `package.json pins ${SOURCE_PACKAGE} ${root}, but editors/vscode/package.json pins ${extension}. Pin the same version in both.`,
+    );
+  }
+  return root;
 };
 
 const header = (version, license) =>
@@ -128,8 +138,14 @@ const readCurrent = (path) => {
   }
 };
 
+const parseArgs = (args) => {
+  if (args.length === 0) return { check: false };
+  if (args.length === 1 && args[0] === "--check") return { check: true };
+  throw new Error(`Unknown arguments: ${args.join(" ")}. Use no argument or --check.`);
+};
+
 const main = async () => {
-  const check = process.argv.includes("--check");
+  const { check } = parseArgs(process.argv.slice(2));
   const code = await buildBundle();
   assertVectorAgreement(loadBundle(code));
   const stale = [];
