@@ -417,7 +417,7 @@ pub(crate) fn compile_config_matcher(pattern: &str, field: &str) -> Option<PathM
 }
 
 /// The brace nesting depth from which a validated glob gets a compile check.
-/// The regex parser refuses a glob at about 125 nested brace groups; real
+/// The `globset` parser refuses a glob past 100 nested brace groups; real
 /// globs nest one or two levels.
 const BRACE_DEPTH_CHECK: usize = 32;
 
@@ -1479,16 +1479,15 @@ mod tests {
         ));
     }
 
-    /// A glob whose brace groups nest deeper than the regex parser allows.
-    /// The glob parses, but its regex does not compile.
+    /// A glob whose brace groups nest deeper than `globset` allows (100
+    /// levels). The glob parser refuses it with an error, not a panic.
     fn deeply_nested_glob() -> String {
         format!("{}b{}", "a{".repeat(130), "}".repeat(130))
     }
 
     #[test]
-    fn try_compile_matcher_returns_an_error_instead_of_a_panic() {
-        let nested = compile_path_glob(&deeply_nested_glob()).unwrap();
-        assert!(try_compile_matcher(&nested).is_err());
+    fn a_deeply_nested_glob_is_an_error_not_a_panic() {
+        assert!(compile_path_glob(&deeply_nested_glob()).is_err());
         let braces = compile_path_glob("src/{a,b}/*.ts").unwrap();
         assert!(try_compile_matcher(&braces).unwrap().is_match("src/a/x.ts"));
         let long = compile_path_glob(&"a".repeat(MAX_GLOB_BYTES + 1)).unwrap();
@@ -1594,7 +1593,7 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("{field}: the config loaded"));
             assert!(error.contains(field), "{field}: {error}");
-            assert!(error.contains("cannot be compiled"), "{field}: {error}");
+            assert!(error.contains("nested too deeply"), "{field}: {error}");
         }
     }
 
@@ -1690,15 +1689,19 @@ mod tests {
     }
 
     /// The regex check refuses exactly the brace globs whose matcher build
-    /// panics in `globset`.
+    /// panics in `globset`. The glob parser refuses a glob past 100 nested
+    /// groups, so only a glob at or below that depth reaches the check.
     #[test]
     fn try_compile_matcher_agrees_with_the_matcher_build() {
-        for depth in [120, 124, 125, 126, 130] {
+        for depth in [99, 100, 101, 125, 130] {
             for text in [
                 format!("{}b{}", "a{".repeat(depth), "}".repeat(depth)),
                 format!("{}b{}", "{a,".repeat(depth), "}".repeat(depth)),
             ] {
-                let glob = compile_path_glob(&text).unwrap();
+                let Ok(glob) = compile_path_glob(&text) else {
+                    assert!(depth > 100, "depth {depth}: {text}");
+                    continue;
+                };
                 let checked = try_compile_matcher(&glob).is_ok();
                 let built = std::panic::catch_unwind(|| glob.compile_matcher()).is_ok();
                 assert_eq!(checked, built, "depth {depth}: {text}");
