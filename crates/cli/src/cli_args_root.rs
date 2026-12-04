@@ -416,6 +416,22 @@ pub struct Cli {
     )]
     pub sarif_file: Option<PathBuf>,
 
+    /// Write the JSON report to a file in addition to the primary `--format`
+    /// output, for example to keep the full report as a CI artifact while the
+    /// log shows `human` output. The file holds what `--format json` prints;
+    /// `--pretty` indents it, `--lean` changes stdout only. Supported by bare
+    /// `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and
+    /// `security`. The path must resolve inside the project root, its Git
+    /// work tree, the CI workspace, or a temp directory.
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "Output"
+    )]
+    pub json_file: Option<PathBuf>,
+
     /// Write the report to a file instead of stdout, without ANSI colors, for
     /// any `--format`. Progress and confirmation messages stay on stderr. The
     /// path must resolve inside the project root, its Git work tree, the CI

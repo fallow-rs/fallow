@@ -569,3 +569,36 @@ fn viz_out_through_a_project_link_is_refused() {
     assert_eq!(inside.code, 0, "stderr: {}", inside.stderr);
     assert!(root.join("reports/map.html").is_file());
 }
+
+/// The report file is opened before the analysis reads its inputs, so an
+/// output file that is also the baseline would erase the baseline.
+#[test]
+fn an_input_of_the_run_is_refused_as_the_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let baseline = dir.path().join("baseline.json");
+    let saved = run_fallow(
+        "dead-code",
+        FIXTURE,
+        &["--save-baseline", baseline.to_str().unwrap(), "--quiet"],
+    );
+    assert!(saved.code <= 1, "{}", saved.stderr);
+    let before = read(&baseline);
+
+    let result = run_fallow(
+        "dead-code",
+        FIXTURE,
+        &[
+            "--baseline",
+            baseline.to_str().unwrap(),
+            "-o",
+            baseline.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+    assert!(
+        result.stderr.contains("is the same file as --baseline"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(read(&baseline), before, "the baseline stays intact");
+}

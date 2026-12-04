@@ -1402,16 +1402,20 @@ pub fn effective_check_rules(result: &CheckResult) -> RulesConfig {
 
 /// Print check results and return appropriate exit code.
 pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> ExitCode {
-    let prepared = prepare_print_check(result, opts);
+    let mut prepared = prepare_print_check(result, opts);
+    let regression = if prepared.regression_json {
+        result.regression.as_ref()
+    } else {
+        None
+    };
+    report::write_json_file(&mut prepared.report_ctx, |ctx| {
+        report::print_results(&result.results, ctx, OutputFormat::Json, regression)
+    });
     let report_code = report::print_results(
         &result.results,
         &prepared.report_ctx,
         result.config.output,
-        if prepared.regression_json {
-            result.regression.as_ref()
-        } else {
-            None
-        },
+        regression,
     );
     if report_code != ExitCode::SUCCESS {
         return report_code;

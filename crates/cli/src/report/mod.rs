@@ -453,6 +453,27 @@ fn print_shared_state(
     Ok(())
 }
 
+/// Write the `--json-file` report with `render`, which gets `ctx` with the
+/// JSON style of the file. `ctx` keeps its stdout style afterwards.
+pub(crate) fn write_json_file(
+    ctx: &mut ReportContext<'_>,
+    render: impl FnOnce(&ReportContext<'_>) -> ExitCode,
+) {
+    crate::json_file::write(|style| {
+        let stdout_style = std::mem::replace(&mut ctx.json_style, style);
+        let code = render(ctx);
+        ctx.json_style = stdout_style;
+        code
+    });
+}
+
+/// [`write_json_file`] for the duplication report.
+pub(crate) fn write_duplication_json_file(report: &DuplicationReport, ctx: &mut ReportContext<'_>) {
+    write_json_file(ctx, |ctx| {
+        print_duplication_report(report, ctx, OutputFormat::Json)
+    });
+}
+
 /// Print analysis results in the configured format.
 /// Returns exit code 2 if serialization fails, SUCCESS otherwise.
 ///

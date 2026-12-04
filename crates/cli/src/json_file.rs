@@ -1,0 +1,253 @@
+//! `--json-file <PATH>`: write the JSON report of the run to a file, while
+//! stdout keeps the output of `--format`.
+//!
+//! Before dispatch, [`arm`] creates the file empty. A path that cannot be
+//! written then fails the run before the analysis, and a report of an earlier
+//! run does not stay in the file when this run writes none.
+//!
+//! The command that owns the report calls [`write`] with the renderer of its
+//! `--format json` output. The first call takes the request. A bare run and
+//! `audit` call [`write`] before they print their sections, so a section
+//! printer that calls [`write`] later writes nothing.
+//!
+//! [`finish`] changes the exit code to 2 when the write failed, or when the
+//! run reached its end and no command wrote the report.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Mutex;
+
+use fallow_engine::write_guard::{self, WriteTarget};
+
+use crate::exit_codes::exit_invalid_input;
+use crate::json_style::JsonStyle;
+
+struct Request {
+    path: PathBuf,
+    style: JsonStyle,
+    quiet: bool,
+}
+
+enum State {
+    Idle,
+    Armed(Request),
+    Written,
+    Failed,
+}
+
+static STATE: Mutex<State> = Mutex::new(State::Idle);
+
+fn lock() -> std::sync::MutexGuard<'static, State> {
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Create the file of `--json-file` empty and record the request.
+///
+/// The file is always the full document: `--lean` styles stdout only,
+/// because `fallow report --from` refuses a lean document. `--pretty`
+/// indents the file.
+///
+/// # Errors
+///
+/// Returns the message for the user when the file or its directory cannot be
+/// created.
+pub fn arm(path: &Path, pretty: bool, quiet: bool) -> Result<(), String> {
+    match write_guard::create_file(path, WriteTarget::Path) {
+        Ok(_) => {
+            *lock() = State::Armed(Request {
+                path: path.to_path_buf(),
+                style: if pretty {
+                    JsonStyle::Pretty
+                } else {
+                    JsonStyle::Compact
+                },
+                quiet,
+            });
+            Ok(())
+        }
+        Err(error) if error.is_directory() => Err(format!(
+            "failed to create the directory of {} for --json-file: {error}",
+            path.display()
+        )),
+        Err(error) => Err(format!(
+            "failed to create {} for --json-file: {error}",
+            path.display()
+        )),
+    }
+}
+
+/// Render the JSON report with `render` and write it to the file of
+/// `--json-file`. Does nothing when the run has no request, or when an
+/// earlier call took it.
+///
+/// `render` is the `--format json` renderer of the command. It writes through
+/// the report sink, which [`crate::report::sink::capture`] collects, so the
+/// file holds the same bytes that `--format json` prints.
+pub fn write(render: impl FnOnce(JsonStyle) -> ExitCode) {
+    let state = std::mem::replace(&mut *lock(), State::Written);
+    let request = match state {
+        State::Armed(request) => request,
+        other => {
+            *lock() = other;
+            return;
+        }
+    };
+    let (document, code) = render_with_run_id(|| render(request.style));
+    let result = if code == ExitCode::SUCCESS && !document.is_empty() {
+        write_guard::replace_file(&request.path, document.as_bytes(), WriteTarget::Path)
+            .map_err(|error| error.to_string())
+    } else {
+        Err("the JSON report could not be rendered".to_owned())
+    };
+    match result {
+        Ok(()) => {
+            if !request.quiet {
+                eprintln!("JSON report written to {}", request.path.display());
+            }
+        }
+        Err(message) => {
+            eprintln!(
+                "Error: failed to write {} for --json-file: {message}",
+                request.path.display()
+            );
+            *lock() = State::Failed;
+        }
+    }
+}
+
+/// Capture the output of `render` with an analysis run ID in place.
+///
+/// A run with `--format json` has a run ID for `_meta.telemetry`. Another
+/// run gets one only for the file, so the output on stdout of that run does
+/// not change.
+fn render_with_run_id(render: impl FnOnce() -> ExitCode) -> (String, ExitCode) {
+    let has_run_id = crate::output_runtime::telemetry_analysis_run_id().is_some();
+    if !has_run_id {
+        crate::output_runtime::set_telemetry_analysis_run_id(Some(
+            crate::telemetry::new_analysis_run_id(),
+        ));
+    }
+    let captured = crate::report::sink::capture(render);
+    if !has_run_id {
+        crate::output_runtime::set_telemetry_analysis_run_id(None);
+    }
+    captured
+}
+
+/// [`write`] for a command whose renderer returns the JSON text. A renderer
+/// error is printed on stderr.
+pub fn write_rendered(render: impl FnOnce(JsonStyle) -> Result<String, String>) {
+    write(|style| match render(style) {
+        Ok(json) => {
+            crate::report::sink::write_fmt_line(format_args!("{json}"));
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("Error: {message}");
+            exit_invalid_input()
+        }
+    });
+}
+
+/// The exit code of the run after the `--json-file` request.
+///
+/// A failed write gives exit code 2. A request that no command took gives
+/// exit code 2 too, unless the run already failed with exit code 2 and
+/// printed its own error.
+pub fn finish(code: ExitCode) -> ExitCode {
+    let state = std::mem::replace(&mut *lock(), State::Idle);
+    match state {
+        State::Failed => exit_invalid_input(),
+        State::Armed(request) if code != exit_invalid_input() => {
+            eprintln!(
+                "Error: this run printed no JSON report, so --json-file {} is empty. Remove the options that replace the report, such as a trace option.",
+                request.path.display()
+            );
+            exit_invalid_input()
+        }
+        State::Idle | State::Armed(_) | State::Written => code,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The state and the report sink are process-global, so these tests run
+    /// one at a time, also against the sink tests.
+    use crate::report::sink::tests::TEST_GUARD;
+
+    #[test]
+    fn first_write_takes_the_request_and_a_later_write_does_nothing() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("nested/report.json");
+        arm(&path, false, true).expect("arm");
+        assert_eq!(std::fs::read_to_string(&path).expect("created"), "");
+
+        write(|style| {
+            assert_eq!(style, JsonStyle::Compact);
+            crate::report::sink::write_fmt_line(format_args!("{{\"first\":true}}"));
+            ExitCode::SUCCESS
+        });
+        write(|_| panic!("a taken request does not render again"));
+
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("written"),
+            "{\"first\":true}\n"
+        );
+        assert_eq!(
+            finish(crate::exit_codes::exit_gate_failed()),
+            crate::exit_codes::exit_gate_failed()
+        );
+    }
+
+    #[test]
+    fn pretty_selects_the_pretty_style() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        arm(&dir.path().join("report.json"), true, true).expect("arm");
+        write(|style| {
+            assert_eq!(style, JsonStyle::Pretty);
+            ExitCode::SUCCESS
+        });
+        let _ = finish(ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn a_failed_render_gives_exit_code_2() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        arm(&dir.path().join("report.json"), false, true).expect("arm");
+        write(|_| exit_invalid_input());
+        assert_eq!(finish(ExitCode::SUCCESS), exit_invalid_input());
+    }
+
+    #[test]
+    fn a_request_that_no_command_took_gives_exit_code_2() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        arm(&dir.path().join("report.json"), false, true).expect("arm");
+        assert_eq!(
+            finish(crate::exit_codes::exit_gate_failed()),
+            exit_invalid_input()
+        );
+
+        arm(&dir.path().join("report.json"), false, true).expect("arm");
+        assert_eq!(finish(exit_invalid_input()), exit_invalid_input());
+        assert_eq!(finish(ExitCode::SUCCESS), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn a_parent_that_is_a_file_is_refused() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "x").expect("write");
+        let error = arm(&blocker.join("report.json"), false, true).expect_err("refused");
+        assert!(error.contains("for --json-file"), "{error}");
+        assert_eq!(finish(ExitCode::SUCCESS), ExitCode::SUCCESS);
+    }
+}

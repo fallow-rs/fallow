@@ -44,6 +44,18 @@ pub(super) fn print_combined_report(
         opts.output,
     )?;
     print_section_ignore_list_notes(opts, check_result, dupes_result, health_result);
+    crate::json_file::write(|style| {
+        let sections = CombinedSections {
+            check: check_result,
+            dupes: dupes_result,
+            health: health_result,
+        };
+        let human = !combined_machine_format(opts.output);
+        print_combined_json(
+            combined_json_input(opts, sections, total_elapsed, human),
+            style,
+        )
+    });
 
     if let Some(code) = print_machine_combined_report(
         opts,
@@ -186,19 +198,17 @@ fn print_machine_combined_report(
 ) -> Result<Option<u8>, ExitCode> {
     // A closure, so the config-file probe runs only for the formats that
     // serialize the envelope.
-    let json_input = || CombinedJsonPrintInput {
-        check_result,
-        dupes_result,
-        health_result,
-        root: opts.root,
-        elapsed: total_elapsed,
-        explain: opts.explain,
-        config_fixable: opts.config_path.is_some()
-            || fallow_engine::project_config::find_config_file(opts.root).is_some(),
-        gate_flags: CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: opts.fail_on_issues,
-        },
+    let json_input = || {
+        combined_json_input(
+            opts,
+            CombinedSections {
+                check: check_result,
+                dupes: dupes_result,
+                health: health_result,
+            },
+            total_elapsed,
+            false,
+        )
     };
     if let Some(check) = check_result
         && combined_machine_format(opts.output)
@@ -976,6 +986,43 @@ struct CombinedJsonPrintInput<'a> {
     explain: bool,
     config_fixable: bool,
     gate_flags: CombinedGateFlags,
+    /// The run prints the human sections, which fail it on the findings rules
+    /// also without `--fail-on-issues`. `gate_outcomes` then marks those
+    /// rules enforced, as the exit-reason line does. Only the `--json-file`
+    /// report of a run with human output sets it.
+    human_section_rules: bool,
+}
+
+/// The analysis results of a bare run. `None` for an analysis that did not
+/// run.
+#[derive(Clone, Copy)]
+struct CombinedSections<'a> {
+    check: Option<&'a CheckResult>,
+    dupes: Option<&'a DupesResult>,
+    health: Option<&'a HealthResult>,
+}
+
+fn combined_json_input<'a>(
+    opts: &CombinedOptions<'a>,
+    sections: CombinedSections<'a>,
+    elapsed: std::time::Duration,
+    human_section_rules: bool,
+) -> CombinedJsonPrintInput<'a> {
+    CombinedJsonPrintInput {
+        check_result: sections.check,
+        dupes_result: sections.dupes,
+        health_result: sections.health,
+        root: opts.root,
+        elapsed,
+        explain: opts.explain,
+        config_fixable: opts.config_path.is_some()
+            || fallow_engine::project_config::find_config_file(opts.root).is_some(),
+        gate_flags: CombinedGateFlags {
+            fail_on_stale_baseline: opts.fail_on_stale_baseline,
+            fail_on_issues: opts.fail_on_issues,
+        },
+        human_section_rules,
+    }
 }
 
 /// The flags of a bare `fallow` run that arm or enforce a gate in
@@ -1061,7 +1108,13 @@ fn build_combined_json_output(
             input.dupes_result,
             input.health_result,
             input.gate_flags,
-        ),
+        )
+        .map(|mut gates| {
+            if input.human_section_rules {
+                enforce_human_section_rules(&mut gates);
+            }
+            gates
+        }),
         request_outcomes: crate::requests::request_outcomes(),
         check: input.check_result.map(|result| CombinedCheckJsonSection {
             results: &result.results,

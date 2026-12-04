@@ -1603,6 +1603,43 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   of each consumer site from the first member (`R.useSelector()` gives
   `useSelector`).
 
+## JSON report file
+
+`--json-file <PATH>` writes the JSON report of the run to a file, while
+stdout keeps the output of `--format`. `crates/cli/src/json_file.rs` owns
+the request.
+
+- `dispatch_and_finalize` in `crates/cli/src/lib.rs` creates the file empty
+  before dispatch. A path that cannot be written fails the run with exit 2
+  before the analysis. A report of an earlier run cannot stay in the file.
+- The command that owns the report calls `json_file::write` with its
+  `--format json` renderer. The renderer writes through `outln!`, and
+  `report::sink::capture` collects the text, so the file holds the bytes
+  that `--format json` prints. `write_guard::replace_file` writes the file
+  through a temp file and a rename.
+- The first call takes the request. A bare run and `audit` call
+  `json_file::write` before they print their sections, so the section
+  printers that also call it write nothing.
+- The file style is compact, or pretty with `--pretty`. `--lean` and
+  `--summary` change stdout only, because `fallow report --from` refuses a
+  lean document and reads the full report.
+- A run with `--format json` has an analysis run ID for `_meta.telemetry`.
+  Another run gets one only while the file renders, so stdout of a review
+  format stays the same with and without the option.
+- `cli_startup` rejects a trace option with `--json-file`, because the trace
+  replaces the report. `write_scope` rejects a file that is also an input of
+  the run, such as `--baseline`, for `--json-file` and `--output-file`.
+- A bare run with a human format fails on the findings rules also without
+  `--fail-on-issues`. Its file marks these rules enforced in
+  `gate_outcomes`, with the function that the exit-reason line uses
+  (`enforce_human_section_rules`).
+- `json_file::finish` changes the exit code to 2 when the write failed, or
+  when the run ended without a JSON report. A run that already exited 2
+  keeps its own error. The message is on stderr, because stdout already
+  holds the report of `--format`.
+- The file has no entry in `request_outcomes`. With `--format json`, an
+  entry would make stdout and the file different.
+
 ## Global option support
 
 clap propagates each global option (`global = true`) to every subcommand, so
