@@ -19,6 +19,7 @@ use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape};
 use rustc_hash::FxHashSet;
 
 mod call_forms;
+mod callee_index;
 mod identity;
 mod predicates;
 mod provenance;
@@ -262,37 +263,36 @@ impl CalleePattern {
         if self.suffix_segments.is_empty() || (self.leading_wildcard && self.trailing_wildcard) {
             return false;
         }
-        let candidate: Vec<&str> = callee_path.split('.').collect();
+        // The policy and security detectors call this for each call site and
+        // row, so the segments are compared in place, without a vector.
+        let candidate_len = callee_path.bytes().filter(|&byte| byte == b'.').count() + 1;
         if self.leading_wildcard {
             // A leading `*.` requires at least one object segment before the
             // suffix, so the candidate must have strictly more segments than
             // the suffix (`*.innerHTML` matches `el.innerHTML`, not `innerHTML`).
-            if self.suffix_segments.len() >= candidate.len() {
-                return false;
-            }
-            let tail = &candidate[candidate.len() - self.suffix_segments.len()..];
-            self.suffix_segments
-                .iter()
-                .zip(tail)
-                .all(|(pat, seg)| pat == seg)
+            self.suffix_segments.len() < candidate_len
+                && self
+                    .suffix_segments
+                    .iter()
+                    .rev()
+                    .zip(callee_path.rsplit('.'))
+                    .all(|(pat, seg)| pat == seg)
         } else if self.trailing_wildcard {
             // A trailing `.*` requires at least one member segment after the
             // prefix (`child_process.*` matches `child_process.exec`, not the
             // bare `child_process`).
-            if self.suffix_segments.len() >= candidate.len() {
-                return false;
-            }
-            let head = &candidate[..self.suffix_segments.len()];
-            self.suffix_segments
-                .iter()
-                .zip(head)
-                .all(|(pat, seg)| pat == seg)
-        } else {
-            self.suffix_segments.len() == candidate.len()
+            self.suffix_segments.len() < candidate_len
                 && self
                     .suffix_segments
                     .iter()
-                    .zip(&candidate)
+                    .zip(callee_path.split('.'))
+                    .all(|(pat, seg)| pat == seg)
+        } else {
+            self.suffix_segments.len() == candidate_len
+                && self
+                    .suffix_segments
+                    .iter()
+                    .zip(callee_path.split('.'))
                     .all(|(pat, seg)| pat == seg)
         }
     }
@@ -473,6 +473,7 @@ impl SourceMatcher {
 pub struct Catalogue {
     matchers: Vec<Matcher>,
     sources: Vec<SourceMatcher>,
+    callee_index: callee_index::CalleeIndex,
 }
 
 impl Matcher {
@@ -556,6 +557,17 @@ impl Catalogue {
     #[must_use]
     pub fn matchers(&self) -> &[Matcher] {
         &self.matchers
+    }
+
+    /// The matchers that have a callee pattern that can match one of
+    /// `paths`, in declaration order. A matcher outside the result matches
+    /// none of `paths`, so a first-match scan over the result gives the same
+    /// row as a scan over [`Self::matchers`].
+    pub fn matchers_for_callee_paths(&self, paths: &[&str]) -> impl Iterator<Item = &Matcher> {
+        self.callee_index
+            .candidate_rows(paths)
+            .into_iter()
+            .map(|row| &self.matchers[row])
     }
 
     /// The id + human title of the first untrusted-source matcher whose pattern,
@@ -758,7 +770,12 @@ fn parse_catalogue(src: &str) -> Result<Catalogue, String> {
 
     let sources = parse_source_catalogue(raw.source)?;
 
-    Ok(Catalogue { matchers, sources })
+    let callee_index = callee_index::CalleeIndex::build(&matchers);
+    Ok(Catalogue {
+        matchers,
+        sources,
+        callee_index,
+    })
 }
 
 /// Validate one raw matcher entry and convert it to a `Matcher`. Validates a
@@ -1343,6 +1360,83 @@ evidence_template = "   "
         assert!(!dotted.matches("exec"));
         assert!(!dotted.matches("child_process.execSync"));
         assert!(!dotted.matches("my_child_process.exec"));
+    }
+
+    /// The segment match on a collected segment vector, as a reference for
+    /// [`CalleePattern::matches`].
+    fn matches_by_segment_vector(pattern: &CalleePattern, callee_path: &str) -> bool {
+        if pattern.suffix_segments.is_empty()
+            || (pattern.leading_wildcard && pattern.trailing_wildcard)
+        {
+            return false;
+        }
+        let candidate: Vec<&str> = callee_path.split('.').collect();
+        let suffix = &pattern.suffix_segments;
+        if pattern.leading_wildcard {
+            suffix.len() < candidate.len()
+                && suffix
+                    .iter()
+                    .zip(&candidate[candidate.len() - suffix.len()..])
+                    .all(|(pat, seg)| pat == seg)
+        } else if pattern.trailing_wildcard {
+            suffix.len() < candidate.len()
+                && suffix
+                    .iter()
+                    .zip(&candidate[..suffix.len()])
+                    .all(|(pat, seg)| pat == seg)
+        } else {
+            suffix.len() == candidate.len()
+                && suffix.iter().zip(&candidate).all(|(pat, seg)| pat == seg)
+        }
+    }
+
+    #[test]
+    fn segment_match_agrees_with_a_segment_vector() {
+        let mut patterns: Vec<CalleePattern> = catalogue()
+            .matchers()
+            .iter()
+            .flat_map(|matcher| matcher.callee_patterns.iter().cloned())
+            .collect();
+        patterns.extend(
+            [
+                "child_process.*",
+                "a.b.*",
+                "*.a.b",
+                "*",
+                "*.*",
+                "a..b",
+                ".a",
+                "a.",
+            ]
+            .into_iter()
+            .filter_map(parse_callee_pattern),
+        );
+        let mut paths: Vec<String> = ["", ".", "..", "a", "a.", ".a", "a..b", "a.b", "a.b.c"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for pattern in &patterns {
+            let raw = pattern.raw();
+            for path in [
+                raw.replace('*', "x"),
+                format!("x.{}", raw.replace('*', "y")),
+                format!("{}.z", raw.replace('*', "y")),
+                raw.replace("*.", ""),
+                raw.replace(".*", ""),
+            ] {
+                paths.push(path);
+            }
+        }
+        for pattern in &patterns {
+            for path in &paths {
+                assert_eq!(
+                    pattern.matches(path),
+                    matches_by_segment_vector(pattern, path),
+                    "pattern {} on path {path:?}",
+                    pattern.raw()
+                );
+            }
+        }
     }
 
     #[test]

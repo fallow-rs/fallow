@@ -1740,8 +1740,100 @@ fn full_pipeline_workspace_plugin_rules(c: &mut Criterion) {
     });
 }
 
+const BANNED_EFFECT_FILES: usize = 200;
+const BANNED_EFFECT_CALLEES_PER_FILE: usize = 40;
+
+/// A call-dense project with one `banned-effect` rule and no `files` scope,
+/// so the effect lookup runs for every call site of every module.
+fn create_unscoped_banned_effect_input() -> ConfigInput {
+    use std::fmt::Write as _;
+    let temp_dir = tempfile::Builder::new()
+        .prefix("fallow-bench-banned-effect-")
+        .tempdir()
+        .unwrap();
+    let root = temp_dir.path().to_path_buf();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"bench-banned-effect","main":"src/index.ts","dependencies":{"axios":"^1","lodash":"^4"}}"#,
+    )
+    .unwrap();
+    let mut index = String::new();
+    for file in 0..BANNED_EFFECT_FILES {
+        let mut source = String::from(
+            "import axios from \"axios\";\nimport { get as pick } from \"lodash\";\nimport { readFile } from \"node:fs/promises\";\n",
+        );
+        writeln!(source, "export class Store{file} {{").unwrap();
+        writeln!(source, "  run(input: any): void {{").unwrap();
+        for call in 0..BANNED_EFFECT_CALLEES_PER_FILE {
+            let line = match call % 5 {
+                0 => format!("    this.editor.update{call}(input);"),
+                1 => format!("    input.items{call}.map((item: any) => item.id);"),
+                2 => format!("    pick(input, \"key{call}\");"),
+                3 => format!("    window.state{call}.listeners.push(input);"),
+                _ => format!("    console.debug(\"call-{call}\", input.value{call});"),
+            };
+            writeln!(source, "{line}").unwrap();
+        }
+        writeln!(source, "    fetch(\"/api/{file}\");").unwrap();
+        writeln!(source, "    axios.get(\"/api/{file}\");").unwrap();
+        writeln!(source, "    readFile(\"/tmp/{file}\");").unwrap();
+        writeln!(source, "  }}\n}}").unwrap();
+        std::fs::write(root.join(format!("src/store{file}.ts")), source).unwrap();
+        writeln!(index, "export {{ Store{file} }} from './store{file}';").unwrap();
+    }
+    std::fs::write(root.join("src/index.ts"), index).unwrap();
+
+    let mut config = helpers::create_test_config(root);
+    config.rule_packs = vec![fallow_config::RulePackDef {
+        schema: None,
+        version: 1,
+        name: "bench".to_string(),
+        description: None,
+        rules: vec![fallow_config::RulePackRule {
+            id: "no-network".to_string(),
+            kind: fallow_config::RulePackRuleKind::BannedEffect,
+            callees: Vec::new(),
+            specifiers: Vec::new(),
+            allow_names: Vec::new(),
+            effects: vec![fallow_config::EffectKind::Network],
+            exports: Vec::new(),
+            allowed_files: Vec::new(),
+            proof_kinds: Vec::new(),
+            ignore_type_only: false,
+            files: Vec::new(),
+            exclude: Vec::new(),
+            zones: Vec::new(),
+            message: None,
+            severity: None,
+        }],
+    }];
+    ConfigInput {
+        _temp_dir: temp_dir,
+        config,
+    }
+}
+
+fn full_pipeline_unscoped_banned_effect(c: &mut Criterion) {
+    let input = create_unscoped_banned_effect_input();
+    let warmup = fallow_core::analyze(&input.config).unwrap();
+    assert_eq!(
+        warmup.policy_violations.len(),
+        BANNED_EFFECT_FILES * 2,
+        "each module reports its `fetch` and `axios.get` calls"
+    );
+    c.bench_function("full_pipeline_unscoped_banned_effect", |bencher| {
+        bencher.iter_batched_ref(
+            create_unscoped_banned_effect_input,
+            |input| fallow_core::analyze(&input.config),
+            BatchSize::LargeInput,
+        );
+    });
+}
+
 criterion_group!(
     benches,
+    full_pipeline_unscoped_banned_effect,
     star_barrel_monorepo,
     full_pipeline_workspace_plugin_rules,
     parse_single_file,

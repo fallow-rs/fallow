@@ -16,7 +16,7 @@ use crate::resolve::ResolvedModule;
 use crate::suppress::SuppressionContext;
 
 use super::boundary_calls::{canonical_callee_path, display_callee};
-use super::security::{CalleePattern, catalogue_matchers};
+use super::security::CalleePattern;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 /// One rule-pack rule with its matchers compiled for evaluation.
@@ -59,16 +59,6 @@ impl CompiledRule<'_> {
                 .iter()
                 .any(|pattern| pattern.matches(&canonical))
         })
-    }
-
-    fn matches_effect(
-        &self,
-        module: &ModuleInfo,
-        callee_path: &str,
-        declared_deps: &FxHashSet<String>,
-    ) -> Option<EffectKind> {
-        effect_for_callee(module, callee_path, declared_deps)
-            .filter(|effect| self.effects.contains(effect))
     }
 }
 
@@ -627,13 +617,19 @@ fn collect_banned_exports(input: &mut PolicyCollectionInput<'_>) {
 
 fn collect_banned_effects(input: &mut PolicyCollectionInput<'_>) {
     for callee_use in input.module.callee_uses.iter().filter(|use_| !use_.is_new) {
+        // The effect depends on the call site only, so all rules share one lookup.
+        let mut callee_effect: Option<Option<EffectKind>> = None;
         let matched = input.in_scope.iter().find_map(|(_, rule)| {
             if rule.rule.kind != RulePackRuleKind::BannedEffect {
                 return None;
             }
             let severity = wire_severity(rule.effective_severity(input.master))?;
-            rule.matches_effect(input.module, &callee_use.callee_path, input.declared_deps)
-                .map(|effect| (rule, severity, effect))
+            let effect = (*callee_effect.get_or_insert_with(|| {
+                effect_for_callee(input.module, &callee_use.callee_path, input.declared_deps)
+            }))?;
+            rule.effects
+                .contains(&effect)
+                .then_some((rule, severity, effect))
         });
         let Some((rule, severity, effect)) = matched else {
             continue;
@@ -717,9 +713,16 @@ fn effect_for_callee(
     callee_path: &str,
     declared_deps: &FxHashSet<String>,
 ) -> Option<EffectKind> {
+    let catalogue = fallow_security::catalogue();
     let alias = fallow_security::AliasedCallee::find(module, callee_path);
-    let written = catalogue_matchers()
-        .iter()
+    // A row matches the alias path or the written path, so the candidates of
+    // both keep the first-match order of the full catalogue.
+    let written_paths: &[&str] = match &alias {
+        Some(alias) => &[callee_path, alias.exported_path()],
+        None => &[callee_path],
+    };
+    let written = catalogue
+        .matchers_for_callee_paths(written_paths)
         .find(|matcher| {
             matcher_matches_callee(matcher, module, callee_path, alias.as_ref(), declared_deps)
         })
@@ -734,8 +737,8 @@ fn effect_for_callee(
     .into_iter()
     .flatten()
     .find_map(|path| {
-        catalogue_matchers()
-            .iter()
+        catalogue
+            .matchers_for_callee_paths(&[path.as_str()])
             .find(|matcher| matcher_matches_callee(matcher, module, &path, None, declared_deps))
             .map(|matcher| matcher.effect)
     })
@@ -803,15 +806,17 @@ fn matcher_matches_callee(
     alias: Option<&fallow_security::AliasedCallee<'_>>,
     declared_deps: &FxHashSet<String>,
 ) -> bool {
-    matcher.enabler_satisfied(declared_deps)
+    // The pattern check is the cheapest, and the provenance check scans the
+    // imports of the module, so the checks run in that order.
+    matcher
+        .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
+        .is_some()
+        && matcher.enabler_satisfied(declared_deps)
         && matcher.provenance_satisfied(
             module,
             callee_path,
             fallow_security::ProvenanceBindings::ImportsAndRequires,
         )
-        && matcher
-            .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
-            .is_some()
 }
 
 /// Segment-aware raw-specifier match: the pattern matches exactly or at a
