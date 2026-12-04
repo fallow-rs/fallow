@@ -86,7 +86,13 @@ impl<R: Read> Read for ActionableBodyReader<R> {
 }
 
 fn download_agent(timeouts: DownloadTimeouts, https_only: bool) -> ureq::Agent {
+    let tls_config = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .build();
     ureq::Agent::config_builder()
+        .tls_config(tls_config)
         .https_only(https_only)
         .timeout_resolve(Some(timeouts.resolve))
         .timeout_connect(Some(timeouts.connect))
@@ -486,5 +492,26 @@ mod tests {
 
         assert!(error.to_string().contains("response-body phase failed"));
         assert!(error.to_string().contains("timeout"));
+    }
+
+    #[test]
+    fn download_agent_prefers_hybrid_post_quantum_key_exchange() {
+        let agent = download_agent(DownloadTimeouts::default(), true);
+        let provider = agent
+            .config()
+            .tls_config()
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("download_agent must configure an explicit rustls crypto provider");
+        let first_kx = provider.kx_groups.first().map(|group| group.name());
+        let first_cipher = provider
+            .cipher_suites
+            .first()
+            .map(rustls::SupportedCipherSuite::suite);
+        assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
+        assert_eq!(
+            first_cipher,
+            Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
+        );
     }
 }

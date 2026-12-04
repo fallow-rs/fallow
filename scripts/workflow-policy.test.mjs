@@ -2507,8 +2507,16 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
     assert.match(run, /tools\/similar-code-sidecar\/Cargo\.toml/u);
     assert.doesNotMatch(run, /pgo|profile-use/u, "the similar-code provider must not get PGO");
   }
-  assert.equal(napiSteps.length, 1);
-  assert.doesNotMatch(napiSteps[0], /pgo|profile-use/u, "the NAPI addon must not get PGO");
+  assert.equal(napiSteps.length, 2, "the NAPI addon builds with cargo-zigbuild on aarch64-musl");
+  for (const step of napiSteps) {
+    assert.doesNotMatch(step, /pgo|profile-use/u, "the NAPI addon must not get PGO");
+    assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
+  }
+  const aarch64MuslNapiSteps = napiSteps.filter((step) =>
+    /if: matrix\.target == 'aarch64-unknown-linux-musl'/u.test(step),
+  );
+  assert.equal(aarch64MuslNapiSteps.length, 1);
+  assert.match(aarch64MuslNapiSteps[0], /--cross-compile\b/u);
 });
 
 test("release trains one PGO profile per PGO target and can build without it", () => {

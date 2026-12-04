@@ -982,44 +982,23 @@ const VITE_PLUGIN_OPTION_READERS: &[VitePluginOptionReader] = &[
 const MAX_VITE_PLUGIN_WRAPPER_DEPTH: usize = 3;
 
 /// Extract package names that known Vite plugins read from their options in a
-/// Vite-style `plugins` array: Babel plugins and presets of
+/// Vite-style `plugins` list: Babel plugins and presets of
 /// `@vitejs/plugin-react`, SWC plugins of `@vitejs/plugin-react-swc`, and
 /// `babelOptions` of `@wyw-in-js/vite`.
 #[must_use]
 pub(crate) fn extract_vite_plugin_option_dependencies(source: &str, path: &Path) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        let bindings: Vec<(PluginImportBindings, &VitePluginOptionReader)> =
-            VITE_PLUGIN_OPTION_READERS
-                .iter()
-                .map(|reader| {
-                    (
-                        collect_plugin_import_bindings(program, reader.package),
-                        reader,
-                    )
-                })
-                .filter(|(imports, _)| !imports.is_empty())
-                .collect();
-        if bindings.is_empty() {
-            return None;
-        }
-
-        read_each_config(program, |obj| {
-            let plugins = get_nested_expression(obj, &["plugins"])?;
-            let Expression::ArrayExpression(plugin_array) = plugins else {
-                return None;
-            };
-
-            let mut deps = Vec::new();
-            for element in &plugin_array.elements {
-                if let Some(Expression::CallExpression(call)) = element.as_expression() {
-                    read_vite_plugin_call(call, &bindings, 0, &mut deps);
-                }
-            }
-
-            (!deps.is_empty()).then_some(deps)
-        })
-    })
-    .unwrap_or_default()
+    let readers: Vec<(&VitePluginOptionReader, &str)> = VITE_PLUGIN_OPTION_READERS
+        .iter()
+        .map(|reader| (reader, reader.package))
+        .collect();
+    vite_plugin_call::extract_vite_plugin_option_deps(
+        source,
+        path,
+        &readers,
+        |call, active, deps| {
+            read_vite_plugin_call(call, active, 0, deps);
+        },
+    )
 }
 
 fn read_vite_plugin_call(
@@ -2701,7 +2680,7 @@ fn get_nested_object_keys(obj: &ObjectExpression, path: &[&str]) -> Option<Vec<S
 }
 
 /// Navigate a nested property path and return the raw expression at the end.
-fn get_nested_expression<'a>(
+pub(super) fn get_nested_expression<'a>(
     obj: &'a ObjectExpression<'a>,
     path: &[&str],
 ) -> Option<&'a Expression<'a>> {

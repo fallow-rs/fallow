@@ -125,7 +125,8 @@ fn remove_orphaned_audit_caches_in(dir: &Path, temp: &Path) -> usize {
             continue;
         }
         let _ = std::fs::remove_dir_all(dir.join(entry_name));
-        for suffix in [OWNER_SUFFIX, ".sha", ".lock"] {
+        let _ = std::fs::remove_dir_all(dir.join(format!("{entry_name}.cache")));
+        for suffix in [OWNER_SUFFIX, ".sha", ".lock", ".overlays"] {
             let _ = std::fs::remove_file(dir.join(format!("{entry_name}{suffix}")));
         }
         removed += 1;

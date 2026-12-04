@@ -103,6 +103,7 @@ open = { workspace = true }
 oxc_coverage_instrument = { workspace = true }
 srcmap-sourcemap = "0.6.0"
 httpdate = { workspace = true }
+rustls = { workspace = true }
 ureq = { workspace = true }
 http = "1"
 xxhash-rust = { workspace = true }

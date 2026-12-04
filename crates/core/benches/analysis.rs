@@ -1613,6 +1613,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
             source: "./lazy-component".to_string(),
             span: oxc_span::Span::new(900, 940),
             destructured_names: vec![],
+            destructured_locals: Vec::new(),
             local_name: None,
             is_speculative: false,
             value_escapes: false,

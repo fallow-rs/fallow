@@ -158,6 +158,7 @@ fn apply_alchemy_mains(module: &mut ModuleInfo, mains: crate::alchemy::AlchemyMa
                 source,
                 span,
                 destructured_names: Vec::new(),
+                destructured_locals: Vec::new(),
                 local_name: Some(local_name),
                 is_speculative: true,
                 value_escapes: false,

@@ -318,6 +318,17 @@ error by suppressing a downstream detector.
   imports keeps public exports. The default export of a checked fixture-like
   file needs an importer, because no tool loads the file by path
   (issue #5673).
+- The Lit arm of `unrendered-component` credits a custom element when a
+  reachable module constructs its class with `new` (issue #5748). The detector
+  resolves `new` calls from `ModuleInfo::callee_uses` and
+  `SemanticFact::NewDynamicImportMember` through static imports, dynamic
+  imports, CommonJS `require`, and barrel re-exports to the declaring class.
+  Destructured dynamic imports (declarations, `.then()` callbacks, and object
+  assignments) and `require` calls keep their aliased local names through
+  `destructured_locals`, so `{ default: MyEl }` and `{ MyEl: LocalEl }` resolve
+  to the same class. Type-only imports,
+  `instanceof` checks, static member reads, unrelated classes with the same
+  name, and `new` calls in unreachable modules give no credit.
 - Keep issue identity and ordering deterministic. Baselines, audits, editor
   diagnostics, and review comments depend on stable keys.
 - A name supplied by two different `export *` sources is not exported by the

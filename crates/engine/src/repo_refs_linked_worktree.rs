@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::{EngineError, EngineResult};
 
 use super::{
-    git_command, materialize_committed_tree, populate_worktree_index,
+    BlobMaterializationMode, git_command, materialize_committed_tree, populate_worktree_index,
     register_no_checkout_worktree, remove_registered_worktree,
 };
 
@@ -69,7 +69,14 @@ pub fn create_staged_index_worktree(
     register_no_checkout_worktree(repo_root, destination, "HEAD")?;
     let result = make_worktree_root_private(destination)
         .and_then(|()| populate_worktree_index(destination, staged_tree))
-        .and_then(|()| materialize_committed_tree(repo_root, destination, staged_tree));
+        .and_then(|()| {
+            materialize_committed_tree(
+                repo_root,
+                destination,
+                staged_tree,
+                BlobMaterializationMode::Full,
+            )
+        });
     if let Err(error) = result {
         remove_staged_index_worktree(repo_root, destination);
         return Err(error);

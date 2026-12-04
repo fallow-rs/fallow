@@ -195,14 +195,6 @@ fn audit_cache_paths(root: &Path, base_sha: &str) -> (std::path::PathBuf, std::p
 
 /// Compute the cache entry paths for `root` under an explicit scan root.
 ///
-/// For a git-repo fixture root the requested root IS the repo toplevel, so a
-/// single canonical hash fills both the repo and root slots. Source it from
-/// the production helper (dunce canonicalization + platform path-identity
-/// bytes) so the fixtures land where the spawned binary enumerates them;
-/// recomputing via `Path::canonicalize` + UTF-8 bytes diverges on Windows,
-/// where std canonicalize keeps the `\\?\` verbatim prefix (production strips
-/// it via dunce) and the identity is hashed as UTF-16LE bytes.
-///
 /// Prune tests MUST pass a private scan root and redirect the spawned
 /// binary's temp dir onto it (see [`run_prune_with_scan_root`]): prune's
 /// cross-repo pass scans the whole temp dir, so running it against the shared
@@ -213,10 +205,12 @@ fn audit_cache_paths_in(
     base_sha: &str,
     scan_root: &Path,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
+    let owned_name = fallow_cli::reusable_audit_worktree_path(root)
+        .file_name()
+        .expect("reusable cache path has a name")
+        .to_os_string();
+    let new_path = scan_root.join(owned_name);
     let hash = fallow_cli::canonical_root_hash(root);
-    let new_path = scan_root.join(format!(
-        "fallow-audit-base-cache-{hash:016x}-root-{hash:016x}"
-    ));
     let legacy_path = scan_root.join(format!(
         "fallow-audit-base-cache-{hash:016x}-{}",
         &base_sha[..16]

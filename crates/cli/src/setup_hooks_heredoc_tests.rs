@@ -1,0 +1,205 @@
+//! Tests for quoted here-document handling in the generated agent gate script.
+
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use tempfile::tempdir;
+
+use super::render_gate_script;
+
+fn write_executable(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+    let mut perms = std::fs::metadata(path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(path, perms).unwrap();
+}
+
+/// Runs the rendered user-scope gate for `command` and returns whether it
+/// invoked the stub `fallow` binary for an audit, along with exit code and
+/// stderr.
+fn gate_audits(command: &str) -> (bool, Option<i32>, String) {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let project = base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let bin = base.join("bin");
+    let log = base.join("calls.log");
+    let cmd_file = base.join("cmd.txt");
+    std::fs::write(&cmd_file, command).unwrap();
+    // Implement `hooks gate-runtime input` directly so large-input tests do
+    // not depend on a host `jq` binary.
+    write_executable(
+        &bin.join("fallow"),
+        &format!(
+            "#!/bin/sh\necho \"path $*\" >> '{}'\ncase \"$*\" in\n  'hooks gate-runtime probe') echo fallow-gate-json-v1; exit 0 ;;\n  'hooks gate-runtime input') cat '{}'; printf '\\0%s\\0' '{}'; exit 0 ;;\n  --version) echo 'fallow 2.30.0'; exit 0 ;;\nesac\nexit 1\n",
+            log.display(),
+            cmd_file.display(),
+            project.display(),
+        ),
+    );
+
+    let script_path = base.join("home/.claude/hooks/fallow-gate.sh");
+    std::fs::create_dir_all(script_path.parent().unwrap()).unwrap();
+    std::fs::write(&script_path, render_gate_script(true, None, false)).unwrap();
+
+    let input = serde_json::json!({ "cwd": project, "tool_input": { "command": command } });
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut child = std::process::Command::new("bash")
+        .arg(&script_path)
+        .current_dir(&project)
+        .env("PATH", path)
+        .env("FALLOW_GATE_MIN_VERSION", "999.0.0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn bash");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().expect("wait");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    (
+        calls.contains("path --version"),
+        output.status.code(),
+        stderr,
+    )
+}
+
+fn assert_gate_skips(commands: &[&str]) {
+    for command in commands {
+        let (audited, code, stderr) = gate_audits(command);
+        assert!(!audited, "gate must skip {command:?}: {stderr}");
+        assert_eq!(code, Some(0), "{command:?}: {stderr}");
+    }
+}
+
+fn assert_gate_audits(commands: &[&str]) {
+    for command in commands {
+        let (audited, code, stderr) = gate_audits(command);
+        assert!(audited, "gate must audit {command:?}: {stderr}");
+        assert_eq!(code, Some(2), "{command:?}: {stderr}");
+    }
+}
+
+/// The body of a quoted here-document is literal data, not shell command
+/// text. Without stripping quoted bodies, `[` or `$` with `push` or `commit`
+/// inside a heredoc body triggers an audit on non-git commands (issue #5755).
+#[test]
+fn gate_skips_quoted_heredoc_bodies_with_write_lookalikes() {
+    assert_gate_skips(&[
+        // Exact repro from issue #5755.
+        "python3 - <<'EOF'\nxs=[]\nxs.push(1)\nEOF",
+        // Single-quoted, double-quoted, backslash-escaped, and partial-quoted delimiters.
+        "cat <<'EOF' > src/a.ts\nconst xs = [];\nxs.push(1);\nEOF",
+        "cat <<\"EOF\" > src/a.ts\ngit push origin main\nEOF",
+        "cat <<\\EOF > src/a.ts\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<E'O'F > src/a.ts\ngit commit -m x\nEOF",
+        // Space before delimiter and tab-stripping `<<-`.
+        "cat << 'EOF' > src/a.ts\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<-'EOF' > src/a.ts\n\t\txs=[]\n\t\txs.push(1)\n\t\tEOF",
+        "cat <<- \"EOF\" > src/a.ts\n\tgit push\n\tEOF",
+        // Quoted heredoc inside `"$(...)"` command substitution.
+        "body=\"$(cat <<'EOF'\nxs=[]\nxs.push(1)\nEOF\n)\"\necho \"$body\"",
+        // Multiple quoted heredocs on one header line.
+        "cat <<'A' <<'B'\nxs=[]\nA\nxs.push(1)\nB",
+        // Variable target, multiline quote, or redirection path ending in a shell name.
+        "cat <<'EOF' > \"$OUT\"\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<'EOF' > \"${dir}/a.ts\"\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<'EOF' > ${dir}/a.ts\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<'EOF' > docs/fish\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<'EOF' && echo \"line1\nline2\"\nxs=[]\nxs.push(1)\nEOF",
+        "cat <<'EOF' > script.sh\nxs=[] \\\n  && xs.push(1)\nEOF\nchmod +x script.sh",
+        // Quoted heredoc body containing `case` does not disable stripping.
+        "cat <<'EOF' > switch.ts\nswitch (x) { case 1: xs.push(1); }\nEOF",
+    ]);
+
+    // A quoted heredoc body larger than GATE_SMALL_INPUT_LIMIT still skips
+    // after the external JSON reader decodes the command.
+    let large = format!(
+        "cat <<'EOF' > big.ts\n{}EOF",
+        "const xs = []; xs.push(1);\n".repeat(400)
+    );
+    assert_gate_skips(&[&large]);
+}
+
+/// Quoted here-document stripping must fail closed whenever a real git write
+/// can run alongside, after, or inside a heredoc or a fake heredoc token.
+#[test]
+fn gate_audits_real_writes_around_or_disguised_as_heredocs() {
+    assert_gate_audits(&[
+        // Real git write on the header line or after the heredoc.
+        "git commit -F - <<'EOF'\nxs=[]\nxs.push(1)\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nfix: handle push\nEOF\n)\"",
+        "cat <<'EOF' && git push\nhello\nEOF",
+        "cat <<'EOF' > msg.txt\nhello\nEOF\ngit commit -F msg.txt",
+        // Unquoted heredoc executes command substitutions in its body.
+        "cat <<EOF\n$(git push)\nEOF",
+        "cat <<-EOF\n\t`git commit -m x`\n\tEOF",
+        // Fake quoted heredoc inside an unquoted heredoc body cannot hide a later push.
+        "cat <<A\ncat <<'EOF'\nA\ngit push\nEOF",
+        // Fake heredoc tokens inside quotes, ANSI-C quotes, comments, escapes, or here-strings.
+        "echo \"<<'EOF'\"\ngit push\nEOF",
+        "echo $'it\\'s <<\\'EOF\\''\ngit push\nEOF",
+        "# <<'EOF'\ngit push\nEOF",
+        "echo \\<\\<'EOF'\ngit push\nEOF",
+        "cat <<<'EOF'\ngit push\nEOF",
+        "echo ${x:-<<'EOF'}\ngit push\nEOF",
+        "echo \"${x:-\"}\"}\" <<'EOF'\ngit push\nEOF",
+        "echo \"$(case x in a) echo \"<<'EOF'\";; esac)\"\ngit push\nEOF",
+        // Locale-quoted delimiter `$"..."` fails closed.
+        "cat <<$\"A\"\nhello\nA\ngit push\n$A",
+        // Nested heredoc inside `$(...)` on an outer heredoc line fails closed.
+        "cat <<'A' \"$(cat <<'B'\nhello\nB\ngit push\n)\"\nA\nB",
+        "cat <<'A' $(cat <<'B'\nhello\nB\ngit push\n)\nA\nB",
+        // Line continuations on command lines fail closed so split tokens cannot desync.
+        "cat <\\\n<<'EOF'\ngit push\nEOF",
+        "echo $\\\n'a\\'<<'EOF' #'\ngit push\nEOF",
+        "echo $\\\n{x:-<<'EOF' }\ngit push\nEOF",
+        "echo \"$\\\n(echo \"<<'EOF' \")\"\ngit push\nEOF",
+        "cat a\\\n# <<X\ncat <<'EOF'\nX\ngit push\nEOF",
+        "bas\\\nh <<'EOF'\ngit push\nEOF",
+        "ev\\\nal \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+        // Unterminated heredoc fails closed.
+        "cat <<'EOF'\ngit push",
+        // Space before delimiter does not close `<<-'EOF'` (only tabs do).
+        "cat <<-'EOF'\nhello\n EOF\ngit push",
+        // Shell interpreters (including glued redirections, wrappers, and dynamic names) still audit.
+        "bash <<'EOF'\ngit push\nEOF",
+        "bash<<'EOF'\ngit push\nEOF",
+        "sh<<'EOF'\ngit push\nEOF",
+        "rbash <<'EOF'\ngit push\nEOF",
+        "bash5 <<'EOF'\ngit push\nEOF",
+        "ksh93 <<'EOF'\ngit push\nEOF",
+        "sh -e <<'EOF'\ngit commit -m x\nEOF",
+        "sh</dev/null <<'EOF'\ngit push\nEOF",
+        "cat <<'EOF' | /bin/sh\ngit push\nEOF",
+        "cat <<'EOF' | sh>&2\ngit push\nEOF",
+        "cat <<'EOF' |\ngit push\nEOF\nsh",
+        "eval \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+        "X=\"a b\" eval \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+        "cat <<'EOF' > /tmp/run.sh\ngit push\nEOF\nbash /tmp/run.sh",
+        "cat <<'EOF' > /tmp/run.sh\ngit push\nEOF\n. /tmp/run.sh",
+        "x=$(cat <<'EOF'\ngit push\nEOF\n); trap \"$x\" EXIT",
+        "function run { eval \"$1\"; }\nrun \"$(cat <<'EOF'\ngit push\nEOF\n)\"",
+        "b''ash <<'EOF'\ngit push\nEOF",
+        "$'\\x62ash' <<'EOF'\ngit push\nEOF",
+        "$(echo bash) <<'EOF'\ngit push\nEOF",
+        "S=sh; $S <<'EOF'\ngit push\nEOF",
+        "S=sh; FOO=\"a b\" $S <<'EOF'\ngit push\nEOF",
+        "S=sh\n<<'a b' $S\ngit push\na b",
+        "S=sh; env -u FOO $S <<'EOF'\ngit push\nEOF",
+        "S=sh; /usr/bin/env -u FOO $S <<'EOF'\ngit push\nEOF",
+        "S=sh; nice -n 0 $S <<'EOF'\ngit push\nEOF",
+        "S=sh; exec -a mysh $S <<'EOF'\ngit push\nEOF",
+        "S=sh; timeout 10 $S <<'EOF'\ngit push\nEOF",
+        "<<'EOF' bash\ngit push\nEOF",
+        "2>/dev/null bash <<'EOF'\ngit push\nEOF",
+    ]);
+}

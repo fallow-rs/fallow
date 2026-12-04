@@ -870,7 +870,6 @@ jobs:
         run: cargo build --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir target --release --target ${{ matrix.target }}
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
 
       - name: Build local similar-code provider (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
@@ -879,11 +878,18 @@ jobs:
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
 
+      # fallow-node transitively compiles aws-lc-sys (C) through fallow-config.
+      # On aarch64-musl, glibc cross-gcc cannot compile C against musl headers,
+      # so this target uses napi --cross-compile (cargo-zigbuild + zig cc).
       - name: Build NAPI addon
+        if: matrix.target != 'aarch64-unknown-linux-musl'
         run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }}
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+
+      - name: Build NAPI addon (aarch64-musl via zig)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }} --cross-compile
 
       # An instrumented binary links the LLVM profiler runtime, which holds
       # the LLVM_PROFILE_FILE string. No release binary may contain it.

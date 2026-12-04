@@ -94,10 +94,11 @@ impl MaterializationScope {
     }
 }
 
-/// The version of the rules in [`MaterializationScope::should_materialize`].
-/// A change to the rules changes the files of a snapshot with equal inputs,
-/// so it needs a new version, and the scope key then rebuilds old snapshots.
-const SCOPE_RULES_VERSION: &str = "rules-2";
+/// The version of the rules in [`MaterializationScope::should_materialize`]
+/// and binary-asset stubbing. A change to these rules changes the files of a
+/// snapshot with equal inputs, so it needs a new version, and the scope key
+/// then rebuilds old snapshots.
+const SCOPE_RULES_VERSION: &str = "rules-3";
 
 /// A stable key of the files that [`create_detached_base_worktree`](super::create_detached_base_worktree)
 /// materializes for `repo_root`: the analysis subdirectory and the sparse

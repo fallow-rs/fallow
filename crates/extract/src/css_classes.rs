@@ -35,11 +35,14 @@ pub struct MarkupClassScan {
     pub has_dynamic: bool,
 }
 
-/// Matches a fully-static `class="..."` / `className="..."` attribute (double or
-/// single quoted) and captures the raw value. The value is split into tokens by
-/// the caller; a value containing `{`, `}`, `$`, or a backtick is treated as a
-/// dynamic interpolation (Svelte `class="a-{b}"`, Vue mustache) and skipped for
-/// token extraction.
+/// Matches `class="..."` or `className="..."` (double or single quoted) and
+/// captures the raw value. The caller requires start-of-input or ASCII
+/// whitespace before `class` or `className`. It skips bound attributes
+/// (`:class`, `v-bind:class`, `x-bind:class`, `:root-class`), hyphenated
+/// attributes (`root-class`, `data-class`), and dotted properties
+/// (`el.className =`) without tokenizing them. A value containing `{`, `}`,
+/// `$`, or a backtick counts as dynamic interpolation (Svelte `class="a-{b}"`,
+/// Vue mustache) and yields no tokens.
 static STATIC_CLASS_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(r#"(?:\bclass|\bclassName)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
 });
@@ -82,6 +85,17 @@ fn is_plausible_class_token(token: &str) -> bool {
     !token.is_empty() && !token.contains(['{', '}', '$', '`', '"', '\'', '(', ')', '<', '>', '='])
 }
 
+/// True when the attribute ending with `class` or `className` at `attr_start`
+/// is a framework binding such as `:class`, `v-bind:class`, `x-bind:class`,
+/// `:root-class`, or `v-bind:root-class`.
+fn is_bound_class_attr(bytes: &[u8], attr_start: usize) -> bool {
+    let mut i = attr_start;
+    while i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'-' | b'_')) {
+        i -= 1;
+    }
+    i > 0 && bytes[i - 1] == b':'
+}
+
 /// Scan a markup source for static class tokens and a dynamic-construction flag.
 ///
 /// `class="a b c"` yields three tokens; `className={clsx(...)}` and
@@ -90,7 +104,8 @@ fn is_plausible_class_token(token: &str) -> bool {
 pub fn scan_markup_class_tokens(source: &str) -> MarkupClassScan {
     let has_dynamic = DYNAMIC_CLASS_MARKERS.iter().any(|m| source.contains(m));
     let mut static_tokens = Vec::new();
-    let mut any_interpolated = false;
+    let mut any_dynamic_attr = false;
+    let bytes = source.as_bytes();
 
     // Incremental line counter: `captures_iter` yields matches in source order, so
     // count only the newlines between the previous match and this one instead of
@@ -101,12 +116,21 @@ pub fn scan_markup_class_tokens(source: &str) -> MarkupClassScan {
     let mut last_line = 1usize;
     for caps in STATIC_CLASS_ATTR_RE.captures_iter(source) {
         let Some(m) = caps.get(0) else { continue };
+        // Reject bound (`:class`, `v-bind:class`, `:root-class`), hyphenated
+        // (`root-class`), and dotted (`el.className =`) prefixes so their
+        // expressions are not split as static class lists (issue #5757).
+        if m.start() > 0 && !bytes[m.start() - 1].is_ascii_whitespace() {
+            if is_bound_class_attr(bytes, m.start()) {
+                any_dynamic_attr = true;
+            }
+            continue;
+        }
         let value = caps
             .get(1)
             .or_else(|| caps.get(2))
             .map_or("", |g| g.as_str());
         if value_is_interpolated(value) {
-            any_interpolated = true;
+            any_dynamic_attr = true;
             continue;
         }
         last_line += source
@@ -126,7 +150,7 @@ pub fn scan_markup_class_tokens(source: &str) -> MarkupClassScan {
 
     MarkupClassScan {
         static_tokens,
-        has_dynamic: has_dynamic || any_interpolated,
+        has_dynamic: has_dynamic || any_dynamic_attr,
     }
 }
 
@@ -280,7 +304,80 @@ mod tests {
         ] {
             let scan = scan_markup_class_tokens(src);
             assert!(scan.has_dynamic, "expected dynamic for {src:?}");
+            assert!(
+                scan.static_tokens.is_empty(),
+                "expected no static tokens for {src:?}, got {:?}",
+                scan.static_tokens
+            );
         }
+    }
+
+    #[test]
+    fn skips_bound_and_prefixed_class_attributes() {
+        // Vue, Alpine, and custom bound class props carry expressions, not static
+        // class lists (issue #5757).
+        for src in [
+            r#"<button :class="!disabled && 'clickable'" />"#,
+            r#"<button :class='!disabled && "clickable"' />"#,
+            r#"<button v-bind:class="!disabled && 'clickable'" />"#,
+            r#"<button x-bind:class="!disabled && 'clickable'" />"#,
+            r#"<MyComp :root-class="!disabled && 'clickable'" />"#,
+            r#"<MyComp v-bind:root-class="!disabled && 'clickable'" />"#,
+            r#"<MyComp :className="!disabled && 'clickable'" />"#,
+            "<button\n  :class=\"\n    cn(\n      !disabled && 'clickable',\n      active && 'is-active'\n    )\n  \"\n/>",
+            r#"<button :class="mode === ' class=\'card-tite\'' ? 'a' : 'b'" />"#,
+        ] {
+            let scan = scan_markup_class_tokens(src);
+            assert!(
+                scan.static_tokens.is_empty(),
+                "expected no static tokens for {src:?}, got {:?}",
+                scan.static_tokens
+            );
+            assert!(scan.has_dynamic, "expected dynamic for {src:?}");
+        }
+
+        // Non-class hyphenated attributes, dotted property assignments, and
+        // non-whitespace prefixes are not static `class` / `className` attributes.
+        for src in [
+            r#"<MyComp root-class="card-tite" data-class="card-tite" />"#,
+            r#"el.className = "card-tite";"#,
+            r#"const s = "class='card-tite'";"#,
+            "<div \u{00b7}class=\"card-tite\" />",
+        ] {
+            let scan = scan_markup_class_tokens(src);
+            assert!(
+                scan.static_tokens.is_empty(),
+                "expected no static tokens for {src:?}, got {:?}",
+                scan.static_tokens
+            );
+            assert!(!scan.has_dynamic, "expected non-dynamic for {src:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_static_class_alongside_bound_class_and_preserves_lines() {
+        let src = concat!(
+            "<template>\n",
+            "  <button :class=\"!disabled && 'clickable'\" class=\"card-tite\" />\n",
+            "  <button\n",
+            "    :class=\"\n",
+            "      !disabled && 'clickable'\n",
+            "    \"\n",
+            "  />\n",
+            "  <div\n",
+            "class=\"on-line-nine\"\n",
+            "  />\n",
+            "</template>",
+        );
+        let scan = scan_markup_class_tokens(src);
+        assert!(scan.has_dynamic);
+        let got: Vec<(&str, u32)> = scan
+            .static_tokens
+            .iter()
+            .map(|t| (t.value.as_str(), t.line))
+            .collect();
+        assert_eq!(got, vec![("card-tite", 2), ("on-line-nine", 9)]);
+        assert_eq!(tokens(r#"class="at-start""#), vec!["at-start"]);
     }
 
     #[test]

@@ -83,6 +83,7 @@ mod type_flow;
 mod visit_module_require;
 #[path = "visit_impl_node_runtime.rs"]
 mod visit_node_runtime;
+pub(in crate::visitor) use visit_node_runtime::ViteBindingKind;
 #[path = "visit_impl_object_bindings.rs"]
 mod visit_object_bindings;
 #[path = "visit_impl_object_helpers.rs"]
@@ -247,6 +248,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_trusted_literal_keys(program);
         self.record_program_local_import_loaders(program);
         self.record_program_component_loader_imports(program);
+        self.record_program_vite_imports(program);
         self.walk_program_and_finish_inert_callees(program);
         self.finish_local_import_loaders();
         self.finish_promise_import_bindings();
@@ -1280,6 +1282,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     fn visit_new_expression(&mut self, expr: &oxc_ast::ast::NewExpression<'a>) {
         self.record_queue_worker_constructor_param_sources(expr);
         self.record_callee_use(&expr.callee, expr.span.start, true);
+        self.record_new_awaited_dynamic_import_member(expr);
         self.record_new_url_package_reference(expr);
         self.record_worker_new_url_arguments(expr);
         self.record_migration_folder_pattern(expr);
