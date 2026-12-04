@@ -5,10 +5,10 @@
 //! written then fails the run before the analysis, and a report of an earlier
 //! run does not stay in the file when this run writes none.
 //!
-//! The command that owns the report calls [`write`] with the renderer of its
+//! The command that owns the report calls [`write()`] with the renderer of its
 //! `--format json` output. The first call takes the request. A bare run and
-//! `audit` call [`write`] before they print their sections, so a section
-//! printer that calls [`write`] later writes nothing.
+//! `audit` call [`write()`] before they print their sections, so a section
+//! printer that calls [`write()`] later writes nothing.
 //!
 //! [`finish`] changes the exit code to 2 when the write failed, or when the
 //! run reached its end and no command wrote the report.
@@ -136,7 +136,7 @@ fn render_with_run_id(render: impl FnOnce() -> ExitCode) -> (String, ExitCode) {
     captured
 }
 
-/// [`write`] for a command whose renderer returns the JSON text. A renderer
+/// [`write()`] for a command whose renderer returns the JSON text. A renderer
 /// error is printed on stderr.
 pub fn write_rendered(render: impl FnOnce(JsonStyle) -> Result<String, String>) {
     write(|style| match render(style) {
