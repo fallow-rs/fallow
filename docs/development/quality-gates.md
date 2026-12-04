@@ -624,10 +624,11 @@ specified above.
 request jobs restore it. The repository cache limit is 30 GB. When the caches
 pass the limit, GitHub evicts the oldest entries within hours. A cache that a
 daily or weekly run saves is then gone before its next run, and it evicts the
-caches that pull request jobs restore. On pull requests, a cache miss made `Windows path
-and subprocess handling` about 4 minutes slower. Each workflow without a push
-trigger therefore passes `save-if: 'false'`. `release.yml` keeps its caches,
-because a re-run of a failed release job reuses them. `release-validation.yml`
+caches that pull request jobs restore. On pull requests, a cache miss made
+`Windows path and subprocess handling` about 4 minutes slower. Each workflow
+without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
+its caches, because a re-run of a failed release job reuses them.
+`release-validation.yml`
 saves only for a release or a manual run on `main`, not for its weekly run.
 `PGO Validate` does not cache its fixtures. `scripts/workflow-policy.test.mjs`
 checks this rule.
@@ -636,9 +637,12 @@ The `Check` jobs use the `mbx` cache backend of `setup-rust`. `rust-cache`
 does not save workspace crates, so every job compiled them again. mbx saves
 them with their incremental state. In a pilot of five runs per case, the
 restore and build of a `Check` job took a median of 112 s against 367 s with
-no source change, and 181 s against 407 s after a change in `crates/graph`. One mbx entry is about 4 GB, and each push to
-`main` saves a new one. The `Prune Check cache` job deletes the older entries
-after each push to `main`.
+no source change, and 181 s against 407 s after a change in `crates/graph`.
+One mbx entry is about 4 GB, and each push to `main` saves a new one. The
+`Prune Check cache` job keeps the newest entry of each runner image and
+deletes the older ones after each push to `main`. The cache key names the
+runner image, because a build script or proc macro that one image compiled
+can fail to load on another.
 
 ### Parallel heavy jobs
 

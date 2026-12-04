@@ -21,7 +21,7 @@ inputs:
     description: 'Save the cache only when this is "true". When empty, only pushes to main save, and every other run only restores.'
     default: ''
   cache-backend:
-    description: 'Build cache: "rust-cache" or "mbx". The mbx backend also caches workspace crates and their incremental state. It saves only on a push to main and ignores cache-key, shared-key and save-if.'
+    description: 'Build cache: "rust-cache" or "mbx". The mbx backend also caches workspace crates and their incremental state. It runs only on Linux, saves only on a push to main, and rejects cache-key, shared-key and save-if.'
     default: 'rust-cache'
 
 runs:
@@ -83,6 +83,17 @@ runs:
         shared-key: ${{ inputs.shared-key }}
         save-if: ${{ inputs.save-if == 'true' || (inputs.save-if == '' && github.ref == 'refs/heads/main') }}
 
+    # The mbx key has no part for the runner image. Build scripts and proc
+    # macros that one image compiled can fail to load on another, so the
+    # generation names the image.
+    - if: inputs.cache-backend == 'mbx'
+      id: image
+      name: Identify the runner image
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "id=${ID}${VERSION_ID//./}" >> "$GITHUB_OUTPUT"
+
     # rust-cache leaves workspace crates out, so each job compiles them again.
     # mbx restores them and their incremental state. Its entry is about 4 GB:
     # the CI workflow deletes older mbx entries after each push to main.
@@ -90,7 +101,7 @@ runs:
       uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
       with:
         version: '2.0.0'
-        cache-generation: ${{ github.job }}-v1
+        cache-generation: ${{ github.job }}-${{ steps.image.outputs.id }}-v1
         toolchain: ${{ steps.resolve.outputs.toolchain }}
 
     # The shim routes every later cargo command through mbx. A plain cargo

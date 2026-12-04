@@ -4631,7 +4631,7 @@ test("every Linux release target turns off the eager arena commit of mimalloc", 
   }
 });
 
-test("Check uses the mbx cache and the prune job matches its cache keys", () => {
+test("Check uses the mbx cache and the prune job runs only after main pushes", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const action = readWorkflow(".github/actions/setup-rust/action.yml");
   const checkJob = indentedBlock(workflow, "check", 2);
@@ -4642,10 +4642,17 @@ test("Check uses the mbx cache and the prune job matches its cache keys", () => 
     checkJob,
     /uses: \.\/\.github\/actions\/setup-rust\n\s+with:\n\s+cache-backend: mbx\n/u,
   );
-  // The action builds keys as `<os>-<arch>-mbx-<cache-generation>-...`, and the
-  // generation is the job id. A prefix that does not match deletes nothing.
-  assert.match(action, /cache-generation: \$\{\{ github\.job \}\}-v1\n/u);
-  assert.match(pruneJob, /prefix='linux-x64-mbx-check-v1-'/u);
+  // The action builds keys as `<os>-<arch>-mbx-<cache-generation>-target-...`.
+  // The prune job reads the job id and the image from that generation.
+  assert.match(
+    action,
+    /cache-generation: \$\{\{ github\.job \}\}-\$\{\{ steps\.image\.outputs\.id \}\}-v1\n/u,
+  );
+  assert.match(
+    action,
+    /- if: inputs\.cache-backend == 'rust-cache'\n\s+uses: Swatinem\/rust-cache@/u,
+  );
+  assert.match(action, /- if: inputs\.cache-backend == 'mbx'\n\s+uses: jdx\/mr-boxington-action@/u);
   assert.match(pruneJob, /needs: \[changes, check\]\n/u);
   assert.match(
     pruneJob,
@@ -4654,6 +4661,78 @@ test("Check uses the mbx cache and the prune job matches its cache keys", () => 
   assert.match(pruneJob, /permissions:\n\s+actions: write\n\s+steps:/u);
   assert.doesNotMatch(pruneJob, /actions\/checkout/u);
   assert.match(aggregate, /check-cache-prune/u);
+});
+
+test("the Check cache prune keeps the newest entry of each image and tolerates API errors", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const pruneJob = indentedBlock(workflow, "check-cache-prune", 2);
+  const script = pruneJob
+    .slice(pruneJob.indexOf("run: |") + "run: |".length)
+    .replace(/^ {10}/gmu, "");
+  const dir = mkdtempSync(join(tmpdir(), "fallow-prune-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/bin/bash",
+        'if [ "$1 $2" = "cache list" ]; then',
+        '  [ -n "$FAIL_LIST" ] && exit 1',
+        '  cat "$ENTRIES"',
+        "  exit 0",
+        "fi",
+        'if [ "$1 $2" = "cache delete" ]; then',
+        '  echo "$3" >> "$DELETED"',
+        '  [ "$3" = "$FAIL_DELETE" ] && exit 1',
+        "  exit 0",
+        "fi",
+        "exit 9",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const key = (image, sha) => `linux-x64-mbx-check-${image}-v1-target-rust-0123456789ab-${sha}`;
+    const entries = [
+      { id: 1, key: key("ubuntu2604", "a1"), createdAt: "2026-12-01T10:00:00Z" },
+      { id: 2, key: `${key("ubuntu2604", "a1")}-source-times`, createdAt: "2026-12-01T10:00:01Z" },
+      { id: 3, key: key("ubuntu2604", "b2"), createdAt: "2026-12-02T10:00:00Z" },
+      { id: 4, key: `${key("ubuntu2604", "b2")}-source-times`, createdAt: "2026-12-02T10:00:01Z" },
+      { id: 5, key: key("ubuntu2404", "a1"), createdAt: "2026-12-01T09:00:00Z" },
+      { id: 6, key: "linux-x64-mbx-check-lint-cache", createdAt: "2026-11-01T10:00:00Z" },
+    ];
+    writeFileSync(join(dir, "entries.json"), JSON.stringify(entries));
+    const run = (env = {}) => {
+      const deleted = join(dir, `deleted-${Math.random()}`);
+      writeFileSync(deleted, "");
+      const result = runProcess("bash", ["-e", "-c", script], {
+        encoding: "utf8",
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          ENTRIES: join(dir, "entries.json"),
+          DELETED: deleted,
+          ...env,
+        },
+      });
+      return { ...result, deleted: readFileSync(deleted, "utf8").split("\n").filter(Boolean) };
+    };
+
+    const normal = run();
+    assert.equal(normal.status, 0, normal.stderr);
+    assert.deepEqual(normal.deleted.toSorted(), ["1", "2"]);
+
+    const failedDelete = run({ FAIL_DELETE: "1" });
+    assert.equal(failedDelete.status, 0, failedDelete.stderr);
+    assert.match(failedDelete.stdout, /::warning::could not delete/u);
+    assert.deepEqual(failedDelete.deleted.toSorted(), ["1", "2"]);
+
+    const failedList = run({ FAIL_LIST: "1" });
+    assert.equal(failedList.status, 0, failedList.stderr);
+    assert.match(failedList.stdout, /::warning::could not list/u);
+    assert.deepEqual(failedList.deleted, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("setup-rust refuses an unknown cache backend and rust-cache inputs for mbx", () => {
@@ -4673,6 +4752,29 @@ test("setup-rust refuses an unknown cache backend and rust-cache inputs for mbx"
   assert.equal(run({ INPUT_CACHE_BACKEND: "mbx" }).status, 0);
   assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", INPUT_SAVE_IF: "false" }).status, 2);
   assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", INPUT_SHARED_KEY: "x" }).status, 2);
+  assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", INPUT_CACHE_KEY: "x" }).status, 2);
   assert.equal(run({ INPUT_CACHE_BACKEND: "mbx", RUNNER_OS: "Windows" }).status, 2);
   assert.equal(run({ INPUT_CACHE_BACKEND: "sccache" }).status, 2);
+});
+
+test("setup-rust names the runner image in the mbx cache generation", () => {
+  const action = readWorkflow(".github/actions/setup-rust/action.yml");
+  const step = action.slice(action.indexOf("name: Identify the runner image"));
+  const script = step
+    .slice(step.indexOf("run: |") + "run: |".length, step.indexOf("\n\n"))
+    .replace(/^ {8}/gmu, "");
+  const dir = mkdtempSync(join(tmpdir(), "fallow-image-"));
+  try {
+    const output = join(dir, "output");
+    const osRelease = join(dir, "os-release");
+    writeFileSync(osRelease, 'ID=ubuntu\nVERSION_ID="26.04"\n');
+    const result = runProcess("bash", ["-c", script.replace("/etc/os-release", osRelease)], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), "id=ubuntu2604\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

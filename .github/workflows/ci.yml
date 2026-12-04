@@ -696,23 +696,32 @@ jobs:
     permissions:
       actions: write
     steps:
+      # The job keeps the newest entry of each runner image and its
+      # source-times entry. An API error is a warning: a missed prune only
+      # leaves an old entry until the next push.
       - name: Delete older mbx entries of Check
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          prefix='linux-x64-mbx-check-v1-'
-          entries=$(gh cache list --ref refs/heads/main --key "$prefix" --sort created_at --order desc --limit 100 --json id,key)
-          newest=$(jq -r '[.[] | select(.key | endswith("-source-times") | not)][0].key // empty' <<<"$entries")
-          if [ -z "$newest" ]; then
-            echo "No mbx entry of Check on main"
+          if ! entries=$(gh cache list --ref refs/heads/main --key linux-x64-mbx-check- --limit 100 --json id,key,createdAt); then
+            echo "::warning::could not list the mbx entries of Check"
             exit 0
           fi
-          echo "Keeping $newest"
-          jq -r --arg keep "$newest" '.[] | select(.key != $keep and .key != ($keep + "-source-times")) | "\(.id) \(.key)"' <<<"$entries" |
+          jq -r '
+            def image: capture("^linux-x64-mbx-check-(?<image>[a-z0-9]+)-v1-").image;
+            [.[] | select(.key | test("^linux-x64-mbx-check-[a-z0-9]+-v1-"))] as $all
+            | ($all
+                | map(select(.key | endswith("-source-times") | not))
+                | group_by(.key | image)
+                | map(max_by(.createdAt).key)) as $keep
+            | $all[]
+            | select((.key | rtrimstr("-source-times")) as $base | $keep | index($base) | not)
+            | "\(.id) \(.key)"
+          ' <<<"$entries" |
             while read -r id key; do
               echo "Deleting $key"
-              gh cache delete "$id"
+              gh cache delete "$id" || echo "::warning::could not delete $key"
             done
 
   check-lint:
