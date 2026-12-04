@@ -42,6 +42,7 @@ fi
 if [ "${1:-}" = "mutation" ] && [ "${2:-}" = "--help" ]; then
   [ -n "${MOCK_NO_MUTATION:-}" ] && exit 2
   printf 'Usage: fallow mutation [OPTIONS]\n'
+  [ -n "${MOCK_NO_REACH_SELECTION:-}" ] || printf '      --reach-selection <MODE>\n'
   exit 0
 fi
 if [ "${1:-}" = "mutation" ]; then
@@ -210,6 +211,21 @@ am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=someone/fork G
   FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-clean.json" > /dev/null
 am_assert_eq "$(am_output "$W" outcome)" "ok" "action mutation: a fork PR in a pull_request workflow runs"
 am_assert_eq "$(am_output "$W" cache_save)" "false" "action mutation: a fork PR never saves the result cache"
+assert_contains "$(grep '^fallow mutation --root' "$W/mock.log")" "--reach-selection off" \
+  "action mutation: a fork PR turns the reach selection off, because it saves no record"
+
+W="$AM_TMP/fork-pr-old-cli"
+am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=someone/fork GH_REPO=owner/repo \
+  FALLOW_MUTATION_SCOPE=all MOCK_NO_REACH_SELECTION=1 MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-clean.json" > /dev/null
+am_assert_eq "$(am_output "$W" outcome)" "ok" "action mutation: a fork PR with a CLI without reach selection runs"
+assert_not_contains "$(grep '^fallow mutation --root' "$W/mock.log")" "--reach-selection" \
+  "action mutation: a CLI without --reach-selection gets no such flag"
+
+W="$AM_TMP/same-repo-pr-reach"
+am_run "$W" run EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=owner/repo GH_REPO=owner/repo \
+  FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_REPORT="$AM_FIXTURES/mutation-clean.json" > /dev/null
+assert_not_contains "$(grep '^fallow mutation --root' "$W/mock.log")" "--reach-selection" \
+  "action mutation: a PR of the repository keeps the reach selection default"
 
 for event in issue_comment workflow_run pull_request_target; do
   W="$AM_TMP/event-$event"
@@ -365,6 +381,14 @@ assert_contains "$(cat "$W/mock.log")" "fallow mutation test-run --root app --di
 assert_contains "$(cat "$W/mock.log")" "test-command cwd=app plan=/plan/plan.json" \
   "action mutation test: the test command runs in the root with the plan"
 assert_not_contains "$(cat "$W/mock.log")" "<leaked>" "action mutation test: the test command gets no token"
+
+W="$AM_TMP/test-command-fork"
+mkdir -p "$W/app"
+RC=$(am_run "$W" test EVENT_NAME=pull_request PR_NUMBER=12 PR_HEAD_REPO=someone/fork GH_REPO=owner/repo \
+  FALLOW_MUTATION_ROOT=app FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_TEST_COMMAND="$AM_TEST_COMMAND")
+am_assert_eq "$RC" "0" "action mutation test: a fork PR runs the test command"
+assert_contains "$(grep '^fallow mutation test-run' "$W/mock.log")" "--reach-selection off" \
+  "action mutation test: a fork PR gives the wrapper the reach selection mode of the mutation run"
 
 W="$AM_TMP/test-command-fail"
 mkdir -p "$W/app"

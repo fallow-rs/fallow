@@ -498,6 +498,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         None => None,
     };
     let mutant_time_cap = mutant_time_cap(input)?;
+    let (reach_selection, reach_selection_source) = reach_selection(input)?;
     let runner_timeout = match input.args.setup_timeout.as_deref() {
         Some(text) => Some(parse_duration(text).ok_or_else(|| {
             input_error(
@@ -580,7 +581,8 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             Some(RecordArgsFlag::Shapes) => fallow_api::mutation::RecordArgsMode::Shapes,
             Some(RecordArgsFlag::Values) => fallow_api::mutation::RecordArgsMode::Values,
         },
-        reach_selection: reach_selection(input)?,
+        reach_selection,
+        reach_selection_source,
         retry_scope: retry_scope(input),
         mutant_time_cap,
     })
@@ -1082,32 +1084,59 @@ fn save_reports(
     saved
 }
 
-/// The reach selection of the run: the flag, else the config key. The
-/// selection keeps its record in the cache, so `--no-cache` turns the config
-/// key off and refuses the flag.
+/// The reach selection of the run and where it comes from: the flag, else
+/// the config key, else the default mode (see
+/// [`ReachSelectionSource::Default`]). The selection keeps its record in the
+/// cache, so `--no-cache` turns the config key and the default off and
+/// refuses the flag.
+///
+/// [`ReachSelectionSource::Default`]: fallow_api::mutation::ReachSelectionSource::Default
 fn reach_selection(
     input: &MutationCliInput<'_>,
-) -> Result<fallow_api::mutation::ReachSelectionMode, ProgrammaticError> {
-    use fallow_api::mutation::ReachSelectionMode;
+) -> Result<
+    (
+        fallow_api::mutation::ReachSelectionMode,
+        fallow_api::mutation::ReachSelectionSource,
+    ),
+    ProgrammaticError,
+> {
+    use fallow_api::mutation::{ReachSelectionMode, ReachSelectionSource};
     use fallow_config::MutationReachSelection;
-    let mode = match input.args.reach_selection {
-        Some(ReachSelectionFlag::Off) => ReachSelectionMode::Off,
-        Some(ReachSelectionFlag::On) => ReachSelectionMode::On,
-        Some(ReachSelectionFlag::Check) => ReachSelectionMode::Check,
-        None if input.no_cache => ReachSelectionMode::Off,
+    let selected = match input.args.reach_selection {
+        Some(ReachSelectionFlag::Off) => (ReachSelectionMode::Off, ReachSelectionSource::Flag),
+        Some(ReachSelectionFlag::On) => (ReachSelectionMode::On, ReachSelectionSource::Flag),
+        Some(ReachSelectionFlag::Check) => (ReachSelectionMode::Check, ReachSelectionSource::Flag),
+        None if input.no_cache => (
+            ReachSelectionMode::Off,
+            if input.config.reach_selection.is_some() {
+                ReachSelectionSource::Config
+            } else {
+                ReachSelectionSource::Default
+            },
+        ),
         None => match input.config.reach_selection {
-            None | Some(MutationReachSelection::Off) => ReachSelectionMode::Off,
-            Some(MutationReachSelection::On) => ReachSelectionMode::On,
-            Some(MutationReachSelection::Check) => ReachSelectionMode::Check,
+            None => (
+                fallow_api::mutation::DEFAULT_REACH_SELECTION,
+                ReachSelectionSource::Default,
+            ),
+            Some(MutationReachSelection::Off) => {
+                (ReachSelectionMode::Off, ReachSelectionSource::Config)
+            }
+            Some(MutationReachSelection::On) => {
+                (ReachSelectionMode::On, ReachSelectionSource::Config)
+            }
+            Some(MutationReachSelection::Check) => {
+                (ReachSelectionMode::Check, ReachSelectionSource::Config)
+            }
         },
     };
-    if input.no_cache && mode != ReachSelectionMode::Off {
+    if input.no_cache && selected.0 != ReachSelectionMode::Off {
         return Err(input_error(
             "--reach-selection keeps its record in the cache, so it cannot run with --no-cache",
             "mutation.reachSelection",
         ));
     }
-    Ok(mode)
+    Ok(selected)
 }
 
 /// The mutant time cap of the run: the flag, else the config key, else the

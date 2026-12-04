@@ -41288,12 +41288,16 @@
           "description": "The mode of the run. In a `check` run, the dry run ran each test\nfile, and `violations` compares the covering tests with the dropped\nfiles.",
           "$ref": "#/definitions/MutationReachSelectionMode"
         },
+        "source": {
+          "description": "Where the mode comes from: `flag` (`--reach-selection` or a\nprogrammatic option), `config` (`mutation.reachSelection`) or\n`default` (neither is set).",
+          "$ref": "#/definitions/MutationReachSelectionSource"
+        },
         "disabled": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Why the run did not select by reach, when it did not:\n`kill-matrix-targets` (a target needs the dry run of its file) or\n`runner-shares-modules` (the workers of the runner keep the modules\nof one test file for the next one, for example Vitest with\n`isolate: false`, so no record is complete)."
+          "description": "Why the run did not select by reach, when it did not:\n`kill-matrix-targets` (a target needs the dry run of its file) or\n`runner-shares-modules` (the workers of the runner keep the modules\nof one test file for the next one, for example Vitest with\n`isolate: false`, so no record is complete). With source `default`,\nonly `runner-shares-modules` occurs, on the run that learns it."
         },
         "dropped": {
           "type": "integer",
@@ -41338,6 +41342,7 @@
       },
       "required": [
         "mode",
+        "source",
         "dropped",
         "dropped_files",
         "kept",
@@ -41647,6 +41652,26 @@
         "status_code_return"
       ],
       "description": "A function that exists on head, is reached from the function of a cleared\nfinding, and has a name that no function of the file had on base."
+    },
+    "MutationReachSelectionSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "flag",
+          "description": "`--reach-selection`, or the option of a programmatic caller."
+        },
+        {
+          "type": "string",
+          "const": "config",
+          "description": "The `mutation.reachSelection` config key."
+        },
+        {
+          "type": "string",
+          "const": "default",
+          "description": "Neither the flag nor the config key is set."
+        }
+      ],
+      "description": "Where the mode of the reach selection comes from."
     }
   }
 }
