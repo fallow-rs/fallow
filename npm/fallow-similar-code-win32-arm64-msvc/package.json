@@ -15,6 +15,7 @@
   ],
   "files": [
     "fallow-similar-code.exe",
-    "fallow-similar-code.exe.sig"
+    "fallow-similar-code.exe.sig",
+    "fallow-similar-code.exe.mldsa65.sig"
   ]
 }

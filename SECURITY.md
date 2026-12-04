@@ -77,7 +77,7 @@ Registries are published from `.github/workflows/release.yml` over OIDC trusted 
 
 The `fallow` npm root is the one package the workflow cannot make installable. Its trusted publisher grants stage publish only: CI runs `npm stage publish`, npm holds the tarball privately, and the maintainer approves the stage with npm two-factor authentication from their own machine after comparing the staged bytes with the tarball the run built. A direct `npm publish` of `fallow` over OIDC is refused by npm. Because `fallow` pins its `@fallow-cli/*` platform packages to the exact release version, a new version of those reaches users only through a root the maintainer approved. A project installs the `fallow-type-aware` companion itself, and the launcher accepts it only at the exact version of that approved root. The maintainer-side rules live in `docs/development/release-security.md`.
 
-Every fallow release publishes signed standalone CLI, LSP, and MCP binaries through GitHub Releases. The `@fallow-cli/*` npm platform packages and the bundled `fallow-rs/fallow@v3` GitHub Action instead use one signed per-platform multicall `fallow` binary, which the npm package exposes through the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers. At release time the `build` job in `.github/workflows/release.yml` signs all four build artifacts with the workflow's Ed25519 private key (`ED25519_BINARY_SIGNING_PRIVATE_KEY` repo secret), uploads the standalone signatures alongside their GitHub Release binaries, and publishes npm tarballs with `npm publish --provenance --ignore-scripts`. The same workflow embeds the multicall binary's SHA-256 digest in the platform package's `package.json` under `fallowDigests`, so npm and Action verification runs locally without a network round-trip.
+Every fallow release publishes signed standalone CLI, LSP, and MCP binaries through GitHub Releases. The `@fallow-cli/*` npm platform packages and the bundled `fallow-rs/fallow@v3` GitHub Action instead use one signed per-platform multicall `fallow` binary, which the npm package exposes through the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers. At release time the `sign` job in `.github/workflows/release.yml` signs every build artifact twice: with the Ed25519 private key (`ED25519_BINARY_SIGNING_PRIVATE_KEY`) into `<file>.sig`, and with the ML-DSA-65 private key (`MLDSA65_BINARY_SIGNING_PRIVATE_KEY`) into `<file>.mldsa65.sig`. Both secrets live in the `release` environment. The job uploads the standalone signatures alongside their GitHub Release binaries, and publishes npm tarballs with `npm publish --provenance --ignore-scripts`. The same workflow embeds the multicall binary's SHA-256 digest in the platform package's `package.json` under `fallowDigests`, so npm and Action verification runs locally without a network round-trip.
 
 The matching public key is `12 bytes of SPKI DER header + 32 raw bytes of Ed25519 public key`. The 32-byte raw key is hardcoded into every consumer (the VS Code extension at `editors/vscode/src/download.ts`, the npm wrapper at `npm/fallow/scripts/verify-binary.js`) so the Ed25519 layer of verification works fully offline and cannot be silently downgraded by network-path tampering. The SHA-256 layer reads the embedded `fallowDigests` field from the platform package's `package.json`; platform packages predating v2.78.1 (which introduced the field, see issue #597) cannot be lazily verified and surface an actionable `npm install fallow@latest` error.
 
@@ -91,17 +91,35 @@ On the npm wrapper specifically, verification runs at first-invocation of `fallo
 
 You can copy this value out-of-band (a release blog post, this file at a tag you trust, a Git commit you trust) and compare it against the embedded copy in any version of fallow you have installed.
 
+### ML-DSA-65 signature
+
+Each release artifact after 3.53.0 also carries a post-quantum signature in `<file>.mldsa65.sig`. The signature is pure ML-DSA-65 (FIPS 204) with an empty context string, as 3309 raw bytes. It protects the artifacts against a future attacker who can forge Ed25519 signatures. Every verifier holds the raw 1952-byte ML-DSA-65 public key next to the Ed25519 key. The verifiers are the VS Code extension, the Zed extension, the npm wrappers, the GitHub Action, and the Rust checks of the type-aware bundle and the similar-code provider. The runtime coverage add-on has its own signing key and checks its Ed25519 signature only.
+
+**ML-DSA-65 public key fingerprint (SHA-256 of the raw 1952-byte key, hex):**
+
+```
+93234b48a357ab9250bdb8a3d392246fcbedf2e2da94fb3c142a98c6c9ecfa54
+```
+
+Every verifier applies the same policy:
+
+- When `<file>.mldsa65.sig` exists, it must verify. The Ed25519 signature must also verify. Any failure refuses the artifact.
+- When `<file>.mldsa65.sig` is missing, the verifier refuses an artifact whose version is known and later than 3.53.0, the last release without ML-DSA-65 signatures. It accepts the Ed25519 signature alone only for a plain `major.minor.patch` version of 3.53.0 or older, and when it cannot know the version. A pre-release or build label always requires the ML-DSA-65 signature.
+- The exception for 3.53.0 and older trusts the version label of the artifact. It is a transition rule for releases made before the ML-DSA-65 key existed.
+- The npm wrapper and the GitHub Action use `node:crypto`. When the Node.js runtime cannot verify ML-DSA-65, they check the Ed25519 signature and the SHA-256 digest only, and print one warning. They still refuse a later release whose `.mldsa65.sig` file is missing.
+- The VS Code extension bundles a pure JavaScript ML-DSA implementation, so it checks ML-DSA-65 on every VS Code version.
+
 ### Verification surfaces
 
 | Channel | When verification runs | What it verifies | Failure mode |
 |:--------|:-----------------------|:-----------------|:-------------|
-| VS Code extension | After downloading the binary from the GitHub Release | Ed25519 signature over the binary bytes; SHA-256 fallback when no `.sig` is present | Refuses to launch and deletes the partial download |
-| `fallow`, `fallow-lsp`, `fallow-mcp` first invocation | On first run after install or upgrade, cached via a sentinel file next to the platform binary (or in `$XDG_CACHE_HOME/fallow/sentinels/` when the platform pkg dir is read-only) | Ed25519 signature over the multicall `fallow` binary in the resolved `@fallow-cli/<platform>` package, then SHA-256 of its bytes against the platform package's `fallowDigests` field. The LSP and MCP launchers prepend their server subcommand. | Refuses to exec the binary, prints `fallow: binary verification failed: ...` with a specific failure code (`sig-invalid`, `digest-mismatch`, `binary-missing`, `sig-missing`, `digest-unavailable`), exits 1 |
+| VS Code extension | After downloading the binary from the GitHub Release | Ed25519 and ML-DSA-65 signatures over the binary bytes; a release without a `.sig` is refused | Refuses to launch and deletes the partial download |
+| `fallow`, `fallow-lsp`, `fallow-mcp` first invocation | On first run after install or upgrade, cached via a sentinel file next to the platform binary (or in `$XDG_CACHE_HOME/fallow/sentinels/` when the platform pkg dir is read-only) | Ed25519 and ML-DSA-65 signatures over the multicall `fallow` binary in the resolved `@fallow-cli/<platform>` package, then SHA-256 of its bytes against the platform package's `fallowDigests` field. The LSP and MCP launchers prepend their server subcommand. | Refuses to exec the binary, prints `fallow: binary verification failed: ...` with a specific failure code (`sig-invalid`, `digest-mismatch`, `binary-missing`, `sig-missing`, `digest-unavailable`), exits 1 |
 | `fallow --version` | On every invocation (already runs the lazy verify path) | Adds a trailing `verified: yes (<sentinel-path>)` / `verified: skipped (<reason>)` line so procurement teams and CI scripts can confirm the integrity posture in one command | Prints `verified: no (<code>)` and exits 1 |
 | `fallow-rs/fallow@v3` GitHub Action installer | After `npm install -g --ignore-scripts fallow@<spec>` | Same as above, but the verifier code is loaded from the checked-out Action tree rather than the installed package so a tampered installer cannot self-validate | Aborts the action step with a `::error::` annotation |
 | `npm install fallow` (`postinstall`) | **REMOVED 2026-Q2.** Previously aborted the install on verification failure. Removed for [npm RFC 868](https://github.com/npm/rfcs/pull/868) (`npm/cli#9360`) readiness: Phase 2 of the RFC will block postinstall hooks by default unless consumers add fallow to their `package.json#allowScripts`, which would silently no-op the install-time check. The cryptographic property is preserved bit-for-bit by the lazy first-run path (row above). | n/a (no longer runs) |
 
-Fallow's Ed25519 signature check uses a key the project controls; provenance attestations from `npm publish --provenance` and the npm registry shasum are complementary signals, not the trust root.
+Fallow's Ed25519 and ML-DSA-65 signature checks use keys the project controls; provenance attestations from `npm publish --provenance` and the npm registry shasum are complementary signals, not the trust root.
 
 ### Signed-binary epoch: versions before 2.77.0
 
@@ -122,6 +140,24 @@ ED25519_BINARY_SIGNING_PUBLIC_KEY=g05v13Mz5u7fd5NHxxCstAPS2CNNVZ9e18h+VSreC9E= \
 ```
 
 The base64 form of the public key above (`g05v13Mz5u7fd5NHxxCstAPS2CNNVZ9e18h+VSreC9E=`) decodes to the same 32 bytes shown in the fingerprint section.
+
+For the ML-DSA-65 signature, download `<file>.mldsa65.sig` too. The verification script reads the public key as base64 SPKI DER. A checkout prints that form from the committed key:
+
+```sh
+MLDSA65_BINARY_SIGNING_PUBLIC_KEY="$(node scripts/signing-key-parity.mjs --print-mldsa65-spki)" \
+  node .github/scripts/verify-binary-mldsa.mjs fallow-aarch64-apple-darwin fallow-aarch64-apple-darwin.mldsa65.sig
+```
+
+The script needs a Node.js release with ML-DSA support in `node:crypto`. OpenSSL 3.5 or later can verify the signature too:
+
+```sh
+node -e 'process.stdout.write("-----BEGIN PUBLIC KEY-----\n" + process.argv[1].match(/.{1,64}/g).join("\n") + "\n-----END PUBLIC KEY-----\n")' \
+  "$(node scripts/signing-key-parity.mjs --print-mldsa65-spki)" > mldsa65.pem
+openssl pkeyutl -verify -pubin -inkey mldsa65.pem -rawin \
+  -in fallow-aarch64-apple-darwin -sigfile fallow-aarch64-apple-darwin.mldsa65.sig
+```
+
+The SHA-256 of the last 1952 bytes of that SPKI key must equal the ML-DSA-65 fingerprint above.
 
 For the SHA-256 half, compare the local binary hash with the digest embedded in the matching `@fallow-cli/<platform>` package's `package.json`:
 
@@ -157,9 +193,10 @@ If the first run after `npm install fallow` or the `fallow-rs/fallow` action abo
 
 ### Signing-key rotation and compromise response
 
-The binary-signing keypair is asymmetric and split across two surfaces:
+Fallow has two binary-signing key pairs, Ed25519 and ML-DSA-65. Each is asymmetric and split across two surfaces:
 
-- **Private key:** the `ED25519_BINARY_SIGNING_PRIVATE_KEY` Actions secret. Only the `build` job in `.github/workflows/release.yml` reads it, to sign each platform binary at release time; that job runs in the `release` environment.
+- **Private keys:** the `ED25519_BINARY_SIGNING_PRIVATE_KEY` and `MLDSA65_BINARY_SIGNING_PRIVATE_KEY` Actions secrets in the `release` environment. Only the `sign` and `type-aware-bundle-sign` jobs in `.github/workflows/release.yml` read them, to sign each artifact at release time.
+- **ML-DSA-65 public key:** the raw 1952 bytes are hardcoded as hex into every verifier, and the `MLDSA65_BINARY_SIGNING_PUBLIC_KEY` variable of the `release` environment holds the base64 SPKI DER form. `scripts/signing-key-parity.mjs` asserts that every copy, every `MLDSA_REQUIRED_AFTER_VERSION` copy and the fingerprint above agree, and the release compares the variable with the committed key before it signs.
 - **Public key:** the raw 32 bytes are hardcoded into every consumer that verifies a binary, `editors/vscode/src/download.ts` and `npm/fallow/scripts/verify-binary.js`, and the hex fingerprint is documented in the "Build-time trust boundary" section above. Repository policy tests assert that both consumer copies, the fingerprint, and the documented base64 form agree. Before signing, the release build also compares the public repository variable with that committed key. Treat all copies as one unit on any key change.
 
 **Key selection on upgrade.** The npm wrapper resolves its matching `@fallow-cli/*` platform package, and the VS Code extension downloads the binary for its bundled version. Each verifies with the public key embedded in that release. Existing installations retain their embedded key until they upgrade.

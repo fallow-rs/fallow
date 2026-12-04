@@ -19,7 +19,8 @@
 // entries are skipped because npm globs may legitimately match nothing.
 //
 // It also enforces a second, independent invariant for `@fallow-cli/<platform>`
-// packages: every shipped binary must have a `.sig` sibling. The declared-files
+// packages: every shipped binary must have a `.sig` (Ed25519) sibling and a
+// `.mldsa65.sig` (ML-DSA-65) sibling. The declared-files
 // check alone would pass a package that dropped the `.sig` entries from BOTH
 // `files` and disk (self-consistent but unsigned), which is the more likely
 // FUTURE regression; this invariant guards the load-bearing property directly.
@@ -43,7 +44,8 @@ import { pathToFileURL } from "node:url";
 const GLOB_CHARS = /[*?[\]{}!]/;
 
 // Files a `@fallow-cli/<platform>` package ships that are NOT signed binaries,
-// so they have no `.sig` sibling. Matched case-insensitively at the top level.
+// so they have no signature siblings. Matched case-insensitively at the top
+// level.
 const PLATFORM_METADATA = /^(package\.json|readme|licen[sc]e)/i;
 const SIMILAR_CODE_PLATFORM_PACKAGE = /^@fallow-cli\/fallow-similar-code-.+$/;
 const SIMILAR_CODE_BINARIES = ["fallow-similar-code", "fallow-similar-code.exe"];
@@ -64,10 +66,11 @@ function requiresSignedBinaries(name) {
 // future refactor dropped the `.sig` entries from BOTH `files` and disk, the
 // tarball would be self-consistent and pass, silently reproducing #944. This
 // independent invariant asserts the load-bearing property directly: every
-// shipped binary in a CLI platform package has a `.sig` sibling. It is
-// platform-agnostic (`fallow.exe` on win32 requires `fallow.exe.sig`) because
-// it derives the requirement from the binaries actually present, not a
-// hardcoded list. Returns the names of binaries whose signature is absent.
+// shipped binary in a CLI platform package has a `.sig` and a `.mldsa65.sig`
+// sibling. It is platform-agnostic (`fallow.exe` on win32 requires
+// `fallow.exe.sig`) because it derives the requirement from the binaries
+// actually present, not a hardcoded list. Returns the names of the absent
+// signature files.
 function missingSignatureSiblings(name, entries) {
   if (!requiresSignedBinaries(name)) {
     return [];
@@ -83,8 +86,10 @@ function missingSignatureSiblings(name, entries) {
     if ([...entries].some((candidate) => candidate.startsWith(`${entry}/`))) {
       continue;
     }
-    if (!entries.has(`${entry}.sig`)) {
-      gaps.push(`${entry}.sig`);
+    for (const signature of [`${entry}.sig`, `${entry}.mldsa65.sig`]) {
+      if (!entries.has(signature)) {
+        gaps.push(signature);
+      }
     }
   }
   return gaps;

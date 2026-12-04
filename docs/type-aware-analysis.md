@@ -68,13 +68,15 @@ The command does these steps:
    necessary.
 2. It shows the bundle, the source URL, the target directory and the license
    notice, and asks for approval. A caller with no terminal must pass `--yes`.
-3. It downloads `fallow-type-aware-<platform>-<arch>.tar.gz` and its `.sig`
-   file from the GitHub release of its own version. The download honors
-   `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and `FALLOW_CA_BUNDLE`.
-   `--from <file>` installs a bundle that you copied to the machine. The
-   signature must be next to it as `<file>.sig`.
-4. It checks the detached Ed25519 signature with the release key that the
-   binary holds, before it reads the archive. Then it checks that the bundle
+3. It downloads `fallow-type-aware-<platform>-<arch>.tar.gz`, its `.sig`
+   file and its `.mldsa65.sig` file from the GitHub release of its own
+   version. The download honors `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`,
+   `NO_PROXY` and `FALLOW_CA_BUNDLE`. `--from <file>` installs a bundle that
+   you copied to the machine. The signatures must be next to it as
+   `<file>.sig` and `<file>.mldsa65.sig`.
+4. It checks the detached Ed25519 and ML-DSA-65 signatures with the release
+   keys that the binary holds, before it reads the archive. A bundle of a
+   release after 3.53.0 without an ML-DSA-65 signature is refused. Then it checks that the bundle
    manifest names this Fallow version, the Node platform and the wire protocol
    of this Fallow build.
 5. It holds a lock file (`.setup.lock`) in the setup directory, so a second

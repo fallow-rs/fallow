@@ -46,7 +46,7 @@ default = []
 # Used by the end-to-end runtime-coverage integration tests. MUST NOT be
 # enabled in release builds; a compile_error! at
 # crates/cli/src/health/coverage.rs guards against that.
-test-sidecar-key = []
+test-sidecar-key = ["dep:ml-dsa"]
 # Library feature that enables `JsonSchema` derives across the API, output, and
 # base type crates so the schema-emit binary can derive one document covering
 # the complete output contract. Non-schema builds pay zero compile cost because
@@ -79,6 +79,7 @@ fallow-v8-coverage = { version = "3.53.0", path = "../v8-coverage" }
 fallow-cov-protocol = "0.9"
 fallow-license = { version = "3.53.0", path = "../license" }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true, optional = true }
 clap = { workspace = true }
 dunce = { workspace = true }
 globset = { workspace = true }
@@ -161,6 +162,7 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "3", features = ["full", "visit"] }
 base64 = "0.23"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
 fallow-cov-protocol = "0.9"
 url = "2"
 

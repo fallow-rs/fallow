@@ -18,7 +18,7 @@ The extension looks for `fallow-lsp` in this order:
 1. `lsp.fallow.binary.path`
 2. local `node_modules/.bin/fallow-lsp` in the current worktree
 3. `fallow-lsp` on `PATH`
-4. a managed binary downloaded from the latest GitHub release and verified against Fallow's Ed25519 signing key
+4. a managed binary downloaded from the latest GitHub release and verified against Fallow's Ed25519 and ML-DSA-65 signing keys
 
 If you already install Fallow through npm or a package manager, you usually do not need to configure anything.
 

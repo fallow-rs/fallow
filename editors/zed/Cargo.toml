@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ed25519-dalek = { version = "3", default-features = false }
+ml-dsa = { version = "=0.1.2", default-features = false }
 zed_extension_api = "0.7.0"
 
 [workspace]
