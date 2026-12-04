@@ -81,9 +81,14 @@ export interface FixAction {
    *   whose removal is withheld because a reachable test, story, fixture or
    *   other file outside the production scope imports the export. Counted by
    *   `skipped_test_importers`).
+   * - `kept_import` (#5822: a `remove_export` entry whose removal is
+   *   withheld because a file imports the export without a read of the
+   *   binding, and fix cannot remove that import binding. Counted by
+   *   `skipped_kept_imports`).
    *
    * The three `low_confidence_*` reasons, `kept_re_export`,
-   * `shared_declaration_in_use`, `generated_source` and `test_importers` are
+   * `shared_declaration_in_use`, `generated_source`, `test_importers` and
+   * `kept_import` are
    * INTENTIONAL skips: they do NOT cause a non-zero exit code (unlike
    * `content_changed` / `mixed_line_endings`).
    */
@@ -177,6 +182,14 @@ export interface FallowFixResult {
    * files. Always present; defaults to 0. Does NOT change the exit code.
    */
   readonly skipped_test_importers?: number;
+  /**
+   * Count of `remove_export` entries withheld with
+   * `skip_reason: "kept_import"`: a file imports the export without a read
+   * of the binding, and fix cannot remove that import binding, so the
+   * removal would break that import. Counts exports, not files. Always
+   * present; defaults to 0. Does NOT change the exit code.
+   */
+  readonly skipped_kept_imports?: number;
   /**
    * The diagnostics that can withhold the entries with
    * `skip_reason: "low_confidence_incomplete_analysis"`, each with the

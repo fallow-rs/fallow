@@ -135,6 +135,7 @@ mod fix_shared_declaration_tests;
 mod fix_snapshot_tests;
 mod fix_sveltekit_virtual_module_tests;
 mod fix_tests;
+mod fix_unread_import_tests;
 mod flags_tests;
 mod gate_outcome_tests;
 mod gate_severity_tests;

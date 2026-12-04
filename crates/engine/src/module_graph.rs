@@ -247,6 +247,62 @@ pub fn named_re_exports(graph: &RetainedModuleGraph) -> Vec<NamedReExport> {
         .collect()
 }
 
+/// One import binding of a named or default export, such as
+/// `import { a as b } from './mod'` or `import b from './mod'`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedImport {
+    /// Absolute path of the module that holds the import.
+    pub path: PathBuf,
+    /// Absolute path of the module that the import reads from.
+    pub source_path: PathBuf,
+    /// The export name that the import reads (`a`, or `default`).
+    pub imported_name: String,
+    /// The local binding name (`b` in the examples).
+    pub local_name: String,
+}
+
+/// Return the named and default import bindings that read from one of
+/// `targets`, also the bindings that the importer never reads.
+///
+/// Namespace and side-effect imports name no single export, so they are not
+/// in the result.
+#[must_use]
+pub fn named_imports_of(
+    graph: &RetainedModuleGraph,
+    targets: &FxHashSet<&Path>,
+) -> Vec<NamedImport> {
+    let graph = graph.as_graph();
+    graph
+        .modules()
+        .iter()
+        .filter(|node| targets.contains(node.path.as_path()))
+        .flat_map(|target| {
+            graph
+                .direct_importer_summaries(target.file_id)
+                .into_iter()
+                .filter_map(|summary| {
+                    let importer = graph.module(summary.source)?;
+                    Some((importer.path.clone(), summary.symbols))
+                })
+                .flat_map(move |(importer, symbols)| {
+                    symbols
+                        .into_iter()
+                        .filter(|symbol| {
+                            !symbol.local.is_empty()
+                                && symbol.imported != "*"
+                                && symbol.imported != "side-effect"
+                        })
+                        .map(move |symbol| NamedImport {
+                            path: importer.clone(),
+                            source_path: target.path.clone(),
+                            imported_name: symbol.imported,
+                            local_name: symbol.local,
+                        })
+                })
+        })
+        .collect()
+}
+
 /// Engine-owned importer details for one file that directly imports a target module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectImporterSummary {
