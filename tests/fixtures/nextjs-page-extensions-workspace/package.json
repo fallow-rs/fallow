@@ -1,0 +1,9 @@
+{
+  "name": "nextjs-page-extensions-workspace",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "dependencies": {
+    "next": "14.2.0",
+    "react": "18.2.0"
+  }
+}

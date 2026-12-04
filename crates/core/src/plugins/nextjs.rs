@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use super::config_parser;
-use super::{Plugin, PluginResult};
+use super::{Plugin, PluginResult, UsedExportRule};
 
 const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
 
@@ -176,6 +176,85 @@ const PAGE_EXTENSION_BASE_PATTERNS: &[&str] = &[
     "src/instrumentation-client",
 ];
 
+/// The used-export rules that follow `pageExtensions`, as base patterns without
+/// an extension. Each base also applies below `src/`.
+const PAGE_EXTENSION_USED_EXPORTS: &[(&str, &[&str])] = &[
+    ("app/**/page", PAGE_EXPORTS),
+    ("app/**/layout", LAYOUT_EXPORTS),
+    ("app/**/loading", DEFAULT_ONLY_EXPORTS),
+    ("app/**/error", DEFAULT_ONLY_EXPORTS),
+    ("app/**/not-found", FALLBACK_EXPORTS),
+    ("app/**/template", DEFAULT_ONLY_EXPORTS),
+    ("app/**/default", FALLBACK_EXPORTS),
+    ("app/**/route", ROUTE_EXPORTS),
+    ("app/**/global-error", DEFAULT_ONLY_EXPORTS),
+    ("app/**/forbidden", FALLBACK_EXPORTS),
+    ("app/**/unauthorized", FALLBACK_EXPORTS),
+    ("app/global-not-found", FALLBACK_EXPORTS),
+    ("app/**/icon", ICON_EXPORTS),
+    ("app/**/apple-icon", ICON_EXPORTS),
+    ("app/**/opengraph-image", OG_IMAGE_EXPORTS),
+    ("app/**/twitter-image", OG_IMAGE_EXPORTS),
+    ("app/**/manifest", MANIFEST_EXPORTS),
+    ("app/**/sitemap", SITEMAP_EXPORTS),
+    ("app/**/robots", ROBOTS_EXPORTS),
+    ("pages/**/*", PAGES_ROUTER_EXPORTS),
+    ("pages/_app", PAGES_APP_EXPORTS),
+    ("pages/api/**/*", PAGES_API_EXPORTS),
+    ("middleware", MIDDLEWARE_EXPORTS),
+    ("proxy", PROXY_EXPORTS),
+    ("instrumentation", INSTRUMENTATION_EXPORTS),
+    ("instrumentation-client", INSTRUMENTATION_CLIENT_EXPORTS),
+];
+
+/// `@next/mdx` finds `mdx-components` with fixed extensions, so these rules
+/// stay when a config replaces the static rules.
+const MDX_COMPONENTS_PATTERNS: &[&str] = &[
+    "mdx-components.{ts,tsx,js,jsx}",
+    "src/mdx-components.{ts,tsx,js,jsx}",
+];
+
+fn page_extension_used_export_rules(scope: &str, ext_str: &str) -> Vec<UsedExportRule> {
+    let mut rules: Vec<UsedExportRule> = ["", "src/"]
+        .iter()
+        .flat_map(|src| {
+            PAGE_EXTENSION_USED_EXPORTS
+                .iter()
+                .map(move |(base, exports)| {
+                    UsedExportRule::new(
+                        format!("{scope}{src}{base}.{{{ext_str}}}"),
+                        exports.iter().copied(),
+                    )
+                })
+        })
+        .collect();
+    rules.extend(MDX_COMPONENTS_PATTERNS.iter().map(|pattern| {
+        UsedExportRule::new(
+            format!("{scope}{pattern}"),
+            MDX_COMPONENT_EXPORTS.iter().copied(),
+        )
+    }));
+    rules
+}
+
+/// The glob prefix of the config directory relative to `root`: empty for a
+/// config at the root, `apps/web/` for a nested config. `None` when the
+/// config is outside `root`.
+fn config_dir_scope(config_path: &std::path::Path, root: &std::path::Path) -> Option<String> {
+    let dir = config_path.parent()?;
+    let dir = if dir.is_absolute() {
+        dir.strip_prefix(root).ok()?
+    } else {
+        dir
+    };
+    let mut scope = String::new();
+    for component in dir.components() {
+        scope.push_str(&globset::escape(&component.as_os_str().to_string_lossy()));
+        scope.push('/');
+    }
+    Some(scope)
+}
+
 define_plugin!(
     struct NextJsPlugin => "nextjs",
     enablers: &["next"],
@@ -315,14 +394,34 @@ define_plugin!(
             result.referenced_dependencies.push(dep);
         }
 
-        let page_extensions =
-            config_parser::extract_config_string_array(source, config_path, &["pageExtensions"]);
+        // A fully static list replaces the default route patterns. A list with
+        // a spread or a computed element only adds the extensions it shows,
+        // because the hidden extensions can include the defaults.
+        let static_extensions = config_parser::string_values::extract_config_static_string_array(
+            source,
+            config_path,
+            &["pageExtensions"],
+        )
+        .filter(|extensions| !extensions.is_empty());
+        let replaces_defaults = static_extensions.is_some();
+        let page_extensions = static_extensions.unwrap_or_else(|| {
+            config_parser::extract_config_string_array(source, config_path, &["pageExtensions"])
+        });
         if !page_extensions.is_empty() {
+            // The root run also reads the next.config of a nested app. Its
+            // patterns then apply below its own directory, and they must not
+            // replace the defaults of the root app.
+            let Some(scope) = config_dir_scope(config_path, root) else {
+                return result;
+            };
             let ext_str = page_extensions.join(",");
             for base in PAGE_EXTENSION_BASE_PATTERNS {
-                result.push_entry_pattern(format!("{base}.{{{ext_str}}}"));
+                result.push_entry_pattern(format!("{scope}{base}.{{{ext_str}}}"));
             }
-            result.replace_entry_patterns = true;
+            result.used_exports = page_extension_used_export_rules(&scope, &ext_str);
+            let replaces_defaults = replaces_defaults && scope.is_empty();
+            result.replace_entry_patterns = replaces_defaults;
+            result.replace_used_export_rules = replaces_defaults;
             result.accumulate_config_entry_patterns = true;
         }
 
@@ -738,6 +837,119 @@ mod tests {
                 .iter()
                 .any(|p| p.pattern == "app/**/opengraph-image.{page.tsx,mdx}"),
             "metadata routes should use the custom extensions: {:?}",
+            result.entry_patterns
+        );
+        assert!(result.replace_used_export_rules);
+        for (pattern, export) in [
+            ("pages/**/*.{page.tsx,mdx}", "getStaticProps"),
+            ("src/app/**/page.{page.tsx,mdx}", "generateMetadata"),
+            ("middleware.{page.tsx,mdx}", "middleware"),
+            ("mdx-components.{ts,tsx,js,jsx}", "useMDXComponents"),
+        ] {
+            assert!(
+                result
+                    .used_exports
+                    .iter()
+                    .any(|rule| rule.path.pattern == pattern
+                        && rule.exports.iter().any(|e| e == export)),
+                "used exports should credit {export} in {pattern}: {:?}",
+                result.used_exports
+            );
+        }
+    }
+
+    /// A spread or a computed element hides part of the extension list. The
+    /// static defaults must stay, or every route with a hidden extension
+    /// becomes an unused file.
+    #[test]
+    fn resolve_config_partial_page_extensions_keep_static_defaults() {
+        for page_extensions in [
+            r#"[...defaultExtensions, "mdx"]"#,
+            r#"["mdx", EXTRA_EXTENSION]"#,
+            r#"["mdx", `${prefix}.tsx`]"#,
+        ] {
+            let source = format!(
+                "const defaultExtensions = [\"tsx\", \"ts\"];\n\
+                 export default {{ pageExtensions: {page_extensions} }};"
+            );
+            let plugin = NextJsPlugin;
+            let result =
+                plugin.resolve_config(Path::new("next.config.ts"), &source, Path::new("/project"));
+            assert!(
+                !result.replace_entry_patterns,
+                "a partial list must not replace the defaults: {page_extensions}"
+            );
+            // A later replacing config keeps only the patterns of earlier
+            // configs that were recorded as config patterns.
+            assert!(
+                result.accumulate_config_entry_patterns,
+                "a partial list must record its patterns: {page_extensions}"
+            );
+            assert!(
+                result
+                    .entry_patterns
+                    .iter()
+                    .any(|p| p.pattern == "app/**/page.{mdx}"),
+                "the readable extensions still add patterns: {page_extensions}: {:?}",
+                result.entry_patterns
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_config_nested_page_extensions_scope_patterns_and_keep_defaults() {
+        let source = r#"export default { pageExtensions: ["page.tsx"] };"#;
+        let plugin = NextJsPlugin;
+        let result = plugin.resolve_config(
+            Path::new("/project/apps/web/next.config.ts"),
+            source,
+            Path::new("/project"),
+        );
+        assert!(!result.replace_entry_patterns);
+        assert!(!result.replace_used_export_rules);
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|p| p.pattern == "apps/web/pages/**/*.{page.tsx}"),
+            "entry patterns should apply below the config directory: {:?}",
+            result.entry_patterns
+        );
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .all(|p| p.pattern.starts_with("apps/web/")),
+            "no pattern should apply to the root app: {:?}",
+            result.entry_patterns
+        );
+        assert!(
+            result
+                .used_exports
+                .iter()
+                .all(|rule| rule.path.pattern.starts_with("apps/web/")),
+            "no used-export rule should apply to the root app: {:?}",
+            result.used_exports
+        );
+    }
+
+    #[test]
+    fn resolve_config_page_extensions_with_type_assertion_replace_defaults() {
+        let source = r#"
+            export default {
+                pageExtensions: ["page.tsx"] as const
+            };
+        "#;
+        let plugin = NextJsPlugin;
+        let result =
+            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+        assert!(result.replace_entry_patterns);
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|p| p.pattern == "pages/**/*.{page.tsx}"),
+            "entry patterns should use the asserted extensions: {:?}",
             result.entry_patterns
         );
     }
