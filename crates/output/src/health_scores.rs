@@ -562,6 +562,16 @@ impl ComplexityViolation {
         self.effective_severity != Some(fallow_types::output_dead_code::EffectiveSeverity::Warn)
     }
 
+    /// Whether the CRAP score of the finding comes from estimated coverage,
+    /// not from a measured coverage map (`--coverage` or runtime coverage).
+    #[must_use]
+    pub const fn crap_is_estimated(&self) -> bool {
+        matches!(
+            self.coverage_source,
+            Some(CoverageSource::Estimated | CoverageSource::EstimatedComponentInherited)
+        )
+    }
+
     /// Ceilings this finding was actually evaluated against: the per-file
     /// `thresholdOverrides` result when an override matched, otherwise the
     /// run's global summary ceilings.

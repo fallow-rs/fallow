@@ -574,10 +574,11 @@ fn health_complexity_sarif_message(
         | ExceededThreshold::CognitiveCrap
         | ExceededThreshold::All => {
             let crap = finding.crap.unwrap_or(0.0);
-            let coverage = finding
-                .coverage_pct
-                .map(|pct| format!(", coverage {pct:.0}%"))
-                .unwrap_or_default();
+            let coverage = match finding.coverage_pct {
+                Some(pct) => format!(", coverage {pct:.0}%"),
+                None if finding.crap_is_estimated() => ", estimated coverage".to_string(),
+                None => String::new(),
+            };
             (
                 "fallow/high-crap-score",
                 format!(
@@ -1136,6 +1137,26 @@ mod tests {
         );
         assert_eq!(crap_rule, "fallow/high-crap-score");
         assert!(crap_message.contains("threshold: 500.0"), "{crap_message}");
+    }
+
+    #[test]
+    fn sarif_crap_message_marks_estimated_coverage() {
+        let report = HealthReport::default();
+        let mut finding = sarif_message_violation(ExceededThreshold::Crap, None);
+        finding.coverage_source = Some(crate::CoverageSource::Estimated);
+        let (_, estimated) = health_complexity_sarif_message(&finding, &report);
+        assert!(
+            estimated.ends_with("cyclomatic 25, estimated coverage)"),
+            "{estimated}"
+        );
+
+        finding.coverage_source = Some(crate::CoverageSource::Istanbul);
+        finding.coverage_pct = Some(40.0);
+        let (_, measured) = health_complexity_sarif_message(&finding, &report);
+        assert!(
+            measured.ends_with("cyclomatic 25, coverage 40%)"),
+            "{measured}"
+        );
     }
 
     fn shallow_report(anchor: &str) -> HealthReport {

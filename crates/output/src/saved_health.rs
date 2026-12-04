@@ -48,6 +48,10 @@ struct SavedHealthFinding {
     crap: Option<f64>,
     #[serde(default)]
     coverage_pct: Option<f64>,
+    /// Provenance of the coverage behind `crap`. The SARIF and CodeClimate
+    /// messages mark a score from estimated coverage.
+    #[serde(default)]
+    coverage_source: Option<crate::CoverageSource>,
     #[serde(default)]
     introduced: Option<bool>,
     /// Audit class and grown metrics, so a `report --from` re-render keeps
@@ -272,7 +276,7 @@ impl From<SavedHealthFinding> for HealthFinding {
                 mutation: None,
                 coverage_pct: saved.coverage_pct,
                 coverage_tier: None,
-                coverage_source: None,
+                coverage_source: saved.coverage_source,
                 inherited_from: None,
                 component_rollup: None,
                 contributions: Vec::new(),
@@ -516,5 +520,18 @@ mod tests {
             thresholds.max_unit_size,
             crate::health_scores::DEFAULT_MAX_UNIT_SIZE
         );
+    }
+
+    /// A `report --from` re-render marks an estimated CRAP score in SARIF and
+    /// CodeClimate the same way as a direct render.
+    #[test]
+    fn saved_findings_keep_their_coverage_source() {
+        let report =
+            health_report_from_saved_value(&envelope(r#", "coverage_source": "estimated""#))
+                .expect("saved envelope rehydrates");
+        assert!(report.findings[0].crap_is_estimated());
+
+        let old = health_report_from_saved_value(&envelope("")).expect("saved envelope rehydrates");
+        assert!(!old.findings[0].crap_is_estimated());
     }
 }

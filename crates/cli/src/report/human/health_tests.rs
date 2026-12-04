@@ -3153,6 +3153,53 @@ fn rollup_breakdown_renders_workspace_relative_template_path() {
     );
 }
 
+fn crap_only_report(
+    root: &std::path::Path,
+    source: fallow_output::CoverageSource,
+    coverage_pct: Option<f64>,
+) -> fallow_output::HealthReport {
+    fallow_output::HealthReport {
+        findings: vec![
+            fallow_output::ComplexityViolation {
+                path: root.join("src/reducer.ts"),
+                name: "reduce".to_string(),
+                line: 1,
+                cyclomatic: 8,
+                cognitive: 1,
+                exceeded: fallow_output::ExceededThreshold::Crap,
+                crap: Some(72.0),
+                coverage_pct,
+                coverage_source: Some(source),
+                ..Default::default()
+            }
+            .into(),
+        ],
+        summary: fallow_output::HealthSummary {
+            files_analyzed: 1,
+            functions_analyzed: 1,
+            functions_above_threshold: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn crap_row_marks_estimated_coverage() {
+    let root = PathBuf::from("/project");
+    let report = crap_only_report(&root, fallow_output::CoverageSource::Estimated, None);
+    let text = plain(&build_health_human_lines(&report, &root));
+    assert!(
+        text.contains("72.0 ! CRAP  (estimated coverage)"),
+        "an estimated CRAP score must say so on its row: {text}"
+    );
+
+    let measured = crap_only_report(&root, fallow_output::CoverageSource::Istanbul, Some(10.0));
+    let text = plain(&build_health_human_lines(&measured, &root));
+    assert!(text.contains("72.0 ! CRAP  (10% tested)"), "{text}");
+    assert!(!text.contains("(estimated coverage)"), "{text}");
+}
+
 #[test]
 fn inherited_from_renders_workspace_relative_owner_path() {
     let root = PathBuf::from("/project");
@@ -3198,7 +3245,7 @@ fn inherited_from_renders_workspace_relative_owner_path() {
     let text = plain(&lines);
     assert!(
         text.contains(
-            "(inherited from apps/admin/src/app/auth/permissions/permissions.component.ts)"
+            "(estimated coverage, inherited from apps/admin/src/app/auth/permissions/permissions.component.ts)"
         ),
         "inherited-from suffix must use workspace-relative path: {text}"
     );

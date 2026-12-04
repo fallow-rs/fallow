@@ -3,6 +3,7 @@
 
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 
+use crate::report::colorize::Colorize;
 use crate::report::sink::outln;
 
 use super::AuditResult;
@@ -224,5 +225,86 @@ fn render_test_file_row(
             fallow_output::markdown_table_code_span(name),
         ),
         _ => format!("  {path}:{line} {name}  (test file: warn only, audit does not gate it)"),
+    }
+}
+
+/// Count line under the status line for the complexity findings that exceed
+/// the CRAP ceiling with estimated coverage. Prints nothing when no such
+/// finding exists.
+pub(super) fn print_estimated_crap_note(result: &AuditResult) {
+    let Some(ref health) = result.health else {
+        return;
+    };
+    if let Some(note) = estimated_crap_note(&health.report) {
+        eprintln!("  {}", note.dimmed());
+    }
+}
+
+fn estimated_crap_note(report: &fallow_output::HealthReport) -> Option<String> {
+    let count = report
+        .findings
+        .iter()
+        .filter(|finding| finding.exceeded.includes_crap() && finding.crap_is_estimated())
+        .count();
+    if count == 0 {
+        return None;
+    }
+    let (noun, verb) = if count == 1 {
+        ("finding", "uses")
+    } else {
+        ("findings", "use")
+    };
+    Some(format!(
+        "{count} CRAP {noun} {verb} estimated coverage; pass `--coverage <coverage-final.json>` for measured scores"
+    ))
+}
+
+#[cfg(test)]
+mod estimated_crap_note_tests {
+    use fallow_output::{
+        ComplexityViolation, CoverageSource, ExceededThreshold, HealthFinding, HealthReport,
+    };
+
+    use super::estimated_crap_note;
+
+    fn finding(exceeded: ExceededThreshold, source: CoverageSource) -> HealthFinding {
+        ComplexityViolation {
+            exceeded,
+            crap: Some(72.0),
+            coverage_source: Some(source),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    #[test]
+    fn counts_only_crap_findings_with_estimated_coverage() {
+        let report = HealthReport {
+            findings: vec![
+                finding(ExceededThreshold::Crap, CoverageSource::Estimated),
+                finding(
+                    ExceededThreshold::CyclomaticCrap,
+                    CoverageSource::EstimatedComponentInherited,
+                ),
+                finding(ExceededThreshold::Crap, CoverageSource::Istanbul),
+                finding(ExceededThreshold::Cyclomatic, CoverageSource::Estimated),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            estimated_crap_note(&report).as_deref(),
+            Some(
+                "2 CRAP findings use estimated coverage; pass `--coverage <coverage-final.json>` for measured scores"
+            )
+        );
+    }
+
+    #[test]
+    fn measured_coverage_prints_no_note() {
+        let report = HealthReport {
+            findings: vec![finding(ExceededThreshold::Crap, CoverageSource::Istanbul)],
+            ..Default::default()
+        };
+        assert_eq!(estimated_crap_note(&report), None);
     }
 }

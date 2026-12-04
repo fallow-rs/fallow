@@ -1,5 +1,9 @@
 //! Human-output notes that say where the CRAP scores of a health run come from.
 
+use std::path::Path;
+
+use crate::report::colorize::Colorize;
+
 pub(super) fn crap_coverage_note(report: &fallow_output::HealthReport) -> Option<String> {
     if !report.findings.iter().any(|finding| finding.crap.is_some()) {
         return None;
@@ -74,4 +78,43 @@ pub(super) fn file_scores_crap_note(report: &fallow_output::HealthReport) -> Str
     } else {
         "CRAP scores are a static estimate from export references (85% direct, 40% indirect, 0% untested). Pass `--coverage <coverage-final.json>` for measured scores.".to_string()
     }
+}
+
+/// Render the CRAP row.
+///
+/// The CRAP value is highlighted only when CRAP is one of the dimensions that
+/// produced the finding. A value that is always red makes a benign CRAP look
+/// identical to a breaching one and leaves the colour channel carrying no
+/// information (issue #2163).
+pub(super) fn finding_crap_line(
+    finding: &fallow_output::ComplexityViolation,
+    root: &Path,
+) -> Option<String> {
+    let crap = finding.crap?;
+    let breached = finding.exceeded.includes_crap();
+    let formatted = format!("{crap:>5.1}");
+    let crap_colored = if breached {
+        formatted.red().bold().to_string()
+    } else {
+        formatted.dimmed().to_string()
+    };
+    let coverage_suffix = if let Some(pct) = finding.coverage_pct {
+        format!("  ({pct:.0}% tested)")
+    } else if matches!(
+        finding.coverage_source,
+        Some(fallow_output::CoverageSource::EstimatedComponentInherited)
+    ) && let Some(ref owner) = finding.inherited_from
+    {
+        let owner_display = crate::report::format_display_path(owner, root);
+        format!("  (estimated coverage, inherited from {owner_display})")
+    } else if finding.crap_is_estimated() {
+        "  (estimated coverage)".to_string()
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "         {crap_colored}{} CRAP{}",
+        super::health::breach_marker(breached),
+        coverage_suffix.dimmed(),
+    ))
 }
