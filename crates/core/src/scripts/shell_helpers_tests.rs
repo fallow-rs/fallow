@@ -451,3 +451,35 @@ fn directory_change_that_leaves_and_reenters_the_project_is_unknown() {
         present.entry_files
     );
 }
+
+#[test]
+fn parameter_expansion_messages_in_helper_do_not_become_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "src/orphan.ts", "export const o = 1;\n");
+    write(
+        dir.path(),
+        "scripts/x.sh",
+        concat!(
+            "#!/bin/sh\n",
+            "repo=${REPO:?must be a/b}\n",
+            "repo=${REPO:?must be src/orphan.ts }\n",
+            "fallback=${A:-see src/orphan.ts}\n",
+            "assigned=${B:=use src/orphan.ts}\n",
+            "alt=${C:+with src/orphan.ts}\n",
+            "guarded=\"${D:?can't find src/orphan.ts}\"\n",
+            "chained=${E:?must be a && src/orphan.ts}\n",
+        ),
+    );
+    let result = analyze(dir.path(), "bash scripts/x.sh");
+    assert_eq!(
+        result.entry_files,
+        vec!["scripts/x.sh"],
+        "parameter expansion message leaked entries: {:?}",
+        result.entry_files
+    );
+    assert!(
+        result.used_packages.is_empty(),
+        "parameter expansion message leaked packages: {:?}",
+        result.used_packages
+    );
+}
