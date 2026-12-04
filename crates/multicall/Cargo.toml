@@ -24,5 +24,10 @@ fallow-lsp = { version = "3.53.0", path = "../lsp" }
 fallow-mcp = { version = "3.53.0", path = "../mcp" }
 mimalloc = { workspace = true }
 
+[dev-dependencies]
+# The editor parity test reads the JSON of the CLI and the server.
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
 [lints]
 workspace = true

@@ -20,6 +20,7 @@ node_modules/
 !tests/fixtures/peer-chain-through-root-peer/node_modules/
 !tests/fixtures/peer-chain-through-required-peer/node_modules/
 !tests/fixtures/peer-chain-through-unlisted-peer/node_modules/
+!tests/fixtures/derived-run-parity/node_modules/
 !tests/fixtures/peer-chain-through-workspace-peer/node_modules/
 !tests/fixtures/runtime-peer-classification/node_modules/
 !tests/fixtures/runtime-peer-workspace-classification/packages/app/node_modules/

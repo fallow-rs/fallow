@@ -1489,6 +1489,8 @@ dependencies = [
  "fallow-lsp",
  "fallow-mcp",
  "mimalloc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

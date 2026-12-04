@@ -33,6 +33,7 @@ mod audit_clone_added_tests;
 mod audit_clone_containment_tests;
 mod audit_clone_region_tests;
 mod audit_complexity_attribution_tests;
+mod audit_derived_run_tests;
 mod audit_diff_reader_tests;
 mod audit_diff_risk_tests;
 mod audit_fail_on_warnings_tests;
