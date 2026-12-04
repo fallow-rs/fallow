@@ -9026,8 +9026,10 @@ note?: (string | null)
 comment?: (string | null)
 }
 /**
- * A detected mirrored directory pattern: two directory prefixes that contain
- * identical files (e.g., `src/` and `deno/lib/`).
+ * A mirrored directory pair: two directories with at least 3 same-named
+ * files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
+ * A file counts when duplicated code covers at least 80% of its code lines
+ * in both directories. `fallow explain mirrored-directory` describes the check.
  */
 export interface MirroredDirectory {
 /**
@@ -9039,11 +9041,11 @@ dir_a: string
  */
 dir_b: string
 /**
- * Filenames shared between the two directories.
+ * Names of the files that are mostly copies in both directories.
  */
 shared_files: string[]
 /**
- * Total duplicated lines across all shared files.
+ * Total duplicated lines across the shared files.
  */
 total_lines: number
 }

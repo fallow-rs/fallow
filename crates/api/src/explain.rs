@@ -1217,6 +1217,9 @@ fn explain_with_labels(
     if matches!(issue_type, "shared-state" | "fallow/shared-state") {
         return Ok(crate::shared_state_explain::explain());
     }
+    if is_mirrored_directory_token(issue_type) {
+        return Ok(crate::mirrored_directory_explain::explain());
+    }
     let Some(rule) = rule_by_token(issue_type) else {
         return Err(unknown_explain_error(issue_type));
     };
@@ -1234,6 +1237,26 @@ fn explain_with_labels(
         how_to_fix: guide.how_to_fix.to_string(),
         docs: rule_docs_url(rule),
     })
+}
+
+/// Whether `token` names the mirrored directory pairs of `fallow dupes`, in
+/// the singular or plural, with or without the `fallow/` prefix, and with a
+/// hyphen, an underscore (the JSON field is `mirrored_directories`) or a space
+/// (the label `Mirrored directory`).
+fn is_mirrored_directory_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    let normalized = trimmed
+        .strip_prefix("fallow/")
+        .unwrap_or(trimmed)
+        .replace('_', "-")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "mirrored-directory" | "mirrored-directories"
+    )
 }
 
 /// Serialize standalone explain output using the programmatic API contract.
@@ -1290,6 +1313,7 @@ fn nearest_explain_token(issue_type: &str) -> Option<&'static str> {
         .replace('_', "-");
     let candidates: Vec<&'static str> = all_rules()
         .flat_map(|rule| [bare_rule_id(rule), rule.id])
+        .chain(["shared-state", "mirrored-directory"])
         .collect();
     fallow_config::levenshtein::closest_match(&normalized, candidates)
 }

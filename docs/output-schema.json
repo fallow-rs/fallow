@@ -3189,7 +3189,7 @@
           "items": {
             "$ref": "#/definitions/MirroredDirectory"
           },
-          "description": "Detected mirrored directory trees (directories with many identical files)."
+          "description": "Directory pairs whose same-named files are mostly copies."
         },
         "range_marker_problems": {
           "type": "array",
@@ -7297,11 +7297,11 @@
           "items": {
             "type": "string"
           },
-          "description": "Filenames shared between the two directories."
+          "description": "Names of the files that are mostly copies in both directories."
         },
         "total_lines": {
           "type": "integer",
-          "description": "Total duplicated lines across all shared files."
+          "description": "Total duplicated lines across the shared files."
         }
       },
       "required": [
@@ -7310,7 +7310,7 @@
         "shared_files",
         "total_lines"
       ],
-      "description": "A detected mirrored directory pattern: two directory prefixes that contain\nidentical files (e.g., `src/` and `deno/lib/`)."
+      "description": "A mirrored directory pair: two directories with at least 3 same-named\nfiles that are mostly copies of each other (e.g., `src/` and `deno/lib/`).\nA file counts when duplicated code covers at least 80% of its code lines\nin both directories. `fallow explain mirrored-directory` describes the check."
     },
     "VitalSignsCounts": {
       "type": "object",
