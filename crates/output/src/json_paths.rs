@@ -1,28 +1,64 @@
 //! Shared JSON path post-processing for output contracts.
 
+use memchr::memmem::Finder;
+
 /// Recursively strip a project-root prefix from all string values in a JSON
 /// tree.
 ///
 /// This keeps machine output relative to the analyzed root even when upstream
 /// analysis stages temporarily carry absolute paths.
 pub fn strip_root_prefix(value: &mut serde_json::Value, prefix: &str) {
+    strip_with(value, &RootPrefix::new(prefix));
+}
+
+/// A root prefix, prepared once for the walk of one JSON tree.
+///
+/// A report holds many strings that name no path, for example the source
+/// fragments of clone groups. The finder of the normalized prefix rejects
+/// such a string with one substring search and no allocation.
+struct RootPrefix<'a> {
+    raw: &'a str,
+    normalized: String,
+    finder: Finder<'static>,
+}
+
+impl<'a> RootPrefix<'a> {
+    fn new(raw: &'a str) -> Self {
+        let normalized = raw.replace('\\', "/");
+        let finder = Finder::new(normalized.as_bytes()).into_owned();
+        Self {
+            raw,
+            normalized,
+            finder,
+        }
+    }
+
+    /// The byte index of the first match at or after `from`.
+    fn find_from(&self, value: &str, from: usize) -> Option<usize> {
+        self.finder
+            .find(&value.as_bytes()[from..])
+            .map(|offset| from + offset)
+    }
+}
+
+fn strip_with(value: &mut serde_json::Value, prefix: &RootPrefix<'_>) {
     match value {
         serde_json::Value::String(s) => strip_root_prefix_from_string(s, prefix),
         serde_json::Value::Array(items) => {
             for item in items {
-                strip_root_prefix(item, prefix);
+                strip_with(item, prefix);
             }
         }
         serde_json::Value::Object(map) => {
             for (key, value) in map.iter_mut() {
                 if key == "shared_state" {
-                    crate::shared_state::normalize_paths(value, prefix);
+                    crate::shared_state::normalize_paths(value, prefix.raw);
                     continue;
                 }
                 if key == VERBATIM_KEY {
                     continue;
                 }
-                strip_root_prefix(value, prefix);
+                strip_with(value, prefix);
             }
         }
         _ => {}
@@ -38,19 +74,27 @@ pub fn strip_root_prefix(value: &mut serde_json::Value, prefix: &str) {
 /// make the wire sentence differ from the stderr line it mirrors.
 const VERBATIM_KEY: &str = "request_outcomes";
 
-fn strip_root_prefix_from_string(value: &mut String, prefix: &str) {
-    if let Some(rest) = value.strip_prefix(prefix) {
+fn strip_root_prefix_from_string(value: &mut String, prefix: &RootPrefix<'_>) {
+    if let Some(rest) = value.strip_prefix(prefix.raw) {
         *value = rest.to_string();
         return;
     }
 
     // A JSON path keeps the brackets of a route such as `app/[id]/page.tsx`,
     // so only the separators change here, not the URI escapes.
+    if !value.contains('\\') {
+        // The value is its own normalized form, so it needs no copy.
+        if let Some(rest) = value.strip_prefix(prefix.normalized.as_str()) {
+            *value = rest.to_string();
+        } else if let Some(stripped) = strip_embedded_root_prefixes(value, prefix) {
+            *value = stripped;
+        }
+        return;
+    }
     let normalized = value.replace('\\', "/");
-    let normalized_prefix = prefix.replace('\\', "/");
-    if let Some(rest) = normalized.strip_prefix(&normalized_prefix) {
+    if let Some(rest) = normalized.strip_prefix(prefix.normalized.as_str()) {
         *value = rest.to_string();
-    } else if let Some(stripped) = strip_embedded_root_prefixes(&normalized, &normalized_prefix) {
+    } else if let Some(stripped) = strip_embedded_root_prefixes(&normalized, prefix) {
         *value = stripped;
     }
 }
@@ -80,14 +124,14 @@ pub fn uri_to_path(uri: &str) -> String {
     uri.replace("%5B", "[").replace("%5D", "]")
 }
 
-fn strip_embedded_root_prefixes(value: &str, prefix: &str) -> Option<String> {
+fn strip_embedded_root_prefixes(value: &str, prefix: &RootPrefix<'_>) -> Option<String> {
+    let prefix_len = prefix.normalized.len();
+    let mut index = prefix.find_from(value, 0)?;
     let mut output = String::with_capacity(value.len());
     let mut changed = false;
     let mut last = 0;
-    let mut search_from = 0;
 
-    while let Some(offset) = value[search_from..].find(prefix) {
-        let index = search_from + offset;
+    loop {
         let can_strip = index > 0
             && value[..index]
                 .chars()
@@ -96,11 +140,14 @@ fn strip_embedded_root_prefixes(value: &str, prefix: &str) -> Option<String> {
 
         if can_strip {
             output.push_str(&value[last..index]);
-            last = index + prefix.len();
+            last = index + prefix_len;
             changed = true;
         }
 
-        search_from = index + prefix.len();
+        match prefix.find_from(value, index + prefix_len) {
+            Some(next) => index = next,
+            None => break,
+        }
     }
 
     if changed {
@@ -183,6 +230,33 @@ mod tests {
             entry["message"],
             "failed to write SARIF file '/project/out/results.sarif'"
         );
+    }
+
+    #[test]
+    fn strips_a_windows_root_from_a_forward_slash_path() {
+        let mut value = json!("C:/repo/src/index.ts");
+
+        strip_root_prefix(&mut value, "C:\\repo\\");
+
+        assert_eq!(value, json!("src/index.ts"));
+    }
+
+    #[test]
+    fn rewrites_embedded_windows_paths_with_forward_slashes() {
+        let mut value = json!("See C:\\repo\\src\\a.ts and C:\\repo\\b.ts");
+
+        strip_root_prefix(&mut value, "C:/repo/");
+
+        assert_eq!(value, json!("See src/a.ts and b.ts"));
+    }
+
+    #[test]
+    fn keeps_an_embedded_root_that_follows_no_boundary() {
+        let mut value = json!("x/project/src/a.ts, (/project/src/b.ts)");
+
+        strip_root_prefix(&mut value, "/project/");
+
+        assert_eq!(value, json!("x/project/src/a.ts, (src/b.ts)"));
     }
 
     #[test]
