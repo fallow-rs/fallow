@@ -2440,7 +2440,7 @@ that says why, when:
 - the plan has no covered mutant;
 - the runner is not Vitest;
 - `--no-cache` is set;
-- the run selects by reach (`--reach-selection`); the default is off;
+- `--kill-matrix-for` is set;
 - the dry-run cache already holds the facts of each test file of the plan.
 
 A fault of fallow never fails the tests or changes their result. At the end of the test run, the
