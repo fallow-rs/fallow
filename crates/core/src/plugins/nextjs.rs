@@ -119,6 +119,63 @@ const MANIFEST_EXPORTS: &[&str] = metadata_route_exports!("default");
 const SITEMAP_EXPORTS: &[&str] = metadata_route_exports!("default", "generateSitemaps");
 const ROBOTS_EXPORTS: &[&str] = metadata_route_exports!("default");
 
+const PAGE_EXTENSION_BASE_PATTERNS: &[&str] = &[
+    "app/**/page",
+    "app/**/layout",
+    "app/**/loading",
+    "app/**/error",
+    "app/**/not-found",
+    "app/**/template",
+    "app/**/default",
+    "app/**/route",
+    "app/**/global-error",
+    "app/**/forbidden",
+    "app/**/unauthorized",
+    "app/global-not-found",
+    "app/**/opengraph-image",
+    "app/**/twitter-image",
+    "app/**/icon",
+    "app/**/apple-icon",
+    "app/**/manifest",
+    "app/**/sitemap",
+    "app/**/robots",
+    "pages/**/*",
+    "pages/_app",
+    "pages/_document",
+    "pages/api/**/*",
+    "middleware",
+    "proxy",
+    "instrumentation",
+    "instrumentation-client",
+    "src/app/**/page",
+    "src/app/**/layout",
+    "src/app/**/loading",
+    "src/app/**/error",
+    "src/app/**/not-found",
+    "src/app/**/template",
+    "src/app/**/default",
+    "src/app/**/route",
+    "src/app/**/global-error",
+    "src/app/**/forbidden",
+    "src/app/**/unauthorized",
+    "src/app/global-not-found",
+    "src/app/**/opengraph-image",
+    "src/app/**/twitter-image",
+    "src/app/**/icon",
+    "src/app/**/apple-icon",
+    "src/app/**/manifest",
+    "src/app/**/sitemap",
+    "src/app/**/robots",
+    "src/pages/**/*",
+    "src/pages/_app",
+    "src/pages/_document",
+    "src/pages/api/**/*",
+    "src/middleware",
+    "src/proxy",
+    "src/instrumentation",
+    "src/instrumentation-client",
+];
+
 define_plugin!(
     struct NextJsPlugin => "nextjs",
     enablers: &["next"],
@@ -262,51 +319,11 @@ define_plugin!(
             config_parser::extract_config_string_array(source, config_path, &["pageExtensions"]);
         if !page_extensions.is_empty() {
             let ext_str = page_extensions.join(",");
-            let base_patterns = [
-                "app/**/page",
-                "app/**/layout",
-                "app/**/loading",
-                "app/**/error",
-                "app/**/not-found",
-                "app/**/template",
-                "app/**/default",
-                "app/**/route",
-                "app/**/global-error",
-                "app/**/forbidden",
-                "app/**/unauthorized",
-                "app/global-not-found",
-                "pages/**/*",
-                "pages/_app",
-                "pages/_document",
-                "pages/api/**/*",
-                "middleware",
-                "proxy",
-                "instrumentation",
-                "instrumentation-client",
-                "src/app/**/page",
-                "src/app/**/layout",
-                "src/app/**/loading",
-                "src/app/**/error",
-                "src/app/**/not-found",
-                "src/app/**/template",
-                "src/app/**/default",
-                "src/app/**/route",
-                "src/app/**/global-error",
-                "src/app/**/forbidden",
-                "src/app/**/unauthorized",
-                "src/app/global-not-found",
-                "src/pages/**/*",
-                "src/pages/_app",
-                "src/pages/_document",
-                "src/pages/api/**/*",
-                "src/middleware",
-                "src/proxy",
-                "src/instrumentation",
-                "src/instrumentation-client",
-            ];
-            for base in &base_patterns {
+            for base in PAGE_EXTENSION_BASE_PATTERNS {
                 result.push_entry_pattern(format!("{base}.{{{ext_str}}}"));
             }
+            result.replace_entry_patterns = true;
+            result.accumulate_config_entry_patterns = true;
         }
 
         let transpile_packages =
@@ -692,6 +709,36 @@ mod tests {
                 .iter()
                 .any(|p| p.starts_with("src/pages")),
             "should include src/pages variants"
+        );
+    }
+
+    #[test]
+    fn resolve_config_page_extensions_replace_static_defaults() {
+        let source = r#"
+            export default {
+                pageExtensions: ["page.tsx", "mdx"]
+            };
+        "#;
+        let plugin = NextJsPlugin;
+        let result =
+            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+        assert!(result.replace_entry_patterns);
+        assert!(result.accumulate_config_entry_patterns);
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|p| p.pattern == "pages/**/*.{page.tsx,mdx}"),
+            "entry patterns should use the custom extensions: {:?}",
+            result.entry_patterns
+        );
+        assert!(
+            result
+                .entry_patterns
+                .iter()
+                .any(|p| p.pattern == "app/**/opengraph-image.{page.tsx,mdx}"),
+            "metadata routes should use the custom extensions: {:?}",
+            result.entry_patterns
         );
     }
 

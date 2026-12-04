@@ -247,6 +247,41 @@ fn nextjs_config_referenced_dependencies_are_not_flagged_unused() {
 }
 
 #[test]
+fn nextjs_page_extensions_replace_default_route_patterns() {
+    let root = fixture_path("nextjs-page-extensions");
+    let config = create_config(root.clone());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    assert!(
+        unused_files.iter().any(|path| path == "pages/Unused.tsx"),
+        "a file without a configured page extension should not be a route, unused files: {unused_files:?}"
+    );
+    for path in [
+        "pages/index.page.tsx",
+        "pages/Header.tsx",
+        "app/docs/page.mdx",
+    ] {
+        assert!(
+            !unused_files.iter().any(|unused| unused == path),
+            "{path} should not be reported, unused files: {unused_files:?}"
+        );
+    }
+}
+
+#[test]
 fn issue_613_opennext_cloudflare_config_is_framework_used() {
     let root = fixture_path("issue-613-opennext-cloudflare");
     let config = create_config(root.clone());

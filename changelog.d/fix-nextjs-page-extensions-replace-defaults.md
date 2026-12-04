@@ -1,0 +1,3 @@
+### Fixed
+
+- **A custom Next.js `pageExtensions` now replaces the default route entry patterns.** With `pageExtensions: ["page.tsx"]`, Next.js routes only `*.page.tsx` files, but the plugin added the configured patterns next to the defaults, so every file under `pages/` and every `app/**/page.tsx` stayed an entry point and an unused colocated component was never reported. The entry patterns now come from the configured extensions only, and they include the metadata routes such as `opengraph-image` and `sitemap`. The next.config files of one project add their patterns together, as Jest and Playwright configs do.
