@@ -2,9 +2,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use fallow_config::{OutputFormat, ResolvedConfig};
-use fallow_engine::change_scope::{
-    ChangeScope, ChangeScopeOwner, ChangeScopeRequest, PackageBaselineCache,
-};
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
 use fallow_types::duplicates::{DefaultIgnoreSkips, DuplicationReport};
 
 use crate::baseline::{DuplicationBaselineData, filter_new_clone_groups};
@@ -451,27 +449,6 @@ fn resolve_change_scope(
     Ok(scope)
 }
 
-/// Resolve the change scope when the caller discovered the files. Workspaces
-/// are discovered only when the package map needs them and no earlier
-/// analysis of the run resolved it.
-fn resolve_change_scope_for_pre_discovered_files(
-    opts: &DupesOptions<'_>,
-    config: &ResolvedConfig,
-    request: ChangeScopeRequest<'_>,
-) -> Result<ChangeScope, ExitCode> {
-    let resolved_earlier = request.cache.is_some_and(PackageBaselineCache::is_resolved);
-    if !request.reads_package_baselines(config) || resolved_earlier {
-        return resolve_change_scope(opts, config, request, &[]);
-    }
-    let (workspaces, _) = fallow_engine::discover::discover_workspace_packages_for_config(
-        &config.root,
-        &config.ignore_patterns,
-        &config.workspace_patterns,
-    )
-    .map_err(|err| emit_input_error(&format!("Workspace discovery error: {err}"), opts.output))?;
-    resolve_change_scope(opts, config, request, &workspaces)
-}
-
 fn execute_dupes_inner(
     opts: &DupesOptions<'_>,
     pre_discovered: Option<Vec<fallow_types::discover::DiscoveredFile>>,
@@ -780,7 +757,10 @@ use fallow_engine::duplicates::apply_top;
 
 #[path = "dupes_analysis.rs"]
 mod analysis;
-use analysis::{run_duplication_analysis, run_duplication_analysis_with_session};
+use analysis::{
+    resolve_change_scope_for_pre_discovered_files, run_duplication_analysis,
+    run_duplication_analysis_with_session,
+};
 
 /// The presentation choices a mode hands the duplication renderer.
 ///

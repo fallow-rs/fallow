@@ -253,6 +253,9 @@ impl CheckSurface {
 /// architecture finding.
 pub const ARCHITECTURE_HINT: &str = "Tip: run `fallow architecture` for import cycles, boundaries and policy rules. A future major version removes them from `fallow dead-code`.";
 
+/// A file walk that one analysis of a run hands to the next analysis.
+pub type WalkedFilesSlot = std::sync::Mutex<Option<fallow_engine::resolved_run::WalkedFiles>>;
+
 pub struct CheckOptions<'a> {
     pub root: &'a std::path::Path,
     pub config_path: &'a Option<std::path::PathBuf>,
@@ -289,6 +292,10 @@ pub struct CheckOptions<'a> {
     pub production_override: Option<bool>,
     /// The dead-code analysis of the resolved run. `None` loads the config.
     pub run: Option<fallow_engine::resolved_run::Runnable<'a>>,
+    /// A file walk that an earlier analysis of the run made. The session of
+    /// this analysis takes it over in place of a second walk. `None`, or an
+    /// empty slot, walks the files.
+    pub walked_files: Option<&'a WalkedFilesSlot>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub group_by: Option<crate::GroupBy>,
@@ -566,9 +573,17 @@ fn run_check_analysis(
 ) -> Result<CheckAnalysisData, ExitCode> {
     // The command settings of a resolved run must leave its decided fields as
     // the resolver set them.
-    let session = match opts.run {
-        Some(runnable) => runnable.open_session_adjusted(|decided| *decided = config.clone()),
-        None => fallow_engine::session::AnalysisSession::from_resolved_config(config.clone()),
+    let walked = opts
+        .walked_files
+        .and_then(|slot| slot.lock().ok().and_then(|mut walked| walked.take()));
+    let session = match (opts.run, walked) {
+        (Some(runnable), Some(walked)) => {
+            runnable.open_session_adjusted_with_walk(|decided| *decided = config.clone(), walked)
+        }
+        (Some(runnable), None) => {
+            runnable.open_session_adjusted(|decided| *decided = config.clone())
+        }
+        (None, _) => fallow_engine::session::AnalysisSession::from_resolved_config(config.clone()),
     }
     .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))?;
     // Resolve the package map before the analysis, so a map that names no

@@ -510,3 +510,63 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
         }
     ));
 }
+
+/// Whether `files` lists the source file `name` under `src/`.
+fn lists_source(files: &[fallow_types::discover::DiscoveredFile], root: &Path, name: &str) -> bool {
+    let path = root.join("src").join(name);
+    files.iter().any(|file| file.path == path)
+}
+
+fn project_with_two_sources(config: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+    let (dir, root) = project(config);
+    std::fs::create_dir(root.join("src")).expect("src");
+    std::fs::write(root.join("src/kept.ts"), "export const kept = 1;\n").expect("kept.ts");
+    std::fs::write(root.join("src/gone.ts"), "export const gone = 1;\n").expect("gone.ts");
+    (dir, root)
+}
+
+#[test]
+fn a_session_in_the_same_production_mode_takes_over_the_walk() {
+    let (_dir, root) = project_with_two_sources(None);
+    let run = resolve(&combined(&root));
+    let walked = runnable(&run, PlannedAnalysis::Duplication).walk_files();
+    assert!(lists_source(walked.files(), &root, "gone.ts"));
+    std::fs::remove_file(root.join("src/gone.ts")).expect("remove gone.ts");
+
+    let session = runnable(&run, PlannedAnalysis::DeadCode)
+        .open_session_adjusted_with_walk(|config| config.show_cascade = true, walked)
+        .expect("the session opens");
+
+    assert!(
+        lists_source(session.files(), &root, "gone.ts"),
+        "the session uses the earlier walk, so it does not walk the files again"
+    );
+    assert!(lists_source(session.files(), &root, "kept.ts"));
+}
+
+#[test]
+fn a_session_in_another_production_mode_walks_the_files_itself() {
+    let (_dir, root) = project_with_two_sources(Some(SPLIT_CONFIG));
+    let run = resolve(&combined(&root));
+    let walked = runnable(&run, PlannedAnalysis::Duplication).walk_files();
+    std::fs::remove_file(root.join("src/gone.ts")).expect("remove gone.ts");
+
+    let session = runnable(&run, PlannedAnalysis::DeadCode)
+        .open_session_adjusted_with_walk(|config| config.show_cascade = true, walked)
+        .expect("the session opens");
+
+    assert!(!lists_source(session.files(), &root, "gone.ts"));
+    assert!(lists_source(session.files(), &root, "kept.ts"));
+}
+
+#[test]
+fn a_session_with_a_walk_refuses_a_changed_decided_field() {
+    let (_dir, root) = project_with_two_sources(None);
+    let run = resolve(&combined(&root));
+    let walked = runnable(&run, PlannedAnalysis::Duplication).walk_files();
+    assert!(
+        runnable(&run, PlannedAnalysis::DeadCode)
+            .open_session_adjusted_with_walk(|config| config.threads += 1, walked)
+            .is_err()
+    );
+}
