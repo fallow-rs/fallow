@@ -9,41 +9,39 @@ mod hook_runtime;
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HooksTargetArg {
-    /// Shell-level Git pre-commit hook under .git/hooks/ or .husky/.
+    /// Git pre-commit hook under `.git/hooks/` or `.husky/`.
     Git,
-    /// Agent-level Claude Code / Codex gate.
+    /// Commit gate for Claude Code and Codex.
     Agent,
 }
 
 #[derive(clap::Subcommand)]
 pub enum HooksCli {
-    /// Internal JSON bridge used by generated agent gates.
+    /// Internal JSON bridge used by generated commit gates.
     #[command(hide = true)]
     GateRuntime {
         #[arg(value_enum)]
         operation: hook_runtime::Operation,
     },
 
-    /// Show installed hook state for Git, Claude, and Codex surfaces.
+    /// Show installed hook status for Git, Claude Code, and Codex.
     Status,
 
     /// Install a fallow-managed hook.
     Install {
-        /// Hook surface to install.
+        /// Hook target to install.
         #[arg(long, value_enum, help_heading = "Scope")]
         target: HooksTargetArg,
 
-        /// Has no effect. The Git pre-commit hook runs `fallow audit
-        /// --staged`, which compares the staged changes with HEAD. Kept so
-        /// that existing install scripts still run.
+        /// No-op kept for existing install scripts. The Git pre-commit hook runs `fallow audit --staged`, comparing staged changes against `HEAD`.
         #[arg(long, hide = true, help_heading = "Scope")]
         branch: Option<String>,
 
-        /// Target a specific agent surface when --target agent is used.
+        /// With `--target agent`, install hooks only for the named coding agent.
         #[arg(long, value_enum, help_heading = "Scope")]
         agent: Option<setup_hooks::HookAgentArg>,
 
-        /// Print what would be written without touching the filesystem.
+        /// Print planned changes without writing files.
         #[arg(long, help_heading = "Run")]
         dry_run: bool,
 
@@ -51,53 +49,48 @@ pub enum HooksCli {
         #[arg(long, help_heading = "Run")]
         force: bool,
 
-        /// Write agent hooks to the user's home directory instead of the project root.
+        /// With `--target agent`, write hooks under `$HOME` instead of the project root.
         #[arg(long, help_heading = "Scope")]
         user: bool,
 
-        /// Append `.claude/` to the project's `.gitignore` for Claude agent hooks.
+        /// With `--target agent`, append `.claude/` to the project's `.gitignore` for Claude Code hooks.
         #[arg(long, help_heading = "Scope")]
         gitignore_claude: bool,
 
-        /// For `--target agent`: write strict mode into the gate script. The
-        /// gate then blocks a git commit or push when it cannot run the audit.
-        /// A reinstall without this flag keeps the value of the script.
+        /// With `--target agent`, enable strict mode in the commit gate script so it blocks `git commit` and `git push` if the audit cannot run. Reinstalling without this flag keeps the script's current setting.
         #[arg(long, help_heading = "Gates", conflicts_with = "no_strict")]
         strict: bool,
 
-        /// For `--target agent`: turn off the strict mode that `--strict`
-        /// wrote into the gate script.
+        /// With `--target agent`, disable strict mode in the commit gate script.
         #[arg(long, help_heading = "Gates")]
         no_strict: bool,
 
-        /// For `--target git`: run `fallow baselines prune` before the audit
-        /// and stage the pruned baseline files. The hook skips the prune when
-        /// the working tree has unstaged or untracked changes and for a commit
-        /// with paths. A failed prune never blocks the commit. The prune analyzes the whole project, so it adds
-        /// the time of a full run to each commit.
+        /// With `--target git`, run `fallow baselines prune` before the audit and stage any updated baseline files. A failed prune never blocks the commit, though pruning runs a full-project analysis on each commit.
+        ///
+        /// Skipped if the working tree has unstaged or untracked changes, or for partial commits with explicit paths.
         #[arg(long, help_heading = "Scope")]
         prune_baselines: bool,
     },
 
     /// Remove a fallow-managed hook.
     Uninstall {
-        /// Hook surface to remove.
+        /// Hook target to remove.
         #[arg(long, value_enum)]
         target: HooksTargetArg,
 
-        /// Target a specific agent surface when --target agent is used.
+        /// With `--target agent`, remove hooks only for the named coding agent.
         #[arg(long, value_enum)]
         agent: Option<setup_hooks::HookAgentArg>,
 
-        /// Print what would be removed without touching the filesystem.
+        /// Print what would be removed without deleting files.
         #[arg(long)]
         dry_run: bool,
 
-        /// Remove a user-edited hook script or Git hook instead of preserving it.
+        /// Remove user-edited hook scripts and Git hooks instead of keeping them.
         #[arg(long)]
         force: bool,
 
-        /// Remove agent hooks from the user's home directory instead of the project root.
+        /// With `--target agent`, remove hooks from `$HOME` instead of the project root.
         #[arg(long)]
         user: bool,
     },

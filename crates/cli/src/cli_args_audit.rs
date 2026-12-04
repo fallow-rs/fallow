@@ -12,11 +12,11 @@ pub enum AuditGateArg {
 /// CLI value of `--worsened`, mirroring `fallow_config::AuditWorsened`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum AuditWorsenedArg {
-    /// A worsened finding makes the verdict at least warn.
+    /// A worsened finding sets the verdict to at least warn.
     Warn,
-    /// A worsened finding counts like an introduced finding.
+    /// A worsened finding counts the same as an introduced finding.
     Error,
-    /// Only growth of an exceeded metric is worsened (warn).
+    /// Only growth in an already-exceeded metric counts as worsened (warn).
     Off,
 }
 
@@ -42,45 +42,44 @@ impl From<AuditGateArg> for fallow_config::AuditGate {
 /// The subcommands of `fallow audit-cache`.
 #[derive(clap::Subcommand)]
 pub enum AuditCacheCli {
-    /// Remove reusable audit caches owned by an explicit project root.
+    /// Remove reusable audit caches for a specific project root.
     ///
-    /// Deletes this project's cache entries unconditionally, warm or not. To
-    /// apply the age-based cleanup policy across every cache entry instead, use
+    /// Deletes this project's cache entries unconditionally. To apply the
+    /// age-based cleanup policy across all cache entries instead, run
     /// `fallow audit-cache prune`.
     Remove {
-        /// Print what would be removed without touching the filesystem.
+        /// Print what would be removed without modifying the filesystem.
         #[arg(long)]
         dry_run: bool,
 
-        /// Confirm removal in non-interactive environments.
+        /// Skip the confirmation prompt in non-interactive environments.
         #[arg(long, alias = "force")]
         yes: bool,
     },
 
-    /// Apply the audit cache cleanup policy and report every entry.
+    /// Apply the audit cache cleanup policy and report each entry.
     ///
-    /// Runs the same reclaim policy every `fallow audit` run already applies
-    /// silently: cleanup of orphaned marker files, age-based reclaim under the
-    /// resolved threshold, and cross-repo reclaim of abandoned entries whose
-    /// recorded owner root no longer exists. It also bounds the base-snapshot
-    /// files in the project cache directory (`pass: "snapshot"`): files older
-    /// than the threshold go, and only the newest 32 stay. Entries owned by
-    /// other live projects are never touched. Use `--dry-run` to preview every decision
-    /// the policy would take without touching the filesystem. `--root` is
-    /// optional and defaults to the current directory. Reported sizes come
-    /// from a full recursive walk of each cache entry, which can take a few
-    /// seconds on large caches. To delete one project's caches
-    /// unconditionally, use `fallow audit-cache remove --root <path> --yes`.
+    /// Runs the same cleanup policy that `fallow audit` applies automatically:
+    /// removes orphaned marker files, reclaims entries older than the age
+    /// threshold, and removes abandoned entries whose owner project directory
+    /// is gone. Also trims base-snapshot files in the project cache directory
+    /// (`pass: "snapshot"`), removing files older than the threshold and
+    /// keeping at most the 32 newest. Entries owned by other existing projects
+    /// are untouched. Pass `--dry-run` to preview every decision without
+    /// modifying the filesystem. `--root` defaults to the current directory.
+    /// Reported sizes come from a recursive directory walk, which can take a
+    /// few seconds on large caches. To delete a single project's caches
+    /// unconditionally, run `fallow audit-cache remove --root <path> --yes`.
     Prune {
-        /// Preview decisions without touching the filesystem.
+        /// Preview cleanup decisions without modifying the filesystem.
         #[arg(long)]
         dry_run: bool,
 
-        /// Age threshold in days for this invocation. Overrides
-        /// FALLOW_AUDIT_CACHE_MAX_AGE_DAYS and the `audit.cacheMaxAgeDays`
-        /// config field (default 30). `0` disables age-based reclaim but
-        /// still reclaims orphaned marker files and entries whose recorded owner
-        /// root is gone; unconditional deletion of one project's caches is
+        /// Maximum cache age in days (default: 30). Overrides
+        /// `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` and `audit.cacheMaxAgeDays` in the
+        /// config file. Pass `0` to disable age-based cleanup while still
+        /// removing orphaned markers and entries for deleted projects; to delete
+        /// one project's caches unconditionally, run
         /// `fallow audit-cache remove --root <path> --yes`.
         #[arg(long, value_name = "N")]
         max_age_days: Option<u32>,
@@ -91,20 +90,20 @@ pub enum AuditCacheCli {
 /// pre-commit hook, sets.
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct AuditGateRunArgs {
-    /// Internal marker identifying a gate run (e.g. `pre-commit`), set by
-    /// the generated git hook so Fallow Impact can record a containment
-    /// event when the gate blocks then clears. Hidden; never changes the
-    /// verdict, exit code, or output.
+    /// Internal marker identifying a gate run (such as `pre-commit`), set by
+    /// the generated Git hook so Fallow Impact can record a containment event
+    /// when the gate blocks then clears. Hidden; never changes the verdict,
+    /// exit code, or output.
     #[arg(long, value_name = "MARKER", hide = true)]
     pub gate_marker: Option<String>,
 
-    /// Audit the staged index instead of the working tree. The changed
-    /// files are the staged changes against HEAD (`git diff --cached`),
-    /// and the analysis reads every file from the index, so unstaged
-    /// edits and untracked files do not affect the verdict. A file that
-    /// is staged and then deleted from the working tree is still audited.
-    /// The base is HEAD, so `--base` and `--changed-since` are rejected.
-    /// The generated pre-commit hook uses this flag.
+    /// Audit staged changes in the git index instead of the working tree.
+    /// Compares staged files against `HEAD` (`git diff --cached`) and reads
+    /// file contents from the index, so unstaged edits and untracked files do
+    /// not affect the verdict. A file that was staged and then deleted from
+    /// the working tree is still audited. Because the base is always `HEAD`,
+    /// `--base` and `--changed-since` are rejected. Used by the generated Git
+    /// pre-commit hook.
     #[arg(long, help_heading = "Scope")]
     pub staged: bool,
 }

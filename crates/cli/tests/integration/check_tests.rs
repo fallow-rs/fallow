@@ -1373,11 +1373,11 @@ fn dead_code_help_names_every_unused_deps_kind() {
         .split_once("--unused-types")
         .expect("help should list --unused-types after --unused-deps");
     assert!(
-        flag_help.contains("unused dependencies, dev dependencies and optional dependencies"),
+        flag_help.contains("unused, dev, optional,"),
         "help should name the three unused kinds: {flag_help}"
     );
     assert!(
-        flag_help.contains("type-only, test-only and dev-in-production dependencies"),
+        flag_help.contains("type-only, test-only, and dev-in-production dependencies"),
         "help should name the three kinds of used packages: {flag_help}"
     );
 }

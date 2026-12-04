@@ -199,14 +199,16 @@ fn human_explain_adds_inline_descriptions_for_analysis_commands() {
     assert!(
         check
             .stdout
-            .contains("Description: Named exports that are never imported"),
+            .contains("Description: Named exports that no other module in the project imports"),
         "check --explain should describe dead-code sections, stdout:\n{}",
         check.stdout
     );
 
     let dupes = run_fallow("dupes", "duplicate-code", &["--quiet", "--explain"]);
     assert!(
-        dupes.stdout.contains("Description: A block of code"),
+        dupes
+            .stdout
+            .contains("Description: A code block that appears in two or more locations"),
         "dupes --explain should describe duplicate sections, stdout:\n{}",
         dupes.stdout
     );
@@ -215,7 +217,7 @@ fn human_explain_adds_inline_descriptions_for_analysis_commands() {
     assert!(
         health
             .stdout
-            .contains("Description: Function exceeds both cyclomatic and cognitive"),
+            .contains("Description: A function exceeds both the cyclomatic and cognitive"),
         "health --explain should describe health sections, stdout:\n{}",
         health.stdout
     );
@@ -349,7 +351,7 @@ fn combined_human_explain_renders_inline_descriptions() {
     assert!(
         combined
             .stdout
-            .contains("Description: Named exports that are never imported"),
+            .contains("Description: Named exports that no other module in the project imports"),
         "combined --explain should render dead-code descriptions inline, stdout:\n{}",
         combined.stdout
     );
@@ -365,7 +367,7 @@ fn check_grouped_human_explain_renders_inline_descriptions() {
     assert!(
         output
             .stdout
-            .contains("Description: Named exports that are never imported"),
+            .contains("Description: Named exports that no other module in the project imports"),
         "check --group-by --explain should render dead-code descriptions inline, stdout:\n{}",
         output.stdout
     );

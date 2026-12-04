@@ -127,14 +127,14 @@ pub const RUNTIME_COVERAGE_LICENSE_NOTE: &str = "A single local runtime-coverage
 /// Free/paid nuance for the cloud runtime-coverage pull. Distinct from
 /// [`RUNTIME_COVERAGE_LICENSE_NOTE`]: nothing local gates this one, the fallow
 /// cloud account behind the API key does.
-pub const CLOUD_RUNTIME_COVERAGE_LICENSE_NOTE: &str = "Reading runtime coverage from Fallow Cloud needs a FALLOW_API_KEY for an org on the Team tier; the cloud refuses the request otherwise. No local license is involved.";
+pub const CLOUD_RUNTIME_COVERAGE_LICENSE_NOTE: &str = "Reading runtime coverage from Fallow Cloud requires a FALLOW_API_KEY for a Team-tier organization. No local license is needed.";
 
 /// All tools exposed by the fallow MCP server, in registration order.
 pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "code_execute",
         kind: "composition",
-        description: "Run a bounded read-only JavaScript snippet that composes fallow's analysis tools inside a sandbox (Code Mode meta-tool, not a plain analysis call)",
+        description: "Run a bounded, read-only JavaScript snippet inside a sandbox to compose fallow's analysis tools (Code Mode meta-tool)",
         cli_command: None,
         key_params: &["code", "timeout_ms", "max_output_bytes"],
         license: McpToolLicense::Free,
@@ -165,7 +165,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "check_changed",
         kind: "analysis",
-        description: "Incremental dead-code analysis scoped to files changed since a git ref (ideal for PR review); findings keep their finding_id",
+        description: "Dead-code analysis scoped to files changed since a git ref; findings include their stable finding_id",
         cli_command: Some("fallow dead-code --changed-since <ref> --format json --quiet"),
         key_params: &["since", "baseline", "fail_on_regression"],
         license: McpToolLicense::Free,
@@ -177,7 +177,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "check_architecture",
         kind: "analysis",
-        description: "Architecture check: import cycles, boundary violations, and rule-pack policy violations in the `architecture` envelope, each with a stable finding_id",
+        description: "Architecture check: import cycles, boundary violations, and rule-pack policy violations under the architecture field, each with a stable finding_id",
         cli_command: Some("fallow architecture --format json --quiet"),
         key_params: &[
             "cycles",
@@ -196,7 +196,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "security_candidates",
         kind: "analysis",
-        description: "Unverified local security candidates (tainted sinks) for downstream agent verification",
+        description: "Find unverified local security candidates (tainted sinks) for follow-up review",
         cli_command: Some("fallow security --format json --quiet"),
         key_params: &["gate", "surface", "changed_since", "paths"],
         license: McpToolLicense::Free,
@@ -208,7 +208,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "find_similar_code",
         kind: "analysis",
-        description: "Find unverified semantically similar function candidates with the exact pinned local model",
+        description: "Find unverified semantically similar function candidates using the pinned local model",
         cli_command: Some("fallow similar-code --format json --quiet"),
         key_params: &["threshold", "min_lines", "top", "changed_since", "paths"],
         license: McpToolLicense::Free,
@@ -220,7 +220,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "inspect_similar_code",
         kind: "trace",
-        description: "Inspect one exact candidate snapshot without rerunning retrieval or global ranking",
+        description: "Inspect a saved similar-code candidate snapshot without rerunning retrieval or global ranking",
         cli_command: Some(
             "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet",
         ),
@@ -234,7 +234,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "mutation_plan",
         kind: "analysis",
-        description: "Static mutation plan for changed code: mutant ids, operators, dispositions, and static test files; runs no tests",
+        description: "Build a static mutation plan for changed code (mutant IDs, operators, dispositions, and static test files) without running tests",
         cli_command: Some("fallow mutation --plan --format json --quiet"),
         key_params: &[
             "changed_since",
@@ -254,7 +254,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "mutation_inspect",
         kind: "trace",
-        description: "Inspect one mutant of a saved mutation report (default: the last run report), with a stale status when its source changed; runs no tests",
+        description: "Inspect a mutant from a saved mutation report (defaults to the last run report), flagging it as stale if its source changed; runs no tests",
         cli_command: Some(
             "fallow mutation inspect <mutant-id> [--report <report.json>] --format json --quiet",
         ),
@@ -268,7 +268,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "mutation_tasks",
         kind: "trace",
-        description: "The open tasks of a saved mutation report (default: the last run report) as one batch: each survived or uncovered mutant with its source lines before and after the change; runs no tests",
+        description: "List all open tasks from a saved mutation report (defaults to the last run report): every survived or uncovered mutant with before-and-after source lines; runs no tests",
         cli_command: Some("fallow mutation tasks [--report <report.json>] --format json --quiet"),
         key_params: &["report"],
         license: McpToolLicense::Free,
@@ -280,7 +280,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "inspect_target",
         kind: "analysis",
-        description: "One evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates",
+        description: "Return a combined evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates",
         cli_command: Some("fallow inspect --format json --quiet"),
         key_params: &["target", "production", "include_churn", "cloud"],
         license: McpToolLicense::Free,
@@ -292,7 +292,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "guard",
         kind: "introspection",
-        description: "Report the architecture rules that apply to given files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies",
+        description: "Report the architecture rules for specific files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies",
         cli_command: Some("fallow guard <file> --format json --quiet"),
         key_params: &["files"],
         license: McpToolLicense::Free,
@@ -304,7 +304,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "find_dupes",
         kind: "analysis",
-        description: "Code duplication detection with clone groups and refactoring suggestions",
+        description: "Detect code duplication, reporting clone groups and refactoring suggestions",
         cli_command: Some("fallow dupes --format json --quiet"),
         key_params: &[
             "mode",
@@ -323,7 +323,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "check_health",
         kind: "analysis",
-        description: "Complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS/CSS-in-JS candidates",
+        description: "Analyze complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS or CSS-in-JS candidates",
         cli_command: Some("fallow health --format json --quiet"),
         key_params: &[
             "score",
@@ -375,7 +375,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_blast_radius",
         kind: "runtime-coverage",
-        description: "Blast-radius context (caller counts, risk bands) from runtime coverage; augments review only, never gates safe_to_delete (three-state tracking issues that verdict)",
+        description: "Return blast-radius context (caller counts and risk bands) from runtime coverage for review; does not gate safe_to_delete, which is set by three-state tracking",
         cli_command: Some("fallow health --runtime-coverage <path> --format json --quiet"),
         key_params: &["coverage", "group_by"],
         license: McpToolLicense::Freemium,
@@ -387,7 +387,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_importance",
         kind: "runtime-coverage",
-        description: "Production-importance scores (0-100) combining invocations, complexity, and ownership; augments review only, never gates safe_to_delete (three-state tracking issues that verdict)",
+        description: "Return production-importance scores (0-100) combining invocations, complexity, and ownership for review; does not gate safe_to_delete, which is set by three-state tracking",
         cli_command: Some("fallow health --runtime-coverage <path> --format json --quiet"),
         key_params: &["coverage", "group_by"],
         license: McpToolLicense::Freemium,
@@ -411,7 +411,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_cloud_runtime_context",
         kind: "runtime-coverage",
-        description: "Runtime coverage pulled from Fallow Cloud for a repository, merged into the same runtime_coverage block the local runtime-coverage tools return",
+        description: "Fetch runtime coverage for a repository from Fallow Cloud, returning the same runtime_coverage block as the local runtime-coverage tools",
         cli_command: Some(
             "fallow coverage analyze --cloud --repo <owner/repo> --format json --quiet",
         ),
@@ -425,7 +425,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_cloud_review_packet",
         kind: "runtime-coverage",
-        description: "Production facts of a few changed files or functions, read from fallow cloud without the full runtime-context pull",
+        description: "Fetch production runtime facts for specific changed files or functions from Fallow Cloud without pulling the full runtime context",
         cli_command: Some(
             "fallow coverage review-packet --repo <owner/repo> --file <path> --format json --quiet",
         ),
@@ -439,7 +439,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_cloud_deployment_changes",
         kind: "runtime-coverage",
-        description: "How production behavior changed between two deployments, read from the fallow cloud change report",
+        description: "Fetch the Fallow Cloud change report showing how production behavior shifted between two deployments",
         cli_command: Some(
             "fallow coverage deployment-changes --repo <owner/repo> --sha <sha> --format json --quiet",
         ),
@@ -453,7 +453,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "get_token_blast_radius",
         kind: "analysis",
-        description: "Design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars/createTheme-family token definitions: per token, a consumer_count (static lower bound) and a capped located consumers[] sample tagged theme-var/css-var/utility/apply (Tailwind), js-member (CSS-in-JS member access), or js-call (StyleX theme-group and Panda token calls); descriptive context for sizing a token change, never a deletion gate",
+        description: "Estimate design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars or createTheme definitions. Returns a static lower-bound consumer_count and a capped consumers[] sample tagged theme-var, css-var, utility, apply, js-member, or js-call. Use this context to size a token change; it does not gate deletion.",
         cli_command: Some("fallow health --css --format json --quiet"),
         key_params: &[],
         license: McpToolLicense::Free,
@@ -465,7 +465,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "audit",
         kind: "analysis",
-        description: "Combined dead-code, complexity, duplication, styling, and diff-risk audit for changed files with a pass/warn/fail verdict. The diff-risk rules are weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency",
+        description: "Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency",
         cli_command: Some("fallow audit --format json --quiet"),
         key_params: &[
             "gate",
@@ -485,7 +485,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "decision_surface",
         kind: "analysis",
-        description: "Surface the few consequential structural decisions a change embeds (coupling, public API, dependency), each as a judgment question with the routed expert; ranked, capped, and signal_id-anchored",
+        description: "List the key structural decisions in a change (coupling, public API, and dependencies) as ranked, capped judgment questions linked to a signal_id and reviewer role",
         cli_command: Some("fallow decision-surface --format json --quiet"),
         key_params: &["base", "max_decisions", "workspace"],
         license: McpToolLicense::Free,
@@ -497,7 +497,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "fallow_explain",
         kind: "introspection",
-        description: "Explain one issue type (rationale, examples, fix guidance) without running an analysis",
+        description: "Explain an issue type (rationale, examples, and fix guidance) without running an analysis",
         cli_command: Some("fallow explain <issue-type> --format json --quiet"),
         key_params: &["issue_type"],
         license: McpToolLicense::Free,
@@ -509,7 +509,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "submit_feedback",
         kind: "introspection",
-        description: "File feedback about Fallow as a public GitHub issue; previews by default, creates it only with submit and the preview digest",
+        description: "File feedback about Fallow as a public GitHub issue; previews by default and submits only when passed submit and the preview digest",
         cli_command: Some("fallow feedback <message> --format json --quiet"),
         key_params: &["message", "type", "impact", "submit", "confirm"],
         license: McpToolLicense::Free,
@@ -557,7 +557,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "recommend",
         kind: "introspection",
-        description: "Recommend a project-tailored config from framework/workspace/tooling detection: a loader-validated proposed_config and three-valued auto/default/taste decisions for cold-start onboarding",
+        description: "Recommend a project-tailored config file from detected frameworks, workspaces, and tooling, returning a validated proposed_config and auto, default, or taste decisions",
         cli_command: Some("fallow recommend --format json --quiet"),
         key_params: &["root"],
         license: McpToolLicense::Free,
@@ -596,7 +596,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "list_suppressions",
         kind: "analysis",
-        description: "List active fallow-ignore suppression markers grouped per file (line, kind, level, reason, and a stale cross-reference); a read-only governance inventory that always exits 0",
+        description: "List active fallow-ignore suppression markers grouped by file (line, kind, level, reason, and stale status); read-only and always exits 0",
         cli_command: Some("fallow suppressions --format json --quiet"),
         key_params: &["workspace", "changed_since", "file"],
         license: McpToolLicense::Free,
@@ -608,7 +608,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "impact",
         kind: "introspection",
-        description: "Read the local Fallow Impact value-tracking report (per-project history in the user config dir, never in the repo; local-dev only)",
+        description: "Read the local Fallow Impact report for this project (stored in the user config directory, never in the repo; local development only)",
         cli_command: Some("fallow impact --format json --quiet"),
         key_params: &["root"],
         license: McpToolLicense::Free,
@@ -620,7 +620,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "impact_all",
         kind: "introspection",
-        description: "Roll every tracked fallow project on this machine into one cross-repo value report (hashed keys plus basename labels, never paths; local-dev only)",
+        description: "Combine all tracked fallow projects on this machine into a cross-repo impact report (uses hashed keys and directory basenames instead of full paths; local development only)",
         cli_command: Some("fallow impact --all --format json --quiet"),
         key_params: &["sort", "limit"],
         license: McpToolLicense::Free,
@@ -644,7 +644,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "trace_symbol",
         kind: "trace",
-        description: "Trace an exact TypeScript symbol with checker-backed references, namespace identity, aliases, and re-export hops. Root trace fields preserve syntactic context; treat semantic.references, semantic.status, and semantic.identity as the authoritative exact evidence. The proof covers only the lane named by semantic.target.namespace, so a root trace that lists a reference the proof does not is wider evidence rather than stale. This is project-wide evidence for Fallow decisions, not a compiler-diagnostic or lint-rule surface.",
+        description: "Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions.",
         cli_command: Some(
             "fallow dead-code --type-aware --trace <file:export> --format json --quiet",
         ),
@@ -663,7 +663,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "symbol_impact",
         kind: "impact",
-        description: "Return advisory exact-symbol consumers, affected files, and targeted tests for a TypeScript export or exported class method; select either export_name, or both class_name and member_name; not a substitute for tsc or Oxlint",
+        description: "List type-checked references, affected files, and related tests for a TypeScript export or exported class method (pass export_name, or both class_name and member_name). Reports impact only; run tsc or Oxlint for type and lint diagnostics.",
         cli_command: Some(
             "fallow dead-code --type-aware --symbol-impact <file:export-or-class.member> --format json --quiet",
         ),
@@ -708,7 +708,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "trace_error",
         kind: "trace",
-        description: "Resolve a runtime stack trace's frames against the project graph",
+        description: "Resolve runtime stack trace frames against the project module graph",
         cli_command: Some("fallow trace-error - --format json --quiet"),
         key_params: &["trace"],
         license: McpToolLicense::Free,
@@ -720,7 +720,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "impact_closure",
         kind: "trace",
-        description: "Trace the transitive affected-but-not-in-diff set and coordination gaps for one file",
+        description: "Trace files transitively affected by a file that are outside the current diff, along with coordination gaps",
         cli_command: Some("fallow dead-code --impact-closure <path> --format json --quiet"),
         key_params: &["path"],
         license: McpToolLicense::Free,
@@ -744,7 +744,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "trace_clone",
         kind: "trace",
-        description: "Deep-dive a duplicate-code clone group by location or fingerprint",
+        description: "Inspect a clone group in detail by file location or fingerprint",
         cli_command: Some("fallow dupes --trace <file:line> --format json --quiet"),
         key_params: &["file", "line", "fingerprint", "near", "min_occurrences"],
         license: McpToolLicense::Free,
@@ -831,7 +831,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://tools",
         name: "tools",
         title: "Tool manifest",
-        description: "MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key params, license, and read-only flag for every tool",
+        description: "MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key parameters, license, and read-only flag for every tool",
         mime_type: "application/json",
         template: false,
     },
@@ -847,7 +847,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://explain",
         name: "explain",
         title: "Explain index",
-        description: "Index of every explainable issue type with its one-line summary and the fallow://explain/{issue_type} URI to read",
+        description: "Index of all explainable issue types with one-line summaries and fallow://explain/{issue_type} URIs",
         mime_type: "application/json",
         template: false,
     },
@@ -863,7 +863,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/config",
         name: "schema-config",
         title: "Config JSON Schema",
-        description: "JSON Schema of the fallow config file (same document as fallow config-schema)",
+        description: "JSON Schema for the fallow config file (same document as fallow config-schema)",
         mime_type: "application/json",
         template: false,
     },
@@ -871,7 +871,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/plugin",
         name: "schema-plugin",
         title: "Plugin JSON Schema",
-        description: "JSON Schema of a user-authored external plugin (same document as fallow plugin-schema)",
+        description: "JSON Schema for external plugins (same document as fallow plugin-schema)",
         mime_type: "application/json",
         template: false,
     },
@@ -879,7 +879,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/rule-pack",
         name: "schema-rule-pack",
         title: "Rule pack JSON Schema",
-        description: "JSON Schema of a declarative rule pack (same document as fallow rule-pack-schema)",
+        description: "JSON Schema for declarative rule packs (same document as fallow rule-pack-schema)",
         mime_type: "application/json",
         template: false,
     },
@@ -887,7 +887,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/similar-code-snapshot",
         name: "schema-similar-code-snapshot",
         title: "Similar-code snapshot JSON Schema",
-        description: "JSON Schema of the inspect_similar_code `snapshot` object: the bounded candidate handoff find_similar_code returns, passed back unchanged",
+        description: "JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged",
         mime_type: "application/json",
         template: false,
     },
@@ -895,7 +895,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: MCP_TOOL_GUIDE_RESOURCE_TEMPLATE,
         name: "tool-guide",
         title: "Long-form guide for one tool",
-        description: "Per-flag detail for one MCP tool (payload shapes, unit vocabularies, suppression placements) kept out of its tools/list description; name is the wire tool name. Not every tool has a guide",
+        description: "Detailed flag reference for an MCP tool (payload shapes, units, and suppression placement) omitted from tools/list; name is the tool name. Not every tool has a guide",
         mime_type: "application/json",
         template: true,
     },
@@ -903,7 +903,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: MCP_EXPLAIN_RESOURCE_TEMPLATE,
         name: "explain-issue-type",
         title: "Explain one issue type",
-        description: "Explain document for one issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, docs URL. issue_type accepts the bare id (unused-export), the namespaced id (fallow/unused-export), or the CLI filter spelling; see fallow://explain for the index",
+        description: "Explanation for an issue type (same payload as fallow explain <issue-type> --format json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see fallow://explain for the index",
         mime_type: "application/json",
         template: true,
     },
