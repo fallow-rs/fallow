@@ -8,7 +8,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::{CalleePattern, Matcher};
+use crate::{CalleePattern, Catalogue, Matcher};
 
 /// The row indexes of each pinned segment, in declaration order.
 #[derive(Debug, Default)]
@@ -81,6 +81,32 @@ impl CalleeIndex {
         rows.sort_unstable();
         rows.dedup();
         rows
+    }
+}
+
+impl Catalogue {
+    /// The matchers that have a callee pattern that can match one of
+    /// `paths`, in declaration order. A matcher outside the result matches
+    /// none of `paths`, so a first-match scan over the result gives the same
+    /// row as a scan over [`Self::matchers`].
+    pub fn matchers_for_callee_paths<'c>(
+        &'c self,
+        paths: &[&str],
+    ) -> impl Iterator<Item = &'c Matcher> + use<'c> {
+        self.indexed_matchers_for_callee_paths(paths)
+            .map(|(_, matcher)| matcher)
+    }
+
+    /// [`Self::matchers_for_callee_paths`] with the index of each matcher in
+    /// [`Self::matchers`].
+    pub fn indexed_matchers_for_callee_paths<'c>(
+        &'c self,
+        paths: &[&str],
+    ) -> impl Iterator<Item = (usize, &'c Matcher)> + use<'c> {
+        self.callee_index
+            .candidate_rows(paths)
+            .into_iter()
+            .map(|row| (row, &self.matchers[row]))
     }
 }
 
