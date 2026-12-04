@@ -66,12 +66,14 @@ use crate::graph::{ModuleGraph, ModuleNode};
 use crate::resolve::ResolvedImport;
 use crate::suppress::SuppressionContext;
 
+mod browser_only;
 mod framework_roots;
 mod hardcoded_secret;
 mod rank;
 mod route_module_split;
 mod tainted_sink;
 
+pub use framework_roots::react_router_client_modules;
 use framework_roots::{ClientRootKind, FrameworkClientRoots};
 pub use hardcoded_secret::find_hardcoded_secret_candidates;
 pub use rank::{

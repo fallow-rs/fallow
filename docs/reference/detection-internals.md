@@ -611,6 +611,23 @@ error by suppressing a downstream detector.
   local of the same name keeps the sink. It does not follow a re-export, a
   namespace import or a `require()`, and an external package has no module
   to read.
+- An `ssrf` candidate in code that only the browser runs is dropped
+  (issue #5397), because a request from the browser is not a server-side
+  request. `security/browser_only.rs` decides this at two levels. A whole
+  file is browser code when it imports the `client-only` package, is a
+  React Router `.client` module, or has a `"use client"` directive and no
+  server export (`getServerSideProps`, `getStaticProps`, `getStaticPaths`,
+  `loader`, `action`, `middleware`, `headers`). A module that is not an
+  entry point, and that only browser files import, is browser code too.
+  Other files are parsed again only when they have an `ssrf` candidate and
+  are JSX files or import React or Preact. A call site is browser code
+  inside an effect callback (`useEffect`, `useLayoutEffect`,
+  `useInsertionEffect`, imported from React or Preact), inside the value of
+  a JSX `on*` attribute, or inside a local function that the module does not
+  export and that only such places reference. A `useCallback` callback
+  counts as the function of its binding. Two limits are accepted for
+  precision: a `"use client"` component also renders on the server, and an
+  `on*` prop of a component can run during render.
 - The `client-server-leak` cone starts from `"use client"` files and from the
   client roots of the React Router plugin (`security/framework_roots.rs`).
   React Router removes the `loader`, `action`, `middleware` and `headers`
