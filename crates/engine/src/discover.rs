@@ -281,6 +281,24 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
     AnalysisDiscovery::from_parts(sources, workspaces, root_pkg, discover_ms, workspaces_ms)
 }
 
+/// The discovery of a new session: `walked` when the project config has
+/// preloaded workspaces, else a new walk. `walked` must come from the same
+/// decided config and the same preloaded workspaces.
+pub(crate) fn session_discovery(
+    project_config: &crate::project_config::ProjectConfig,
+    walked: Option<AnalysisDiscovery>,
+) -> AnalysisDiscovery {
+    match (walked, project_config.workspace_discovery_ms) {
+        (Some(walked), Some(_)) => walked,
+        (_, Some(workspace_discovery_ms)) => prepare_analysis_discovery_with_workspaces(
+            &project_config.config,
+            &project_config.workspaces,
+            workspace_discovery_ms,
+        ),
+        (_, None) => prepare_analysis_discovery(&project_config.config),
+    }
+}
+
 /// Run source discovery with workspace metadata already resolved by config load.
 ///
 /// This is the normal [`AnalysisSession`](crate::session::AnalysisSession) path:
