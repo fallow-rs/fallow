@@ -559,17 +559,6 @@ impl Catalogue {
         &self.matchers
     }
 
-    /// The matchers that have a callee pattern that can match one of
-    /// `paths`, in declaration order. A matcher outside the result matches
-    /// none of `paths`, so a first-match scan over the result gives the same
-    /// row as a scan over [`Self::matchers`].
-    pub fn matchers_for_callee_paths(&self, paths: &[&str]) -> impl Iterator<Item = &Matcher> {
-        self.callee_index
-            .candidate_rows(paths)
-            .into_iter()
-            .map(|row| &self.matchers[row])
-    }
-
     /// The id + human title of the first untrusted-source matcher whose pattern,
     /// optional framework enabler, and configured request-receiver extension
     /// match the given source path.
