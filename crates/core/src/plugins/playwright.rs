@@ -1498,6 +1498,18 @@ mod tests {
                 "ui/live.other.ts",
                 "outside/live.other.ts",
             ),
+            // One branch of a conditional is not the whole argument, so the
+            // merged `testDir` is unknown.
+            (
+                "const dev = { testDir: './a' }; const prod = { testDir: './b' }; export default defineConfig({ testMatch: '*.pw.ts' }, isCI ? prod : dev);",
+                "tests/live.pw.ts",
+                "b/live.pw.ts",
+            ),
+            (
+                "const dev = { testDir: './a' }; const prod = { testDir: './b' }; const options = isCI ? prod : dev; export default defineConfig({ testMatch: '*.pw.ts' }, options);",
+                "tests/live.pw.ts",
+                "b/live.pw.ts",
+            ),
             (
                 "export default defineConfig({ testDir: './ui', projects: [{ testDir: './a' }] }, { projects: [{ testDir: './b' }] });",
                 "ui/live.other.ts",

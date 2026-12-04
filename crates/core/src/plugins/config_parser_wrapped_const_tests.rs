@@ -87,3 +87,48 @@ fn const_alias_cycle_resolves_to_no_config() {
     ";
     assert!(page_extensions(source).is_empty());
 }
+
+/// A name that is not a top-level variable, such as an import, costs no
+/// lookup, so many plugin arguments before the config still resolve.
+#[test]
+fn many_unresolved_arguments_before_the_config_still_resolve() {
+    let source = r#"
+        import { w1, w2, w3, w4, w5, w6, w7, w8, w9 } from "./plugins";
+        const nextConfig = { pageExtensions: ["page.tsx"] };
+        export default withPlugins(w1, w2, w3, w4, w5, w6, w7, w8, w9, nextConfig);
+    "#;
+    assert_eq!(page_extensions(source), vec!["page.tsx"]);
+}
+
+/// A variable init resolves as many nested wrapper calls as a direct export.
+#[test]
+fn const_init_resolves_the_same_wrapper_depth_as_a_direct_export() {
+    let source = r#"
+        const config = withA(withB(withC({ pageExtensions: ["page.tsx"] })));
+        export default config;
+    "#;
+    assert_eq!(page_extensions(source), vec!["page.tsx"]);
+}
+
+/// A local base object in a variable init wins over a later options object,
+/// as it does in `export default defineConfig(base, { ... })`.
+#[test]
+fn const_init_reads_the_local_base_before_a_later_object() {
+    let source = r#"
+        const base = { pageExtensions: ["page.tsx"] };
+        const config = defineConfig(base, { pageExtensions: ["options.tsx"] });
+        export default config;
+    "#;
+    assert_eq!(page_extensions(source), vec!["page.tsx"]);
+}
+
+#[test]
+fn const_init_with_a_callback_or_a_type_assertion_reads_the_config() {
+    for source in [
+        r#"const config = defineConfig(() => ({ pageExtensions: ["page.tsx"] })); export default config;"#,
+        r#"const config = { pageExtensions: ["page.tsx"] }; export default config satisfies NextConfig;"#,
+        r#"const config = withSentryConfig({ pageExtensions: ["page.tsx"] } as NextConfig); module.exports = config;"#,
+    ] {
+        assert_eq!(page_extensions(source), vec!["page.tsx"], "{source}");
+    }
+}

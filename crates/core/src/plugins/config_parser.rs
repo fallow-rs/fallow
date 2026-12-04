@@ -1691,7 +1691,7 @@ pub(crate) fn find_config_merge_arguments<'a>(
         if config_call(program, expr, true).is_some_and(|nested| nested.arguments.len() > 1) {
             return None;
         }
-        with_budget(|budget| resolve_config_argument(program, expr, budget))
+        with_budget(|budget| resolve_config_argument(program, expr, budget.without_branches()))
     };
     Some(call.arguments.iter().map(resolve).collect())
 }

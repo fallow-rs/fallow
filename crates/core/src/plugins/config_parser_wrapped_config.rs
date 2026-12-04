@@ -24,22 +24,27 @@ pub(super) fn unwrap_to_identifier_name<'a>(expr: &'a Expression<'a>) -> Option<
 ///
 /// Handles `const config = { ... }`, `const config = defineConfig({ ... })`,
 /// `const config = withSentryConfig(nextConfig, { ... })` and
-/// `const config = isDev ? nextConfig : withPlugin(nextConfig)`. The init gets
-/// the full wrapper depth, because its nesting does not depend on where the
-/// variable is used. Each lookup spends one hop of `budget`, so
-/// `const a = b; const b = a` stops.
+/// `const config = isDev ? nextConfig : withPlugin(nextConfig)`. The init
+/// resolves as a direct export does, because its nesting does not depend on
+/// where the variable is used. Each variable that is found spends one hop of
+/// `budget`, so `const a = b; const b = a` stops.
 pub(super) fn find_variable_init_object<'a>(
     program: &'a Program,
     name: &str,
     budget: WrapperBudget,
 ) -> Option<&'a ObjectExpression<'a>> {
+    let init = find_variable_init(program, name)?;
     let hops = budget.hops.get().checked_sub(1)?;
     budget.hops.set(hops);
     let budget = WrapperBudget {
         depth: MAX_CONFIG_WRAPPER_DEPTH,
         ..budget
     };
-    resolve_config_argument(program, find_variable_init(program, name)?, budget)
+    if matches!(init.get_inner_expression(), Expression::CallExpression(_)) {
+        resolve_call_config_object(program, init, budget)
+    } else {
+        resolve_config_argument(program, init, budget)
+    }
 }
 
 /// Resolve a config object that is passed as a NAMED CONST to a wrapper call:
@@ -91,10 +96,23 @@ const MAX_CONFIG_VARIABLE_HOPS: u8 = 8;
 
 /// The limits of one config resolution: the wrapper nesting `depth` that the
 /// current path has left, and the variable lookups that all paths share.
+/// When `branches` is false, a conditional resolves to no object.
 #[derive(Clone, Copy)]
 pub(super) struct WrapperBudget<'h> {
     depth: u8,
     hops: &'h Cell<u8>,
+    branches: bool,
+}
+
+impl WrapperBudget<'_> {
+    /// The same limits, but a conditional resolves to no object. A caller that
+    /// needs the whole value uses it, because one branch can omit any key.
+    pub(super) const fn without_branches(self) -> Self {
+        Self {
+            branches: false,
+            ..self
+        }
+    }
 }
 
 /// Run `resolve` with a fresh [`WrapperBudget`] at the maximum limits.
@@ -103,6 +121,7 @@ pub(super) fn with_budget<R>(resolve: impl FnOnce(WrapperBudget) -> R) -> R {
     resolve(WrapperBudget {
         depth: MAX_CONFIG_WRAPPER_DEPTH,
         hops: &hops,
+        branches: true,
     })
 }
 
@@ -152,6 +171,7 @@ pub(super) fn resolve_config_argument<'a>(
         Expression::ObjectExpression(obj) => Some(obj),
         Expression::ArrowFunctionExpression(arrow) => extract_object_from_arrow_function(arrow),
         Expression::FunctionExpression(func) => extract_object_from_function(func),
+        Expression::ConditionalExpression(_) if !budget.branches => None,
         Expression::ConditionalExpression(conditional) => {
             resolve_config_argument(program, &conditional.consequent, budget)
                 .or_else(|| resolve_config_argument(program, &conditional.alternate, budget))
