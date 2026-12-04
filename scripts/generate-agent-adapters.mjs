@@ -387,15 +387,38 @@ const canonicalAgents = (repoRoot = REPO_ROOT) => {
  * `developer_instructions`. The Claude-only `tools` and `model` keys have no
  * Codex equivalent, so the agent inherits them from the parent session.
  */
-const renderCodexAgent = ({ body, frontmatter, name }, sourcePath) => {
+/**
+ * The generator reads the raw frontmatter text, not a parsed YAML value. A
+ * quoted or block scalar would reach Codex with its YAML syntax, so only a
+ * plain one-line value is accepted.
+ */
+const codexDescription = (frontmatter, sourcePath) => {
   const description = frontmatter.match(/^description:\s*(.+?)\s*$/m)?.[1];
   if (description === undefined) {
     throw new Error(`${sourcePath}: missing description`);
   }
+  if (/^["'>|]/.test(description)) {
+    throw new Error(`${sourcePath}: description must be a plain one-line value`);
+  }
+  return description;
+};
+
+/** A TOML literal string cannot hold `'''` or a control character other than tab and newline. */
+const codexInstructions = (body, sourcePath) => {
   const instructions = body.replace(/^\n+/, "");
   if (instructions.includes("'''")) {
     throw new Error(`${sourcePath}: body contains ''', which ends a TOML literal string`);
   }
+  // oxlint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(instructions)) {
+    throw new Error(`${sourcePath}: body contains a control character, which TOML does not allow`);
+  }
+  return instructions;
+};
+
+const renderCodexAgent = ({ body, frontmatter, name }, sourcePath) => {
+  const description = codexDescription(frontmatter, sourcePath);
+  const instructions = codexInstructions(body, sourcePath);
   const terminated = instructions.endsWith("\n") ? instructions : `${instructions}\n`;
   // JSON string escapes are a subset of TOML basic string escapes.
   return [

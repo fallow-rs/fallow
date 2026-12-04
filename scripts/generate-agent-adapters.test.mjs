@@ -141,6 +141,31 @@ test("escapes a Codex agent description and refuses a body that ends the literal
   assert.throws(() => generateAgentAdapters({ repoRoot }), /contains '''/);
 });
 
+test("refuses a Codex agent description that is not a plain YAML scalar", () => {
+  const repoRoot = createRepo();
+  const source = join(repoRoot, ".agents", "agents", "rust-reviewer.md");
+  for (const description of ['"Reviews: a, b"', "'Reviews'", ">-", "|"]) {
+    writeFileSync(
+      source,
+      `---\nname: rust-reviewer\ndescription: ${description}\n---\n\nReview Rust code.\n`,
+    );
+    assert.throws(
+      () => generateAgentAdapters({ repoRoot }),
+      /description must be a plain one-line value/,
+      description,
+    );
+  }
+});
+
+test("refuses a Codex agent body with a control character", () => {
+  const repoRoot = createRepo();
+  writeFileSync(
+    join(repoRoot, ".agents", "agents", "rust-reviewer.md"),
+    "---\nname: rust-reviewer\ndescription: Reviews.\n---\n\nA \u001b[1m B\n",
+  );
+  assert.throws(() => generateAgentAdapters({ repoRoot }), /control character/);
+});
+
 test("agent check mode reports drift without overwriting it, and removes orphaned generated agents", () => {
   const repoRoot = createRepo();
   generateAgentAdapters({ repoRoot });
