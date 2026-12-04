@@ -1,7 +1,7 @@
 //! Module graph construction and import resolution for fallow codebase intelligence.
 //!
 //! This crate builds the dependency graph from parsed modules, resolves import
-//! specifiers to their targets, and tracks export usage through re-export chains (pilot 3).
+//! specifiers to their targets, and tracks export usage through re-export chains (pilot 4).
 //!
 //! User documentation for module graph analysis is on [fallow.tools](https://fallow.tools/docs/explanations/dead-code/):
 //!
