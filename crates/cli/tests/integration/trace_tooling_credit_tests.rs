@@ -20,6 +20,10 @@ const NEAREST_MANIFEST_FIXTURE: &str = "root-dependency-nearest-manifest-credit"
 const TYPE_AWARE_FIXTURE: &str = "type-aware-backend-credit";
 const PRODUCTION_FIXTURE: &str = "production-dependency-trace-credit";
 const OPTIONAL_FIXTURE: &str = "optional-plugin-tooling-with-config";
+const JSX_RUNTIME_NEXT_FIXTURE: &str = "jsx-runtime-trace-credit";
+const JSX_RUNTIME_TSCONFIG_FIXTURE: &str = "jsx-runtime-tsconfig-trace-credit";
+const JSX_RUNTIME_VITEST_FIXTURE: &str = "jsx-runtime-vitest-trace-credit";
+const JSX_RUNTIME_WORKSPACE_ISOLATION_FIXTURE: &str = "jsx-runtime-workspace-isolation";
 
 fn trace(package: &str) -> Value {
     trace_in(FIXTURE, package)
@@ -273,6 +277,9 @@ fn the_trace_agrees_with_the_report_for_every_declared_dependency() {
     assert_trace_agrees_with_report(OWN_PEER_FIXTURE);
     assert_trace_agrees_with_report(PRODUCTION_FIXTURE);
     assert_trace_agrees_with_report(OPTIONAL_FIXTURE);
+    assert_trace_agrees_with_report(JSX_RUNTIME_NEXT_FIXTURE);
+    assert_trace_agrees_with_report(JSX_RUNTIME_TSCONFIG_FIXTURE);
+    assert_trace_agrees_with_report(JSX_RUNTIME_VITEST_FIXTURE);
 }
 
 /// The report flags a plain package in `dependencies` that no file imports,
@@ -401,4 +408,274 @@ fn a_virtual_module_import_credit_names_the_importing_file() {
         }),
         "{kit:#}"
     );
+}
+
+/// The automatic JSX runtime credits `react` when a file contains JSX and no
+/// runtime pragma, so the trace names the JSX file and the setting that
+/// selects the automatic runtime (issue #5738).
+#[test]
+fn automatic_jsx_runtime_credits_name_the_jsx_file_and_setting() {
+    let next_react = trace_in(JSX_RUNTIME_NEXT_FIXTURE, "react");
+    assert_eq!(next_react["is_used"], true, "{next_react:#}");
+    assert_eq!(
+        next_react["tooling_credit"],
+        json!({
+            "reason": "jsx-runtime",
+            "plugin": "nextjs",
+            "config": "package.json",
+            "reference": "src/app/page.tsx"
+        }),
+        "{next_react:#}"
+    );
+
+    let tsconfig_react = trace_in(JSX_RUNTIME_TSCONFIG_FIXTURE, "react");
+    assert_eq!(tsconfig_react["is_used"], true, "{tsconfig_react:#}");
+    assert_eq!(
+        tsconfig_react["tooling_credit"],
+        json!({
+            "reason": "jsx-runtime",
+            "plugin": "typescript",
+            "config": "tsconfig.json",
+            "reference": "src/Button.tsx"
+        }),
+        "{tsconfig_react:#}"
+    );
+
+    let vitest_react = trace_in(JSX_RUNTIME_VITEST_FIXTURE, "react");
+    assert_eq!(vitest_react["is_used"], true, "{vitest_react:#}");
+    assert_eq!(
+        vitest_react["tooling_credit"],
+        json!({
+            "reason": "jsx-runtime",
+            "plugin": "vitest",
+            "config": "vitest.config.js",
+            "reference": "src/widget.test.jsx"
+        }),
+        "{vitest_react:#}"
+    );
+}
+
+#[test]
+fn the_human_trace_explains_an_automatic_jsx_runtime_credit() {
+    let output = run_fallow(
+        "dead-code",
+        JSX_RUNTIME_NEXT_FIXTURE,
+        &["--trace-dependency", "react", "--quiet", "--no-cache"],
+    );
+    assert!(
+        output.stderr.contains(
+            "Credited as the automatic JSX runtime of src/app/page.tsx, selected by the nextjs plugin in package.json."
+        ),
+        "{}",
+        output.stderr
+    );
+}
+
+/// A JSX file in one workspace does not credit an unused `react` declared only
+/// in a sibling workspace without JSX.
+#[test]
+fn a_jsx_file_does_not_credit_a_sibling_workspace_declaration() {
+    let react = trace_in(JSX_RUNTIME_WORKSPACE_ISOLATION_FIXTURE, "react");
+    assert_eq!(react["is_used"], false, "{react:#}");
+    assert!(react.get("tooling_credit").is_none(), "{react:#}");
+    assert_eq!(
+        react["unused_in"],
+        json!(["packages/other/package.json"]),
+        "{react:#}"
+    );
+}
+
+fn write_temp_project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::TempDir::new().expect("temp project");
+    for (relative, content) in files {
+        let path = dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent dirs");
+        std::fs::write(&path, content).expect("write fixture file");
+    }
+    dir
+}
+
+/// When Next.js is activated in a workspace manifest while `react` is declared
+/// in the root manifest, the credit names the workspace manifest that enabled
+/// Next.js, not the root manifest that declares `react`.
+#[test]
+fn a_nextjs_jsx_runtime_credit_names_the_workspace_manifest_enabling_nextjs() {
+    let project = write_temp_project(&[
+        (
+            "package.json",
+            r#"{"name":"root","private":true,"workspaces":["packages/*"],"dependencies":{"react":"^19.0.0"}}"#,
+        ),
+        (
+            "packages/app/package.json",
+            r#"{"name":"@fx/app","private":true,"dependencies":{"next":"^15.0.0"}}"#,
+        ),
+        (
+            "packages/app/src/app/page.tsx",
+            "export default function Page() { return <main />; }\n",
+        ),
+    ]);
+    let react = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &[
+            "--trace-dependency",
+            "react",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    ));
+    assert_eq!(react["is_used"], true, "{react:#}");
+    assert_eq!(
+        react["tooling_credit"],
+        json!({
+            "reason": "jsx-runtime",
+            "plugin": "nextjs",
+            "config": "packages/app/package.json",
+            "reference": "packages/app/src/app/page.tsx"
+        }),
+        "{react:#}"
+    );
+}
+
+/// A JSX file excluded by `--production` (via a `support`-role entry rule)
+/// must not credit `react` in `--trace-dependency`, matching the production
+/// unused-dependency report.
+#[test]
+fn a_production_excluded_jsx_file_does_not_credit_the_runtime_in_trace() {
+    let project = write_temp_project(&[
+        (
+            "package.json",
+            r#"{"name":"prod-jsx-support","private":true,"dependencies":{"react":"^19.0.0"}}"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"jsx":"react-jsx"}}"#,
+        ),
+        (
+            ".fallowrc.json",
+            r#"{"entry":["src/index.ts"],"framework":[{"name":"tools","detection":{"type":"fileExists","pattern":"tools/**/*.tsx"},"entryPoints":["tools/**/*.tsx"],"entryPointRole":"support"}]}"#,
+        ),
+        ("src/index.ts", "export const app = 1;\n"),
+        (
+            "tools/preview.tsx",
+            "export function Preview() { return <div />; }\n",
+        ),
+    ]);
+
+    // Positive control: without --production, the support JSX file credits react.
+    let normal = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &[
+            "--trace-dependency",
+            "react",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    ));
+    assert_eq!(normal["is_used"], true, "{normal:#}");
+    assert_eq!(
+        normal["tooling_credit"],
+        json!({
+            "reason": "jsx-runtime",
+            "plugin": "typescript",
+            "config": "tsconfig.json",
+            "reference": "tools/preview.tsx"
+        }),
+        "{normal:#}"
+    );
+
+    // Under --production, the support file is excluded, so report and trace agree it is unused.
+    let prod_report = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &["--production", "--format", "json", "--quiet", "--no-cache"],
+    ));
+    let unused: Vec<&str> = prod_report["unused_dependencies"]
+        .as_array()
+        .expect("unused_dependencies")
+        .iter()
+        .map(|dep| dep["package_name"].as_str().expect("package_name"))
+        .collect();
+    assert_eq!(unused, vec!["react"], "{prod_report:#}");
+
+    let prod_trace = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &[
+            "--production",
+            "--trace-dependency",
+            "react",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    ));
+    assert_eq!(prod_trace["is_used"], false, "{prod_trace:#}");
+    assert!(prod_trace.get("tooling_credit").is_none(), "{prod_trace:#}");
+    assert_eq!(
+        prod_trace["unused_in"],
+        json!(["package.json"]),
+        "{prod_trace:#}"
+    );
+}
+
+/// When a workspace lists `react` only in `peerDependencies`, the report
+/// attributes its JSX credit to that workspace manifest rather than to an
+/// ancestor root `dependencies` entry, so the trace must not credit the root
+/// declaration either.
+#[test]
+fn a_peer_only_workspace_manifest_does_not_credit_an_ancestor_runtime_declaration() {
+    let project = write_temp_project(&[
+        (
+            "package.json",
+            r#"{"name":"root","private":true,"workspaces":["packages/*"],"dependencies":{"react":"^19.0.0"}}"#,
+        ),
+        (
+            "packages/lib/package.json",
+            r#"{"name":"@fx/lib","private":true,"peerDependencies":{"react":">=18"}}"#,
+        ),
+        (
+            "packages/lib/tsconfig.json",
+            r#"{"compilerOptions":{"jsx":"react-jsx"}}"#,
+        ),
+        (
+            "packages/lib/src/index.tsx",
+            "export function Card() { return <section />; }\n",
+        ),
+    ]);
+
+    let report = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &["--format", "json", "--quiet", "--no-cache"],
+    ));
+    let unused: Vec<&str> = report["unused_dependencies"]
+        .as_array()
+        .expect("unused_dependencies")
+        .iter()
+        .map(|dep| dep["package_name"].as_str().expect("package_name"))
+        .collect();
+    assert_eq!(unused, vec!["react"], "{report:#}");
+
+    let trace = parse_json(&run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &[
+            "--trace-dependency",
+            "react",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    ));
+    assert_eq!(trace["is_used"], false, "{trace:#}");
+    assert!(trace.get("tooling_credit").is_none(), "{trace:#}");
+    assert_eq!(trace["unused_in"], json!(["package.json"]), "{trace:#}");
 }

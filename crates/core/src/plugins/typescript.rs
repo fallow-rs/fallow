@@ -222,6 +222,7 @@ fn parse_tsconfig_jsx(
     };
     let entry = TsconfigJsxDir {
         dir: dir.to_path_buf(),
+        config_path: config_path.to_path_buf(),
         automatic_react,
     };
     if !result.tsconfig_jsx_dirs.contains(&entry) {
@@ -863,6 +864,7 @@ mod tests {
             result.tsconfig_jsx_dirs,
             vec![TsconfigJsxDir {
                 dir: root.to_path_buf(),
+                config_path: root.join("tsconfig.json"),
                 automatic_react: true,
             }]
         );
@@ -899,6 +901,7 @@ mod tests {
                 result.tsconfig_jsx_dirs,
                 vec![TsconfigJsxDir {
                     dir: root.to_path_buf(),
+                    config_path: root.join("tsconfig.json"),
                     automatic_react: true,
                 }],
                 "{}: jsx",

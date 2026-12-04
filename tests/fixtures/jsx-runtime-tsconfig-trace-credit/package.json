@@ -1,0 +1,8 @@
+{
+  "name": "jsx-runtime-tsconfig-trace-credit",
+  "private": true,
+  "dependencies": {
+    "left-pad": "^1.3.0",
+    "react": "^19.0.0"
+  }
+}
