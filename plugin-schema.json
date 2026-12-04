@@ -323,38 +323,38 @@
       ]
     },
     "UsedClassMemberRule": {
-      "description": "A `usedClassMembers` entry from config or an external plugin.\n\nSupports either a plain member name or glob pattern (`\"agInit\"`,\n`\"enter*\"`) or a scoped rule that only applies when a class matches\nspecific `extends` / `implements` heritage clauses.",
+      "description": "Entry in `usedClassMembers` (in the config file or an external plugin).\n\nAccepts either a plain member name or glob pattern (such as `\"agInit\"` or\n`\"enter*\"`) that applies to every class, or a scoped object that applies\nonly to classes matching `extends` or `implements`.",
       "anyOf": [
         {
-          "description": "Globally suppress this class member name or glob pattern for all classes.",
+          "description": "Exempt this class member name or glob pattern across all classes.",
           "type": "string"
         },
         {
-          "description": "Suppress these class member names only for matching classes.",
+          "description": "Exempt the listed class member names only for classes matching\n`extends` or `implements`.",
           "$ref": "#/$defs/ScopedUsedClassMemberRule"
         }
       ]
     },
     "ScopedUsedClassMemberRule": {
-      "description": "A heritage-constrained `usedClassMembers` rule.",
+      "description": "Scoped `usedClassMembers` rule that applies only to classes matching\n`extends`, `implements`, or both. At least one of `extends` or `implements`\nmust be set.",
       "type": "object",
       "properties": {
         "extends": {
-          "description": "Only apply when the class extends this parent class name, directly or\nthrough a chain of project classes. The rule does not apply to the\nparent class itself.",
+          "description": "Match only classes that extend this parent class name, directly or\nthrough a chain of project classes. Does not match the parent class\nitself.",
           "type": [
             "string",
             "null"
           ]
         },
         "implements": {
-          "description": "Only apply when the class implements this interface name, directly or\nthrough a project ancestor class.",
+          "description": "Match only classes that implement this interface name, directly or\nthrough a project ancestor class.",
           "type": [
             "string",
             "null"
           ]
         },
         "members": {
-          "description": "Member names or glob patterns that should be treated as framework-used.",
+          "description": "Member names or glob patterns to treat as used by a framework.",
           "type": "array",
           "items": {
             "type": "string"

@@ -290,10 +290,14 @@ pub fn filter_to_workspaces(report: &mut DuplicationReport, scope: &WorkspaceSco
 /// untouched `files_with_clones` and `duplication_percentage`. Consumers read
 /// the shown and omitted split from `DuplicationReport::clone_groups_shown`
 /// and `clone_groups_omitted`.
+///
+/// `mirrored_directories` also keeps describing the measured corpus. The
+/// pair check needs every clone instance of a file, so the truncated groups
+/// cannot rebuild it.
 pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
     report.sort();
     report.clone_groups.truncate(n);
-    refresh_clone_families(report, root);
+    report.clone_families = detector::families::group_into_families(&report.clone_groups, root);
     report.sort();
 }
 
@@ -449,6 +453,33 @@ mod tests {
                 ..DuplicationStats::default()
             },
         }
+    }
+
+    /// The pair check needs every clone instance of a file, so `--top` keeps
+    /// the pairs of the measured corpus instead of a rebuild from the kept
+    /// groups.
+    #[test]
+    fn apply_top_keeps_the_mirrored_directories_of_the_measured_corpus() {
+        let group = |file: &str| CloneGroup {
+            instances: vec![instance(file, 1, 10), instance(file, 20, 29)],
+            token_count: 50,
+            line_count: 10,
+            similarity: None,
+        };
+        let mut report = report(vec![group("src/a.ts"), group("src/b.ts")]);
+        report.mirrored_directories = vec![fallow_types::duplicates::MirroredDirectory {
+            dir_a: "deno/lib/".to_owned(),
+            dir_b: "src/".to_owned(),
+            shared_files: vec!["x.ts".to_owned(), "y.ts".to_owned(), "z.ts".to_owned()],
+            total_lines: 90,
+        }];
+
+        apply_top(&mut report, 1, Path::new(""));
+
+        assert_eq!(report.clone_groups.len(), 1);
+        assert_eq!(report.clone_families.len(), 1);
+        assert_eq!(report.mirrored_directories.len(), 1);
+        assert_eq!(report.mirrored_directories[0].total_lines, 90);
     }
 
     #[test]

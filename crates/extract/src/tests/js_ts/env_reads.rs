@@ -80,3 +80,17 @@ fn skips_public_vars_dynamic_keys_and_rest_elements() {
     );
     assert!(info.env_reads.is_empty(), "{:?}", info.env_reads);
 }
+
+#[test]
+fn skips_vite_built_ins_only_on_import_meta_env() {
+    let info = parse_tsx(
+        "export const info = [import.meta.env.DEV, import.meta.env.PROD, \
+         import.meta.env.SSR, import.meta.env.BASE_URL, process.env.SSR]\n",
+    );
+    let names: Vec<&str> = info
+        .env_reads
+        .iter()
+        .map(|read| read.name.as_str())
+        .collect();
+    assert_eq!(names, ["process.env.SSR"]);
+}

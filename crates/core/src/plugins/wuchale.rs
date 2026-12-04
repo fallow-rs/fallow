@@ -43,7 +43,7 @@ impl Plugin for WuchalePlugin {
         ENABLERS
             .iter()
             .any(|enabler| deps.iter().any(|dep| dep == enabler))
-            || root.join("wuchale.config.js").is_file()
+            || crate::discover::project_read::is_probed_file(&root.join("wuchale.config.js"))
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

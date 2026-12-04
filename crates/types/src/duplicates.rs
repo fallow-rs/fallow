@@ -526,8 +526,10 @@ pub struct CloneFamily {
     pub suggestions: Vec<RefactoringSuggestion>,
 }
 
-/// A detected mirrored directory pattern: two directory prefixes that contain
-/// identical files (e.g., `src/` and `deno/lib/`).
+/// A mirrored directory pair: two directories with at least 3 same-named
+/// files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
+/// A file counts when duplicated code covers at least 80% of its code lines
+/// in both directories. `fallow explain mirrored-directory` describes the check.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MirroredDirectory {
@@ -535,9 +537,9 @@ pub struct MirroredDirectory {
     pub dir_a: String,
     /// Second directory path.
     pub dir_b: String,
-    /// Filenames shared between the two directories.
+    /// Names of the files that are mostly copies in both directories.
     pub shared_files: Vec<String>,
-    /// Total duplicated lines across all shared files.
+    /// Total duplicated lines across the shared files.
     pub total_lines: usize,
 }
 
@@ -569,7 +571,7 @@ pub struct DuplicationReport {
     /// Clone families: groups of clone groups sharing the same file set,
     /// indicating systematic duplication patterns.
     pub clone_families: Vec<CloneFamily>,
-    /// Detected mirrored directory trees (directories with many identical files).
+    /// Directory pairs whose same-named files are mostly copies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrored_directories: Vec<MirroredDirectory>,
     /// `fallow-ignore-start` and `fallow-ignore-end` markers with a problem.

@@ -68,6 +68,30 @@ declarative behavior belongs in the external plugin contract.
 - A plugin that reads a file at a path from a config keeps the read inside
   the project root. See [Files read from config paths](#files-read-from-config-paths).
 
+## File probes in a workspace run
+
+The registry runs the plugins one time for each workspace package. A large
+monorepo has hundreds of packages, and each run probes the same config names.
+Most of those names do not exist. A plugin that probes a fixed name uses the
+helpers of `crates/core/src/discover/project_read.rs`:
+
+- `is_probed_file`, `is_probed_dir` and `probed_exists` replace
+  `Path::is_file`, `Path::is_dir` and `Path::exists`.
+- `read_project_file` reads a project file inside the read scope.
+
+The plugin stage and the script stage each open a `ListingScope`. In a scope,
+a thread lists a directory one time, and a name that the listing does not
+have needs no `stat` call. A listed name that differs only in letter case,
+or a directory with a name that is not ASCII, goes to the file system,
+because a file system can ignore case or the Unicode form of a name. Each
+scope starts a new epoch, so a stage does not use the listing of an earlier
+stage. Outside a scope, each probe asks the file system.
+
+A text check can skip the parse of a config when the config cannot have the
+key that the reader looks for. An escape can spell a key without its text, so
+the check keeps each file that has a backslash (`\u` in JSON). Each such
+check has a test with an escaped key.
+
 ## An active plugin is not a bundled-app signal
 
 Do not use an active bundler or framework plugin as proof that a project is a

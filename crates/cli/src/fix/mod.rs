@@ -73,6 +73,17 @@ fn run_analyze(
         .as_ref()
         .map(fallow_engine::module_graph::named_re_exports)
         .unwrap_or_default();
+    let export_paths: FxHashSet<&Path> = results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.path.as_path())
+        .collect();
+    let imports = output_struct
+        .graph
+        .as_ref()
+        .map(|graph| fallow_engine::module_graph::named_imports_of(graph, &export_paths))
+        .unwrap_or_default();
+    drop(export_paths);
     if config.type_aware.enabled {
         let projects = config
             .type_aware
@@ -132,7 +143,10 @@ fn run_analyze(
     Ok(AnalyzedProject {
         results,
         file_hashes: output_struct.file_hashes,
-        re_exports,
+        graph_facts: GraphFacts {
+            re_exports,
+            imports,
+        },
         diagnostics,
         workspaces: session.workspaces().to_vec(),
     })
@@ -142,14 +156,24 @@ fn run_analyze(
 struct AnalyzedProject {
     results: fallow_types::results::AnalysisResults,
     file_hashes: CapturedHashes,
-    /// Named re-exports, so the export fixer never removes an export that a
-    /// kept re-export still names.
-    re_exports: Vec<fallow_engine::module_graph::NamedReExport>,
+    /// The module graph facts that the export fixer reads.
+    graph_facts: GraphFacts,
     /// The workspace and source-discovery diagnostics of the analysis, read
     /// after the parse so that read and parse failures are in the list.
     diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
     /// The workspace packages, for the package baselines of the change scope.
     workspaces: Vec<fallow_config::WorkspaceInfo>,
+}
+
+/// The module graph facts that the export fixer reads.
+struct GraphFacts {
+    /// Named re-exports, so the export fixer never removes an export that a
+    /// kept re-export still names.
+    re_exports: Vec<fallow_engine::module_graph::NamedReExport>,
+    /// The named and default imports of the files with unused exports, so
+    /// the export fixer also removes each import binding that the file
+    /// never reads (issue #5822).
+    imports: Vec<fallow_engine::module_graph::NamedImport>,
 }
 
 pub struct FixOptions<'a> {
@@ -252,7 +276,7 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
     let AnalyzedProject {
         mut results,
         file_hashes,
-        re_exports,
+        graph_facts,
         diagnostics,
         workspaces,
     } = match run_analyze(run, &config, opts.output, opts.quiet) {
@@ -288,12 +312,12 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         config: &config,
         results: &results,
         file_hashes: &file_hashes,
-        re_exports: &re_exports,
+        graph_facts: &graph_facts,
         plan: &mut plan,
         fixes: &mut fixes,
     });
 
-    check_source_edits(opts, (&results, &re_exports), &mut plan, &mut fixes);
+    check_source_edits(opts, (&results, &graph_facts), &mut plan, &mut fixes);
 
     let exit_code = finalize_fix_run(
         opts,
@@ -315,10 +339,7 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
 /// edits.
 fn check_source_edits(
     opts: &FixOptions<'_>,
-    (results, re_exports): (
-        &fallow_types::results::AnalysisResults,
-        &[fallow_engine::module_graph::NamedReExport],
-    ),
+    (results, graph_facts): (&fallow_types::results::AnalysisResults, &GraphFacts),
     plan: &mut FixPlan,
     fixes: &mut Vec<serde_json::Value>,
 ) {
@@ -327,7 +348,7 @@ fn check_source_edits(
         .sources_mut()
         .check_edits(&source_edits::PostEditInput {
             unused_exports: &unused_exports,
-            re_exports,
+            re_exports: &graph_facts.re_exports,
         });
     source_edits::withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped, opts.output);
     let previews = plan.take_previews(|path, line| {
@@ -407,6 +428,7 @@ fn finalize_fix_run(
                 fixes,
                 plan::SkipReason::TestImporters,
             ),
+            kept_import_count: count_withheld_export_fixes(fixes, plan::SkipReason::KeptImport),
             incomplete_analysis_diagnostics: &blocking,
         })
     {
@@ -426,7 +448,7 @@ struct ApplyAllFixesInput<'a> {
     config: &'a fallow_config::ResolvedConfig,
     results: &'a fallow_types::results::AnalysisResults,
     file_hashes: &'a CapturedHashes,
-    re_exports: &'a [fallow_engine::module_graph::NamedReExport],
+    graph_facts: &'a GraphFacts,
     plan: &'a mut FixPlan,
     fixes: &'a mut Vec<serde_json::Value>,
 }
@@ -437,7 +459,7 @@ fn apply_all_fixes(input: ApplyAllFixesInput<'_>) -> (bool, CatalogFixTotals) {
         config,
         results,
         file_hashes,
-        re_exports,
+        graph_facts,
         plan,
         fixes,
     } = input;
@@ -461,7 +483,7 @@ fn apply_all_fixes(input: ApplyAllFixesInput<'_>) -> (bool, CatalogFixTotals) {
             dry_run: opts.dry_run,
             fixes: &mut *fixes,
         },
-        re_exports,
+        graph_facts,
     );
 
     deps::apply_dependency_fixes(&mut deps::DependencyFixInput {
@@ -527,6 +549,7 @@ fn emit_empty_fix_output(opts: &FixOptions<'_>) -> ExitCode {
             skipped_kept_re_exports: 0,
             skipped_shared_declarations: 0,
             skipped_test_importers: 0,
+            skipped_kept_imports: 0,
             incomplete_analysis_diagnostics: &[],
         }) {
             Ok(envelope) if matches!(opts.output, OutputFormat::GithubSummary) => {
@@ -563,10 +586,7 @@ struct FixApplicationInput<'a> {
     fixes: &'a mut Vec<serde_json::Value>,
 }
 
-fn apply_unused_export_fixes(
-    input: &mut FixApplicationInput<'_>,
-    re_exports: &[fallow_engine::module_graph::NamedReExport],
-) {
+fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_>, graph_facts: &GraphFacts) {
     let mut exports_by_file: FxHashMap<PathBuf, Vec<&fallow_types::results::UnusedExport>> =
         FxHashMap::default();
     let (test_imported, fixable): (Vec<_>, Vec<_>) = input
@@ -614,7 +634,8 @@ fn apply_unused_export_fixes(
         hashes: input.file_hashes,
         unresolved_import_files: &unresolved_import_files,
         caveats_by_file: &caveats_by_file,
-        re_exports,
+        re_exports: &graph_facts.re_exports,
+        imports: &graph_facts.imports,
         plan: input.plan,
         output: input.output,
         dry_run: input.dry_run,
@@ -732,6 +753,7 @@ struct FixOutputInput<'a> {
     kept_re_export_count: usize,
     shared_declaration_count: usize,
     test_importer_count: usize,
+    kept_import_count: usize,
     incomplete_analysis_diagnostics: &'a [fallow_output::IncompleteAnalysisDiagnostic],
 }
 
@@ -891,6 +913,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
             skipped_kept_re_exports: input.kept_re_export_count,
             skipped_shared_declarations: input.shared_declaration_count,
             skipped_test_importers: input.test_importer_count,
+            skipped_kept_imports: input.kept_import_count,
             incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
         }) {
             Ok(envelope) if matches!(input.output, OutputFormat::GithubSummary) => {
@@ -927,6 +950,7 @@ fn emit_fix_output(input: &FixOutputInput<'_>) -> Result<(), ExitCode> {
             kept_re_export_count: input.kept_re_export_count,
             shared_declaration_count: input.shared_declaration_count,
             test_importer_count: input.test_importer_count,
+            kept_import_count: input.kept_import_count,
             incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
         });
     }
@@ -1041,6 +1065,7 @@ struct HumanSummaryInput<'a> {
     kept_re_export_count: usize,
     shared_declaration_count: usize,
     test_importer_count: usize,
+    kept_import_count: usize,
     incomplete_analysis_diagnostics: &'a [fallow_output::IncompleteAnalysisDiagnostic],
 }
 
@@ -1162,7 +1187,7 @@ impl SkipWarning {
     }
 }
 
-fn residual_skip_warnings(input: &HumanSummaryInput<'_>) -> [SkipWarning; 9] {
+fn residual_skip_warnings(input: &HumanSummaryInput<'_>) -> [SkipWarning; 10] {
     [
         SkipWarning {
             count: input.catalog_skipped,
@@ -1226,6 +1251,13 @@ fn residual_skip_warnings(input: &HumanSummaryInput<'_>) -> [SkipWarning; 9] {
             singular: "unused export",
             plural: "unused exports",
             suffix: " that a test, story, fixture or other file outside the production scope imports. Removing them would break that import. Change or remove the import first (run with --format json for each entry), then re-run `fallow fix --production`.",
+        },
+        SkipWarning {
+            count: input.kept_import_count,
+            prefix: "Kept ",
+            singular: "unused export",
+            plural: "unused exports",
+            suffix: " that a file still imports without a read of the binding, where fix cannot remove that import. Remove the import by hand (run with --format json for each entry), then re-run `fallow fix`.",
         },
     ]
 }

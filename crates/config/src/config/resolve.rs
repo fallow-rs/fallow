@@ -1,11 +1,12 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Module resolver configuration.
+/// Module resolution settings.
 ///
-/// Controls how fallow resolves import specifiers against package.json
-/// `exports` / `imports` fields and tsconfig paths. Configured via the
-/// `resolve` section in `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`.
+/// Controls how fallow resolves import specifiers against `package.json`
+/// `exports` and `imports` fields and `tsconfig.json` paths. Set under the
+/// `resolve` section of the config file (`.fallowrc.json`, `.fallowrc.jsonc`,
+/// `fallow.toml`, or `.fallow.toml`).
 ///
 /// # Examples
 ///
@@ -19,22 +20,23 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ResolveConfig {
-    /// Additional export/import condition names to honor during module
-    /// resolution. Merged with fallow's built-in conditions (`development`,
-    /// `import`, `require`, `default`, `types`, `node`; plus `react-native`
-    /// and `browser` when the React Native or Expo plugin is active).
+    /// Extra `exports` and `imports` condition names to match during module
+    /// resolution.
     ///
-    /// User conditions are matched with higher priority than the baseline,
-    /// so a package.json `exports` entry like:
+    /// These are merged with fallow's built-in conditions (`development`,
+    /// `import`, `require`, `default`, `types`, `node`; plus `react-native`
+    /// and `browser` when the React Native or Expo plugin is active). Listed
+    /// conditions take priority over the built-in ones, so a `package.json`
+    /// `exports` entry like:
     ///
     /// ```json
     /// { "./api": { "worker": "./src/api.worker.ts", "import": "./dist/api.js" } }
     /// ```
     ///
-    /// resolves to the `worker` branch when `"worker"` is listed here.
+    /// resolves to `./src/api.worker.ts` when `"worker"` is listed here.
     ///
-    /// The [community conditions of Node.js](https://nodejs.org/api/packages.html#community-conditions-definitions)
-    /// list the conditions that tools define.
+    /// See the [Node.js community conditions](https://nodejs.org/api/packages.html#community-conditions-definitions)
+    /// for standard condition names defined by tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<String>,
 }

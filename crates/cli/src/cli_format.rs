@@ -32,10 +32,10 @@ pub enum Format {
     // provider, unlike `review-github`, because workflow-command annotations
     // are a GitHub-only concept with no GitLab twin (the `codeclimate` format
     // covers GitLab Code Quality).
-    /// GitHub workflow-command annotations. Log-based `::warning` annotations render on fork PRs without a write token, unlike the PR-comment/review formats.
+    /// GitHub workflow-command annotations (`::warning`). Works on fork PRs without a write token, unlike PR comment and review formats.
     #[value(name = "github-annotations")]
     GithubAnnotations,
-    /// GitHub Actions job-summary markdown, for `fallow ... >> "$GITHUB_STEP_SUMMARY"`. Renders on fork PRs without a write token.
+    /// GitHub Actions job-summary Markdown for `fallow ... >> "$GITHUB_STEP_SUMMARY"`. Works on fork PRs without a write token.
     #[value(name = "github-summary")]
     GithubSummary,
 }

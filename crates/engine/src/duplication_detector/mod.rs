@@ -362,17 +362,47 @@ fn is_symlinked_path(root: &Path, path: &Path) -> bool {
     })
 }
 
+/// Set `is_symlink` on each clone instance, as [`is_symlinked_path`] decides.
+///
+/// The instances of a report share most of their directories, so each path
+/// below the root gets one `lstat` call, not one call for each file under it.
 fn mark_symlinked_instances(report: &mut DuplicationReport, root: &Path) {
-    let mut symlinked: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let mut symlinked_files: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let mut symlinked_components: FxHashMap<PathBuf, bool> = FxHashMap::default();
     for instance in report
         .clone_groups
         .iter_mut()
         .flat_map(|group| group.instances.iter_mut())
     {
-        instance.is_symlink = *symlinked
+        instance.is_symlink = *symlinked_files
             .entry(instance.file.clone())
-            .or_insert_with(|| is_symlinked_path(root, &instance.file));
+            .or_insert_with(|| {
+                is_symlinked_path_cached(root, &instance.file, &mut symlinked_components)
+            });
     }
+}
+
+/// [`is_symlinked_path`] with a memo of the symlink state of each path below
+/// the root.
+fn is_symlinked_path_cached(
+    root: &Path,
+    path: &Path,
+    symlinked_components: &mut FxHashMap<PathBuf, bool>,
+) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    relative.components().any(|component| {
+        current.push(component);
+        if let Some(&is_symlink) = symlinked_components.get(&current) {
+            return is_symlink;
+        }
+        let is_symlink = std::fs::symlink_metadata(&current)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink());
+        symlinked_components.insert(current.clone(), is_symlink);
+        is_symlink
+    })
 }
 
 /// Remove the groups that `ignored` names, and return them with the key that
@@ -1860,6 +1890,25 @@ export function otherHelper(value: number): number {
                 ],
                 "clone families carry the same symlink marks as clone groups"
             );
+        }
+
+        #[test]
+        fn cached_symlink_check_matches_the_direct_check() {
+            let (dir, files) = fixture();
+            let mut memo = FxHashMap::default();
+            let mut paths: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
+            paths.push(dir.path().join("src"));
+            paths.push(PathBuf::from("/outside/the/root.ts"));
+            for _ in 0..2 {
+                for path in &paths {
+                    assert_eq!(
+                        is_symlinked_path_cached(dir.path(), path, &mut memo),
+                        is_symlinked_path(dir.path(), path),
+                        "{}",
+                        path.display()
+                    );
+                }
+            }
         }
 
         #[test]

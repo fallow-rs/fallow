@@ -1,27 +1,29 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A custom SDK call pattern for feature flag detection.
+/// Custom SDK call pattern for feature flag detection.
 ///
-/// Describes a function call that evaluates a feature flag, e.g.,
+/// Describes a function call that evaluates a feature flag, such as
 /// `useFlag('new-checkout')` or `client.getFeatureValue('parser', false)`.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SdkPattern {
-    /// Function name to match (e.g., `"useFlag"`, `"variation"`).
+    /// Function name to match (for example, `"useFlag"` or `"variation"`).
     pub function: String,
-    /// Zero-based index of the argument containing the flag name.
+    /// Zero-based index of the argument containing the flag name (default: `0`).
     #[serde(default)]
     pub name_arg: usize,
-    /// Optional SDK/provider label shown in output (e.g., `"LaunchDarkly"`).
+    /// Optional SDK or provider label shown in output (for example,
+    /// `"LaunchDarkly"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
 }
 
 /// Feature flag detection configuration.
 ///
-/// Controls which patterns fallow uses to detect feature flags in source code.
-/// Configured via the `flags` section in `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`.
+/// Controls which patterns fallow uses to detect feature flags in source code,
+/// configured under `flags` in the config file (`.fallowrc.json`,
+/// `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`).
 ///
 /// # Examples
 ///
@@ -39,32 +41,30 @@ pub struct SdkPattern {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FlagsConfig {
-    /// Additional SDK call patterns to detect as feature flags.
-    /// These are merged with the built-in patterns for common providers
-    /// including LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog,
-    /// Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo.
+    /// Additional SDK call patterns to detect as feature flags. Merged with the
+    /// built-in patterns for LaunchDarkly, Statsig, Unleash, GrowthBook, Split,
+    /// PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sdk_patterns: Vec<SdkPattern>,
 
-    /// Environment variable prefixes that indicate feature flags.
-    /// Merged with built-in prefixes. Only `process.env.*` and
-    /// `import.meta.env.*` accesses matching these prefixes are reported as
-    /// feature flags.
+    /// Environment variable prefixes that mark feature flags, merged with
+    /// built-in prefixes. Only `process.env.*` and `import.meta.env.*` accesses
+    /// matching these prefixes are reported as feature flags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env_prefixes: Vec<String>,
 
-    /// Enable config object heuristic detection.
-    /// When true, property accesses on objects whose name contains "feature",
-    /// "flag", or "toggle" are reported as low-confidence feature flags.
-    /// Default: false (opt-in due to higher false positive rate).
+    /// Enable config-object heuristic detection (default: `false`).
+    ///
+    /// If `true`, property accesses on objects whose name contains `"feature"`,
+    /// `"flag"`, or `"toggle"` are reported as low-confidence feature flags.
+    /// Opt-in because it has a higher false-positive rate.
     #[serde(default)]
     pub config_object_heuristics: bool,
 
-    /// Prefix to remove from each key of a `--flag-state` vendor export
-    /// before the key is compared with the flag names in the code. For
-    /// example, `"web."` makes the vendor key `web.new-checkout` match the
-    /// code flag `new-checkout`. A key without the prefix is compared as it
-    /// is.
+    /// Prefix to strip from keys in a `--flag-state` vendor export before
+    /// matching them against flag names in code. For example, `"web."` maps the
+    /// vendor key `web.new-checkout` to the code flag `new-checkout`. Keys
+    /// without this prefix are matched unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vendor_key_prefix: Option<String>,
 }

@@ -1,17 +1,18 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A `usedClassMembers` entry from config or an external plugin.
+/// Entry in `usedClassMembers` (in the config file or an external plugin).
 ///
-/// Supports either a plain member name or glob pattern (`"agInit"`,
-/// `"enter*"`) or a scoped rule that only applies when a class matches
-/// specific `extends` / `implements` heritage clauses.
+/// Accepts either a plain member name or glob pattern (such as `"agInit"` or
+/// `"enter*"`) that applies to every class, or a scoped object that applies
+/// only to classes matching `extends` or `implements`.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum UsedClassMemberRule {
-    /// Globally suppress this class member name or glob pattern for all classes.
+    /// Exempt this class member name or glob pattern across all classes.
     Name(String),
-    /// Suppress these class member names only for matching classes.
+    /// Exempt the listed class member names only for classes matching
+    /// `extends` or `implements`.
     Scoped(ScopedUsedClassMemberRule),
 }
 
@@ -27,20 +28,22 @@ impl From<String> for UsedClassMemberRule {
     }
 }
 
-/// A heritage-constrained `usedClassMembers` rule.
+/// Scoped `usedClassMembers` rule that applies only to classes matching
+/// `extends`, `implements`, or both. At least one of `extends` or `implements`
+/// must be set.
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScopedUsedClassMemberRule {
-    /// Only apply when the class extends this parent class name, directly or
-    /// through a chain of project classes. The rule does not apply to the
-    /// parent class itself.
+    /// Match only classes that extend this parent class name, directly or
+    /// through a chain of project classes. Does not match the parent class
+    /// itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    /// Only apply when the class implements this interface name, directly or
+    /// Match only classes that implement this interface name, directly or
     /// through a project ancestor class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implements: Option<String>,
-    /// Member names or glob patterns that should be treated as framework-used.
+    /// Member names or glob patterns to treat as used by a framework.
     pub members: Vec<String>,
 }
 

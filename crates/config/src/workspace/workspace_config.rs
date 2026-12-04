@@ -5,23 +5,44 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Workspace configuration for monorepo support.
+/// Monorepo workspace settings.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct WorkspaceConfig {
-    /// Additional workspace patterns (beyond what's in root package.json).
-    ///
-    /// `packages` is accepted as an older name of `patterns`, which an older
-    /// `fallow init --toml` wrote.
+    /// Extra workspace package globs in addition to those declared in the root
+    /// `package.json` or workspace manifest. Also accepts the alias `packages`.
     #[serde(default, alias = "packages")]
     pub patterns: Vec<String>,
-    /// Git baseline refs keyed by workspace roots, written relative to the project root as `fallow list --workspaces` prints them. Scopes `check`, `dead-code`, `dupes` and editor diagnostics; `health`, `security` and `audit` ignore it. A global changed-since request takes precedence. Unlisted workspaces and root files remain in full scope. A key that names no workspace, or a ref that Git cannot resolve, leaves every package in full scope with a warning.
+    /// Map of workspace roots to Git refs for per-workspace changed-file
+    /// scoping. Keys are workspace paths relative to the project root, as
+    /// printed by `fallow list --workspaces`.
+    ///
+    /// Applies to `check`, `dead-code`, `dupes`, and editor diagnostics;
+    /// `health`, `security`, and `audit` ignore it. A global `--changed-since`
+    /// flag takes precedence, and unlisted workspaces and root files stay in
+    /// full scope.
+    ///
+    /// If a key matches no workspace or Git cannot resolve a ref, fallow logs
+    /// a warning and analyzes every package in full scope.
     #[serde(
         default,
         rename = "changedSince",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub changed_since: BTreeMap<String, String>,
-    /// Settings that apply only to the workspace packages that a key selects. A key is a workspace root relative to the project root, as `fallow list --workspaces` prints it, or a glob such as `packages/*`. A single `*` stays within one path segment. Each value can hold `ignoreDependencies` and `includeEntryExports`. A workspace gets the global `ignoreDependencies` plus the lists of every key that selects it. For `includeEntryExports`, an exact root wins over a glob, a glob with more literal segments wins over a shorter glob, and a workspace that no key sets uses the global value. The root package uses only the global keys. A key that selects no workspace gives a warning. An older fallow version ignores this map, so pair it with `minimumVersion`.
+    /// Per-workspace overrides keyed by workspace root (as printed by
+    /// `fallow list --workspaces`) or a path glob such as `packages/*`. A
+    /// single `*` matches within one path segment.
+    ///
+    /// Each entry can set `ignoreDependencies` and `includeEntryExports`. A
+    /// workspace inherits the global `ignoreDependencies` plus the lists from
+    /// every matching key. For `includeEntryExports`, an exact workspace root
+    /// takes precedence over a glob, a glob with more literal segments takes
+    /// precedence over a shorter glob, and unmatched workspaces use the global
+    /// value. The root package always uses the global settings.
+    ///
+    /// Fallow logs a warning for any key that matches no workspace. Pair with
+    /// `minimumVersion` if older fallow versions may read this config file,
+    /// because they ignore `workspaces.settings`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, WorkspaceSettings>,
     /// Keys under `workspaces` that fallow does not know. Config load warns
@@ -31,14 +52,26 @@ pub struct WorkspaceConfig {
     pub unknown_keys: BTreeMap<String, serde_json::Value>,
 }
 
-/// The settings of one `workspaces.settings` key.
+/// Settings for one entry in `workspaces.settings`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkspaceSettings {
-    /// Package names or package-name globs that unused-dependency and unlisted-dependency detection ignore in the selected workspaces only, in addition to the global `ignoreDependencies`. An unused dependency uses the workspace of its `package.json`. An unlisted dependency uses the deepest workspace of the file that imports it. The syntax is the same as the global `ignoreDependencies`.
+    /// Package names or globs ignored by `unused-dependencies` and
+    /// `unlisted-dependencies` in the matched workspaces, in addition to the
+    /// global `ignoreDependencies`. Uses the same syntax as the global
+    /// `ignoreDependencies`.
+    ///
+    /// An unused dependency is matched against the workspace of its
+    /// `package.json`; an unlisted dependency is matched against the deepest
+    /// workspace containing the importing file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignore_dependencies: Vec<String>,
-    /// When set, replaces the global `includeEntryExports` value for the files of the selected workspaces. A file belongs to its deepest workspace. The `--include-entry-exports` CLI flag turns the check on in every workspace and wins over this value.
+    /// Override the global `includeEntryExports` setting for files in the
+    /// matched workspaces. Each file belongs to its deepest enclosing
+    /// workspace.
+    ///
+    /// The `--include-entry-exports` CLI flag enables the check in every
+    /// workspace and takes precedence over this setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_entry_exports: Option<bool>,
 }

@@ -551,11 +551,36 @@ fn open_redirect_url_authority_boundaries_are_classified() {
         ("hostSuffix", SecurityUrlShape::DynamicOrigin),
         ("rootSlash", SecurityUrlShape::DynamicOrigin),
         ("fixedPath", SecurityUrlShape::FixedOriginDynamicPath),
-        ("relativePath", SecurityUrlShape::FixedOriginDynamicPath),
         ("assignedHost", SecurityUrlShape::DynamicOrigin),
         ("assignedPath", SecurityUrlShape::FixedOriginDynamicPath),
     ];
     assert_authority_boundary_shapes(&results, "open-redirect", &cases);
+}
+
+/// A target that starts with `/` and one more literal character other than
+/// `/` or `\` stays on the current origin, so it is not an open redirect
+/// (issue #5398). `rootSlash` keeps its finding, because a dynamic first
+/// segment can start with `/` and make the target protocol-relative.
+#[test]
+fn open_redirect_literal_same_origin_path_does_not_fire() {
+    let results = analyze_with_security_sink("security-open-redirect");
+    let lines: Vec<u32> = results
+        .security_findings
+        .iter()
+        .filter(|finding| {
+            finding.path.ends_with("src/authority-boundaries.ts")
+                && finding.category.as_deref() == Some("open-redirect")
+        })
+        .map(|finding| finding.line)
+        .collect();
+    assert!(
+        !lines.contains(&7),
+        "relativePath `/path/${{input}}` must not be reported: {lines:?}"
+    );
+    assert!(
+        lines.contains(&5),
+        "rootSlash must stay reported: {lines:?}"
+    );
 }
 
 fn assert_authority_boundary_shapes(

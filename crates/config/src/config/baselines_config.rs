@@ -1,20 +1,47 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The `baselines` config section: the baseline file of each analysis, read
-/// by every command that accepts that baseline.
+/// Baseline file paths for each analysis, used by every command that accepts a
+/// baseline.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BaselinesConfig {
-    /// Path to the dead-code baseline file (made by `fallow dead-code --save-baseline <path>`). `fallow dead-code`, `fallow architecture`, the bare `fallow` run, `fallow audit` and `fallow baselines prune` read it when no baseline flag is given. A flag (`--baseline`, or `--dead-code-baseline` on `fallow audit`) overrides it, and `--no-baseline` turns it off for one run. The path resolves against the project root. A file that does not exist is an error, except on a run that saves this baseline. Older fallow versions reject this key as unknown, so pair it with `minimumVersion` set to the release that added it.
+    /// Path to the dead-code baseline file created by
+    /// `fallow dead-code --save-baseline <path>`, resolved relative to the
+    /// project root. Used by `fallow dead-code`, `fallow architecture`, bare
+    /// `fallow`, `fallow audit`, and `fallow baselines prune` if no baseline
+    /// flag is passed.
+    ///
+    /// Pass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to
+    /// override it, or `--no-baseline` to disable it for that run. A missing
+    /// file fails the run unless you are saving this baseline. Older fallow
+    /// versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<String>,
 
-    /// Path to the health baseline file (made by `fallow health --save-baseline <path>`). `fallow health`, the bare `fallow` run, `fallow audit` and `fallow baselines prune` read it when no baseline flag is given. A flag (`--baseline` on `fallow health`, `--health-baseline` on the bare run and on `fallow audit`) overrides it, and `--no-baseline` turns it off for one run. The path resolves against the project root. A file that does not exist is an error, except on a run that saves this baseline. Older fallow versions reject this key as unknown, so pair it with `minimumVersion` set to the release that added it.
+    /// Path to the health baseline file created by
+    /// `fallow health --save-baseline <path>`, resolved relative to the
+    /// project root. Used by `fallow health`, bare `fallow`, `fallow audit`,
+    /// and `fallow baselines prune` if no baseline flag is passed.
+    ///
+    /// Pass `--baseline` on `fallow health` (or `--health-baseline` on bare
+    /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
+    /// disable it for that run. A missing file fails the run unless you are
+    /// saving this baseline. Older fallow versions reject this key as unknown,
+    /// so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<String>,
 
-    /// Path to the duplication baseline file (made by `fallow dupes --save-baseline <path>`). `fallow dupes`, the bare `fallow` run, `fallow audit` and `fallow baselines prune` read it when no baseline flag is given. A flag (`--baseline` on `fallow dupes`, `--dupes-baseline` on the bare run and on `fallow audit`) overrides it, and `--no-baseline` turns it off for one run. The path resolves against the project root. A file that does not exist is an error, except on a run that saves this baseline. Older fallow versions reject this key as unknown, so pair it with `minimumVersion` set to the release that added it.
+    /// Path to the duplication baseline file created by
+    /// `fallow dupes --save-baseline <path>`, resolved relative to the project
+    /// root. Used by `fallow dupes`, bare `fallow`, `fallow audit`, and
+    /// `fallow baselines prune` if no baseline flag is passed.
+    ///
+    /// Pass `--baseline` on `fallow dupes` (or `--dupes-baseline` on bare
+    /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
+    /// disable it for that run. A missing file fails the run unless you are
+    /// saving this baseline. Older fallow versions reject this key as unknown,
+    /// so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dupes: Option<String>,
 }

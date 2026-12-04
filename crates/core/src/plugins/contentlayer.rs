@@ -49,9 +49,11 @@ impl Plugin for ContentlayerPlugin {
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         deps.iter()
             .any(|dep| ENABLERS.iter().any(|enabler| dep == enabler))
-            || CONFIG_EXTENSIONS
-                .iter()
-                .any(|ext| root.join(format!("contentlayer.config.{ext}")).is_file())
+            || CONFIG_EXTENSIONS.iter().any(|ext| {
+                crate::discover::project_read::is_probed_file(
+                    &root.join(format!("contentlayer.config.{ext}")),
+                )
+            })
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

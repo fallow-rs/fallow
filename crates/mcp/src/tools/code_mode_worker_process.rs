@@ -5,7 +5,8 @@
 //! start and no process cleanup. A snippet that the server stops (deadline,
 //! cancel, protocol error) drops its process: the drop kills the process tree
 //! on a background thread, and a background thread starts the next idle
-//! process.
+//! process. The drop closes the stdin of the process only after the kill, so
+//! the process never starts a normal exit that the kill then cuts.
 //!
 //! A process that the server no longer needs but that did nothing wrong (the
 //! idle process at the end of the server, a process that asked for a
@@ -365,16 +366,22 @@ impl WorkerProcess {
         }
     }
 
-    /// Close the stdin and take the process out of `self`. The returned
-    /// function waits up to `grace` for the process to end by itself, then
-    /// kills its tree and reaps it.
+    /// Take the process out of `self`. The returned function waits up to
+    /// `grace` for the process to end by itself, then kills its tree and
+    /// reaps it.
+    ///
+    /// With a `grace`, the stdin closes at once, so that the process can end
+    /// by itself. Without one, the stdin closes after the kill: a process
+    /// that sees the close starts its normal exit, and a kill in that exit
+    /// cuts work such as the write of a coverage profile.
     fn end(&mut self, grace: Duration) -> Option<impl FnOnce() + Send + 'static> {
-        self.lines = None;
+        let lines = self.lines.take().filter(|_| grace.is_zero());
         let mut child = self.child.take()?;
         let tree = self.tree.take();
         Some(move || {
             wait_for_exit(&mut child, tree.as_ref(), grace);
             log_cleanup_errors(&cleanup_std_child(tree.as_ref(), &mut child));
+            drop(lines);
         })
     }
 }

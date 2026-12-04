@@ -1,0 +1,10 @@
+{
+  "name": "security-ssrf-browser-only-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "client-only": "0.0.1",
+    "next": "15.0.0",
+    "react": "19.0.0"
+  }
+}

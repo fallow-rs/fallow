@@ -8,15 +8,186 @@
 //! as a missing file. No message names its content.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use fallow_config::PackageJson;
-use fallow_types::read_guard::{DEFAULT_MAX_READ_BYTES, is_inside_root, read_to_string_inside};
+use fallow_types::read_guard::{
+    DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
+};
 
 /// The read scope base of `root` (see [`fallow_config::project_scope_base`]).
 /// A link below the root may point at a shared file anywhere inside this
 /// base, such as a config of the monorepo above a package root.
 fn scope_base(root: &Path) -> PathBuf {
     fallow_config::project_scope_base(root)
+}
+
+/// The scope base of `root` and its resolved form, or `None` for the
+/// resolved form when the base does not resolve. A guarded read resolves its
+/// root first, and the readers of all workspace packages read below the same
+/// base, so each thread resolves a base once per [`fallow_config::scope_generation`].
+fn resolved_scope_base(root: &Path) -> (PathBuf, Option<PathBuf>) {
+    let base = scope_base(root);
+    let generation = fallow_config::scope_generation();
+    let known = RESOLVED_BASES
+        .try_with(|cache| {
+            let cache = cache.borrow();
+            (cache.0 == generation)
+                .then(|| cache.1.get(&base).cloned())
+                .flatten()
+        })
+        .ok()
+        .flatten();
+    if let Some(resolved) = known {
+        return (base, resolved);
+    }
+    let resolved = fallow_types::read_guard::resolve_root(&base).ok();
+    let _ = RESOLVED_BASES.try_with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.0 != generation {
+            cache.1.clear();
+            cache.0 = generation;
+        }
+        cache.1.insert(base.clone(), resolved.clone());
+    });
+    (base, resolved)
+}
+
+std::thread_local! {
+    /// The resolved form of each scope base that this thread read below, with
+    /// the [`fallow_config::scope_generation`] of the entries.
+    static RESOLVED_BASES: std::cell::RefCell<(
+        u64,
+        rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
+    )> = std::cell::RefCell::default();
+}
+
+/// [`fallow_types::read_guard::read_bytes_inside`] below the scope base of
+/// `root`.
+fn read_inside_scope(root: &Path, path: &Path) -> Option<Vec<u8>> {
+    let (base, resolved) = resolved_scope_base(root);
+    if has_no_entry(&base, path) {
+        return None;
+    }
+    let resolved = resolved?;
+    if let FastRead::Done(read) = read_in_checked_dir(&base, path) {
+        return read;
+    }
+    read_bytes_inside_resolved(&base, &resolved, path, DEFAULT_MAX_READ_BYTES).ok()
+}
+
+/// The result of [`read_in_checked_dir`].
+enum FastRead {
+    /// The read result, `None` for a missing or refused file.
+    Done(Option<Vec<u8>>),
+    /// The fast path does not apply, so the full guarded read must run.
+    Slow,
+}
+
+/// The guarded read of a file that is not a symlink, in a directory that
+/// resolves inside the scope base `base`. Such a file resolves inside the
+/// base too, so one `lstat` call replaces the walk of each component of the
+/// path. The fast path does not apply to a path that is not a plain path
+/// below the base, to a symlink, or in a directory that is not known to
+/// resolve inside the base.
+fn read_in_checked_dir(base: &Path, path: &Path) -> FastRead {
+    let joined = base.join(path);
+    let plain = joined.components().all(|component| {
+        matches!(
+            component,
+            Component::Normal(_) | Component::RootDir | Component::Prefix(_)
+        )
+    });
+    if !plain || !joined.starts_with(base) {
+        return FastRead::Slow;
+    }
+    let Some(dir) = joined.parent() else {
+        return FastRead::Slow;
+    };
+    if !dir_inside_scope_cached(base, dir) {
+        return FastRead::Slow;
+    }
+    match joined.symlink_metadata() {
+        Ok(meta) if !meta.file_type().is_symlink() => FastRead::Done(
+            fallow_types::read_guard::read_bytes_bounded(&joined, DEFAULT_MAX_READ_BYTES).ok(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => FastRead::Done(None),
+        _ => FastRead::Slow,
+    }
+}
+
+/// [`dir_inside_scope`] with a copy of its positive answers on this thread,
+/// so a repeated check takes no lock.
+fn dir_inside_scope_cached(base: &Path, dir: &Path) -> bool {
+    let generation = fallow_config::scope_generation();
+    let known = INSIDE_DIRS
+        .try_with(|dirs| {
+            let dirs = dirs.borrow();
+            dirs.0 == generation && dirs.1.get(base).is_some_and(|inside| inside.contains(dir))
+        })
+        .unwrap_or(false);
+    if known {
+        return true;
+    }
+    let inside = dir_inside_scope(base, dir);
+    if inside {
+        let _ = INSIDE_DIRS.try_with(|dirs| {
+            let mut dirs = dirs.borrow_mut();
+            if dirs.0 != generation {
+                dirs.1.clear();
+                dirs.0 = generation;
+            }
+            dirs.1
+                .entry(base.to_path_buf())
+                .or_default()
+                .insert(dir.to_path_buf());
+        });
+    }
+    inside
+}
+
+/// [`Path::canonicalize`] with a copy of each result on this thread for one
+/// [`fallow_config::scope_generation`]. The script readers resolve the same
+/// package directories for each script of each workspace package.
+pub fn canonicalize_cached(path: &Path) -> Option<PathBuf> {
+    let generation = fallow_config::scope_generation();
+    let known = CANONICAL_PATHS
+        .try_with(|paths| {
+            let paths = paths.borrow();
+            (paths.0 == generation)
+                .then(|| paths.1.get(path).cloned())
+                .flatten()
+        })
+        .ok()
+        .flatten();
+    if let Some(canonical) = known {
+        return canonical;
+    }
+    let canonical = path.canonicalize().ok();
+    let _ = CANONICAL_PATHS.try_with(|paths| {
+        let mut paths = paths.borrow_mut();
+        if paths.0 != generation {
+            paths.1.clear();
+            paths.0 = generation;
+        }
+        paths.1.insert(path.to_path_buf(), canonical.clone());
+    });
+    canonical
+}
+
+std::thread_local! {
+    /// The results of [`canonicalize_cached`] on this thread.
+    static CANONICAL_PATHS: std::cell::RefCell<(
+        u64,
+        rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
+    )> = std::cell::RefCell::default();
+
+    /// The directories that this thread found inside each scope base, with
+    /// the [`fallow_config::scope_generation`] of the entries.
+    static INSIDE_DIRS: std::cell::RefCell<(
+        u64,
+        rustc_hash::FxHashMap<PathBuf, rustc_hash::FxHashSet<PathBuf>>,
+    )> = std::cell::RefCell::default();
 }
 
 std::thread_local! {
@@ -68,21 +239,13 @@ pub fn config_project_root(config_dir: &Path) -> PathBuf {
 /// The text of the project file `path`, or `None` when it is missing or the
 /// read is refused.
 pub fn read_project_file(root: &Path, path: &Path) -> Option<String> {
-    let base = scope_base(root);
-    if has_no_entry(&base, path) {
-        return None;
-    }
-    read_to_string_inside(&base, path, DEFAULT_MAX_READ_BYTES).ok()
+    String::from_utf8(read_inside_scope(root, path)?).ok()
 }
 
 /// The bytes of the project file `path`, or `None` when it is missing or the
 /// read is refused.
 pub fn read_project_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
-    let base = scope_base(root);
-    if has_no_entry(&base, path) {
-        return None;
-    }
-    fallow_types::read_guard::read_bytes_inside(&base, path, DEFAULT_MAX_READ_BYTES).ok()
+    read_inside_scope(root, path)
 }
 
 /// True when no entry, not even a dangling link, has the name `path`. The
@@ -90,9 +253,139 @@ pub fn read_project_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
 /// resolves the scope base for each probe, and a missing file gives `None`
 /// both ways, so one `lstat` call answers the probe.
 fn has_no_entry(base: &Path, path: &Path) -> bool {
-    base.join(path)
-        .symlink_metadata()
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    let joined = base.join(path);
+    is_listed_absent(&joined)
+        || joined
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// True when the listing of the parent directory of `path` shows that no
+/// entry has its name. `false` means that the caller must probe the path.
+///
+/// The plugin, hook and script readers probe the same few dozen config names
+/// in each workspace package, and most of them do not exist. One listing of
+/// the directory answers all of those probes, where each probe costs a
+/// `lstat` or `stat` call. Listings apply only while a [`ListingScope`] is
+/// open, and each thread lists a directory once per scope. So a file system
+/// change during one stage is not seen, and a change between two stages is.
+///
+/// A file system can ignore the case or the Unicode form of a name. So a
+/// listed name that is equal to the probed name with the ASCII case ignored,
+/// or a listing with a name that is not ASCII, gives `false`.
+pub fn is_listed_absent(path: &Path) -> bool {
+    // A relative path resolves against the working directory, which a
+    // listing key does not capture, and `x` has the parent `""`.
+    if !path.is_absolute() || OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let (Some(dir), Some(Component::Normal(name))) = (path.parent(), path.components().next_back())
+    else {
+        return false;
+    };
+    let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
+        return false;
+    };
+    let generation = LISTING_EPOCH.load(Ordering::Acquire);
+    DIR_LISTINGS
+        .try_with(|listings| {
+            let mut listings = listings.borrow_mut();
+            if listings.0 != generation {
+                listings.1.clear();
+                listings.0 = generation;
+            }
+            if !listings.1.contains_key(dir) {
+                let listing = DirListing::read(dir);
+                listings.1.insert(dir.to_path_buf(), listing);
+            }
+            listings
+                .1
+                .get(dir)
+                .is_some_and(|listing| listing.lacks(name))
+        })
+        .unwrap_or(false)
+}
+
+/// The names in one directory, with the ASCII letters in lower case.
+enum DirListing {
+    /// The directory does not exist, so no entry exists below it.
+    Missing,
+    /// The directory holds only names in ASCII.
+    Names(rustc_hash::FxHashSet<Box<str>>),
+    /// The listing failed, or a name is not ASCII. The listing answers no
+    /// probe.
+    Unknown,
+}
+
+impl DirListing {
+    fn read(dir: &Path) -> Self {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::Missing,
+            Err(_) => return Self::Unknown,
+        };
+        let mut names = rustc_hash::FxHashSet::default();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Self::Unknown;
+            };
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str().filter(|name| name.is_ascii()) else {
+                return Self::Unknown;
+            };
+            names.insert(name.to_ascii_lowercase().into_boxed_str());
+        }
+        Self::Names(names)
+    }
+
+    fn lacks(&self, name: &str) -> bool {
+        match self {
+            Self::Missing => true,
+            Self::Names(names) => !names.contains(name.to_ascii_lowercase().as_str()),
+            Self::Unknown => false,
+        }
+    }
+}
+
+/// The count of open [`ListingScope`]s.
+static OPEN_LISTING_SCOPES: AtomicUsize = AtomicUsize::new(0);
+
+/// The count of [`ListingScope`]s opened so far. A listing is valid only for
+/// the epoch in which it was read.
+static LISTING_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// A stage of the analysis that may answer probes from directory listings
+/// (see [`is_listed_absent`]). Each scope starts a new epoch, so no listing
+/// of an earlier stage applies. Outside of all scopes, each probe asks the
+/// file system.
+#[must_use = "the scope closes when the value drops"]
+pub struct ListingScope(());
+
+impl ListingScope {
+    /// Open a scope until the returned value drops.
+    pub fn open() -> Self {
+        OPEN_LISTING_SCOPES.fetch_add(1, Ordering::AcqRel);
+        LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
+}
+
+impl Drop for ListingScope {
+    fn drop(&mut self) {
+        // A new epoch keeps the listings of this scope from answering in a
+        // later scope of another stage or analysis.
+        LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        OPEN_LISTING_SCOPES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+std::thread_local! {
+    /// The listing of each directory that this thread probed, with the
+    /// listing epoch of the entries.
+    static DIR_LISTINGS: std::cell::RefCell<(
+        u64,
+        rustc_hash::FxHashMap<PathBuf, DirListing>,
+    )> = std::cell::RefCell::default();
 }
 
 /// The entries of the project directory `dir`, or `None` when it is missing
@@ -100,7 +393,7 @@ fn has_no_entry(base: &Path, path: &Path) -> bool {
 pub fn read_project_dir(root: &Path, dir: &Path) -> Option<std::fs::ReadDir> {
     #[cfg(test)]
     GUARDED_DIR_READS.with(|reads| reads.set(reads.get() + 1));
-    if !is_inside_root(&scope_base(root), dir) {
+    if !is_inside_scope(root, dir) {
         return None;
     }
     std::fs::read_dir(dir).ok()
@@ -120,13 +413,31 @@ pub fn guarded_dir_reads_for_test() -> usize {
 
 /// True when `path` resolves inside the read scope of `root`.
 pub fn is_inside_scope(root: &Path, path: &Path) -> bool {
-    is_inside_root(&scope_base(root), path)
+    let (base, resolved) = resolved_scope_base(root);
+    resolved.is_some_and(|resolved| is_inside_resolved_root(&base, &resolved, path))
 }
 
 /// True when `path` is a regular file that resolves inside the read scope of
 /// `root`.
 pub fn is_project_file(root: &Path, path: &Path) -> bool {
-    path.is_file() && is_inside_scope(root, path)
+    !is_listed_absent(path) && path.is_file() && is_inside_scope(root, path)
+}
+
+/// [`Path::is_file`] for a probe of a config name that most projects do not
+/// have. A name that the listing of its directory lacks costs no `stat` call
+/// (see [`is_listed_absent`]).
+pub fn is_probed_file(path: &Path) -> bool {
+    !is_listed_absent(path) && path.is_file()
+}
+
+/// [`Path::is_dir`] for a probe, see [`is_probed_file`].
+pub fn is_probed_dir(path: &Path) -> bool {
+    !is_listed_absent(path) && path.is_dir()
+}
+
+/// [`Path::exists`] for a probe, see [`is_probed_file`].
+pub fn probed_exists(path: &Path) -> bool {
+    !is_listed_absent(path) && path.exists()
 }
 
 /// [`is_project_file`] for one candidate of a probe. A missing candidate
@@ -138,6 +449,9 @@ pub fn is_project_file(root: &Path, path: &Path) -> bool {
 /// once per run. The candidates of one entry share a directory, so each
 /// thread keeps the last directory that passed.
 pub fn is_probed_project_file(root: &Path, path: &Path) -> bool {
+    if is_listed_absent(path) {
+        return false;
+    }
     let Ok(meta) = path.symlink_metadata() else {
         return false;
     };
@@ -212,18 +526,28 @@ pub struct ProjectReader {
 impl ProjectReader {
     /// A reader for the project root `root`.
     pub fn new(root: &Path) -> Self {
-        Self {
-            scope: fallow_types::read_guard::ReadRoot::new(&scope_base(root)),
-        }
+        let scope = match resolved_scope_base(root) {
+            (base, Some(resolved)) => {
+                fallow_types::read_guard::ReadRoot::with_resolved(&base, resolved)
+            }
+            (base, None) => fallow_types::read_guard::ReadRoot::new(&base),
+        };
+        Self { scope }
     }
 
     /// [`read_project_file`] with the root of this reader.
     pub fn read_file(&self, path: &Path) -> Option<String> {
+        if path.is_absolute() && is_listed_absent(path) {
+            return None;
+        }
         self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok()
     }
 
     /// [`read_project_dir`] with the root of this reader.
     pub fn read_dir(&self, dir: &Path) -> Option<std::fs::ReadDir> {
+        if dir.is_absolute() && is_listed_absent(dir) {
+            return None;
+        }
         if !self.scope.is_inside(dir) {
             return None;
         }
@@ -232,7 +556,7 @@ impl ProjectReader {
 
     /// [`is_project_file`] with the root of this reader.
     pub fn is_file(&self, path: &Path) -> bool {
-        path.is_file() && self.scope.is_inside(path)
+        is_probed_file(path) && self.scope.is_inside(path)
     }
 }
 
@@ -268,6 +592,110 @@ mod tests {
                 .expect("symlink");
             assert_eq!(read_project_file(&root, &root.join("dangling.ts")), None);
         }
+    }
+
+    /// A guarded read resolves the scope base once per thread, not once per
+    /// read. The plugin readers of a monorepo read below one base thousands of
+    /// times.
+    #[test]
+    fn repeated_reads_resolve_the_scope_base_once() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("a.json"), "{}").expect("write");
+        std::fs::write(root.join("b.json"), "{}").expect("write");
+        // Another test can start a new scope generation, which drops the
+        // cache, so only an attempt without a new generation counts.
+        for _ in 0..20 {
+            let generation = fallow_config::scope_generation();
+            assert!(read_project_file(&root, &root.join("a.json")).is_some());
+            let before = fallow_types::read_guard::canonicalize_calls();
+            assert!(read_project_file(&root, &root.join("b.json")).is_some());
+            assert!(is_inside_scope(&root, &root.join("a.json")));
+            let calls = fallow_types::read_guard::canonicalize_calls() - before;
+            if fallow_config::scope_generation() == generation {
+                assert_eq!(calls, 0);
+                return;
+            }
+        }
+        panic!("the scope generation changed during each attempt");
+    }
+
+    /// A listing answers a probe of a missing name, and a name that the
+    /// listing holds goes to the file system.
+    #[test]
+    fn a_listing_answers_a_missing_name_and_not_a_present_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("vite.config.ts"), "export default {}").expect("write");
+        let _scope = ListingScope::open();
+        assert!(is_listed_absent(&root.join("vitest.config.ts")));
+        assert!(is_listed_absent(&root.join("missing/vitest.config.ts")));
+        assert!(!is_listed_absent(&root.join("vite.config.ts")));
+        assert!(is_probed_file(&root.join("vite.config.ts")));
+        assert!(!is_probed_file(&root.join("vitest.config.ts")));
+        assert_eq!(
+            read_project_file(&root, &root.join("vite.config.ts")).as_deref(),
+            Some("export default {}")
+        );
+        assert_eq!(
+            read_project_file(&root, &root.join("vitest.config.ts")),
+            None
+        );
+    }
+
+    /// A file system that ignores case finds `Vite.config.ts` for the probe
+    /// `vite.config.ts`, so a listed name that differs only in case sends
+    /// the probe to the file system.
+    #[test]
+    fn a_name_that_differs_only_in_case_goes_to_the_file_system() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("Vite.config.ts"), "").expect("write");
+        let _scope = ListingScope::open();
+        assert!(!is_listed_absent(&root.join("vite.config.ts")));
+        assert_eq!(
+            is_probed_file(&root.join("vite.config.ts")),
+            root.join("vite.config.ts").is_file()
+        );
+    }
+
+    /// A file system can find a name in another Unicode form, so a listing
+    /// with a name that is not ASCII answers no probe.
+    #[test]
+    fn a_listing_with_a_name_that_is_not_ascii_answers_no_probe() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("caf\u{e9}.json"), "").expect("write");
+        let _scope = ListingScope::open();
+        assert!(!is_listed_absent(&root.join("vite.config.ts")));
+    }
+
+    /// A relative path resolves against the working directory, so no
+    /// listing answers it, also a bare file name with the parent `""`.
+    #[test]
+    fn a_relative_path_goes_to_the_file_system() {
+        let _scope = ListingScope::open();
+        assert!(!is_listed_absent(Path::new("Cargo.toml")));
+        assert!(!is_listed_absent(Path::new("src/lib.rs")));
+        assert_eq!(
+            is_probed_file(Path::new("Cargo.toml")),
+            Path::new("Cargo.toml").is_file()
+        );
+    }
+
+    /// A file that appears between two stages is seen by the second stage.
+    #[test]
+    fn a_new_scope_does_not_use_the_listing_of_an_earlier_scope() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let config = root.join("vitest.config.ts");
+        {
+            let _scope = ListingScope::open();
+            assert!(!is_probed_file(&config));
+        }
+        std::fs::write(&config, "").expect("write");
+        let _scope = ListingScope::open();
+        assert!(is_probed_file(&config));
     }
 
     /// A panic in the resolution puts the previous project root back.

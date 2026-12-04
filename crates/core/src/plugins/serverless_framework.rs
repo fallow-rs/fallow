@@ -89,7 +89,7 @@ impl Plugin for ServerlessFrameworkPlugin {
         !deps.iter().any(|dep| dep == OSLS_PACKAGE)
             && ROOT_CONFIG_FILES
                 .iter()
-                .any(|file| root.join(file).is_file())
+                .any(|file| crate::discover::project_read::is_probed_file(&root.join(file)))
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

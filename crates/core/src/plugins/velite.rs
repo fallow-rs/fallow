@@ -41,9 +41,11 @@ impl Plugin for VelitePlugin {
     fn is_enabled_with_deps(&self, deps: &[String], root: &Path) -> bool {
         deps.iter()
             .any(|dep| ENABLERS.iter().any(|enabler| dep == enabler))
-            || CONFIG_EXTENSIONS
-                .iter()
-                .any(|ext| root.join(format!("velite.config.{ext}")).is_file())
+            || CONFIG_EXTENSIONS.iter().any(|ext| {
+                crate::discover::project_read::is_probed_file(
+                    &root.join(format!("velite.config.{ext}")),
+                )
+            })
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {

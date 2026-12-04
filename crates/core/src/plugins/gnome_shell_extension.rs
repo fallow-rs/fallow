@@ -43,7 +43,9 @@ impl Plugin for GnomeShellExtensionPlugin {
             };
             match candidate_index {
                 Some(index) => index.dir_contains(dir, OsStr::new(MANIFEST_FILE_NAME)),
-                None => dir.join(MANIFEST_FILE_NAME).is_file(),
+                None => {
+                    crate::discover::project_read::is_probed_file(&dir.join(MANIFEST_FILE_NAME))
+                }
             }
         })
     }

@@ -1,3 +1,4 @@
+mod default_index;
 mod entry_points;
 mod entry_report;
 mod infrastructure;
@@ -17,6 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
 
+pub(crate) use default_index::PackageFiles;
 pub use entry_points::{
     CategorizedEntryPoints, discover_entry_points, discover_plugin_entry_points,
 };

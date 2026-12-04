@@ -208,7 +208,7 @@ fn helper_roots(root: &Path, context: &ScriptCommandContext<'_>) -> Option<Helpe
         .workspaces
         .as_deref()
         .and_then(|workspaces| workspaces.shell_helpers().project_root.clone())
-        .or_else(|| root.canonicalize().ok())?;
+        .or_else(|| crate::discover::project_read::canonicalize_cached(root))?;
     let dir = match &context.scripts.helper_base {
         HelperBase::Package => context.scripts.package_dir.as_str(),
         HelperBase::Directory(dir) => dir.as_str(),
@@ -441,7 +441,7 @@ fn canonical_inside(project_root: &Path, path: &Path) -> Option<PathBuf> {
     if steps_up && !fallow_types::read_guard::is_inside_canonical_root(project_root, path) {
         return None;
     }
-    let canonical = path.canonicalize().ok()?;
+    let canonical = crate::discover::project_read::canonicalize_cached(path)?;
     canonical.starts_with(project_root).then_some(canonical)
 }
 

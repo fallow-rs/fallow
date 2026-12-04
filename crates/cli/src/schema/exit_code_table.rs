@@ -24,27 +24,27 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: 0,
         name: "success",
-        description: "Success: no enforced gate failed. Bare fallow in a machine format (json, sarif, codeclimate, the GitHub formats, the comment and review formats) does not enforce findings without --fail-on-issues, so it exits 0 on findings. Read gate_outcomes: status \"fail\" with enforced false is a failing gate that did not set the exit code.",
+        description: "Success; no enforced gate failed. In machine-readable formats (json, sarif, codeclimate, GitHub, comment, and review formats), bare fallow exits 0 even when findings are present unless `--fail-on-issues` is passed. Check `gate_outcomes` for unenforced failures (status \"fail\" with `enforced: false`).",
     },
     ExitCodeDef {
         code: 1,
         name: "gate-failed",
-        description: "An enforced gate failed, for example error-severity findings (per rules config, or --fail-on-issues promotes warn to error). This is an analysis result, not a tool failure.",
+        description: "An enforced gate failed, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed; tool errors use exit code 2.",
     },
     ExitCodeDef {
         code: 2,
         name: "invalid-input",
-        description: "Invalid input or an execution error, for example an invalid config. With --format json, fallow writes the error to stdout as a JSON object with error true, a message and the exit_code.",
+        description: "Invalid input or an execution error, such as an invalid config file. With `--format json`, fallow writes a JSON object to stdout containing `error: true`, `message`, and `exit_code`.",
     },
     ExitCodeDef {
         code: RESOURCE_UNAVAILABLE_EXIT_CODE,
         name: "resource-unavailable",
-        description: "Requested resource unavailable: config --path found no config, or a license is missing, invalid, or beyond its offline hard-fail window.",
+        description: "Requested resource unavailable. For example, `fallow config --path` found no config file, or a license is missing, invalid, or past its offline hard-fail window.",
     },
     ExitCodeDef {
         code: RUNTIME_COVERAGE_SIDECAR_EXIT_CODE,
         name: "runtime-coverage-sidecar",
-        description: "The runtime coverage add-on is unavailable, unverifiable, protocol-incompatible, or stopped unexpectedly.",
+        description: "The runtime coverage binary is unavailable, failed verification, uses an incompatible protocol, or exited unexpectedly.",
     },
     ExitCodeDef {
         code: RUNTIME_COVERAGE_INPUT_EXIT_CODE,
@@ -54,7 +54,7 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: RUNTIME_COVERAGE_INTERNAL_EXIT_CODE,
         name: "runtime-coverage-internal",
-        description: "The runtime coverage add-on reported an internal error.",
+        description: "The runtime coverage binary reported an internal error.",
     },
     ExitCodeDef {
         code: NETWORK_EXIT_CODE,
@@ -69,7 +69,7 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: COVERAGE_UPLOAD_VALIDATION_EXIT_CODE,
         name: "coverage-upload-validation",
-        description: "Coverage inventory or static-findings upload input or project validation failed.",
+        description: "Input or project validation failed during a coverage inventory or static-findings upload.",
     },
     ExitCodeDef {
         code: COVERAGE_UPLOAD_PAYLOAD_TOO_LARGE_EXIT_CODE,
@@ -79,12 +79,12 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE,
         name: "coverage-upload-auth-rejected",
-        description: "Coverage inventory or static-findings upload authentication or authorization was rejected.",
+        description: "Authentication or authorization was rejected during a coverage inventory or static-findings upload.",
     },
     ExitCodeDef {
         code: COVERAGE_UPLOAD_SERVER_ERROR_EXIT_CODE,
         name: "coverage-upload-server-error",
-        description: "Coverage inventory or static-findings upload got a server error (5xx), a timeout (408), a rate limit (429), or a response that fallow cannot read.",
+        description: "A coverage inventory or static-findings upload failed with a server error (5xx), request timeout (408), rate limit (429), or unreadable response.",
     },
 ];
 
@@ -106,12 +106,12 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
             ExitCodeDef {
                 code: crate::mutation_cli::MIN_SCORE_EXIT_CODE,
                 name: "min-score",
-                description: "--min-score or mutation.minScore is set, and the mutation score is lower. Survivors alone do not fail a run.",
+                description: "The mutation score fell below `--min-score` or `mutation.minScore`. Surviving mutants alone do not fail a run.",
             },
             ExitCodeDef {
                 code: crate::mutation_cli::INPUT_EXIT_CODE,
                 name: "invalid-input",
-                description: "Invalid input or an execution error, for example a dirty worktree without --allow-dirty, a missing runner, or a run in which baseline failures leave each mutant without a test result.",
+                description: "Invalid input or an execution error, such as a dirty worktree without --allow-dirty, a missing test runner, or baseline test failures that prevent evaluating mutants.",
             },
         ],
     },
@@ -120,7 +120,7 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
         codes: &[ExitCodeDef {
             code: crate::coverage::setup_cloud::WAIT_TIMEOUT_EXIT_CODE,
             name: "wait-timeout",
-            description: "--cloud --wait timed out before every setup step was done.",
+            description: "`--cloud --wait` timed out before all setup steps finished.",
         }],
     },
     CommandExitCodes {
@@ -128,7 +128,7 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
         codes: &[ExitCodeDef {
             code: crate::coverage::UPLOAD_INCOMPLETE_EXIT_CODE,
             name: "upload-incomplete",
-            description: "At least one source map was not uploaded. The summary on stderr names each failed map. With --fail-fast, the command stops at the first failed map.",
+            description: "One or more source maps failed to upload. The stderr summary lists each failed map. With --fail-fast, the command stops after the first failure.",
         }],
     },
 ];

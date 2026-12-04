@@ -22,28 +22,28 @@ pub fn is_structure_rule(id: &str) -> bool {
 pub fn structure_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/re-export-cycle" => RuleGuide {
-            example: "src/ui/index.ts has `export * from './forms'`, and src/ui/forms/index.ts has `export * from '..'`, so the two barrels re-export from each other.",
-            how_to_fix: "Remove one `export ... from` statement in the loop that points back into the cycle. For a self-loop, remove the statement with which the file re-exports itself.",
+            example: "`src/ui/index.ts` has `export * from './forms'` and `src/ui/forms/index.ts` has `export * from '..'`, creating a re-export loop between the two barrel files.",
+            how_to_fix: "Remove one `export ... from` statement that points back into the cycle. For a self-loop, remove the statement that re-exports the file itself.",
         },
         "fallow/package-cycle" => RuleGuide {
-            example: "packages/api imports `@acme/db`, and packages/db imports a type from `@acme/api`.",
-            how_to_fix: "Remove the imports on one hop. Move the code that both packages need into a third package that both packages import.",
+            example: "`packages/api` imports `@acme/db`, and `packages/db` imports a type from `@acme/api`.",
+            how_to_fix: "Break one hop in the cycle by moving shared code into a third workspace package that both packages import.",
         },
         "fallow/route-collision" => RuleGuide {
-            example: "`app/(marketing)/about/page.tsx` and `app/(shop)/about/page.tsx` both resolve to the URL `/about`.",
-            how_to_fix: "Move or merge one of the files, so that each URL has one page or one route handler.",
+            example: "`app/(marketing)/about/page.tsx` and `app/(shop)/about/page.tsx` both resolve to `/about`.",
+            how_to_fix: "Move or merge one of the files so each URL maps to a single page or route handler.",
         },
         "fallow/dynamic-segment-name-conflict" => RuleGuide {
-            example: "`app/blog/[id]/page.tsx` and `app/blog/[slug]/edit/page.tsx` use two names for the dynamic segment at the same position.",
-            how_to_fix: "Rename the dynamic segments at that position to one name, for example `[slug]` in both paths.",
+            example: "`app/blog/[id]/page.tsx` and `app/blog/[slug]/edit/page.tsx` use different names for the dynamic segment at the same position.",
+            how_to_fix: "Rename the conflicting segments to use the same parameter name, such as `[slug]` in both paths.",
         },
         "fallow/invalid-client-export" => RuleGuide {
-            example: "app/page.tsx starts with `\"use client\"` and exports `metadata`.",
-            how_to_fix: "Move the server-only export to a module without `\"use client\"`, such as a server component or `layout.tsx`. Or remove the directive when the module does not need to be a client boundary.",
+            example: "`app/page.tsx` starts with `\"use client\"` and exports `metadata`.",
+            how_to_fix: "Move the server-only export to a module without `\"use client\"`, such as a server component or `layout.tsx`, or remove the directive if the module does not need to be a client boundary.",
         },
         "fallow/mixed-client-server-barrel" => RuleGuide {
-            example: "components/index.ts re-exports `Button` from a `\"use client\"` module and `getUser` from a module that imports `server-only`.",
-            how_to_fix: "Split the barrel: re-export the client modules from one file and the server-only modules from another file.",
+            example: "`components/index.ts` re-exports `Button` from a `\"use client\"` module and `getUser` from a module that imports `server-only`.",
+            how_to_fix: "Split the barrel file so client modules and server-only modules are re-exported from separate files.",
         },
         "fallow/misplaced-directive" => RuleGuide {
             example: "A file has `import { useState } from 'react';` on line 1 and `\"use client\";` on line 2.",
@@ -63,24 +63,24 @@ pub fn health_rule_guide(id: &str) -> Option<RuleGuide> {
 fn styling_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/css-token-drift" => RuleGuide {
-            example: "Markup uses `class=\"w-[13px] bg-[#1a2b3c]\"`, Tailwind arbitrary values, or a stylesheet sets `color: #1a2b3c` where the project has color tokens.",
-            how_to_fix: "Replace the value with the nearest token of the scale. Keep the value when the one-off value is deliberate.",
+            example: "Markup uses Tailwind arbitrary values like `class=\"w-[13px] bg-[#1a2b3c]\"`, or a stylesheet sets `color: #1a2b3c` when the project defines color tokens.",
+            how_to_fix: "Replace the hardcoded value with the nearest scale token, or keep it if the one-off value is intentional.",
         },
         "fallow/css-duplicate-block" => RuleGuide {
-            example: "`.card` in src/card.css and `.panel` in src/panel.css declare the same four or more declarations.",
-            how_to_fix: "Move the shared declarations to one class or a shared mixin, and use it from both places.",
+            example: "`.card` in `src/card.css` and `.panel` in `src/panel.css` repeat four or more identical declarations.",
+            how_to_fix: "Extract the shared declarations into a single class or mixin and reuse it in both places.",
         },
         "fallow/css-selector-complexity" => RuleGuide {
-            example: "`.sidebar nav ul li a.active` sits four levels deep in nested SCSS, and its block uses `!important` on most declarations.",
-            how_to_fix: "Flatten the nesting, put a class on the element instead of a long descendant chain, and remove `!important` where the order of the rules can do the work.",
+            example: "`.sidebar nav ul li a.active` is nested four levels deep in SCSS and uses `!important` on most declarations.",
+            how_to_fix: "Flatten the nesting, add a dedicated class to the target element instead of a long descendant chain, and drop `!important` where cascade order is enough.",
         },
         "fallow/css-dead-surface" => RuleGuide {
-            example: "Card.vue defines `.card__badge` in `<style scoped>`, but no part of the component uses that class.",
-            how_to_fix: "Delete the unused class after you check that no code adds it at runtime, for example through a class name built from a variable.",
+            example: "`Card.vue` defines `.card__badge` in `<style scoped>`, but nothing in the component uses it.",
+            how_to_fix: "Delete the unused class after verifying nothing applies it dynamically at runtime, such as via a computed class name.",
         },
         "fallow/css-broken-reference" => RuleGuide {
-            example: "src/app.css sets `animation: fade-in 1s`, but no stylesheet defines `@keyframes fade-in`. Or markup uses `class=\"nav-item\"` where only `.nav-items` exists.",
-            how_to_fix: "Correct the name or add the missing definition. Keep the reference when a CSS-in-JS library or an external stylesheet defines the name.",
+            example: "`src/app.css` sets `animation: fade-in 1s` without a matching `@keyframes fade-in`, or markup uses `class=\"nav-item\"` when only `.nav-items` exists.",
+            how_to_fix: "Fix the typo or add the missing definition. Keep the reference if a CSS-in-JS library or external stylesheet defines it.",
         },
         _ => return None,
     })
@@ -89,24 +89,24 @@ fn styling_rule_guide(id: &str) -> Option<RuleGuide> {
 fn runtime_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/runtime-safe-to-delete" => RuleGuide {
-            example: "No module references `formatLegacyInvoice` in src/billing/legacy.ts, and the production capture shows no call to it.",
-            how_to_fix: "Check that the capture window covers rare paths, such as a monthly job, then delete the function.",
+            example: "No module references `formatLegacyInvoice` in `src/billing/legacy.ts`, and production coverage recorded zero calls to it.",
+            how_to_fix: "Verify the capture window covers infrequent paths like monthly jobs, then delete the function.",
         },
         "fallow/runtime-review-required" => RuleGuide {
-            example: "src/reports/page.tsx imports `exportCsv`, but the production capture shows no call to it.",
-            how_to_fix: "Ask the owner whether the path is seasonal, an error path or dead. Remove the call sites and the function when nobody needs them.",
+            example: "`src/reports/page.tsx` imports `exportCsv`, but production coverage recorded zero calls to it.",
+            how_to_fix: "Check with the owner whether this is a seasonal path, an error handler, or dead code. If it is unused, remove the function and its call sites.",
         },
         "fallow/runtime-low-traffic" => RuleGuide {
-            example: "`legacyLogin` ran 3 times in a capture of 2 million calls, below the `--low-traffic-threshold` fraction.",
-            how_to_fix: "Find the remaining callers, move them to the current path, then remove the function. Keep it when the rare callers matter.",
+            example: "`legacyLogin` ran 3 times out of 2 million recorded calls, falling below `--low-traffic-threshold`.",
+            how_to_fix: "Locate the remaining callers, migrate them to the current path, and remove the function. Keep it if those rare callers still matter.",
         },
         "fallow/runtime-coverage-unavailable" => RuleGuide {
-            example: "`renderChart` runs in a worker thread, so the capture of the main process has no coverage entry for it.",
-            how_to_fix: "Capture coverage in the worker too, or check that the source maps map the bundle to the source file. Do not delete code because of this finding.",
+            example: "`renderChart` runs in a worker thread, so the main-process capture has no coverage entry for it.",
+            how_to_fix: "Capture coverage in the worker as well, or verify that source maps map the bundle back to this source file. Do not delete code based on this finding.",
         },
         "fallow/runtime-coverage" => RuleGuide {
-            example: "The runtime coverage add-on gives `syncInventory` a verdict that this fallow version does not know, so the finding has the `unknown` verdict.",
-            how_to_fix: "Update fallow, then run the analysis again. Until then, treat the finding as no evidence for or against the function.",
+            example: "Runtime coverage returned a verdict for `syncInventory` that this version of fallow does not recognize, so it falls back to `unknown`.",
+            how_to_fix: "Update fallow and rerun the analysis. Until then, do not use this finding as evidence to keep or delete the function.",
         },
         _ => return None,
     })
@@ -115,20 +115,20 @@ fn runtime_rule_guide(id: &str) -> Option<RuleGuide> {
 fn coverage_intelligence_rule_guide(id: &str) -> Option<RuleGuide> {
     Some(match id {
         "fallow/coverage-intelligence-risky-change" => RuleGuide {
-            example: "The change touches `applyDiscount`, a hot path in production, which has less than 70% test coverage and a CRAP score above the limit.",
-            how_to_fix: "Add tests for the changed function before you merge, or split the change so that the hot path changes less.",
+            example: "The change edits `applyDiscount`, a hot production path with under 70% test coverage and a CRAP score above the threshold.",
+            how_to_fix: "Add tests for the changed function before merging, or split the change to limit edits to the hot path.",
         },
         "fallow/coverage-intelligence-delete" => RuleGuide {
-            example: "No module references `oldExport`, the production capture shows no call to it, and no test reaches it.",
-            how_to_fix: "Confirm with the owner of the file, then delete the code.",
+            example: "No module references `oldExport`, production coverage recorded zero calls to it, and no test reaches it.",
+            how_to_fix: "Confirm with the file owner, then delete the code.",
         },
         "fallow/coverage-intelligence-review" => RuleGuide {
-            example: "`syncLegacy` is reachable but never ran in production, no test covers it, and its file has no owner or an inactive owner.",
-            how_to_fix: "Give the code an owner, and let that owner decide whether to change or delete it.",
+            example: "`syncLegacy` is reachable in the module graph, never ran in production, has no test coverage, and belongs to a file with no active owner.",
+            how_to_fix: "Assign an owner to the file so they can decide whether to maintain or delete the code.",
         },
         "fallow/coverage-intelligence-refactor" => RuleGuide {
-            example: "`calculateTax` runs often in production and has 70% or more test coverage, but its CRAP score is above the limit.",
-            how_to_fix: "Refactor the function in small steps, and run the tests after each step.",
+            example: "`calculateTax` runs frequently in production with at least 70% test coverage, yet its CRAP score still exceeds the threshold.",
+            how_to_fix: "Refactor the function in small steps and run the test suite after each step.",
         },
         _ => return None,
     })

@@ -68,6 +68,11 @@ pub enum SanitizerScope {
     Path,
     /// SQL identifier quoted with a helper that doubles embedded identifier quotes.
     SqlIdentifier,
+    /// URL whose literal prefix is `/` and one character other than `/` or
+    /// `\`, for example `/o/${x}`. The target stays on the current origin,
+    /// so it cannot be an open redirect. A request to it still reaches a
+    /// dynamic path, so the scope does not cover server-side requests.
+    SameOriginPath,
 }
 
 /// A captured sink argument that is itself a recognized sanitizer call.

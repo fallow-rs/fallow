@@ -59,7 +59,7 @@ impl Plugin for PnpmPlugin {
         deps.iter().any(|d| d == "pnpm")
             || ACTIVATION_FILES
                 .iter()
-                .any(|file| root.join(file).is_file())
+                .any(|file| crate::discover::project_read::is_probed_file(&root.join(file)))
     }
 
     fn is_enabled_with_package_json(&self, pkg: &PackageJson, _root: &Path) -> bool {

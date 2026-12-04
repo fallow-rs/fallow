@@ -4,22 +4,22 @@ use super::*;
 
 #[derive(Subcommand)]
 pub enum SecuritySubcommand {
-    /// Render verifier-retained survivor candidates from fallow output plus verifier verdicts.
+    /// Filter security candidates using verifier verdicts and report the survivors.
     Survivors {
-        /// Raw `fallow security --format json` candidate output.
+        /// Path to a JSON output file from `fallow security --format json`.
         #[arg(long, value_name = "PATH")]
         candidates: PathBuf,
-        /// Verifier verdict JSON file.
+        /// Path to the JSON file containing verifier verdicts.
         #[arg(long, value_name = "PATH")]
         verdicts: PathBuf,
-        /// Fail when any candidate has no matching verdict.
+        /// Fail if any candidate has no matching verdict.
         #[arg(long)]
         require_verdict_for_each_candidate: bool,
     },
-    /// Group unresolved security callees into actionable blind-spot output.
+    /// Group unresolved call sites into security blind spots.
     #[command(name = "blind-spots")]
     BlindSpots {
-        /// Scope diagnostics to selected files.
+        /// Limit reported blind spots to the specified files.
         #[arg(long, value_name = "PATH")]
         file: Vec<PathBuf>,
     },

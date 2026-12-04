@@ -760,7 +760,7 @@ fn architecture_json_points_to_the_architecture_docs() {
 
 #[test]
 fn architecture_help_uses_one_description() {
-    const DESCRIPTION: &str = "Check import cycles, boundaries and policy rules after editing";
+    const DESCRIPTION: &str = "Check import cycles, boundaries, and policy rules after editing";
     let root = run_fallow_raw(&["--help"]);
     let row = root
         .stdout

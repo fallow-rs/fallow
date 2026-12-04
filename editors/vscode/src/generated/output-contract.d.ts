@@ -148,12 +148,11 @@ export type AuditVerdict = ("pass" | "warn" | "fail")
  */
 export type ElapsedMs = number
 /**
- * Value of `audit.gate`: which findings drive the `fallow audit` verdict.
+ * Value of `audit.gate`: which findings determine the `fallow audit` verdict.
  */
 export type AuditGate = ("new-only" | "all")
 /**
- * Value of `audit.worsened`: how a worsened complexity finding affects the
- * `fallow audit` verdict.
+ * Value of `audit.worsened`: how a worsened complexity finding affects the `fallow audit` verdict.
  */
 export type AuditWorsened = ("warn" | "error" | "off")
 /**
@@ -1187,10 +1186,9 @@ export type AuditGateExemption = "test-file"
 /**
  * How `fallow health` counts cyclomatic complexity for its gates.
  *
- * The policy changes the cyclomatic value that the `maxCyclomatic` gate reads
- * and the cyclomatic value in every CRAP score. It does not change the health
- * score, the complexity density, or the hotspot ranking: those keep the
- * standard count so that grades stay comparable across projects.
+ * Applies to the `maxCyclomatic` gate and to CRAP scores. The health score,
+ * complexity density, and hotspot ranking always use the standard count so
+ * grades stay comparable across projects.
  */
 export type CyclomaticPolicy = ("standard" | "literal-membership")
 /**
@@ -1719,13 +1717,13 @@ export type CrossRepoImpactSchemaVersion = ("1" | "2")
  */
 export type SecuritySchemaVersion = ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8")
 /**
- * Severity level for rules.
+ * Severity level for a rule.
  *
- * Controls whether an issue type sets a non-zero exit code (`error`), is
- * reported without an effect on the exit code (`warn`), or is suppressed
- * entirely (`off`). `--fail-on-issues` promotes `warn` to `error`. The
- * dead-code count gate of the GitHub Action counts `warn` findings unless its
- * `fail-on-issues` input is `false`.
+ * Controls whether findings of an issue type fail the run with a non-zero
+ * exit code (`error`), are reported without failing the run (`warn`), or are
+ * disabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.
+ * The GitHub Action's dead-code count gate also counts `warn` findings unless
+ * its `fail-on-issues` input is `false`.
  */
 export type Severity = ("error" | "warn" | "off")
 /**
@@ -9026,8 +9024,10 @@ note?: (string | null)
 comment?: (string | null)
 }
 /**
- * A detected mirrored directory pattern: two directory prefixes that contain
- * identical files (e.g., `src/` and `deno/lib/`).
+ * A mirrored directory pair: two directories with at least 3 same-named
+ * files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
+ * A file counts when duplicated code covers at least 80% of its code lines
+ * in both directories. `fallow explain mirrored-directory` describes the check.
  */
 export interface MirroredDirectory {
 /**
@@ -9039,11 +9039,11 @@ dir_a: string
  */
 dir_b: string
 /**
- * Filenames shared between the two directories.
+ * Names of the files that are mostly copies in both directories.
  */
 shared_files: string[]
 /**
- * Total duplicated lines across all shared files.
+ * Total duplicated lines across the shared files.
  */
 total_lines: number
 }
@@ -23255,6 +23255,15 @@ function?: (string | null)
  */
 function_line?: (number | null)
 /**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
+/**
  * The 1-based execution rank of a planned mutant.
  */
 rank?: (number | null)
@@ -23535,6 +23544,17 @@ line?: (number | null)
  * The 1-based last line. `null` for code outside each function.
  */
 end_line?: (number | null)
+/**
+ * The byte span of the function in the original file. Two functions
+ * can share the file, the name and the first line, for example two
+ * callbacks on one line. The span tells them apart: it equals the
+ * `function_span` of each mutant of the entry. Absent for code outside
+ * each function, and in a report that an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+span?: ([number, number] | null)
 /**
  * True when an added line of the diff is in the function.
  */
@@ -24124,6 +24144,15 @@ function?: (string | null)
  */
 function_line?: (number | null)
 /**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
+/**
  * The 1-based execution rank of a planned mutant.
  */
 rank?: (number | null)
@@ -24239,6 +24268,15 @@ function?: (string | null)
  * The 1-based first line of the enclosing function.
  */
 function_line?: (number | null)
+/**
+ * The byte span of the enclosing function. It equals the `span` of the
+ * `functions[]` entry that counts the mutant. Absent in a report that
+ * an older version wrote.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+function_span?: ([number, number] | null)
 /**
  * The 1-based execution rank of a planned mutant.
  */

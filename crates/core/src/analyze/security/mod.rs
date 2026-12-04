@@ -48,7 +48,9 @@
 //! via a real static import stays in the cone.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use fallow_types::extract::{EnvRead, ModuleInfo};
 use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
@@ -66,12 +68,16 @@ use crate::graph::{ModuleGraph, ModuleNode};
 use crate::resolve::ResolvedImport;
 use crate::suppress::SuppressionContext;
 
+mod browser_only;
+mod export_reads;
 mod framework_roots;
 mod hardcoded_secret;
 mod rank;
 mod route_module_split;
 mod tainted_sink;
 
+use export_reads::{ConeImports, ReadReach};
+pub use framework_roots::react_router_client_modules;
 use framework_roots::{ClientRootKind, FrameworkClientRoots};
 pub use hardcoded_secret::find_hardcoded_secret_candidates;
 pub use rank::{
@@ -207,6 +213,7 @@ pub(super) fn find_security_findings(
         &mut server_only_sources,
     );
     server_only_sources.extend(framework_roots.server_sinks());
+    let read_reaches = ReadReaches::new(ctx.graph);
 
     find_client_server_leaks(
         &LeakSources {
@@ -214,6 +221,7 @@ pub(super) fn find_security_findings(
             modules_by_id: &modules_by_id,
             dynamic_imports_by_id: &dynamic_imports_by_id,
             secret_sources: &secret_sources,
+            read_reaches: &read_reaches,
             server_only_sources: &server_only_sources,
             framework_roots: &framework_roots,
         },
@@ -253,6 +261,61 @@ fn apply_route_splits(
     }
 }
 
+/// The reach of each read of a secret source, in the order of its reads.
+/// A module is parsed again on the first cone that reaches it, so a run
+/// parses only the secret sources that client code imports.
+struct ReadReaches<'g> {
+    graph: &'g ModuleGraph,
+    /// `None` for a module that does not parse cleanly: every read counts.
+    parsed: RefCell<FxHashMap<FileId, Option<Rc<[ReadReach]>>>>,
+}
+
+impl<'g> ReadReaches<'g> {
+    fn new(graph: &'g ModuleGraph) -> Self {
+        Self {
+            graph,
+            parsed: RefCell::default(),
+        }
+    }
+
+    fn get(&self, file_id: FileId, reads: &[EnvRead]) -> Option<Rc<[ReadReach]>> {
+        if let Some(reaches) = self.parsed.borrow().get(&file_id) {
+            return reaches.clone();
+        }
+        let reaches = self
+            .graph
+            .modules()
+            .get(file_id.0 as usize)
+            .and_then(|node| export_reads::read_reaches(&node.path, reads))
+            .map(Rc::from);
+        self.parsed.borrow_mut().insert(file_id, reaches.clone());
+        reaches
+    }
+}
+
+/// The reads of `secret_id` that the cone can run, given the names it imports
+/// from the module.
+fn runnable_reads(
+    scan: &LeakScanInput<'_>,
+    secret_id: FileId,
+    imports: Option<&ConeImports>,
+) -> Vec<EnvRead> {
+    let Some(reads) = scan.secret_sources.get(&secret_id) else {
+        return Vec::new();
+    };
+    let Some(reaches) = scan.read_reaches.get(secret_id, reads) else {
+        return reads.clone();
+    };
+    let empty = ConeImports::default();
+    let imports = imports.unwrap_or(&empty);
+    reads
+        .iter()
+        .zip(reaches.iter())
+        .filter(|(_, reach)| imports.runs(reach))
+        .map(|(read, _)| read.clone())
+        .collect()
+}
+
 /// The resolved `import()` edges of each module that has one.
 type DynamicImportsById<'a> = FxHashMap<FileId, &'a [ResolvedImport]>;
 
@@ -274,6 +337,7 @@ struct LeakSources<'a> {
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
     dynamic_imports_by_id: &'a DynamicImportsById<'a>,
     secret_sources: &'a SecretSources,
+    read_reaches: &'a ReadReaches<'a>,
     server_only_sources: &'a FxHashSet<FileId>,
     framework_roots: &'a FrameworkClientRoots,
 }
@@ -418,7 +482,9 @@ fn compute_server_only_source_set(
 /// any unresolved dynamic-import edge was seen in the cone.
 struct ClientConeResult {
     parent: FxHashMap<FileId, (FileId, Option<u32>)>,
-    reached_secret: Option<FileId>,
+    /// The first secret source in BFS order with a read that the cone can
+    /// run, with those reads.
+    reached_secret: Option<(FileId, Vec<EnvRead>)>,
     reached_server_only: Option<FileId>,
     had_unresolved_edge: bool,
 }
@@ -440,9 +506,14 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
     };
     let mut queue: VecDeque<FileId> = VecDeque::new();
     queue.push_back(client_id);
+    let mut secret_order: Vec<FileId> = Vec::new();
+    let mut cone_imports: FxHashMap<FileId, ConeImports> = FxHashMap::default();
 
     while let Some(current) = queue.pop_front() {
         record_client_cone_module(scan, client_id, current, &mut result);
+        if current != client_id && scan.secret_sources.contains_key(&current) {
+            secret_order.push(current);
+        }
         let excluded = scan
             .excluded_spans
             .get(&current)
@@ -451,13 +522,32 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
             scan,
             current,
             excluded,
-            &mut visited,
-            &mut result.parent,
-            &mut queue,
+            &mut ConeWalk {
+                visited: &mut visited,
+                parent: &mut result.parent,
+                queue: &mut queue,
+                cone_imports: &mut cone_imports,
+            },
         );
     }
 
+    // The names that the cone imports from a module are known only after the
+    // whole cone is walked.
+    result.reached_secret = secret_order.into_iter().find_map(|secret_id| {
+        let reads = runnable_reads(scan, secret_id, cone_imports.get(&secret_id));
+        (!reads.is_empty()).then_some((secret_id, reads))
+    });
     result
+}
+
+/// The mutable state of one cone walk.
+struct ConeWalk<'w> {
+    visited: &'w mut FxHashSet<FileId>,
+    parent: &'w mut FxHashMap<FileId, (FileId, Option<u32>)>,
+    queue: &'w mut VecDeque<FileId>,
+    /// For each secret source in the cone, the names that the
+    /// cone imports from it.
+    cone_imports: &'w mut FxHashMap<FileId, ConeImports>,
 }
 
 fn record_client_cone_module(
@@ -475,9 +565,6 @@ fn record_client_cone_module(
     if current == client_id {
         return;
     }
-    if result.reached_secret.is_none() && scan.secret_sources.contains_key(&current) {
-        result.reached_secret = Some(current);
-    }
     if result.reached_server_only.is_none() && scan.server_only_sources.contains(&current) {
         result.reached_server_only = Some(current);
     }
@@ -491,9 +578,7 @@ fn enqueue_client_cone_edges(
     scan: &LeakScanInput<'_>,
     current: FileId,
     excluded: &FxHashSet<u32>,
-    visited: &mut FxHashSet<FileId>,
-    parent: &mut FxHashMap<FileId, (FileId, Option<u32>)>,
-    queue: &mut VecDeque<FileId>,
+    walk: &mut ConeWalk<'_>,
 ) {
     for (target, all_type_only, span_start, all_client_only) in scan
         .graph
@@ -517,9 +602,15 @@ fn enqueue_client_cone_edges(
             // stay on the server.
             continue;
         }
-        if visited.insert(target) {
-            parent.insert(target, (current, span_start));
-            queue.push_back(target);
+        if scan.secret_sources.contains_key(&target) {
+            walk.cone_imports.entry(target).or_default().add(
+                scan.graph
+                    .value_import_names_with_exclusions(current, target, excluded),
+            );
+        }
+        if walk.visited.insert(target) {
+            walk.parent.insert(target, (current, span_start));
+            walk.queue.push_back(target);
         }
     }
 }
@@ -563,6 +654,7 @@ fn find_client_server_leaks(
         modules_by_id: sources.modules_by_id,
         dynamic_imports_by_id: sources.dynamic_imports_by_id,
         secret_sources: sources.secret_sources,
+        read_reaches: sources.read_reaches,
         server_only_sources: sources.server_only_sources,
         framework_roots: sources.framework_roots,
         suppressions,
@@ -590,6 +682,7 @@ struct LeakScanInput<'a> {
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
     dynamic_imports_by_id: &'a DynamicImportsById<'a>,
     secret_sources: &'a SecretSources,
+    read_reaches: &'a ReadReaches<'a>,
     server_only_sources: &'a FxHashSet<FileId>,
     framework_roots: &'a FrameworkClientRoots,
     suppressions: &'a SuppressionContext<'a>,
@@ -675,14 +768,14 @@ fn emit_transitive_client_file_leaks(
 
     // Only emit a transitive secret finding when the client is not ALREADY
     // flagged by the direct case (avoid double-flagging the same file).
-    if let Some(secret_id) = cone.reached_secret
+    if let Some((secret_id, reads)) = &cone.reached_secret
         && !scan.secret_sources.contains_key(&client_id)
     {
         findings.push(build_leak_finding(
             scan,
             client_id,
             kind,
-            secret_id,
+            (*secret_id, reads),
             &cone.parent,
         ));
     }
@@ -716,7 +809,7 @@ fn build_client_server_trace(
     client_id: FileId,
     sink_id: FileId,
     parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
-    terminal_role: TraceHopRole,
+    terminal: TerminalHop<'_>,
 ) -> Vec<TraceHop> {
     let graph = scan.graph;
     let line_offsets_by_file = scan.line_offsets_by_file;
@@ -735,7 +828,7 @@ fn build_client_server_trace(
     let mut trace: Vec<TraceHop> = Vec::with_capacity(chain.len());
     for (idx, &file_id) in chain.iter().enumerate() {
         let Some(&next) = chain.get(idx + 1) else {
-            trace.push(terminal_hop(scan, sink_id, terminal_role));
+            trace.push(terminal_hop(scan, sink_id, terminal));
             continue;
         };
         let role = if idx == 0 {
@@ -761,12 +854,19 @@ fn build_client_server_trace(
     trace
 }
 
+/// The last hop of a transitive trace.
+#[derive(Clone, Copy)]
+enum TerminalHop<'r> {
+    /// The module that reads the secret, with the reads that the cone runs.
+    SecretSource(&'r [EnvRead]),
+    /// The module that imports the server-only code.
+    ServerOnly,
+}
+
 /// The last hop of a transitive trace: the module that reads the secret or
 /// imports the server-only code.
-fn terminal_hop(scan: &LeakScanInput<'_>, sink_id: FileId, role: TraceHopRole) -> TraceHop {
-    if role == TraceHopRole::SecretSource
-        && let Some(reads) = scan.secret_sources.get(&sink_id)
-    {
+fn terminal_hop(scan: &LeakScanInput<'_>, sink_id: FileId, terminal: TerminalHop<'_>) -> TraceHop {
+    if let TerminalHop::SecretSource(reads) = terminal {
         return secret_source_hop(scan.graph, sink_id, reads, scan.line_offsets_by_file);
     }
     let ServerOnlySite { line, col, .. } = server_only_site(scan, sink_id);
@@ -774,7 +874,7 @@ fn terminal_hop(scan: &LeakScanInput<'_>, sink_id: FileId, role: TraceHopRole) -
         path: scan.graph.modules()[sink_id.0 as usize].path.clone(),
         line,
         col,
-        role,
+        role: TraceHopRole::Sink,
         secret_reads: Vec::new(),
     }
 }
@@ -787,7 +887,7 @@ fn build_leak_finding(
     scan: &LeakScanInput<'_>,
     client_id: FileId,
     kind: ClientRootKind,
-    secret_id: FileId,
+    (secret_id, reads): (FileId, &[EnvRead]),
     parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
 ) -> SecurityFinding {
     let trace = build_client_server_trace(
@@ -795,14 +895,11 @@ fn build_leak_finding(
         client_id,
         secret_id,
         parent,
-        TraceHopRole::SecretSource,
+        TerminalHop::SecretSource(reads),
     );
 
     let anchor = &trace[0];
-    let var_list = scan
-        .secret_sources
-        .get(&secret_id)
-        .map_or_else(Vec::new, |reads| secret_names(reads));
+    let var_list = secret_names(reads);
     let vars = var_list.join(", ");
     let word = secret_word(var_list.len());
     // Do NOT embed the secret file path in the message: the SecretSource trace
@@ -846,7 +943,8 @@ fn build_server_only_finding(
     server_id: FileId,
     parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
 ) -> SecurityFinding {
-    let trace = build_client_server_trace(scan, client_id, server_id, parent, TraceHopRole::Sink);
+    let trace =
+        build_client_server_trace(scan, client_id, server_id, parent, TerminalHop::ServerOnly);
 
     let anchor = &trace[0];
     // Do NOT embed the server module path in the message: the Sink trace hop

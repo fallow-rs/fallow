@@ -1460,6 +1460,45 @@ fn fix_summary_does_not_report_a_test_imported_export_as_removed() {
     );
 }
 
+/// An export removal that a kept import holds back is stated in the summary
+/// and not listed as removed.
+#[test]
+fn fix_summary_does_not_report_an_export_held_by_a_kept_import_as_removed() {
+    let env = json!({
+        "dry_run": true,
+        "total_fixed": 0,
+        "skipped": 0,
+        "skipped_kept_imports": 1,
+        "fixes": [
+            {
+                "type": "remove_export",
+                "path": "src/lib.ts",
+                "line": 1,
+                "name": "A",
+                "applied": false,
+                "skipped": true,
+                "skip_reason": "kept_import"
+            }
+        ]
+    });
+    let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
+
+    assert!(
+        !rendered.contains("No fixable issues found"),
+        "a withheld export is not a clean run: {rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "kept 1 unused export(s) that a file imports where fix cannot remove the import"
+        ),
+        "the withholding has to be stated: {rendered}"
+    );
+    assert!(
+        !rendered.contains("src/lib.ts:1"),
+        "a withheld export must not be listed as removed: {rendered}"
+    );
+}
+
 /// The bundled action no-ops annotations for the fix command, so the native
 /// `EnvelopeKind::Fix` annotation renderer must emit nothing.
 #[test]

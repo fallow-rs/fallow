@@ -43,6 +43,7 @@ fn location(mutant: &PlannedMutant) -> MutantLocation {
             .as_ref()
             .and_then(|function| function.name.clone()),
         function_line: mutant.function.as_ref().map(|function| function.line),
+        function_span: mutant.function.as_ref().map(|function| function.span),
         rank: mutant.rank,
         change: Some(fallow_output::MutantChange {
             from: mutant.mutant.change.from.to_owned(),
@@ -281,6 +282,7 @@ pub fn function_results(
             name: function.and_then(|function| function.name.clone()),
             line: function.map(|function| function.line),
             end_line: function.map(|function| function.end_line),
+            span: function.map(|function| function.span),
             in_diff: function.is_some_and(|function| function.in_diff),
             cyclomatic: function.and_then(|function| function.cyclomatic),
             counts: MutationStatusCounts::default(),

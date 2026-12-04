@@ -28,6 +28,7 @@ use fallow_types::results::{
 use fallow_types::security_stable_id::SecurityStableIdInput;
 use fallow_types::suppress::IssueKind;
 
+use super::browser_only::BrowserOnly;
 use super::rank::module_input_source_kinds;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
@@ -38,6 +39,9 @@ use fallow_security::{AliasedCallee, CalleePattern, Matcher, ProvenanceBindings,
 /// The inline suppression kind token for the tainted-sink catalogue rule. ONE
 /// token covers every catalogue category.
 const SUPPRESS_KIND: &str = "security-sink";
+
+/// The catalogue category of a server-side request forgery sink.
+const SSRF_CATEGORY: &str = "ssrf";
 
 /// Include/exclude scope over catalogue category ids. Built from
 /// `config.security.categories`; both unset admits every category.
@@ -52,6 +56,15 @@ impl CategoryFilter {
     #[must_use]
     pub fn new(include: Option<Vec<String>>, exclude: Option<Vec<String>>) -> Self {
         Self { include, exclude }
+    }
+
+    /// Build a filter from the `security.categories` config section.
+    #[must_use]
+    pub fn from_categories(categories: Option<&fallow_config::SecurityCategories>) -> Self {
+        Self::new(
+            categories.and_then(|c| c.include.clone()),
+            categories.and_then(|c| c.exclude.clone()),
+        )
     }
 
     /// Whether the given category id is admitted. When `include` is set, only
@@ -195,6 +208,10 @@ fn is_url_sanitizable_category(id: &str) -> bool {
             | "remix-open-redirect"
             | "ssrf"
     )
+}
+
+fn is_redirect_category(id: &str) -> bool {
+    is_url_sanitizable_category(id) && id != "ssrf"
 }
 
 fn candidate_url_shape(category: &str, sink: &SinkSite) -> Option<SecurityUrlShape> {
@@ -369,6 +386,8 @@ pub struct TaintedSinkContext<'a> {
     pub category_filter: &'a CategoryFilter,
     pub request_receivers: &'a FxHashSet<String>,
     pub root: &'a std::path::Path,
+    /// The React Router `.client` modules, which run only in the browser.
+    pub client_modules: &'a FxHashSet<FileId>,
 }
 
 /// Whether a catalogue category is include-required (opt-in only).
@@ -376,14 +395,17 @@ fn is_include_required_category(id: &str) -> bool {
     INCLUDE_REQUIRED_CATEGORIES.contains(&id)
 }
 
+/// One flag per catalogue row, in the order of [`fallow_security::Catalogue::matchers`].
+/// A row is active when the category scope admits it and its framework
+/// enabler is satisfied.
 fn active_matchers(
     category_filter: &CategoryFilter,
     declared_deps: &FxHashSet<String>,
-) -> Vec<&'static Matcher> {
+) -> Vec<bool> {
     catalogue()
         .matchers()
         .iter()
-        .filter(|m| {
+        .map(|m| {
             // Include-required categories (#890) are admitted only when explicitly
             // listed in `security.categories.include`; everything else uses the
             // normal include/exclude scope.
@@ -423,6 +445,8 @@ fn sink_is_sanitized_for_matcher(matcher: &Matcher, module: &ModuleInfo, sink: &
     (is_html_sanitizable_category(&matcher.id) && sink_has_html_sanitizer(module, sink))
         || (is_url_sanitizable_category(&matcher.id)
             && sink_has_sanitizer(module, sink, SanitizerScope::Url))
+        || (is_redirect_category(&matcher.id)
+            && sink_has_sanitizer(module, sink, SanitizerScope::SameOriginPath))
         || (is_path_sanitizable_category(&matcher.id)
             && sink_has_sanitizer(module, sink, SanitizerScope::Path))
         || (is_sql_identifier_sanitizable_category(&matcher.id)
@@ -595,17 +619,19 @@ pub fn find_tainted_sinks(
     // framework-scoped row whose enabler package is absent never participates.
     // Empty -> nothing to do.
     let active = active_matchers(context.category_filter, declared_deps);
-    if active.is_empty() {
+    if !active.contains(&true) {
         return (Vec::new(), stats);
     }
 
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
         modules.iter().map(|m| (m.file_id, m)).collect();
 
+    let browser_only = BrowserOnly::new(graph, &modules_by_id, context.client_modules);
     let run = TaintedSinkRun {
         active: &active,
         graph,
         modules_by_id: &modules_by_id,
+        browser_only: &browser_only,
         suppressions,
         line_offsets_by_file,
         declared_deps,
@@ -644,9 +670,10 @@ pub fn find_tainted_sinks(
 
 /// Shared immutable inputs threaded through the per-module tainted-sink scan.
 struct TaintedSinkRun<'a> {
-    active: &'a [&'static Matcher],
+    active: &'a [bool],
     graph: &'a ModuleGraph,
     modules_by_id: &'a FxHashMap<FileId, &'a ModuleInfo>,
+    browser_only: &'a BrowserOnly<'a>,
     suppressions: &'a SuppressionContext<'a>,
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
     declared_deps: &'a FxHashSet<String>,
@@ -780,6 +807,25 @@ fn module_source_satisfied(
     }
 }
 
+/// The active rows that can match the sink, in catalogue order. A row
+/// matches the written callee path or the alias path (see
+/// [`Matcher::pattern_callee_path`]), so a row outside the candidates of both
+/// paths fails [`Matcher::admits_callee`], and the first match does not change.
+fn candidate_matchers<'r>(
+    active: &'r [bool],
+    sink: &SinkSite,
+    alias: Option<&AliasedCallee<'_>>,
+) -> impl Iterator<Item = &'static Matcher> + use<'r> {
+    let paths: &[&str] = match alias {
+        Some(alias) => &[sink.callee_path.as_str(), alias.exported_path()],
+        None => &[sink.callee_path.as_str()],
+    };
+    catalogue()
+        .indexed_matchers_for_callee_paths(paths)
+        .filter(move |(row, _)| active[*row])
+        .map(|(_, matcher)| matcher)
+}
+
 fn match_tainted_sink<'a>(
     run: &TaintedSinkRun<'_>,
     module_kinds: &ModuleSourceKinds<'_>,
@@ -793,22 +839,14 @@ fn match_tainted_sink<'a>(
         run.declared_deps,
         run.context.request_receivers,
     );
-    // Most sinks reach no row with an import provenance, so the import scan
-    // runs only on the first such row.
-    let alias = std::cell::OnceCell::new();
-    run.active.iter().copied().find_map(|m| {
+    let alias = AliasedCallee::find(module, &sink.callee_path);
+    candidate_matchers(run.active, sink, alias.as_ref()).find_map(|m| {
         let source = sources
             .iter()
             .copied()
             .find(|(id, _, _)| matcher_accepts_source_kind(m, id));
         let source_id = source.map(|(id, title, _)| (id, title));
-        let pattern_path = if m.import_provenance.is_some() && m.admits_sink_shape(sink.sink_shape)
-        {
-            let alias = alias.get_or_init(|| AliasedCallee::find(module, &sink.callee_path));
-            m.pattern_callee_path(&sink.callee_path, alias.as_ref())
-        } else {
-            &sink.callee_path
-        };
+        let pattern_path = m.pattern_callee_path(&sink.callee_path, alias.as_ref());
         (matcher_admits_sink(m, sink, pattern_path, source_id)
             && module_source_satisfied(run, m, source, module_kinds)
             && m.provenance_satisfied(module, &sink.callee_path, ProvenanceBindings::Imports))
@@ -877,6 +915,18 @@ fn calls_imported_inert_function(
 /// finding per admitted, non-sanitized sink. A sink that an inline comment
 /// suppresses goes to `suppressed` instead. Low-value-anchor and
 /// file-level-suppressed modules are skipped wholesale.
+/// Whether a server-side request candidate sits in code that only the
+/// browser runs (issue #5397). A request from the browser is not a
+/// server-side request.
+fn is_browser_only_request(
+    run: &TaintedSinkRun<'_>,
+    matcher: &Matcher,
+    file_id: FileId,
+    sink: &SinkSite,
+) -> bool {
+    matcher.id == SSRF_CATEGORY && run.browser_only.runs_code_at(file_id, sink.span_start)
+}
+
 fn collect_module_tainted_sinks(
     run: &TaintedSinkRun<'_>,
     node: &ModuleNode,
@@ -914,6 +964,7 @@ fn collect_module_tainted_sinks(
 
         if sink_is_sanitized_for_matcher(matcher, module, sink)
             || calls_imported_inert_function(run, module, sink)
+            || is_browser_only_request(run, matcher, file_id, sink)
         {
             continue;
         }
@@ -1141,5 +1192,126 @@ mod tests {
         assert!(!is_low_value_anchor(Path::new("src/db/query.ts")));
         // An app-level config that is not a tooling config is NOT excluded.
         assert!(!is_low_value_anchor(Path::new("src/app/app.config.ts")));
+    }
+
+    fn aliased_import_module(source: &str, exported: &str, local: &str) -> ModuleInfo {
+        ModuleInfo {
+            imports: vec![fallow_types::extract::ImportInfo {
+                source: source.to_owned(),
+                imported_name: ImportedName::Named(exported.to_owned()),
+                local_name: local.to_owned(),
+                is_type_only: false,
+                is_type_only_star: false,
+                from_style: false,
+                span: oxc_span::Span::new(0, 10),
+                source_span: oxc_span::Span::new(0, 10),
+            }],
+            ..ModuleInfo::empty(FileId(0))
+        }
+    }
+
+    /// Assert that every row that admits `callee_path` for a sink shape is a
+    /// candidate of that sink, and return the number of admitting rows.
+    fn assert_candidates_cover_admitting_rows(module: &ModuleInfo, callee_path: &str) -> usize {
+        use fallow_types::extract::SinkShape;
+
+        let matchers = catalogue().matchers();
+        let active = vec![true; matchers.len()];
+        let alias = AliasedCallee::find(module, callee_path);
+        let mut admitted = 0_usize;
+        for shape in [
+            SinkShape::Call,
+            SinkShape::MemberCall,
+            SinkShape::MemberAssign,
+            SinkShape::TaggedTemplate,
+            SinkShape::JsxAttr,
+            SinkShape::NewExpression,
+            SinkShape::SecretLiteral,
+        ] {
+            let mut sink = sink_with_idents(&[]);
+            sink.sink_shape = shape;
+            sink.callee_path = callee_path.to_owned();
+            let candidates: Vec<&Matcher> =
+                candidate_matchers(&active, &sink, alias.as_ref()).collect();
+            for other in matchers.iter().filter(|other| {
+                other.admits_sink_shape(shape)
+                    && other.admits_callee(
+                        shape,
+                        other.pattern_callee_path(callee_path, alias.as_ref()),
+                    )
+            }) {
+                admitted += 1;
+                assert!(
+                    candidates.iter().any(|m| std::ptr::eq(*m, other)),
+                    "row {} admits {callee_path} ({shape:?}) but is not a candidate",
+                    other.id
+                );
+            }
+        }
+        admitted
+    }
+
+    /// Every active row that admits the callee of a sink is a candidate of
+    /// that sink, for paths built from every catalogue pattern, for each sink
+    /// shape, and for the written and the aliased import path.
+    #[test]
+    fn candidates_keep_every_row_that_admits_the_callee() {
+        let mut admitted = 0_usize;
+        for matcher in catalogue().matchers() {
+            for pattern in &matcher.callee_patterns {
+                let raw = pattern.raw();
+                let path = raw
+                    .strip_prefix("*.")
+                    .map_or_else(|| raw.to_owned(), |rest| format!("receiver.{rest}"));
+                let path = path
+                    .strip_suffix(".*")
+                    .map_or_else(|| path.clone(), |rest| format!("{rest}.member"));
+                let (head, rest) = path.split_once('.').unwrap_or((path.as_str(), ""));
+                let aliased = if rest.is_empty() {
+                    "aliased".to_owned()
+                } else {
+                    format!("aliased.{rest}")
+                };
+                let source = matcher.import_provenance.as_deref().unwrap_or("pkg");
+                let cases = [
+                    (ModuleInfo::empty(FileId(0)), path.clone()),
+                    (ModuleInfo::empty(FileId(0)), format!("this.{path}")),
+                    (ModuleInfo::empty(FileId(0)), format!("a.b.{path}")),
+                    (aliased_import_module(source, head, "aliased"), aliased),
+                ];
+                for (module, callee_path) in &cases {
+                    admitted += assert_candidates_cover_admitting_rows(module, callee_path);
+                }
+            }
+        }
+        assert!(admitted > 1_000, "the matrix admitted only {admitted} rows");
+    }
+
+    /// An inactive row is never a candidate, and the candidates keep the
+    /// catalogue order.
+    #[test]
+    fn candidates_skip_inactive_rows_in_catalogue_order() {
+        let matchers = catalogue().matchers();
+        let mut sink = sink_with_idents(&[]);
+        sink.sink_shape = fallow_types::extract::SinkShape::MemberAssign;
+        sink.callee_path = "el.innerHTML".to_owned();
+        let all = vec![true; matchers.len()];
+        let rows: Vec<usize> = candidate_matchers(&all, &sink, None)
+            .map(|m| {
+                matchers
+                    .iter()
+                    .position(|other| std::ptr::eq(other, m))
+                    .unwrap()
+            })
+            .collect();
+        assert!(!rows.is_empty());
+        assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let mut active = all;
+        active[rows[0]] = false;
+        assert!(
+            candidate_matchers(&active, &sink, None)
+                .all(|m| !std::ptr::eq(m, &raw const matchers[rows[0]]))
+        );
     }
 }

@@ -166,8 +166,11 @@ impl DuplicationHumanBuilder<'_> {
         self.push_clone_groups(&sorted_groups, &fingerprints);
         self.push_clone_footer(sorted_groups.len(), corpus_groups);
 
-        let (mirrored, non_mirrored) =
-            detect_mirrored_families(&self.report.clone_families, self.root);
+        let (mirrored, non_mirrored) = detect_mirrored_families(
+            &self.report.mirrored_directories,
+            &self.report.clone_families,
+            self.root,
+        );
         self.push_mirrored_families(&mirrored);
         self.push_multi_group_families(&non_mirrored);
 
@@ -325,7 +328,7 @@ impl DuplicationHumanBuilder<'_> {
         }
         push_docs_footer(
             &mut self.lines,
-            "Directories containing identical file copies",
+            "Directories whose same-named files are mostly copies",
             &format!("{DOCS_DUPLICATION}#clone-families"),
         );
         self.lines.push(String::new());
@@ -429,8 +432,8 @@ impl DuplicationHumanBuilder<'_> {
     }
 }
 
-/// A detected mirrored directory pattern: two directory prefixes that contain
-/// identical files (e.g., `src/` and `deno/lib/`).
+/// A mirrored directory pair: two directories with at least 3 same-named
+/// files that are mostly copies of each other (e.g., `src/` and `deno/lib/`).
 struct MirroredDirs {
     dir_a: String,
     dir_b: String,
@@ -439,100 +442,57 @@ struct MirroredDirs {
     total_lines: usize,
 }
 
-/// Detect mirrored directory patterns in clone families.
+/// Split the clone families into the mirrored directory pairs of the report
+/// and the families that no pair holds.
 ///
-/// Scans families with exactly 2 files. If multiple families share the same
-/// directory prefix pair (after stripping to the common filename), they're
-/// grouped into a `MirroredDirs`. Families that don't match any mirror pattern
-/// are returned as non-mirrored.
-///
-/// Minimum 3 families must share a pattern to qualify as "mirrored".
+/// The engine selects the pairs (`report.mirrored_directories`), so the human
+/// output and the JSON output report the same pairs. A family belongs to a
+/// pair when its 2 files are the same shared file in both directories.
 fn detect_mirrored_families<'a>(
+    mirrors: &[fallow_types::duplicates::MirroredDirectory],
     families: &'a [fallow_types::duplicates::CloneFamily],
     root: &Path,
 ) -> (
     Vec<MirroredDirs>,
     Vec<&'a fallow_types::duplicates::CloneFamily>,
 ) {
-    const MIN_MIRROR_FAMILIES: usize = 3;
-
-    let pair_map = build_mirror_pair_map(families, root);
-
-    let mut mirrored_indices: rustc_hash::FxHashSet<usize> = rustc_hash::FxHashSet::default();
-    let mut mirrors: Vec<MirroredDirs> = Vec::new();
-
-    for ((dir_a, dir_b), entries) in &pair_map {
-        if entries.len() < MIN_MIRROR_FAMILIES {
-            continue;
-        }
-        for &(idx, _, _) in entries {
-            mirrored_indices.insert(idx);
-        }
-        let total_lines: usize = entries.iter().map(|&(_, _, lines)| lines).sum();
-        let mut files: Vec<String> = entries.iter().map(|(_, f, _)| f.clone()).collect();
-        files.sort();
-        let file_count = files.len();
-        mirrors.push(MirroredDirs {
-            dir_a: dir_a.clone(),
-            dir_b: dir_b.clone(),
-            files,
-            file_count,
-            total_lines,
-        });
-    }
-
-    mirrors.sort_by_key(|b| std::cmp::Reverse(b.total_lines));
-
-    let non_mirrored: Vec<&fallow_types::duplicates::CloneFamily> = families
+    let mirrored_paths: rustc_hash::FxHashSet<(String, String)> = mirrors
         .iter()
-        .enumerate()
-        .filter(|(idx, _)| !mirrored_indices.contains(idx))
-        .map(|(_, f)| f)
+        .flat_map(|mirror| {
+            mirror.shared_files.iter().flat_map(|file| {
+                let path_a = format!("{}{file}", mirror.dir_a);
+                let path_b = format!("{}{file}", mirror.dir_b);
+                [(path_a.clone(), path_b.clone()), (path_b, path_a)]
+            })
+        })
         .collect();
 
-    (mirrors, non_mirrored)
-}
+    let non_mirrored = families
+        .iter()
+        .filter(|family| {
+            let [file_a, file_b] = family.files.as_slice() else {
+                return true;
+            };
+            let key = (
+                crate::report::format_display_path(file_a, root),
+                crate::report::format_display_path(file_b, root),
+            );
+            !mirrored_paths.contains(&key)
+        })
+        .collect();
 
-/// Directory-pair key -> the two-file clone families (family index, filename,
-/// instance count) sharing one filename across both directories.
-type MirrorPairMap = rustc_hash::FxHashMap<(String, String), Vec<(usize, String, usize)>>;
+    let mirrored = mirrors
+        .iter()
+        .map(|mirror| MirroredDirs {
+            dir_a: mirror.dir_a.clone(),
+            dir_b: mirror.dir_b.clone(),
+            files: mirror.shared_files.clone(),
+            file_count: mirror.shared_files.len(),
+            total_lines: mirror.total_lines,
+        })
+        .collect();
 
-/// Map normalized directory-pair keys to the two-file clone families that share
-/// the same filename across both directories (candidates for mirror detection).
-fn build_mirror_pair_map(
-    families: &[fallow_types::duplicates::CloneFamily],
-    root: &Path,
-) -> MirrorPairMap {
-    let mut pair_map: MirrorPairMap = rustc_hash::FxHashMap::default();
-
-    for (idx, family) in families.iter().enumerate() {
-        if family.files.len() != 2 {
-            continue;
-        }
-        let path_a = crate::report::format_display_path(&family.files[0], root);
-        let path_b = crate::report::format_display_path(&family.files[1], root);
-
-        let (dir_a, file_a) = split_dir_filename(&path_a);
-        let (dir_b, file_b) = split_dir_filename(&path_b);
-
-        if file_a != file_b {
-            continue;
-        }
-
-        let (da, db) = if dir_a <= dir_b {
-            (dir_a.to_string(), dir_b.to_string())
-        } else {
-            (dir_b.to_string(), dir_a.to_string())
-        };
-
-        pair_map.entry((da, db)).or_default().push((
-            idx,
-            file_a.to_string(),
-            family.total_duplicated_lines,
-        ));
-    }
-
-    pair_map
+    (mirrored, non_mirrored)
 }
 
 /// Print a concise duplication summary showing only aggregate counts.
@@ -876,8 +836,8 @@ mod tests {
     use super::super::{assert_docs_footer_layout, plain};
     use super::*;
     use fallow_types::duplicates::{
-        CloneFamily, CloneGroup, CloneInstance, DuplicationStats, RefactoringKind,
-        RefactoringSuggestion,
+        CloneFamily, CloneGroup, CloneInstance, DuplicationStats, MirroredDirectory,
+        RefactoringKind, RefactoringSuggestion,
     };
     use std::path::PathBuf;
 
@@ -1430,7 +1390,12 @@ mod tests {
                 mirror_family("b.ts"),
                 mirror_family("c.ts"),
             ],
-            mirrored_directories: vec![],
+            mirrored_directories: vec![MirroredDirectory {
+                dir_a: "deno/lib/".to_owned(),
+                dir_b: "src/".to_owned(),
+                shared_files: vec!["a.ts".to_owned(), "b.ts".to_owned(), "c.ts".to_owned()],
+                total_lines: 30,
+            }],
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
@@ -1443,56 +1408,79 @@ mod tests {
         assert!(text.contains("Mirrored: deno/lib/"));
         assert!(text.contains("src/"));
         assert!(text.contains("3 files, 30 lines"));
-        assert!(text.contains("Directories containing identical file copies"));
+        assert!(text.contains("Directories whose same-named files are mostly copies"));
     }
 
-    #[test]
-    fn mirrored_dirs_detected() {
-        let root = PathBuf::from("/project");
-        let mut families = Vec::new();
-        for name in &["a.ts", "b.ts", "c.ts", "d.ts"] {
-            families.push(CloneFamily {
-                files: vec![
-                    root.join(format!("src/{name}")),
-                    root.join(format!("deno/lib/{name}")),
-                ],
-                groups: vec![CloneGroup {
-                    instances: vec![],
-                    token_count: 100,
-                    line_count: 50,
-                    similarity: None,
-                }],
-                total_duplicated_lines: 50,
-                total_duplicated_tokens: 100,
-                suggestions: vec![],
-            });
+    fn two_file_family(root: &Path, dir_a: &str, dir_b: &str, name: &str) -> CloneFamily {
+        CloneFamily {
+            files: vec![
+                root.join(format!("{dir_a}{name}")),
+                root.join(format!("{dir_b}{name}")),
+            ],
+            groups: vec![],
+            total_duplicated_lines: 50,
+            total_duplicated_tokens: 100,
+            suggestions: vec![],
         }
-        let (mirrored, non_mirrored) = detect_mirrored_families(&families, &root);
-        assert_eq!(mirrored.len(), 1);
-        assert_eq!(mirrored[0].file_count, 4);
-        assert!(non_mirrored.is_empty());
     }
 
     #[test]
-    fn mirrored_dirs_below_threshold_not_detected() {
+    fn mirrored_dirs_follow_the_engine_pairs() {
         let root = PathBuf::from("/project");
-        let families = vec![
-            CloneFamily {
-                files: vec![root.join("src/a.ts"), root.join("deno/a.ts")],
-                groups: vec![],
-                total_duplicated_lines: 10,
-                total_duplicated_tokens: 50,
-                suggestions: vec![],
-            },
-            CloneFamily {
-                files: vec![root.join("src/b.ts"), root.join("deno/b.ts")],
-                groups: vec![],
-                total_duplicated_lines: 10,
-                total_duplicated_tokens: 50,
-                suggestions: vec![],
-            },
-        ];
-        let (mirrored, _) = detect_mirrored_families(&families, &root);
+        let families: Vec<CloneFamily> = ["a.ts", "b.ts", "c.ts", "d.ts"]
+            .into_iter()
+            .map(|name| two_file_family(&root, "src/", "deno/lib/", name))
+            .collect();
+        let mirrors = vec![MirroredDirectory {
+            dir_a: "deno/lib/".to_owned(),
+            dir_b: "src/".to_owned(),
+            shared_files: vec!["a.ts".to_owned(), "b.ts".to_owned(), "c.ts".to_owned()],
+            total_lines: 150,
+        }];
+
+        let (mirrored, non_mirrored) = detect_mirrored_families(&mirrors, &families, &root);
+
+        assert_eq!(mirrored.len(), 1);
+        assert_eq!(mirrored[0].file_count, 3);
+        assert_eq!(mirrored[0].total_lines, 150);
+        assert_eq!(non_mirrored.len(), 1);
+        assert_eq!(non_mirrored[0].files[0], root.join("src/d.ts"));
+    }
+
+    /// When the engine reports no pair, for example because the shared files
+    /// are only partly duplicated, the human output reports no pair either.
+    #[test]
+    fn mirrored_dirs_not_detected_without_engine_pairs() {
+        let root = PathBuf::from("/project");
+        let families: Vec<CloneFamily> = ["a.ts", "b.ts", "c.ts"]
+            .into_iter()
+            .map(|name| two_file_family(&root, "column/", "row/", name))
+            .collect();
+
+        let (mirrored, non_mirrored) = detect_mirrored_families(&[], &families, &root);
+
         assert!(mirrored.is_empty());
+        assert_eq!(non_mirrored.len(), 3);
+    }
+
+    /// One directory can be a prefix of the other, so the file paths of a
+    /// pair do not sort in the order of the directories.
+    #[test]
+    fn mirrored_dirs_match_when_one_directory_contains_the_other() {
+        let root = PathBuf::from("/project");
+        let families: Vec<CloneFamily> = ["a.ts", "z.ts", "m.ts"]
+            .into_iter()
+            .map(|name| two_file_family(&root, "src/", "src/lib/", name))
+            .collect();
+        let mirrors = vec![MirroredDirectory {
+            dir_a: "src/".to_owned(),
+            dir_b: "src/lib/".to_owned(),
+            shared_files: vec!["a.ts".to_owned(), "m.ts".to_owned(), "z.ts".to_owned()],
+            total_lines: 150,
+        }];
+
+        let (_, non_mirrored) = detect_mirrored_families(&mirrors, &families, &root);
+
+        assert!(non_mirrored.is_empty());
     }
 }

@@ -154,6 +154,40 @@ pub fn read_bytes_inside(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec
     })
 }
 
+/// [`read_bytes_inside`] for a `canonical_root` that the caller resolved
+/// from `root` before, so the read does not resolve the root again.
+///
+/// # Errors
+///
+/// Returns a [`ReadRefusal`] when a check fails or the read fails.
+pub fn read_bytes_inside_resolved(
+    root: &Path,
+    canonical_root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ReadRefusal> {
+    read_bytes_in(root, canonical_root, path, max_bytes, |dir| {
+        canonicalize(dir).ok()
+    })
+}
+
+/// [`is_inside_root`] for a `canonical_root` that the caller resolved from
+/// `root` before.
+#[must_use]
+pub fn is_inside_resolved_root(root: &Path, canonical_root: &Path, path: &Path) -> bool {
+    resolve_below(root, canonical_root, path).is_ok()
+}
+
+/// The resolved form of `root`, as [`read_bytes_inside`] and
+/// [`is_inside_root`] resolve it.
+///
+/// # Errors
+///
+/// Returns the error of the resolve.
+pub fn resolve_root(root: &Path) -> std::io::Result<PathBuf> {
+    canonicalize(root)
+}
+
 /// A root for many bounded reads, such as the probes of many candidate
 /// files. The root resolves once, and each directory that holds a missing
 /// candidate resolves once. So a missing candidate costs one `lstat` call.
@@ -175,6 +209,17 @@ impl ReadRoot {
         Self {
             root: root.to_path_buf(),
             canonical: canonicalize(root).map_err(|error| error.kind()),
+            dirs: std::cell::RefCell::default(),
+        }
+    }
+
+    /// A read root for `root`, whose resolved form `canonical_root` the
+    /// caller found before.
+    #[must_use]
+    pub fn with_resolved(root: &Path, canonical_root: PathBuf) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            canonical: Ok(canonical_root),
             dirs: std::cell::RefCell::default(),
         }
     }
