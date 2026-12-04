@@ -405,6 +405,26 @@ with one `no-api-entry-point` omission for each such project, and
 `--type-aware-require complete` fails the run. The runtime `entry` setting
 does not select an API root.
 
+An application with no package entry point selects its API roots in
+`typeAware.apiEntryPoints`. Each item is a project-relative source file or
+glob:
+
+```json
+{ "typeAware": { "enabled": true, "apiEntryPoints": ["src/api/index.ts"] } }
+```
+
+When the list is set, Fallow sends the matching files as the requested entry
+points of the coupling query. The companion then does not read `package.json`
+or `paths`. A pattern that selects no file is sent as one unresolved entry
+point, so the report is `partial` with the `unknown-entry-point` reason. A
+pattern that names an existing file selects that file. A glob selects only
+TypeScript and JavaScript source files, and no declaration files. The glob
+walk skips `node_modules`, hidden folders and the paths of `ignorePatterns`.
+The companion protocol accepts 256 entry points for each query. A list that
+selects more files fails the coupling query with an error that names the
+limit. The setting changes only the coupling scope. The API surface of the
+`private-type-leaks` rule still comes from the package entry points.
+
 A `symbol-use` result keeps one evidence item for each file that references the
 symbol, up to the limit of 40 items. In each file, Fallow keeps a read before a
 re-export. `total_evidence_count` gives the number of exact references, and

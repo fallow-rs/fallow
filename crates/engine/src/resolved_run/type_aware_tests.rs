@@ -75,6 +75,7 @@ fn the_environment_wins_over_the_config() {
         enabled: true,
         projects: vec!["tsconfig.app.json".to_owned()],
         require: TypeAwareRequire::Complete,
+        ..TypeAwareConfig::default()
     };
     let settings = decide(
         CommandKind::Health,
@@ -105,6 +106,7 @@ fn the_config_decides_without_inputs() {
         enabled: true,
         projects: vec!["tsconfig.app.json".to_owned()],
         require: TypeAwareRequire::Complete,
+        ..TypeAwareConfig::default()
     };
     let settings = decide(
         CommandKind::DeadCode,

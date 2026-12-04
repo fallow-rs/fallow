@@ -48,6 +48,11 @@ pub struct TypeAwareConfig {
     /// Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).
     #[serde(default, skip_serializing_if = "is_default_type_aware_require")]
     pub require: TypeAwareRequire,
+    /// Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).
+    ///
+    /// Use this (for example, `["src/api/index.ts"]`) for an application with no `exports`, `main`, `module` or `types` field. When the list is set, the coupling query uses only these files and does not read `package.json`. A pattern that selects no file is reported as an unresolved entry point. The runtime `entry` setting does not select an API entry point. A single `*` matches within one path segment; use `**` to match across directories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub api_entry_points: Vec<String>,
 }
 
 #[expect(
@@ -59,9 +64,12 @@ fn is_default_type_aware_require(value: &TypeAwareRequire) -> bool {
 }
 
 impl TypeAwareConfig {
-    /// True when the section equals its default (disabled, no projects, best-effort), so serialization can omit it.
+    /// True when the section equals its default (disabled, no projects, best-effort, no API entry points), so serialization can omit it.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        !self.enabled && self.projects.is_empty() && self.require == TypeAwareRequire::BestEffort
+        !self.enabled
+            && self.projects.is_empty()
+            && self.require == TypeAwareRequire::BestEffort
+            && self.api_entry_points.is_empty()
     }
 }

@@ -610,7 +610,7 @@ fn run_combined_health(
         .map_err(|message| crate::error::emit_input_error(&message, opts.output))?;
         let mut degraded_meta = None;
         let semantic = if resolved.enabled {
-            match fallow_api::analyze_type_coupling(opts.root, &resolved.projects, &[]) {
+            match fallow_api::analyze_type_coupling(opts.root, &config, &resolved.projects) {
                 Ok(outcome) => Some(outcome),
                 Err(error) => {
                     degraded_meta = Some(crate::type_aware_degrade::degrade_or_fail(
@@ -734,7 +734,8 @@ fn attach_combined_type_coupling(
         .iter()
         .map(std::path::PathBuf::from)
         .collect::<Vec<_>>();
-    let coupling_meta = match fallow_api::analyze_type_coupling(opts.root, &projects, &[]) {
+    let coupling_meta = match fallow_api::analyze_type_coupling(opts.root, &check.config, &projects)
+    {
         Ok(outcome) => {
             let mut meta = outcome.type_aware.meta;
             meta.required_completeness = Some(check.config.type_aware.require.into());

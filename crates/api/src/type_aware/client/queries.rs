@@ -2,18 +2,49 @@
 
 use super::*;
 
+/// The most entry points that the companion protocol accepts in one query.
+pub(super) const MAX_REQUESTED_ENTRY_POINTS: usize = 256;
+
+/// The project-relative wire paths of the requested type-coupling entry
+/// points.
+///
+/// # Errors
+///
+/// Returns an error for more entry points than one query accepts, and for a
+/// path outside `root`.
+pub(super) fn type_coupling_wire_entry_points(
+    root: &Path,
+    entry_points: &[PathBuf],
+) -> Result<Vec<String>, TypeAwareError> {
+    if entry_points.len() > MAX_REQUESTED_ENTRY_POINTS {
+        return Err(TypeAwareError::from(format!(
+            "the type-coupling query has {} entry points, but one query accepts {MAX_REQUESTED_ENTRY_POINTS}. Select fewer files in typeAware.apiEntryPoints.",
+            entry_points.len()
+        )));
+    }
+    entry_points
+        .iter()
+        .map(|path| protocol_path(root, path).map(|path| path.to_string_lossy().replace('\\', "/")))
+        .collect()
+}
+
+/// The semantic queries of one dead-code batch.
+///
+/// `type_coupling` holds the requested entry points of the type-coupling
+/// query, or `None` for no query. With an empty list, the companion finds the
+/// package entry points.
 pub(super) fn build_dead_code_queries(
     root: &Path,
     results: &AnalysisResults,
     entry_points: &[PathBuf],
     include_symbol_use: bool,
     include_private_type_leaks: bool,
-    include_type_coupling: bool,
+    type_coupling: Option<&[PathBuf]>,
 ) -> Result<DeadCodeQueryBatch, TypeAwareError> {
     let mut queries = Vec::new();
     let mut targets = BTreeMap::new();
     let graph_query_count = usize::from(include_private_type_leaks && !entry_points.is_empty())
-        + usize::from(include_type_coupling);
+        + usize::from(type_coupling.is_some());
     let unrequested_symbol_count = if include_symbol_use {
         append_symbol_use_queries(
             root,
@@ -65,17 +96,11 @@ pub(super) fn build_dead_code_queries(
             },
         );
     }
-    if include_type_coupling {
+    if let Some(coupling_entry_points) = type_coupling {
         let id = queries.len();
         queries.push(SemanticQuery::TypeCoupling {
             id,
-            entry_points: entry_points
-                .iter()
-                .map(|path| protocol_path(root, path))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .collect(),
+            entry_points: type_coupling_wire_entry_points(root, coupling_entry_points)?,
             include_cycles: true,
             evidence_limit: TYPE_COUPLING_EVIDENCE_LIMIT,
         });
@@ -230,4 +255,44 @@ pub(super) fn query_supports_guarded_fix(query: &SemanticQuery) -> bool {
         query,
         SemanticQuery::SymbolUse { symbol, .. } if symbol.declaration_kind == "class_method"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_REQUESTED_ENTRY_POINTS, type_coupling_wire_entry_points};
+    use std::path::PathBuf;
+
+    fn entry_points(root: &std::path::Path, count: usize) -> Vec<PathBuf> {
+        (0..count)
+            .map(|index| root.join(format!("src/m{index}.ts")))
+            .collect()
+    }
+
+    #[test]
+    fn wire_entry_points_are_project_relative_at_the_limit() {
+        let root = PathBuf::from("/project");
+        let wire = type_coupling_wire_entry_points(
+            &root,
+            &entry_points(&root, MAX_REQUESTED_ENTRY_POINTS),
+        )
+        .expect("at the limit");
+
+        assert_eq!(wire.len(), MAX_REQUESTED_ENTRY_POINTS);
+        assert_eq!(wire[0], "src/m0.ts");
+    }
+
+    #[test]
+    fn wire_entry_points_above_the_limit_fail_with_the_limit() {
+        let root = PathBuf::from("/project");
+        let error = type_coupling_wire_entry_points(
+            &root,
+            &entry_points(&root, MAX_REQUESTED_ENTRY_POINTS + 1),
+        )
+        .expect_err("over the limit");
+
+        assert!(
+            error.to_string().contains("has 257 entry points"),
+            "{error}"
+        );
+    }
 }

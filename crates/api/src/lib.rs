@@ -269,13 +269,14 @@ pub use security_output::SecurityGateMode;
 pub use type_aware::{
     DEFAULT_BACKEND_FAMILY as DEFAULT_TYPE_AWARE_BACKEND_FAMILY, SemanticCouplingOutcome,
     SemanticDeadCodeOutcome, SemanticInspectOutcome, TypeAwareError, TypeAwareFileChanges,
-    TypeAwareOutcome, TypeAwareSession, TypeAwareStatus, discard_unverified_semantic_candidates,
+    TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
+    configured_type_coupling as analyze_type_coupling, discard_unverified_semantic_candidates,
     inspect_symbol as inspect_type_aware_symbol, merge_type_aware_meta,
     refine_configured_dead_code_results as refine_type_aware_results_with_config,
     shutdown_type_aware_sidecars, status as type_aware_status,
     symbol_impact as run_type_aware_symbol_impact, symbol_impact as type_aware_symbol_impact,
     terminate_active_type_aware_sidecars, trace_symbol as run_type_aware_symbol_trace,
-    trace_symbol as trace_type_aware_symbol, type_coupling as analyze_type_coupling,
+    trace_symbol as trace_type_aware_symbol,
 };
 
 /// The user directory of `fallow type-aware setup`, its bundle manifest, and

@@ -1651,6 +1651,11 @@ impl FallowConfig {
 
         validate_user_globs(&self.entry, "entry", errors);
         validate_user_globs(&self.support_entry, "supportEntry", errors);
+        validate_user_globs(
+            &self.type_aware.api_entry_points,
+            "typeAware.apiEntryPoints",
+            errors,
+        );
         if let Some(workspaces) = &self.workspaces {
             for (key, settings) in &workspaces.settings {
                 validate_user_globs(

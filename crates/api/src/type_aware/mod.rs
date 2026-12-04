@@ -193,6 +193,9 @@ pub fn refine_configured_dead_code_results(
     include_private_type_leaks: bool,
     include_type_coupling: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
+    let coupling_entry_points = include_type_coupling
+        .then(|| fallow_engine::project_analysis::configured_api_entry_paths(config))
+        .flatten();
     let outcome = refine_dead_code_results(
         &config.root,
         results,
@@ -200,7 +203,7 @@ pub fn refine_configured_dead_code_results(
         entry_points,
         include_symbol_use,
         include_private_type_leaks,
-        include_type_coupling,
+        include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);
@@ -224,6 +227,9 @@ pub fn refine_configured_dead_code_results_in_session(
     include_private_type_leaks: bool,
     include_type_coupling: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
+    let coupling_entry_points = include_type_coupling
+        .then(|| fallow_engine::project_analysis::configured_api_entry_paths(config))
+        .flatten();
     let outcome = refine_dead_code_results_in_session(
         semantic_session,
         changes,
@@ -233,11 +239,27 @@ pub fn refine_configured_dead_code_results_in_session(
         entry_points,
         include_symbol_use,
         include_private_type_leaks,
-        include_type_coupling,
+        include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);
     Ok(outcome)
+}
+
+/// Analyze type coupling with the API entry points of `config`.
+///
+/// # Errors
+///
+/// Returns an error when the type-coupling query fails, also when
+/// `typeAware.apiEntryPoints` selects more files than one query accepts.
+pub fn configured_type_coupling(
+    root: &std::path::Path,
+    config: &fallow_config::ResolvedConfig,
+    projects: &[std::path::PathBuf],
+) -> Result<SemanticCouplingOutcome, TypeAwareError> {
+    let entry_points =
+        fallow_engine::project_analysis::configured_api_entry_paths(config).unwrap_or_default();
+    type_coupling(root, projects, &entry_points)
 }
 
 fn programmatic_semantic_error(error: &TypeAwareError) -> ProgrammaticError {
@@ -280,8 +302,94 @@ fn dead_code_capability_scope(
 mod tests {
     use fallow_config::{RulesConfig, Severity};
 
-    use super::dead_code_capability_scope;
+    use super::{dead_code_capability_scope, refine_configured_dead_code_results};
     use crate::DeadCodeFilters;
+
+    fn config_with_api_entry_points(
+        root: &std::path::Path,
+        patterns: &[&str],
+    ) -> fallow_config::ResolvedConfig {
+        let mut config = fallow_config::FallowConfig::default();
+        config.type_aware.api_entry_points = patterns
+            .iter()
+            .map(|pattern| (*pattern).to_owned())
+            .collect();
+        config.resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        )
+    }
+
+    /// An over-limit `typeAware.apiEntryPoints` list fails the batch before
+    /// the companion runs. The failure must still drop the unverified
+    /// semantic-only candidates, as every other refinement failure does.
+    #[test]
+    fn over_limit_api_entry_points_fail_and_drop_unverified_candidates() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir_all(dir.path().join("src")).expect("src");
+        for index in 0..=256 {
+            std::fs::write(dir.path().join(format!("src/m{index}.ts")), "").expect("write");
+        }
+        let config = config_with_api_entry_points(dir.path(), &["src/*.ts"]);
+        let mut member = fallow_types::output_dead_code::UnusedClassMemberFinding::with_actions(
+            fallow_types::results::UnusedMember {
+                path: dir.path().join("src/m0.ts"),
+                parent_name: "Service".to_string(),
+                member_name: "run".to_string(),
+                kind: fallow_types::extract::MemberKind::ClassMethod,
+                line: 1,
+                col: 0,
+            },
+        );
+        member.semantic_only_candidate = true;
+        let mut results = fallow_types::results::AnalysisResults {
+            unused_class_members: vec![member],
+            ..fallow_types::results::AnalysisResults::default()
+        };
+
+        let Err(error) =
+            refine_configured_dead_code_results(&config, &mut results, &[], &[], true, false, true)
+        else {
+            panic!("an over-limit list must fail the batch");
+        };
+
+        assert!(
+            error.to_string().contains("has 257 entry points")
+                && error.to_string().contains("accepts 256"),
+            "{error}"
+        );
+        assert!(results.unused_class_members.is_empty());
+    }
+
+    /// The key is read only when the run requests type coupling, so an
+    /// over-limit list never fails a dead-code run.
+    #[test]
+    fn api_entry_points_do_not_fail_a_run_without_type_coupling() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir_all(dir.path().join("src")).expect("src");
+        for index in 0..=256 {
+            std::fs::write(dir.path().join(format!("src/m{index}.ts")), "").expect("write");
+        }
+        let config = config_with_api_entry_points(dir.path(), &["src/*.ts"]);
+        let mut results = fallow_types::results::AnalysisResults::default();
+
+        let outcome = refine_configured_dead_code_results(
+            &config,
+            &mut results,
+            &[],
+            &[],
+            false,
+            false,
+            false,
+        )
+        .expect("no semantic work");
+
+        assert!(outcome.is_none());
+    }
 
     #[test]
     fn rule_off_without_filters_skips_api_surface() {
