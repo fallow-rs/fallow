@@ -1564,3 +1564,175 @@ fn stale_marker_does_not_name_a_kind_that_is_off() {
         vec!["unused-enum-member".to_string()]
     );
 }
+
+/// The effect lookup with a scan of every catalogue row, as a reference for
+/// [`super::effect_for_callee`].
+fn effect_by_full_scan(
+    module: &ModuleInfo,
+    callee_path: &str,
+    declared_deps: &FxHashSet<String>,
+) -> Option<EffectKind> {
+    let matchers = fallow_security::catalogue().matchers();
+    let matches = |matcher: &fallow_security::Matcher,
+                   path: &str,
+                   alias: Option<&fallow_security::AliasedCallee<'_>>| {
+        matcher.enabler_satisfied(declared_deps)
+            && matcher.provenance_satisfied(
+                module,
+                path,
+                fallow_security::ProvenanceBindings::ImportsAndRequires,
+            )
+            && matcher
+                .first_matching_pattern(matcher.pattern_callee_path(path, alias))
+                .is_some()
+    };
+    let alias = fallow_security::AliasedCallee::find(module, callee_path);
+    if let Some(matcher) = matchers
+        .iter()
+        .find(|matcher| matches(matcher, callee_path, alias.as_ref()))
+    {
+        return Some(matcher.effect);
+    }
+    [
+        super::super::boundary_calls::canonical_callee_path(module, callee_path),
+        super::node_binding_callee_path(module, callee_path),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|path| {
+        matchers
+            .iter()
+            .find(|matcher| matches(matcher, &path, None))
+            .map(|matcher| matcher.effect)
+    })
+}
+
+/// Modules that bind the leading identifier `head` of a catalogue path to
+/// `source` in each supported way.
+fn modules_binding(head: &str, source: &str) -> Vec<ModuleInfo> {
+    let mut named_require = module(0, Vec::new(), Vec::new());
+    named_require
+        .require_calls
+        .push(require_call(source, None, &[head]));
+    let mut default_require = module(0, Vec::new(), Vec::new());
+    default_require
+        .require_calls
+        .push(require_call(source, Some(head), &[]));
+    vec![
+        module(
+            0,
+            Vec::new(),
+            vec![import(source, ImportedName::Default, head, false)],
+        ),
+        module(
+            0,
+            Vec::new(),
+            vec![import(source, ImportedName::Namespace, "ns", false)],
+        ),
+        module(
+            0,
+            Vec::new(),
+            vec![import(
+                source,
+                ImportedName::Named(head.to_owned()),
+                head,
+                false,
+            )],
+        ),
+        module(
+            0,
+            Vec::new(),
+            vec![import(
+                source,
+                ImportedName::Named(head.to_owned()),
+                "aliased",
+                false,
+            )],
+        ),
+        module(
+            0,
+            Vec::new(),
+            vec![import(
+                source,
+                ImportedName::Named(head.to_owned()),
+                head,
+                true,
+            )],
+        ),
+        named_require,
+        default_require,
+    ]
+}
+
+/// The indexed lookup returns the effect of a full catalogue scan for paths
+/// built from every catalogue pattern, under each import shape of the
+/// provenance source and with and without the framework enablers.
+#[test]
+fn effect_lookup_agrees_with_a_full_catalogue_scan() {
+    let catalogue = fallow_security::catalogue();
+    let enablers: FxHashSet<String> = catalogue
+        .matchers()
+        .iter()
+        .filter_map(|matcher| matcher.enabler.as_deref())
+        .map(|enabler| match enabler.strip_suffix('/') {
+            Some(scope) => format!("{scope}/plugin"),
+            None => enabler.to_owned(),
+        })
+        .collect();
+    let dep_sets = [FxHashSet::default(), enablers];
+    let node_sources = ["node:fs", "node:fs/promises", "node:child_process", "fs"];
+
+    let mut checked = 0_usize;
+    let mut found = 0_usize;
+    for matcher in catalogue.matchers() {
+        for pattern in &matcher.callee_patterns {
+            let raw = pattern.raw();
+            let path = raw
+                .strip_prefix("*.")
+                .map_or_else(|| raw.to_owned(), |rest| format!("receiver.{rest}"));
+            let path = path
+                .strip_suffix(".*")
+                .map_or_else(|| path.clone(), |rest| format!("{rest}.member"));
+            let (head, rest) = path.split_once('.').unwrap_or((path.as_str(), ""));
+            let rest = if rest.is_empty() {
+                String::new()
+            } else {
+                format!(".{rest}")
+            };
+            let paths = [
+                path.clone(),
+                format!("deep.chain.{path}"),
+                format!("ns.{path}"),
+                format!("aliased{rest}"),
+                format!("{path}.member"),
+            ];
+            let mut modules = vec![module(0, Vec::new(), Vec::new())];
+            for source in matcher
+                .import_provenance
+                .as_deref()
+                .into_iter()
+                .chain(node_sources)
+            {
+                modules.extend(modules_binding(head, source));
+            }
+            for module in &modules {
+                for path in &paths {
+                    for deps in &dep_sets {
+                        let expected = effect_by_full_scan(module, path, deps);
+                        assert_eq!(
+                            super::effect_for_callee(module, path, deps),
+                            expected,
+                            "path {path} with imports {:?} and requires {:?}",
+                            module.imports,
+                            module.require_calls
+                        );
+                        checked += 1;
+                        found += usize::from(expected.is_some());
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 10_000, "the matrix checked only {checked} cases");
+    assert!(found > 1_000, "the matrix found only {found} effects");
+}

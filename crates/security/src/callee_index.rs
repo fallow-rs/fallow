@@ -86,7 +86,6 @@ impl CalleeIndex {
 
 #[cfg(test)]
 mod tests {
-
     /// Every row that matches a path is a candidate for that path.
     #[test]
     fn candidates_cover_every_matching_row() {
@@ -136,14 +135,16 @@ mod tests {
                 if let Some(rest) = path.strip_suffix(".*") {
                     path = format!("{rest}.member");
                 }
-                let candidates = catalogue.callee_index.candidate_rows(&[path.as_str()]);
-                for (row, other) in catalogue.matchers().iter().enumerate() {
-                    if other.first_matching_pattern(&path).is_some() {
-                        assert!(
-                            candidates.binary_search(&row).is_ok(),
-                            "row {row} ({}) matches {path} but is not a candidate",
-                            other.id
-                        );
+                for path in [path.clone(), format!("a.b.{path}"), format!("{path}.c.d")] {
+                    let candidates = catalogue.callee_index.candidate_rows(&[path.as_str()]);
+                    for (row, other) in catalogue.matchers().iter().enumerate() {
+                        if other.first_matching_pattern(&path).is_some() {
+                            assert!(
+                                candidates.binary_search(&row).is_ok(),
+                                "row {row} ({}) matches {path} but is not a candidate",
+                                other.id
+                            );
+                        }
                     }
                 }
             }
