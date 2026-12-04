@@ -665,7 +665,8 @@ fn sink_flags_identifier_only_arguments() {
          console.info(ids[0]);\n\
          console.warn({ id: req.session.id });\n\
          console.error(String(id));\n\
-         console.debug({ ...input });",
+         console.debug({ ...input });\n\
+         db.query({ id });",
     );
     let flag = |callee: &str| {
         info.security_sinks
@@ -683,6 +684,7 @@ fn sink_flags_identifier_only_arguments() {
         "console.warn",
         "console.error",
         "console.debug",
+        "db.query",
     ] {
         assert!(!flag(callee), "{callee} reads a non-identifier value");
     }

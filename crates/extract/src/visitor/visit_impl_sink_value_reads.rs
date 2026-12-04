@@ -7,7 +7,17 @@
 
 use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectPropertyKind};
 
+use fallow_types::extract::LOG_SINK_METHODS;
+
 use super::flatten_member_path;
+
+/// Whether the last segment of a callee path is a log method name.
+pub(super) fn is_log_method_call(callee_path: &str) -> bool {
+    let method = callee_path
+        .rsplit_once('.')
+        .map_or(callee_path, |(_, method)| method);
+    LOG_SINK_METHODS.contains(&method)
+}
 
 /// Whether every value that `expr` reads is a record identifier field. A
 /// literal reads no value. An argument with no read at all is not

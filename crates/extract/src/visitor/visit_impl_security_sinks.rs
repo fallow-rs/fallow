@@ -10,7 +10,7 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
-use super::visit_sink_value_reads::reads_only_identifier_values;
+use super::visit_sink_value_reads::{is_log_method_call, reads_only_identifier_values};
 use super::visit_source_paths::join_member_path;
 use super::{
     classify_arg_kind, classify_url_shape, flatten_member_path, is_non_literal_arg,
@@ -975,6 +975,7 @@ impl ModuleInfoExtractor {
                 Vec::new()
             },
             arg_reads_only_identifiers: arg_is_non_literal
+                && is_log_method_call(callee_path)
                 && reads_only_identifier_values(arg_expr),
             regex_pattern: None,
             span_start: span.start,
