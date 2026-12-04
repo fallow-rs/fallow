@@ -113,6 +113,29 @@ impl crate::DeadCodeBackendPrelude<'_> {
     }
 }
 
+impl crate::AnalysisSession<'_> {
+    /// Record automatic JSX runtime credits from the modules that the
+    /// unused-dependency report credits, without the production-excluded
+    /// files (issue #5738).
+    pub(crate) fn push_jsx_runtime_trace_credits(
+        &self,
+        provenance: &mut TraceProvenance,
+        core: &crate::OwnedAnalysisCore,
+        plugin_result: &AggregatedPluginResult,
+    ) {
+        crate::analyze::push_jsx_runtime_trace_credits(
+            provenance,
+            &self.config.root,
+            self.files(),
+            self.workspaces(),
+            core.modules
+                .iter()
+                .filter(|m| !core.excluded.contains(&m.file_id)),
+            plugin_result,
+        );
+    }
+}
+
 /// Record, for each package behind a virtual module of a plugin, the first
 /// file in path order that imports one of its modules, and the first such
 /// specifier of that file. The analysis

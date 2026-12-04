@@ -590,16 +590,11 @@ impl<'a> AnalysisSession<'a> {
             &plugin_result,
             plugins::ExportCredits::for_run(retain, self.config),
         );
-        analyze::push_jsx_runtime_trace_credits(
-            &mut trace_provenance,
-            &self.config.root,
-            self.files(),
-            self.workspaces(),
-            core.modules
-                .iter()
-                .filter(|m| !core.excluded.contains(&m.file_id)),
-            &plugin_result,
-        );
+        // Only a dependency trace reads these credits, and a trace retains
+        // the graph.
+        if retain {
+            self.push_jsx_runtime_trace_credits(&mut trace_provenance, &core, &plugin_result);
+        }
         let mut output = assemble_full_output(
             core,
             plugin_result,

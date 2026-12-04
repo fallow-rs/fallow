@@ -313,15 +313,6 @@ fn default_runtime_selector<'a>(
     })
 }
 
-#[cfg(test)]
-fn uses_default_runtime(
-    plugin_result: &AggregatedPluginResult,
-    framework_scopes: &[(&str, PathBuf)],
-    path: &Path,
-) -> bool {
-    default_runtime_selector(plugin_result, framework_scopes, path).is_some()
-}
-
 fn nearest_automatic_tsconfig<'a>(
     plugin_result: &'a AggregatedPluginResult,
     path: &Path,
@@ -437,6 +428,14 @@ fn is_typescript(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::plugins::registry::TsconfigJsxDir;
+
+    fn uses_default_runtime(
+        plugin_result: &AggregatedPluginResult,
+        framework_scopes: &[(&str, PathBuf)],
+        path: &Path,
+    ) -> bool {
+        default_runtime_selector(plugin_result, framework_scopes, path).is_some()
+    }
 
     fn plugin_result(automatic: &[&str], other: &[&str]) -> AggregatedPluginResult {
         let entries = |dirs: &[&str], automatic_react: bool| -> Vec<TsconfigJsxDir> {
