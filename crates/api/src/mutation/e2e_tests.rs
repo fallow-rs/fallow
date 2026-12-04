@@ -621,7 +621,7 @@ fn runner_projects_need_vitest_and_a_name() {
 /// The end-to-end run needs a symlink to `node_modules`, so it runs on Unix
 /// only. Its helper lives in the same module, so no item is dead on Windows.
 #[cfg(unix)]
-mod end_to_end {
+pub(super) mod end_to_end {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -652,7 +652,7 @@ mod end_to_end {
 
     /// The companion package and its Vitest fixture, when `npm ci` ran in
     /// `tools/mutation-runner`.
-    fn companion_fixture() -> Option<PathBuf> {
+    pub(in crate::mutation) fn companion_fixture() -> Option<PathBuf> {
         let package =
             Path::new(&std::env::var_os("CARGO_MANIFEST_DIR")?).join("../../tools/mutation-runner");
         let vitest = package.join("node_modules/vitest/package.json");
@@ -673,7 +673,7 @@ mod end_to_end {
     }
 
     /// A committed copy of the Vitest fixture of the companion package.
-    fn vitest_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
+    pub(in crate::mutation) fn vitest_project(package: &Path) -> (tempfile::TempDir, PathBuf) {
         let fixture = package.join("test/fixtures/vitest-basic");
         let project = tempfile::tempdir().expect("dir");
         let root = dunce::canonicalize(project.path()).expect("root");
@@ -1244,7 +1244,7 @@ mod end_to_end {
 
     /// The companion package, when a runtime of `kind` is on `PATH` and
     /// reports a version that the manifest range of `runner` contains.
-    fn child_runner_package(
+    pub(in crate::mutation) fn child_runner_package(
         runner: &str,
         kind: crate::mutation::discovery::RuntimeKind,
     ) -> Option<PathBuf> {
@@ -1293,7 +1293,10 @@ mod end_to_end {
     }
 
     /// Copies `files` of a companion fixture to a new committed repository.
-    fn fixture_repository(fixture: &Path, files: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    pub(in crate::mutation) fn fixture_repository(
+        fixture: &Path,
+        files: &[&str],
+    ) -> (tempfile::TempDir, PathBuf) {
         let project = tempfile::tempdir().expect("dir");
         let root = dunce::canonicalize(project.path()).expect("root");
         for file in files {

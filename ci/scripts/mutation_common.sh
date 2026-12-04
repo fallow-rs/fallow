@@ -15,6 +15,7 @@
 #   FALLOW_MUTATION_MIN_SCORE      optional percent from 0 to 100
 #   FALLOW_MUTATION_DIFF_FILE      diff of the changed scope (optional)
 #   FALLOW_MUTATION_CHANGED_SINCE  base ref of the changed scope (optional)
+#   FALLOW_MUTATION_REACH_SELECTION  the --reach-selection mode (optional)
 #   FALLOW_MUTATION_REFUSE_REASON  event-refused or fork-refused: do not run
 #   FALLOW_MUTATION_OUT_DIR        directory for the result files (default: .)
 #
@@ -174,7 +175,8 @@ fallow_mutation_scope_paths() {
 }
 
 # Sets FALLOW_MUTATION_SCOPE_ARGS to the flags that select the mutants: the
-# root, the config, the scope and the mutant limit. The mutation run and the
+# root, the config, the scope, the mutant limit and the reach selection mode.
+# The mutation run and the
 # test-run wrapper take the same flags, so both plan the same mutants.
 # Returns 3 when the changed scope has no diff and no base ref, so the run
 # cannot know the changed lines.
@@ -203,6 +205,9 @@ fallow_mutation_scope_args() {
       ;;
   esac
   [ -n "${FALLOW_MUTATION_MAX_MUTANTS:-}" ] && FALLOW_MUTATION_SCOPE_ARGS+=(--max-mutants "$FALLOW_MUTATION_MAX_MUTANTS")
+  # The reach selection mode changes the probes of the plan, so the test run
+  # and the mutation run must get the same mode.
+  [ -n "${FALLOW_MUTATION_REACH_SELECTION:-}" ] && FALLOW_MUTATION_SCOPE_ARGS+=(--reach-selection "$FALLOW_MUTATION_REACH_SELECTION")
   return 0
 }
 

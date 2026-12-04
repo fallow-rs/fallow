@@ -795,6 +795,7 @@ fn each_run_option_has_a_result_key_decision() {
         // Not keyed: it selects dry-run files. The covering tests of a mutant
         // are in the key.
         reach_selection: _,
+        reach_selection_source: _,
         // Not keyed: the journal reads its own header.
         resume: _,
     } = crate::mutation::MutationRunOptions::default();

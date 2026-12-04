@@ -32,6 +32,8 @@ pub(crate) mod worktree;
 /// The model runs link `node_modules` with a Unix symlink.
 #[cfg(all(test, unix))]
 mod cache_model;
+#[cfg(all(test, unix))]
+mod e2e_reach_default_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod e2e_tests;
@@ -172,6 +174,30 @@ pub enum ReachSelectionMode {
     /// test file that the record drops and that covers a mutant.
     Check,
 }
+
+/// Where the reach selection mode of a run comes from. The report gives it
+/// as `cache.reach_selection.source`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReachSelectionSource {
+    /// The caller set the mode, for example with `--reach-selection`. A
+    /// programmatic caller that sets [`MutationRunOptions::reach_selection`]
+    /// counts as this source.
+    #[default]
+    Flag,
+    /// The `mutation.reachSelection` config key.
+    Config,
+    /// Neither the caller nor the config set the mode. The mode is then
+    /// [`DEFAULT_REACH_SELECTION`]. A mode other than `off` from this source
+    /// applies only to the Vitest runner, because the soundness evidence of
+    /// the selection exists for Vitest only. With another runner, the run
+    /// adds no probes and builds the run of an `off` mode.
+    Default,
+}
+
+/// The reach selection mode of a run when neither the caller nor the config
+/// sets one (issue #5533).
+pub const DEFAULT_REACH_SELECTION: ReachSelectionMode = ReachSelectionMode::Off;
 
 /// The cap of the measured test time of one mutant (issues #5501 and
 /// #5538). A mutant whose estimate is over the cap runs its covering tests
@@ -419,6 +445,10 @@ pub struct MutationRunOptions {
     /// The selection of the dry-run test files by recorded function reach.
     /// Off by default.
     pub reach_selection: ReachSelectionMode,
+    /// Where `reach_selection` comes from. With
+    /// [`ReachSelectionSource::Default`], a mode other than `off` applies
+    /// only to the Vitest runner.
+    pub reach_selection_source: ReachSelectionSource,
     /// The tests of the retry that confirms a survivor. The default is
     /// [`RetryScope::File`].
     pub retry_scope: RetryScope,

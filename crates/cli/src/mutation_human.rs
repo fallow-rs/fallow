@@ -16,11 +16,12 @@ use fallow_output::{
     MutationCacheOutput, MutationCompletionStatus, MutationInspectOutput, MutationInspectStatus,
     MutationKillMatrix, MutationKillMatrixStatus, MutationKillMatrixTargetMode,
     MutationKillMatrixTargetStatus, MutationPlanDisposition, MutationPlanOutput,
-    MutationReachSelectionMode, MutationReachSelectionOutput, MutationReplayCall,
-    MutationReplayOutcome, MutationReplayOutput, MutationReplaySide, MutationReplayVerdict,
-    MutationReport, MutationResumeOutput, MutationScopeKind, MutationScopeOutput,
-    MutationSkippedFile, MutationStaleReason, MutationTargetOnlyKill, MutationTestKillRow,
-    MutationTypecheckOutput, MutationUnmatchedPath, SKIPPED_TESTS_CODE, TestReachClass,
+    MutationReachSelectionMode, MutationReachSelectionOutput, MutationReachSelectionSource,
+    MutationReplayCall, MutationReplayOutcome, MutationReplayOutput, MutationReplaySide,
+    MutationReplayVerdict, MutationReport, MutationResumeOutput, MutationScopeKind,
+    MutationScopeOutput, MutationSkippedFile, MutationStaleReason, MutationTargetOnlyKill,
+    MutationTestKillRow, MutationTypecheckOutput, MutationUnmatchedPath, SKIPPED_TESTS_CODE,
+    TestReachClass,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -934,14 +935,18 @@ fn kept_reason_text(reason: &str) -> &str {
         .map_or(reason, |(_, text)| text)
 }
 
-/// The line of a run with reach selection. No line for an `on` run whose
-/// dry run had no test file to select from, because nothing happened.
+/// The line of a run with reach selection. No line when the dry run had no
+/// test file to select from. No line in the default mode when the runner
+/// workers share modules: the user asked for nothing, and a later run of the
+/// project adds no probes.
 fn reach_line(reach: &MutationReachSelectionOutput) -> Option<String> {
+    let default_shares_modules = reach.source == MutationReachSelectionSource::Default
+        && reach.disabled.as_deref() == Some("runner-shares-modules");
     let selected_from_none = reach.disabled.is_none()
         && reach.mode == MutationReachSelectionMode::On
         && reach.dropped == 0
         && reach.kept.is_empty();
-    (!selected_from_none).then(|| reach_text(reach))
+    (!default_shares_modules && !selected_from_none).then(|| reach_text(reach))
 }
 
 /// The line of an `on` run that left out no test file: why it kept each one.

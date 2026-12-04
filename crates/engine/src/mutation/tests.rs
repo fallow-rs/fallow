@@ -473,8 +473,11 @@ fn a_test_helper_module_and_a_bench_file_are_not_static_test_files() {
 /// reads the test include globs of the plugins.
 fn session_static_tests(root: &Path, file: &str) -> Vec<String> {
     let request = MutationPlanRequest::new(MutationScope::All);
-    let plan = plan_mutations_for_session_with(&session(root), &request, |_| false)
-        .expect("plan succeeds");
+    let plan = plan_mutations_for_session_with(&session(root), &request, |_| PlanChoice {
+        skip_component_files: false,
+        probes: true,
+    })
+    .expect("plan succeeds");
     plan.files
         .iter()
         .find(|planned| planned.path == file)
@@ -1835,4 +1838,32 @@ fn a_keyed_module_that_imports_the_root_manifest_sets_the_plan_fact() {
         !imports_root_manifest(&[("scripts/release.ts", IMPORT)]),
         "a file that no test file and no config reaches"
     );
+}
+
+/// The runner decides if the run needs probes, and the runner can depend on
+/// the test files of the plan. The decision then comes before the probe
+/// work, so a run without probes does not pay for them.
+#[test]
+fn the_caller_decides_the_probes_before_the_plan_computes_them() {
+    let root = fixture("mutation-plan-test-helpers");
+    let request = MutationPlanRequest {
+        probes: true,
+        ..MutationPlanRequest::new(MutationScope::All)
+    };
+    for probes in [true, false] {
+        let mut seen = None;
+        let plan = plan_mutations_for_session_with(&session(&root), &request, |plan| {
+            seen = Some(plan.probes.is_some());
+            PlanChoice {
+                skip_component_files: false,
+                probes,
+            }
+        })
+        .expect("plan succeeds");
+        assert_eq!(seen, Some(false), "the decision comes before the probes");
+        assert_eq!(plan.probes.is_some(), probes);
+        if !probes {
+            assert!(plan.config_support_files.is_empty());
+        }
+    }
 }

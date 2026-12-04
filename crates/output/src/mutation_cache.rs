@@ -79,11 +79,16 @@ pub struct MutationReachSelectionOutput {
     /// file, and `violations` compares the covering tests with the dropped
     /// files.
     pub mode: MutationReachSelectionMode,
+    /// Where the mode comes from: `flag` (`--reach-selection` or a
+    /// programmatic option), `config` (`mutation.reachSelection`) or
+    /// `default` (neither is set).
+    pub source: MutationReachSelectionSource,
     /// Why the run did not select by reach, when it did not:
     /// `kill-matrix-targets` (a target needs the dry run of its file) or
     /// `runner-shares-modules` (the workers of the runner keep the modules
     /// of one test file for the next one, for example Vitest with
-    /// `isolate: false`, so no record is complete).
+    /// `isolate: false`, so no record is complete). With source `default`,
+    /// only `runner-shares-modules` occurs, on the run that learns it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<String>,
     /// The test files that the reach record left out of the dry run. In a
@@ -202,6 +207,19 @@ pub enum MutationReachSelectionMode {
     Check,
 }
 
+/// Where the mode of the reach selection comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MutationReachSelectionSource {
+    /// `--reach-selection`, or the option of a programmatic caller.
+    Flag,
+    /// The `mutation.reachSelection` config key.
+    Config,
+    /// Neither the flag nor the config key is set.
+    Default,
+}
+
 /// A mutant that a test file covers although the reach record drops the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -210,4 +228,52 @@ pub struct MutationReachViolation {
     pub test_file: String,
     /// The mutant that a test of the file covers.
     pub mutant_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pins the JSON shape of the reach selection object, with its required
+    /// `source` field.
+    #[test]
+    fn the_reach_selection_object_gives_its_source() {
+        let reach = MutationReachSelectionOutput {
+            mode: MutationReachSelectionMode::On,
+            source: MutationReachSelectionSource::Default,
+            disabled: Some("runner-shares-modules".to_owned()),
+            dropped: 0,
+            dropped_files: Vec::new(),
+            kept: std::collections::BTreeMap::new(),
+            kept_by: Vec::new(),
+            kept_by_omitted: 0,
+            recorded: 0,
+            violations: Vec::new(),
+        };
+        let json = serde_json::to_value(&reach).expect("the object serializes");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "mode": "on",
+                "source": "default",
+                "disabled": "runner-shares-modules",
+                "dropped": 0,
+                "dropped_files": [],
+                "kept": {},
+                "recorded": 0,
+                "violations": []
+            })
+        );
+        for (source, text) in [
+            (MutationReachSelectionSource::Flag, "flag"),
+            (MutationReachSelectionSource::Config, "config"),
+        ] {
+            let json = serde_json::to_value(MutationReachSelectionOutput {
+                source,
+                ..reach.clone()
+            })
+            .expect("the object serializes");
+            assert_eq!(json["source"], text);
+        }
+    }
 }

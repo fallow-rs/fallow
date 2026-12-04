@@ -486,6 +486,13 @@ impl ResultCache {
         }
     }
 
+    /// The key parts that each mutant of the run shares: the parts of the
+    /// run and the support files with their content.
+    #[must_use]
+    pub fn run_part(&self) -> &str {
+        &self.shared
+    }
+
     /// The digest of the path and the content of each of `files`.
     pub fn files_digest(&self, files: &[String]) -> String {
         let mut hasher = Sha256::new();

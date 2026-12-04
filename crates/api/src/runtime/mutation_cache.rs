@@ -61,10 +61,10 @@ pub(super) fn store_results(
             "the mutation result cache was not saved: {message}"
         ));
     }
-    let reach = super::mutation_reach::ReachRequest::new(
-        options.reach_selection,
-        !options.kill_matrix_targets.is_empty(),
-    );
+    if let (Some(dry_cache), Some(ready)) = (dry_cache, outcome.ready.as_ref()) {
+        dry_cache.note_shares_modules(ready);
+    }
+    let reach = super::mutation_reach::ReachRequest::new(options);
     if let (Some(reach), Some(share)) = (
         outcome.reach.as_mut(),
         test_run.and_then(TestRunFacts::share_probes),
@@ -114,10 +114,11 @@ pub(super) fn store_results(
 pub(super) fn dry_run_cache(
     keys: &Arc<ResultCache>,
     mutation_cache: &Path,
-    (plan, root): (&MutationPlan, &Path),
+    (planned, root): (&super::mutation::Planned, &Path),
     operators: Option<&[String]>,
     init: &InitRequest,
 ) -> Arc<DryRunCache> {
+    let plan = &planned.plan;
     let instrumented = super::mutation_reach::run_files(plan);
     let cache = DryRunCache::open(
         mutation_cache,
@@ -126,5 +127,6 @@ pub(super) fn dry_run_cache(
         operators,
         init,
     );
-    Arc::new(super::mutation_reach::with_facts(cache, root, plan))
+    let cache = super::mutation_reach::with_facts(cache, root, plan);
+    Arc::new(cache.with_shares_modules_key(planned.shares_modules_key.clone()))
 }

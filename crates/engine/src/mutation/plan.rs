@@ -122,11 +122,18 @@ struct Context<'a> {
     constant_parameters: super::constant_condition::ConstantParameters<'a>,
 }
 
+/// The input of the probe step of one planned file: the source and the
+/// options of its instrumentation.
+struct ProbeInput {
+    source: String,
+    options: MutationOptions,
+}
+
 /// The result for one file.
 struct FileOutcome {
     file: Option<PlannedFile>,
-    /// The probed instrumented code, when the request asked for probes.
-    probed: Option<super::ProbedFile>,
+    /// The input of the probe step, when the request asked for probes.
+    probe: Option<ProbeInput>,
     mutants: Vec<RankEntry>,
     skipped: Option<SkippedFile>,
 }
@@ -140,10 +147,63 @@ fn plan_test_files(files: &[PlannedFile]) -> Vec<String> {
     test_files.into_iter().collect()
 }
 
+/// A plan before its probe step. The caller reads the plan, for example to
+/// select the test runner, and then decides with [`StagedPlan::finish`] if
+/// the plan gets probes. A run without probes then pays no probe work.
+pub(super) struct StagedPlan {
+    /// The plan without probes. When the request asked for probes,
+    /// `config_support_files` is already filled.
+    pub(super) plan: MutationPlan,
+    probe_inputs: std::collections::BTreeMap<String, ProbeInput>,
+    /// The files of the test reach and of the support files that get a
+    /// probed copy.
+    workers: Vec<String>,
+    /// True when the request asked for probes.
+    requested: bool,
+}
+
+impl StagedPlan {
+    /// The plan, with probes when `probes` is set and the request asked for
+    /// them.
+    pub(super) fn finish(self, root: &Path, probes: bool) -> MutationPlan {
+        let Self {
+            mut plan,
+            probe_inputs,
+            workers,
+            requested,
+        } = self;
+        if !(requested && probes) {
+            plan.config_support_files.clear();
+            return plan;
+        }
+        let probed = probe_inputs
+            .into_par_iter()
+            .filter_map(|(path, input)| {
+                let probed = super::probes::probe_source(&input.source, &path, &input.options)?;
+                Some((path, probed))
+            })
+            .collect();
+        plan.probes = Some(plan_probes(
+            root,
+            probed,
+            (&plan.files, &plan.config_support_files),
+            &[&workers],
+        ));
+        plan
+    }
+}
+
 pub(super) fn build(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
 ) -> MutationPlan {
+    build_staged(inputs, request).finish(inputs.root, request.probes)
+}
+
+pub(super) fn build_staged(
+    inputs: &MutationPlanInputs<'_>,
+    request: &MutationPlanRequest,
+) -> StagedPlan {
     let graph = inputs.graph.as_graph();
     let mut context = Context {
         inputs,
@@ -200,15 +260,8 @@ pub(super) fn build(
         .map(|candidate| plan_file(&context, candidate))
         .collect();
 
-    let (mut files, mut mutants, skipped_files, probed) = join_outcomes(outcomes);
-    if let Some(ids) = &request.mutant_ids {
-        prune_unselected(&mut mutants, ids);
-    }
-    if let Some(per_line) = request.mutants_per_line {
-        super::sampling::sample_per_line(&mut mutants, per_line);
-    }
-    rank(&mut mutants, request.max_mutants);
-    let mutants: Vec<PlannedMutant> = mutants.into_iter().map(|entry| entry.planned).collect();
+    let (mut files, mutants, skipped_files, mut probe_inputs) = join_outcomes(outcomes);
+    let mutants = select_mutants(request, mutants);
 
     let runnable: FxHashSet<&str> = mutants
         .iter()
@@ -221,15 +274,11 @@ pub(super) fn build(
     let support = super::reach::support_files(graph, inputs.root, inputs.setup_files);
     let imports_root_manifest =
         imports_root_manifest(inputs, [&reach.files, &test_files, &support.files]);
-    let (probes, config_support_files) = probes_of(
-        request.probes,
-        inputs,
-        (probed, &runnable),
-        (&files, &reach, &support),
-    );
+    probe_inputs.retain(|path, _| runnable.contains(path.as_str()));
+    let (config_support_files, workers) = probe_files(request, inputs, &reach, &support);
     let support_files = support.files;
-    MutationPlan {
-        probes,
+    let plan = MutationPlan {
+        probes: None,
         config_support_files,
         imports_root_manifest,
         files,
@@ -244,7 +293,32 @@ pub(super) fn build(
         skipped_files,
         unmatched_paths,
         skipped_tests: skipped_tests(&context),
+    };
+    StagedPlan {
+        plan,
+        probe_inputs,
+        workers,
+        requested: request.probes,
     }
+}
+
+/// The runner config modules with their reach, and the files that get a
+/// probed copy, of a request with probes. A request without probes has
+/// neither.
+fn probe_files(
+    request: &MutationPlanRequest,
+    inputs: &MutationPlanInputs<'_>,
+    reach: &TestReach,
+    support: &ReachedFiles,
+) -> (Vec<String>, Vec<String>) {
+    if !request.probes {
+        return (Vec::new(), Vec::new());
+    }
+    let graph = inputs.graph.as_graph();
+    (
+        super::reach::config_files(graph, inputs.root, inputs.modules),
+        worker_files(reach, support),
+    )
 }
 
 /// The files of the test reach and of the support files that get a probed
@@ -265,45 +339,19 @@ fn worker_files(reach: &TestReach, support: &ReachedFiles) -> Vec<String> {
         .collect()
 }
 
-/// The probed files of a plan with probes (`enabled`), and the runner
-/// config modules with their reach. `probed` holds the probed code of each
-/// file with a mutant; only the files in `runnable` stay.
-fn probes_of(
-    enabled: bool,
-    inputs: &MutationPlanInputs<'_>,
-    (probed, runnable): (
-        std::collections::BTreeMap<String, super::ProbedFile>,
-        &FxHashSet<&str>,
-    ),
-    (files, reach, support): (&[PlannedFile], &TestReach, &ReachedFiles),
-) -> (Option<super::PlanProbes>, Vec<String>) {
-    if !enabled {
-        return (None, Vec::new());
-    }
-    let root = inputs.root;
-    let config = super::reach::config_files(inputs.graph.as_graph(), root, inputs.modules);
-    let probed = probed
-        .into_iter()
-        .filter(|(path, _)| runnable.contains(path.as_str()))
-        .collect();
-    let workers = worker_files(reach, support);
-    let probes = plan_probes(root, probed, (files, &config), &[&workers]);
-    (Some(probes), config)
-}
-
 type JoinedOutcomes = (
     Vec<PlannedFile>,
     Vec<RankEntry>,
     Vec<SkippedFile>,
-    std::collections::BTreeMap<String, super::ProbedFile>,
+    std::collections::BTreeMap<String, ProbeInput>,
 );
 
 /// Joins the outcomes of the files: the planned files, the mutants, the
-/// skipped files, and the probed code of each planned file.
+/// skipped files, and the probe input of each planned file.
 fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
     let mut joined: JoinedOutcomes = Default::default();
     for outcome in outcomes {
-        if let (Some(file), Some(probe)) = (&outcome.file, outcome.probed) {
+        if let (Some(file), Some(probe)) = (&outcome.file, outcome.probe) {
             joined.3.insert(file.path.clone(), probe);
         }
         joined.0.extend(outcome.file);
@@ -341,6 +389,22 @@ fn plan_probes(
         &planned,
     ));
     super::PlanProbes { files: probed }
+}
+
+/// The mutants of the plan after the id selection, the sampling and the
+/// `max_mutants` limit of `request`, ranked.
+fn select_mutants(
+    request: &MutationPlanRequest,
+    mut mutants: Vec<RankEntry>,
+) -> Vec<PlannedMutant> {
+    if let Some(ids) = &request.mutant_ids {
+        prune_unselected(&mut mutants, ids);
+    }
+    if let Some(per_line) = request.mutants_per_line {
+        super::sampling::sample_per_line(&mut mutants, per_line);
+    }
+    rank(&mut mutants, request.max_mutants);
+    mutants.into_iter().map(|entry| entry.planned).collect()
 }
 
 /// Prunes each mutant that is not in `ids` and that no other rule pruned.
@@ -484,7 +548,7 @@ fn in_path(file: &Path, root: &Path, selected: &Path) -> bool {
 fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     let skipped = |reason| FileOutcome {
         file: None,
-        probed: None,
+        probe: None,
         mutants: Vec::new(),
         skipped: Some(SkippedFile {
             path: candidate.rel.clone(),
@@ -531,11 +595,10 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
             Ok(result) => result,
             Err(error) => return skipped(skip_reason(&error)),
         };
-    let probed = context
-        .request
-        .probes
-        .then(|| super::probes::probe_source(source, &candidate.rel, &options))
-        .flatten();
+    let probe = context.request.probes.then(|| ProbeInput {
+        source: source.to_owned(),
+        options: options.clone(),
+    });
     if !matches!(candidate.layout, Layout::Component(_)) {
         context
             .constant_parameters
@@ -548,7 +611,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         Vec::new()
     };
     FileOutcome {
-        probed,
+        probe,
         file: Some(planned_file(
             candidate,
             &bytes,

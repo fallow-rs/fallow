@@ -356,3 +356,78 @@ fn the_plan_id_follows_the_run_directory_and_the_shared_parts() {
     };
     assert_ne!(id, open(dir.path(), &narrowed).plan_id());
 }
+
+fn ready_with_fresh_modules(fresh: bool) -> Ready {
+    let mut ready = ready("4.1.0", "v26.13.0");
+    ready.capabilities.fresh_modules_per_run = fresh;
+    ready
+}
+
+#[test]
+fn the_store_keeps_that_the_runner_workers_share_modules_under_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let mutation_cache = dir.path().join(".fallow/mutation");
+    let key = shares_modules_key(
+        &mutation_cache,
+        dir.path(),
+        "vitest",
+        (vec!["vitest.config.ts".to_owned()], Vec::new()),
+    );
+    assert!(!shares_modules(&mutation_cache, &key), "no store yet");
+
+    let cache = open(dir.path(), &Run::default()).with_shares_modules_key(Some(key.clone()));
+    cache.note_shares_modules(&ready_with_fresh_modules(false));
+    cache.save().unwrap();
+    assert!(shares_modules(&mutation_cache, &key));
+    assert!(!shares_modules(&mutation_cache, "another key"));
+
+    edit(dir.path(), "vitest.config.ts");
+    let changed = shares_modules_key(
+        &mutation_cache,
+        dir.path(),
+        "vitest",
+        (vec!["vitest.config.ts".to_owned()], Vec::new()),
+    );
+    assert_ne!(changed, key, "a changed runner config asks again");
+    assert!(!shares_modules(&mutation_cache, &changed));
+
+    let cache = open(dir.path(), &Run::default()).with_shares_modules_key(Some(key.clone()));
+    cache.note_shares_modules(&ready_with_fresh_modules(true));
+    cache.save().unwrap();
+    assert!(
+        !shares_modules(&mutation_cache, &key),
+        "fresh modules remove it"
+    );
+}
+
+#[test]
+fn a_store_with_or_without_an_unknown_part_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let run = Run::default();
+    let entry_key = key(dir.path(), &run);
+    let file = dir.path().join(".fallow/mutation").join(DRY_RUN_CACHE_FILE);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let entry = serde_json::json!({
+        "key": entry_key,
+        "facts": serde_json::to_value(facts()).unwrap(),
+        "generation": 1
+    });
+    for extra in [None, Some(("a_later_part", serde_json::json!({"x": 1})))] {
+        let mut store = serde_json::json!({
+            "format_version": FORMAT_VERSION,
+            "generation": 1,
+            "entries": { TEST: entry.clone() }
+        });
+        if let Some((name, value)) = &extra {
+            store[*name] = value.clone();
+        }
+        fs::write(&file, serde_json::to_vec(&store).unwrap()).unwrap();
+        assert_eq!(
+            open(dir.path(), &run).get(TEST, &entry_key),
+            Some(facts()),
+            "{extra:?}"
+        );
+    }
+}

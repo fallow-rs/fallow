@@ -174,7 +174,7 @@ A failed `mutation-min-score` fails the job with exit code 1 in the last step, a
 
 The step has no `section` output. With a fallow that has `fallow mutation` but not `--mutation-report`, the run and the gate still work, and the job summary says that the installed fallow cannot render the results. With a fallow that has no `mutation` command, the outcome is `tool-failed`.
 
-The step runs only for the `pull_request`, `push`, `schedule`, `workflow_dispatch` and `merge_group` events. It refuses events such as `pull_request_target`, because they give the job the secrets of the base repository and can check out the code of a fork. The step never passes `--allow-dirty`: run code generation and build steps before the action, and commit or ignore the files that they write. See `docs/mutation-testing.md` (section CI) for the section states, the result files, the cache and the fork rules.
+The step runs only for the `pull_request`, `push`, `schedule`, `workflow_dispatch` and `merge_group` events. It refuses events such as `pull_request_target`, because they give the job the secrets of the base repository and can check out the code of a fork. The step never passes `--allow-dirty`: run code generation and build steps before the action, and commit or ignore the files that they write. A fork pull request restores the mutation cache but never saves it, so the step passes `--reach-selection off` there. See `docs/mutation-testing.md` (section CI) for the section states, the result files, the cache and the fork rules.
 
 ### Bot identity
 

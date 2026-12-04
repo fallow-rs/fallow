@@ -580,15 +580,30 @@ pub fn plan_mutations_for_session(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
 ) -> Result<MutationPlan, MutationPlanError> {
-    plan_mutations_for_session_with(session, request, |_| false)
+    plan_mutations_for_session_with(session, request, |_| PlanChoice {
+        skip_component_files: false,
+        probes: true,
+    })
 }
 
-/// Like [`plan_mutations_for_session`], but `skip_components` reads the
-/// first plan and decides if the component files leave the plan. The test
-/// runner can depend on the test files of the plan, so the caller decides
-/// after the first plan. When the first plan has a component mutant and
-/// `skip_components` returns true, the plan is built again from the same
-/// analysis with [`MutationPlanRequest::skip_component_files`] set.
+/// The decision of the caller of [`plan_mutations_for_session_with`] after
+/// it read the first plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanChoice {
+    /// Remove the component files from the plan. When the first plan has a
+    /// component mutant, the plan is built again from the same analysis with
+    /// [`MutationPlanRequest::skip_component_files`] set.
+    pub skip_component_files: bool,
+    /// Keep the probes that the request asked for. False gives the plan of
+    /// a request without probes.
+    pub probes: bool,
+}
+
+/// Like [`plan_mutations_for_session`], but `decide` reads the first plan
+/// before its probe step and gives a [`PlanChoice`]. The test runner can
+/// depend on the test files of the plan, so the caller decides after the
+/// first plan. The plan that `decide` reads has no probes yet, so a run that
+/// declines them pays no probe work.
 ///
 /// # Errors
 ///
@@ -596,7 +611,7 @@ pub fn plan_mutations_for_session(
 pub fn plan_mutations_for_session_with(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
-    skip_components: impl FnOnce(&MutationPlan) -> bool,
+    decide: impl FnOnce(&MutationPlan) -> PlanChoice,
 ) -> Result<MutationPlan, MutationPlanError> {
     debug_assert!(
         session.config().reads_security_facts(),
@@ -627,16 +642,19 @@ pub fn plan_mutations_for_session_with(
         ignore_patterns: Some(&session.config().ignore_patterns),
         test_includes: Some(&test_includes),
     };
-    let plan = plan_mutations(&inputs, request);
-    let has_component = plan
+    let staged = plan::build_staged(&inputs, request);
+    let choice = decide(&staged.plan);
+    let has_component = staged
+        .plan
         .mutants
         .iter()
         .any(|mutant| is_component_file(&mutant.file));
-    if request.skip_component_files || !has_component || !skip_components(&plan) {
-        return Ok(plan);
+    if request.skip_component_files || !has_component || !choice.skip_component_files {
+        return Ok(staged.finish(inputs.root, choice.probes));
     }
     let request = MutationPlanRequest {
         skip_component_files: true,
+        probes: request.probes && choice.probes,
         ..request.clone()
     };
     Ok(plan_mutations(&inputs, &request))

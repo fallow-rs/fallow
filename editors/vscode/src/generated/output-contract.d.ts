@@ -2076,6 +2076,10 @@ export type MutationScopeKind = ("changed" | "all" | "paths")
  */
 export type MutationReachSelectionMode = ("on" | "check")
 /**
+ * Where the mode of the reach selection comes from.
+ */
+export type MutationReachSelectionSource = ("flag" | "config" | "default")
+/**
  * The retry scope of a run that confirmed survivors with a narrow set.
  */
 export type MutationRetryScopeOutput = "covering"
@@ -22991,12 +22995,14 @@ test_run?: (MutationTestRunFactsOutput | null)
  */
 export interface MutationReachSelectionOutput {
 mode: MutationReachSelectionMode
+source: MutationReachSelectionSource
 /**
  * Why the run did not select by reach, when it did not:
  * `kill-matrix-targets` (a target needs the dry run of its file) or
  * `runner-shares-modules` (the workers of the runner keep the modules
  * of one test file for the next one, for example Vitest with
- * `isolate: false`, so no record is complete).
+ * `isolate: false`, so no record is complete). With source `default`,
+ * only `runner-shares-modules` occurs, on the run that learns it.
  */
 disabled?: (string | null)
 /**

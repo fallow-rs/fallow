@@ -10,13 +10,23 @@ use fallow_output::{MutationReachSelectionOutput, MutationTestRunFactsOutput};
 
 use super::project::vitest_package;
 use super::reach_per_file::{Y_SOURCE, Z_SOURCE, names, project};
-use crate::mutation::{MutationRunOptions, MutationRunScope, ReachSelectionMode};
+use crate::mutation::{
+    MutationRunOptions, MutationRunScope, ReachSelectionMode, ReachSelectionSource,
+};
 use crate::{
     AnalysisOptions, MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
     run_mutation,
 };
 
 fn options(root: &Path, reach: ReachSelectionMode) -> MutationRunOptions {
+    with_source(root, reach, ReachSelectionSource::Flag)
+}
+
+fn with_source(
+    root: &Path,
+    reach: ReachSelectionMode,
+    source: ReachSelectionSource,
+) -> MutationRunOptions {
     MutationRunOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
@@ -26,6 +36,7 @@ fn options(root: &Path, reach: ReachSelectionMode) -> MutationRunOptions {
         allow_dirty: true,
         concurrency: Some(1),
         reach_selection: reach,
+        reach_selection_source: source,
         ..MutationRunOptions::default()
     }
 }
@@ -166,4 +177,40 @@ fn a_test_run_that_runs_its_setup_files_in_parallel_gives_no_record() {
 fn a_test_run_with_hooks_in_list_order_gives_no_record() {
     // Only the stack order of hooks gives a record.
     gives_no_record("hooks: \"list\"");
+}
+
+/// The facts of a test run replace the dry run, so the default mode adds no
+/// probes to the test run and to the mutation run on its facts. Both plans
+/// are then equal, and the mutation run uses the facts of each test file.
+#[test]
+fn the_default_mode_gives_way_to_the_facts_of_a_test_run() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let (_dir, root) = project(&vitest);
+    with_plugin(&root, "");
+    let default = with_source(&root, ReachSelectionMode::On, ReachSelectionSource::Default);
+    let plan = prepare_mutation_test_run(&default).expect("the plan step");
+    let MutationTestRunPreparation::Armed { plan_file, .. } = plan else {
+        panic!("the plan step arms the test run: {plan:?}");
+    };
+    let output = Command::new("node")
+        .arg(root.join("node_modules/vitest/vitest.mjs"))
+        .arg("run")
+        .current_dir(&root)
+        .env(TEST_RUN_PLAN_ENV, plan_file)
+        .output()
+        .expect("vitest starts");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = run_mutation(&default).expect("the run completes");
+    assert!(report.errors.is_empty(), "{:#?}", report.errors);
+    let cache = report.cache.expect("the run has a cache");
+    let test_run = cache.test_run.expect("the run reads the test run");
+    assert_eq!(test_run.refused, None, "{test_run:#?}");
+    assert_eq!(test_run.used, 4, "{test_run:#?}");
+    assert_eq!(cache.reach_selection, None, "no probes and no selection");
 }

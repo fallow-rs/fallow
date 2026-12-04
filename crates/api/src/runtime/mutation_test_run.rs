@@ -29,7 +29,6 @@ use super::mutation::{
     run_files, schedule_plan,
 };
 use super::mutation_cache::{dry_run_cache, key_files};
-use crate::mutation::MutationRunOptions;
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::discover_runtime;
 use crate::mutation::dry_run_cache::DryRunCache;
@@ -40,6 +39,7 @@ use crate::mutation::run_dir::write_run_dir;
 use crate::mutation::runner_select::Runner;
 use crate::mutation::runner_version::{check_runner_version, runner_range};
 use crate::mutation::scheduler::DryRunLookup;
+use crate::mutation::{MutationRunOptions, ReachSelectionMode, ReachSelectionSource};
 
 pub use crate::mutation::TEST_RUN_PLAN_ENV;
 /// The version of the plan file shape. The plugin refuses another version.
@@ -129,6 +129,19 @@ fn unarmed_reason(planned: &Planned, options: &MutationRunOptions) -> Option<Str
     None
 }
 
+/// The options of the test run. The default reach selection mode adds no
+/// probes to the test run: its facts replace the dry run, so no dry run is
+/// left to narrow. The mutation run on these facts also plans without
+/// probes (see `mutation_reach::yields_to_test_run`), so both plans are
+/// equal. An explicit mode stays.
+pub(super) fn without_default_reach(options: &MutationRunOptions) -> MutationRunOptions {
+    let mut options = options.clone();
+    if options.reach_selection_source == ReachSelectionSource::Default {
+        options.reach_selection = ReachSelectionMode::Off;
+    }
+    options
+}
+
 /// Plans the mutation run of `options` and writes the plan of the test run.
 ///
 /// # Errors
@@ -138,6 +151,7 @@ fn unarmed_reason(planned: &Planned, options: &MutationRunOptions) -> Option<Str
 pub fn prepare_mutation_test_run(
     options: &MutationRunOptions,
 ) -> ProgrammaticResult<MutationTestRunPreparation> {
+    let options = &without_default_reach(options);
     let planned = plan_for(options, guard_cache_dir)?;
     if let Some(reason) = unarmed_reason(&planned, options) {
         return Ok(unarmed(reason));
@@ -171,7 +185,7 @@ pub fn prepare_mutation_test_run(
     let cache = dry_run_cache(
         &keys,
         &mutation_cache,
-        (plan, &root),
+        (&planned, &root),
         planned.operators.as_deref(),
         &init,
     );
