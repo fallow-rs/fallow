@@ -1620,6 +1620,9 @@ impl ModuleGraph {
     /// leak into a client bundle. Default, namespace, and side-effect imports,
     /// and names that do not resolve to a type, stay live.
     ///
+    /// The span start of a re-export edge is the start of the
+    /// `export ... from` declaration, not the empty `import_span` of the edge.
+    ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries_with_exclusions<'a>(
         &'a self,
@@ -1639,11 +1642,15 @@ impl ModuleGraph {
                 s.is_type_only || self.names_only_type_exports(edge.target, &s.imported_name)
             };
             let all_type_only = loading().all(|s| erased(&s));
-            let span = loading()
-                .find(|s| !erased(s))
-                .unwrap_or(first)
-                .import_span
-                .start;
+            let anchor = loading().find(|s| !erased(s)).unwrap_or(first);
+            let span = if anchor.import_span.is_empty() {
+                self.modules
+                    .get(idx)
+                    .and_then(|node| node.re_export_span_start(edge.target, anchor.is_type_only))
+                    .unwrap_or(anchor.import_span.start)
+            } else {
+                anchor.import_span.start
+            };
             // `all_client_only`: there is at least one non-type-only symbol and
             // every such symbol's import span is in the excluded set. A
             // non-excluded value symbol keeps the edge live.
