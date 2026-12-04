@@ -1,0 +1,174 @@
+name: mbx pilot
+
+# Compares the Rust build cache of the Check job (Swatinem/rust-cache) with
+# mbx 2.0 and its GitHub Action. Each push to the pilot pull request is one
+# sample. The file .github/mbx-pilot-mode sets what a run does:
+#
+# - seed: build with an empty cache and save it.
+# - measure: restore the seed cache and build, as a pull request run does.
+# - integration: as measure, and run the Check tests through mbx.
+#
+# The pilot pull request targets a copy of main, so ci.yml does not run.
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mode:
+    name: Mode
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: mode
+        run: |
+          mode=$(tr -d '[:space:]' < .github/mbx-pilot-mode)
+          case "$mode" in
+            seed|measure|integration) ;;
+            *) echo "unknown mode: $mode" >&2; exit 2 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.backend }})
+    needs: mode
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [rust-cache, mbx]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7
+        with:
+          toolchain: '1.100.0'
+
+      - name: Restore rust-cache
+        if: matrix.backend == 'rust-cache'
+        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        with:
+          key: mbx-pilot-v1
+          save-if: ${{ needs.mode.outputs.mode == 'seed' }}
+
+      - name: Restore mbx cache
+        if: matrix.backend == 'mbx'
+        uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
+        with:
+          version: '2.0.0'
+          cache-generation: pilot-v1
+          toolchain: '1.100.0'
+          save-on-pull-request: ${{ needs.mode.outputs.mode == 'seed' }}
+
+      - name: Route cargo through mbx
+        if: matrix.backend == 'mbx'
+        run: |
+          mbx setup --yes
+          echo "$HOME/.local/share/mbx/bin" >> "$GITHUB_PATH"
+
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest
+
+      - name: Build test binaries
+        run: |
+          command -v cargo
+          cargo nextest run --no-run --profile ci --workspace --lib --bins --tests --examples
+
+      - name: Report sizes
+        if: always()
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          du -sh target 2>/dev/null || true
+          du -sh "$RUNNER_TEMP"/* 2>/dev/null | sort -h | tail -5 || true
+          if [ "${{ matrix.backend }}" = mbx ]; then mbx stats || true; fi
+
+  tests:
+    name: Check tests through mbx (${{ matrix.partition }}/3)
+    needs: mode
+    if: needs.mode.outputs.mode == 'integration'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7
+        with:
+          toolchain: '1.100.0'
+
+      - uses: jdx/mr-boxington-action@135272c4f3b4a44642b52dab5df66a49403b8dd9 # v1.8.0
+        with:
+          version: '2.0.0'
+          cache-generation: pilot-v1
+          toolchain: '1.100.0'
+
+      - name: Route cargo through mbx
+        run: |
+          mbx setup --yes
+          echo "$HOME/.local/share/mbx/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.x'
+          no-cache: true
+
+      - name: Install mutation runner dependencies
+        run: npm ci --prefix tools/mutation-runner --no-audit --no-fund --ignore-scripts
+
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest
+
+      - name: Run tests
+        env:
+          FALLOW_MUTATION_E2E_REQUIRED: '1'
+        run: |
+          command -v cargo
+          bash scripts/hostile-host.sh -- cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/3
+
+      - name: Run coverage producer conformance
+        if: matrix.partition == 1
+        run: npm run check:coverage-producers
+
+      - name: Run runtime-coverage integration tests (feature-gated stub sidecar)
+        if: matrix.partition == 2
+        run: cargo test -p fallow-cli --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+
+      - name: Run schema drift gate (feature-gated schema-emit binary)
+        if: matrix.partition == 3
+        run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
