@@ -1730,10 +1730,13 @@ fn populate_tainted_sink_findings(
     results: &mut AnalysisResults,
 ) {
     let filter = security::CategoryFilter::from_categories(ctx.config.security.categories.as_ref());
+    let client_modules =
+        security::react_router_client_modules(ctx.graph, &ctx.config.root, ctx.plugin_result);
     let sink_context = security::TaintedSinkContext {
         category_filter: &filter,
         request_receivers: ctx.request_receivers,
         root: &ctx.config.root,
+        client_modules: &client_modules,
     };
     let (sink_findings, sink_stats) = security::find_tainted_sinks(
         ctx.graph,

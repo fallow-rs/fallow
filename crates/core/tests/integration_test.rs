@@ -421,6 +421,8 @@ mod security_secret_to_network;
 mod security_server_only_load_forms;
 #[path = "integration_test/security_shape_matrix.rs"]
 mod security_shape_matrix;
+#[path = "integration_test/security_ssrf_browser_only.rs"]
+mod security_ssrf_browser_only;
 #[path = "integration_test/security_taint_confidence.rs"]
 mod security_taint_confidence;
 #[path = "integration_test/security_template_xss_sinks.rs"]

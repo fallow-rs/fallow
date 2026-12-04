@@ -117,6 +117,54 @@ impl RouteRules {
     }
 }
 
+/// The React Router plugin result and its package scopes, when the plugin is
+/// active.
+fn react_router_scopes(
+    plugin_result: Option<&AggregatedPluginResult>,
+) -> Option<(&AggregatedPluginResult, Vec<&str>)> {
+    let plugin_result = plugin_result.filter(|result| {
+        result
+            .active_plugins
+            .iter()
+            .any(|plugin| plugin == REACT_ROUTER_PLUGIN_NAME)
+    })?;
+    let scopes = plugin_result
+        .active_plugin_scopes
+        .iter()
+        .filter(|(plugin, _)| plugin == REACT_ROUTER_PLUGIN_NAME)
+        .map(|(_, scope)| scope.as_str())
+        .collect();
+    Some((plugin_result, scopes))
+}
+
+/// The React Router `.client` modules: the files that run only in the
+/// browser. Empty unless the React Router plugin is active. This is the
+/// `ClientModule` root set of [`FrameworkClientRoots::collect`], without the
+/// parse of the route modules.
+#[must_use]
+pub fn react_router_client_modules(
+    graph: &ModuleGraph,
+    root: &Path,
+    plugin_result: Option<&AggregatedPluginResult>,
+) -> FxHashSet<FileId> {
+    let Some((_, scopes)) = react_router_scopes(plugin_result) else {
+        return FxHashSet::default();
+    };
+    graph
+        .modules()
+        .iter()
+        .filter(|node| {
+            let relative = relative_path(&node.path, root);
+            let path = Path::new(&relative);
+            is_in_scope(&relative, &scopes)
+                && !has_marker(path, SERVER_MARKER)
+                && !is_test_or_spec_file(path)
+                && has_marker(path, CLIENT_MARKER)
+        })
+        .map(|node| node.file_id)
+        .collect()
+}
+
 impl FrameworkClientRoots {
     /// Collect the roots and sinks. The result is empty unless the React
     /// Router plugin is active.
@@ -126,20 +174,9 @@ impl FrameworkClientRoots {
         root: &Path,
         plugin_result: Option<&AggregatedPluginResult>,
     ) -> Self {
-        let Some(plugin_result) = plugin_result.filter(|result| {
-            result
-                .active_plugins
-                .iter()
-                .any(|plugin| plugin == REACT_ROUTER_PLUGIN_NAME)
-        }) else {
+        let Some((plugin_result, scopes)) = react_router_scopes(plugin_result) else {
             return Self::default();
         };
-        let scopes: Vec<&str> = plugin_result
-            .active_plugin_scopes
-            .iter()
-            .filter(|(plugin, _)| plugin == REACT_ROUTER_PLUGIN_NAME)
-            .map(|(_, scope)| scope.as_str())
-            .collect();
         let rules = RouteRules::new(plugin_result);
         let relative_paths: Vec<String> = graph
             .modules()

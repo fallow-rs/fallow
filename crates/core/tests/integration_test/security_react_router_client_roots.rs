@@ -334,3 +334,25 @@ fn a_loader_only_server_import_does_not_name_the_module() {
     let hop = findings[0].trace.last().expect("trace must have hops");
     assert_eq!((hop.line, hop.col), (2, 9));
 }
+
+/// Issue #5397: a request in a `.client` module runs in the browser, so it
+/// is not a server-side request.
+#[test]
+fn a_request_in_a_client_module_is_not_an_ssrf_candidate() {
+    let root = fixture_path("security-react-router-client-roots");
+    let config = create_config_with_rules(root, |rules| {
+        rules.security_sink = Severity::Warn;
+    });
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    assert!(
+        findings_on(&results, "app/lib/beacon.client.ts", "ssrf").is_empty(),
+        "{:#?}",
+        results.security_findings
+    );
+    assert_eq!(
+        findings_on(&results, "app/lib/forward.ts", "ssrf").len(),
+        1,
+        "{:#?}",
+        results.security_findings
+    );
+}
