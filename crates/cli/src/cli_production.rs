@@ -220,28 +220,46 @@ impl PendingRun {
     }
 }
 
-/// The pending run of a command that runs the dead-code analysis: `list`,
-/// `fix`, `viz`, `flags` and `suppressions`. The command reads the config at
-/// the point where it loaded the config before, so its own checks of the
-/// command line keep their order before the `loaded config` line.
+/// The run of a command that runs the dead-code analysis: `list`, `fix`,
+/// `viz`, `flags` and `suppressions`. On the command line, the run is pending:
+/// the command reads the config at the point where it loaded the config
+/// before, so its own checks of the command line keep their order before the
+/// `loaded config` line. A benchmark hook or a unit test gives a run that is
+/// already resolved.
 #[derive(Clone, Copy)]
-pub struct DeadCodeRun<'a> {
-    dispatch: &'a crate::DispatchContext<'a>,
-    pending: &'a PendingRun,
+pub struct DeadCodeRun<'a>(DeadCodeRunSource<'a>);
+
+#[derive(Clone, Copy)]
+enum DeadCodeRunSource<'a> {
+    Pending {
+        dispatch: &'a crate::DispatchContext<'a>,
+        pending: &'a PendingRun,
+    },
+    Resolved(&'a ResolvedRun),
 }
 
 impl<'a> DeadCodeRun<'a> {
     /// The run of `pending`, with the side effects of `dispatch`.
     pub const fn new(dispatch: &'a crate::DispatchContext<'a>, pending: &'a PendingRun) -> Self {
-        Self { dispatch, pending }
+        Self(DeadCodeRunSource::Pending { dispatch, pending })
+    }
+
+    /// A run that is already resolved, as [`benchmark_run`] gives it.
+    pub const fn resolved(run: &'a ResolvedRun) -> Self {
+        Self(DeadCodeRunSource::Resolved(run))
     }
 
     /// The dead-code analysis of the run, after the side effects of the
-    /// config load. An error prints on the error channel of the dispatch
-    /// output format and gives exit code 2.
+    /// config load. An error prints on the error channel of the output
+    /// format and gives exit code 2.
     pub fn runnable(self) -> Result<Runnable<'a>, ExitCode> {
-        let run = self.dispatch.finish_run(self.pending)?;
-        dead_code_runnable(run, self.dispatch.output)
+        match self.0 {
+            DeadCodeRunSource::Pending { dispatch, pending } => {
+                let run = dispatch.finish_run(pending)?;
+                dead_code_runnable(run, dispatch.output)
+            }
+            DeadCodeRunSource::Resolved(run) => dead_code_runnable(run, run.settings().output),
+        }
     }
 }
 
@@ -265,6 +283,48 @@ pub fn benchmark_run(
         .map_err(|err| crate::error::emit_input_error(&err.message(), OutputFormat::Json))
 }
 
+/// The run of a unit test: [`benchmark_run`] with one thread and the output
+/// format `output`. The run is leaked, so an options struct can borrow it.
+///
+/// # Panics
+///
+/// Panics when the run does not resolve.
+#[cfg(test)]
+pub fn test_run(
+    root: &std::path::Path,
+    command: CommandKind,
+    output: OutputFormat,
+) -> &'static ResolvedRun {
+    let mut inputs = benchmark_inputs(root, command, 1);
+    inputs.output = output;
+    let run = fallow_engine::resolved_run::resolve_run(&inputs)
+        .unwrap_or_else(|err| panic!("the test run does not resolve: {}", err.message()));
+    Box::leak(Box::new(run))
+}
+
+/// The directory of this crate, for a unit test run that reads only the
+/// options.
+///
+/// # Panics
+///
+/// Panics when cargo did not set `CARGO_MANIFEST_DIR`.
+#[cfg(test)]
+pub fn crate_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+}
+
+/// The analysis that [`benchmark_run`] selects for `command`: the analysis
+/// of a single-analysis command, else dead code.
+const fn benchmark_analysis(command: CommandKind) -> PlannedAnalysis {
+    match command {
+        CommandKind::Dupes => PlannedAnalysis::Duplication,
+        CommandKind::Health => PlannedAnalysis::Health,
+        _ => PlannedAnalysis::DeadCode,
+    }
+}
+
 /// The run inputs of [`benchmark_run`].
 pub fn benchmark_inputs(
     root: &std::path::Path,
@@ -279,7 +339,7 @@ pub fn benchmark_inputs(
         fallow_config::Surface::Cli,
         fallow_config::EnvSnapshot::capture(),
         command,
-        fallow_config::SelectionInput::Single(PlannedAnalysis::DeadCode),
+        fallow_config::SelectionInput::Single(benchmark_analysis(command)),
     );
     inputs.root = Some(flag(root.to_path_buf()));
     inputs.threads = Some(fallow_types::sourced::Given {
@@ -301,37 +361,37 @@ pub fn dead_code_runnable(
     run: &ResolvedRun,
     output: OutputFormat,
 ) -> Result<Runnable<'_>, ExitCode> {
-    runnable(run, PlannedAnalysis::DeadCode).ok_or_else(|| {
-        crate::error::emit_input_error("the run skips the dead-code analysis", output)
+    required_runnable(run, PlannedAnalysis::DeadCode, output)
+}
+
+/// The `analysis` of `run`. A run that skips it prints an error on the error
+/// channel of `output` and gives exit code 2.
+pub fn required_runnable(
+    run: &ResolvedRun,
+    analysis: PlannedAnalysis,
+    output: OutputFormat,
+) -> Result<Runnable<'_>, ExitCode> {
+    runnable(run, analysis).ok_or_else(|| {
+        crate::error::emit_input_error(
+            &format!("the run skips the {} analysis", analysis.wire_name()),
+            output,
+        )
     })
 }
 
-/// The resolved config of a dead-code command: the config of `run`, or the
-/// config that `load` gives when the command has no run, as in a benchmark
-/// hook.
-pub fn dead_code_config(
-    run: Option<DeadCodeRun<'_>>,
-    load: impl FnOnce() -> Result<ResolvedConfig, ExitCode>,
-) -> Result<(Option<Runnable<'_>>, ResolvedConfig), ExitCode> {
-    match run {
-        Some(run) => {
-            let runnable = run.runnable()?;
-            Ok((Some(runnable), runnable.config().clone()))
-        }
-        None => Ok((None, load()?)),
-    }
+/// The dead-code analysis of `run` and its resolved config.
+pub fn dead_code_config(run: DeadCodeRun<'_>) -> Result<(Runnable<'_>, ResolvedConfig), ExitCode> {
+    let runnable = run.runnable()?;
+    Ok((runnable, runnable.config().clone()))
 }
 
 /// A session with `config`, the config of the run after the settings of the
 /// command. The settings cannot change a decided field of the run.
 pub fn open_session(
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
     config: &ResolvedConfig,
 ) -> fallow_engine::EngineResult<fallow_engine::session::AnalysisSession> {
-    match run {
-        Some(runnable) => runnable.open_session_adjusted(|decided| *decided = config.clone()),
-        None => fallow_engine::session::AnalysisSession::from_resolved_config(config.clone()),
-    }
+    run.open_session_adjusted(|decided| *decided = config.clone())
 }
 
 /// The analysis of a resolved run, when the run executes it.

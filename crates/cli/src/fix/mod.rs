@@ -56,7 +56,7 @@ fn type_aware_failure_message(error: &str) -> String {
 }
 
 fn run_analyze(
-    run: Option<fallow_engine::resolved_run::Runnable<'_>>,
+    run: fallow_engine::resolved_run::Runnable<'_>,
     config: &fallow_config::ResolvedConfig,
     output: OutputFormat,
     quiet: bool,
@@ -181,16 +181,13 @@ pub struct FixOptions<'a> {
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
-    pub threads: usize,
     pub quiet: bool,
     pub emit_output: bool,
-    pub allow_remote_extends: bool,
     pub dry_run: bool,
     pub yes: bool,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
-    pub run: Option<crate::cli_production::DeadCodeRun<'a>>,
+    pub run: crate::cli_production::DeadCodeRun<'a>,
     /// Refuse to create a new fallow config file when none exists. The
     /// duplicate-export config-add path is skipped with an explanatory
     /// entry; source-file fixes proceed normally. Honored by
@@ -233,27 +230,12 @@ fn run_fix_impl(opts: &FixOptions<'_>, fix_count: &mut usize) -> ExitCode {
         );
     }
 
-    let (run, mut config) = match crate::cli_production::dead_code_config(opts.run, || {
-        crate::runtime_support::load_config(
-            opts.root,
-            opts.config_path,
-            crate::runtime_support::LoadConfigArgs {
-                output: opts.output,
-                // A run that writes edits never reads a cache entry, as the
-                // command line run does (see `run_inputs::writes_fix_edits`).
-                no_cache: opts.no_cache || !opts.dry_run,
-                threads: opts.threads,
-                production: false,
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-        )
-    }) {
+    let (run, mut config) = match crate::cli_production::dead_code_config(opts.run) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
     if let Err(code) = crate::check::apply_type_aware_overrides_from(
-        run.as_ref().map(fallow_engine::resolved_run::Runnable::run),
+        Some(run.run()),
         opts.output,
         &crate::check::TypeAwareRequest {
             enabled: opts.type_aware,

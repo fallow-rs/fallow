@@ -32,7 +32,6 @@ mod payload;
 
 use crate::dispatch::resolve_coverage_inputs;
 use crate::error::emit_input_error;
-use crate::runtime_support::{LoadConfigArgs, load_config};
 
 // ── Embedded viz assets ─────────────────────────────────────────
 
@@ -66,7 +65,7 @@ pub struct VizOptions<'a> {
     pub quiet: bool,
     /// The resolved run of the command. `None` in a test or a benchmark hook,
     /// which loads the config without production mode.
-    pub run: Option<crate::cli_production::DeadCodeRun<'a>>,
+    pub run: crate::cli_production::DeadCodeRun<'a>,
     pub allow_remote_extends: bool,
     pub output_path: Option<&'a Path>,
     pub no_open: bool,
@@ -97,13 +96,14 @@ pub fn run_viz(opts: &VizOptions<'_>) -> ExitCode {
 #[doc(hidden)]
 pub fn benchmark_viz_html(root: &Path, threads: usize) -> Result<(usize, usize, usize), ExitCode> {
     let config_path = None;
+    let run = crate::cli_production::benchmark_run(root, fallow_config::CommandKind::Viz, threads)?;
     let opts = VizOptions {
         root,
         config_path: &config_path,
         no_cache: true,
         threads,
         quiet: true,
-        run: None,
+        run: crate::cli_production::DeadCodeRun::resolved(&run),
         allow_remote_extends: false,
         output_path: None,
         no_open: true,
@@ -122,20 +122,7 @@ pub fn benchmark_viz_html(root: &Path, threads: usize) -> Result<(usize, usize, 
 }
 
 fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCode> {
-    let (run, mut config) = crate::cli_production::dead_code_config(opts.run, || {
-        load_config(
-            opts.root,
-            opts.config_path,
-            LoadConfigArgs {
-                output: OutputFormat::Human,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production: false,
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-        )
-    })?;
+    let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
     config.output = OutputFormat::Human;
 
     // The Security lens reports candidates, so it needs the advisory rules on.
@@ -894,7 +881,11 @@ mod tests {
             no_cache: false,
             threads: 1,
             quiet: true,
-            run: None,
+            run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
+                temp.path(),
+                fallow_config::CommandKind::Viz,
+                OutputFormat::Human,
+            )),
             allow_remote_extends: false,
             output_path: Some(target.as_path()),
             no_open: true,

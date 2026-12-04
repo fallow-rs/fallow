@@ -119,8 +119,8 @@ The field is absent for unconfigured runs, a global ref override, a map that
 stood down, and `health`, `security`, and `audit` reports. The LSP publishes
 the same row type in `fallow/analysisComplete`.
 
-The production mode of each analysis is
-`fallow_engine::project_config::ProductionFlags`. The error-severity rule is
+The resolver of `fallow_engine::resolved_run` decides the production mode of
+each analysis, and `ResolvedRun::production_modes` gives it. The error-severity rule is
 `fallow_engine::error_severity`. The dead-code baseline loader is
 `fallow_engine::baseline::apply_dead_code_baseline`. The editor complexity lens
 is `fallow_engine::health::inline_complexity`. In the CLI, `crate::gates`
@@ -140,36 +140,17 @@ analysis that runs in production mode, not only to dead-code analysis.
 The CLI reads each config file through
 `fallow_engine::project_config::load_config_file`. The source rule
 `config-load-through-engine-loader` in the root `Cargo.toml` denies a direct
-load. `runtime_support::load_config_for_analysis` does these steps:
-
-1. It loads the file through the engine loader.
-   `runtime_support::config_load_error_message` gives the error text, and the
-   error exits 2. An explicit file adds `failed to load config '<path>': ` to
-   the top error. The top error of a discovered file names the path itself.
-2. It prints `loaded config: <path>` on stderr, once for each path, in human
-   mode only, and not under `--quiet`.
-3. `ConfigFile::for_analysis` flattens the `production` setting for the
-   analysis, with `--production` as the global flag.
-4. It records the config shape for telemetry.
-5. `ConfigFile::validate` checks the external plugins, the boundaries and the
-   rule packs.
-6. `ConfigFile::resolve` resolves the config and applies the environment
-   variables that every host honors, such as `FALLOW_MAX_FILE_SIZE` and
-   `FALLOW_CACHE_MAX_SIZE`. The `--max-file-size` flag then replaces the
-   file size limit.
-   For a root in a temporary worktree of `fallow audit`, the cache
-   directory that `runtime_support::set_root_cache_dir_override` registered
-   then replaces the resolved one (see
-   [Parse cache of the audit worktrees](#parse-cache-of-the-audit-worktrees)).
-7. It records the cache notice candidate, reports the workspace diagnostics
-   and warns about unknown security categories.
+load. `runtime_support::config_load_error_message` gives the error text of a
+load, and the error exits 2. An explicit file adds
+`failed to load config '<path>': ` to the top error. The top error of a
+discovered file names the path itself.
 
 The bare run, `audit`, `decision-surface`, `dead-code`, `architecture`,
 `dupes`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
 `suppressions`, `trace`, `trace-error`, `security`, `inspect`, `coverage
 analyze`, the coverage uploads, `guard`, `rule-pack list` and `rule-pack test`,
 `baselines prune`, `plugin-check`, `mutation` and `similar-code` resolve one
-run instead:
+run:
 
 1. `run_inputs::command_run_inputs` maps the parsed command line to
    `fallow_config::RunInputs`: the `CommandKind`, the selection of `--only`
@@ -227,11 +208,7 @@ run instead:
    `cli_production::benchmark_run`: the root with the discovered config, no
    parse cache, JSON output and no progress.
 
-The sub-analyses of `audit` and its base worktree still load the config
-through `runtime_support::load_config_for_analysis`. A command option struct
-with `run: None` (a benchmark hook or a unit test) also loads the config
-there. A site
-that reads one optional setting, such as the audit cache, `fallow report` or
+A site that reads one optional setting, such as the audit cache, `fallow report` or
 the staged audit, uses `runtime_support::loaded_config`. That function gives
 `None` when the file does not load, and the site prints nothing.
 

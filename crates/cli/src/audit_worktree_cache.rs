@@ -83,7 +83,6 @@ impl WorktreeParseCache {
         {
             tracing::warn!("could not copy the parse cache into the audit worktree: {error}");
         }
-        crate::runtime_support::set_root_cache_dir_override(worktree_root, worktree_dir);
         let lent_stamp = FileStamp::read(&worktree_file);
         Self {
             host_root: host_root.to_path_buf(),

@@ -27,9 +27,9 @@ struct OpenSite {
 const OPEN_SITES: &[OpenSite] = &[
     OpenSite {
         path: "crates/cli/src/runtime_support.rs",
-        calls: 4,
-        why: "the fallback load of an option struct without a run, the shared file load \
-              of the sites below, and `loaded_config` for one optional setting",
+        calls: 2,
+        why: "the shared file load of the sites below, and `loaded_config` for one \
+              optional setting",
     },
     OpenSite {
         path: "crates/cli/src/audit_cache.rs",
@@ -45,61 +45,6 @@ const OPEN_SITES: &[OpenSite] = &[
         path: "crates/cli/src/config.rs",
         calls: 1,
         why: "`fallow config` prints the config file as the loader gives it",
-    },
-    OpenSite {
-        path: "crates/cli/src/check/configuration.rs",
-        calls: 1,
-        why: "a dead-code run without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/check/mod.rs",
-        calls: 1,
-        why: "a dead-code session without a run",
-    },
-    OpenSite {
-        path: "crates/cli/src/combined/mod.rs",
-        calls: 1,
-        why: "a bare run without a duplication run",
-    },
-    OpenSite {
-        path: "crates/cli/src/dupes.rs",
-        calls: 1,
-        why: "a duplication run without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/health/mod.rs",
-        calls: 2,
-        why: "a health run without a run, and its session: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/cli_production.rs",
-        calls: 1,
-        why: "a dead-code command without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/fix/mod.rs",
-        calls: 1,
-        why: "a fix without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/flags.rs",
-        calls: 1,
-        why: "a flags run without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/list.rs",
-        calls: 1,
-        why: "a list without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/suppressions.rs",
-        calls: 1,
-        why: "a suppressions run without a run: benchmark hooks",
-    },
-    OpenSite {
-        path: "crates/cli/src/viz/mod.rs",
-        calls: 1,
-        why: "a viz run without a run: benchmark hooks",
     },
 ];
 

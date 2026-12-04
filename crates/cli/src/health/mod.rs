@@ -210,19 +210,13 @@ fn health_err_to_exit(error: HealthError, output: OutputFormat) -> ExitCode {
     }
 }
 
-/// Load config for a health run, validating coverage-root and churn-file inputs
-/// and the baseline destination up front (loud exit 2 on a malformed input).
-pub fn load_health_config(
-    opts: &HealthOptions<'_>,
-) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
-    load_health_config_in(opts, None)
-}
-
 /// The config of a health run and the time to get it: the config of the
-/// health analysis of the resolved run, else a config load.
+/// health analysis of the resolved run. The coverage-root and churn-file
+/// inputs and the baseline destination are checked first, and a malformed
+/// input exits 2.
 pub fn load_health_config_in(
     opts: &HealthOptions<'_>,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
 ) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
     if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
         opts.save_baseline,
@@ -235,26 +229,7 @@ pub fn load_health_config_in(
         .map_err(|e| emit_input_error(&e, opts.output))?;
     validate_health_churn_file(opts).map_err(|e| health_err_to_exit(e, opts.output))?;
     let t = Instant::now();
-    let mut config = match run {
-        Some(runnable) => runnable.config().clone(),
-        None => crate::load_config_for_analysis(
-            opts.root,
-            opts.config_path,
-            crate::ConfigLoadOptions {
-                output: opts.output,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production_override:
-                    fallow_engine::project_config::ProductionFlags::single_analysis_override(
-                        opts.production,
-                        opts.production_override,
-                    ),
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-            fallow_config::ProductionAnalysis::Health,
-        )?,
-    };
+    let mut config = run.config().clone();
     if opts.gates.fail_on_parse_error {
         config.fail_on_parse_error = true;
     }
@@ -271,13 +246,12 @@ pub fn load_health_config_in(
 /// `pre_computed_duplication` is a duplication report over the project files
 /// with the duplicates config. Health uses it in place of its own duplicate
 /// detection when the health scope holds every file, and runs the scoped
-/// detection otherwise. `run` is the health analysis of a resolved run;
-/// `None` loads the config.
+/// detection otherwise. `run` is the health analysis of a resolved run.
 pub fn execute_health_with_shared_parse_in(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
     pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let (config, config_ms) = load_health_config_in(opts, run)?;
     execute_health_with_shared_parse_and_config(
@@ -332,10 +306,9 @@ pub fn execute_health_with_shared_parse_and_config(
 }
 
 /// Run the health analysis with the health analysis of a resolved run.
-/// `None` loads the config.
 pub fn execute_health_in(
     opts: &HealthOptions<'_>,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let (config, config_ms) = load_health_config_in(opts, run)?;
     execute_health_with_config(opts, config, config_ms, run)
@@ -347,7 +320,7 @@ pub fn execute_health_with_config(
     opts: &HealthOptions<'_>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let seams = health_seams();
     let result = execute_health_with_config_and_seams(opts, config, run, config_ms, &seams)?;
@@ -358,17 +331,15 @@ pub fn execute_health_with_config(
 fn execute_health_with_config_and_seams(
     opts: &HealthOptions<'_>,
     config: fallow_config::ResolvedConfig,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
     config_ms: f64,
     seams: &HealthSeams<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let t = Instant::now();
     // The health settings of the command leave the decided fields of the run.
-    let session = match run {
-        Some(runnable) => runnable.open_session_adjusted(|decided| *decided = config),
-        None => fallow_engine::session::AnalysisSession::from_resolved_config(config),
-    }
-    .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
+    let session = run
+        .open_session_adjusted(|decided| *decided = config)
+        .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
     let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
     let parts = session.parsed_parts_uncached(true);
     let pre_computed_analysis =
@@ -422,6 +393,7 @@ fn execute_health_with_config_and_seams(
 
 pub fn benchmark_execute_health_with_response(
     opts: &HealthOptions<'_>,
+    run: Runnable<'_>,
     response_bytes: &[u8],
     request_len: &std::cell::Cell<usize>,
 ) -> Result<fallow_engine::health::HealthAnalysisResult<OwnershipResolver>, ExitCode> {
@@ -456,16 +428,16 @@ pub fn benchmark_execute_health_with_response(
         runtime_coverage_analyzer: &analyzer,
         note_graph_structure: &|_module_count, _edge_count| {},
     };
-    let (config, config_ms) = load_health_config(opts)?;
-    execute_health_with_config_and_seams(opts, config, None, config_ms, &seams)
+    let (config, config_ms) = load_health_config_in(opts, run)?;
+    execute_health_with_config_and_seams(opts, config, run, config_ms, &seams)
         .map(|result| result.analysis)
 }
 
 /// Run `fallow health` and print the report. `run` is the health analysis
-/// of the resolved run; `None` loads the config.
+/// of the resolved run.
 pub fn run_health(
     opts: &HealthOptions<'_>,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
     json_style: crate::json_style::JsonStyle,
     type_aware: &TypeAwareHealthOptions<'_>,
     mutation_report: Option<&std::path::Path>,
@@ -588,11 +560,11 @@ pub struct ResolvedTypeAwareHealthOptions {
 /// `FALLOW_TYPE_AWARE_REQUIRE` value that the run cannot use.
 pub fn resolve_type_aware_health_options(
     options: &TypeAwareHealthOptions<'_>,
-    run: Option<Runnable<'_>>,
+    run: Runnable<'_>,
     config: &fallow_config::ResolvedConfig,
 ) -> Result<ResolvedTypeAwareHealthOptions, String> {
     let values = crate::check::type_aware_values(
-        run.map(|health| health.run()),
+        Some(run.run()),
         &crate::check::TypeAwareRequest {
             enabled: options.enabled,
             config_override: None,

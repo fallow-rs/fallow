@@ -12,7 +12,7 @@ use crate::cli_telemetry::{TelemetryRun, record_run_epilogue};
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
 use crate::{
     Cli, Command, emit_known_failure, emit_known_failure_with_style, rayon_pool, regression,
-    report, runtime_support, security_help_target, similar_code_help_target, telemetry,
+    report, security_help_target, similar_code_help_target, telemetry,
 };
 
 /// Build the tracing filter for the CLI.
@@ -465,7 +465,6 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         &mut cli,
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
     );
-    runtime_support::set_max_file_size_override(cli.max_file_size);
 
     if let Some(workspaces) = cli.workspace.as_ref()
         && !workspaces.is_empty()

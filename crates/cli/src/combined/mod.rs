@@ -2,11 +2,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use fallow_config::{
-    ConfigKey, DuplicatesConfig, OutputFormat, PlannedAnalysis, ProductionAnalysis, RunCommand,
-    RunRequest,
+    ConfigKey, OutputFormat, PlannedAnalysis, ProductionAnalysis, RunCommand, RunRequest,
 };
-use fallow_engine::project_config::ProductionFlags;
 
+use crate::AnalysisKind;
 use crate::check::{
     ArchitectureSelection, CheckOptions, CheckResult, IssueFilters, TraceOptions, WalkedFilesSlot,
 };
@@ -14,7 +13,6 @@ use crate::dupes::{DupesMode, DupesOptions, DupesOverrides, DupesResult};
 use crate::health::{HealthOptions, HealthResult};
 use crate::regression;
 use crate::report;
-use crate::{AnalysisKind, load_config_for_analysis};
 
 mod impact;
 mod orientation;
@@ -61,9 +59,9 @@ pub struct CombinedOptions<'a> {
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
     pub production_dupes: Option<bool>,
-    /// The resolved run of the bare `fallow` command. `None` loads the config
-    /// for each analysis.
-    pub run: Option<&'a fallow_engine::resolved_run::ResolvedRun>,
+    /// The resolved run of the bare `fallow` command. Each analysis reads its
+    /// config and production mode from it.
+    pub run: &'a fallow_engine::resolved_run::ResolvedRun,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub group_by: Option<crate::GroupBy>,
@@ -392,17 +390,18 @@ fn build_combined_check_options<'a>(
     trace_opts: &'a TraceOptions,
     walked_files: &'a WalkedFilesSlot,
 ) -> Option<CheckOptions<'a>> {
+    if !opts.run_check {
+        return None;
+    }
+    let run = runnable(opts, PlannedAnalysis::DeadCode)?;
     let mut regression_opts = opts.regression_opts;
     regression_opts.args.combined_health = opts.run_health;
-    opts.run_check.then_some(CheckOptions {
+    Some(CheckOptions {
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
-        no_cache: opts.no_cache,
-        threads: opts.threads,
         quiet: opts.quiet,
-        allow_remote_extends: opts.allow_remote_extends,
         fail_on_issues: opts.fail_on_issues,
         filters,
         changed_since: opts.changed_since,
@@ -416,9 +415,7 @@ fn build_combined_check_options<'a>(
         save_baseline: opts.save_baseline,
         fail_on_stale_baseline: opts.fail_on_stale_baseline,
         sarif_file: opts.sarif_file,
-        production: combined_production_flags(opts).mode(ProductionAnalysis::DeadCode),
-        production_override: opts.production_dead_code,
-        run: runnable(opts, PlannedAnalysis::DeadCode),
+        run,
         walked_files: Some(walked_files),
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
@@ -503,7 +500,7 @@ enum CheckDupesSchedule {
 /// its parse, that is, when all production modes match. The duplication pass
 /// then runs first.
 fn check_dupes_schedule(opts: &CombinedOptions<'_>) -> CheckDupesSchedule {
-    if opts.run_health && combined_production_flags(opts).modes().all_match() {
+    if opts.run_health && production_modes(opts).all_match() {
         CheckDupesSchedule::DupesThenCheck
     } else {
         CheckDupesSchedule::Concurrent
@@ -591,10 +588,12 @@ fn run_combined_health(
     if !opts.run_health {
         return Ok(());
     }
+    let Some(health) = runnable(opts, PlannedAnalysis::Health) else {
+        return Ok(());
+    };
 
     let mut health_opts = build_health_opts(opts);
     if check_result.is_none() {
-        let health = runnable(opts, PlannedAnalysis::Health);
         let (config, config_ms) = crate::health::load_health_config_in(&health_opts, health)?;
         let resolved = crate::health::resolve_type_aware_health_options(
             &crate::health::TypeAwareHealthOptions {
@@ -655,10 +654,7 @@ fn run_combined_health(
     {
         health_opts.analysis_identity = identity;
     }
-    let shared = if combined_production_flags(opts)
-        .modes()
-        .dead_code_matches_health()
-    {
+    let shared = if production_modes(opts).dead_code_matches_health() {
         check_result.as_mut().and_then(|r| r.shared_parse.take())
     } else {
         None
@@ -671,10 +667,10 @@ fn run_combined_health(
             &health_opts,
             shared_data,
             pre_computed_duplication,
-            runnable(opts, PlannedAnalysis::Health),
+            health,
         )?
     } else {
-        crate::health::execute_health_in(&health_opts, runnable(opts, PlannedAnalysis::Health))?
+        crate::health::execute_health_in(&health_opts, health)?
     };
     attach_combined_type_coupling(opts, check_result, &mut result)?;
     *health_result = Some(result);
@@ -766,8 +762,10 @@ fn run_combined_dupes(
     opts: &CombinedOptions<'_>,
     files: Option<Vec<fallow_engine::discover::DiscoveredFile>>,
 ) -> Result<Option<DupesResult>, ExitCode> {
-    let dupes_cfg = load_combined_dupes_config(opts)?;
-    let dupes_opts = build_combined_dupes_options(opts, &dupes_cfg);
+    let Some(dupes) = runnable(opts, PlannedAnalysis::Duplication) else {
+        return Ok(None);
+    };
+    let dupes_opts = build_combined_dupes_options(opts, dupes);
 
     let dupes_run = if let Some(files) = files {
         crate::dupes::execute_dupes_with_files(&dupes_opts, files)
@@ -777,41 +775,17 @@ fn run_combined_dupes(
     dupes_run.map(Some)
 }
 
-fn load_combined_dupes_config(opts: &CombinedOptions<'_>) -> Result<DuplicatesConfig, ExitCode> {
-    if let Some(dupes) = runnable(opts, PlannedAnalysis::Duplication) {
-        return Ok(dupes.config().duplicates.clone());
-    }
-    Ok(load_config_for_analysis(
-        opts.root,
-        opts.config_path,
-        crate::ConfigLoadOptions {
-            output: opts.output,
-            no_cache: opts.no_cache,
-            threads: opts.threads,
-            production_override: combined_production_flags(opts)
-                .override_for(ProductionAnalysis::Dupes),
-            quiet: opts.quiet,
-            allow_remote_extends: opts.allow_remote_extends,
-        },
-        fallow_config::ProductionAnalysis::Dupes,
-    )?
-    .duplicates)
-}
-
 fn build_combined_dupes_options<'a>(
     opts: &'a CombinedOptions<'a>,
-    dupes_cfg: &DuplicatesConfig,
+    dupes: fallow_engine::resolved_run::Runnable<'a>,
 ) -> DupesOptions<'a> {
-    let merged = dupes_cfg.merged(&opts.dupes.inputs());
+    let merged = dupes.config().duplicates.merged(&opts.dupes.inputs());
     DupesOptions {
         root: opts.root,
-        config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
         no_cache: opts.no_cache,
-        threads: opts.threads,
         quiet: opts.quiet,
-        allow_remote_extends: opts.allow_remote_extends,
         overrides: DupesOverrides {
             mode: Some(DupesMode::from(merged.mode)),
             near: merged.near,
@@ -832,9 +806,7 @@ fn build_combined_dupes_options<'a>(
         save_baseline_path: None,
         fail_on_stale_baseline: opts.fail_on_stale_baseline,
         fail_on_issues: opts.fail_on_issues,
-        production: combined_production_flags(opts).mode(ProductionAnalysis::Dupes),
-        production_override: opts.production_dupes,
-        run: runnable(opts, PlannedAnalysis::Duplication),
+        run: dupes,
         trace: None,
         changed_since: opts.changed_since,
         diff_index: None,
@@ -869,30 +841,25 @@ fn health_can_reuse_dupes_report(opts: &CombinedOptions<'_>) -> bool {
     opts.run_check
         && opts.run_dupes
         && opts.run_health
-        && combined_production_flags(opts).modes().all_match()
+        && production_modes(opts).all_match()
         && opts.changed_since.is_none()
         && opts.workspace.is_none()
         && opts.changed_workspaces.is_none()
         && opts.dupes.is_empty()
 }
 
-/// The analysis of the resolved run of the combined run, when it has one.
+/// The analysis of the resolved run of the combined run, when the run
+/// executes it.
 fn runnable<'a>(
     opts: &CombinedOptions<'a>,
     analysis: PlannedAnalysis,
 ) -> Option<fallow_engine::resolved_run::Runnable<'a>> {
-    opts.run
-        .and_then(|run| crate::cli_production::runnable(run, analysis))
+    crate::cli_production::runnable(opts.run, analysis)
 }
 
-/// The production flags of the combined run.
-const fn combined_production_flags(opts: &CombinedOptions<'_>) -> ProductionFlags {
-    ProductionFlags::from_cli(
-        opts.production,
-        opts.production_dead_code,
-        opts.production_health,
-        opts.production_dupes,
-    )
+/// The production mode of each analysis of the combined run.
+fn production_modes(opts: &CombinedOptions<'_>) -> crate::cli_production::ProductionModes {
+    opts.run.production_modes()
 }
 
 fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
@@ -906,7 +873,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
         thresholds: fallow_engine::health::HealthThresholdOverrides::default(),
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: combined_production_flags(opts).mode(ProductionAnalysis::Health),
+        production: production_modes(opts).for_analysis(ProductionAnalysis::Health),
         production_override: opts.production_health,
         allow_remote_extends: opts.allow_remote_extends,
         changed_since: opts.changed_since,
@@ -1199,7 +1166,7 @@ mod tests {
             production_dead_code: None,
             production_health: None,
             production_dupes: None,
-            run: None,
+            run: combined_run(&[]),
             workspace: None,
             changed_workspaces: None,
             group_by: None,
@@ -1249,13 +1216,30 @@ mod tests {
         assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 
         opts.run_health = true;
-        opts.production_dupes = Some(true);
+        opts.run = combined_run(&[(Some(fallow_config::PlannedAnalysis::Duplication), true)]);
         assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
 
-        opts.production = true;
-        opts.production_dead_code = Some(false);
-        opts.production_health = Some(false);
-        opts.production_dupes = Some(false);
+        opts.run = combined_run(&[
+            (None, true),
+            (Some(fallow_config::PlannedAnalysis::DeadCode), false),
+            (Some(fallow_config::PlannedAnalysis::Health), false),
+            (Some(fallow_config::PlannedAnalysis::Duplication), false),
+        ]);
         assert_eq!(check_dupes_schedule(&opts), dupes_first);
+    }
+
+    /// A combined run with every analysis and the given production modes: of
+    /// one analysis, or of every analysis for `None`. The run is leaked, so
+    /// the options can borrow it.
+    fn combined_run(
+        production: &[(Option<fallow_config::PlannedAnalysis>, bool)],
+    ) -> &'static fallow_engine::resolved_run::ResolvedRun {
+        let builder = production.iter().fold(
+            fallow_engine::resolved_run::testing::ResolvedRunBuilder::new(
+                crate::cli_production::crate_dir(),
+            ),
+            |builder, &(analysis, on)| builder.production(analysis, on),
+        );
+        Box::leak(Box::new(builder.build()))
     }
 }

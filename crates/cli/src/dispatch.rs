@@ -1025,14 +1025,11 @@ fn dispatch_flags_command(
     };
     flags::run_flags(&flags::FlagsOptions {
         root: dispatch.root,
-        config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
         no_cache: cli.no_cache,
-        threads: dispatch.threads,
         quiet: dispatch.quiet,
-        allow_remote_extends: cli.allow_remote_extends,
-        run: Some(DeadCodeRun::new(dispatch, &pending)),
+        run: DeadCodeRun::new(dispatch, &pending),
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         changed_since: cli.changed_since.as_deref(),
@@ -1070,14 +1067,10 @@ fn dispatch_suppressions_command(
     };
     suppressions::run_suppressions(&suppressions::SuppressionsOptions {
         root: dispatch.root,
-        config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
-        threads: dispatch.threads,
         quiet: dispatch.quiet,
-        allow_remote_extends: cli.allow_remote_extends,
-        run: Some(DeadCodeRun::new(dispatch, &pending)),
+        run: DeadCodeRun::new(dispatch, &pending),
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         changed_since: cli.changed_since.as_deref(),
@@ -1333,7 +1326,7 @@ fn dispatch_viz(
         no_cache: cli.no_cache,
         threads: dispatch.threads,
         quiet: dispatch.quiet,
-        run: Some(DeadCodeRun::new(&human, &pending)),
+        run: DeadCodeRun::new(&human, &pending),
         allow_remote_extends: cli.allow_remote_extends,
         output_path,
         no_open,
@@ -1377,14 +1370,11 @@ fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs) -> ExitC
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
-        threads: dispatch.threads,
         quiet: dispatch.quiet,
         emit_output: true,
-        allow_remote_extends: cli.allow_remote_extends,
         dry_run: args.dry_run,
         yes: args.yes,
-        run: Some(DeadCodeRun::new(dispatch, &pending)),
+        run: DeadCodeRun::new(dispatch, &pending),
         no_create_config: args.no_create_config,
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
@@ -1430,11 +1420,8 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
     };
     list::run_list(&ListOptions {
         root: dispatch.root,
-        config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        threads: dispatch.threads,
-        no_cache: cli.no_cache,
         entry_points: args.entry_points,
         files: args.files,
         plugins: args.plugins,
@@ -1442,8 +1429,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         workspaces: args.workspaces,
         entry_weight: args.entry_weight,
         entry_weight_gate,
-        run: Some(DeadCodeRun::new(&quiet, &pending)),
-        allow_remote_extends: cli.allow_remote_extends,
+        run: DeadCodeRun::new(&quiet, &pending),
         scope: args.scope.clone(),
     })
 }
@@ -1471,18 +1457,18 @@ fn dispatch_check_run(
     baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let production = *run.production(PlannedAnalysis::DeadCode).value();
     let (output, quiet, fail_on_issues) =
         (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
+    let dead_code = match crate::cli_production::dead_code_runnable(run, output) {
+        Ok(dead_code) => dead_code,
+        Err(code) => return code,
+    };
     check::run_check(&CheckOptions {
         root: dispatch.root,
         config_path: &cli.config,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
-        threads: dispatch.threads,
         quiet,
-        allow_remote_extends: cli.allow_remote_extends,
         fail_on_issues,
         filters: &args.filters,
         changed_since: cli.changed_since.as_deref(),
@@ -1496,9 +1482,7 @@ fn dispatch_check_run(
         save_baseline: cli.save_baseline.as_deref(),
         fail_on_stale_baseline: cli.fail_on_stale_baseline,
         sarif_file: cli.sarif_file.as_deref(),
-        production,
-        production_override: Some(production),
-        run: crate::cli_production::runnable(run, PlannedAnalysis::DeadCode),
+        run: dead_code,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         group_by: cli.group_by,
@@ -1578,17 +1562,18 @@ fn dispatch_dupes_run(
     baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let production = *run.production(PlannedAnalysis::Duplication).value();
     let (output, quiet) = (dispatch.output, dispatch.quiet);
+    let duplication =
+        match crate::cli_production::required_runnable(run, PlannedAnalysis::Duplication, output) {
+            Ok(duplication) => duplication,
+            Err(code) => return code,
+        };
     dupes::run_dupes(&DupesOptions {
         root: dispatch.root,
-        config_path: &cli.config,
         output,
         json_style: dispatch.json_style,
         no_cache: cli.no_cache,
-        threads: dispatch.threads,
         quiet,
-        allow_remote_extends: cli.allow_remote_extends,
         overrides: args.overrides,
         top: args.top,
         baseline_path: baseline,
@@ -1596,9 +1581,7 @@ fn dispatch_dupes_run(
         save_baseline_path: cli.save_baseline.as_deref(),
         fail_on_stale_baseline: cli.fail_on_stale_baseline,
         fail_on_issues: dispatch.fail_on_issues,
-        production,
-        production_override: Some(production),
-        run: crate::cli_production::runnable(run, PlannedAnalysis::Duplication),
+        run: duplication,
         trace: args.trace.as_deref(),
         changed_since: cli.changed_since.as_deref(),
         diff_index: None,
@@ -2142,8 +2125,15 @@ fn run_health_dispatch(
     let mut run = resolved.run;
     run.gates.fail_on_issues = fail_on_issues;
     let sections = run.sections;
-    let health = crate::cli_production::runnable(resolved_run, PlannedAnalysis::Health);
-    let production = health.is_some_and(|health| *health.production().value());
+    let health = match crate::cli_production::required_runnable(
+        resolved_run,
+        PlannedAnalysis::Health,
+        output,
+    ) {
+        Ok(health) => health,
+        Err(code) => return code,
+    };
+    let production = *health.production().value();
     health::run_health(
         &HealthOptions {
             root: dispatch.root,

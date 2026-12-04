@@ -66,8 +66,10 @@ impl WatchConfig {
         filter
     }
 
-    fn runnable(&self) -> Option<Runnable<'_>> {
-        crate::cli_production::runnable(&self.run, fallow_config::PlannedAnalysis::DeadCode)
+    /// The dead-code analysis of the run. The watch run selects only that
+    /// analysis, so the run always executes it.
+    fn runnable(&self) -> Result<Runnable<'_>, ExitCode> {
+        crate::cli_production::dead_code_runnable(&self.run, self.run.settings().output)
     }
 }
 
@@ -440,7 +442,11 @@ fn print_waiting(opts: &WatchOptions<'_>) {
 fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode {
     let start = Instant::now();
     let config = &watch.config;
-    let session = match crate::cli_production::open_session(watch.runnable(), config) {
+    let runnable = match watch.runnable() {
+        Ok(runnable) => runnable,
+        Err(code) => return code,
+    };
+    let session = match crate::cli_production::open_session(runnable, config) {
         Ok(session) => session,
         Err(e) => {
             eprintln!("Analysis error: {e}");

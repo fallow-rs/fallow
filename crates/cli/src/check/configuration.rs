@@ -6,26 +6,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 use super::*;
 
 pub(super) fn prepare_check_config(opts: &CheckOptions<'_>) -> Result<ResolvedConfig, ExitCode> {
-    let mut config = match opts.run {
-        Some(runnable) => runnable.config().clone(),
-        None => load_config_for_analysis(
-            opts.root,
-            opts.config_path,
-            crate::ConfigLoadOptions {
-                output: opts.output,
-                no_cache: opts.no_cache,
-                threads: opts.threads,
-                production_override:
-                    fallow_engine::project_config::ProductionFlags::single_analysis_override(
-                        opts.production,
-                        opts.production_override,
-                    ),
-                quiet: opts.quiet,
-                allow_remote_extends: opts.allow_remote_extends,
-            },
-            fallow_config::ProductionAnalysis::DeadCode,
-        )?,
-    };
+    let mut config = opts.run.config().clone();
     if opts.filters.shared_state {
         config.request_shared_state();
     }
@@ -49,9 +30,7 @@ fn apply_type_aware_overrides(
     config: &mut ResolvedConfig,
 ) -> Result<(), ExitCode> {
     apply_type_aware_overrides_from(
-        opts.run
-            .as_ref()
-            .map(fallow_engine::resolved_run::Runnable::run),
+        Some(opts.run.run()),
         opts.output,
         &TypeAwareRequest {
             enabled: opts.type_aware,

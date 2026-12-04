@@ -1387,7 +1387,7 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
 
 /// Point-in-time copy of every per-run accumulator that `build_workflow_event`
 /// consumes. Tests pass the test-only `RunAccumulatorSnapshot::UNSET`: a parallel
-/// test that drives a real command path (e.g. `load_config_for_analysis` ->
+/// test that drives a real command path (e.g. `on_run_resolved` ->
 /// `note_config_shape`) mutates the process globals mid-test, and a
 /// reset-before-read guard cannot close that race.
 struct RunAccumulatorSnapshot {
