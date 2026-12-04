@@ -396,6 +396,7 @@ fn resolve_with(
         file: &file,
         config_file: &config_file,
         fallback: fallback.as_ref(),
+        audit_base_given: inputs.audit_base.is_some(),
     });
     // Each session of the run carries the notices with the diagnostics of
     // workspace discovery, so every output of the run holds them.
