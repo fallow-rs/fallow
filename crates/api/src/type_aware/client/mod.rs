@@ -573,7 +573,7 @@ pub fn refine_dead_code_results(
     entry_points: &[PathBuf],
     include_symbol_use: bool,
     include_private_type_leaks: bool,
-    include_type_coupling: bool,
+    type_coupling: Option<&[PathBuf]>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let candidates = std::mem::take(&mut results.constant_parameter_candidates);
     let outcome = refine_dead_code_results_with_transport(
@@ -583,7 +583,7 @@ pub fn refine_dead_code_results(
         entry_points,
         include_symbol_use,
         include_private_type_leaks,
-        include_type_coupling,
+        type_coupling,
         SemanticRequestTransport::OneShot,
     );
     let outcome = outcome.inspect_err(|_| discard_unverified_semantic_candidates(results))?;
@@ -604,7 +604,7 @@ pub fn refine_dead_code_results_in_session(
     entry_points: &[PathBuf],
     include_symbol_use: bool,
     include_private_type_leaks: bool,
-    include_type_coupling: bool,
+    type_coupling: Option<&[PathBuf]>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     call_evidence::drop_candidates(results);
     let outcome = refine_dead_code_results_with_transport(
@@ -614,7 +614,7 @@ pub fn refine_dead_code_results_in_session(
         entry_points,
         include_symbol_use,
         include_private_type_leaks,
-        include_type_coupling,
+        type_coupling,
         SemanticRequestTransport::Session(session, changes),
     );
     outcome.inspect_err(|_| discard_unverified_semantic_candidates(results))
@@ -647,7 +647,7 @@ fn refine_dead_code_results_with_transport(
     entry_points: &[PathBuf],
     include_symbol_use: bool,
     include_private_type_leaks: bool,
-    include_type_coupling: bool,
+    type_coupling: Option<&[PathBuf]>,
     transport: SemanticRequestTransport<'_>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     if !include_symbol_use {
@@ -669,12 +669,12 @@ fn refine_dead_code_results_with_transport(
         entry_points,
         include_symbol_use,
         include_private_type_leaks,
-        include_type_coupling,
+        type_coupling,
     )?;
     let requested_capabilities = [
         include_symbol_use.then_some(SemanticCapability::SymbolUse),
         include_private_type_leaks.then_some(SemanticCapability::ApiSurface),
-        include_type_coupling.then_some(SemanticCapability::TypeCoupling),
+        type_coupling.map(|_| SemanticCapability::TypeCoupling),
     ]
     .into_iter()
     .flatten()
@@ -1111,13 +1111,7 @@ pub fn type_coupling(
             root.display()
         ))
     })?;
-    let entry_points = entry_points
-        .iter()
-        .map(|path| protocol_path(&canonical_root, path))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
-        .collect();
+    let entry_points = queries::type_coupling_wire_entry_points(&canonical_root, entry_points)?;
     let (request, response) = run_single_query(
         &canonical_root,
         projects,
@@ -2624,7 +2618,7 @@ mod tests {
                 ),
             );
         }
-        let batch = build_dead_code_queries(root, &results, &[], true, false, false)
+        let batch = build_dead_code_queries(root, &results, &[], true, false, None)
             .expect("semantic query batch");
         let request = SemanticRequest {
             protocol_version: PROTOCOL_VERSION,
@@ -2782,7 +2776,7 @@ mod tests {
             &[root.join("src/index.ts")],
             true,
             true,
-            true,
+            Some(&[root.join("src/index.ts")]),
         )
         .expect("mixed semantic query batch");
         let request = SemanticRequest {
@@ -3354,7 +3348,7 @@ mod tests {
             &[root.join("src/index.ts")],
             true,
             false,
-            true,
+            Some(&[root.join("src/index.ts")]),
         )
         .expect("bounded semantic query batch");
 
@@ -3376,7 +3370,7 @@ mod tests {
             &[root.join("src/index.ts")],
             false,
             false,
-            true,
+            Some(&[root.join("src/index.ts")]),
         )
         .expect("type-coupling query batch");
 
@@ -3421,7 +3415,7 @@ mod tests {
             ),
         );
 
-        let batch = build_dead_code_queries(root, &results, &[], true, false, false)
+        let batch = build_dead_code_queries(root, &results, &[], true, false, None)
             .expect("semantic query batch");
 
         assert_eq!(batch.queries.len(), 2);

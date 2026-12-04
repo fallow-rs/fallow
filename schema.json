@@ -1926,6 +1926,13 @@
         "require": {
           "description": "Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).",
           "$ref": "#/$defs/TypeAwareRequire"
+        },
+        "apiEntryPoints": {
+          "description": "Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).\n\nUse this (for example, `[\"src/api/index.ts\"]`) for an application with no `exports`, `main`, `module` or `types` field. When the list is set, the coupling query uses only these files and does not read `package.json`. A pattern that selects no file is reported as an unresolved entry point. The runtime `entry` setting does not select an API entry point. A single `*` matches within one path segment; use `**` to match across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

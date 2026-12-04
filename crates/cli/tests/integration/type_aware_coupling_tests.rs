@@ -308,3 +308,126 @@ fn combined_health_only_json_names_the_required_completeness() {
         "{json}"
     );
 }
+
+/// The application of [`write_application_without_api_entry`] with
+/// `typeAware.apiEntryPoints` in the config.
+fn write_application_with_api_entry_points(root: &std::path::Path, patterns: &[&str]) {
+    write_application_without_api_entry(root);
+    let config = serde_json::json!({
+        "entry": ["src/main.ts"],
+        "typeAware": { "apiEntryPoints": patterns },
+    });
+    std::fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
+}
+
+fn health_coupling_json(root: &std::path::Path, require: &str) -> (i32, serde_json::Value) {
+    let root = root.to_string_lossy().to_string();
+    let output = run_fallow_raw_with_type_aware_sidecar(&[
+        "health",
+        "--root",
+        &root,
+        "--type-aware",
+        "--type-coupling",
+        "--type-aware-require",
+        require,
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(
+        output.code <= 1,
+        "stdout: {}\nstderr: {}",
+        output.stdout,
+        output.stderr
+    );
+    let json = parse_json(&output);
+    (
+        output.code,
+        json["_meta"]["type_aware"]["type_coupling"].clone(),
+    )
+}
+
+/// An application selects its API entry points in the config, so the
+/// coupling scope is complete without an `exports` field (#5564).
+#[test]
+fn health_type_coupling_reads_api_entry_points_from_the_config() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_application_with_api_entry_points(dir.path(), &["src/main.ts"]);
+
+    let (code, coupling) = health_coupling_json(dir.path(), "complete");
+
+    assert_eq!(code, 0, "coupling: {coupling}");
+    assert_eq!(coupling["status"], "complete", "coupling: {coupling}");
+    assert_eq!(
+        coupling["summary"]["api_entry_point_count"], 1,
+        "coupling: {coupling}"
+    );
+}
+
+/// A glob in `typeAware.apiEntryPoints` selects each matching source file.
+#[test]
+fn health_type_coupling_expands_api_entry_point_globs() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_application_with_api_entry_points(dir.path(), &["./src/**/*.ts"]);
+
+    let (code, coupling) = health_coupling_json(dir.path(), "complete");
+
+    assert_eq!(code, 0, "coupling: {coupling}");
+    assert_eq!(
+        coupling["summary"]["api_entry_point_count"], 2,
+        "coupling: {coupling}"
+    );
+}
+
+/// A configured pattern that selects no file is an unknown entry point. The
+/// run does not go back to the `package.json` entry points.
+#[test]
+fn health_type_coupling_reports_an_unmatched_api_entry_point() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_wide_coupling_project(dir.path());
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"typeAware":{"apiEntryPoints":["src/missing.ts","lib/**/*.ts"]}}"#,
+    )
+    .unwrap();
+
+    let (code, coupling) = health_coupling_json(dir.path(), "complete");
+
+    assert_eq!(code, 1, "coupling: {coupling}");
+    assert_eq!(coupling["status"], "partial", "coupling: {coupling}");
+    assert_eq!(
+        coupling["omissions"],
+        serde_json::json!([{ "reason_code": "unknown-entry-point", "count": 2 }]),
+        "coupling: {coupling}"
+    );
+    assert_eq!(
+        coupling["summary"]["api_entry_point_count"], 0,
+        "coupling: {coupling}"
+    );
+}
+
+/// The combined run sends type coupling in the dead-code batch. That query
+/// also reads the configured API entry points.
+#[test]
+fn combined_type_coupling_reads_api_entry_points_from_the_config() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_application_with_api_entry_points(dir.path(), &["src/main.ts"]);
+    let root = dir.path().to_string_lossy().to_string();
+
+    let output = run_fallow_raw_with_type_aware_sidecar(&[
+        "--root",
+        &root,
+        "--type-aware",
+        "--only",
+        "dead-code,health",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+
+    assert!(output.code <= 1, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    let coupling = &json["_meta"]["health"]["type_aware"]["type_coupling"];
+    assert_eq!(coupling["status"], "complete", "{json}");
+    assert_eq!(coupling["summary"]["api_entry_point_count"], 1, "{json}");
+}

@@ -1,0 +1,4 @@
+### Added
+
+- **`typeAware.apiEntryPoints` selects the API entry points of the type-coupling scope.** An application often has no `exports`, `main`, `module` or `types` field. `fallow health --type-coupling` then reported a `partial` result with the `no-api-entry-point` reason. Now you can list project-relative source files or globs in `typeAware.apiEntryPoints`. When the list is set, the coupling query uses these files and does not read `package.json`. A pattern that selects no file adds an `unknown-entry-point` omission, so the report is `partial`. The runtime `entry` setting stays separate and does not select an API entry point. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report in [#5506](https://github.com/fallow-rs/fallow/issues/5506).
+  (Closes [#5564](https://github.com/fallow-rs/fallow/issues/5564))
