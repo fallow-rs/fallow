@@ -10,7 +10,7 @@ expression: redacted
   src/complex.ts
     :1 classify CRITICAL
           13 ! cyclomatic   13   cognitive   15 lines
-         182.0 ! CRAP
+         182.0 ! CRAP  (estimated coverage)
   Functions exceeding cyclomatic, cognitive, or CRAP thresholds; ! marks the
   dimension that breached
   https://fallow.tools/docs/explanations/health/#complexity-metrics

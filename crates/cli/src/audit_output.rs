@@ -1127,6 +1127,7 @@ fn print_audit_status_line(result: &AuditResult) {
         print_audit_verdict_line(result, &files_str, &elapsed_str);
     }
     print_audit_inherited_note(result);
+    complexity_notes::print_estimated_crap_note(result);
 }
 
 /// The dimmed note about inherited findings that the audit gate left out.

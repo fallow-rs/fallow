@@ -8,7 +8,7 @@ use crate::report::colorize::Colorize;
 
 use super::health_crap_notes::{
     STATIC_CRAP_ESTIMATE_EXPLAIN, STATIC_CRAP_ESTIMATE_NOTE, crap_coverage_note,
-    file_scores_crap_note,
+    file_scores_crap_note, finding_crap_line,
 };
 use super::health_hotspots::{render_change_coupling, render_hotspots};
 use super::health_large_functions::render_large_functions;
@@ -1832,7 +1832,7 @@ fn push_file_lines_rows(lines: &mut Vec<String>, finding: &fallow_output::Comple
 /// disagree with the JSON discriminant. Fixed width so the metric columns stay
 /// aligned, and plain ASCII so the signal survives `NO_COLOR`, pipes, and
 /// pasted terminal logs (issue #2163).
-fn breach_marker(breached: bool) -> &'static str {
+pub(super) fn breach_marker(breached: bool) -> &'static str {
     if breached { " !" } else { "  " }
 }
 
@@ -2007,40 +2007,6 @@ fn finding_generated_tag(finding: &fallow_output::ComplexityViolation) -> String
     } else {
         String::new()
     }
-}
-
-/// Render the CRAP row.
-///
-/// The CRAP value is highlighted only when CRAP is one of the dimensions that
-/// produced the finding. A value that is always red makes a benign CRAP look
-/// identical to a breaching one and leaves the colour channel carrying no
-/// information (issue #2163).
-fn finding_crap_line(finding: &fallow_output::ComplexityViolation, root: &Path) -> Option<String> {
-    let crap = finding.crap?;
-    let breached = finding.exceeded.includes_crap();
-    let formatted = format!("{crap:>5.1}");
-    let crap_colored = if breached {
-        formatted.red().bold().to_string()
-    } else {
-        formatted.dimmed().to_string()
-    };
-    let coverage_suffix = if let Some(pct) = finding.coverage_pct {
-        format!("  ({pct:.0}% tested)")
-    } else if matches!(
-        finding.coverage_source,
-        Some(fallow_output::CoverageSource::EstimatedComponentInherited)
-    ) && let Some(ref owner) = finding.inherited_from
-    {
-        let owner_display = crate::report::format_display_path(owner, root);
-        format!("  (inherited from {owner_display})")
-    } else {
-        String::new()
-    };
-    Some(format!(
-        "         {crap_colored}{} CRAP{}",
-        breach_marker(breached),
-        coverage_suffix.dimmed(),
-    ))
 }
 
 /// The mutation score from `--mutation-report`, under the CRAP line. A stale

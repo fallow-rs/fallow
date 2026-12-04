@@ -84,10 +84,11 @@ impl HealthCodeClimateContext<'_> {
             | ExceededThreshold::CognitiveCrap
             | ExceededThreshold::All => {
                 let crap = finding.crap.unwrap_or(0.0);
-                let coverage = finding
-                    .coverage_pct
-                    .map(|pct| format!(", coverage {pct:.0}%"))
-                    .unwrap_or_default();
+                let coverage = match finding.coverage_pct {
+                    Some(pct) => format!(", coverage {pct:.0}%"),
+                    None if finding.crap_is_estimated() => ", estimated coverage".to_string(),
+                    None => String::new(),
+                };
                 format!(
                     "'{}' has CRAP score {crap:.1} (threshold: {:.1}, cyclomatic {}{coverage})",
                     finding.name, thresholds.max_crap, finding.cyclomatic,
@@ -624,6 +625,21 @@ mod tests {
         assert_eq!(issues.len(), 1);
         assert!(
             issues[0].description.contains("threshold: 30.0"),
+            "{}",
+            issues[0].description
+        );
+    }
+
+    #[test]
+    fn codeclimate_crap_description_marks_estimated_coverage() {
+        let mut report = crap_report(None);
+        report.findings[0].violation.coverage_source =
+            Some(fallow_output::CoverageSource::Estimated);
+        let issues = build_health_codeclimate(&report, Path::new("/root"));
+        assert!(
+            issues[0]
+                .description
+                .ends_with("cyclomatic 11, estimated coverage)"),
             "{}",
             issues[0].description
         );
