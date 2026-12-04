@@ -165,7 +165,7 @@ fn collect_node_boundary_violations(
         }
     }
 
-    for edge in chain_origin_edges(&barrel_edges, zone_cache, ctx) {
+    for edge in chain_origin_edges(node, &barrel_edges, zone_cache, ctx) {
         if !judged_targets.insert(edge.target_id) {
             continue;
         }
@@ -186,34 +186,46 @@ struct BoundaryEdge {
     via: Option<FileId>,
 }
 
-/// Group the named and default symbols of barrel edges by the module that
-/// declares them (issue #2939).
+/// Group the named and default symbols of barrel edges (both imports and
+/// re-exports) by the module that declares them (issues #2939, #5830).
 ///
-/// Namespace and side-effect imports stay judged by their direct target. A
-/// symbol whose chain holds a hop that is itself a boundary violation is
+/// Namespace, star, and side-effect edges stay judged by their direct target.
+/// A symbol whose chain holds a hop that is itself a boundary violation is
 /// dropped, because that hop already gets its own finding.
 fn chain_origin_edges(
+    node: &ModuleNode,
     barrel_edges: &[(FileId, &[ImportedSymbol])],
     zone_cache: &mut FxHashMap<FileId, Option<String>>,
     ctx: &BoundaryContext<'_>,
 ) -> Vec<BoundaryEdge> {
     let mut origins: Vec<BoundaryEdge> = Vec::new();
     for &(barrel_id, symbols) in barrel_edges {
-        for symbol in symbols.iter().filter(|symbol| symbol.loads_target()) {
-            let name = match &symbol.imported_name {
-                ImportedName::Named(name) => name.as_str(),
-                ImportedName::Default => "default",
-                ImportedName::Namespace | ImportedName::SideEffect => continue,
-            };
-            let Some(origin) =
-                resolve_chain_origin(barrel_id, name, symbol.is_type_only, zone_cache, ctx)
+        let import_refs = symbols
+            .iter()
+            .filter(|symbol| symbol.loads_target())
+            .filter_map(|symbol| {
+                let name = match &symbol.imported_name {
+                    ImportedName::Named(name) => name.as_str(),
+                    ImportedName::Default => "default",
+                    ImportedName::Namespace | ImportedName::SideEffect => return None,
+                };
+                Some((name, symbol.is_type_only, symbol.import_span.start))
+            });
+        let re_export_refs = node
+            .re_exports
+            .iter()
+            .filter(move |re| re.source_file == barrel_id && re.imported_name != "*")
+            .map(|re| (re.imported_name.as_str(), re.is_type_only, re.span.start));
+
+        for (name, is_type_only, span_start) in import_refs.chain(re_export_refs) {
+            let Some(origin) = resolve_chain_origin(barrel_id, name, is_type_only, zone_cache, ctx)
             else {
                 continue;
             };
             if origin.file_id == barrel_id {
                 continue;
             }
-            let span_start = Some(symbol.import_span.start);
+            let span_start = Some(span_start);
             if let Some(existing) = origins.iter_mut().find(|e| e.target_id == origin.file_id) {
                 if existing.all_type_only && !origin.type_only {
                     existing.span_start = span_start;

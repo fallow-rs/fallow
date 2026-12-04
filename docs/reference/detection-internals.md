@@ -52,14 +52,15 @@ error by suppressing a downstream detector.
   and re-exports to restrict gdp-ts factory creation. Each applicable rule
   reports independently. Kind-specific rules match only literal strings;
   arbitrary wrappers and ambiguous origins remain outside the check.
-  Import rules follow re-export chains. A named or default import through a
-  barrel is judged against the zone of the module that declares the symbol,
-  and `to_path` is that origin module. The optional `via_path` field names the
-  barrel. The pass reports one finding per importer and origin module. A
-  direct import of the origin wins over a barrel import. When a hop in the
-  chain breaks the rules of the zone that owns the re-exporting file, only
-  that hop gets a finding. Namespace and side-effect imports stay judged by
-  the direct target (issue #2939). A zone can list the globs of its public
+  Import rules follow re-export chains. A named or default import or
+  re-export through a barrel is judged against the zone of the module that
+  declares the symbol, and `to_path` is that origin module. The optional
+  `via_path` field names the barrel. The pass reports one finding per
+  importer and origin module. A direct import of the origin wins over a
+  barrel import. When a hop in the chain breaks the rules of the zone that
+  owns the re-exporting file, only that hop gets a finding. Namespace, star
+  re-export, and side-effect edges stay judged by the direct target (issues
+  #2939, #5830). A zone can list the globs of its public
   entry files in `publicFiles`. A file of another zone may then import only
   those files of the zone, also a zone without a rule. A zone rule is
   checked first, so a forbidden deep import gets one zone-rule finding, which
