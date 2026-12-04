@@ -8,8 +8,9 @@ use crate::tests::parse_ts as parse;
 use crate::{ImportedName, MemberKind};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{
-    DiFramework, DiRole, SecurityControlKind, SecurityUrlShape, SemanticFact, SinkArgKind,
-    SinkLiteralValue, SinkShape, SkippedSecurityCalleeExpressionKind, SkippedSecurityCalleeReason,
+    DiFramework, DiRole, SanitizerScope, SecurityControlKind, SecurityUrlShape, SemanticFact,
+    SinkArgKind, SinkLiteralValue, SinkShape, SkippedSecurityCalleeExpressionKind,
+    SkippedSecurityCalleeReason,
 };
 use helpers::regex_pattern_to_suffix;
 
@@ -1894,6 +1895,32 @@ fn security_origin_guard_observations_preserve_unsanitized_sinks() {
                 .any(|sink| sink.callee_path == "fetch")
         );
     }
+}
+
+/// A literal same-origin path prefix marks the sink argument for the redirect
+/// rows only. It must not list a sanitization control for the module, because
+/// command, file path and SSRF rows still see a dynamic value (issue #5398).
+#[test]
+fn security_same_origin_path_prefix_records_no_control_site() {
+    let info = parse(
+        r"
+        export function handle(file) {
+            exec(`/usr/bin/convert ${file}`);
+        }
+        ",
+    );
+    assert!(
+        info.sanitized_sink_args
+            .iter()
+            .any(|arg| arg.scope == SanitizerScope::SameOriginPath),
+        "{:?}",
+        info.sanitized_sink_args
+    );
+    assert!(
+        info.security_control_sites.is_empty(),
+        "{:?}",
+        info.security_control_sites
+    );
 }
 
 #[test]

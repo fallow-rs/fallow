@@ -7,7 +7,8 @@ use fallow_types::extract::{
 use super::super::{ModuleInfoExtractor, SecurityPathSinkBinding};
 use super::{
     extract_arrow_return_expr, extract_function_body_final_return_expr, flatten_callee_path,
-    is_dompurify_source, static_string_literal_value, unwrap_parens, unwrap_static_expr,
+    has_literal_same_origin_path_prefix, is_dompurify_source, static_string_literal_value,
+    unwrap_parens, unwrap_static_expr,
 };
 use crate::js_text::JsText;
 
@@ -500,7 +501,10 @@ impl ModuleInfoExtractor {
         arg_index: u32,
         expr: &Expression<'_>,
     ) {
-        let Some(scope) = self.sanitizer_scope_for_expr(expr) else {
+        let Some(scope) = self.sanitizer_scope_for_expr(expr).or_else(|| {
+            has_literal_same_origin_path_prefix(expr, self)
+                .then_some(SanitizerScope::SameOriginPath)
+        }) else {
             return;
         };
         self.sanitized_sink_args.push(SanitizedSinkArg {
@@ -508,6 +512,12 @@ impl ModuleInfoExtractor {
             arg_index,
             scope,
         });
+        // A literal path prefix limits only the origin, not the value. Rows
+        // other than redirects (command, file path, SSRF) still see a
+        // dynamic value, so the module must not list a sanitization control.
+        if scope == SanitizerScope::SameOriginPath {
+            return;
+        }
         self.security_control_sites.push(SecurityControlSite {
             kind: SecurityControlKind::Sanitization,
             callee_path: "sanitized-sink-argument".to_string(),

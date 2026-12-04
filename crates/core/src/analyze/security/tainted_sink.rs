@@ -197,6 +197,10 @@ fn is_url_sanitizable_category(id: &str) -> bool {
     )
 }
 
+fn is_redirect_category(id: &str) -> bool {
+    is_url_sanitizable_category(id) && id != "ssrf"
+}
+
 fn candidate_url_shape(category: &str, sink: &SinkSite) -> Option<SecurityUrlShape> {
     is_url_sanitizable_category(category)
         .then_some(sink.url_shape)
@@ -426,6 +430,8 @@ fn sink_is_sanitized_for_matcher(matcher: &Matcher, module: &ModuleInfo, sink: &
     (is_html_sanitizable_category(&matcher.id) && sink_has_html_sanitizer(module, sink))
         || (is_url_sanitizable_category(&matcher.id)
             && sink_has_sanitizer(module, sink, SanitizerScope::Url))
+        || (is_redirect_category(&matcher.id)
+            && sink_has_sanitizer(module, sink, SanitizerScope::SameOriginPath))
         || (is_path_sanitizable_category(&matcher.id)
             && sink_has_sanitizer(module, sink, SanitizerScope::Path))
         || (is_sql_identifier_sanitizable_category(&matcher.id)
