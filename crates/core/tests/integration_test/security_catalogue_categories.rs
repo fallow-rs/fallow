@@ -1632,3 +1632,22 @@ fn open_redirect_origin_only_guard_still_fires() {
         601,
     );
 }
+
+// ── secret-pii-log: identifier-only logs (issue #5400) ──────────────────────
+
+#[test]
+fn secret_pii_log_skips_identifier_only_values() {
+    let results = analyze_with_security_sink("security-secret-pii-log-identifiers-5400");
+    let mut lines: Vec<u32> = results
+        .security_findings
+        .iter()
+        .filter(|finding| finding.category.as_deref() == Some("secret-pii-log"))
+        .map(|finding| finding.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        vec![52, 56, 60, 64, 69, 74, 78, 82, 86],
+        "only the logs of a non-identifier field or of the whole input fire"
+    );
+}

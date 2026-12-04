@@ -291,6 +291,15 @@ pub struct SinkSite {
     /// `process.env`) so direct source expressions can be matched without an
     /// intermediate local binding.
     pub arg_source_paths: Vec<String>,
+    /// Whether every value that the captured argument reads is a record
+    /// identifier field, such as `id`, `input.userId` or `ids` (issue #5400).
+    /// False for a non-identifier field, a credential name such as
+    /// `sessionId`, a call, a computed member, an expression shape that the
+    /// extractor does not classify, and every sink other than a non-literal
+    /// call argument. The `secret-pii-log` category does not report such an
+    /// argument. The check reads names, not where a value comes from, so a
+    /// local `id` that holds another field still counts as an identifier.
+    pub arg_reads_only_identifiers: bool,
     /// Byte offset of the sink span start. Stored as `u32` (not `Span`) so the
     /// struct is bitcode-encodable and can be persisted directly in the cache.
     pub span_start: u32,

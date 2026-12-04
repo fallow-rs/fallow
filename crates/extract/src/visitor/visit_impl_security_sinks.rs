@@ -10,6 +10,7 @@ use fallow_types::security_sinks::{JSX_SPREAD_SINK_PROPS, node_binding_module};
 
 use super::super::ModuleInfoExtractor;
 use super::visit_security_controls::security_control_kind_for_callee;
+use super::visit_sink_value_reads::reads_only_identifier_values;
 use super::visit_source_paths::join_member_path;
 use super::{
     classify_arg_kind, classify_url_shape, flatten_member_path, is_non_literal_arg,
@@ -823,6 +824,7 @@ impl ModuleInfoExtractor {
             object_property_keys_complete: false,
             arg_idents: collect_arg_idents(input_expr),
             arg_source_paths: collect_arg_source_paths(input_expr),
+            arg_reads_only_identifiers: false,
             span_start: expr.span.start,
             span_end: expr.span.end,
             url_arg_literal: None,
@@ -972,6 +974,8 @@ impl ModuleInfoExtractor {
             } else {
                 Vec::new()
             },
+            arg_reads_only_identifiers: arg_is_non_literal
+                && reads_only_identifier_values(arg_expr),
             regex_pattern: None,
             span_start: span.start,
             span_end: span.end,
@@ -1015,6 +1019,7 @@ impl ModuleInfoExtractor {
                 object_property_keys_complete: true,
                 arg_idents: Vec::new(),
                 arg_source_paths: Vec::new(),
+                arg_reads_only_identifiers: false,
                 regex_pattern: None,
                 span_start: expr.span.start,
                 span_end: expr.span.end,
@@ -1171,6 +1176,7 @@ impl ModuleInfoExtractor {
             object_property_keys_complete: false,
             arg_idents: vec![context_name.to_string()],
             arg_source_paths: Vec::new(),
+            arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: span.start,
             span_end: span.end,
@@ -1208,6 +1214,7 @@ impl ModuleInfoExtractor {
             object_property_keys_complete: false,
             arg_idents: vec![context_name.to_string()],
             arg_source_paths: Vec::new(),
+            arg_reads_only_identifiers: false,
             span_start: span.start,
             span_end: span.end,
             url_arg_literal: None,
@@ -1710,6 +1717,7 @@ impl ModuleInfoExtractor {
             } else {
                 Vec::new()
             },
+            arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: expr.span.start,
             span_end: expr.span.end,
@@ -1755,6 +1763,7 @@ impl ModuleInfoExtractor {
             object_property_keys_complete: false,
             arg_idents,
             arg_source_paths,
+            arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: expr.span.start,
             span_end: expr.span.end,
@@ -1874,6 +1883,7 @@ impl ModuleInfoExtractor {
             object_property_keys_complete: object_keys.complete,
             arg_idents: collect_arg_idents(value_expr),
             arg_source_paths: collect_arg_source_paths(value_expr),
+            arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: span.start,
             span_end: span.end,

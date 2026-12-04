@@ -263,6 +263,12 @@ fn is_path_sanitizable_category(id: &str) -> bool {
     matches!(id, "path-traversal" | "route-send-file" | "zip-slip")
 }
 
+/// A log of record identifiers only, such as `logger.info({ id })`, writes no
+/// secret and no personal data (issue #5400).
+fn is_identifier_safe_category(id: &str) -> bool {
+    id == "secret-pii-log"
+}
+
 fn is_sql_identifier_sanitizable_category(id: &str) -> bool {
     id == "sql-injection"
 }
@@ -841,10 +847,11 @@ fn match_tainted_sink<'a>(
     );
     let alias = AliasedCallee::find(module, &sink.callee_path);
     candidate_matchers(run.active, sink, alias.as_ref()).find_map(|m| {
+        let identifier_only = is_identifier_safe_category(&m.id) && sink.arg_reads_only_identifiers;
         let source = sources
             .iter()
             .copied()
-            .find(|(id, _, _)| matcher_accepts_source_kind(m, id));
+            .find(|(id, _, _)| !identifier_only && matcher_accepts_source_kind(m, id));
         let source_id = source.map(|(id, title, _)| (id, title));
         let pattern_path = m.pattern_callee_path(&sink.callee_path, alias.as_ref());
         (matcher_admits_sink(m, sink, pattern_path, source_id)
@@ -1059,6 +1066,7 @@ mod tests {
             object_property_keys_complete: false,
             arg_idents: idents.iter().map(|s| (*s).to_string()).collect(),
             arg_source_paths: source_paths.iter().map(|s| (*s).to_string()).collect(),
+            arg_reads_only_identifiers: false,
             span_start: 0,
             span_end: 1,
             url_arg_literal: None,

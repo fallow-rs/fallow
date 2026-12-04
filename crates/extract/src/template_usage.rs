@@ -537,6 +537,7 @@ fn template_dom_sink(
         object_property_keys_complete: false,
         arg_idents,
         arg_source_paths: Vec::new(),
+        arg_reads_only_identifiers: false,
         span_start: u32::try_from(span_start).ok()?,
         span_end: u32::try_from(span_end).ok()?,
         url_arg_literal: None,

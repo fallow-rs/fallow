@@ -118,6 +118,8 @@ mod visit_security_sinks;
 mod visit_server_actions;
 #[path = "visit_impl_signature.rs"]
 pub(super) mod visit_signature;
+#[path = "visit_impl_sink_value_reads.rs"]
+mod visit_sink_value_reads;
 #[path = "visit_impl_source_paths.rs"]
 mod visit_source_paths;
 #[path = "visit_impl_spy_calls.rs"]

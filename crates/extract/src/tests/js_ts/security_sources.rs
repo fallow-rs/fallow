@@ -654,3 +654,36 @@ fn object_binding_resolution_is_bounded_on_dense_source() {
          without the caps this input runs for well over a minute"
     );
 }
+
+#[test]
+fn sink_flags_identifier_only_arguments() {
+    let info = parse_ts(
+        "log.info({ input: { id, folderId: input.payload.folderId } });\n\
+         log.warn(`deleting ${input.id}`, 'done');\n\
+         log.error({ id, email: input?.email });\n\
+         log.debug({ id: input.id, user });\n\
+         console.info(ids[0]);\n\
+         console.warn({ id: req.session.id });\n\
+         console.error(String(id));\n\
+         console.debug({ ...input });",
+    );
+    let flag = |callee: &str| {
+        info.security_sinks
+            .iter()
+            .find(|s| s.callee_path == callee && s.arg_index == 0)
+            .unwrap_or_else(|| panic!("{callee} sink captured"))
+            .arg_reads_only_identifiers
+    };
+    assert!(flag("log.info"));
+    assert!(flag("log.warn"));
+    for callee in [
+        "log.error",
+        "log.debug",
+        "console.info",
+        "console.warn",
+        "console.error",
+        "console.debug",
+    ] {
+        assert!(!flag(callee), "{callee} reads a non-identifier value");
+    }
+}

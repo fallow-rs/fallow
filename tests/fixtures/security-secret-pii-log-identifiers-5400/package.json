@@ -1,0 +1,10 @@
+{
+  "name": "security-secret-pii-log-identifiers-5400",
+  "private": true,
+  "dependencies": {
+    "@trpc/server": "latest"
+  },
+  "devDependencies": {
+    "typescript": "latest"
+  }
+}
