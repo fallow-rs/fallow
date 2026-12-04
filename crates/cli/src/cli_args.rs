@@ -570,13 +570,12 @@ pub enum Command {
         yes: bool,
 
         /// Do not create a new config file if none exists. Recommended for
-        /// pre-commit hooks, CI bots, and `fallow watch`. Skips adding
-        /// duplicate-export config rules with a note while still applying
-        /// source-file edits.
+        /// pre-commit hooks, CI bots, and `fallow watch`. Source-file edits
+        /// still apply.
         ///
         /// When no config file exists, fallow skips the duplicate-export config
-        /// rules with `skip_reason: "no_create_config"`. An existing config
-        /// file still gets the rules.
+        /// rules and gives a `skip_reason`. An existing config file still gets
+        /// the rules.
         #[arg(long)]
         no_create_config: bool,
 
@@ -599,6 +598,10 @@ pub enum Command {
         toml: bool,
 
         /// Create a starter `AGENTS.md` guide for coding agents.
+        ///
+        /// Fills in only the commands that fallow can read from the project,
+        /// and leaves the other lines blank. Does not overwrite an existing
+        /// `AGENTS.md`.
         #[arg(long, conflicts_with_all = ["toml", "hooks", "branch"])]
         agents: bool,
 
@@ -917,6 +920,9 @@ pub enum Command {
         /// Include ownership metrics on hotspot entries: bus factor,
         /// contributor count, CODEOWNERS owner, and ownership drift. Implies
         /// `--hotspots` and requires a Git repository.
+        ///
+        /// In JSON output, a hotspot can get the actions `low-bus-factor`,
+        /// `unowned-hotspot` and `ownership-drift`.
         #[arg(long, help_heading = "Sections")]
         ownership: bool,
 
@@ -1529,6 +1535,10 @@ pub enum Command {
         /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
         /// compares with the base tree of `--changed-since <ref>`; a diff-only
         /// input exits with code 2.
+        ///
+        /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
+        /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
+        /// SARIF output holds the verdict in `run.properties.fallowGate`.
         #[arg(long, value_name = "MODE")]
         gate: Option<security::SecurityGateArg>,
         /// Include the attack-surface inventory in JSON output.

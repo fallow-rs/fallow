@@ -668,6 +668,17 @@ test("curated seeds no longer record flag descriptions", () => {
   );
 });
 
+test("CLI reference flag cells name one flag, so the description matches the row", () => {
+  const doc = DOC_CLI_REFERENCE.replace(
+    "| `--trace` | `bool` | `false` | Curated trace description |",
+    "| `--file` / `--trace` | `bool` | `false` | Curated trace description |",
+  );
+  assert.notEqual(doc, DOC_CLI_REFERENCE);
+  const out = regenerateCliReferenceMd(doc, SCHEMA);
+  assert.match(out, /\| `--trace` \| `bool` \| `false` \| Trace export usage \|/);
+  assert.doesNotMatch(out, /`--file` \/ `--trace`/);
+});
+
 test("CLI reference keeps issue filters separate from command flags", () => {
   const out = regenerateCliReferenceMd(DOC_CLI_REFERENCE, SCHEMA);
   const deadCodeBlock = out.slice(

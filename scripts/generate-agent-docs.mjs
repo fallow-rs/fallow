@@ -29,7 +29,7 @@
  * Merge-splice contract:
  * - IDENTITY columns are always regenerated from the manifest (row set, ids,
  *   filter flags, fixable, suppress comments; kind/license/key-params on
- *   mcp-tools; name/MIME/template on mcp-resources; Type, Default and
+ *   mcp-tools; name/MIME/template on mcp-resources; Flag, Type, Default and
  *   Description on flag tables). A flag Description is the long help of the
  *   flag when it has one, else the short help, so the clap doc comment is the
  *   one source of flag prose.
@@ -482,11 +482,9 @@ const renderTaskMatrixSection = (schema) => {
 
 const flagDisplaySeed = (flag) => (flag.short ? `${flag.short}, ${flag.name}` : flag.name);
 
-const flagDisplayCell = (existing, flag) => {
-  const key = flag.name;
-  const cell = existing.rows.get(key)?.get("Flag");
-  return cell !== undefined && cell !== "" ? cell : code(flagDisplaySeed(flag));
-};
+/** The Flag cell names exactly one flag, so the generated Description of the
+ * row always describes the flag that the row shows. */
+const flagDisplayCell = (flag) => code(flagDisplaySeed(flag));
 
 const flagTypeCell = (flag) => {
   const values = (flag.possible_values ?? []).filter(
@@ -523,7 +521,7 @@ const flagDescription = (flag) =>
 
 const flagRows = (flags, existing) =>
   flags.map((flag) => [
-    flagDisplayCell(existing, flag),
+    flagDisplayCell(flag),
     flagTypeCell(flag),
     flagDefaultCell(flag),
     escapeCell(flagDescription(flag)),
@@ -634,7 +632,7 @@ const renderDeadCodeFiltersSection = (schema, existing) => {
       const flag = flagsByName.get(filterFlag) ?? { name: filterFlag };
       const seed = [...new Set(issues.map((issue) => issue.description))].join("; ");
       return [
-        flagDisplayCell(existing, flag),
+        flagDisplayCell(flag),
         curatedCell(existing, filterFlag, "Issue Type", seed),
       ];
     });

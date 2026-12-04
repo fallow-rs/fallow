@@ -8,7 +8,7 @@ Creates a config file in the project root.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--toml` | `bool` | `false` | Generate `fallow.toml` instead of JSONC |
-| `--agents` | `bool` | `false` | Create a starter `AGENTS.md` guide for coding agents |
+| `--agents` | `bool` | `false` | Create a starter `AGENTS.md` guide for coding agents. Fills in only the commands that fallow can read from the project, and leaves the other lines blank. Does not overwrite an existing `AGENTS.md`. |
 | `--hooks` | `bool` | `false` | Install a Git pre-commit hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow hooks install --target git` |
 | `--branch` | `string` | - | Deprecated no-op. The pre-commit hook always runs `fallow audit --staged` against `HEAD` |
 | `--decline` | `bool` | `false` | Record that this project intentionally stays without a config file, suppressing setup prompts. Writes no config file and is idempotent |

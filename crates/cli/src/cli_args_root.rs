@@ -321,6 +321,9 @@ pub struct Cli {
     pub no_production: bool,
 
     /// Run dead-code analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence
+    /// over `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-dead-code",
@@ -329,6 +332,9 @@ pub struct Cli {
     pub production_dead_code: bool,
 
     /// Run health analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over
+    /// `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-health",
@@ -337,6 +343,9 @@ pub struct Cli {
     pub production_health: bool,
 
     /// Run duplication analysis in production mode during a bare combined run.
+    ///
+    /// `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over
+    /// `FALLOW_PRODUCTION`.
     #[arg(
         hide_short_help = true,
         long = "production-dupes",
@@ -362,7 +371,12 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "REF", help_heading = "Scope")]
     pub changed_workspaces: Option<String>,
 
-    /// Group output by owner or directory.
+    /// Group output by CODEOWNERS owner (`owner`), first path component
+    /// (`directory`), workspace package (`package`), or GitLab CODEOWNERS
+    /// section (`section`).
+    ///
+    /// Aliases: `team` and `codeowner` for `owner`, `workspace` and `pkg` for
+    /// `package`, `gl-section` for `section`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub group_by: Option<GroupBy>,
 
@@ -686,8 +700,8 @@ pub struct Cli {
 
     /// Compare current health metrics against the most recent saved snapshot.
     ///
-    /// Implies `--score`. Snapshots are in `.fallow/snapshots/`; without a
-    /// snapshot, the report says so and the run continues.
+    /// Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a
+    /// snapshot, fallow prints a note to stderr and the run continues.
     #[arg(hide_short_help = true, long, help_heading = "Health")]
     pub trend: bool,
 

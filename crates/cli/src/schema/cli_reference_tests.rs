@@ -831,6 +831,23 @@ fn show_deprioritized_help_names_the_review_brief() {
     assert!(!help.contains("--walkthrough"), "{help}");
 }
 
+/// The `--group-by` help names every grouping mode, not only two of them
+/// (issue #4856).
+#[test]
+fn group_by_help_names_every_mode() {
+    let doc = reference();
+    let group_by = doc["global_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["long"] == "--group-by")
+        .unwrap();
+    let help = group_by["help"].as_str().unwrap();
+    for mode in ["`owner`", "`directory`", "`package`", "`section`"] {
+        assert!(help.contains(mode), "{mode} is missing in: {help}");
+    }
+}
+
 #[test]
 fn setup_hooks_about_says_that_the_command_is_deprecated() {
     let doc = reference();

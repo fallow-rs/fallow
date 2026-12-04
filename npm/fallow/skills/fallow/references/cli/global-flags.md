@@ -27,12 +27,12 @@ Available on all commands:
 | `--no-baseline` | `bool` | `false` | Ignore baseline files configured under `baselines` (and `audit.*Baseline` on `fallow audit`) for this run, reporting all findings. Cannot be combined with a baseline file flag. Unlike `--no-package-baselines`, this does not affect `workspaces.changedSince` refs |
 | `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
 | `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
-| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run |
-| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run |
-| `--production-dead-code` / `--production-health` / `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run |
+| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `-w, --workspace` | `string` | - | Scope output to selected workspaces. Accepts exact names, glob patterns, and `!`-prefixed negations, comma-separated or repeated |
 | `--changed-workspaces` | `string` | - | Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`. A ref that Git cannot resolve is an error (exit code 2). |
-| `--group-by` | `owner\|directory\|package\|section` | - | Group output by owner or directory |
+| `--group-by` | `owner\|directory\|package\|section` | - | Group output by CODEOWNERS owner (`owner`), first path component (`directory`), workspace package (`package`), or GitLab CODEOWNERS section (`section`). Aliases: `team` and `codeowner` for `owner`, `workspace` and `pkg` for `package`, `gl-section` for `section`. |
 | `--group` | `string` | - | Keep only matching groups from a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations, comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only |
 | `--explain` | `bool` | `false` | Include metric definitions and rule descriptions in the output. JSON output adds the definitions under `_meta`. Human output prints a `Description:` line under each section header. |
 | `--explain-skipped` | `bool` | `false` | Show per-pattern counts of skipped files: default duplicate ignores on `dupes` and `audit`, and built-in discovery ignores on `dead-code`, `audit`, and bare `fallow` |
@@ -65,7 +65,7 @@ Available on all commands:
 | `--dupes-ignore-symlinks` | `bool` | `false` | Exclude symlinked clone instances in combined mode |
 | `--dupes-no-ignore-symlinks` | `bool` | `false` | Include symlinked clone instances in combined mode, overriding `duplicates.ignoreSymlinks: true` in the config file |
 | `--score` | `bool` | `false` | Compute the health score in combined mode |
-| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`; without a snapshot, the report says so and the run continues. |
+| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
 | `--trend-from` | `string` | - | Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score` |
 | `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
@@ -101,9 +101,9 @@ guarded edits.
 | `--skip` | `dead-code\|dupes\|health\|architecture` | - | Skip the specified analyses in bare combined mode (comma-separated). Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`. `--skip architecture` removes import cycles, boundary violations and policy violations from the dead-code section. |
 | `--production` | `bool` | `false` | Enable production mode: exclude test, story, and dev files, keep only start and build scripts, and report type-only dependencies |
 | `--no-production` | `bool` | `false` | Disable production mode for every analysis, overriding `production: true` in the config file and `FALLOW_PRODUCTION`. Conflicts with `--production` |
-| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run |
-| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run |
-| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run |
+| `--production-dead-code` | `bool` | `false` | Run dead-code analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DEAD_CODE` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-health` | `bool` | `false` | Run health analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_HEALTH` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
+| `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode during a bare combined run. `FALLOW_PRODUCTION_DUPES` sets the same mode and takes precedence over `FALLOW_PRODUCTION`. |
 | `--dupes-mode` | `strict\|mild\|weak\|semantic` | - | Override duplication detection mode in combined mode |
 | `--dupes-threshold` | `string` | - | Override duplication threshold percentage in combined mode |
 | `--dupes-min-tokens` | `string` | - | Override the minimum token count for a clone group in combined mode |
@@ -113,7 +113,7 @@ guarded edits.
 | `--dupes-cross-language` | `bool` | `false` | Enable cross-language duplicate detection in combined mode |
 | `--dupes-ignore-imports` | `bool` | `false` | Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them |
 | `--score` | `bool` | `false` | Compute the health score in combined mode |
-| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`; without a snapshot, the report says so and the run continues. |
+| `--trend` | `bool` | `false` | Compare current health metrics against the most recent saved snapshot. Implies `--score`. Snapshots are in `.fallow/snapshots/`. Without a snapshot, fallow prints a note to stderr and the run continues. |
 | `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--coverage` | `string` | - | Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage` |
 | `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
