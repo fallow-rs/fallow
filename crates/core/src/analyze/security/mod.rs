@@ -84,11 +84,6 @@ pub use tainted_sink::{CategoryFilter, TaintedSinkContext, find_tainted_sinks};
 /// forbidden-call detector (`analyze::boundary_calls`).
 pub use fallow_security::{CalleePattern, Matcher};
 
-#[must_use]
-pub fn catalogue_matchers() -> &'static [Matcher] {
-    fallow_security::catalogue().matchers()
-}
-
 // The provenance predicate lives in `fallow-security` so that the mutation
 // plan applies the same import check as the detectors.
 #[cfg(test)]

@@ -19,6 +19,7 @@ use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape};
 use rustc_hash::FxHashSet;
 
 mod call_forms;
+mod callee_index;
 mod identity;
 mod predicates;
 mod provenance;
@@ -473,6 +474,7 @@ impl SourceMatcher {
 pub struct Catalogue {
     matchers: Vec<Matcher>,
     sources: Vec<SourceMatcher>,
+    callee_index: callee_index::CalleeIndex,
 }
 
 impl Matcher {
@@ -556,6 +558,17 @@ impl Catalogue {
     #[must_use]
     pub fn matchers(&self) -> &[Matcher] {
         &self.matchers
+    }
+
+    /// The matchers that have a callee pattern that can match one of
+    /// `paths`, in declaration order. A matcher outside the result matches
+    /// none of `paths`, so a first-match scan over the result gives the same
+    /// row as a scan over [`Self::matchers`].
+    pub fn matchers_for_callee_paths(&self, paths: &[&str]) -> impl Iterator<Item = &Matcher> {
+        self.callee_index
+            .candidate_rows(paths)
+            .into_iter()
+            .map(|row| &self.matchers[row])
     }
 
     /// The id + human title of the first untrusted-source matcher whose pattern,
@@ -758,7 +771,12 @@ fn parse_catalogue(src: &str) -> Result<Catalogue, String> {
 
     let sources = parse_source_catalogue(raw.source)?;
 
-    Ok(Catalogue { matchers, sources })
+    let callee_index = callee_index::CalleeIndex::build(&matchers);
+    Ok(Catalogue {
+        matchers,
+        sources,
+        callee_index,
+    })
 }
 
 /// Validate one raw matcher entry and convert it to a `Matcher`. Validates a

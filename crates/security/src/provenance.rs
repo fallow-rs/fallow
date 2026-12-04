@@ -137,6 +137,12 @@ pub struct AliasedCallee<'m> {
 }
 
 impl<'m> AliasedCallee<'m> {
+    /// The callee path with the exported name in place of the alias.
+    #[must_use]
+    pub fn exported_path(&self) -> &str {
+        &self.exported_path
+    }
+
     /// Find the aliased import that binds the leading identifier of
     /// `callee_path`. A default import (also `{ default as x }`), a
     /// namespace import, a type-only import and an import without a rename
