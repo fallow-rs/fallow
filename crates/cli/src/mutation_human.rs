@@ -819,8 +819,9 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
 }
 
 /// The line of a run with `timeout` mutants that the watchdog stopped in
-/// each run, also in the retry with the doubled window. High host load can
-/// cause that as well as a hang (issue #5561). No line when there is none.
+/// each run, also in the retry with the doubled or measured window. High
+/// host load can cause that as well as a hang (issue #5561). No line when
+/// there is none.
 fn watchdog_line(report: &MutationReport) -> Option<String> {
     let count = report
         .mutants

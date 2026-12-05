@@ -123,7 +123,7 @@ fn a_control_run_with_no_result_gets_the_doubled_retry_in_a_new_companion() {
 }
 
 #[test]
-fn a_watchdog_timeout_runs_no_control_and_gets_the_doubled_retry() {
+fn a_watchdog_timeout_gets_no_load_check_in_the_first_pass() {
     let spawner = FakeSpawner::new(script(
         |_| standard_dry(),
         |index, run| {
@@ -138,8 +138,8 @@ fn a_watchdog_timeout_runs_no_control_and_gets_the_doubled_retry() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
     assert!(outcome.results["m1"].retried);
     assert!(
-        load_checks(&spawner).is_empty(),
-        "the watchdog ended the companion, and a new one needs a dry run first"
+        load_checks(&spawner).iter().all(|(index, _)| *index > 0),
+        "the watchdog ended the companion, so the first pass runs no load check"
     );
 }
 

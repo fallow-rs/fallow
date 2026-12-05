@@ -12,7 +12,8 @@
 //! explain the timeout. The timeout is then final with no retry. A slower
 //! control run, a control run that does not pass and a timeout from the
 //! watchdog keep the doubled retry. A watchdog timeout gets no check, also
-//! when a new companion is ready after it.
+//! when a new companion is ready after it. Its retry measures the host
+//! first, see the `load_window` module.
 //!
 //! The control run measures the host, not the mutant. A mutant that makes
 //! a test slower but finite, by more than `timeout_ms`, is `timeout` where
@@ -47,6 +48,11 @@ impl Phase<'_> {
             let (ran, attempt) = staged?;
             let attempt = worker.check_timeout_load(&ran, self.caps, attempt);
             return Ok((Some(ran), attempt));
+        }
+        if job.watchdog_retry && self.start.is_none() {
+            let widened = worker.widen_for_load(job, self.caps)?;
+            let attempt = worker.run_with_retry(&widened, self.caps)?;
+            return Ok((Some(widened), attempt));
         }
         let attempt = worker.run_with_retry(job, self.caps)?;
         if !job.loop_settles {
@@ -134,7 +140,7 @@ impl Worker<'_> {
     /// The duration of a passing control run of the tests of `job`. `None`
     /// when the run does not run and pass each test with no error, or gives
     /// no result.
-    fn control_ms(&mut self, job: &Job, caps: Capabilities) -> Option<u64> {
+    pub(super) fn control_ms(&mut self, job: &Job, caps: Capabilities) -> Option<u64> {
         if !caps.hot_switch {
             self.reload();
         }

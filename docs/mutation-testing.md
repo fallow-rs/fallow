@@ -1172,6 +1172,28 @@ exception (see [Timeouts](#timeouts)).
 - The retry of a `timeout` waits twice as long, and it doubles
   `loop_budget_ms`. Host load often lasts into the retry, and a real
   infinite loop still times out.
+- The watchdog stops the companion, so no control run measures the host
+  after a watchdog timeout. Before the retry of such a timeout, the retry
+  companion runs the same tests with no active mutant (issue #5561). This
+  control run can wait up to 8 times the doubled watchdog wait, but not past
+  the `--time-budget` deadline. Its tests passed in the dry run, so it does
+  not hang. When twice the window of its measured time is wider than the
+  doubled window, the retry gets that window. The setup time of the retry
+  is at least twice the time that the control run needed outside its tests.
+  Thus a mutant that a test kills on a quiet host gets `killed` also on a
+  host that is more than twice as slow.
+  - A control run that gives no result, or that does not pass, keeps the
+    doubled window.
+  - The retry gets only the time budget that the control run left, and
+    never less than the doubled window.
+  - A runner with no hot switch reloads before a control run. When that
+    reload restarts the companion, the worker runs no more control runs
+    and keeps the doubled window.
+  - The retry of a watchdog timeout runs as one job, also when the runner
+    can split it over idle workers.
+  - A real hang on a quiet host costs one more control run. On a loaded
+    host, the retry window of a hang grows with the load, at most to 8 times
+    the doubled window.
 - A `killed` result gets no retry. In repeated runs under host load, no
   kill became a survivor, and a retry of each kill doubles the run time.
 - A retry starts only before the `--time-budget` deadline. A mutant that
@@ -1207,7 +1229,8 @@ exception (see [Timeouts](#timeouts)).
   fires, so the command can end after the deadline. For a mutant run, the
   overrun is at most `timeout_ms` plus the setup time plus 2 seconds. For
   a timeout retry, it is at most twice `timeout_ms` and the setup time,
-  plus 2 seconds. A worker check stops at the deadline: its sets run with
+  plus 2 seconds. The measured window of the retry of a watchdog timeout
+  ends at the deadline, so it does not make the overrun longer. A worker check stops at the deadline: its sets run with
   a new worker for each test file.
 - `retried: true` on a mutant result marks a status from a first run and
   a retry. `unretried: true` marks a `survived` or `timeout` mutant that got
@@ -1224,7 +1247,7 @@ exception (see [Timeouts](#timeouts)).
   and a `cached` mutant, have no `attempts`. No fingerprint or baseline
   comparison uses the field.
 - When the watchdog stopped a `timeout` mutant in each run, also in the
-  retry with the doubled window, the human output gives a `Watchdog:` line
+  retry with the doubled or measured window, the human output gives a `Watchdog:` line
   with the count. A hang or high host load can cause this, and the run
   cannot tell them apart. Run the mutants again with a lower
   `--concurrency`, or on a host with less load, to confirm them. `timeout`
