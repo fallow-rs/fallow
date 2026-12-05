@@ -2196,7 +2196,8 @@ version: ToolVersion
 command: AuditCommand
 verdict: AuditVerdict
 /**
- * Number of changed files in the audit scope.
+ * Number of changed files in the audit scope. When `0`, no sub-analysis
+ * runs and `dead_code`, `duplication` and `complexity` are all absent.
  */
 changed_files_count: number
 /**
@@ -2240,16 +2241,21 @@ gate_outcomes?: (GateOutcomes | null)
  */
 _meta?: (Meta | null)
 /**
- * Dead-code findings scoped to the audit changeset. Absent when no file
- * changed, or when `summary.dead_code_skipped` says the pass was skipped.
+ * Dead-code findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is `0`, or when `summary.dead_code_skipped` says
+ * the pass was skipped.
  */
 dead_code?: (CheckOutput | null)
 /**
- * Duplication findings scoped to the audit changeset.
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is `0`, or when `summary.duplication_skipped`
+ * says the pass was skipped.
  */
 duplication?: (CombinedDupesSection | null)
 /**
- * Complexity findings scoped to the audit changeset.
+ * Complexity findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is `0`, or when `summary.complexity_skipped` says
+ * the pass was skipped.
  */
 complexity?: (HealthReportSection | null)
 /**
@@ -2297,21 +2303,27 @@ dead_code_issues: number
  */
 dead_code_has_errors: boolean
 /**
- * True when `--only`, `--skip` or `audit.deadCode = false` skipped the
- * dead-code sub-analysis. The dead-code counts are then 0 and do not mean
- * a clean result. Omitted when the sub-analysis ran.
+ * True when the effective audit selection skips the dead-code
+ * sub-analysis (via `--only`, `--skip`, `audit.deadCode = false`, or
+ * programmatic `AuditOptions`). The dead-code counts are then 0 and do not
+ * mean a clean result. Still emitted when `changed_files_count` is `0`;
+ * omitted otherwise.
  */
 dead_code_skipped?: boolean
 /**
- * True when `--only`, `--skip` or `audit.health = false` skipped the
- * health sub-analysis. The complexity and styling counts are then 0 and
- * do not mean a clean result. Omitted when the sub-analysis ran.
+ * True when the effective audit selection skips the health sub-analysis
+ * (via `--only`, `--skip`, `audit.health = false`, or programmatic
+ * `AuditOptions`). The complexity and styling counts are then 0 and do not
+ * mean a clean result. Still emitted when `changed_files_count` is `0`;
+ * omitted otherwise.
  */
 complexity_skipped?: boolean
 /**
- * True when `--only`, `--skip` or `audit.dupes = false` skipped the
- * duplication sub-analysis. The clone-group counts are then 0 and do not
- * mean a clean result. Omitted when the sub-analysis ran.
+ * True when the effective audit selection skips the duplication
+ * sub-analysis (via `--only`, `--skip`, `audit.dupes = false`,
+ * `duplicates.enabled = false`, or programmatic `AuditOptions`). The
+ * clone-group counts are then 0 and do not mean a clean result. Still
+ * emitted when `changed_files_count` is `0`; omitted otherwise.
  */
 duplication_skipped?: boolean
 /**

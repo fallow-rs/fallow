@@ -174,3 +174,25 @@ fn boundary_import_specifier_text_names_the_resolved_path() {
         "`BoundaryViolation.import_specifier` must name the path form: {text}"
     );
 }
+
+/// All three audit analysis sections are absent when `changed_files_count` is
+/// `0` or when their `summary.*_skipped` flag is set.
+#[test]
+fn audit_analysis_section_texts_document_empty_diff_and_skip_absence() {
+    let document = committed_document();
+    for (property, skipped_flag) in [
+        ("dead_code", "summary.dead_code_skipped"),
+        ("duplication", "summary.duplication_skipped"),
+        ("complexity", "summary.complexity_skipped"),
+    ] {
+        let text = property_description(&document, "AuditOutput", property);
+        assert!(
+            text.contains("`changed_files_count` is `0`"),
+            "`AuditOutput.{property}` must document empty-diff absence: {text}"
+        );
+        assert!(
+            text.contains(skipped_flag),
+            "`AuditOutput.{property}` must document `{skipped_flag}`: {text}"
+        );
+    }
+}

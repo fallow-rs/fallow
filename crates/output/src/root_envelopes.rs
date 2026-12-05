@@ -176,7 +176,8 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     pub command: AuditCommand,
     /// Gate verdict for the audited change.
     pub verdict: Verdict,
-    /// Number of changed files in the audit scope.
+    /// Number of changed files in the audit scope. When `0`, no sub-analysis
+    /// runs and `dead_code`, `duplication` and `complexity` are all absent.
     pub changed_files_count: u32,
     /// Git ref the change was diffed against.
     pub base_ref: String,
@@ -214,14 +215,19 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// and rule definitions.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Meta>,
-    /// Dead-code findings scoped to the audit changeset. Absent when no file
-    /// changed, or when `summary.dead_code_skipped` says the pass was skipped.
+    /// Dead-code findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is `0`, or when `summary.dead_code_skipped` says
+    /// the pass was skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<DeadCode>,
-    /// Duplication findings scoped to the audit changeset.
+    /// Duplication findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is `0`, or when `summary.duplication_skipped`
+    /// says the pass was skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<Duplication>,
-    /// Complexity findings scoped to the audit changeset.
+    /// Complexity findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is `0`, or when `summary.complexity_skipped` says
+    /// the pass was skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<Complexity>,
     /// Diff-risk findings: facts about the change itself, such as weakened

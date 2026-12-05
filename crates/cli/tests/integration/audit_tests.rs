@@ -1186,6 +1186,101 @@ fn audit_with_changed_files_prints_no_empty_scope_note() {
 }
 
 #[test]
+fn audit_empty_diff_json_omits_all_analysis_sections() {
+    let dir = create_audit_fixture("empty-diff-contract");
+    let root = dir.path().to_str().unwrap();
+
+    let empty = run_fallow_raw(&[
+        "audit", "--root", root, "--base", "HEAD", "--format", "json", "--quiet",
+    ]);
+    assert_eq!(empty.code, 0, "stderr: {}", empty.stderr);
+
+    let json = parse_json(&empty);
+    assert_eq!(json["verdict"], "pass", "{json:#}");
+    assert_eq!(json["changed_files_count"], 0, "{json:#}");
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            json.get(section).is_none(),
+            "empty-diff audit JSON must omit `{section}`: {json:#}"
+        );
+    }
+
+    let summary = &json["summary"];
+    assert_eq!(summary["dead_code_issues"], 0, "{json:#}");
+    assert_eq!(summary["dead_code_has_errors"], false, "{json:#}");
+    assert_eq!(summary["complexity_findings"], 0, "{json:#}");
+    assert!(summary["max_cyclomatic"].is_null(), "{json:#}");
+    assert_eq!(summary["duplication_clone_groups"], 0, "{json:#}");
+    for skipped_key in [
+        "dead_code_skipped",
+        "complexity_skipped",
+        "duplication_skipped",
+    ] {
+        assert!(
+            summary.get(skipped_key).is_none(),
+            "default empty-diff audit must omit `{skipped_key}`: {json:#}"
+        );
+    }
+
+    // Explicitly skipping a sub-analysis on an empty diff still marks only that
+    // pass in `summary`, while all three analysis sections remain omitted.
+    let skipped = run_fallow_raw(&[
+        "audit", "--root", root, "--base", "HEAD", "--format", "json", "--quiet", "--skip", "dupes",
+    ]);
+    assert_eq!(skipped.code, 0, "stderr: {}", skipped.stderr);
+    let skipped_json = parse_json(&skipped);
+    assert_eq!(skipped_json["changed_files_count"], 0, "{skipped_json:#}");
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            skipped_json.get(section).is_none(),
+            "empty-diff audit with --skip must still omit `{section}`: {skipped_json:#}"
+        );
+    }
+    assert_eq!(
+        skipped_json["summary"]["duplication_skipped"], true,
+        "{skipped_json:#}"
+    );
+    assert!(
+        skipped_json["summary"].get("dead_code_skipped").is_none(),
+        "{skipped_json:#}"
+    );
+    assert!(
+        skipped_json["summary"].get("complexity_skipped").is_none(),
+        "{skipped_json:#}"
+    );
+
+    // Positive control: once a file changes, all three analysis sections appear.
+    fs::write(
+        dir.path().join("src/utils.ts"),
+        "export const used = () => 43;\nexport const unused = () => 0;\n",
+    )
+    .unwrap();
+    let non_empty = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--base",
+        "HEAD",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(non_empty.code, 0, "stderr: {}", non_empty.stderr);
+    let non_empty_json = parse_json(&non_empty);
+    assert_eq!(
+        non_empty_json["changed_files_count"], 1,
+        "{non_empty_json:#}"
+    );
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            non_empty_json[section].is_object(),
+            "non-empty audit must include `{section}` object: {non_empty_json:#}"
+        );
+    }
+}
+
+#[test]
 fn audit_css_selector_complexity_error_escalates_verdict() {
     let dir = TempDir::new().expect("create temp dir");
     let root = dir.path();

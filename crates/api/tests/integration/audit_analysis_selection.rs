@@ -205,3 +205,66 @@ fn a_selection_without_any_domain_is_an_error() {
     let err = run_audit(&options).expect_err("nothing to run");
     assert_eq!(err.code.as_deref(), Some("FALLOW_AUDIT_NO_ANALYSIS"));
 }
+
+#[test]
+fn empty_diff_omits_all_analysis_sections_and_keeps_skip_flags() {
+    let dir = repository("{}");
+    let root = dir.path().join("project");
+    let run_empty = |duplication: Option<bool>| {
+        let options = AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.clone()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            base: Some("HEAD".to_string()),
+            css: Some(false),
+            duplication,
+            ..AuditOptions::default()
+        };
+        run_audit(&options)
+            .and_then(serialize_audit_programmatic_json)
+            .expect("run the programmatic audit")
+    };
+
+    let report = run_empty(None);
+    assert_eq!(report["changed_files_count"], 0, "{report:#}");
+    assert_eq!(report["verdict"], "pass", "{report:#}");
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            report.get(section).is_none(),
+            "empty-diff programmatic audit must omit `{section}`: {report:#}"
+        );
+    }
+    for skipped_key in [
+        "dead_code_skipped",
+        "complexity_skipped",
+        "duplication_skipped",
+    ] {
+        assert!(
+            report["summary"].get(skipped_key).is_none(),
+            "default empty-diff programmatic audit must omit `{skipped_key}`: {report:#}"
+        );
+    }
+
+    let skipped = run_empty(Some(false));
+    assert_eq!(skipped["changed_files_count"], 0, "{skipped:#}");
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            skipped.get(section).is_none(),
+            "empty-diff programmatic audit with duplication skipped must omit `{section}`: {skipped:#}"
+        );
+    }
+    assert_eq!(
+        skipped["summary"]["duplication_skipped"], true,
+        "{skipped:#}"
+    );
+    assert!(
+        skipped["summary"].get("dead_code_skipped").is_none(),
+        "{skipped:#}"
+    );
+    assert!(
+        skipped["summary"].get("complexity_skipped").is_none(),
+        "{skipped:#}"
+    );
+}
