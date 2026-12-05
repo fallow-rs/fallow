@@ -82,9 +82,9 @@ impl ExceptionScope {
 /// same answer.
 #[derive(Debug, Clone, Default)]
 pub struct IgnorePatternSet {
-    patterns: GlobSet,
-    exceptions: GlobSet,
-    exception_scopes: Vec<ExceptionScope>,
+    patterns: Arc<GlobSet>,
+    exceptions: Arc<GlobSet>,
+    exception_scopes: Arc<[ExceptionScope]>,
     user: Option<Arc<UserPatternUsage>>,
 }
 
@@ -126,9 +126,9 @@ impl IgnorePatternSet {
             }
         }
         Self {
-            patterns,
-            exceptions: builder.build().unwrap_or_default(),
-            exception_scopes,
+            patterns: Arc::new(patterns),
+            exceptions: Arc::new(builder.build().unwrap_or_default()),
+            exception_scopes: exception_scopes.into(),
             user: None,
         }
     }
@@ -373,6 +373,20 @@ mod tests {
         assert!(!ignores.same_globs(&user_set(&["src/**"], &["**/dist/**"])));
         assert!(!ignores.same_globs(&user_set(&["gen/**"], &[])));
         assert!(!set(&["a/**"], &["a/keep/**"]).same_globs(&set(&["a/**"], &[])));
+    }
+
+    /// Source discovery clones the set into the walker filter. A deep clone of
+    /// a `GlobSet` copies every glob and its tokens (issue #5839).
+    #[test]
+    fn a_clone_shares_the_compiled_globs() {
+        let ignores = set(&["gen/**"], &["gen/keep/**"]);
+        let clone = ignores.clone();
+        assert!(Arc::ptr_eq(&ignores.patterns, &clone.patterns));
+        assert!(Arc::ptr_eq(&ignores.exceptions, &clone.exceptions));
+        assert!(Arc::ptr_eq(
+            &ignores.exception_scopes,
+            &clone.exception_scopes
+        ));
     }
 
     #[test]

@@ -375,6 +375,12 @@ where
         .git_exclude(reads.sources.git_exclude && crate_reads_walk)
         .filter_entry(move |entry| {
             let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            // A file that the caller rejects needs no lookup in the parent
+            // rules. The filter of each caller acts only on directories, so
+            // the order does not change the result for a file.
+            if !is_dir && !filter(entry) {
+                return false;
+            }
             if entry.depth() > 0
                 && is_dir
                 && let Some((path, refusal, _)) = reads.first_refusal(entry.path(), Some(&scope))
@@ -387,7 +393,7 @@ where
             {
                 return false;
             }
-            filter(entry)
+            !is_dir || filter(entry)
         });
     builder
 }

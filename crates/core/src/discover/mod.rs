@@ -11,6 +11,7 @@ pub(crate) mod project_read;
 mod source_probe;
 
 mod walk;
+mod walk_types;
 mod web_server_apps;
 
 use std::path::{Component, Path, PathBuf};
