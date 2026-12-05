@@ -277,7 +277,8 @@ gets the skill of the same version as the tools, with no separate install.
 - `check_architecture` is the MCP surface of `fallow architecture`. It runs
   `fallow_api::run_architecture` and returns the `kind: "architecture"`
   envelope. A `baseline` or `group_by` call runs `fallow architecture` as a
-  subprocess, because the typed runner loads no baseline and does not group.
+  subprocess, because the typed runner takes no baseline path and does not
+  group. The typed runner applies the `baselines.deadCode` config key.
   Code Mode exposes it as `checkArchitecture` on the subprocess path, like
   `analyze`. The `analyze` tool keeps the architecture findings in its
   `kind: "dead-code"` result. Drift invariant I2 compares the CLI,

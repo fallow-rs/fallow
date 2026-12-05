@@ -237,17 +237,18 @@ fn apply_run_dupes_baseline(
         return Ok(None);
     };
     let path = &baseline.path;
-    let content = std::fs::read_to_string(path).map_err(|err| {
-        crate::ProgrammaticError::new(
-            format!(
-                "failed to read duplication baseline {}: {err}",
-                path.display()
-            ),
-            2,
-        )
-        .with_code("FALLOW_BASELINE_READ_FAILED")
-        .with_context("baseline")
-    })?;
+    let content =
+        fallow_engine::saved_file::read_saved_file(session.root(), path).map_err(|err| {
+            crate::ProgrammaticError::new(
+                format!(
+                    "failed to read duplication baseline {}: {err}",
+                    path.display()
+                ),
+                2,
+            )
+            .with_code("FALLOW_BASELINE_READ_FAILED")
+            .with_context("baseline")
+        })?;
     let scope_reasons = fallow_engine::baseline::duplication_comparison_scope_reasons(
         session.config(),
         focused_on_changed_files,

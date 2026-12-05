@@ -28,6 +28,8 @@ pub(super) struct LoadedDeadCodeBaseline {
 ///
 /// `run_reasons` names the channels that narrowed this run. The comparison
 /// with the file decides which of them stop the run from judging the file.
+/// `reports_category` tells if the run reports one finding category of the
+/// file.
 ///
 /// # Errors
 ///
@@ -37,7 +39,7 @@ pub(super) fn apply_run_dead_code_baseline(
     results: &mut AnalysisResults,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
-    filters: &DeadCodeFilters,
+    reports_category: impl Fn(&str) -> bool,
     run_reasons: BaselineScopeReasons,
     type_aware_meta: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ProgrammaticResult<Option<LoadedDeadCodeBaseline>> {
@@ -50,7 +52,7 @@ pub(super) fn apply_run_dead_code_baseline(
     } else {
         root.join(&baseline.path)
     };
-    let content = std::fs::read_to_string(&path).map_err(|err| {
+    let content = fallow_engine::saved_file::read_saved_file(root, &path).map_err(|err| {
         ProgrammaticError::new(
             format!("failed to read baseline {}: {err}", path.display()),
             2,
@@ -58,9 +60,7 @@ pub(super) fn apply_run_dead_code_baseline(
         .with_code("FALLOW_BASELINE_READ_FAILED")
         .with_context("baseline")
     })?;
-    let comparison = compare_with_saved_baseline(&content, run_reasons, |category| {
-        reports_baseline_category(filters, category)
-    });
+    let comparison = compare_with_saved_baseline(&content, run_reasons, reports_category);
     let identity = type_aware_meta
         .and_then(|meta| meta.identity.clone())
         .unwrap_or_default();
@@ -122,7 +122,7 @@ pub(super) fn apply_run_dead_code_baseline(
 /// Whether `filters` keeps the findings of one dead-code baseline field.
 /// Mirrors the filter passes of `dead_code.rs`: a field that no filter
 /// clears stays reported.
-fn reports_baseline_category(filters: &DeadCodeFilters, category: &str) -> bool {
+pub(super) fn reports_baseline_category(filters: &DeadCodeFilters, category: &str) -> bool {
     match category {
         "unused_files" => filters.unused_files,
         "unused_exports" => filters.unused_exports,

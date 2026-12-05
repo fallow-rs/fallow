@@ -192,6 +192,11 @@ fn dead_code_applies_the_dead_code_key() {
     let report = dead_code(&root, false);
     assert_eq!(unused_export_names(&report), ["unusedB"], "{report:#}");
     assert_config_source(&report["baseline_staleness"], 1);
+    assert_eq!(
+        report["baseline"],
+        serde_json::json!({ "entries": 1, "matched": 1 }),
+        "{report:#}"
+    );
 
     let report = dead_code(&root, true);
     assert_eq!(unused_export_names(&report), ["unusedA", "unusedB"]);
@@ -279,6 +284,11 @@ fn combined_applies_each_key_to_its_section() {
         "{report:#}"
     );
     assert_config_source(&report["check"]["baseline_staleness"], 1);
+    assert_eq!(
+        report["check"]["baseline"],
+        serde_json::json!({ "entries": 1, "matched": 1 }),
+        "{report:#}"
+    );
     assert!(finding_names(&report["health"]).is_empty(), "{report:#}");
     assert_eq!(
         report["health"]["summary"]["baseline_staleness"]["source"], "config",
@@ -337,6 +347,43 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()
     };
-    fallow_api::run_circular_dependencies(&options).expect("cycles apply the key");
-    fallow_api::run_boundary_violations(&options).expect("boundaries apply the key");
+    let cycles = fallow_api::run_circular_dependencies(&options)
+        .and_then(fallow_api::serialize_circular_dependencies_programmatic_json)
+        .expect("cycles apply the key");
+    let boundaries = fallow_api::run_boundary_violations(&options)
+        .and_then(fallow_api::serialize_boundary_violations_programmatic_json)
+        .expect("boundaries apply the key");
+    // Each runner keeps one finding family, like an issue-type filter. The
+    // `unused_exports` entry of the file is outside that family, so the run
+    // cannot judge the file and does not call it stale.
+    for report in [&cycles, &boundaries] {
+        let staleness = &report["baseline_staleness"];
+        assert_eq!(staleness["source"], "config", "{report:#}");
+        assert_eq!(staleness["change_scoped"], true, "{report:#}");
+        assert_eq!(
+            staleness["scope_reasons"],
+            serde_json::json!(["issue-type-filter"]),
+            "{report:#}"
+        );
+    }
+}
+
+/// The typed runners read a baseline file with the size limit of the CLI, so
+/// a file over the limit is refused before it is parsed.
+#[test]
+fn a_baseline_over_the_read_limit_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
+    let limit = usize::try_from(fallow_types::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
+    write(&root, "dupes.json", &" ".repeat(limit + 1));
+    let err = run_duplication(&DuplicationOptions {
+        analysis: analysis(&root, false),
+        ..DuplicationOptions::default()
+    })
+    .expect_err("an oversized baseline is refused");
+    assert_eq!(
+        err.code.as_deref(),
+        Some("FALLOW_BASELINE_READ_FAILED"),
+        "{err:?}"
+    );
 }

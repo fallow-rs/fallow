@@ -29,7 +29,9 @@ use crate::{
 };
 
 use super::ProgrammaticResult;
-use super::dead_code_baseline::{LoadedDeadCodeBaseline, apply_run_dead_code_baseline};
+use super::dead_code_baseline::{
+    LoadedDeadCodeBaseline, apply_run_dead_code_baseline, reports_baseline_category,
+};
 
 pub(super) struct DeadCodeProgrammaticRunWithArtifacts {
     pub output: DeadCodeProgrammaticOutput,
@@ -229,6 +231,7 @@ fn run_scope_reasons(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     change_reason: Option<fallow_output::ScopeReason>,
+    family: ResultFamily,
 ) -> fallow_output::BaselineScopeReasons {
     use fallow_output::ScopeReason;
 
@@ -249,7 +252,10 @@ fn run_scope_reasons(
             ScopeReason::ChangedWorkspaces,
         )
         .insert_if(!options.files.is_empty(), ScopeReason::File)
-        .insert_if(options.filters.any_active(), ScopeReason::IssueTypeFilter)
+        .insert_if(
+            options.filters.any_active() || family.narrows(),
+            ScopeReason::IssueTypeFilter,
+        )
         .insert_if(session.config().production, ScopeReason::Production)
         .insert_if(
             session.config().include_entry_exports,
@@ -265,11 +271,16 @@ fn finding_id_run_reasons(
     session: &AnalysisSession,
     run: RunScope,
 ) -> Vec<fallow_output::FindingIdQueryReason> {
-    let mut reasons: Vec<fallow_output::FindingIdQueryReason> =
-        run_scope_reasons(options, resolved, session, run.change_reason)
-            .iter()
-            .map(Into::into)
-            .collect();
+    let mut reasons: Vec<fallow_output::FindingIdQueryReason> = run_scope_reasons(
+        options,
+        resolved,
+        session,
+        run.change_reason,
+        ResultFamily::All,
+    )
+    .iter()
+    .map(Into::into)
+    .collect();
     if run.baseline {
         reasons.push(fallow_output::FindingIdQueryReason::Baseline);
     }
@@ -306,9 +317,8 @@ pub fn run_circular_dependencies(
 ) -> ProgrammaticResult<CircularDependenciesProgrammaticOutput> {
     reject_finding_ids(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
-    resolved.install(|| {
-        run_dead_code_inner(options, &resolved, keep_circular_dependencies).map(Into::into)
-    })
+    resolved
+        .install(|| run_dead_code_inner(options, &resolved, ResultFamily::Cycles).map(Into::into))
 }
 
 /// Run the analysis of `fallow architecture` and return typed API output
@@ -344,7 +354,7 @@ pub fn run_architecture(
                 start,
                 envelope: CheckEnvelope::Architecture,
             },
-            |_| {},
+            ResultFamily::All,
         )?;
         output.output.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
             std::mem::take(&mut output.output.workspace_diagnostics),
@@ -369,14 +379,14 @@ pub fn run_boundary_violations(
     reject_finding_ids(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
-        run_dead_code_inner(options, &resolved, keep_boundary_violations).map(Into::into)
+        run_dead_code_inner(options, &resolved, ResultFamily::Boundaries).map(Into::into)
     })
 }
 
 fn run_dead_code_inner(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -384,7 +394,7 @@ fn run_dead_code_inner(
     load_dead_code_baseline(resolved, &run, None)?;
     let session = load_dead_code_session(options, resolved, &run)?;
     resolve_package_map_before_analysis(resolved, &session)?;
-    run_dead_code_with_session(options, resolved, &session, None, post_filter, start)
+    run_dead_code_with_session(options, resolved, &session, None, family, start)
 }
 
 pub(super) fn run_dead_code_with_session(
@@ -392,7 +402,7 @@ pub(super) fn run_dead_code_with_session(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
     start: Instant,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     run_dead_code_with_changed_files(
@@ -404,7 +414,7 @@ pub(super) fn run_dead_code_with_session(
             start,
             envelope: CheckEnvelope::DeadCode,
         },
-        post_filter,
+        family,
     )
 }
 
@@ -423,7 +433,7 @@ fn run_dead_code_with_changed_files(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     run: SessionRun<'_>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let SessionRun {
         changed_files,
@@ -443,7 +453,7 @@ fn run_dead_code_with_changed_files(
             finding_ids: None,
         },
         &mut results,
-        post_filter,
+        family,
     )?;
     Ok(build_dead_code_programmatic_output(
         options,
@@ -477,7 +487,7 @@ fn analyze_dead_code_results(
             finding_ids,
         },
         &mut results,
-        |_| {},
+        ResultFamily::All,
     )?;
     Ok((results, finished))
 }
@@ -501,7 +511,7 @@ pub(super) fn run_dead_code_with_session_artifacts(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
     start: Instant,
 ) -> ProgrammaticResult<DeadCodeProgrammaticRunWithArtifacts> {
     resolved.ensure_not_cancelled("dead-code analysis")?;
@@ -527,7 +537,7 @@ pub(super) fn run_dead_code_with_session_artifacts(
             finding_ids: None,
         },
         &mut artifacts.results,
-        post_filter,
+        family,
     )?;
 
     Ok(build_dead_code_run_with_artifacts(
@@ -554,7 +564,7 @@ pub(super) fn run_dead_code_from_artifacts(
             finding_ids: None,
         },
         &mut artifacts.results,
-        |_| {},
+        ResultFamily::All,
     )?;
 
     Ok(build_dead_code_run_with_artifacts(
@@ -619,7 +629,7 @@ struct DeadCodeReport {
 fn finish_dead_code_results(
     inputs: DeadCodeReportInputs<'_>,
     results: &mut AnalysisResults,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<FinishedDeadCode> {
     let DeadCodeReportInputs {
         options,
@@ -646,7 +656,7 @@ fn finish_dead_code_results(
     apply_dead_code_scope(options, resolved, session, &change_scope, results)?;
     apply_dead_code_filters(&options.filters, results);
     fallow_engine::dead_code::apply_rule_severities(results, session.config());
-    post_filter(results);
+    family.keep(results);
     if let Some(trace) = finding_id_trace.as_mut() {
         trace.end_stage(results);
     }
@@ -672,8 +682,11 @@ fn finish_dead_code_results(
         results,
         resolved,
         session,
-        &options.filters,
-        run_scope_reasons(options, resolved, session, change_reason),
+        |category| {
+            family.reports_baseline_category(category)
+                && reports_baseline_category(&options.filters, category)
+        },
+        run_scope_reasons(options, resolved, session, change_reason, family),
         type_aware_meta.as_ref(),
     )?;
     Ok(FinishedDeadCode {
@@ -806,12 +819,55 @@ fn build_dead_code_programmatic_output(
     });
     output.request_outcomes = resolved.request_outcomes();
     output.package_baselines = package_baselines;
+    output.baseline = baseline_staleness.map(|staleness| fallow_types::envelope::BaselineMatch {
+        entries: staleness.baseline_entries,
+        matched: staleness.matched_entries,
+    });
     output.baseline_staleness = baseline_staleness;
     DeadCodeProgrammaticOutput {
         output,
         root: session.root().to_path_buf(),
         config_fixable,
         telemetry_analysis_run_id: None,
+    }
+}
+
+/// The finding family that a dead-code entry point reports. The cycle and
+/// boundary entry points keep one family of the dead-code result.
+#[derive(Clone, Copy)]
+pub(super) enum ResultFamily {
+    /// Every dead-code finding.
+    All,
+    /// Circular dependencies only.
+    Cycles,
+    /// Boundary violations, boundary coverage and forbidden calls only.
+    Boundaries,
+}
+
+impl ResultFamily {
+    fn keep(self, results: &mut AnalysisResults) {
+        match self {
+            Self::All => {}
+            Self::Cycles => keep_circular_dependencies(results),
+            Self::Boundaries => keep_boundary_violations(results),
+        }
+    }
+
+    /// True when the family drops findings, like an issue-type filter.
+    const fn narrows(self) -> bool {
+        !matches!(self, Self::All)
+    }
+
+    /// Whether the family keeps the findings of one dead-code baseline field.
+    fn reports_baseline_category(self, category: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Cycles => category == "circular_dependencies",
+            Self::Boundaries => matches!(
+                category,
+                "boundary_violations" | "boundary_coverage_violations" | "boundary_call_violations"
+            ),
+        }
     }
 }
 

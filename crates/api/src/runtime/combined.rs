@@ -508,7 +508,7 @@ fn run_dead_code_with_optional_artifacts(
             ctx.resolved,
             ctx.session,
             ctx.changed_files,
-            |_| {},
+            super::dead_code::ResultFamily::All,
             Instant::now(),
         )?;
         return Ok((Some(dead_code.output), Some(dead_code.artifacts)));
@@ -518,7 +518,7 @@ fn run_dead_code_with_optional_artifacts(
         ctx.resolved,
         ctx.session,
         ctx.changed_files,
-        |_| {},
+        super::dead_code::ResultFamily::All,
         Instant::now(),
     )?;
     Ok((Some(dead_code), None))

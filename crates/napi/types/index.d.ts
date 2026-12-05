@@ -412,6 +412,10 @@ export interface DeadCodeReport {
   circular_dependencies: CircularDependencyFinding[];
   boundary_violations: BoundaryViolationFinding[];
   stale_suppressions: StaleSuppressionFinding[];
+  /** The entries of the loaded baseline and how many matched, when a baseline was loaded. */
+  baseline?: { entries: number; matched: number };
+  /** This run's view of the loaded baseline, when a baseline was loaded. */
+  baseline_staleness?: Record<string, unknown>;
   _meta?: Record<string, unknown>;
 }
 
@@ -465,6 +469,8 @@ export interface DuplicationReport {
   clone_families?: Record<string, unknown>[];
   mirrored_directories?: Record<string, unknown>[];
   stats: DuplicationStats;
+  /** This run's view of the loaded baseline, when a baseline was loaded. */
+  baseline_staleness?: Record<string, unknown>;
   _meta?: Record<string, unknown>;
 }
 

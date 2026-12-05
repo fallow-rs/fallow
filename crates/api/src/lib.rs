@@ -422,7 +422,8 @@ pub struct AnalysisOptions {
     pub no_package_baselines: bool,
     /// Ignore the `baselines` config section for this call, as
     /// `--no-baseline` does on the CLI. The analyses then report every
-    /// finding that a configured baseline file would hide.
+    /// finding that a configured baseline file would hide. A baseline that
+    /// the caller passes to [`run_dead_code_with_baseline`] still applies.
     pub no_baseline: bool,
     /// Restrict analysis to the named workspace packages.
     pub workspace: Option<Vec<String>>,

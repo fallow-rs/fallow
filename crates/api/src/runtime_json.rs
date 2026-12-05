@@ -71,6 +71,7 @@ pub fn serialize_combined_programmatic_json(
                 elapsed: Duration::from_millis(dead_code.output.elapsed_ms.0),
                 config_fixable: dead_code.config_fixable,
                 extras: crate::CheckJsonExtraOutputs {
+                    baseline: dead_code.output.baseline,
                     baseline_staleness: dead_code.output.baseline_staleness,
                     ..crate::CheckJsonExtraOutputs::default()
                 },

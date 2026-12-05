@@ -204,11 +204,21 @@ fn css_option_turns_styling_off_but_not_on() {
     assert!(kinds.is_empty(), "{kinds:?}");
 }
 
-/// An empty changeset passes without reading a baseline, as `fallow audit`
-/// does, so a baseline key does not fail it.
+/// `fallow audit` checks the baseline keys before it looks at the
+/// changeset, so a key that names a missing file fails an empty changeset
+/// too. A key that names an existing file does not.
 #[test]
-fn config_baseline_does_not_fail_an_empty_changeset() {
+fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
     let (_dir, root) = inherited_finding_repository(r#"{"healthBaseline": "baseline.json"}"#);
+    let err = run_audit(&options(&root, "HEAD")).expect_err("a missing file must fail");
+    assert_eq!(
+        err.code.as_deref(),
+        Some(CONFIG_BASELINE_MISSING),
+        "{err:?}"
+    );
+
+    write(&root, "baseline.json", r#"{"findings":[]}"#);
+    commit(&root, "baseline");
     let report = audit(&options(&root, "HEAD"));
     assert_eq!(report["changed_files_count"], 0, "{report:#}");
     assert_eq!(report["verdict"], "pass", "{report:#}");

@@ -67,6 +67,10 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
 
     reject_empty_selection(options)?;
     let config = head_config(&run)?;
+    // `fallow audit` checks the baseline keys before it looks at the
+    // changeset, so a key that names a missing file fails an empty changeset
+    // too.
+    load_audit_baselines(&resolved, &run, options)?;
 
     if changed_files.is_empty() {
         return Ok(empty_audit_output(
@@ -78,7 +82,6 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
         ));
     }
 
-    load_audit_baselines(&resolved, &run, options)?;
     type_aware_config::reject_config_type_aware(
         &options.analysis.type_aware,
         &run,
@@ -888,7 +891,7 @@ fn run_dead_code_and_health_with_session(
             resolved,
             session,
             changed_files,
-            |_| {},
+            super::dead_code::ResultFamily::All,
             Instant::now(),
         )?;
         (dead_code.output, Some(dead_code.artifacts))
@@ -899,7 +902,7 @@ fn run_dead_code_and_health_with_session(
                 resolved,
                 session,
                 changed_files,
-                |_| {},
+                super::dead_code::ResultFamily::All,
                 Instant::now(),
             )?,
             None,
