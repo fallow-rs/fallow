@@ -285,6 +285,7 @@ const NO_AUDIT_KEYS: super::AuditConfig = super::AuditConfig {
     health_baseline: None,
     dupes_baseline: None,
     cache_max_age_days: None,
+    cache_max_size_mb: None,
     type_aware: None,
 };
 

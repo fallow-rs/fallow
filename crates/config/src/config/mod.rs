@@ -1006,6 +1006,12 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_max_age_days: Option<u32>,
 
+    /// Size cap, in MiB, for the reusable base-snapshot worktree caches of this repository (default: `10240`; `0` disables the size cap; overridden by `FALLOW_AUDIT_CACHE_MAX_SIZE_MB`).
+    ///
+    /// After the age-based cleanup, each audit run keeps the most recently used cache entries of this repository until their total size reaches the cap, and removes the other entries. The entry that the current run uses is never removed by size. Entries of other repositories never count toward this cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_max_size_mb: Option<u32>,
+
     /// Override `typeAware.enabled` for `fallow audit` only. Set `false` to keep type-aware analysis enabled for cleanup commands (`dead-code`, `fix`, `health`) while keeping `fallow audit` syntactic, or `true` to enable it only for `fallow audit`. Unset inherits `typeAware.enabled`. Overridden by `--type-aware`, `--no-type-aware`, and `FALLOW_TYPE_AWARE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_aware: Option<bool>,
@@ -1027,6 +1033,7 @@ impl AuditConfig {
             && self.health_baseline.is_none()
             && self.dupes_baseline.is_none()
             && self.cache_max_age_days.is_none()
+            && self.cache_max_size_mb.is_none()
             && self.type_aware.is_none()
     }
 }

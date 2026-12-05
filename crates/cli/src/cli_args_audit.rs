@@ -64,8 +64,9 @@ pub enum AuditCacheCli {
     /// threshold, and removes abandoned entries whose owner project directory
     /// is gone. Also trims base-snapshot files in the project cache directory
     /// (`pass: "snapshot"`), removing files older than the threshold and
-    /// keeping at most the 32 newest. Entries owned by other existing projects
-    /// are untouched. Pass `--dry-run` to preview every decision without
+    /// keeping at most the 32 newest. Then removes the least recently used
+    /// entries of this repository past the size cap. Entries owned by other
+    /// existing projects are untouched. Pass `--dry-run` to preview every decision without
     /// modifying the filesystem. `--root` defaults to the current directory.
     /// Reported sizes come from a recursive directory walk, which can take a
     /// few seconds on large caches. To delete a single project's caches
@@ -75,15 +76,30 @@ pub enum AuditCacheCli {
         #[arg(long)]
         dry_run: bool,
 
-        /// Maximum cache age in days (default: 30). Overrides
-        /// `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` and `audit.cacheMaxAgeDays` in the
-        /// config file. Pass `0` to disable age-based cleanup while still
-        /// removing orphaned markers and entries for deleted projects; to delete
-        /// one project's caches unconditionally, run
-        /// `fallow audit-cache remove --root <path> --yes`.
-        #[arg(long, value_name = "N")]
-        max_age_days: Option<u32>,
+        #[command(flatten)]
+        limits: AuditCachePruneLimitArgs,
     },
+}
+
+/// The per-run overrides of the audit cache limits.
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub struct AuditCachePruneLimitArgs {
+    /// Maximum cache age in days (default: 30). Overrides
+    /// `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` and `audit.cacheMaxAgeDays` in the
+    /// config file. Pass `0` to disable age-based cleanup while still
+    /// removing orphaned markers and entries for deleted projects; to delete
+    /// one project's caches unconditionally, run
+    /// `fallow audit-cache remove --root <path> --yes`.
+    #[arg(long, value_name = "N")]
+    pub max_age_days: Option<u32>,
+
+    /// Size cap in MiB for the caches of this repository (default: 10240).
+    /// Overrides `FALLOW_AUDIT_CACHE_MAX_SIZE_MB` and `audit.cacheMaxSizeMb`
+    /// in the config file. Prune removes the least recently used entries
+    /// until the rest fits the cap. The entry of `--root` always stays. Pass
+    /// `0` to disable the size cap.
+    #[arg(long, value_name = "MB")]
+    pub max_size_mb: Option<u32>,
 }
 
 /// The `fallow audit` flags that a gate run, such as the generated

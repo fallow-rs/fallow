@@ -11,7 +11,7 @@ pub use fallow_api::{AuditAttribution, AuditSummary, AuditVerdict};
 
 #[cfg(test)]
 use crate::base_worktree::git_rev_parse;
-use crate::base_worktree::{BaseWorktree, git_toplevel, sweep_old_reusable_caches};
+use crate::base_worktree::{BaseWorktree, git_toplevel, sweep_reusable_caches_for_audit};
 use crate::check::CheckResult;
 use crate::dupes::{DupesMode, DupesOptions, DupesOverrides, DupesResult};
 use crate::error::emit_input_error;
@@ -469,13 +469,10 @@ impl AuditBackend for CliAuditBackend<'_> {
         // Sweep only once audit does real changed-code work. A clean tree
         // never creates or reuses a base worktree, so the no-change path stays
         // free of worktree-listing IO.
-        sweep_old_reusable_caches(
+        sweep_reusable_caches_for_audit(
             self.host_root,
-            crate::base_worktree::resolve_cache_max_age_with_options(
-                self.host_root,
-                self.opts.config_path.as_ref(),
-                self.opts.allow_remote_extends,
-            ),
+            self.opts.config_path.as_ref(),
+            self.opts.allow_remote_extends,
             self.opts.quiet,
         );
     }
