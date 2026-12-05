@@ -413,6 +413,40 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
     }
 
     #[test]
+    fn a_session_with_a_kept_parse_gives_no_tokens_and_the_duplication_analysis_reads_the_files() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let mut config = scanned_project_config(root, "{}");
+        config.no_cache = true;
+        std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
+        std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
+        let session = AnalysisSession::from_resolved_config(config).expect("session");
+        let _kept = session.shared_parsed_modules(true);
+        let dupes = fallow_config::DuplicatesConfig::default();
+        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let mut runs = 0;
+        let mut clone_groups = None;
+        session
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &mut || {
+                runs += 1;
+                std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
+                    .expect("rewrite b");
+                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                    root,
+                    session.files(),
+                    &dupes,
+                    None,
+                    None,
+                    &tokens,
+                );
+                clone_groups = Some(analysis.report.clone_groups.len());
+            })
+            .expect("analysis");
+        assert_eq!(runs, 1);
+        assert_eq!(clone_groups, Some(0));
+    }
+
+    #[test]
     fn a_default_run_does_not_collect_flag_facts_or_component_contracts() {
         let project = tempfile::tempdir().expect("project");
         let config = scanned_project_config(project.path(), "{}");

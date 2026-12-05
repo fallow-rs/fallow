@@ -3,6 +3,7 @@
 
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use fallow_engine::discover::DiscoveredFile;
 use fallow_engine::duplicates::SharedParseTokens;
@@ -18,6 +19,7 @@ pub(super) struct CombinedDupesOnParse<'a> {
     tokens: SharedParseTokens,
     files: Mutex<Option<Vec<DiscoveredFile>>>,
     result: Mutex<Option<Result<DupesResult, ExitCode>>>,
+    elapsed: Mutex<Duration>,
 }
 
 impl<'a> CombinedDupesOnParse<'a> {
@@ -28,6 +30,7 @@ impl<'a> CombinedDupesOnParse<'a> {
             tokens,
             files: Mutex::new(None),
             result: Mutex::new(None),
+            elapsed: Mutex::new(Duration::ZERO),
         }
     }
 
@@ -65,10 +68,20 @@ impl DupesOnSharedParse for CombinedDupesOnParse<'_> {
         let Some(files) = self.take_files() else {
             return;
         };
+        let start = Instant::now();
         let result =
             crate::dupes::execute_dupes_sharing_parse(&self.dupes_opts, files, &self.tokens);
+        if let Ok(mut elapsed) = self.elapsed.lock() {
+            *elapsed = start.elapsed();
+        }
         if let Ok(mut slot) = self.result.lock() {
             *slot = Some(result);
         }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.elapsed
+            .lock()
+            .map_or(Duration::ZERO, |elapsed| *elapsed)
     }
 }

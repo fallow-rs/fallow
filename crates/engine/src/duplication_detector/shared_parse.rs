@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
 use super::cache::TokenCacheEntry;
@@ -24,7 +23,8 @@ pub struct SharedParseTokens {
     strip_types: bool,
     skip_imports: bool,
     read_started_ns: u64,
-    entries: Mutex<FxHashMap<FileId, TokenCacheEntry>>,
+    /// The tokens of each file, by the path that the parse read.
+    entries: Mutex<FxHashMap<PathBuf, TokenCacheEntry>>,
 }
 
 impl SharedParseTokens {
@@ -62,9 +62,9 @@ impl SharedParseTokens {
         self.read_started_ns
     }
 
-    /// Take the tokens of `file_id` out of the store.
-    pub(super) fn take(&self, file_id: FileId) -> Option<TokenCacheEntry> {
-        self.entries.lock().ok()?.remove(&file_id)
+    /// Take the tokens of the file at `path` out of the store.
+    pub(super) fn take(&self, path: &Path) -> Option<TokenCacheEntry> {
+        self.entries.lock().ok()?.remove(path)
     }
 
     /// Whether the duplication analysis skips `path` by an ignore pattern.
@@ -98,7 +98,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
         );
         let entry = token_cache_entry(program.source, file_tokens, self.normalization);
         if let Ok(mut entries) = self.entries.lock() {
-            entries.insert(program.file_id, entry);
+            entries.insert(program.path.to_path_buf(), entry);
         }
     }
 }
@@ -107,6 +107,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
 mod tests {
     use super::*;
     use crate::discover::DiscoveredFile;
+    use fallow_types::discover::FileId;
 
     /// Sources whose parse differs between the extraction options and the
     /// options of the duplication tokenizer, or that need a second parse.
@@ -231,7 +232,7 @@ mod tests {
                 fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
             for (file, (name, raw)) in files.iter().zip(SOURCES) {
                 let shared = store
-                    .take(file.id)
+                    .take(&file.path)
                     .unwrap_or_else(|| panic!("{name}: no tokens"));
                 let source = raw.strip_prefix('\u{feff}').unwrap_or(raw);
                 let own_tokens = if config.cross_language {
@@ -269,15 +270,15 @@ mod tests {
         let store = SharedParseTokens::new(dir.path(), &DuplicatesConfig::default());
         parse_observed(&files, &store);
         assert!(
-            store.take(files[0].id).is_none(),
+            store.take(&files[0].path).is_none(),
             "a Vue file has no shared tokens"
         );
         assert!(
-            store.take(files[1].id).is_none(),
+            store.take(&files[1].path).is_none(),
             "an ignored test file has no shared tokens"
         );
         assert!(
-            store.take(files[2].id).is_some(),
+            store.take(&files[2].path).is_some(),
             "a script file has shared tokens"
         );
     }

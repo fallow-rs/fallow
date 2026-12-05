@@ -548,7 +548,7 @@ fn tokenize_duplication_file(
         .token_cache
         .and_then(|cache| cache.get(&file.path, &metadata, ctx.token_cache_mode));
     let cache_hit = cached_entry.is_some();
-    let cached_entry = cached_entry.or_else(|| ctx.shared_parse?.take(file.id));
+    let cached_entry = cached_entry.or_else(|| ctx.shared_parse?.take(&file.path));
     let (mut entry, suppressions) = duplication_token_cache_entry(file, ctx, cached_entry)?;
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
