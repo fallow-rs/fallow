@@ -9232,7 +9232,7 @@
         },
         "duplication_skipped": {
           "type": "boolean",
-          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only`, `--skip`, `audit.dupes = false`, `duplicates.enabled = false`\nor `AuditOptions`. The clone-group counts are then 0 and do not mean a\nclean result. A skip sets this field also when `changed_files_count`\nis 0. Omitted when false."
+          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The\nconfig key `duplicates.enabled = false` also skips it, unless\n`audit.dupes`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
         },
         "complexity_findings": {
           "type": "integer",

@@ -230,8 +230,8 @@ fn audit_skip_flag_texts_give_the_empty_change_set_rule() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let names_config =
-            flag != "duplication_skipped" || text.contains("`duplicates.enabled = false`");
+        let names_config = flag != "duplication_skipped"
+            || text.contains("`duplicates.enabled = false` also skips it, unless");
         let gives_rule = text.contains("also when `changed_files_count` is 0")
             && text.contains("Omitted when false.");
         if !gives_rule || !names_config || text.contains("Omitted when the sub-analysis ran") {

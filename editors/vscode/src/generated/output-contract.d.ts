@@ -2321,10 +2321,11 @@ dead_code_skipped?: boolean
 complexity_skipped?: boolean
 /**
  * True when the audit selection skips the duplication sub-analysis: by
- * `--only`, `--skip`, `audit.dupes = false`, `duplicates.enabled = false`
- * or `AuditOptions`. The clone-group counts are then 0 and do not mean a
- * clean result. A skip sets this field also when `changed_files_count`
- * is 0. Omitted when false.
+ * `--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The
+ * config key `duplicates.enabled = false` also skips it, unless
+ * `audit.dupes`, a flag or an option selects it. The clone-group counts
+ * are then 0 and do not mean a clean result. A skip sets this field also
+ * when `changed_files_count` is 0. Omitted when false.
  */
 duplication_skipped?: boolean
 /**
