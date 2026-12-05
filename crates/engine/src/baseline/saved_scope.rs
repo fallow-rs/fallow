@@ -1,5 +1,7 @@
 //! What a saved baseline file records about the run that saved it.
 
+use fallow_output::{BaselineMode, BaselineScopeReasons, ScopeReason};
+
 use super::{BaselineData, DuplicationBaselineData, HealthBaselineData};
 
 impl BaselineData {
@@ -99,4 +101,66 @@ pub fn saved_scope_reasons(json: &str) -> Vec<String> {
             })
         })
         .unwrap_or_default()
+}
+
+/// What the comparison of one run with one saved file found.
+pub struct SavedBaselineComparison {
+    /// The channels that stop this run from judging the file. Empty means the
+    /// run can judge it.
+    pub reasons: BaselineScopeReasons,
+    /// The mode the file records.
+    pub saved_mode: BaselineMode,
+    /// The non-empty categories of the file that the filter does not report.
+    pub uncovered_categories: Vec<String>,
+}
+
+/// Compare the channels of this run with the file, one channel at a time.
+///
+/// A saved `production` or `include-entry-exports` describes its channel
+/// completely, so the channel counts only when one side uses it. An issue-type
+/// filter counts only when the file holds a category that the filter does not
+/// report. Every other channel always stays, because the file records its name
+/// and not its value. A file with no record reads as a file saved without the
+/// channel, which keeps a production run inert on an old file.
+///
+/// `reports_category` tells if the issue-type filters of this run report one
+/// finding category of the file, for example `unused_exports`.
+#[must_use]
+pub fn compare_with_saved_baseline(
+    content: &str,
+    run: BaselineScopeReasons,
+    reports_category: impl Fn(&str) -> bool,
+) -> SavedBaselineComparison {
+    let saved_names = saved_scope_reasons(content);
+    let saved_mode = BaselineMode::from_saved_names(&saved_names);
+    let run_mode = BaselineMode::from_reasons(run);
+    let uncovered_categories: Vec<String> = if run.contains(ScopeReason::IssueTypeFilter) {
+        saved_finding_categories(content)
+            .into_iter()
+            .filter(|category| !reports_category(category))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let reasons = run
+        .without(ScopeReason::Production)
+        .without(ScopeReason::IncludeEntryExports)
+        .insert_if(
+            saved_mode.production != run_mode.production,
+            ScopeReason::Production,
+        )
+        .insert_if(
+            saved_mode.include_entry_exports != run_mode.include_entry_exports,
+            ScopeReason::IncludeEntryExports,
+        );
+    let reasons = if uncovered_categories.is_empty() {
+        reasons.without(ScopeReason::IssueTypeFilter)
+    } else {
+        reasons
+    };
+    SavedBaselineComparison {
+        reasons,
+        saved_mode,
+        uncovered_categories,
+    }
 }

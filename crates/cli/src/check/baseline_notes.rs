@@ -4,7 +4,7 @@
 //! report shows as new, and `--ci` implies `--quiet`.
 
 use fallow_config::ResolvedConfig;
-use fallow_output::{BaselineMode, BaselineScopeReasons, ScopeReason};
+use fallow_output::{BaselineScopeReasons, ScopeReason};
 use fallow_types::workspace::WorkspaceDiagnostic;
 
 use super::{BaselineIo, CheckOptions, IssueFilters};
@@ -76,62 +76,17 @@ impl IssueFilters {
     }
 }
 
-/// What the comparison of one run with one saved file found.
-pub(super) struct BaselineComparison {
-    /// The channels that stop this run from judging the file. Empty means the
-    /// run can judge it.
-    pub(super) reasons: BaselineScopeReasons,
-    /// The mode the file records.
-    pub(super) saved_mode: BaselineMode,
-    /// The non-empty categories of the file that the filter does not report.
-    pub(super) uncovered_categories: Vec<String>,
-}
-
-/// Compare the channels of this run with the file, one channel at a time.
-///
-/// A saved `production` or `include-entry-exports` describes its channel
-/// completely, so the channel counts only when one side uses it. An issue-type
-/// filter counts only when the file holds a category that the filter does not
-/// report. Every other channel always stays, because the file records its name
-/// and not its value. A file with no record reads as a file saved without the
-/// channel, which keeps a production run inert on an old file.
+/// Compare the channels of this run with the file. The rules live in
+/// [`fallow_engine::baseline::compare_with_saved_baseline`]; the issue-type
+/// filters of this run decide which categories it reports.
 pub(super) fn compare_with_saved_baseline(
     content: &str,
     run: BaselineScopeReasons,
     filters: &IssueFilters,
-) -> BaselineComparison {
-    let saved_names = fallow_engine::baseline::saved_scope_reasons(content);
-    let saved_mode = BaselineMode::from_saved_names(&saved_names);
-    let run_mode = BaselineMode::from_reasons(run);
-    let uncovered_categories: Vec<String> = if run.contains(ScopeReason::IssueTypeFilter) {
-        fallow_engine::baseline::saved_finding_categories(content)
-            .into_iter()
-            .filter(|category| !filters.reports_baseline_category(category))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let reasons = run
-        .without(ScopeReason::Production)
-        .without(ScopeReason::IncludeEntryExports)
-        .insert_if(
-            saved_mode.production != run_mode.production,
-            ScopeReason::Production,
-        )
-        .insert_if(
-            saved_mode.include_entry_exports != run_mode.include_entry_exports,
-            ScopeReason::IncludeEntryExports,
-        );
-    let reasons = if uncovered_categories.is_empty() {
-        reasons.without(ScopeReason::IssueTypeFilter)
-    } else {
-        reasons
-    };
-    BaselineComparison {
-        reasons,
-        saved_mode,
-        uncovered_categories,
-    }
+) -> fallow_engine::baseline::SavedBaselineComparison {
+    fallow_engine::baseline::compare_with_saved_baseline(content, run, |category| {
+        filters.reports_baseline_category(category)
+    })
 }
 
 /// A baseline saved from a narrowed run holds only part of the findings. A

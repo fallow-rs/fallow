@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// The `baseline_staleness.format` value of a legacy baseline.
+pub const LEGACY_BASELINE_FORMAT: &str = "legacy";
+
+/// What a run learned when it loaded one baseline file, beyond the counts of
+/// [`BaselineStaleness`].
+#[derive(Clone, Copy, Debug)]
+pub struct LoadedBaselineFacts {
+    /// Which channels stop this run from judging the file.
+    pub scope_reasons: fallow_output::BaselineScopeReasons,
+    /// True when another command saved the file.
+    pub unrecognised_format: bool,
+    /// The known command that saved the file, when it is not the command that
+    /// read it.
+    pub saved_by: Option<BaselineKind>,
+    /// True when the file uses a legacy key form.
+    pub legacy_keys: bool,
+    /// Where the path of the file came from.
+    pub source: Option<fallow_output::BaselineSource>,
+}
+
 impl BaselineStaleness {
     /// Entries that matched no current finding on this run.
     #[must_use]
@@ -101,5 +121,27 @@ impl BaselineStaleness {
             scope_reasons,
             source: None,
         }
+    }
+
+    /// This run's view of a loaded baseline, for the JSON envelope, with the
+    /// facts of the load that the counts do not carry.
+    #[must_use]
+    pub fn to_loaded_envelope(
+        &self,
+        moved_entries: usize,
+        facts: LoadedBaselineFacts,
+    ) -> fallow_output::BaselineStaleness {
+        let mut envelope = self.to_envelope(
+            moved_entries,
+            facts.scope_reasons,
+            facts.unrecognised_format,
+        );
+        envelope.saved_by = facts
+            .saved_by
+            .filter(|_| facts.unrecognised_format)
+            .map(BaselineKind::as_str);
+        envelope.format = facts.legacy_keys.then_some(LEGACY_BASELINE_FORMAT);
+        envelope.source = facts.source;
+        envelope
     }
 }

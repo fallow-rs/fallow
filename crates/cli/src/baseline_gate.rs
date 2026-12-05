@@ -71,47 +71,20 @@ pub struct LoadedBaselineStaleness {
     pub source: Option<fallow_output::BaselineSource>,
 }
 
-/// Which channels narrowed the duplication comparison below the whole project.
-///
-/// Deliberately narrower than the dead-code equivalent. `dupes` saves and
-/// compares the baseline BEFORE `filter_dupes_report` runs, so `--workspace`,
-/// `--changed-workspaces`, `--diff-file` and the positional `[PATH]` scope
-/// narrow only the rendered report: the comparison, and a re-save, still cover
-/// the whole project and their staleness reading is honest. Only the two
-/// channels that narrow the analysis itself count here: a resolved changed-file
-/// set, which selects the focused analysis, and production mode, which drops
-/// test, story and dev files at discovery.
-///
-/// The changed-file set is reported as `changed-files`, because the flag is gone
-/// by this point. `change_scoped` derives from the returned set.
-pub fn duplication_comparison_scope_reasons(
-    config: &fallow_config::ResolvedConfig,
-    effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-) -> fallow_output::BaselineScopeReasons {
-    use fallow_output::ScopeReason;
-
-    fallow_output::BaselineScopeReasons::empty()
-        .insert_if(effective_changed_files.is_some(), ScopeReason::ChangedFiles)
-        .insert_if(config.production, ScopeReason::Production)
-}
-
-/// The `baseline_staleness.format` value of a legacy dead-code baseline.
-pub const LEGACY_BASELINE_FORMAT: &str = "legacy";
-
 impl LoadedBaselineStaleness {
     /// This run's view of the baseline, for the JSON envelope.
     #[must_use]
     pub fn to_envelope(&self, moved_entries: usize) -> fallow_output::BaselineStaleness {
-        let mut envelope =
-            self.staleness
-                .to_envelope(moved_entries, self.scope_reasons, self.unrecognised_format);
-        envelope.saved_by = self
-            .saved_by
-            .filter(|_| self.unrecognised_format)
-            .map(BaselineKind::as_str);
-        envelope.format = self.legacy_keys.then_some(LEGACY_BASELINE_FORMAT);
-        envelope.source = self.source;
-        envelope
+        self.staleness.to_loaded_envelope(
+            moved_entries,
+            fallow_engine::baseline::LoadedBaselineFacts {
+                scope_reasons: self.scope_reasons,
+                unrecognised_format: self.unrecognised_format,
+                saved_by: self.saved_by,
+                legacy_keys: self.legacy_keys,
+                source: self.source,
+            },
+        )
     }
 }
 

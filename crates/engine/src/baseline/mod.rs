@@ -121,6 +121,8 @@ macro_rules! with_baseline_fields {
     };
 }
 
+mod config_keys;
+mod dupes_load;
 mod finding_counts;
 mod install_state;
 
@@ -149,7 +151,16 @@ use legacy_key_builders::{
     baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,
     baseline_graph_keys, baseline_member_import_keys,
 };
+pub use staleness::{LEGACY_BASELINE_FORMAT, LoadedBaselineFacts};
 
+pub use config_keys::{
+    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
+    conflicting_audit_keys, effective_baseline,
+};
+pub use dupes_load::{
+    AppliedDuplicationBaseline, apply_duplication_baseline, duplication_comparison_scope_reasons,
+    filter_new_clone_groups,
+};
 pub use install_state::install_state_diagnostic;
 #[cfg(test)]
 pub(crate) use install_state::saved_node_modules_state;
@@ -157,7 +168,10 @@ pub use prune::{
     BaselinePrune, BaselinePruneRefusal, PrunedEntry, prune_dead_code_baseline,
     prune_dupes_baseline, prune_health_baseline,
 };
-pub use saved_scope::{saved_finding_categories, saved_scope_reasons};
+pub use saved_scope::{
+    SavedBaselineComparison, compare_with_saved_baseline, saved_finding_categories,
+    saved_scope_reasons,
+};
 
 #[path = "legacy_key_filter.rs"]
 mod legacy_key_filter;
@@ -1976,50 +1990,6 @@ fn consume_baseline_key(remaining: &mut FxHashMap<&str, usize>, key: &str) -> bo
         }
         _ => false,
     }
-}
-
-/// Filter a duplication report to only include clone groups not present in the baseline.
-///
-/// Baselines carrying `normalized_clone_fingerprints` compare on normalized
-/// content plus instance count. Older raw fingerprints and location keys remain
-/// supported as fallbacks.
-pub fn filter_new_clone_groups(
-    mut report: DuplicationReport,
-    baseline: &DuplicationBaselineData,
-    root: &Path,
-) -> DuplicationReport {
-    if !baseline.normalized_clone_fingerprints.is_empty() {
-        let fingerprints =
-            crate::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
-        let mut remaining: FxHashMap<&str, usize> = FxHashMap::default();
-        for key in &baseline.normalized_clone_fingerprints {
-            *remaining.entry(key.as_str()).or_insert(0) += 1;
-        }
-        report.clone_groups.retain(|group| {
-            let key = clone_group_fingerprint_key(group, &fingerprints);
-            !consume_baseline_key(&mut remaining, &key)
-        });
-    } else if baseline.clone_fingerprints.is_empty() {
-        let baseline_keys: FxHashSet<&str> =
-            baseline.clone_groups.iter().map(String::as_str).collect();
-        report.clone_groups.retain(|g| {
-            let key = clone_group_key(g, root);
-            !baseline_keys.contains(key.as_str())
-        });
-    } else {
-        let mut remaining: FxHashMap<&str, usize> = FxHashMap::default();
-        for key in &baseline.clone_fingerprints {
-            *remaining.entry(key.as_str()).or_insert(0) += 1;
-        }
-        report.clone_groups.retain(|group| {
-            let key = legacy_clone_group_fingerprint_key(group);
-            !consume_baseline_key(&mut remaining, &key)
-        });
-    }
-
-    crate::duplicates::refresh_scoped_report(&mut report, root);
-
-    report
 }
 
 /// Recompute duplication statistics after filtering (baseline or `--changed-since`).
