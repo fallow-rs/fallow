@@ -24,37 +24,37 @@
       "path_base": "fallow-workspace-root",
       "dependency_root": ".",
       "lockfile": "pnpm-lock.yaml",
-      "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-      "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+      "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+      "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
     }
   },
   "artifacts": {
-    "fallow_sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e",
-    "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230",
+    "fallow_sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0",
+    "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f",
     "source_runs": [
       {
         "mode": "baseline",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline.json",
-        "normalized_sha256": "879c863f1dab9949ab60ba9556e007ed9d0da17deec61654f6873ed860c48e48"
+        "normalized_sha256": "f1d4a941a2080c76ef0c57d6b9853742d95ebc70b1605d766ca2f65303226f9e"
       },
       {
         "mode": "baseline",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline-2.json",
-        "normalized_sha256": "879c863f1dab9949ab60ba9556e007ed9d0da17deec61654f6873ed860c48e48"
+        "normalized_sha256": "f1d4a941a2080c76ef0c57d6b9853742d95ebc70b1605d766ca2f65303226f9e"
       },
       {
         "mode": "refined",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-refined.json",
-        "normalized_sha256": "2f29e9ed22447d5e5ac6c3d266e70a63dc0776d971a58d0525a5bbaa4bcae1f0"
+        "normalized_sha256": "76f4e6d03ce9954678c2a549939211a3baa172333373e4e4bb9c0d97ba25e1cb"
       },
       {
         "mode": "refined",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-refined-2.json",
-        "normalized_sha256": "2f29e9ed22447d5e5ac6c3d266e70a63dc0776d971a58d0525a5bbaa4bcae1f0"
+        "normalized_sha256": "76f4e6d03ce9954678c2a549939211a3baa172333373e4e4bb9c0d97ba25e1cb"
       }
     ]
   },
