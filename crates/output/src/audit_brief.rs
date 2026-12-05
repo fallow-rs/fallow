@@ -515,7 +515,9 @@ pub struct ReviewBriefHeader<Verdict, Summary, Attribution> {
     pub version: ToolVersion,
     /// Audit verdict, informational only on the brief path.
     pub verdict: Verdict,
-    /// Number of changed files in the audit scope.
+    /// Number of changed files in the audit scope. When it is 0, the audit
+    /// runs no analysis and the output omits `dead_code`,
+    /// `duplication` and `complexity`.
     pub changed_files_count: u32,
     /// Base ref used to determine the changeset.
     pub base_ref: String,
@@ -567,7 +569,9 @@ pub struct ReviewBriefWireOutput<
     pub command: String,
     /// Audit verdict, informational only on the brief path.
     pub verdict: Verdict,
-    /// Number of changed files in the audit scope.
+    /// Number of changed files in the audit scope. When it is 0, the audit
+    /// runs no analysis and the output omits `dead_code`,
+    /// `duplication` and `complexity`.
     pub changed_files_count: u32,
     /// Base ref used to determine the changeset.
     pub base_ref: String,
@@ -611,13 +615,16 @@ pub struct ReviewBriefWireOutput<
     /// file is found or the file cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ownership: Option<crate::OwnershipFacts>,
-    /// Dead-code findings scoped to the audit changeset.
+    /// Dead-code findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is 0, because the audit then runs no analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<DeadCode>,
-    /// Duplication findings scoped to the audit changeset.
+    /// Duplication findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is 0, because the audit then runs no analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<Duplication>,
-    /// Complexity findings scoped to the audit changeset.
+    /// Complexity findings scoped to the audit changeset. Absent when
+    /// `changed_files_count` is 0, because the audit then runs no analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<Complexity>,
     /// Branching conservation across the changeset. Absent when no base

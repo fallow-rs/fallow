@@ -2196,7 +2196,10 @@ version: ToolVersion
 command: AuditCommand
 verdict: AuditVerdict
 /**
- * Number of changed files in the audit scope.
+ * Number of changed files in the audit scope. When it is 0, the audit
+ * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
+ * `duplication` and `complexity`. An absent section with a count above 0
+ * means that the matching `summary.*_skipped` field is true.
  */
 changed_files_count: number
 /**
@@ -2240,16 +2243,21 @@ gate_outcomes?: (GateOutcomes | null)
  */
 _meta?: (Meta | null)
 /**
- * Dead-code findings scoped to the audit changeset. Absent when no file
- * changed, or when `summary.dead_code_skipped` says the pass was skipped.
+ * Dead-code findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.dead_code_skipped` is true.
  */
 dead_code?: (CheckOutput | null)
 /**
- * Duplication findings scoped to the audit changeset.
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.duplication_skipped` is true.
  */
 duplication?: (CombinedDupesSection | null)
 /**
- * Complexity findings scoped to the audit changeset.
+ * Complexity findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
+ * Also absent when `summary.complexity_skipped` is true.
  */
 complexity?: (HealthReportSection | null)
 /**
@@ -20150,7 +20158,9 @@ version: ToolVersion
 command: string
 verdict: AuditVerdict
 /**
- * Number of changed files in the audit scope.
+ * Number of changed files in the audit scope. When it is 0, the audit
+ * runs no analysis and the output omits `dead_code`,
+ * `duplication` and `complexity`.
  */
 changed_files_count: number
 /**
@@ -20194,15 +20204,18 @@ routing: RoutingFacts
  */
 ownership?: (OwnershipFacts | null)
 /**
- * Dead-code findings scoped to the audit changeset.
+ * Dead-code findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
  */
 dead_code?: (CheckOutput | null)
 /**
- * Duplication findings scoped to the audit changeset.
+ * Duplication findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
  */
 duplication?: (DupesReportPayload | null)
 /**
- * Complexity findings scoped to the audit changeset.
+ * Complexity findings scoped to the audit changeset. Absent when
+ * `changed_files_count` is 0, because the audit then runs no analysis.
  */
 complexity?: (HealthReport | null)
 /**

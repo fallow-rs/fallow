@@ -174,3 +174,38 @@ fn boundary_import_specifier_text_names_the_resolved_path() {
         "`BoundaryViolation.import_specifier` must name the path form: {text}"
     );
 }
+
+/// An audit over a change set with no file omits every analysis section.
+/// Each section text and `changed_files_count` must give that rule, so a
+/// consumer does not read an absent section as a missing analysis.
+#[test]
+fn audit_section_texts_give_the_empty_change_set_rule() {
+    let document = committed_document();
+    let mut failures = Vec::new();
+    for envelope in ["AuditOutput", "ReviewBriefWireOutput"] {
+        for (section, skipped) in [
+            ("dead_code", "dead_code_skipped"),
+            ("duplication", "duplication_skipped"),
+            ("complexity", "complexity_skipped"),
+        ] {
+            let text = property_description(&document, envelope, section)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            // A review brief always runs every analysis, so only the audit
+            // envelope names the skip flags.
+            let names_skip = envelope == "ReviewBriefWireOutput" || text.contains(skipped);
+            if !text.contains("`changed_files_count` is 0") || !names_skip {
+                failures.push(format!("`{envelope}.{section}`: {text}"));
+            }
+        }
+        let count = property_description(&document, envelope, "changed_files_count")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !count.contains("omits `dead_code`, `duplication` and `complexity`") {
+            failures.push(format!("`{envelope}.changed_files_count`: {count}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
