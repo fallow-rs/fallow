@@ -1913,7 +1913,7 @@ impl DuplicationBaselineData {
     /// True when the baseline holds a key that older versions gave to every
     /// clone group whose code did not parse on its own. A re-save replaces it.
     #[must_use]
-    pub(crate) fn has_unparsed_collision_keys(&self) -> bool {
+    fn has_unparsed_collision_keys(&self) -> bool {
         self.normalized_clone_fingerprints
             .iter()
             .any(|key| crate::duplicates::is_unparsed_collision_key(key))
