@@ -1664,6 +1664,15 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     ) {
         return code;
     }
+    let _probes =
+        crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
+            root: opts.root,
+            // A trace view ends the run before the report.
+            next_steps: matches!(opts.output, OutputFormat::Json)
+                && crate::report::suggestions::suggestions_enabled()
+                && !opts.trace_opts.any_active(),
+            head: false,
+        });
     let result = match execute_check(opts) {
         Ok(r) => r,
         Err(code) => return code,
