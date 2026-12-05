@@ -106,7 +106,7 @@ fn write_entry_size(reusable_path: &Path, size: u64) {
 /// Read the `.size` sidecar. A missing, untrusted, oversized, or malformed
 /// sidecar reads as `None`. The value only ranks entries for eviction and is
 /// never used as a path.
-pub(super) fn read_entry_size(reusable_path: &Path) -> Option<u64> {
+fn read_entry_size(reusable_path: &Path) -> Option<u64> {
     read_trusted_sidecar(
         &reusable_worktree_size_path(reusable_path),
         MAX_SIZE_SIDECAR_BYTES,
