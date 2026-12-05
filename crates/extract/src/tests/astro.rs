@@ -673,3 +673,161 @@ fn astro_frontmatter_syntax_error_still_reports_parse_error() {
         "malformed frontmatter must still record a parse error"
     );
 }
+
+#[test]
+fn astro_self_closing_script_and_style_preserve_following_template_props_imports_and_complexity() {
+    let source = r#"---
+import Card from '../components/Card.astro';
+import { themeKey } from '../lib/theme';
+import { footerKey } from '../lib/footer';
+import { UnusedHelper } from '../lib/unused';
+
+interface Props {
+  heading: string;
+  unusedProp?: string;
+}
+
+const { heading, unusedProp } = Astro.props;
+---
+<script is:inline src="/vendor/early.js" />
+<script is:inline define:vars={{ themeKey }} />
+<script src="../scripts/entry.ts" />
+<style is:inline />
+<main>
+  <Card label={heading} />
+</main>
+<style>.card { color: red; }</style>
+<script>
+  import type { CopyPhase } from '../lib/copy';
+  function handleCopy(flag: CopyPhase) {
+    if (flag) return 1;
+    return 0;
+  }
+</script>
+<script is:inline define:vars={{ footerKey }} />
+"#;
+
+    let info = parse_source_to_module(FileId(0), Path::new("Page.astro"), source, 0, true);
+
+    assert!(
+        !info.unused_import_bindings.contains(&"Card".to_string()),
+        "rendered component after self-closing script must be credited: {:?}",
+        info.unused_import_bindings
+    );
+    assert!(
+        !info
+            .unused_import_bindings
+            .contains(&"themeKey".to_string()),
+        "define:vars expression on self-closing script must credit binding: {:?}",
+        info.unused_import_bindings
+    );
+    assert!(
+        !info
+            .unused_import_bindings
+            .contains(&"footerKey".to_string()),
+        "trailing self-closing script with no later closing tag must credit define:vars binding: {:?}",
+        info.unused_import_bindings
+    );
+    assert!(
+        info.unused_import_bindings
+            .contains(&"UnusedHelper".to_string()),
+        "genuinely unused frontmatter import must stay flagged: {:?}",
+        info.unused_import_bindings
+    );
+
+    let contracts = info
+        .component_contracts
+        .as_deref()
+        .expect("Astro component contracts");
+    let prop_used = |name: &str| {
+        contracts
+            .declarations
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("missing prop {name}"))
+            .is_used
+    };
+    assert!(
+        prop_used("heading"),
+        "prop rendered after self-closing script must be marked used"
+    );
+    assert!(
+        !prop_used("unusedProp"),
+        "genuinely unused prop must remain marked unused"
+    );
+
+    let import_sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+    assert!(
+        import_sources.contains(&"../scripts/entry.ts"),
+        "self-closing processed script src must be extracted: {import_sources:?}"
+    );
+    assert!(
+        import_sources.contains(&"../lib/copy"),
+        "following paired inline <script> import must not be swallowed: {import_sources:?}"
+    );
+
+    assert!(
+        info.complexity.iter().any(|fc| fc.name == "handleCopy"),
+        "following paired inline <script> complexity must still be scored: {:?}",
+        info.complexity
+    );
+
+    let template_regions = crate::astro::extract_astro_template_regions(source);
+    let template_bodies: Vec<&str> = template_regions.iter().map(|r| r.body.as_str()).collect();
+    assert!(
+        template_bodies
+            .iter()
+            .any(|body| body.contains("<Card label={heading} />")),
+        "template markup after self-closing script must remain in template regions: {template_bodies:?}"
+    );
+
+    let styles = crate::astro::extract_astro_style_regions(source);
+    assert_eq!(styles.len(), 1);
+    assert_eq!(styles[0].body, ".card { color: red; }");
+}
+
+#[test]
+fn astro_self_closing_script_or_style_named_components_remain_unmasked() {
+    let source = r"---
+import * as script from '../components/script-ns';
+import * as style from '../components/style-ns';
+import Script from '../components/Script.astro';
+import Style from '../components/Style.astro';
+import { UnusedHelper } from '../lib/unused';
+---
+<script.Card />
+<style.Badge />
+<Script />
+<Style />
+";
+
+    let info = parse_source_to_module(FileId(0), Path::new("Components.astro"), source, 0, false);
+
+    for binding in ["script", "style", "Script", "Style"] {
+        assert!(
+            !info.unused_import_bindings.contains(&binding.to_string()),
+            "component tag for {binding} must not be masked as native script/style: {:?}",
+            info.unused_import_bindings
+        );
+    }
+    assert!(
+        info.unused_import_bindings
+            .contains(&"UnusedHelper".to_string()),
+        "genuinely unused import must stay flagged: {:?}",
+        info.unused_import_bindings
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|a| a.object == "script" && a.member == "Card"),
+        "namespace member access on <script.Card /> must be recorded: {:?}",
+        info.member_accesses
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|a| a.object == "style" && a.member == "Badge"),
+        "namespace member access on <style.Badge /> must be recorded: {:?}",
+        info.member_accesses
+    );
+}
