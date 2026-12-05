@@ -35,22 +35,21 @@ use super::{
     type_aware_config,
 };
 
-/// Error code of [`run_audit`] when the project config sets an `audit`
-/// baseline key, which the typed audit cannot apply. Callers that can run
-/// `fallow audit` instead, such as the MCP `audit` tool, fall back on it.
-pub const AUDIT_CONFIG_BASELINE_UNSUPPORTED: &str = "FALLOW_AUDIT_BASELINE_UNSUPPORTED";
-
 /// Run changed-code audit through typed programmatic runners.
 ///
 /// The audit itself is [`crate::audit_run::run`], the same implementation as
 /// `fallow audit`. This function supplies the typed runners and builds the
 /// programmatic output.
 ///
+/// The head pass applies the baselines that the config names: the
+/// `baselines` keys, then the `audit.*Baseline` keys, as `fallow audit` does.
+/// `AnalysisOptions::no_baseline` turns them off. The base pass applies none.
+///
 /// # Errors
 ///
 /// Returns a structured error for invalid options, base-ref discovery failures,
-/// unsupported CLI-only audit surfaces (including the baseline keys of the
-/// `audit` config section, see [`AUDIT_CONFIG_BASELINE_UNSUPPORTED`]), or
+/// unsupported CLI-only audit surfaces, a baseline file that a config key
+/// names and that does not exist (see [`super::CONFIG_BASELINE_MISSING`]), or
 /// analysis failures. When the environment, `audit.typeAware` or
 /// `typeAware.enabled` turns on type-aware analysis that the options leave
 /// off, it returns [`super::TYPE_AWARE_CONFIG_UNSUPPORTED`].
@@ -79,15 +78,7 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
         ));
     }
 
-    reject_config_baselines(&config.audit, options)?;
-    super::config_baselines::reject_config_baselines(
-        &run.config().baselines,
-        super::config_baselines::BaselineReaders {
-            dead_code: options.dead_code != Some(false),
-            health: options.health != Some(false),
-            dupes: options.duplication != Some(false),
-        },
-    )?;
+    load_audit_baselines(&resolved, &run, options)?;
     type_aware_config::reject_config_type_aware(
         &options.analysis.type_aware,
         &run,
@@ -394,44 +385,26 @@ fn annotate_audit_duplication(
     comparison.dupe_regions.annotate_payload(report);
 }
 
-/// The typed audit cannot apply the health and duplication baselines of the
-/// `audit` config section. Fail instead of ignoring them: an ignored baseline
-/// reports suppressed findings again and can fail the gate. The MCP `audit`
-/// tool reads this code and runs the CLI, which applies the baselines. The
-/// baseline of a skipped domain has no effect, as in `fallow audit`.
-fn reject_config_baselines(
-    config: &fallow_config::AuditConfig,
+/// Record the baselines of the head pass: the `baselines` keys, then the
+/// `audit.*Baseline` keys, for each domain that runs.
+fn load_audit_baselines(
+    resolved: &ProgrammaticAnalysisContext,
+    run: &ResolvedRun,
     options: &AuditOptions,
 ) -> ProgrammaticResult<()> {
-    let keys = [
-        (
-            "audit.deadCodeBaseline",
-            &config.dead_code_baseline,
-            options.dead_code,
-        ),
-        (
-            "audit.healthBaseline",
-            &config.health_baseline,
-            options.health,
-        ),
-        (
-            "audit.dupesBaseline",
-            &config.dupes_baseline,
-            options.duplication,
-        ),
-    ];
-    let Some((key, _, _)) = keys
-        .iter()
-        .find(|(_, value, runs)| value.is_some() && *runs != Some(false))
-    else {
-        return Ok(());
-    };
-    Err(ProgrammaticError::new(
-        format!("programmatic audit does not yet support the `{key}` config key; use the CLI path"),
-        2,
+    super::config_baselines::load_run_baselines(
+        resolved,
+        run.config(),
+        super::config_baselines::BaselineLoad {
+            readers: super::config_baselines::BaselineReaders {
+                dead_code: options.dead_code != Some(false),
+                health: options.health != Some(false),
+                dupes: options.duplication != Some(false),
+            },
+            explicit_dead_code: None,
+            audit_keys: true,
+        },
     )
-    .with_code(AUDIT_CONFIG_BASELINE_UNSUPPORTED)
-    .with_context(*key))
 }
 
 fn validate_audit_api_options(options: &AuditOptions) -> ProgrammaticResult<()> {
@@ -660,9 +633,7 @@ fn run_audit_subanalyses_in_context(
     if !(dead_code && health && duplication) {
         return Ok(AuditSubanalyses {
             dead_code: dead_code
-                .then(|| {
-                    run_dead_code_in_context(&subanalysis_options.dead_code, None, resolved, run)
-                })
+                .then(|| run_dead_code_in_context(&subanalysis_options.dead_code, resolved, run))
                 .transpose()?,
             duplication: duplication
                 .then(|| {
@@ -698,7 +669,6 @@ fn run_audit_subanalyses_in_context(
     Ok(AuditSubanalyses {
         dead_code: Some(run_dead_code_in_context(
             &subanalysis_options.dead_code,
-            None,
             resolved,
             run,
         )?),
@@ -834,6 +804,7 @@ fn run_dead_code_and_duplication_with_project_artifacts(
         super::duplication::DuplicationRunReport {
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
+            focused_on_changed_files: input.changed_files.is_some(),
         },
         // Audit attributes clone groups against its own changed files.
         &ChangeScope::default(),

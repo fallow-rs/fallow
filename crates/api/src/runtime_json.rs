@@ -70,7 +70,10 @@ pub fn serialize_combined_programmatic_json(
                 root: &dead_code.root,
                 elapsed: Duration::from_millis(dead_code.output.elapsed_ms.0),
                 config_fixable: dead_code.config_fixable,
-                extras: crate::CheckJsonExtraOutputs::default(),
+                extras: crate::CheckJsonExtraOutputs {
+                    baseline_staleness: dead_code.output.baseline_staleness,
+                    ..crate::CheckJsonExtraOutputs::default()
+                },
             }),
         dupes: duplication
             .as_ref()
@@ -85,6 +88,17 @@ pub fn serialize_combined_programmatic_json(
         next_steps,
         telemetry_analysis_run_id: telemetry_analysis_run_id.as_deref(),
         skipped,
+    })
+    .and_then(|mut envelope| {
+        if let Some(section) = envelope.get_mut("dupes") {
+            insert_baseline_staleness(
+                section,
+                duplication
+                    .as_ref()
+                    .and_then(|run| run.output.baseline_staleness.as_ref()),
+            )?;
+        }
+        Ok(envelope)
     })
     .map_err(|err| {
         ProgrammaticError::new(format!("failed to serialize combined report: {err}"), 2)
@@ -246,7 +260,10 @@ fn serialize_audit_dead_code(
         root: &output.root,
         elapsed: Duration::from_millis(output.output.elapsed_ms.0),
         config_fixable: output.config_fixable,
-        extras: crate::CheckJsonExtraOutputs::default(),
+        extras: crate::CheckJsonExtraOutputs {
+            baseline_staleness: output.output.baseline_staleness,
+            ..crate::CheckJsonExtraOutputs::default()
+        },
         workspace_diagnostics: output.output.workspace_diagnostics.clone(),
     })
     .map_err(|err| {
@@ -290,7 +307,32 @@ fn serialize_audit_duplication(
     {
         annotate_audit_duplication_json(&mut json, output, &base.dupes);
     }
+    insert_baseline_staleness(&mut json, output.output.baseline_staleness.as_ref()).map_err(
+        |err| {
+            ProgrammaticError::new(format!("failed to serialize audit duplication: {err}"), 2)
+                .with_code("FALLOW_SERIALIZE_AUDIT_DUPLICATION")
+                .with_context("audit.duplication")
+        },
+    )?;
     Ok(json)
+}
+
+/// Publish the view of a loaded duplication baseline at the root of a
+/// `dupes` section, where the standalone `dupes` envelope carries the same
+/// key. The section payload is the report alone, so the key is inserted into
+/// the serialized value, as the CLI does.
+fn insert_baseline_staleness(
+    section: &mut serde_json::Value,
+    staleness: Option<&fallow_output::BaselineStaleness>,
+) -> Result<(), serde_json::Error> {
+    let (Some(staleness), Some(object)) = (staleness, section.as_object_mut()) else {
+        return Ok(());
+    };
+    object.insert(
+        "baseline_staleness".into(),
+        serde_json::to_value(staleness)?,
+    );
+    Ok(())
 }
 
 fn serialize_audit_complexity(

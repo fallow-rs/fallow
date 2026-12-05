@@ -363,6 +363,7 @@ pub(super) fn audit_options_from_params(
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
             type_aware: typed_type_aware(params.type_aware),
+            no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
         base: non_empty_string(params.base.as_deref()),
@@ -940,17 +941,22 @@ mod tests {
         assert_eq!(overridden["verdict"], "pass", "{overridden}");
     }
 
-    /// The typed route cannot apply a baseline from the `audit` config
-    /// section, so the tool runs the CLI, which can. The binary here does not
-    /// exist, so the CLI spawn error proves that the fallback ran.
+    /// The typed route applies a baseline from the `audit` config section to
+    /// the head pass, as `fallow audit` does, so the tool needs no CLI.
+    /// `no_baseline` turns the key off.
     #[tokio::test]
-    async fn config_baseline_falls_back_to_the_cli() {
+    async fn config_baseline_stays_on_the_typed_route() {
         let project = audit_fixture();
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"audit":{"healthBaseline":"health-baseline.json"}}"#,
+            r#"{"audit":{"deadCodeBaseline":"dead-code-baseline.json"}}"#,
         )
         .expect("write config baseline");
+        std::fs::write(
+            project.path().join("dead-code-baseline.json"),
+            r#"{"unused_files":["src/feature.ts"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        )
+        .expect("write baseline");
         let params = AuditParams {
             root: Some(project.path().display().to_string()),
             base: Some("HEAD".to_string()),
@@ -958,20 +964,37 @@ mod tests {
             ..AuditParams::default()
         };
         assert!(!requires_cli_fallback(&params));
-        assert_eq!(run_audit_api_value(&params), Ok(None));
+        let audit = run_audit_api_value(&params)
+            .expect("typed audit")
+            .expect("the typed route answers");
+        let dead_code = &audit["dead_code"];
+        assert_eq!(
+            dead_code["unused_files"].as_array().map(Vec::len),
+            Some(0),
+            "{audit}"
+        );
+        assert_eq!(
+            dead_code["baseline_staleness"]["source"], "audit_config",
+            "{audit}"
+        );
 
-        let err = run_audit("missing-fallow-binary-for-fallback", params)
-            .await
-            .expect_err("the CLI fallback cannot start");
-        assert!(
-            err.message
-                .contains("Failed to execute fallow binary 'missing-fallow-binary-for-fallback'"),
-            "{err:?}"
+        let unfiltered = run_audit_api_value(&AuditParams {
+            no_baseline: Some(true),
+            ..params
+        })
+        .expect("typed audit")
+        .expect("the typed route answers");
+        assert_eq!(
+            unfiltered["dead_code"]["unused_files"]
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "{unfiltered}"
         );
     }
 
-    /// Only the config-baseline code takes the CLI: another typed error, such
-    /// as an unknown base ref, stays a structured error of the typed route.
+    /// A typed error, such as an unknown base ref, stays a structured error of
+    /// the typed route.
     /// The binary does not exist, so a fallback would fail to start instead.
     #[tokio::test]
     async fn other_typed_errors_do_not_fall_back_to_the_cli() {

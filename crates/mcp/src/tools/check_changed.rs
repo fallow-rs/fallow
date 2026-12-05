@@ -135,6 +135,7 @@ pub(super) fn check_changed_options_from_params(
             changed_since: Some(params.since.clone()),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
+            no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
         filters: DeadCodeFilters::default(),

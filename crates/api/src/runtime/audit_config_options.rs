@@ -28,7 +28,7 @@ pub(super) fn options_with_audit_config(
         dupes: _,
         css,
         css_deep,
-        // `reject_config_baselines` refuses these keys.
+        // `config_baselines::load_run_baselines` reads these keys.
         dead_code_baseline: _,
         health_baseline: _,
         dupes_baseline: _,

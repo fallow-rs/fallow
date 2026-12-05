@@ -51,6 +51,11 @@ pub struct ProgrammaticAnalysisContext {
     pub(crate) change_scope_owner: ChangeScopeOwner,
     /// The caller turned `workspaces.changedSince` off for this call.
     pub(crate) no_package_baselines: bool,
+    /// The caller turned the `baselines` config section off for this call.
+    pub(crate) no_baseline: bool,
+    /// The baseline file of each analysis of the call, recorded once by the
+    /// entry point of the run.
+    pub(crate) baselines: OnceLock<crate::runtime::RunBaselines>,
     /// The package map as the call's first analysis resolved it. Later
     /// analyses of the call reuse it, and its outcome is the call's
     /// `package-baselines` request outcome.
@@ -106,6 +111,8 @@ pub fn resolve_programmatic_analysis_context(
         changed_since_files,
         change_scope_owner: ChangeScopeOwner::Run,
         no_package_baselines: options.no_package_baselines,
+        no_baseline: options.no_baseline,
+        baselines: OnceLock::new(),
         package_baselines: PackageBaselineCache::new(),
         changed_since_analyzed: Mutex::new(None),
         workspace: options.workspace.clone(),
@@ -177,6 +184,16 @@ impl ProgrammaticAnalysisContext {
     /// Run work inside the per-call Rayon pool.
     pub fn install<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
         self.pool.install(f)
+    }
+
+    /// The baseline file of `kind` that this call applies, if any.
+    pub(crate) fn baseline(
+        &self,
+        kind: fallow_engine::baseline::BaselineKind,
+    ) -> Option<&fallow_engine::baseline::EffectiveBaseline> {
+        self.baselines
+            .get()
+            .and_then(|baselines| baselines.get(kind))
     }
 
     /// Resolved analysis root.

@@ -224,12 +224,11 @@ pub use output_contracts::{
     SimilarCodeOutput, TraceOutput, WorkspacesOutput,
 };
 pub use runtime::{
-    AUDIT_CONFIG_BASELINE_UNSUPPORTED, ArchitectureOutput, ArchitectureProgrammaticOutput,
-    AuditProgrammaticKeySnapshot, AuditProgrammaticOutput, BoundaryViolationsOutput,
-    BoundaryViolationsProgrammaticOutput, CircularDependenciesOutput,
-    CircularDependenciesProgrammaticOutput, CombinedProgrammaticOutput, DeadCodeOutput,
-    DeadCodeProgrammaticOutput, DecisionSurfaceProgrammaticOutput, DuplicationOutput,
-    DuplicationProgrammaticOutput, EngineHealthRunner, FeatureFlagsOutput,
+    ArchitectureOutput, ArchitectureProgrammaticOutput, AuditProgrammaticKeySnapshot,
+    AuditProgrammaticOutput, BoundaryViolationsOutput, BoundaryViolationsProgrammaticOutput,
+    CircularDependenciesOutput, CircularDependenciesProgrammaticOutput, CombinedProgrammaticOutput,
+    DeadCodeOutput, DeadCodeProgrammaticOutput, DecisionSurfaceProgrammaticOutput,
+    DuplicationOutput, DuplicationProgrammaticOutput, EngineHealthRunner, FeatureFlagsOutput,
     FeatureFlagsProgrammaticOutput, HealthJsonReportInput, HealthProgrammaticOutput,
     ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts, ProgrammaticHealthRun,
     ProgrammaticHealthRunner, TraceClassMemberOutput, TraceCloneBenchmarkResult, TraceCloneOutput,
@@ -247,7 +246,7 @@ pub use runtime::{
     run_trace_import_path, select_similar_code_candidate_snapshot, serialize_health_report_json,
 };
 pub use runtime::{
-    CONFIG_BASELINE_UNSUPPORTED, TYPE_AWARE_CONFIG_UNSUPPORTED, layers_turn_on_type_aware,
+    CONFIG_BASELINE_MISSING, TYPE_AWARE_CONFIG_UNSUPPORTED, layers_turn_on_type_aware,
 };
 pub use runtime::{MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run};
 pub use runtime_json::{
@@ -421,6 +420,10 @@ pub struct AnalysisOptions {
     /// as `--no-package-baselines` does on the CLI. Every workspace package is
     /// then analyzed in full scope.
     pub no_package_baselines: bool,
+    /// Ignore the `baselines` config section for this call, as
+    /// `--no-baseline` does on the CLI. The analyses then report every
+    /// finding that a configured baseline file would hide.
+    pub no_baseline: bool,
     /// Restrict analysis to the named workspace packages.
     pub workspace: Option<Vec<String>>,
     /// Restrict analysis to workspaces changed since the given git reference.

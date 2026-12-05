@@ -93,12 +93,17 @@ pub fn run_combined(options: &CombinedOptions) -> ProgrammaticResult<CombinedPro
             resolve()?
         };
         let options = &options_with_run_plan(options, &run);
-        super::config_baselines::reject_config_baselines(
-            &run.config().baselines,
-            super::config_baselines::BaselineReaders {
-                dead_code: options.dead_code,
-                health: options.health,
-                dupes: options.duplication,
+        super::config_baselines::load_run_baselines(
+            &resolved,
+            run.config(),
+            super::config_baselines::BaselineLoad {
+                readers: super::config_baselines::BaselineReaders {
+                    dead_code: options.dead_code,
+                    health: options.health,
+                    dupes: options.duplication,
+                },
+                explicit_dead_code: None,
+                audit_keys: false,
             },
         )?;
         let production_modes = run.production_modes();
@@ -386,6 +391,7 @@ fn run_combined_with_project_artifacts(
         super::duplication::DuplicationRunReport {
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
+            focused_on_changed_files: changed_files.is_some(),
         },
         section_start,
     )?;
@@ -578,9 +584,7 @@ fn run_combined_sections_isolated(
     Ok(CombinedSectionRun {
         dead_code: options
             .dead_code
-            .then(|| {
-                super::dead_code::run_dead_code_in_context(&prepared.dead_code, None, resolved, run)
-            })
+            .then(|| super::dead_code::run_dead_code_in_context(&prepared.dead_code, resolved, run))
             .transpose()?,
         duplication: options
             .duplication

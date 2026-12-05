@@ -226,6 +226,7 @@ pub(super) fn dead_code_options_from_params(
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
             type_aware: typed_type_aware(params.type_aware),
+            no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
         filters: filters_from_params(params)?,
@@ -925,12 +926,12 @@ mod tests {
     }
 
     /// `baselines.deadCode` makes `fallow dead-code` hide the findings of
-    /// that file. The typed route does not apply it, so the tool runs the CLI
-    /// for every family.
+    /// that file. The typed route applies it too for every family, so the
+    /// tool needs no CLI.
     #[tokio::test]
-    async fn config_dead_code_baseline_falls_back_to_the_cli() {
+    async fn config_dead_code_baseline_stays_on_the_typed_route() {
         use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, baselines_config_project,
+            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
         };
         let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
 
@@ -941,7 +942,8 @@ mod tests {
                 no_cache: Some(true),
                 ..AnalyzeParams::default()
             };
-            assert_cli_fallback_ran(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            let json = typed_result_json(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
         }
     }
 }

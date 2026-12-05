@@ -155,7 +155,7 @@ pub use staleness::{LEGACY_BASELINE_FORMAT, LoadedBaselineFacts};
 
 pub use config_keys::{
     BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
-    conflicting_audit_keys, effective_baseline,
+    configured_baseline_key, conflicting_audit_keys, effective_baseline,
 };
 pub use dupes_load::{
     AppliedDuplicationBaseline, apply_duplication_baseline, duplication_comparison_scope_reasons,

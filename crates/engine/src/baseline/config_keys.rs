@@ -99,6 +99,16 @@ pub fn configured_baseline(
     config_value(kind, keys).map(|(value, _, _)| resolve_against_root(root, value))
 }
 
+/// The config key that names the baseline of `kind`, for example
+/// `baselines.deadCode`, or `None` when no key of `keys` names one.
+#[must_use]
+pub fn configured_baseline_key(
+    kind: BaselineKind,
+    keys: BaselineConfigKeys<'_>,
+) -> Option<&'static str> {
+    config_value(kind, keys).map(|(_, key, _)| key)
+}
+
 fn config_value(
     kind: BaselineKind,
     keys: BaselineConfigKeys<'_>,

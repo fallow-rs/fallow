@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fallow_api::{
-    AUDIT_CONFIG_BASELINE_UNSUPPORTED, AnalysisOptions, AuditGate, AuditOptions, run_audit,
+    AnalysisOptions, AuditGate, AuditOptions, CONFIG_BASELINE_MISSING, run_audit,
     serialize_audit_programmatic_json,
 };
 use serde_json::Value;
@@ -215,14 +215,14 @@ fn config_baseline_does_not_fail_an_empty_changeset() {
 }
 
 #[test]
-fn config_baselines_fail_with_a_stable_code() {
+fn a_missing_config_baseline_fails_with_its_key() {
     for key in ["deadCodeBaseline", "healthBaseline", "dupesBaseline"] {
         let (_dir, root) =
             inherited_finding_repository(&format!(r#"{{"{key}": "baseline.json"}}"#));
-        let err = run_audit(&options(&root, "HEAD~1")).expect_err("a config baseline must fail");
+        let err = run_audit(&options(&root, "HEAD~1")).expect_err("a missing file must fail");
         assert_eq!(
             err.code.as_deref(),
-            Some(AUDIT_CONFIG_BASELINE_UNSUPPORTED),
+            Some(CONFIG_BASELINE_MISSING),
             "{key}: {err:?}"
         );
         assert_eq!(
@@ -232,4 +232,32 @@ fn config_baselines_fail_with_a_stable_code() {
         );
         assert_eq!(err.exit_code, 2, "{err:?}");
     }
+}
+
+/// The head pass applies `audit.deadCodeBaseline`, as `fallow audit` does.
+#[test]
+fn an_audit_baseline_key_hides_its_findings() {
+    let (_dir, root) =
+        inherited_finding_repository(r#"{"deadCodeBaseline": "dead-code-baseline.json"}"#);
+    let unused_files =
+        |report: &Value| report["dead_code"]["unused_files"].as_array().map(Vec::len);
+    write(
+        &root,
+        "dead-code-baseline.json",
+        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    );
+    let unfiltered = audit(&options(&root, "HEAD~1"));
+    assert_eq!(unused_files(&unfiltered), Some(1), "{unfiltered:#}");
+
+    write(
+        &root,
+        "dead-code-baseline.json",
+        r#"{"unused_files":["src/orphan.js"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    );
+    let report = audit(&options(&root, "HEAD~1"));
+    assert_eq!(unused_files(&report), Some(0), "{report:#}");
+    assert_eq!(
+        report["dead_code"]["baseline_staleness"]["source"], "audit_config",
+        "{report:#}"
+    );
 }

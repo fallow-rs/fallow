@@ -31,6 +31,8 @@ export interface TypeAwareOptions {
 export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
+  /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
+  noBaseline?: boolean;
   unusedFiles?: boolean;
   unusedExports?: boolean;
   unusedDeps?: boolean;
@@ -63,6 +65,8 @@ export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
 export interface ArchitectureOptions extends AnalysisOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
+  /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
+  noBaseline?: boolean;
   /** Report only import cycles: circular dependencies, re-export cycles and package cycles. */
   cycles?: boolean;
   /** Report only boundary violations, boundary coverage and forbidden calls. */
@@ -77,6 +81,8 @@ export type DuplicationMode = 'strict' | 'mild' | 'weak' | 'semantic';
 export interface DuplicationOptions extends AnalysisOptions {
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
+  /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
+  noBaseline?: boolean;
   mode?: DuplicationMode;
   near?: boolean;
   minTokens?: number;
@@ -130,6 +136,8 @@ export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized' | 'hash';
 export type TargetEffort = 'low' | 'medium' | 'high';
 
 export interface ComplexityOptions extends TypeAwareAnalysisOptions {
+  /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
+  noBaseline?: boolean;
   maxCyclomatic?: number;
   maxCognitive?: number;
   maxCrap?: number;
