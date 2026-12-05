@@ -2257,22 +2257,14 @@ fn audit_base_worktree_reuses_current_node_modules_context() {
 #[cfg(unix)]
 #[test]
 fn audit_base_worktree_uses_no_checkout_engine_materializer() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let temp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(temp.path(), "repo-no-checkout");
     let sentinel = temp.path().join("post-checkout-ran");
     let hook = repo.join(".git/hooks/post-checkout");
-    fs::write(
+    crate::stub_executable::write_stub_executable(
         &hook,
-        format!("#!/bin/sh\nprintf ran > '{}'\n", sentinel.display()),
-    )
-    .expect("post-checkout hook should be written");
-    let mut permissions = fs::metadata(&hook)
-        .expect("hook metadata should be readable")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&hook, permissions).expect("hook should be executable");
+        &format!("#!/bin/sh\nprintf ran > '{}'\n", sentinel.display()),
+    );
 
     let worktree =
         BaseWorktree::create(&repo, "HEAD", None, &[]).expect("base worktree should be created");

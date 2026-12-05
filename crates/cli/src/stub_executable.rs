@@ -9,8 +9,8 @@
 //!
 //! [`write_stub_executable`] writes the file in a short-lived `sh` child. The
 //! test process never opens the file for writing, so no fork of the test
-//! process can hold the file busy. The `sh` child does not fork while the
-//! file is open, and it exits before the function returns.
+//! process can hold the file busy. Only `cat` holds the file open for
+//! writing, `cat` does not fork, and it exits before the function returns.
 
 use std::io::Write;
 use std::path::Path;
@@ -26,19 +26,26 @@ pub fn write_stub_executable(path: &Path, content: &str) {
         .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
         .arg(path)
         .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("start sh to write the stub executable");
     let mut stdin = child.stdin.take().expect("stdin of the writer process");
-    stdin
-        .write_all(content.as_bytes())
-        .expect("send the stub content to the writer process");
+    // A writer that exits early closes the pipe. Its exit status and stderr
+    // name the cause, so the write error is reported only after them.
+    let sent = stdin.write_all(content.as_bytes());
     drop(stdin);
-    let status = child.wait().expect("wait for the writer process");
+    let output = child
+        .wait_with_output()
+        .expect("wait for the writer process");
     assert!(
-        status.success(),
-        "the writer process failed for {}: {status}",
-        path.display()
+        output.status.success(),
+        "the writer process failed for {}: {}: {}",
+        path.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
     );
+    sent.expect("send the stub content to the writer process");
 }
 
 #[cfg(test)]
@@ -48,9 +55,9 @@ mod tests {
 
     use super::write_stub_executable;
 
-    /// Several threads write a script and run it at once. Each fork of one
-    /// thread can hold the script of another thread open for writing. With a
-    /// write in the test process, Linux rejects some of the runs.
+    /// Several threads write a script and run it at once, so each write meets
+    /// forks of other threads. On Linux, a write that a fork can inherit makes
+    /// some runs fail with "Text file busy".
     #[test]
     fn a_stub_written_next_to_parallel_forks_runs() {
         const THREADS: usize = 8;
@@ -94,5 +101,16 @@ mod tests {
         assert_eq!(mode & 0o777, 0o755);
         let out = Command::new(&script).arg("hello").output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\n");
+    }
+
+    /// The content is larger than a pipe buffer, so the send fails with a
+    /// broken pipe after the writer exits. The panic still names the path and
+    /// the exit status of the writer.
+    #[test]
+    #[should_panic(expected = "the writer process failed for")]
+    fn a_failed_write_names_the_writer_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let content = format!("#!/bin/sh\n{}", "#\n".repeat(1 << 17));
+        write_stub_executable(&tmp.path().join("missing/stub.sh"), &content);
     }
 }
