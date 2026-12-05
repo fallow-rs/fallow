@@ -36,7 +36,9 @@ use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
 use super::tsconfig_scope::tsconfig_applies_to_file;
 use super::types::{DenoImportMapEntry, ResolveContext, ResolveResult};
-use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
+use super::url_suffix::{
+    is_package_installed, resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix,
+};
 use super::workspace_alias::{
     resolve_failed_bare_package_specifier, try_aliased_workspace_package_fallback,
 };
@@ -1599,7 +1601,12 @@ fn resolve_failed_regular_specifier(
         return result;
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
-        return ResolveResult::Unresolvable(specifier.to_string());
+        return resolve_failed_css_style_subpath(
+            ctx,
+            from_file,
+            specifier,
+            matches_tsconfig_path_alias,
+        );
     }
     if is_bare && let Some(base) = strip_bare_query(specifier) {
         return resolve_failed_bare_query_specifier(
@@ -1621,6 +1628,46 @@ fn resolve_failed_regular_specifier(
         );
     }
     ResolveResult::Unresolvable(specifier.to_string())
+}
+
+/// Classify a bare stylesheet subpath in a plain `.css` file after both
+/// `node_modules` and `./<specifier>` lookups missed.
+///
+/// CSS `@import "components/missing.css"` keeps its bare form during extraction
+/// so package subpaths (`tailwindcss/theme.css`) can try `node_modules` first.
+/// Undeclared names and installed packages with a missing subpath stay
+/// unresolved; workspace packages and uninstalled declared dependencies resolve
+/// like other bare package specifiers.
+fn resolve_failed_css_style_subpath(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    matches_tsconfig_path_alias: bool,
+) -> ResolveResult {
+    if !is_valid_package_name(specifier) {
+        return ResolveResult::Unresolvable(specifier.to_string());
+    }
+    match resolve_failed_bare_package_specifier(
+        ctx,
+        from_file,
+        specifier,
+        true,
+        matches_tsconfig_path_alias,
+    ) {
+        ResolveResult::NpmPackage(package_name)
+            if !ctx.resolver.options().yarn_pnp
+                && ctx
+                    .package_manifests
+                    .declares_dependency(from_file, &package_name)
+                && !is_package_installed(from_file, &package_name) =>
+        {
+            ResolveResult::NpmPackage(package_name)
+        }
+        ResolveResult::NpmPackage(_) | ResolveResult::CommonJsNpmPackage(_) => {
+            ResolveResult::Unresolvable(specifier.to_string())
+        }
+        resolved => resolved,
+    }
 }
 
 fn try_failed_primary_fallbacks(

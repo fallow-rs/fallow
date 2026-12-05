@@ -65,6 +65,18 @@ impl PackageManifests {
             .map(|position| &self.list[position])
             .max_by_key(|manifest| manifest.root.components().count())
     }
+
+    /// Whether any manifest whose `root` or `canonical_root` holds `from_file`
+    /// declares `package_name` as a dependency.
+    pub(super) fn declares_dependency(&self, from_file: &Path, package_name: &str) -> bool {
+        let declares = |pos: &usize| self.list[*pos].package_json.has_dependency(package_name);
+        self.empty_roots.iter().any(declares)
+            || from_file.ancestors().any(|dir| {
+                self.by_root
+                    .get(dir)
+                    .is_some_and(|positions| positions.iter().any(declares))
+            })
+    }
 }
 
 impl std::ops::Deref for PackageManifests {
@@ -177,5 +189,28 @@ mod tests {
             result.is_none(),
             "file outside all manifest roots should return None"
         );
+    }
+
+    #[test]
+    fn declares_dependency_checks_enclosing_manifests_without_sibling_leak() {
+        let make = |name: &str, root: &str, dep: &str| PackageManifestInfo {
+            root: PathBuf::from(root),
+            canonical_root: PathBuf::from(root),
+            name: Some(name.to_string()),
+            package_json: fallow_config::PackageJson::parse(&format!(
+                r#"{{"dependencies":{{"{dep}":"1.0.0"}}}}"#
+            ))
+            .expect("valid package.json"),
+            deno_import_map: Vec::new(),
+        };
+        let manifests = PackageManifests::new(vec![
+            make("root", "/repo", "root-dep"),
+            make("web", "/repo/packages/web", "web-dep"),
+            make("sibling", "/repo/packages/sibling", "sibling-dep"),
+        ]);
+        let web_file = Path::new("/repo/packages/web/src/styles.css");
+        assert!(manifests.declares_dependency(web_file, "web-dep"));
+        assert!(manifests.declares_dependency(web_file, "root-dep"));
+        assert!(!manifests.declares_dependency(web_file, "sibling-dep"));
     }
 }

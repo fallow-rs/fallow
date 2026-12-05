@@ -557,6 +557,27 @@ impl PackageJson {
         serde_json::from_str(source.trim_start_matches('\u{FEFF}'))
     }
 
+    /// Whether `name` is declared in `dependencies`, `devDependencies`,
+    /// `peerDependencies`, or `optionalDependencies`.
+    #[must_use]
+    pub fn has_dependency(&self, name: &str) -> bool {
+        self.dependencies
+            .as_ref()
+            .is_some_and(|d| d.contains_key(name))
+            || self
+                .dev_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
+            || self
+                .peer_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
+            || self
+                .optional_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
+    }
+
     /// Get all dependency names (production + dev + peer + optional).
     #[must_use]
     pub fn all_dependency_names(&self) -> Vec<String> {
@@ -1957,5 +1978,22 @@ mod tests {
         for name in ["range", "caret", "path", "npm", "bad-scope", "missing"] {
             assert_eq!(pkg.workspace_alias_target(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn has_dependency_checks_all_four_dependency_maps() {
+        let pkg: PackageJson = serde_json::from_str(
+            r#"{
+                "dependencies": { "prod-pkg": "^1.0.0" },
+                "devDependencies": { "dev-pkg": "^1.0.0" },
+                "peerDependencies": { "peer-pkg": "^1.0.0" },
+                "optionalDependencies": { "opt-pkg": "^1.0.0" }
+            }"#,
+        )
+        .unwrap();
+        for declared in ["prod-pkg", "dev-pkg", "peer-pkg", "opt-pkg"] {
+            assert!(pkg.has_dependency(declared), "{declared} should match");
+        }
+        assert!(!pkg.has_dependency("missing-pkg"));
     }
 }

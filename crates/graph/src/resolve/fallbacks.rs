@@ -940,7 +940,8 @@ pub(super) fn try_workspace_package_fallback(
         .unwrap_or("");
     let source_subpath = PathBuf::from(subpath);
 
-    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath) {
+    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath, style_context)
+    {
         ManifestWorkspaceResolution::Resolved(result) => return Some(result),
         ManifestWorkspaceResolution::Blocked => return None,
         ManifestWorkspaceResolution::Continue => {}
@@ -974,13 +975,15 @@ fn try_manifest_workspace_resolution(
     pkg_name: &str,
     subpath: &str,
     source_subpath: &Path,
+    style_context: bool,
 ) -> ManifestWorkspaceResolution {
     let Some(manifest) = find_package_manifest(ctx.package_manifests, pkg_name) else {
         return ManifestWorkspaceResolution::Continue;
     };
 
     if let Some(exports) = manifest.package_json.exports.as_ref() {
-        return match package_map_target(exports, &export_key(subpath), ctx.condition_names) {
+        let conditions = workspace_export_conditions(ctx.condition_names, style_context);
+        return match package_map_target(exports, &export_key(subpath), &conditions) {
             PackageMapTarget::Targets(targets) => {
                 if let Some(file_id) =
                     resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
@@ -1011,6 +1014,20 @@ fn try_manifest_workspace_resolution(
     }
 
     ManifestWorkspaceResolution::Continue
+}
+
+fn workspace_export_conditions(
+    condition_names: &[String],
+    style_context: bool,
+) -> std::borrow::Cow<'_, [String]> {
+    if !style_context {
+        return std::borrow::Cow::Borrowed(condition_names);
+    }
+    let mut names = Vec::with_capacity(condition_names.len() + 2);
+    names.push("sass".to_string());
+    names.push("style".to_string());
+    names.extend_from_slice(condition_names);
+    std::borrow::Cow::Owned(names)
 }
 
 /// The `exports` key that a package subpath matches: `.` for the package
