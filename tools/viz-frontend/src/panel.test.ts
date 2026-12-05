@@ -3,6 +3,7 @@ import {
   MAX_RENDERED_RANK_ROWS,
   filePanelModel,
   fileFindingRows,
+  healthActionText,
   panelRenderKey,
   rankRowsFor,
   rankRowsForRender,
@@ -607,5 +608,12 @@ describe("triageUnitText", () => {
 
   it("shows the rows as a part of the tab count when both count files", () => {
     expect(triageUnitText(files, 528, { value: 6135, unit: "files" })).toBe("of 6,135 files");
+  });
+});
+
+describe("healthActionText", () => {
+  it("asks for a function that is easier to read, not for a split", () => {
+    const text = healthActionText({ label: "refactor-function" });
+    expect(text).toBe("Make it easier to read");
   });
 });

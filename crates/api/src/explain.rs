@@ -1110,7 +1110,7 @@ fn health_runtime_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/refactoring-target" => RuleGuide {
             example: "A file combines high complexity density, churn, fan-in, and dead-code signals.",
-            how_to_fix: "Start with the listed evidence: remove dead exports, extract complex functions, then reduce fan-out or cycles in small steps.",
+            how_to_fix: "Start with the listed evidence: remove dead exports, make complex functions easier to read, then reduce fan-out or cycles in small steps.",
         },
         "fallow/shallow-directory" => RuleGuide {
             example: "`src/utils` contains 10 functions across 2 files: `src/main.ts` and `src/report.ts` import 8 of them through its barrel file, leaving only 2 internal helpers.",

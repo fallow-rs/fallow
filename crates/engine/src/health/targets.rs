@@ -611,11 +611,11 @@ fn match_complex_function_extraction(
 
     let desc = match high.len() {
         1 => format!(
-            "Extract {} (cognitive: {}) in {}-LOC file into smaller functions",
+            "Refactor {} (cognitive: {}) in {}-LOC file to make it easier to read",
             high[0].0, high[0].2, score.lines
         ),
         _ => format!(
-            "Extract {} (cognitive: {}) and {} (cognitive: {}) in {}-LOC file into smaller functions",
+            "Refactor {} (cognitive: {}) and {} (cognitive: {}) in {}-LOC file to make them easier to read",
             high[0].0, high[0].2, high[1].0, high[1].2, score.lines
         ),
     };
@@ -1421,7 +1421,7 @@ mod tests {
         let score = make_score(|_| {});
         let fns = vec![("handleSubmit".to_string(), 10u32, 35u16)];
         let t = default_thresholds();
-        let result = try_match_rules(
+        let (cat, rec) = try_match_rules(
             RuleMatchContext {
                 score: &score,
                 hotspot: None,
@@ -1432,17 +1432,15 @@ mod tests {
                 strong_pair: None,
             },
             &t,
-        );
-        assert!(result.is_some());
-        let (cat, rec) = result.unwrap();
+        )
+        .unwrap();
         assert!(matches!(
             cat,
             RecommendationCategory::ExtractComplexFunctions
         ));
-        assert!(rec.contains("handleSubmit"));
-        assert!(
-            rec.contains("100-LOC"),
-            "recommendation should include LOC: {rec}"
+        assert_eq!(
+            rec,
+            "Refactor handleSubmit (cognitive: 35) in 100-LOC file to make it easier to read"
         );
     }
 
@@ -1864,7 +1862,7 @@ mod tests {
             ("handleEvent".to_string(), 25u32, 35u16),
         ];
         let t = default_thresholds();
-        let result = try_match_rules(
+        let (cat, rec) = try_match_rules(
             RuleMatchContext {
                 score: &score,
                 hotspot: None,
@@ -1875,18 +1873,15 @@ mod tests {
                 strong_pair: None,
             },
             &t,
-        );
-        assert!(result.is_some());
-        let (cat, rec) = result.unwrap();
+        )
+        .unwrap();
         assert!(matches!(
             cat,
             RecommendationCategory::ExtractComplexFunctions
         ));
-        assert!(rec.contains("processData"));
-        assert!(rec.contains("handleEvent"));
-        assert!(
-            rec.contains("100-LOC"),
-            "two-function recommendation should include LOC: {rec}"
+        assert_eq!(
+            rec,
+            "Refactor processData (cognitive: 40) and handleEvent (cognitive: 35) in 100-LOC file to make them easier to read"
         );
     }
 
