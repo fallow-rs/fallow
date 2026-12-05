@@ -799,9 +799,9 @@ const genericAnalysisSection = (
 };
 
 /** Plain next step for a Health action id, falling back to its own text. */
-const healthActionText = (action: FindingActionView): string | null => {
+export const healthActionText = (action: FindingActionView): string | null => {
   const key = action.label.toLowerCase();
-  if (key.startsWith("refactor")) return "Split it into smaller functions";
+  if (key.startsWith("refactor")) return "Make it easier to read";
   if (key.startsWith("add tests")) return "Add tests";
   if (key.startsWith("increase coverage")) return "Add tests for the branches without coverage";
   if (key.startsWith("suppress")) return null;
