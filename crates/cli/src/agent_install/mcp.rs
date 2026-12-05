@@ -1331,16 +1331,14 @@ pub const fn codex_file() -> &'static str {
 
 #[cfg(all(test, unix))]
 mod serves_mcp_tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     use super::serves_mcp;
+    use crate::stub_executable::write_stub_executable;
 
     fn script(dir: &tempfile::TempDir, body: &str) -> PathBuf {
         let path = dir.path().join("fallow");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("make script executable");
+        write_stub_executable(&path, &format!("#!/bin/sh\n{body}\n"));
         path
     }
 
@@ -1348,9 +1346,7 @@ mod serves_mcp_tests {
     fn the_mcp_server_version_line_proves_the_entry() {
         let dir = tempfile::tempdir().expect("temporary directory");
         let exe = script(&dir, "echo 'fallow-mcp 3.43.0'");
-        // On Linux, a fork in a parallel test can hold the new script open for
-        // write, and the spawn then fails with "Text file busy".
-        assert!((0..5).any(|_| serves_mcp(&exe)));
+        assert!(serves_mcp(&exe));
     }
 
     #[test]

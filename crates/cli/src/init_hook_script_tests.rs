@@ -120,8 +120,6 @@ fn run_resolution_block_with_path(
     local_version: Option<&str>,
     system_path: &str,
 ) -> std::process::Output {
-    use std::os::unix::fs::PermissionsExt;
-
     let write_stub = |path: &std::path::Path, version: &str| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // Each line of `fallow {version}` becomes one output line, so a stub
@@ -130,12 +128,10 @@ fn run_resolution_block_with_path(
             .lines()
             .map(|line| format!("'{line}'"))
             .collect();
-        std::fs::write(
+        crate::stub_executable::write_stub_executable(
             path,
-            format!("#!/bin/sh\nprintf '%s\\n' {}\n", lines.join(" ")),
-        )
-        .unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\nprintf '%s\\n' {}\n", lines.join(" ")),
+        );
     };
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path();

@@ -102,13 +102,8 @@ fn probe_gate_with_path(
 }
 
 fn write_stale_fallow(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-    let mut perms = std::fs::metadata(path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).unwrap();
+    crate::stub_executable::write_stub_executable(path, body);
 }
 
 /// A real installed Git hook keeps its caller's PATH, so a project-local

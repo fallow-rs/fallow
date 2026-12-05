@@ -14,6 +14,7 @@ use std::process::{Command, Output, Stdio};
 use tempfile::{TempDir, tempdir};
 
 use super::rendered_gate_script;
+use crate::stub_executable::write_stub_executable;
 
 const STUB_FALLOW: &str = "#!/bin/sh\n\
 if [ \"$1\" = \"hooks\" ]; then exit 2; fi\n\
@@ -164,14 +165,11 @@ fn run_gate_with_shell(
     payload: &serde_json::Value,
     env: &[(&str, &str)],
 ) -> GateRun {
-    use std::os::unix::fs::PermissionsExt;
-
     let stub = tempdir().unwrap();
     let bin = stub.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fallow = bin.join("fallow");
-    std::fs::write(&fallow, STUB_FALLOW).unwrap();
-    std::fs::set_permissions(&fallow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_stub_executable(&fallow, STUB_FALLOW);
     let log = stub.path().join("audit-dir.log");
 
     let path = format!(
@@ -1963,8 +1961,6 @@ fn host_git() -> PathBuf {
 /// Runs a strict push from worktree `b` with a session in `a/src`.
 /// `fail` names a word: each git call with that word fails with exit 128.
 fn run_linked_push(trees: &TwoWorktrees, command: &str, fail: &str) -> GateRun {
-    use std::os::unix::fs::PermissionsExt;
-
     let session = trees.a.join("src");
     std::fs::create_dir_all(&session).unwrap();
     let wrapper_dir = trees.root.join("git-wrapper");
@@ -1980,8 +1976,7 @@ fn run_linked_push(trees: &TwoWorktrees, command: &str, fail: &str) -> GateRun {
         ("fallow", STUB_FALLOW.to_owned()),
     ] {
         let path = wrapper_dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_stub_executable(&path, &body);
     }
     let path = format!(
         "{}:{}",
