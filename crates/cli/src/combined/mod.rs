@@ -516,11 +516,11 @@ fn run_combined_check_and_dupes(
 /// The order of the dead-code pass and the duplication pass of a combined run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckDupesSchedule {
-    /// The duplication pass runs inside the dead-code pass, after its parse
-    /// and before its module graph. The two passes use one file walk, and the
-    /// parse gives the duplication tokens, so the duplication pass does not
-    /// read or parse a JavaScript or TypeScript file again. The memory of the
-    /// duplication pass is free again before the graph needs memory.
+    /// The duplication pass runs inside the dead-code pass, after its parse,
+    /// on a helper thread beside the module graph and the detectors. The two
+    /// passes use one file walk, and the parse gives the duplication tokens,
+    /// so the duplication pass does not read or parse a JavaScript or
+    /// TypeScript file again.
     DupesOnCheckParse,
     /// The two passes run at the same time, each with its own file walk.
     Concurrent,
@@ -547,15 +547,10 @@ fn print_combined_deferred_performance(
         && let Some(ref mut timings) = check.timings
     {
         timings.duplication_ms = dupes_result.map(|dupes| dupes.elapsed.as_secs_f64() * 1000.0);
-        let duplication_concurrent = check_dupes_schedule(opts) == CheckDupesSchedule::Concurrent;
         // Combined mode does not clock its report output, so no process spans.
-        report::print_performance(
-            timings,
-            None,
-            duplication_concurrent,
-            opts.output,
-            opts.json_style,
-        );
+        // In both schedules, the duplication pass runs beside dead-code stages.
+        // Only when no helper thread can start does it run after them.
+        report::print_performance(timings, None, true, opts.output, opts.json_style);
     }
 }
 
