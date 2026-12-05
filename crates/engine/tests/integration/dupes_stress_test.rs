@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use fallow_config::DetectionMode;
 use fallow_engine::duplicates::detect::CloneDetector;
 use fallow_engine::duplicates::normalize::{HashedToken, normalize_and_hash};
-use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind, TokenStream};
 use oxc_span::Span;
 
 /// Build a `Vec<HashedToken>` from raw hash values.
@@ -53,7 +53,7 @@ fn make_file_tokens_for(count: usize) -> FileTokens {
     }
     let line_count = source.lines().count().max(1);
     FileTokens {
-        tokens: make_source_tokens(count),
+        tokens: make_source_tokens(count).into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -423,7 +423,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
             PathBuf::from("empty.ts"),
             make_hashed_tokens(&[]),
             FileTokens {
-                tokens: vec![],
+                tokens: TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),
@@ -440,7 +440,7 @@ fn empty_files_mixed_with_normal_files_do_not_crash() {
             PathBuf::from("empty2.ts"),
             make_hashed_tokens(&[]),
             FileTokens {
-                tokens: vec![],
+                tokens: TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),

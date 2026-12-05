@@ -1,6 +1,6 @@
 use xxhash_rust::xxh3::xxh3_64;
 
-use super::tokenize::{SourceToken, TokenKind};
+use super::tokenize::{TokenKindRef, TokenStream};
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 
 /// A token with a precomputed hash for use in the detection engine.
@@ -17,7 +17,7 @@ pub struct HashedToken {
 /// Returns a vector of `HashedToken` values ready for the Rabin-Karp sliding window.
 /// Tokens that should be skipped (based on mode) are excluded from the output.
 #[must_use]
-pub fn normalize_and_hash(tokens: &[SourceToken], mode: DetectionMode) -> Vec<HashedToken> {
+pub fn normalize_and_hash(tokens: &TokenStream, mode: DetectionMode) -> Vec<HashedToken> {
     let resolved = ResolvedNormalization::resolve(mode, &NormalizationConfig::default());
     normalize_and_hash_resolved(tokens, resolved)
 }
@@ -27,17 +27,17 @@ pub fn normalize_and_hash(tokens: &[SourceToken], mode: DetectionMode) -> Vec<Ha
 /// This is the primary normalization entry point when using configurable overrides.
 #[must_use]
 pub(crate) fn normalize_and_hash_resolved(
-    tokens: &[SourceToken],
+    tokens: &TokenStream,
     normalization: ResolvedNormalization,
 ) -> Vec<HashedToken> {
     let mut result = Vec::with_capacity(tokens.len());
     let mut namespace = "js";
 
     for (i, token) in tokens.iter().enumerate() {
-        if let TokenKind::Boundary(name) = &token.kind {
+        if let TokenKindRef::Boundary(name) = token.kind {
             namespace = name;
         }
-        let hash = hash_token_resolved(&token.kind, normalization, namespace);
+        let hash = hash_token_resolved(token.kind, normalization, namespace);
         result.push(HashedToken {
             hash,
             original_index: i,
@@ -48,10 +48,14 @@ pub(crate) fn normalize_and_hash_resolved(
 }
 
 /// Hash a single token using resolved normalization flags.
-fn hash_token_resolved(kind: &TokenKind, norm: ResolvedNormalization, namespace: &str) -> u64 {
+fn hash_token_resolved(
+    kind: TokenKindRef<'_>,
+    norm: ResolvedNormalization,
+    namespace: &str,
+) -> u64 {
     match kind {
-        TokenKind::Keyword(kw) => hash_namespaced(namespace, &[0, *kw as u8]),
-        TokenKind::Identifier(name) => {
+        TokenKindRef::Keyword(kw) => hash_namespaced(namespace, &[0, kw as u8]),
+        TokenKindRef::Identifier(name) => {
             if norm.ignore_identifiers {
                 hash_namespaced(namespace, &[1, 0])
             } else {
@@ -60,7 +64,7 @@ fn hash_token_resolved(kind: &TokenKind, norm: ResolvedNormalization, namespace:
                 hash_namespaced(namespace, &buf)
             }
         }
-        TokenKind::StringLiteral(val) => {
+        TokenKindRef::StringLiteral(val) => {
             if norm.ignore_string_values {
                 hash_namespaced(namespace, &[2, 0])
             } else {
@@ -69,7 +73,7 @@ fn hash_token_resolved(kind: &TokenKind, norm: ResolvedNormalization, namespace:
                 hash_namespaced(namespace, &buf)
             }
         }
-        TokenKind::NumericLiteral(val) => {
+        TokenKindRef::NumericLiteral(val) => {
             if norm.ignore_numeric_values {
                 hash_namespaced(namespace, &[3, 0])
             } else {
@@ -78,9 +82,9 @@ fn hash_token_resolved(kind: &TokenKind, norm: ResolvedNormalization, namespace:
                 hash_namespaced(namespace, &buf)
             }
         }
-        TokenKind::BooleanLiteral(val) => hash_namespaced(namespace, &[4, u8::from(*val)]),
-        TokenKind::NullLiteral => hash_namespaced(namespace, &[5]),
-        TokenKind::TemplateLiteral(text) => {
+        TokenKindRef::BooleanLiteral(val) => hash_namespaced(namespace, &[4, u8::from(val)]),
+        TokenKindRef::NullLiteral => hash_namespaced(namespace, &[5]),
+        TokenKindRef::TemplateLiteral(text) => {
             if norm.ignore_string_values {
                 hash_namespaced(namespace, &[6, 0])
             } else {
@@ -89,10 +93,10 @@ fn hash_token_resolved(kind: &TokenKind, norm: ResolvedNormalization, namespace:
                 hash_namespaced(namespace, &buf)
             }
         }
-        TokenKind::RegExpLiteral => hash_namespaced(namespace, &[7]),
-        TokenKind::Operator(op) => hash_namespaced(namespace, &[8, *op as u8]),
-        TokenKind::Punctuation(p) => hash_namespaced(namespace, &[9, *p as u8]),
-        TokenKind::Boundary(name) => {
+        TokenKindRef::RegExpLiteral => hash_namespaced(namespace, &[7]),
+        TokenKindRef::Operator(op) => hash_namespaced(namespace, &[8, op as u8]),
+        TokenKindRef::Punctuation(p) => hash_namespaced(namespace, &[9, p as u8]),
+        TokenKindRef::Boundary(name) => {
             let mut buf = vec![10];
             buf.extend_from_slice(name.as_bytes());
             hash_bytes(&buf)
@@ -116,8 +120,14 @@ fn hash_bytes(data: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::tokenize::{KeywordType, OperatorType, PunctuationType};
+    use crate::duplicates::tokenize::{
+        KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind,
+    };
     use oxc_span::Span;
+
+    fn stream(tokens: &[SourceToken]) -> TokenStream {
+        TokenStream::from(tokens.to_vec())
+    }
 
     fn make_token(kind: TokenKind) -> SourceToken {
         SourceToken {
@@ -133,7 +143,7 @@ mod tests {
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
@@ -145,7 +155,7 @@ mod tests {
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
@@ -157,7 +167,7 @@ mod tests {
             make_token(TokenKind::StringLiteral("world".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
@@ -169,7 +179,7 @@ mod tests {
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
@@ -181,7 +191,7 @@ mod tests {
             make_token(TokenKind::BooleanLiteral(false)),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
@@ -193,7 +203,7 @@ mod tests {
             make_token(TokenKind::Keyword(KeywordType::While)),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
@@ -206,7 +216,7 @@ mod tests {
             make_token(TokenKind::Operator(OperatorType::Assign)),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
         assert_eq!(hashed.len(), 3);
         assert_eq!(hashed[0].original_index, 0);
         assert_eq!(hashed[1].original_index, 1);
@@ -216,7 +226,7 @@ mod tests {
     #[test]
     fn empty_input_produces_empty_output() {
         let tokens: Vec<SourceToken> = vec![];
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
         assert!(hashed.is_empty());
     }
 
@@ -227,7 +237,7 @@ mod tests {
             make_token(TokenKind::Operator(OperatorType::Sub)),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -238,15 +248,15 @@ mod tests {
             make_token(TokenKind::Punctuation(PunctuationType::CloseParen)),
         ];
 
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
     #[test]
     fn null_literal_has_stable_hash() {
         let tokens = vec![make_token(TokenKind::NullLiteral)];
-        let h1 = normalize_and_hash(&tokens, DetectionMode::Strict);
-        let h2 = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let h1 = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let h2 = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(h1[0].hash, h2[0].hash);
     }
 
@@ -256,17 +266,17 @@ mod tests {
             make_token(TokenKind::TemplateLiteral("Invoice ${}".to_string())),
             make_token(TokenKind::TemplateLiteral("Order ${}".to_string())),
         ];
-        let mild = normalize_and_hash(&tokens, DetectionMode::Mild);
+        let mild = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
         assert_ne!(mild[0].hash, mild[1].hash);
-        let weak = normalize_and_hash(&tokens, DetectionMode::Weak);
+        let weak = normalize_and_hash(&stream(&tokens), DetectionMode::Weak);
         assert_eq!(weak[0].hash, weak[1].hash);
     }
 
     #[test]
     fn regexp_literal_has_stable_hash() {
         let tokens = vec![make_token(TokenKind::RegExpLiteral)];
-        let h1 = normalize_and_hash(&tokens, DetectionMode::Strict);
-        let h2 = normalize_and_hash(&tokens, DetectionMode::Semantic);
+        let h1 = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let h2 = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(h1[0].hash, h2[0].hash);
     }
 
@@ -277,7 +287,7 @@ mod tests {
             make_token(TokenKind::TemplateLiteral(String::new())),
             make_token(TokenKind::RegExpLiteral),
         ];
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
         assert_ne!(hashed[0].hash, hashed[1].hash);
         assert_ne!(hashed[1].hash, hashed[2].hash);
         assert_ne!(hashed[0].hash, hashed[2].hash);
@@ -289,21 +299,21 @@ mod tests {
             make_token(TokenKind::Identifier("foo".to_string())),
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
-        let hashed = normalize_and_hash(&id_tokens, DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Mild);
         assert_ne!(hashed[0].hash, hashed[1].hash);
 
         let str_tokens = vec![
             make_token(TokenKind::StringLiteral("hello".to_string())),
             make_token(TokenKind::StringLiteral("world".to_string())),
         ];
-        let hashed = normalize_and_hash(&str_tokens, DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&str_tokens), DetectionMode::Mild);
         assert_ne!(hashed[0].hash, hashed[1].hash);
 
         let num_tokens = vec![
             make_token(TokenKind::NumericLiteral("42".to_string())),
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
-        let hashed = normalize_and_hash(&num_tokens, DetectionMode::Mild);
+        let hashed = normalize_and_hash(&stream(&num_tokens), DetectionMode::Mild);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -313,14 +323,14 @@ mod tests {
             make_token(TokenKind::Identifier("foo".to_string())),
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
-        let hashed = normalize_and_hash(&id_tokens, DetectionMode::Weak);
+        let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Weak);
         assert_ne!(hashed[0].hash, hashed[1].hash, "Weak preserves identifiers");
 
         let num_tokens = vec![
             make_token(TokenKind::NumericLiteral("42".to_string())),
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
-        let hashed = normalize_and_hash(&num_tokens, DetectionMode::Weak);
+        let hashed = normalize_and_hash(&stream(&num_tokens), DetectionMode::Weak);
         assert_ne!(hashed[0].hash, hashed[1].hash, "Weak preserves numbers");
     }
 
@@ -338,7 +348,7 @@ mod tests {
             make_token(TokenKind::Operator(OperatorType::Add)),
             make_token(TokenKind::Punctuation(PunctuationType::OpenParen)),
         ];
-        let hashed = normalize_and_hash(&tokens, DetectionMode::Strict);
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
         for i in 0..hashed.len() {
             for j in (i + 1)..hashed.len() {
                 assert_ne!(
@@ -362,7 +372,7 @@ mod tests {
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
 
-        let hashed = normalize_and_hash_resolved(&tokens, norm);
+        let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
@@ -380,7 +390,7 @@ mod tests {
             make_token(TokenKind::StringLiteral("world".to_string())),
         ];
 
-        let hashed = normalize_and_hash_resolved(&tokens, norm);
+        let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -397,7 +407,7 @@ mod tests {
             make_token(TokenKind::NumericLiteral("99".to_string())),
         ];
 
-        let hashed = normalize_and_hash_resolved(&tokens, norm);
+        let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
         assert_eq!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -414,7 +424,7 @@ mod tests {
             make_token(TokenKind::Identifier("bar".to_string())),
         ];
 
-        let hashed = normalize_and_hash_resolved(&tokens, norm);
+        let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
@@ -461,7 +471,9 @@ mod tests {
 
     mod proptests {
         use super::*;
-        use crate::duplicates::tokenize::{KeywordType, OperatorType, PunctuationType};
+        use crate::duplicates::tokenize::{
+            KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind,
+        };
         use oxc_span::Span;
         use proptest::prelude::*;
 
@@ -519,8 +531,8 @@ mod tests {
                 norm in arb_normalization(),
             ) {
                 let token = make_token(kind);
-                let first = normalize_and_hash_resolved(std::slice::from_ref(&token), norm);
-                let second = normalize_and_hash_resolved(&[token], norm);
+                let first = normalize_and_hash_resolved(&stream(std::slice::from_ref(&token)), norm);
+                let second = normalize_and_hash_resolved(&stream(&[token]), norm);
                 prop_assert_eq!(first.len(), second.len());
                 for (a, b) in first.iter().zip(second.iter()) {
                     prop_assert_eq!(a.hash, b.hash, "Normalization should be idempotent");
@@ -534,8 +546,8 @@ mod tests {
                 mode in arb_detection_mode(),
             ) {
                 let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
-                let result1 = normalize_and_hash(&tokens, mode);
-                let result2 = normalize_and_hash(&tokens, mode);
+                let result1 = normalize_and_hash(&stream(&tokens), mode);
+                let result2 = normalize_and_hash(&stream(&tokens), mode);
                 prop_assert_eq!(result1.len(), result2.len());
                 for (a, b) in result1.iter().zip(result2.iter()) {
                     prop_assert_eq!(a.hash, b.hash, "Same input must produce same hash");
@@ -550,7 +562,7 @@ mod tests {
                 mode in arb_detection_mode(),
             ) {
                 let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
-                let result = normalize_and_hash(&tokens, mode);
+                let result = normalize_and_hash(&stream(&tokens), mode);
                 prop_assert_eq!(
                     result.len(), tokens.len(),
                     "Output should have same length as input"
@@ -564,7 +576,7 @@ mod tests {
                 norm in arb_normalization(),
             ) {
                 let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
-                let result = normalize_and_hash_resolved(&tokens, norm);
+                let result = normalize_and_hash_resolved(&stream(&tokens), norm);
                 for (i, hashed) in result.iter().enumerate() {
                     prop_assert_eq!(hashed.original_index, i);
                 }

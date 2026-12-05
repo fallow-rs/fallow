@@ -1508,7 +1508,7 @@ fn dispatch_check_run(
                 || args.scope.is_some(),
         ),
         retain_modules_for_health: false,
-        walked_files: None,
+        handover: crate::check::RunHandover::default(),
         defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
         explain_skipped: cli.explain_skipped,

@@ -26,6 +26,8 @@ pub struct ExtractionOptions<'a> {
     /// Capture the security facts (`ModuleInfo::security_sinks` and the
     /// related fields). Off gives empty security facts.
     pub security: bool,
+    /// A reader of the JavaScript or TypeScript program of the parse.
+    pub observer: Option<&'a dyn crate::ProgramObserver>,
 }
 
 impl ExtractionOptions<'_> {
@@ -112,6 +114,7 @@ pub fn parse_source_to_module_with_flags(
             flags: true,
             component_contracts: true,
             security: true,
+            observer: None,
         },
     )
 }
@@ -223,6 +226,7 @@ pub fn parse_source_to_module_with_mode(
             flags: true,
             component_contracts: true,
             security: true,
+            observer: None,
         },
     )
 }

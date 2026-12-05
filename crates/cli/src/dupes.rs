@@ -313,15 +313,7 @@ pub fn execute_dupes(opts: &DupesOptions<'_>) -> Result<DupesResult, ExitCode> {
     execute_dupes_inner(opts, None)
 }
 
-/// Run duplication analysis using a pre-discovered file list (e.g. from the dead-code
-/// pipeline). Skips re-running `discover_files`, mirroring the audit/combined-mode path
-/// that already shares parsed modules with health.
-pub fn execute_dupes_with_files(
-    opts: &DupesOptions<'_>,
-    files: Vec<fallow_types::discover::DiscoveredFile>,
-) -> Result<DupesResult, ExitCode> {
-    execute_dupes_inner(opts, Some(files))
-}
+pub use analysis::{execute_dupes_sharing_parse, execute_dupes_with_files, shared_parse_tokens};
 
 /// Apply the changed-files, diff-index, workspace-scope, and top-N filters to
 /// the duplication report in order. Mirrors the standalone scoping pipeline.
@@ -422,7 +414,7 @@ fn resolve_change_scope(
 
 fn execute_dupes_inner(
     opts: &DupesOptions<'_>,
-    pre_discovered: Option<Vec<fallow_types::discover::DiscoveredFile>>,
+    pre_discovered: Option<analysis::PreDiscoveredFiles<'_>>,
 ) -> Result<DupesResult, ExitCode> {
     let start = Instant::now();
 
@@ -439,14 +431,14 @@ fn execute_dupes_inner(
 
     let mut workspace_diagnostics = Vec::new();
     let (analysis, change_scope) = match pre_discovered {
-        Some(files) => {
+        Some(pre) => {
             let change_scope =
                 resolve_change_scope_for_pre_discovered_files(opts, &config, change_scope_request)?;
-            crate::requests::measure_changed_since_scope(&files);
+            crate::requests::measure_changed_since_scope(&pre.files);
             let analysis = run_duplication_analysis(
                 opts,
                 &config,
-                &files,
+                &pre,
                 &dupes_config,
                 effective_changed_files,
             );

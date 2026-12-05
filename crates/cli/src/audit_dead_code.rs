@@ -120,7 +120,7 @@ pub(super) fn run_audit_check<'a>(
             output: opts.output,
         },
         retain_modules_for_health,
-        walked_files: None,
+        handover: crate::check::RunHandover::default(),
         defer_performance: false,
         analysis_snapshot: pass.snapshot,
         explain_skipped: opts.explain_skipped,

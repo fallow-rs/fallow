@@ -20,7 +20,9 @@ fn strip_types_removes_parameter_type_annotations() {
 
     let js_tokens = {
         let path = PathBuf::from("test.js");
-        tokenize_file(&path, "function foo(x) { return x; }", false).tokens
+        tokenize_file(&path, "function foo(x) { return x; }", false)
+            .tokens
+            .to_tokens()
     };
     assert_eq!(
         stripped.len(),
@@ -160,7 +162,9 @@ fn strip_types_removes_generic_type_parameters() {
     let stripped = tokenize_cross_language("function identity<T>(x: T): T { return x; }");
     let js_tokens = {
         let path = PathBuf::from("test.js");
-        tokenize_file(&path, "function identity(x) { return x; }", false).tokens
+        tokenize_file(&path, "function identity(x) { return x; }", false)
+            .tokens
+            .to_tokens()
     };
     assert_eq!(
         stripped.len(),
@@ -228,7 +232,7 @@ return "too young";
     let stripped = tokenize_cross_language(ts_code);
     let js_tokens = {
         let path = PathBuf::from("test.js");
-        tokenize_file(&path, js_code, false).tokens
+        tokenize_file(&path, js_code, false).tokens.to_tokens()
     };
 
     assert_eq!(
@@ -273,6 +277,7 @@ fn strip_types_removes_complex_generics() {
             false,
         )
         .tokens
+        .to_tokens()
     };
     assert_eq!(
         stripped.len(),
@@ -306,6 +311,7 @@ const count: Ref<number> = ref(0);
     let result = tokenize_file_cross_language(&path, vue_source, true, false);
     let import_count = result
         .tokens
+        .to_tokens()
         .iter()
         .filter(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)))
         .count();
@@ -322,7 +328,7 @@ fn tokenize_cross_language_produces_correct_metadata() {
     let result = tokenize_file_cross_language(&path, source, true, false);
     assert_eq!(result.line_count, 2);
     assert_eq!(result.source, source);
-    assert!(!result.tokens.is_empty());
+    assert!(!result.tokens.to_tokens().is_empty());
 }
 
 #[test]
@@ -367,7 +373,9 @@ fn strip_types_non_null_assertion_matches_js() {
     let stripped = tokenize_cross_language("const x = value!;");
     let js_tokens = {
         let path = PathBuf::from("test.js");
-        tokenize_file(&path, "const x = value;", false).tokens
+        tokenize_file(&path, "const x = value;", false)
+            .tokens
+            .to_tokens()
     };
     assert_eq!(
         stripped.len(),
@@ -401,7 +409,9 @@ fn strip_types_arrow_function_matches_js() {
     let stripped = tokenize_cross_language("const add = (a: number, b: number): number => a + b;");
     let js_tokens = {
         let path = PathBuf::from("test.js");
-        tokenize_file(&path, "const add = (a, b) => a + b;", false).tokens
+        tokenize_file(&path, "const add = (a, b) => a + b;", false)
+            .tokens
+            .to_tokens()
     };
     assert_eq!(
         stripped.len(),

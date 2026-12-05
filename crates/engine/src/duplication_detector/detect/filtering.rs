@@ -599,7 +599,7 @@ mod tests {
             path: PathBuf::from("test.ts"),
             hashed_tokens: vec![],
             file_tokens: FileTokens {
-                tokens: vec![],
+                tokens: crate::duplicates::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),
@@ -675,7 +675,7 @@ mod tests {
             path: PathBuf::from(path),
             hashed_tokens: hashed,
             file_tokens: FileTokens {
-                tokens,
+                tokens: tokens.into(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),

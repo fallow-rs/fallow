@@ -17,11 +17,13 @@ use crate::report;
 mod impact;
 mod orientation;
 mod output;
+mod shared_parse;
 
 pub use orientation::print_entry_point_summary;
 
 use impact::{record_combined_cache_state, record_combined_impact};
 use output::{handle_regression_and_summary, print_combined_exit_reason, print_combined_report};
+use shared_parse::CombinedDupesOnParse;
 
 pub struct CombinedOptions<'a> {
     pub root: &'a std::path::Path,
@@ -270,11 +272,19 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         performance: opts.performance,
     };
     let walked_files = WalkedFilesSlot::new(None);
-    let check_opts = build_combined_check_options(opts, &filters, &trace_opts, &walked_files);
+    let dupes_on_parse = combined_dupes_on_parse(opts);
+    let check_opts = build_combined_check_options(
+        opts,
+        &filters,
+        &trace_opts,
+        &walked_files,
+        dupes_on_parse.as_ref(),
+    );
     if let Err(code) = run_combined_check_and_dupes(
         opts,
         check_opts.as_ref(),
         &walked_files,
+        dupes_on_parse.as_ref(),
         &mut check_result,
         &mut dupes_result,
     ) {
@@ -362,7 +372,14 @@ pub fn collect_combined_results(opts: &CombinedOptions<'_>) -> Result<CombinedRe
         performance: false,
     };
     let walked_files = WalkedFilesSlot::new(None);
-    let check_opts = build_combined_check_options(opts, &filters, &trace_opts, &walked_files);
+    let dupes_on_parse = combined_dupes_on_parse(opts);
+    let check_opts = build_combined_check_options(
+        opts,
+        &filters,
+        &trace_opts,
+        &walked_files,
+        dupes_on_parse.as_ref(),
+    );
     let mut results = CombinedResults {
         check: None,
         dupes: None,
@@ -372,6 +389,7 @@ pub fn collect_combined_results(opts: &CombinedOptions<'_>) -> Result<CombinedRe
         opts,
         check_opts.as_ref(),
         &walked_files,
+        dupes_on_parse.as_ref(),
         &mut results.check,
         &mut results.dupes,
     )?;
@@ -389,6 +407,7 @@ fn build_combined_check_options<'a>(
     filters: &'a IssueFilters,
     trace_opts: &'a TraceOptions,
     walked_files: &'a WalkedFilesSlot,
+    dupes_on_parse: Option<&'a CombinedDupesOnParse<'a>>,
 ) -> Option<CheckOptions<'a>> {
     if !opts.run_check {
         return None;
@@ -416,7 +435,11 @@ fn build_combined_check_options<'a>(
         fail_on_stale_baseline: opts.fail_on_stale_baseline,
         sarif_file: opts.sarif_file,
         run,
-        walked_files: Some(walked_files),
+        handover: crate::check::RunHandover {
+            walked_files: Some(walked_files),
+            dupes_on_parse: dupes_on_parse
+                .map(|dupes| dupes as &dyn crate::check::DupesOnSharedParse),
+        },
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         group_by: opts.group_by,
@@ -448,23 +471,29 @@ fn run_combined_check_and_dupes(
     opts: &CombinedOptions<'_>,
     check_opts: Option<&CheckOptions<'_>>,
     walked_files: &WalkedFilesSlot,
+    dupes_on_parse: Option<&CombinedDupesOnParse<'_>>,
     check_result: &mut Option<CheckResult>,
     dupes_result: &mut Option<DupesResult>,
 ) -> Result<(), ExitCode> {
     match (check_opts, opts.run_dupes) {
         (Some(check_opts), true) => match check_dupes_schedule(opts) {
-            CheckDupesSchedule::DupesThenCheck => {
+            CheckDupesSchedule::DupesOnCheckParse => {
                 let walked = runnable(opts, PlannedAnalysis::DeadCode)
                     .map(|dead_code| dead_code.walk_files());
                 let files = walked.as_ref().map(|walked| walked.files().to_vec());
-                // The dead-code pass runs even when the duplication pass
-                // fails, so it saves its baseline, and its error wins.
-                let dupes_res = run_combined_dupes(opts, files);
                 if let Ok(mut slot) = walked_files.lock() {
                     *slot = walked;
                 }
+                let Some(dupes) = dupes_on_parse else {
+                    *check_result = Some(crate::check::execute_check(check_opts)?);
+                    *dupes_result = run_combined_dupes(opts, files)?;
+                    return Ok(());
+                };
+                dupes.set_files(files);
+                // The dead-code pass runs even when the duplication pass
+                // fails, so it saves its baseline, and its error wins.
                 *check_result = Some(crate::check::execute_check(check_opts)?);
-                *dupes_result = dupes_res?;
+                *dupes_result = Some(dupes.finish()?);
             }
             CheckDupesSchedule::Concurrent => {
                 let (check_res, dupes_res) = rayon::join(
@@ -487,21 +516,22 @@ fn run_combined_check_and_dupes(
 /// The order of the dead-code pass and the duplication pass of a combined run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckDupesSchedule {
-    /// The duplication pass runs first, then the dead-code pass, and both use
-    /// one file walk. The peak memory of the duplication pass then does not
-    /// overlap with the parsed modules that the dead-code pass keeps for
-    /// health.
-    DupesThenCheck,
+    /// The duplication pass runs inside the dead-code pass, after its parse
+    /// and before its module graph. The two passes use one file walk, and the
+    /// parse gives the duplication tokens, so the duplication pass does not
+    /// read or parse a JavaScript or TypeScript file again. The memory of the
+    /// duplication pass is free again before the graph needs memory.
+    DupesOnCheckParse,
     /// The two passes run at the same time, each with its own file walk.
     Concurrent,
 }
 
 /// The dead-code pass keeps its parsed modules for health when health shares
 /// its parse, that is, when all production modes match. The duplication pass
-/// then runs first.
+/// then runs on that parse.
 fn check_dupes_schedule(opts: &CombinedOptions<'_>) -> CheckDupesSchedule {
     if opts.run_health && production_modes(opts).all_match() {
-        CheckDupesSchedule::DupesThenCheck
+        CheckDupesSchedule::DupesOnCheckParse
     } else {
         CheckDupesSchedule::Concurrent
     }
@@ -759,6 +789,21 @@ fn attach_combined_type_coupling(
 
 /// Run the duplication pass of a combined run. `files` is the file list of a
 /// walk that the dead-code pass takes over; `None` walks the files.
+/// The duplication pass that runs on the parse of the dead-code pass, when
+/// the run uses [`CheckDupesSchedule::DupesOnCheckParse`].
+fn combined_dupes_on_parse<'a>(opts: &'a CombinedOptions<'a>) -> Option<CombinedDupesOnParse<'a>> {
+    let shares_parse = opts.run_check
+        && opts.run_dupes
+        && check_dupes_schedule(opts) == CheckDupesSchedule::DupesOnCheckParse;
+    if !shares_parse {
+        return None;
+    }
+    let dupes = runnable(opts, PlannedAnalysis::Duplication)?;
+    Some(CombinedDupesOnParse::new(build_combined_dupes_options(
+        opts, dupes,
+    )))
+}
+
 fn run_combined_dupes(
     opts: &CombinedOptions<'_>,
     files: Option<Vec<fallow_engine::discover::DiscoveredFile>>,
@@ -1207,11 +1252,11 @@ mod tests {
     }
 
     #[test]
-    fn dupes_run_before_check_only_when_health_shares_the_parse() {
+    fn dupes_run_on_the_check_parse_only_when_health_shares_the_parse() {
         let mut opts = test_combined_options();
-        let dupes_first = CheckDupesSchedule::DupesThenCheck;
+        let on_check_parse = CheckDupesSchedule::DupesOnCheckParse;
 
-        assert_eq!(check_dupes_schedule(&opts), dupes_first);
+        assert_eq!(check_dupes_schedule(&opts), on_check_parse);
 
         opts.run_health = false;
         assert_eq!(check_dupes_schedule(&opts), CheckDupesSchedule::Concurrent);
@@ -1226,7 +1271,7 @@ mod tests {
             (Some(fallow_config::PlannedAnalysis::Health), false),
             (Some(fallow_config::PlannedAnalysis::Duplication), false),
         ]);
-        assert_eq!(check_dupes_schedule(&opts), dupes_first);
+        assert_eq!(check_dupes_schedule(&opts), on_check_parse);
     }
 
     /// A combined run with every analysis and the given production modes: of
