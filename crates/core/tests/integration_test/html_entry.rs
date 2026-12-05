@@ -395,3 +395,125 @@ fn root_absolute_stylesheet_link_is_a_runtime_url() {
         "a root-absolute stylesheet link that resolves keeps its edge: {unused_files:?}"
     );
 }
+
+#[test]
+fn html_subpackage_public_root_relative_assets_are_reachable() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    std::fs::create_dir_all(root.join("apps/web/public")).unwrap();
+    std::fs::create_dir_all(root.join("apps/web/pages")).unwrap();
+    std::fs::create_dir_all(root.join("apps/web/src")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"private": true, "workspaces": ["apps/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/package.json"),
+        r#"{"name": "web", "main": "index.html", "devDependencies": {"vite": "^6.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/index.html"),
+        concat!(
+            "<!doctype html>\n<html><head>\n",
+            "  <script src=\"/theme-init.js\"></script>\n",
+            "  <script src=\"/theme-init.js?v=1\"></script>\n",
+            "  <link rel=\"stylesheet\" href=\"/reset.css\">\n",
+            "  <script src=\"/missing.js\"></script>\n",
+            "</head><body>\n",
+            "  <script type=\"module\" src=\"/src/main.ts\"></script>\n",
+            "</body></html>\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/pages/about.html"),
+        concat!(
+            "<!doctype html><html><head>\n",
+            "  <script src=\"/theme-init.js?v=2\"></script>\n",
+            "  <script src=\"/about-missing.js\"></script>\n",
+            "</head></html>\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/public/theme-init.js"),
+        "console.log('init');\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/public/reset.css"),
+        "body { margin: 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/public/orphan.css"),
+        "body { color: red; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("apps/web/public/orphan.js"),
+        "export const dead = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("apps/web/src/main.ts"), "console.log('app');\n").unwrap();
+
+    let config = create_config(root.to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_paths: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| f.file.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    for expected in ["apps/web/public/theme-init.js", "apps/web/public/reset.css"] {
+        assert!(
+            !unused_paths.iter().any(|path| path.ends_with(expected)),
+            "{expected} must be reachable from subpackage HTML, unused files: {unused_paths:?}"
+        );
+    }
+    for orphan in ["apps/web/public/orphan.js", "apps/web/public/orphan.css"] {
+        assert!(
+            unused_paths.iter().any(|path| path.ends_with(orphan)),
+            "unreferenced subpackage public asset {orphan} must remain unused, unused files: {unused_paths:?}"
+        );
+    }
+
+    let html_unresolved: Vec<(String, &str)> = results
+        .unresolved_imports
+        .iter()
+        .filter(|u| u.import.path.to_string_lossy().ends_with(".html"))
+        .map(|u| {
+            (
+                u.import.path.to_string_lossy().replace('\\', "/"),
+                u.import.specifier.as_str(),
+            )
+        })
+        .collect();
+    for resolved in [
+        "/theme-init.js",
+        "/theme-init.js?v=1",
+        "/theme-init.js?v=2",
+        "/reset.css",
+    ] {
+        assert!(
+            !html_unresolved.iter().any(|(_, spec)| *spec == resolved),
+            "{resolved} must resolve against apps/web/public/, got unresolved: {html_unresolved:?}"
+        );
+    }
+    assert!(
+        html_unresolved
+            .iter()
+            .any(|(path, spec)| path.ends_with("apps/web/index.html") && *spec == "/missing.js"),
+        "missing subpackage public script must stay unresolved, got: {html_unresolved:?}"
+    );
+    assert!(
+        html_unresolved.iter().any(|(path, spec)| {
+            path.ends_with("apps/web/pages/about.html") && *spec == "/about-missing.js"
+        }),
+        "nested HTML must be analyzed and report its missing script, got: {html_unresolved:?}"
+    );
+}

@@ -338,7 +338,7 @@ fn static_dir_relative_path<'a>(url_path: &'a str, mount: &str) -> Option<&'a st
         .and_then(|rest| rest.strip_prefix('/'))
 }
 
-fn is_safe_static_dir_relative_path(relative: &str) -> bool {
+pub(super) fn is_safe_static_dir_relative_path(relative: &str) -> bool {
     !Path::new(relative).components().any(|component| {
         matches!(
             component,
@@ -349,7 +349,10 @@ fn is_safe_static_dir_relative_path(relative: &str) -> bool {
     })
 }
 
-fn resolve_filesystem_path(ctx: &ResolveContext<'_>, path: &Path) -> Option<ResolveResult> {
+pub(super) fn resolve_filesystem_path(
+    ctx: &ResolveContext<'_>,
+    path: &Path,
+) -> Option<ResolveResult> {
     if let Some(&file_id) = ctx.raw_path_to_id.get(path) {
         return Some(ResolveResult::InternalModule(file_id));
     }
@@ -407,23 +410,6 @@ fn try_static_dir_mapping(
             .then(|| resolve_through_mounts(ctx, ctx.static_dir_mappings, &url_path))
             .flatten()
     })
-}
-
-pub(super) fn try_html_root_relative_asset(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-) -> Option<ResolveResult> {
-    if from_file.extension().and_then(|ext| ext.to_str()) != Some("html") {
-        return None;
-    }
-
-    let relative = strip_url_suffix(specifier).strip_prefix('/')?;
-    if !is_safe_static_dir_relative_path(relative) {
-        return None;
-    }
-
-    resolve_filesystem_path(ctx, &ctx.root.join("public").join(relative))
 }
 
 fn read_tsconfig_json(path: &Path) -> Option<Value> {
