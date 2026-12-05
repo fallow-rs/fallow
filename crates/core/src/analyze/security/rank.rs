@@ -893,6 +893,7 @@ mod tests {
                             from_style: false,
                             span: oxc_span::Span::new(0, 10),
                             source_span: oxc_span::Span::new(0, 10),
+                            statement_span: oxc_span::Span::default(),
                         },
                     })
                     .collect();

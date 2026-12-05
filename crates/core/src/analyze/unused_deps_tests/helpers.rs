@@ -129,6 +129,7 @@ pub(super) fn build_graph_with_npm_import_sources(
                 from_style: false,
                 span: oxc_span::Span::new((i * 20) as u32, (i * 20 + 15) as u32),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage(package_name.to_string()),
         })

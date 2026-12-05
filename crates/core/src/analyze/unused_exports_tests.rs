@@ -305,6 +305,7 @@ fn build_graph_with_referenced_export(
                 from_style: false,
                 span: Span::new(0, 10),
                 source_span: Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(FileId(target as u32)),
         });
@@ -379,6 +380,7 @@ pub(super) fn build_duplicate_graph(
                     from_style: false,
                     span: Span::new(1, 4),
                     source_span: Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(source as u32)),
             });
@@ -599,6 +601,7 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
                     from_style: false,
                     span: Span::new(0, 10),
                     source_span: Span::new(0, 1),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -665,6 +668,7 @@ fn duplicate_exports_preserves_local_export_with_unrelated_re_export() {
             from_style: false,
             span: Span::new(1, 4),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::InternalModule(target),
     };
@@ -1024,6 +1028,7 @@ fn dynamic_import_to(
             from_style: false,
             span: oxc_span::Span::new(0, 1),
             source_span: oxc_span::Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: crate::resolve::ResolveResult::InternalModule(FileId(target_id)),
     }
@@ -2435,6 +2440,7 @@ fn partition_direct_import_index_matches_position_scan() {
             from_style: false,
             span: Span::default(),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::InternalModule(target),
     };

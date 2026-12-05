@@ -559,6 +559,7 @@ fn create_namespace_re_export_input() -> ReExportInput {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(outer_start + target)),
             });
@@ -828,6 +829,7 @@ fn create_namespace_object_alias_input() -> ReExportInput {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(FileId(target)),
         });
@@ -878,6 +880,7 @@ fn create_namespace_object_alias_input() -> ReExportInput {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(outer_start + target)),
             });
@@ -958,6 +961,7 @@ fn create_re_export_input() -> ReExportInput {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(barrel_id),
             })
@@ -1247,6 +1251,7 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
             from_style: false,
             span: oxc_span::Span::default(),
             source_span: oxc_span::Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::InternalModule(FileId(chain_length)),
     });
@@ -1350,6 +1355,7 @@ fn create_star_barrel_monorepo_input(packages: u32) -> ReExportInput {
                 from_style: false,
                 span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(root_barrel),
         })
@@ -1553,6 +1559,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(0, 50),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "react".to_string(),
@@ -1563,6 +1570,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(0, 50),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "react".to_string(),
@@ -1573,6 +1581,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(55, 80),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "lodash".to_string(),
@@ -1583,6 +1592,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(85, 110),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "./styles.css".to_string(),
@@ -1593,6 +1603,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(115, 140),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "./types".to_string(),
@@ -1603,6 +1614,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                 from_style: false,
                 span: oxc_span::Span::new(145, 180),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
         ],
         re_exports: vec![

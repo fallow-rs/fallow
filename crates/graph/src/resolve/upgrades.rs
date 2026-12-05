@@ -200,6 +200,7 @@ mod tests {
                 from_style: false,
                 span: Span::new(0, 0),
                 source_span: Span::new(0, 0),
+                statement_span: oxc_span::Span::default(),
             },
             target,
         }

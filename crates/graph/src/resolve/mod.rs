@@ -848,5 +848,6 @@ fn synthetic_auto_import_info(name: &str, kind: AutoImportKind) -> ImportInfo {
         from_style: false,
         span: Span::default(),
         source_span: Span::default(),
+        statement_span: oxc_span::Span::default(),
     }
 }

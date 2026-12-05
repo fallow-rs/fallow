@@ -61,6 +61,7 @@ fn import_of(target: FileId, specifier: &str) -> ResolvedImport {
             from_style: false,
             span: oxc_span::Span::new(0, 0),
             source_span: oxc_span::Span::new(0, 0),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::InternalModule(target),
     }

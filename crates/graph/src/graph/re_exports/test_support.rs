@@ -103,6 +103,7 @@ fn import_info(
             from_style: false,
             span: Span::default(),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::InternalModule(target),
     }

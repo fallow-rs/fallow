@@ -120,6 +120,7 @@ fn cached_imports_to_module(imports: &[CachedImport]) -> Vec<crate::ImportInfo> 
             from_style: import.from_style,
             span: Span::new(import.span_start, import.span_end),
             source_span: Span::new(import.source_span_start, import.source_span_end),
+            statement_span: Span::new(import.statement_span_start, import.statement_span_end),
         })
         .collect()
 }
@@ -420,6 +421,8 @@ fn module_imports_to_cached(imports: &[crate::ImportInfo]) -> Vec<CachedImport> 
                 span_end: import.span.end,
                 source_span_start: import.source_span.start,
                 source_span_end: import.source_span.end,
+                statement_span_start: import.statement_span.start,
+                statement_span_end: import.statement_span.end,
             }
         })
         .collect()

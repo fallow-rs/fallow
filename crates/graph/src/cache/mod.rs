@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 141;
+pub const GRAPH_CACHE_VERSION: u32 = 142;
 
 /// Cached form of a resolved target.
 ///
@@ -242,6 +242,8 @@ pub struct CachedImportInfo {
     span: [u32; 2],
     /// Span of the import source literal.
     source_span: [u32; 2],
+    /// Span of the whole import statement.
+    statement_span: [u32; 2],
 }
 
 impl From<&ImportInfo> for CachedImportInfo {
@@ -255,6 +257,7 @@ impl From<&ImportInfo> for CachedImportInfo {
             from_style: info.from_style,
             span: span_to_pair(info.span),
             source_span: span_to_pair(info.source_span),
+            statement_span: span_to_pair(info.statement_span),
         }
     }
 }
@@ -270,6 +273,7 @@ impl From<CachedImportInfo> for ImportInfo {
             from_style: info.from_style,
             span: pair_to_span(info.span),
             source_span: pair_to_span(info.source_span),
+            statement_span: pair_to_span(info.statement_span),
         }
     }
 }
@@ -746,6 +750,26 @@ pub(crate) mod span_serde {
     }
 }
 
+/// Cache (de)serialization for a boxed slice of spans, as `[start, end]` pairs.
+pub(crate) mod span_slice_serde {
+    use oxc_span::Span;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(spans: &[Span], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(spans.iter().map(|span| [span.start, span.end]))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Box<[Span]>, D::Error> {
+        let pairs = Vec::<[u32; 2]>::deserialize(deserializer)?;
+        Ok(pairs
+            .into_iter()
+            .map(|[start, end]| Span::new(start, end))
+            .collect())
+    }
+}
+
 /// Lossless cache (de)serialization for `Vec<MemberInfo>`.
 ///
 /// `fallow_types::extract::MemberInfo` derives only `serde::Serialize`, and its
@@ -1107,6 +1131,7 @@ mod tests {
             from_style: false,
             span: Span::new(0, 0),
             source_span: Span::new(0, 0),
+            statement_span: oxc_span::Span::default(),
         }
     }
 
@@ -1125,6 +1150,7 @@ mod tests {
             from_style: true,
             span: Span::new(3, 41),
             source_span: Span::new(17, 25),
+            statement_span: oxc_span::Span::default(),
         };
 
         let restored = ImportInfo::from(CachedImportInfo::from(&original));

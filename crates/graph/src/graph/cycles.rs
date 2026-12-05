@@ -633,6 +633,7 @@ mod tests {
                             from_style: false,
                             span: oxc_span::Span::new(0, 10),
                             source_span: oxc_span::Span::default(),
+                            statement_span: oxc_span::Span::default(),
                         },
                         target: ResolveResult::InternalModule(FileId(*tgt)),
                     })
@@ -843,6 +844,7 @@ mod tests {
                     edge_range: 0..0,
                     exports: vec![],
                     re_exports: vec![],
+                    statement_spans: Box::default(),
                     flags: ModuleNode::flags_from(i == 0, true, false),
                 };
                 node.set_reachable(true);
@@ -1700,6 +1702,7 @@ mod tests {
                             from_style: false,
                             span: oxc_span::Span::new(0, 10),
                             source_span: oxc_span::Span::default(),
+                            statement_span: oxc_span::Span::default(),
                         },
                         target: ResolveResult::InternalModule(FileId(*tgt)),
                     })

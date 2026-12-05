@@ -521,6 +521,7 @@ fn build_module_node(
         edge_range,
         exports,
         re_exports: re_export_edges,
+        statement_spans: resolved.map_or_else(Box::default, ModuleNode::binding_statement_spans),
         flags: ModuleNode::flags_from(entry_point_ids.contains(&file.id), false, has_cjs_exports),
     };
     if resolved.is_some_and(|m| {
@@ -1306,6 +1307,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target,
         }
@@ -1428,6 +1430,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("react".to_string()),
         };
@@ -1489,34 +1492,23 @@ mod tests {
         let resolved = ResolvedModule {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
-            resolved_imports: vec![
-                ResolvedImport {
+            resolved_imports: [("c", 0, 3), ("a", 10, 1)]
+                .into_iter()
+                .map(|(name, start, target)| ResolvedImport {
                     info: fallow_types::extract::ImportInfo {
-                        source: "./c".to_string(),
-                        imported_name: ImportedName::Named("c".to_string()),
-                        local_name: "c".to_string(),
+                        source: format!("./{name}"),
+                        imported_name: ImportedName::Named(name.to_string()),
+                        local_name: name.to_string(),
                         is_type_only: false,
                         is_type_only_star: false,
                         from_style: false,
-                        span: oxc_span::Span::new(0, 5),
+                        span: oxc_span::Span::new(start, start + 5),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
-                    target: ResolveResult::InternalModule(FileId(3)),
-                },
-                ResolvedImport {
-                    info: fallow_types::extract::ImportInfo {
-                        source: "./a".to_string(),
-                        imported_name: ImportedName::Named("a".to_string()),
-                        local_name: "a".to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(10, 15),
-                        source_span: oxc_span::Span::default(),
-                    },
-                    target: ResolveResult::InternalModule(FileId(1)),
-                },
-            ],
+                    target: ResolveResult::InternalModule(FileId(target)),
+                })
+                .collect(),
             ..Default::default()
         };
         let mut acc = make_acc(4);

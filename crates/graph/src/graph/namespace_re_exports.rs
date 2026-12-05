@@ -695,6 +695,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: if commonjs {
                 ResolveResult::CommonJsInternalModule(target)
@@ -715,6 +716,7 @@ mod tests {
                 from_style: false,
                 span,
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(target),
         }
@@ -1737,6 +1739,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(FileId(1)),
         };
@@ -1901,6 +1904,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(2)),
                 }],

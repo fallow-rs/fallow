@@ -816,6 +816,7 @@ fn add_script_src_import(module: &mut ModuleInfo, source: &str, source_span: Opt
         from_style: false,
         span,
         source_span: span,
+        statement_span: oxc_span::Span::default(),
     });
 }
 
@@ -844,6 +845,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
             from_style: true,
             span,
             source_span: span,
+            statement_span: oxc_span::Span::default(),
         });
     }
 
@@ -871,6 +873,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
             is_type_only_star: false,
             from_style: true,
             span: source_span,
+            statement_span: oxc_span::Span::default(),
             source_span,
         });
     }

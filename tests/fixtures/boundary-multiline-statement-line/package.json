@@ -1,0 +1,6 @@
+{
+  "name": "boundary-multiline-statement-line",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

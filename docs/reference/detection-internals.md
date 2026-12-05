@@ -674,9 +674,16 @@ error by suppressing a downstream detector.
 - A trace hop names the line where a module loads the next hop.
   `ModuleGraph::outgoing_edge_summaries_with_exclusions` and
   `ModuleGraph::outgoing_edge_summaries` give that offset. A
-  re-export edge starts at 0, so the summary gives the start of the
-  re-exported specifier instead. `--gate new` matches a hop line to
-  the changed lines, so line 1 would hide a re-export that a change appends.
+  re-export edge starts at 0, so the summary takes the re-exported
+  specifier from the re-export record instead. `--gate new` matches a hop
+  line to the changed lines, so line 1 would hide a re-export that a change
+  appends.
+- An import edge finding (a boundary violation, a cycle edge, a trace hop)
+  names the start of the statement that holds the binding, not the binding
+  line. `ImportInfo::statement_span` and `ReExportInfo::statement_span` give
+  the statements, and `ModuleNode::statement_spans` keeps them in the graph.
+  A suppression comment above a multi-line `import { ... } from` or
+  `export { ... } from` then covers the finding (issue #5831).
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
   `loader`, `action`, `middleware` or `headers`. Every other sink gets the

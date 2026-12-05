@@ -97,6 +97,7 @@ impl ModuleInfoExtractor {
                 from_style: false,
                 span: directive.span,
                 source_span: directive.value_span,
+                statement_span: oxc_span::Span::default(),
             });
         }
     }

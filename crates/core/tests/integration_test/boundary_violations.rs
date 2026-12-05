@@ -1838,3 +1838,64 @@ fn re_export_through_barrel_keeps_allow_type_only_semantics() {
         "a value re-export must override an earlier type-only re-export and anchor on the value line, got {found:?}"
     );
 }
+
+/// A finding on a multi-line import or re-export names the line of the
+/// statement, not the line of the binding inside it. A
+/// `fallow-ignore-next-line` comment above the statement then suppresses the
+/// finding (issue #5831).
+#[test]
+fn multi_line_statement_violation_names_the_statement_line() {
+    let root = fixture_path("boundary-multiline-statement-line");
+    let boundaries = BoundaryConfig {
+        zones: vec![
+            BoundaryZone {
+                name: "ui".to_string(),
+                patterns: vec!["src/ui/**".to_string()],
+                auto_discover: vec![],
+                root: None,
+                public_files: vec![],
+            },
+            BoundaryZone {
+                name: "db".to_string(),
+                patterns: vec!["src/db/**".to_string()],
+                auto_discover: vec![],
+                root: None,
+                public_files: vec![],
+            },
+        ],
+        rules: vec![BoundaryRule {
+            from: "ui".to_string(),
+            allow: vec![],
+            allow_type_only: vec![],
+        }],
+        ..BoundaryConfig::default()
+    };
+    let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let lines: std::collections::BTreeSet<(String, u32)> = results
+        .boundary_violations
+        .iter()
+        .map(|v| {
+            let path = v
+                .violation
+                .from_path
+                .strip_prefix(&root)
+                .expect("finding path is inside the fixture")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (path, v.violation.line)
+        })
+        .collect();
+    let expected: std::collections::BTreeSet<(String, u32)> = [
+        ("src/ui/imp.ts".to_string(), 2),
+        ("src/ui/re.ts".to_string(), 2),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        lines, expected,
+        "each finding names the first line of its statement, and the comment \
+         above each suppressed statement suppresses its finding"
+    );
+}

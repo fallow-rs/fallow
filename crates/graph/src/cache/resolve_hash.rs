@@ -83,6 +83,7 @@ fn hash_import(hasher: &mut Xxh3, import: &ImportInfo) {
         from_style,
         span,
         source_span,
+        statement_span,
     } = import;
     source.hash(hasher);
     imported_name.hash(hasher);
@@ -92,6 +93,7 @@ fn hash_import(hasher: &mut Xxh3, import: &ImportInfo) {
     from_style.hash(hasher);
     hash_span(hasher, *span);
     hash_span(hasher, *source_span);
+    hash_span(hasher, *statement_span);
 }
 
 fn hash_require_call(hasher: &mut Xxh3, call: &RequireCallInfo) {
@@ -213,6 +215,7 @@ mod tests {
             from_style: false,
             span: Span::new(0, 30),
             source_span: Span::new(22, 30),
+            statement_span: oxc_span::Span::default(),
         });
         module.require_calls.push(RequireCallInfo {
             source: "./cjs".to_string(),

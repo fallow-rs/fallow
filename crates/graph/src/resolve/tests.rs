@@ -90,6 +90,7 @@ fn make_import(source: &str, imported: ImportedName, local: &str) -> ImportInfo 
         from_style: false,
         span: dummy_span(),
         source_span: Span::default(),
+        statement_span: oxc_span::Span::default(),
     }
 }
 
@@ -496,6 +497,7 @@ fn static_imports_preserves_type_only() {
             from_style: false,
             span: dummy_span(),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         }];
         let file = Path::new("/project/src/app.ts");
         let result = resolve_static_imports(ctx, file, &imports);

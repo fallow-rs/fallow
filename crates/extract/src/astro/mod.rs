@@ -962,6 +962,7 @@ fn extend_processed_script_src_imports(
                     template_offset as u32 + source_span.start,
                     template_offset as u32 + source_span.end,
                 ),
+                statement_span: Span::default(),
             });
         }
     }

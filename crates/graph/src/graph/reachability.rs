@@ -622,6 +622,7 @@ mod tests {
                             from_style: false,
                             span: oxc_span::Span::new(0, 10),
                             source_span: oxc_span::Span::default(),
+                            statement_span: oxc_span::Span::default(),
                         },
                         target: if edge.is_commonjs {
                             ResolveResult::CommonJsInternalModule(FileId(edge.target))
@@ -709,23 +710,12 @@ mod tests {
                 size_bytes: 100,
             })
             .collect();
-        let mut test_imports = vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./barrel".to_string(),
-                imported_name: ImportedName::Named("value".to_string()),
-                local_name: "value".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-            },
-            target: if commonjs_to_barrel {
-                ResolveResult::CommonJsInternalModule(FileId(1))
-            } else {
-                ResolveResult::InternalModule(FileId(1))
-            },
-        }];
+        let mut test_imports = vec![intermediate_import(
+            "./barrel",
+            FileId(1),
+            ImportedName::Named("value".to_string()),
+            commonjs_to_barrel,
+        )];
         if commonjs_to_target {
             test_imports.push(ResolvedImport {
                 info: ImportInfo {
@@ -737,6 +727,7 @@ mod tests {
                     from_style: false,
                     span: oxc_span::Span::new(20, 30),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::CommonJsInternalModule(FileId(2)),
             });
@@ -883,6 +874,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: if commonjs {
                 ResolveResult::CommonJsInternalModule(target)

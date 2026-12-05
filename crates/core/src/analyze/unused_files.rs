@@ -248,6 +248,7 @@ mod tests {
                     from_style: false,
                     span: Span::new(0, 10),
                     source_span: Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             });

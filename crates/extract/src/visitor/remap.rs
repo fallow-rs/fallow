@@ -96,6 +96,7 @@ impl ModuleInfoExtractor {
         for import in &mut self.imports {
             import.span = remap(import.span);
             import.source_span = remap(import.source_span);
+            import.statement_span = remap(import.statement_span);
         }
         for re_export in &mut self.re_exports {
             re_export.span = remap(re_export.span);

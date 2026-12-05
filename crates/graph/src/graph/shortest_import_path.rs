@@ -203,6 +203,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::new(span_start, span_start + 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(FileId(target)),
         }
