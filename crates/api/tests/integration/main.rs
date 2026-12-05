@@ -17,7 +17,7 @@ mod audit_production;
 mod capability_parity;
 mod combined_duplicates_enabled;
 mod combined_production_overrides;
-mod config_baselines_refusal;
+mod config_baselines;
 mod config_load_errors;
 mod config_type_aware;
 mod dead_code_baseline;

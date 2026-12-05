@@ -277,7 +277,8 @@ gets the skill of the same version as the tools, with no separate install.
 - `check_architecture` is the MCP surface of `fallow architecture`. It runs
   `fallow_api::run_architecture` and returns the `kind: "architecture"`
   envelope. A `baseline` or `group_by` call runs `fallow architecture` as a
-  subprocess, because the typed runner loads no baseline and does not group.
+  subprocess, because the typed runner takes no baseline path and does not
+  group. The typed runner applies the `baselines.deadCode` config key.
   Code Mode exposes it as `checkArchitecture` on the subprocess path, like
   `analyze`. The `analyze` tool keeps the architecture findings in its
   `kind: "dead-code"` result. Drift invariant I2 compares the CLI,
@@ -475,17 +476,20 @@ gets the skill of the same version as the tools, with no separate install.
   styling off, as `--no-css` does, but `css: true` cannot override
   `audit.css: false`, because the CLI has no flag for that. `fallow_api::run_audit` resolves the
   section after it loads the config, so an unset `AuditOptions` field means
-  "use the config". The baseline keys of the section are CLI-only: on a
-  non-empty changeset the API returns `FALLOW_AUDIT_BASELINE_UNSUPPORTED` and
-  the tool runs the CLI. The keys of the top-level `baselines` section are
-  CLI-only too: the dead-code, circular-dependency, boundary, architecture,
-  health, duplication, combined and audit runners return
-  `FALLOW_CONFIG_BASELINE_UNSUPPORTED` when the section names a baseline for
-  an analysis of the run. Each MCP tool on a typed route passes that code to
-  `typed_tool_result`, which runs the CLI instead. The `no_baseline`
-  parameter of `analyze`, `check_health`, `find_dupes`, `check_architecture`,
-  `audit`, `check_changed` and the code-mode `combined` call passes
-  `--no-baseline` to that CLI route. The
+  "use the config". The typed runners apply the baseline keys as the CLI
+  does. `fallow_engine::baseline::effective_baseline` picks each file with the
+  CLI precedence: the dead-code, circular-dependency, boundary, architecture,
+  health, duplication and combined runners read the top-level `baselines`
+  section, and the audit head pass also reads the `audit.*Baseline` keys after
+  it. The audit base pass applies no baseline. The entry point records the
+  files on its `ProgrammaticAnalysisContext`, and each analysis reads its file
+  from there, so the shared-session paths of combined and audit apply them
+  too. A key that names a missing file fails with
+  `FALLOW_CONFIG_BASELINE_MISSING`. The `no_baseline` parameter of `analyze`,
+  `check_health`, `find_dupes`, `check_architecture`, `audit`,
+  `check_changed` and the code-mode `combined` call sets
+  `AnalysisOptions::no_baseline` on the typed route and passes
+  `--no-baseline` on the CLI route. The
   drift case `i5_audit_config_section_agrees_across_surfaces` holds both
   routes to the CLI result.
 - The typed routes run type-aware analysis only when the caller sets

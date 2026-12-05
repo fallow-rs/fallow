@@ -1,0 +1,389 @@
+//! The `baselines` config section names a baseline that `fallow` CLI
+//! commands apply. The typed runners apply it the same way: the findings of
+//! the file are hidden, and `baseline_staleness.source` is `config`.
+//! `AnalysisOptions::no_baseline` turns the section off, as `--no-baseline`
+//! does.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests use unwrap and expect to keep fixture setup concise"
+)]
+
+use std::path::{Path, PathBuf};
+
+use fallow_api::{
+    AnalysisOptions, CombinedOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions,
+    run_combined, run_dead_code, run_dead_code_with_baseline, run_duplication, run_health,
+    serialize_combined_programmatic_json, serialize_dead_code_programmatic_json,
+    serialize_duplication_programmatic_json, serialize_health_programmatic_json,
+};
+use serde_json::Value;
+
+use crate::common::write;
+
+const DEAD_CODE_BASELINE: &str = r#"{"unused_files":[],"unused_exports":["src/a.js:unusedA"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+
+/// A function with more branches than `health.maxCyclomatic: 2` allows.
+const BRANCHY: &str = "export function branchy(a, b, c) {\n  if (a) { return 1; }\n  if (b) { return 2; }\n  if (c) { return 3; }\n  return 4;\n}\n";
+
+/// A block that `src/copy-one.js` and `src/copy-two.js` both hold.
+const CLONE: &str = "export function copy(items) {\n  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n  const discount = total > 100 ? total * 0.1 : 0;\n  const shipping = total > 50 ? 0 : 5;\n  const tax = (total - discount) * 0.21;\n  const summary = { total, discount, shipping, tax };\n  console.log(summary.total, summary.discount, summary.shipping, summary.tax);\n  return total - discount + shipping + tax;\n}\n";
+
+/// A project with one finding of each analysis: the unused exports `unusedA`
+/// and `unusedB`, the complex function `branchy`, and one clone group.
+/// `baselines` is the value of the `baselines` config section.
+fn project(dir: &Path, baselines: &str) -> PathBuf {
+    let root = dir.join("project");
+    std::fs::create_dir_all(&root).expect("create project");
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"config-baselines","private":true,"main":"src/index.js"}"#,
+    );
+    write(
+        &root,
+        ".fallowrc.json",
+        &format!(r#"{{"baselines": {baselines}, "health": {{"maxCyclomatic": 2}}}}"#),
+    );
+    write(
+        &root,
+        "src/index.js",
+        "import { used, branchy } from \"./a\";\nimport { copy } from \"./copy-one\";\nimport { copy as copyTwo } from \"./copy-two\";\nconsole.log(used, branchy, copy, copyTwo);\n",
+    );
+    write(
+        &root,
+        "src/a.js",
+        &format!(
+            "export const used = 1;\nexport const unusedA = 2;\nexport const unusedB = 3;\n{BRANCHY}"
+        ),
+    );
+    write(&root, "src/copy-one.js", CLONE);
+    write(&root, "src/copy-two.js", CLONE);
+    root
+}
+
+fn analysis(root: &Path, no_baseline: bool) -> AnalysisOptions {
+    AnalysisOptions {
+        root: Some(root.to_path_buf()),
+        no_cache: true,
+        no_baseline,
+        ..AnalysisOptions::default()
+    }
+}
+
+fn dead_code(root: &Path, no_baseline: bool) -> Value {
+    run_dead_code(&DeadCodeOptions {
+        analysis: analysis(root, no_baseline),
+        ..DeadCodeOptions::default()
+    })
+    .and_then(serialize_dead_code_programmatic_json)
+    .expect("run dead-code")
+}
+
+fn health(root: &Path, no_baseline: bool) -> Value {
+    run_health(&ComplexityOptions {
+        analysis: analysis(root, no_baseline),
+        ..ComplexityOptions::default()
+    })
+    .and_then(serialize_health_programmatic_json)
+    .expect("run health")
+}
+
+fn dupes(root: &Path, no_baseline: bool) -> Value {
+    run_duplication(&DuplicationOptions {
+        analysis: analysis(root, no_baseline),
+        ..DuplicationOptions::default()
+    })
+    .and_then(serialize_duplication_programmatic_json)
+    .expect("run dupes")
+}
+
+fn combined(root: &Path) -> Value {
+    run_combined(&CombinedOptions {
+        analysis: analysis(root, false),
+        ..CombinedOptions::default()
+    })
+    .and_then(serialize_combined_programmatic_json)
+    .expect("run combined")
+}
+
+fn unused_export_names(report: &Value) -> Vec<String> {
+    let mut names: Vec<String> = report["unused_exports"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|finding| finding["export_name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn finding_names(report: &Value) -> Vec<String> {
+    report["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|finding| finding["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn clone_group_count(report: &Value) -> usize {
+    report["clone_groups"].as_array().map_or(0, Vec::len)
+}
+
+/// The legacy health key of each finding: `path:name:line`.
+fn health_baseline(report: &Value) -> String {
+    let keys: Vec<String> = report["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|finding| {
+            format!(
+                "{}:{}:{}",
+                finding["path"].as_str().unwrap(),
+                finding["name"].as_str().unwrap(),
+                finding["line"]
+            )
+        })
+        .collect();
+    serde_json::json!({ "findings": keys }).to_string()
+}
+
+/// The location key of each clone group: `path:start-end` per instance,
+/// sorted and joined with `|`.
+fn dupes_baseline(report: &Value) -> String {
+    let keys: Vec<String> = report["clone_groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| {
+            let mut parts: Vec<String> = group["instances"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|instance| {
+                    format!(
+                        "{}:{}-{}",
+                        instance["file"].as_str().unwrap(),
+                        instance["start_line"],
+                        instance["end_line"]
+                    )
+                })
+                .collect();
+            parts.sort();
+            parts.join("|")
+        })
+        .collect();
+    serde_json::json!({ "clone_groups": keys }).to_string()
+}
+
+fn assert_config_source(staleness: &Value, matched: u64) {
+    assert_eq!(staleness["source"], "config", "{staleness:#}");
+    assert_eq!(staleness["matched_entries"], matched, "{staleness:#}");
+}
+
+#[test]
+fn dead_code_applies_the_dead_code_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+
+    let report = dead_code(&root, false);
+    assert_eq!(unused_export_names(&report), ["unusedB"], "{report:#}");
+    assert_config_source(&report["baseline_staleness"], 1);
+    assert_eq!(
+        report["baseline"],
+        serde_json::json!({ "entries": 1, "matched": 1 }),
+        "{report:#}"
+    );
+
+    let report = dead_code(&root, true);
+    assert_eq!(unused_export_names(&report), ["unusedA", "unusedB"]);
+    assert!(report.get("baseline_staleness").is_none(), "{report:#}");
+}
+
+#[test]
+fn an_explicit_baseline_wins_over_the_config_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(
+        &root,
+        "explicit.json",
+        r#"{"unused_files":[],"unused_exports":["src/a.js:unusedB"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    );
+    let options = DeadCodeOptions {
+        analysis: analysis(&root, false),
+        ..DeadCodeOptions::default()
+    };
+    let report = run_dead_code_with_baseline(&options, Some(&root.join("explicit.json")))
+        .and_then(serialize_dead_code_programmatic_json)
+        .expect("run dead-code");
+    assert_eq!(unused_export_names(&report), ["unusedA"], "{report:#}");
+    assert_eq!(report["baseline_staleness"]["source"], "flag", "{report:#}");
+}
+
+#[test]
+fn health_applies_the_health_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), "{}");
+    let unfiltered = health(&root, false);
+    let names = finding_names(&unfiltered);
+    assert!(names.iter().any(|name| name == "branchy"), "{unfiltered:#}");
+
+    let root = project(dir.path(), r#"{"health": "health.json"}"#);
+    write(&root, "health.json", &health_baseline(&unfiltered));
+    let report = health(&root, false);
+    assert!(finding_names(&report).is_empty(), "{report:#}");
+    assert_eq!(
+        report["summary"]["baseline_staleness"]["source"], "config",
+        "{report:#}"
+    );
+
+    let report = health(&root, true);
+    assert_eq!(finding_names(&report), names, "{report:#}");
+}
+
+#[test]
+fn duplication_applies_the_dupes_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), "{}");
+    let unfiltered = dupes(&root, false);
+    assert_eq!(clone_group_count(&unfiltered), 1, "{unfiltered:#}");
+
+    let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
+    write(&root, "dupes.json", &dupes_baseline(&unfiltered));
+    let report = dupes(&root, false);
+    assert_eq!(clone_group_count(&report), 0, "{report:#}");
+    assert_config_source(&report["baseline_staleness"], 1);
+
+    let report = dupes(&root, true);
+    assert_eq!(clone_group_count(&report), 1, "{report:#}");
+}
+
+#[test]
+fn combined_applies_each_key_to_its_section() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), "{}");
+    let unfiltered = combined(&root);
+    let health_file = health_baseline(&unfiltered["health"]);
+    let dupes_file = dupes_baseline(&unfiltered["dupes"]);
+
+    let root = project(
+        dir.path(),
+        r#"{"deadCode": "dead-code.json", "health": "health.json", "dupes": "dupes.json"}"#,
+    );
+    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    write(&root, "health.json", &health_file);
+    write(&root, "dupes.json", &dupes_file);
+    let report = combined(&root);
+    assert_eq!(
+        unused_export_names(&report["check"]),
+        ["unusedB"],
+        "{report:#}"
+    );
+    assert_config_source(&report["check"]["baseline_staleness"], 1);
+    assert_eq!(
+        report["check"]["baseline"],
+        serde_json::json!({ "entries": 1, "matched": 1 }),
+        "{report:#}"
+    );
+    assert!(finding_names(&report["health"]).is_empty(), "{report:#}");
+    assert_eq!(
+        report["health"]["summary"]["baseline_staleness"]["source"], "config",
+        "{report:#}"
+    );
+    assert_eq!(clone_group_count(&report["dupes"]), 0, "{report:#}");
+    assert_config_source(&report["dupes"]["baseline_staleness"], 1);
+}
+
+#[test]
+fn a_missing_file_fails_with_the_key_as_context() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"deadCode": "missing.json"}"#);
+    let err = run_dead_code(&DeadCodeOptions {
+        analysis: analysis(&root, false),
+        ..DeadCodeOptions::default()
+    })
+    .expect_err("a missing baseline file fails the run");
+    assert_eq!(
+        err.code.as_deref(),
+        Some("FALLOW_CONFIG_BASELINE_MISSING"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.context.as_deref(),
+        Some("baselines.deadCode"),
+        "{err:?}"
+    );
+    assert_eq!(err.exit_code, 2, "{err:?}");
+    assert!(
+        err.message
+            .contains("fallow dead-code --save-baseline missing.json"),
+        "{err:?}"
+    );
+
+    let options = DeadCodeOptions {
+        analysis: analysis(&root, true),
+        ..DeadCodeOptions::default()
+    };
+    run_dead_code(&options).expect("no_baseline reads no config key");
+}
+
+#[test]
+fn a_runner_without_that_analysis_reads_no_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"health": "h.json", "dupes": "x.json"}"#);
+    dead_code(&root, false);
+}
+
+#[test]
+fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
+    write(&root, "dead-code.json", DEAD_CODE_BASELINE);
+    let options = DeadCodeOptions {
+        analysis: analysis(&root, false),
+        ..DeadCodeOptions::default()
+    };
+    let cycles = fallow_api::run_circular_dependencies(&options)
+        .and_then(fallow_api::serialize_circular_dependencies_programmatic_json)
+        .expect("cycles apply the key");
+    let boundaries = fallow_api::run_boundary_violations(&options)
+        .and_then(fallow_api::serialize_boundary_violations_programmatic_json)
+        .expect("boundaries apply the key");
+    // Each runner keeps one finding family, like an issue-type filter. The
+    // `unused_exports` entry of the file is outside that family, so the run
+    // cannot judge the file and does not call it stale.
+    for report in [&cycles, &boundaries] {
+        let staleness = &report["baseline_staleness"];
+        assert_eq!(staleness["source"], "config", "{report:#}");
+        assert_eq!(staleness["change_scoped"], true, "{report:#}");
+        assert_eq!(
+            staleness["scope_reasons"],
+            serde_json::json!(["issue-type-filter"]),
+            "{report:#}"
+        );
+    }
+}
+
+/// The typed runners read a baseline file with the size limit of the CLI, so
+/// a file over the limit is refused before it is parsed.
+#[test]
+fn a_baseline_over_the_read_limit_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = project(dir.path(), r#"{"dupes": "dupes.json"}"#);
+    let limit = usize::try_from(fallow_types::read_guard::DEFAULT_MAX_READ_BYTES).unwrap();
+    write(&root, "dupes.json", &" ".repeat(limit + 1));
+    let err = run_duplication(&DuplicationOptions {
+        analysis: analysis(&root, false),
+        ..DuplicationOptions::default()
+    })
+    .expect_err("an oversized baseline is refused");
+    assert_eq!(
+        err.code.as_deref(),
+        Some("FALLOW_BASELINE_READ_FAILED"),
+        "{err:?}"
+    );
+}

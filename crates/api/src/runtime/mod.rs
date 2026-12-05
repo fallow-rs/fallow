@@ -21,6 +21,7 @@ mod audit_cleared_complexity_tests;
 mod combined;
 mod config_baselines;
 mod dead_code;
+mod dead_code_baseline;
 mod decision_surface;
 mod duplication;
 mod feature_flags;
@@ -52,11 +53,12 @@ pub use crate::runtime_output::{
     TraceFileProgrammaticOutput, TraceImportPathOutput, TraceImportPathProgrammaticOutput,
     serialize_health_report_json,
 };
-pub use audit::{AUDIT_CONFIG_BASELINE_UNSUPPORTED, run_audit};
+pub use audit::run_audit;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::run_combined;
-pub use config_baselines::CONFIG_BASELINE_UNSUPPORTED;
+pub use config_baselines::CONFIG_BASELINE_MISSING;
+pub(crate) use config_baselines::RunBaselines;
 pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,
     run_dead_code_with_baseline,
@@ -280,12 +282,17 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
             } else {
                 resolve()?
             };
-            config_baselines::reject_config_baselines(
-                &run.config().baselines,
-                config_baselines::BaselineReaders {
-                    dead_code: false,
-                    health: true,
-                    dupes: false,
+            config_baselines::load_run_baselines(
+                &resolved,
+                run.config(),
+                config_baselines::BaselineLoad {
+                    readers: config_baselines::BaselineReaders {
+                        dead_code: false,
+                        health: true,
+                        dupes: false,
+                    },
+                    explicit_dead_code: None,
+                    audit_keys: false,
                 },
             )?;
             run_programmatic_health_on_engine(&resolved, options, &run, true)
@@ -334,16 +341,15 @@ fn run_programmatic_health_on_engine(
     }
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
 
-    Ok(programmatic_health_run_from_engine_result(
-        result,
-        resolved.request_outcomes(),
-    ))
+    Ok(programmatic_health_run_from_engine_result(result, resolved))
 }
 
 fn programmatic_health_run_from_engine_result<GroupResolver>(
-    result: fallow_engine::health::HealthAnalysisResult<GroupResolver>,
-    request_outcomes: Option<fallow_output::RequestOutcomes>,
+    mut result: fallow_engine::health::HealthAnalysisResult<GroupResolver>,
+    resolved: &ProgrammaticAnalysisContext,
 ) -> ProgrammaticHealthRun {
+    annotate_health_baseline(resolved, &mut result.report);
+    let request_outcomes = resolved.request_outcomes();
     let root = result.config.root.clone();
     let next_step_facts = ProgrammaticHealthNextStepFacts {
         suggestions_enabled: suggestions_enabled(),
@@ -394,8 +400,35 @@ pub(super) fn run_health_with_session_artifacts(
 
     Ok(assemble_health_programmatic_output(
         options,
-        programmatic_health_run_from_engine_result(result, resolved.request_outcomes()),
+        programmatic_health_run_from_engine_result(result, resolved),
     ))
+}
+
+/// Write the source of the loaded health baseline into
+/// `baseline_staleness.source`, and the command that saved a file of another
+/// format into `baseline_staleness.saved_by`, as `fallow health` does.
+fn annotate_health_baseline(
+    resolved: &ProgrammaticAnalysisContext,
+    report: &mut fallow_output::HealthReport,
+) {
+    use fallow_engine::baseline::BaselineKind;
+
+    let Some(baseline) = resolved.baseline(BaselineKind::Health) else {
+        return;
+    };
+    let Some(staleness) = report.summary.baseline_staleness.as_mut() else {
+        return;
+    };
+    staleness.source = Some(baseline.source);
+    if staleness.unrecognised_format {
+        staleness.saved_by = std::fs::read_to_string(&baseline.path)
+            .ok()
+            .and_then(|content| {
+                fallow_engine::baseline::classify_baseline_file(&content, BaselineKind::Health)
+                    .saved_by()
+            })
+            .map(BaselineKind::as_str);
+    }
 }
 
 fn programmatic_health_error(
@@ -456,7 +489,9 @@ fn derive_programmatic_health_execution_options<'a>(
         use_shared_diff_index: false,
         workspace: resolved.workspace(),
         changed_workspaces: resolved.changed_workspaces(),
-        baseline: None,
+        baseline: resolved
+            .baseline(fallow_engine::baseline::BaselineKind::Health)
+            .map(|baseline| baseline.path.as_path()),
         save_baseline: None,
         baseline_mode: fallow_engine::baseline::HealthBaselineMode::Count,
         baseline_mode_explicit: false,

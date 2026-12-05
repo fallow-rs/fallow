@@ -29,6 +29,9 @@ use crate::{
 };
 
 use super::ProgrammaticResult;
+use super::dead_code_baseline::{
+    LoadedDeadCodeBaseline, apply_run_dead_code_baseline, reports_baseline_category,
+};
 
 pub(super) struct DeadCodeProgrammaticRunWithArtifacts {
     pub output: DeadCodeProgrammaticOutput,
@@ -68,23 +71,30 @@ pub fn run_dead_code_with_baseline(
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let run = resolve_dead_code_run_refusing_type_aware(options, &resolved)?;
-        reject_config_dead_code_baseline(&run, baseline.is_none())?;
-        run_dead_code_in_context(options, baseline, &resolved, &run)
+        load_dead_code_baseline(&resolved, &run, baseline)?;
+        run_dead_code_in_context(options, &resolved, &run)
     })
 }
 
-/// Refuse `baselines.deadCode` when the caller passed no baseline: `fallow
-/// dead-code` and `fallow architecture` apply that key.
-fn reject_config_dead_code_baseline(
+/// Record the dead-code baseline of a dead-code run: `baseline` when the
+/// caller passed one, else the `baselines.deadCode` key, as `fallow
+/// dead-code` and `fallow architecture` read it.
+fn load_dead_code_baseline(
+    resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
-    reads_config: bool,
+    baseline: Option<&Path>,
 ) -> ProgrammaticResult<()> {
-    super::config_baselines::reject_config_baselines(
-        &run.config().baselines,
-        super::config_baselines::BaselineReaders {
-            dead_code: reads_config,
-            health: false,
-            dupes: false,
+    super::config_baselines::load_run_baselines(
+        resolved,
+        run.config(),
+        super::config_baselines::BaselineLoad {
+            readers: super::config_baselines::BaselineReaders {
+                dead_code: true,
+                health: false,
+                dupes: false,
+            },
+            explicit_dead_code: baseline,
+            audit_keys: false,
         },
     )
 }
@@ -124,7 +134,6 @@ fn resolve_dead_code_run_refusing_type_aware(
 /// Audit uses this to hand the change scope of every section to itself.
 pub(super) fn run_dead_code_in_context(
     options: &DeadCodeOptions,
-    baseline: Option<&Path>,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
@@ -138,22 +147,11 @@ pub(super) fn run_dead_code_in_context(
             analyze_dead_code_results(options, resolved, &session, finding_ids)?;
         let FinishedDeadCode {
             type_aware_meta,
-            mut finding_id_trace,
+            finding_id_trace,
             change_reason,
             package_baselines,
+            baseline,
         } = finished;
-        if let Some(trace) = finding_id_trace.as_mut() {
-            trace.start_stage(&mut results);
-        }
-        let install_state = match baseline {
-            Some(baseline) => apply_baseline(
-                &mut results,
-                baseline,
-                session.root(),
-                type_aware_meta.as_ref(),
-            )?,
-            None => None,
-        };
         let finding_id_query = finding_id_trace.map(|mut trace| {
             trace.end_stage(&mut results);
             trace.finish(
@@ -178,12 +176,12 @@ pub(super) fn run_dead_code_in_context(
                 results,
                 type_aware_meta,
                 package_baselines,
+                baseline,
             },
             start,
             CheckEnvelope::DeadCode,
         );
         output.output.finding_id_query = finding_id_query;
-        output.output.workspace_diagnostics.extend(install_state);
         Ok(output)
     })
 }
@@ -226,45 +224,67 @@ struct RunScope {
     baseline: bool,
 }
 
-/// The options of this run that can hide a finding without a fix. Mirrors the
-/// CLI list: the scope channels, the issue-type filters, production mode and
-/// the baseline.
+/// The channels that narrowed this run, as `baseline_staleness.scope_reasons`
+/// names them. Mirrors the CLI list, without the CLI-only `--scope` channel.
+fn run_scope_reasons(
+    options: &DeadCodeOptions,
+    resolved: &ProgrammaticAnalysisContext,
+    session: &AnalysisSession,
+    change_reason: Option<fallow_output::ScopeReason>,
+    family: ResultFamily,
+) -> fallow_output::BaselineScopeReasons {
+    use fallow_output::ScopeReason;
+
+    fallow_output::BaselineScopeReasons::empty()
+        .insert_if(resolved.diff.is_some(), ScopeReason::Diff)
+        .insert_if(
+            change_reason == Some(ScopeReason::ChangedSince)
+                || options.analysis.ambient_changed_since.is_some(),
+            ScopeReason::ChangedSince,
+        )
+        .insert_if(
+            change_reason == Some(ScopeReason::PackageBaselines),
+            ScopeReason::PackageBaselines,
+        )
+        .insert_if(resolved.workspace().is_some(), ScopeReason::Workspace)
+        .insert_if(
+            resolved.changed_workspaces().is_some(),
+            ScopeReason::ChangedWorkspaces,
+        )
+        .insert_if(!options.files.is_empty(), ScopeReason::File)
+        .insert_if(
+            options.filters.any_active() || family.narrows(),
+            ScopeReason::IssueTypeFilter,
+        )
+        .insert_if(session.config().production, ScopeReason::Production)
+        .insert_if(
+            session.config().include_entry_exports,
+            ScopeReason::IncludeEntryExports,
+        )
+}
+
+/// The options of this run that can hide a finding without a fix: every scope
+/// channel of the baseline comparison, plus the baseline itself.
 fn finding_id_run_reasons(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     run: RunScope,
 ) -> Vec<fallow_output::FindingIdQueryReason> {
-    use fallow_output::FindingIdQueryReason as Reason;
-
-    [
-        (resolved.diff.is_some(), Reason::Diff),
-        (
-            run.change_reason == Some(fallow_output::ScopeReason::ChangedSince)
-                || options.analysis.ambient_changed_since.is_some(),
-            Reason::ChangedSince,
-        ),
-        (
-            run.change_reason == Some(fallow_output::ScopeReason::PackageBaselines),
-            Reason::PackageBaselines,
-        ),
-        (resolved.workspace().is_some(), Reason::Workspace),
-        (
-            resolved.changed_workspaces().is_some(),
-            Reason::ChangedWorkspaces,
-        ),
-        (!options.files.is_empty(), Reason::File),
-        (options.filters.any_active(), Reason::IssueTypeFilter),
-        (session.config().production, Reason::Production),
-        (
-            session.config().include_entry_exports,
-            Reason::IncludeEntryExports,
-        ),
-        (run.baseline, Reason::Baseline),
-    ]
-    .into_iter()
-    .filter_map(|(active, reason)| active.then_some(reason))
-    .collect()
+    let mut reasons: Vec<fallow_output::FindingIdQueryReason> = run_scope_reasons(
+        options,
+        resolved,
+        session,
+        run.change_reason,
+        ResultFamily::All,
+    )
+    .iter()
+    .map(Into::into)
+    .collect();
+    if run.baseline {
+        reasons.push(fallow_output::FindingIdQueryReason::Baseline);
+    }
+    reasons
 }
 
 /// Turn an engine failure into a programmatic error, keeping a cancelled run
@@ -297,9 +317,8 @@ pub fn run_circular_dependencies(
 ) -> ProgrammaticResult<CircularDependenciesProgrammaticOutput> {
     reject_finding_ids(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
-    resolved.install(|| {
-        run_dead_code_inner(options, &resolved, keep_circular_dependencies).map(Into::into)
-    })
+    resolved
+        .install(|| run_dead_code_inner(options, &resolved, ResultFamily::Cycles).map(Into::into))
 }
 
 /// Run the analysis of `fallow architecture` and return typed API output
@@ -323,7 +342,7 @@ pub fn run_architecture(
         let start = Instant::now();
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let run = resolve_dead_code_run(&dead_code, &ProgrammaticEntry::DeadCode)?;
-        reject_config_dead_code_baseline(&run, true)?;
+        load_dead_code_baseline(&resolved, &run, None)?;
         let session = load_dead_code_session(&dead_code, &resolved, &run)?;
         resolve_package_map_before_analysis(&resolved, &session)?;
         let mut output = run_dead_code_with_changed_files(
@@ -335,7 +354,7 @@ pub fn run_architecture(
                 start,
                 envelope: CheckEnvelope::Architecture,
             },
-            |_| {},
+            ResultFamily::All,
         )?;
         output.output.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
             std::mem::take(&mut output.output.workspace_diagnostics),
@@ -360,22 +379,22 @@ pub fn run_boundary_violations(
     reject_finding_ids(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
-        run_dead_code_inner(options, &resolved, keep_boundary_violations).map(Into::into)
+        run_dead_code_inner(options, &resolved, ResultFamily::Boundaries).map(Into::into)
     })
 }
 
 fn run_dead_code_inner(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let start = Instant::now();
     resolved.ensure_not_cancelled("config load and file discovery")?;
     let run = resolve_dead_code_run_refusing_type_aware(options, resolved)?;
-    reject_config_dead_code_baseline(&run, true)?;
+    load_dead_code_baseline(resolved, &run, None)?;
     let session = load_dead_code_session(options, resolved, &run)?;
     resolve_package_map_before_analysis(resolved, &session)?;
-    run_dead_code_with_session(options, resolved, &session, None, post_filter, start)
+    run_dead_code_with_session(options, resolved, &session, None, family, start)
 }
 
 pub(super) fn run_dead_code_with_session(
@@ -383,7 +402,7 @@ pub(super) fn run_dead_code_with_session(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
     start: Instant,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     run_dead_code_with_changed_files(
@@ -395,7 +414,7 @@ pub(super) fn run_dead_code_with_session(
             start,
             envelope: CheckEnvelope::DeadCode,
         },
-        post_filter,
+        family,
     )
 }
 
@@ -414,7 +433,7 @@ fn run_dead_code_with_changed_files(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     run: SessionRun<'_>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let SessionRun {
         changed_files,
@@ -434,7 +453,7 @@ fn run_dead_code_with_changed_files(
             finding_ids: None,
         },
         &mut results,
-        post_filter,
+        family,
     )?;
     Ok(build_dead_code_programmatic_output(
         options,
@@ -468,7 +487,7 @@ fn analyze_dead_code_results(
             finding_ids,
         },
         &mut results,
-        |_| {},
+        ResultFamily::All,
     )?;
     Ok((results, finished))
 }
@@ -487,64 +506,12 @@ fn analyze_session_dead_code(session: &AnalysisSession) -> ProgrammaticResult<An
         })
 }
 
-/// Hide the findings of a saved dead-code baseline, as `--baseline` does.
-///
-/// Returns the `baseline-install-state-mismatch` diagnostic when the baseline
-/// was saved in another install state than this run.
-fn apply_baseline(
-    results: &mut AnalysisResults,
-    baseline: &Path,
-    root: &Path,
-    type_aware_meta: Option<&fallow_types::envelope::TypeAwareMeta>,
-) -> ProgrammaticResult<Option<fallow_types::workspace::WorkspaceDiagnostic>> {
-    use fallow_engine::baseline::{DeadCodeBaselineError, apply_dead_code_baseline};
-
-    let path = if is_absolute_path_any_platform(baseline) {
-        baseline.to_path_buf()
-    } else {
-        root.join(baseline)
-    };
-    let content = std::fs::read_to_string(&path).map_err(|err| {
-        ProgrammaticError::new(
-            format!("failed to read baseline {}: {err}", path.display()),
-            2,
-        )
-        .with_code("FALLOW_BASELINE_READ_FAILED")
-        .with_context("baseline")
-    })?;
-    let identity = type_aware_meta
-        .and_then(|meta| meta.identity.clone())
-        .unwrap_or_default();
-    let run_state = fallow_config::node_modules_state(root);
-    apply_dead_code_baseline(results, &content, root, &identity, false)
-        .map(|_| {
-            fallow_engine::baseline::install_state_diagnostic(root, &path, &content, run_state)
-        })
-        .map_err(|err| match err {
-            DeadCodeBaselineError::Parse(message) => ProgrammaticError::new(
-                format!("failed to parse baseline {}: {message}", path.display()),
-                2,
-            )
-            .with_code("FALLOW_BASELINE_INVALID")
-            .with_context("baseline"),
-            DeadCodeBaselineError::IncompatibleIdentity(fields) => ProgrammaticError::new(
-                format!(
-                    "baseline analysis identity is incompatible in: {}. Save it again with the same analysis options",
-                    fields.join(", ")
-                ),
-                2,
-            )
-            .with_code("FALLOW_BASELINE_IDENTITY_INCOMPATIBLE")
-            .with_context("baseline"),
-        })
-}
-
 pub(super) fn run_dead_code_with_session_artifacts(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
     start: Instant,
 ) -> ProgrammaticResult<DeadCodeProgrammaticRunWithArtifacts> {
     resolved.ensure_not_cancelled("dead-code analysis")?;
@@ -570,7 +537,7 @@ pub(super) fn run_dead_code_with_session_artifacts(
             finding_ids: None,
         },
         &mut artifacts.results,
-        post_filter,
+        family,
     )?;
 
     Ok(build_dead_code_run_with_artifacts(
@@ -597,7 +564,7 @@ pub(super) fn run_dead_code_from_artifacts(
             finding_ids: None,
         },
         &mut artifacts.results,
-        |_| {},
+        ResultFamily::All,
     )?;
 
     Ok(build_dead_code_run_with_artifacts(
@@ -628,6 +595,8 @@ struct FinishedDeadCode {
     change_reason: Option<fallow_output::ScopeReason>,
     /// The package baselines that narrowed the run.
     package_baselines: Vec<fallow_output::PackageBaselineStatus>,
+    /// The dead-code baseline that hid findings of the run.
+    baseline: Option<LoadedDeadCodeBaseline>,
 }
 
 impl FinishedDeadCode {
@@ -636,6 +605,7 @@ impl FinishedDeadCode {
             results,
             type_aware_meta: self.type_aware_meta,
             package_baselines: self.package_baselines,
+            baseline: self.baseline,
         }
     }
 }
@@ -645,11 +615,12 @@ struct DeadCodeReport {
     results: AnalysisResults,
     type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
     package_baselines: Vec<fallow_output::PackageBaselineStatus>,
+    baseline: Option<LoadedDeadCodeBaseline>,
 }
 
 /// Shared reporting tail for every programmatic dead-code entry point: scope,
 /// issue-type filters, effective rule severities, the caller's family filter,
-/// and type-aware refinement.
+/// type-aware refinement, and the baseline of the run.
 ///
 /// The severity pass belongs here rather than at each entry point. Spelling
 /// the sequence out per entry point is what let the programmatic runtime
@@ -658,7 +629,7 @@ struct DeadCodeReport {
 fn finish_dead_code_results(
     inputs: DeadCodeReportInputs<'_>,
     results: &mut AnalysisResults,
-    post_filter: impl FnOnce(&mut AnalysisResults),
+    family: ResultFamily,
 ) -> ProgrammaticResult<FinishedDeadCode> {
     let DeadCodeReportInputs {
         options,
@@ -685,7 +656,7 @@ fn finish_dead_code_results(
     apply_dead_code_scope(options, resolved, session, &change_scope, results)?;
     apply_dead_code_filters(&options.filters, results);
     fallow_engine::dead_code::apply_rule_severities(results, session.config());
-    post_filter(results);
+    family.keep(results);
     if let Some(trace) = finding_id_trace.as_mut() {
         trace.end_stage(results);
     }
@@ -701,11 +672,29 @@ fn finish_dead_code_results(
         // the project. The scope narrows the final result, so it runs again.
         apply_dead_code_scope(options, resolved, session, &change_scope, results)?;
     }
+    // The baseline stage of a finding-id query covers only the baseline, as on
+    // the CLI. The caller ends the stage.
+    if let Some(trace) = finding_id_trace.as_mut() {
+        trace.start_stage(results);
+    }
+    let change_reason = change_scope.scope_reason();
+    let baseline = apply_run_dead_code_baseline(
+        results,
+        resolved,
+        session,
+        |category| {
+            family.reports_baseline_category(category)
+                && reports_baseline_category(&options.filters, category)
+        },
+        run_scope_reasons(options, resolved, session, change_reason, family),
+        type_aware_meta.as_ref(),
+    )?;
     Ok(FinishedDeadCode {
         type_aware_meta,
         finding_id_trace,
-        change_reason: change_scope.scope_reason(),
+        change_reason,
         package_baselines: change_scope.package_baselines(),
+        baseline,
     })
 }
 
@@ -762,6 +751,7 @@ fn build_dead_code_programmatic_output(
         results,
         type_aware_meta,
         package_baselines,
+        baseline,
     } = report;
     let root = session.root();
     let next_steps = build_dead_code_next_steps(DeadCodeNextStepsInput {
@@ -773,8 +763,8 @@ fn build_dead_code_programmatic_output(
         workspace_ref: default_workspace_ref_for_workspaces(root, session.workspaces()).as_deref(),
         audit_changed: audit_changed_applicable(root),
         has_external_plugins: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
-        // The programmatic runtime loads no baseline, so there is never one to
-        // re-check.
+        // The `recheck-baseline` step names a CLI command with the baseline
+        // flag, which a programmatic caller does not run.
         baseline_recheck: None,
         command: envelope.command(),
     });
@@ -797,7 +787,10 @@ fn build_dead_code_programmatic_output(
         CheckEnvelope::DeadCode => options.filters.requested_flags(),
         CheckEnvelope::Architecture => Vec::new(),
     };
-    let workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
+    let (baseline_staleness, install_state) = baseline.map_or((None, None), |baseline| {
+        (Some(baseline.staleness), baseline.install_state)
+    });
+    let mut workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
         session.current_workspace_diagnostics(),
         fallow_engine::dead_code::config_pattern_diagnostics(
             session.config(),
@@ -813,6 +806,7 @@ fn build_dead_code_programmatic_output(
         )
         .collect(),
     );
+    workspace_diagnostics.extend(install_state);
     let mut output = build_check_output(CheckOutputInput {
         schema_version: envelope.schema_version(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -825,11 +819,55 @@ fn build_dead_code_programmatic_output(
     });
     output.request_outcomes = resolved.request_outcomes();
     output.package_baselines = package_baselines;
+    output.baseline = baseline_staleness.map(|staleness| fallow_types::envelope::BaselineMatch {
+        entries: staleness.baseline_entries,
+        matched: staleness.matched_entries,
+    });
+    output.baseline_staleness = baseline_staleness;
     DeadCodeProgrammaticOutput {
         output,
         root: session.root().to_path_buf(),
         config_fixable,
         telemetry_analysis_run_id: None,
+    }
+}
+
+/// The finding family that a dead-code entry point reports. The cycle and
+/// boundary entry points keep one family of the dead-code result.
+#[derive(Clone, Copy)]
+pub(super) enum ResultFamily {
+    /// Every dead-code finding.
+    All,
+    /// Circular dependencies only.
+    Cycles,
+    /// Boundary violations, boundary coverage and forbidden calls only.
+    Boundaries,
+}
+
+impl ResultFamily {
+    fn keep(self, results: &mut AnalysisResults) {
+        match self {
+            Self::All => {}
+            Self::Cycles => keep_circular_dependencies(results),
+            Self::Boundaries => keep_boundary_violations(results),
+        }
+    }
+
+    /// True when the family drops findings, like an issue-type filter.
+    const fn narrows(self) -> bool {
+        !matches!(self, Self::All)
+    }
+
+    /// Whether the family keeps the findings of one dead-code baseline field.
+    fn reports_baseline_category(self, category: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Cycles => category == "circular_dependencies",
+            Self::Boundaries => matches!(
+                category,
+                "boundary_violations" | "boundary_coverage_violations" | "boundary_call_violations"
+            ),
+        }
     }
 }
 

@@ -6,9 +6,8 @@ use std::time::Duration;
 
 use fallow_api::run::{EnvSnapshot, EnvVar};
 use fallow_api::{
-    AUDIT_CONFIG_BASELINE_UNSUPPORTED, AnalysisOptions, CONFIG_BASELINE_UNSUPPORTED,
-    CoverageInputs, ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED, load_health_config,
-    resolve_coverage_inputs,
+    AnalysisOptions, CoverageInputs, ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED,
+    load_health_config, resolve_coverage_inputs,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -331,18 +330,10 @@ pub(super) fn typed_type_aware(param: Option<bool>) -> fallow_api::TypeAwareOpti
 }
 
 /// The typed route refused a run that only the CLI reproduces: the
-/// environment or the project config turns on type-aware analysis, or the
-/// config sets a `baselines` or an `audit` baseline key. The tool then runs
-/// the CLI.
+/// environment or the project config turns on type-aware analysis. The tool
+/// then runs the CLI.
 pub(super) fn typed_error_needs_cli(error: &ProgrammaticError) -> bool {
-    matches!(
-        error.code.as_deref(),
-        Some(
-            TYPE_AWARE_CONFIG_UNSUPPORTED
-                | AUDIT_CONFIG_BASELINE_UNSUPPORTED
-                | CONFIG_BASELINE_UNSUPPORTED
-        )
-    )
+    error.code.as_deref() == Some(TYPE_AWARE_CONFIG_UNSUPPORTED)
 }
 
 /// Render a finished typed-route result, or `None` when the tool must run the
@@ -403,8 +394,9 @@ pub(super) fn assert_cli_fallback_ran(result: Result<CallToolResult, McpError>) 
     );
 }
 
-/// Write a project config that turns on type-aware analysis.
-/// A project whose config holds the `baselines` section `baselines`.
+/// A project whose config holds the `baselines` section `baselines`. The
+/// project has an empty dead-code baseline `d.json` and an empty duplication
+/// baseline `x.json`.
 #[cfg(test)]
 pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
     let project = tempfile::tempdir().expect("project");
@@ -421,7 +413,28 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         format!(r#"{{"baselines":{baselines}}}"#),
     )
     .expect("write config");
+    std::fs::write(
+        project.path().join("d.json"),
+        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    )
+    .expect("write dead-code baseline");
+    std::fs::write(project.path().join("x.json"), r#"{"clone_groups":[]}"#)
+        .expect("write duplication baseline");
     project
+}
+
+/// The JSON of a successful tool result. The binary of the call does not
+/// exist, so a result proves that the typed route answered.
+#[cfg(test)]
+#[track_caller]
+pub(super) fn typed_result_json(result: Result<CallToolResult, McpError>) -> serde_json::Value {
+    let result = result.expect("the typed route answers without the CLI");
+    assert_eq!(result.is_error, Some(false), "{result:?}");
+    let text = match &result.content[0] {
+        ContentBlock::Text(text) => &text.text,
+        _ => panic!("expected text content"),
+    };
+    serde_json::from_str(text).expect("json")
 }
 
 #[cfg(test)]

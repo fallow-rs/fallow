@@ -128,6 +128,7 @@ pub(super) fn duplication_options_from_params(
             no_package_baselines: params.no_package_baselines.unwrap_or(false),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
+            no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
         mode: duplication_mode_from_param(params.mode.as_deref())?,
@@ -420,11 +421,11 @@ mod tests {
     }
 
     /// `baselines.dupes` makes `fallow dupes` hide the clone groups of that
-    /// file. The typed route does not apply it, so the tool runs the CLI.
+    /// file. The typed route applies it too, so the tool needs no CLI.
     #[tokio::test]
-    async fn config_dupes_baseline_falls_back_to_the_cli() {
+    async fn config_dupes_baseline_stays_on_the_typed_route() {
         use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, baselines_config_project,
+            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
         };
         let project = baselines_config_project(r#"{"dupes":"x.json"}"#);
         let params = FindDupesParams {
@@ -433,7 +434,8 @@ mod tests {
             ..FindDupesParams::default()
         };
         assert!(!requires_cli_fallback(&params));
-        assert_cli_fallback_ran(run_find_dupes(MISSING_FALLBACK_BINARY, params).await);
+        let json = typed_result_json(run_find_dupes(MISSING_FALLBACK_BINARY, params).await);
+        assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
     }
 }
 

@@ -291,11 +291,16 @@ fn baseline_warning(
 /// Whether the command that produced this envelope runs the stale-baseline gate
 /// at all.
 ///
-/// False only when the envelope says the gate stood down for every baseline it
-/// loaded. That command is `fallow audit`: every audit is change-scoped, the gate
-/// is inert by design, and the flag is rejected. An envelope with no entry
-/// predates `gate_outcomes` or armed no gate, and there the clause is correct.
+/// False when the envelope says the gate stood down for every baseline it
+/// loaded, and for every audit envelope. `fallow audit` is change-scoped, the
+/// gate is inert by design, and the flag is rejected. The typed `audit` route
+/// writes no `gate_outcomes`, so the kind decides there. Another envelope
+/// with no entry predates `gate_outcomes` or armed no gate, and there the
+/// clause is correct.
 fn stale_baseline_gate_runs(root: &Map<String, Value>) -> bool {
+    if root.get("kind").and_then(Value::as_str) == Some("audit") {
+        return false;
+    }
     root.get("gate_outcomes")
         .and_then(Value::as_object)
         .and_then(|gates| gates.get("stale-baseline"))
@@ -926,6 +931,26 @@ mod tests {
             warnings[0].contains("no entries this command recognises"),
             "{warnings:?}"
         );
+        assert!(
+            !warnings[0].contains("--fail-on-stale-baseline"),
+            "audit never runs that gate: {warnings:?}"
+        );
+    }
+
+    /// The typed `audit` route writes no `gate_outcomes`. Its envelope still
+    /// comes from an audit, so the clause stays out.
+    #[test]
+    fn a_typed_audit_without_gate_outcomes_says_nothing_about_the_gate() {
+        let mut unrecognised = staleness("none", 0, 0, true);
+        unrecognised["unrecognised_format"] = serde_json::json!(true);
+        unrecognised["change_scoped"] = serde_json::json!(true);
+        let warnings = warnings_of(&serde_json::json!({
+            "kind": "audit",
+            "verdict": "pass",
+            "dead_code": { "baseline_staleness": unrecognised },
+        }));
+
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
             !warnings[0].contains("--fail-on-stale-baseline"),
             "audit never runs that gate: {warnings:?}"

@@ -585,6 +585,7 @@ fn combined_options_from_params(
         changed_since: non_empty_string(params.changed_since.as_deref()),
         workspace: workspace_patterns_from_param(params.workspace.as_deref()),
         explain: true,
+        no_baseline: params.no_baseline.unwrap_or(false),
         ..call.analysis
     };
     let coverage = resolve_typed_coverage_inputs(

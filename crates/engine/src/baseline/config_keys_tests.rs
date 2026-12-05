@@ -1,3 +1,8 @@
+use std::path::Path;
+
+use fallow_config::{AuditConfig, BaselinesConfig};
+use fallow_output::BaselineSource;
+
 use super::*;
 
 fn baselines(dead_code: Option<&str>) -> BaselinesConfig {

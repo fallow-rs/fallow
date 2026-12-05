@@ -382,6 +382,7 @@ pub(super) fn health_options_from_params(
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
             type_aware: typed_type_aware(params.type_aware),
+            no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
         max_cyclomatic: params.max_cyclomatic,

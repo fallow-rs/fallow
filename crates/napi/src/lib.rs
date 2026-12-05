@@ -34,6 +34,9 @@ pub struct DeadCodeOptions {
     pub changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
     pub no_package_baselines: Option<bool>,
+    /// Ignore the `baselines` config section for this call, as `--no-baseline`
+    /// does on the CLI.
+    pub no_baseline: Option<bool>,
     pub workspace: Option<Vec<String>>,
     pub changed_workspaces: Option<String>,
     pub explain: Option<bool>,
@@ -102,6 +105,9 @@ pub struct ArchitectureOptions {
     pub changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
     pub no_package_baselines: Option<bool>,
+    /// Ignore the `baselines` config section for this call, as `--no-baseline`
+    /// does on the CLI.
+    pub no_baseline: Option<bool>,
     pub workspace: Option<Vec<String>>,
     pub changed_workspaces: Option<String>,
     pub explain: Option<bool>,
@@ -127,6 +133,9 @@ pub struct DuplicationOptions {
     pub changed_since: Option<String>,
     /// Ignore the per-package refs of `workspaces.changedSince` for this call.
     pub no_package_baselines: Option<bool>,
+    /// Ignore the `baselines` config section for this call, as `--no-baseline`
+    /// does on the CLI.
+    pub no_baseline: Option<bool>,
     pub workspace: Option<Vec<String>>,
     pub changed_workspaces: Option<String>,
     pub explain: Option<bool>,
@@ -197,6 +206,9 @@ pub struct ComplexityOptions {
     pub diff_file: Option<String>,
     pub production: Option<bool>,
     pub changed_since: Option<String>,
+    /// Ignore the `baselines` config section for this call, as `--no-baseline`
+    /// does on the CLI.
+    pub no_baseline: Option<bool>,
     pub workspace: Option<Vec<String>>,
     pub changed_workspaces: Option<String>,
     pub explain: Option<bool>,
@@ -244,6 +256,7 @@ struct CommonOptionsInput {
     production: Option<bool>,
     changed_since: Option<String>,
     no_package_baselines: Option<bool>,
+    no_baseline: Option<bool>,
     workspace: Option<Vec<String>>,
     changed_workspaces: Option<String>,
     explain: Option<bool>,
@@ -279,6 +292,7 @@ fn map_common_options(
         production_override: input.production,
         changed_since: input.changed_since,
         no_package_baselines: input.no_package_baselines.unwrap_or(false),
+        no_baseline: input.no_baseline.unwrap_or(false),
         workspace: input.workspace,
         changed_workspaces: input.changed_workspaces,
         explain: input.explain.unwrap_or(false),
@@ -439,6 +453,7 @@ impl ToApiOptions for DeadCodeOptions {
                     production: value.production,
                     changed_since: value.changed_since,
                     no_package_baselines: value.no_package_baselines,
+                    no_baseline: value.no_baseline,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: value.explain,
@@ -526,6 +541,7 @@ impl ToApiOptions for ArchitectureOptions {
                     production: value.production,
                     changed_since: value.changed_since,
                     no_package_baselines: value.no_package_baselines,
+                    no_baseline: value.no_baseline,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: value.explain,
@@ -563,6 +579,7 @@ impl ToApiOptions for DuplicationOptions {
                     production: value.production,
                     changed_since: value.changed_since,
                     no_package_baselines: value.no_package_baselines,
+                    no_baseline: value.no_baseline,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: value.explain,
@@ -638,6 +655,7 @@ impl ToApiOptions for SimilarCodeOptions {
                     production: None,
                     changed_since: value.changed_since,
                     no_package_baselines: None,
+                    no_baseline: None,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: Some(true),
@@ -676,6 +694,7 @@ impl ToApiOptions for FeatureFlagsOptions {
                     production: value.production,
                     changed_since: value.changed_since,
                     no_package_baselines: None,
+                    no_baseline: None,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: value.explain,
@@ -706,6 +725,7 @@ impl ToApiOptions for ComplexityOptions {
                     production: value.production,
                     changed_since: value.changed_since,
                     no_package_baselines: None,
+                    no_baseline: value.no_baseline,
                     workspace: value.workspace,
                     changed_workspaces: value.changed_workspaces,
                     explain: value.explain,
@@ -1091,6 +1111,7 @@ mod tests {
             production: Some(true),
             changed_since: Some("origin/main".to_string()),
             no_package_baselines: Some(true),
+            no_baseline: Some(true),
             workspace: Some(vec!["apps/web".to_string()]),
             changed_workspaces: None,
             explain: Some(true),
@@ -1158,6 +1179,7 @@ mod tests {
             options.analysis.diff_file.as_deref(),
             Some(Path::new("/tmp/diff.patch"))
         );
+        assert!(options.analysis.no_baseline);
         assert!(options.analysis.no_package_baselines);
         assert!(options.analysis.production);
         assert_eq!(options.analysis.production_override, Some(true));

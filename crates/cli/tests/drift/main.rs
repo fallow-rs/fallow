@@ -1560,21 +1560,6 @@ fn i5_audit_config_section_agrees_across_surfaces() {
         r#"{ "audit": { "deadCodeBaseline": "dead-code-baseline.json" } }"#,
         ("dead-code-baseline.json", &baseline),
     );
-    let err = fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
-            root: Some(project.root.clone()),
-            no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
-        },
-        base: Some(surfaces::AUDIT_BASE_REF.to_string()),
-        ..fallow_api::AuditOptions::default()
-    })
-    .expect_err("fallow_api must refuse an `audit` baseline key");
-    assert_eq!(
-        err.code.as_deref(),
-        Some(fallow_api::AUDIT_CONFIG_BASELINE_UNSUPPORTED),
-        "{err:?}"
-    );
     let cli = audit_keys(&cli_audit(&project.root));
     assert_ne!(
         cli,
@@ -1586,6 +1571,16 @@ fn i5_audit_config_section_agrees_across_surfaces() {
         (
             "MCP".to_string(),
             audit_keys(&with_server(|server| mcp_audit(server, &project.root))),
+        ),
+        (
+            "MCP Typed".to_string(),
+            audit_keys(&with_typed_server(|server| {
+                mcp_audit(server, &project.root)
+            })),
+        ),
+        (
+            "fallow_api".to_string(),
+            audit_keys(&api_audit(&project.root)),
         ),
     ];
     project
