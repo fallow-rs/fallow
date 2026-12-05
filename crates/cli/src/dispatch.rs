@@ -997,19 +997,18 @@ fn dispatch_audit_cache_command(
                 ),
             }
         }
-        AuditCacheCli::Prune {
-            dry_run,
-            max_age_days,
-        } => audit_cache_prune::run_audit_cache_prune(&audit_cache_prune::AuditCachePruneOptions {
-            root: dispatch.root,
-            config_path: dispatch.cli.config.as_ref(),
-            allow_remote_extends: dispatch.cli.allow_remote_extends,
-            dry_run: *dry_run,
-            max_age_days: *max_age_days,
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-            quiet: dispatch.quiet,
-        }),
+        AuditCacheCli::Prune { dry_run, limits } => {
+            audit_cache_prune::run_audit_cache_prune(&audit_cache_prune::AuditCachePruneOptions {
+                root: dispatch.root,
+                config_path: dispatch.cli.config.as_ref(),
+                allow_remote_extends: dispatch.cli.allow_remote_extends,
+                dry_run: *dry_run,
+                limits: (*limits).into(),
+                output: dispatch.output,
+                json_style: dispatch.json_style,
+                quiet: dispatch.quiet,
+            })
+        }
     }
 }
 

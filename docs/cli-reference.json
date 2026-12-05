@@ -13773,7 +13773,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Apply the audit cache cleanup policy and report each entry",
-          "long_about": "Apply the audit cache cleanup policy and report each entry.\n\nRuns the same cleanup policy that `fallow audit` applies automatically: removes orphaned marker files, reclaims entries older than the age threshold, and removes abandoned entries whose owner project directory is gone. Also trims base-snapshot files in the project cache directory (`pass: \"snapshot\"`), removing files older than the threshold and keeping at most the 32 newest. Entries owned by other existing projects are untouched. Pass `--dry-run` to preview every decision without modifying the filesystem. `--root` defaults to the current directory. Reported sizes come from a recursive directory walk, which can take a few seconds on large caches. To delete a single project's caches unconditionally, run `fallow audit-cache remove --root <path> --yes`.",
+          "long_about": "Apply the audit cache cleanup policy and report each entry.\n\nRuns the same cleanup policy that `fallow audit` applies automatically: removes orphaned marker files, reclaims entries older than the age threshold, and removes abandoned entries whose owner project directory is gone. Also trims base-snapshot files in the project cache directory (`pass: \"snapshot\"`), removing files older than the threshold and keeping at most the 32 newest. Then removes the least recently used entries of this repository past the size cap. Entries owned by other existing projects are untouched. Pass `--dry-run` to preview every decision without modifying the filesystem. `--root` defaults to the current directory. Reported sizes come from a recursive directory walk, which can take a few seconds on large caches. To delete a single project's caches unconditionally, run `fallow audit-cache remove --root <path> --yes`.",
           "hidden": false,
           "usage": "fallow audit-cache prune [OPTIONS]",
           "always_json": false,
@@ -13822,6 +13822,33 @@
               "default": null,
               "env": null,
               "help": "Maximum cache age in days (default: 30). Overrides `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` and `audit.cacheMaxAgeDays` in the config file. Pass `0` to disable age-based cleanup while still removing orphaned markers and entries for deleted projects; to delete one project's caches unconditionally, run `fallow audit-cache remove --root <path> --yes`",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "max_size_mb",
+              "long": "--max-size-mb",
+              "short": null,
+              "aliases": [],
+              "value_name": "MB",
+              "value_names": [
+                "MB"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Size cap in MiB for the caches of this repository (default: 10240). Overrides `FALLOW_AUDIT_CACHE_MAX_SIZE_MB` and `audit.cacheMaxSizeMb` in the config file. Prune removes the least recently used entries until the rest fits the cap. The entry of `--root` always stays. Pass `0` to disable the size cap",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -20330,6 +20357,12 @@
       "group": "cache",
       "default": "30",
       "description": "Maximum age in days for cached audit base snapshots before cleanup (default 30; 0 disables cleanup). Fallow retains at most the 32 newest snapshot files per cache version."
+    },
+    {
+      "name": "FALLOW_AUDIT_CACHE_MAX_SIZE_MB",
+      "group": "cache",
+      "default": "10240",
+      "description": "Size cap in MiB for the cached audit base snapshots of one repository (default 10240; 0 disables the size cap). After the age cleanup, fallow keeps the most recently used snapshots that fit the cap and removes the others."
     },
     {
       "name": "FALLOW_IMPACT_STORE_MAX_AGE_DAYS",

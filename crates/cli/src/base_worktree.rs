@@ -35,12 +35,22 @@ use scan::{
     scan_cache_paths_with_hex_suffix,
 };
 
+#[path = "base_worktree_limits.rs"]
+mod limits;
+#[cfg(test)]
+pub use limits::resolve_cache_max_age_with_source;
 #[path = "base_worktree_lock.rs"]
 mod lock;
 #[path = "base_worktree_overlays.rs"]
 mod overlays;
 #[path = "base_worktree_sha_sidecar.rs"]
 mod sha_sidecar;
+#[path = "base_worktree_size_cap.rs"]
+mod size_cap;
+pub use limits::{
+    CacheLimitFlags, CacheLimitSource, ResolvedCacheLimits, ResolvedCacheMaxAge, days_to_duration,
+    resolve_cache_limits, resolve_cache_max_age_with_options, sweep_reusable_caches_for_audit,
+};
 pub use lock::ReusableWorktreeLock;
 #[cfg(all(test, unix))]
 use lock::lock_file_is_current;
@@ -50,6 +60,9 @@ use overlays::{REUSABLE_OVERLAYS_SUFFIX, sync_reusable_worktree_overlays};
 pub use sha_sidecar::reusable_worktree_sha_path;
 use sha_sidecar::{
     legacy_snapshot_identity, read_reusable_sha, reusable_snapshot_identity, write_reusable_sha,
+};
+use size_cap::{
+    REUSABLE_SIZE_SUFFIX, apply_size_cap, record_entry_size, reusable_worktree_size_path,
 };
 
 pub struct BaseWorktree {
@@ -189,6 +202,7 @@ impl BaseWorktree {
         sync_reusable_worktree_overlays(repo_root, worktree.path(), workspace_patterns);
         if readiness_published {
             record_last_used(worktree.path(), &cache_owner_path(repo_root));
+            record_entry_size(worktree.path());
         }
         Some(worktree)
     }
@@ -293,13 +307,7 @@ fn sidecar_path(reusable_path: &Path, suffix: &str) -> PathBuf {
         .map_or_else(|| PathBuf::from(&name), |parent| parent.join(&name))
 }
 
-/// Default GC threshold for persistent reusable base-snapshot caches.
-const DEFAULT_AUDIT_CACHE_MAX_AGE_DAYS: u32 = 30;
-
 pub const SECONDS_PER_DAY: u64 = 86_400;
-
-/// Env var that overrides `audit.cacheMaxAgeDays` from the config.
-const AUDIT_CACHE_MAX_AGE_ENV: &str = "FALLOW_AUDIT_CACHE_MAX_AGE_DAYS";
 
 /// Sidecar filename suffix used to track last-use of a reusable worktree.
 const REUSABLE_LAST_USED_SUFFIX: &str = ".last-used";
@@ -452,118 +460,6 @@ fn metadata_is_regular_file(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_file()
 }
 
-/// Which precedence level supplied the effective cache GC threshold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheMaxAgeSource {
-    Flag,
-    Env,
-    Config,
-    Default,
-}
-
-impl CacheMaxAgeSource {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Flag => "flag",
-            Self::Env => "env",
-            Self::Config => "config",
-            Self::Default => "default",
-        }
-    }
-}
-
-/// Effective GC threshold plus the precedence level that supplied it.
-/// `max_age` is `None` when the winning value is `0` (age-based GC disabled).
-#[derive(Debug, Clone, Copy)]
-pub struct ResolvedCacheMaxAge {
-    pub max_age: Option<Duration>,
-    pub days: u32,
-    pub source: CacheMaxAgeSource,
-}
-
-/// Resolve the GC threshold for persistent reusable caches.
-///
-/// Precedence: `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` env var > `audit.cacheMaxAgeDays`
-/// config field > 30-day default. `0` from either source disables the sweep
-/// entirely (returns `None`). Invalid env values (non-integer) warn and fall
-/// back to config / default; audits do not fail on a typo in a runner env var.
-pub fn resolve_cache_max_age_with_options(
-    root: &Path,
-    config_path: Option<&PathBuf>,
-    allow_remote_extends: bool,
-) -> Option<Duration> {
-    resolve_cache_max_age_with_source(root, config_path, allow_remote_extends, None).max_age
-}
-
-/// [`resolve_cache_max_age_with_options`] with an optional per-invocation
-/// override (`fallow audit-cache prune --max-age-days`) that wins over every
-/// other level, and the winning source reported for display.
-pub fn resolve_cache_max_age_with_source(
-    root: &Path,
-    config_path: Option<&PathBuf>,
-    allow_remote_extends: bool,
-    flag_days: Option<u32>,
-) -> ResolvedCacheMaxAge {
-    if let Some(days) = flag_days {
-        return ResolvedCacheMaxAge {
-            max_age: days_to_duration(days),
-            days,
-            source: CacheMaxAgeSource::Flag,
-        };
-    }
-    if let Ok(raw) = std::env::var(AUDIT_CACHE_MAX_AGE_ENV) {
-        if let Ok(days) = raw.trim().parse::<u32>() {
-            return ResolvedCacheMaxAge {
-                max_age: days_to_duration(days),
-                days,
-                source: CacheMaxAgeSource::Env,
-            };
-        }
-        tracing::warn!(
-            value = %raw,
-            "FALLOW_AUDIT_CACHE_MAX_AGE_DAYS is not a valid u32; falling back to config/default",
-        );
-    }
-    if let Some(days) = load_audit_config(root, config_path, allow_remote_extends)
-        .and_then(|c| c.cache_max_age_days)
-    {
-        return ResolvedCacheMaxAge {
-            max_age: days_to_duration(days),
-            days,
-            source: CacheMaxAgeSource::Config,
-        };
-    }
-    ResolvedCacheMaxAge {
-        max_age: days_to_duration(DEFAULT_AUDIT_CACHE_MAX_AGE_DAYS),
-        days: DEFAULT_AUDIT_CACHE_MAX_AGE_DAYS,
-        source: CacheMaxAgeSource::Default,
-    }
-}
-
-pub fn days_to_duration(days: u32) -> Option<Duration> {
-    if days == 0 {
-        return None;
-    }
-    Some(Duration::from_secs(u64::from(days) * SECONDS_PER_DAY))
-}
-
-/// Load `AuditConfig` from `opts.config_path` (or auto-discover from
-/// `opts.root`) for GC-threshold resolution only. Errors silently fall
-/// back to `None`; the caller defaults to a 30-day window.
-fn load_audit_config(
-    root: &Path,
-    config_path: Option<&PathBuf>,
-    allow_remote_extends: bool,
-) -> Option<fallow_config::AuditConfig> {
-    let options = fallow_engine::project_config::ConfigFileOptions::new(
-        allow_remote_extends,
-        &fallow_config::EnvSnapshot::capture(),
-    );
-    crate::runtime_support::loaded_config(root, config_path.map(PathBuf::as_path), options)
-        .map(|config| config.audit)
-}
-
 /// Reclaim persistent reusable base-snapshot worktree caches.
 ///
 /// Two reclaim conditions, checked per entry:
@@ -595,11 +491,17 @@ fn load_audit_config(
 ///
 /// On Unix the `.lock` sidecar goes with the entry, unlinked under the lock;
 /// see [`ReusableWorktreeLock`] for why that is race-safe. Windows keeps it.
-pub fn sweep_old_reusable_caches(repo_root: &Path, max_age: Option<Duration>, quiet: bool) {
-    let removed = fallow_engine::audit_snapshot_dir::audit_snapshot_scan_dirs()
-        .iter()
-        .map(|scan_root| sweep_scan_root(repo_root, max_age, scan_root))
-        .sum();
+///
+/// After the age pass, [`apply_reusable_cache_size_cap`] removes the least
+/// recently used entries of this repository that do not fit `max_bytes`.
+pub fn sweep_old_reusable_caches(
+    repo_root: &Path,
+    max_age: Option<Duration>,
+    max_bytes: Option<u64>,
+    quiet: bool,
+) {
+    let scan_roots = fallow_engine::audit_snapshot_dir::audit_snapshot_scan_dirs();
+    let removed = sweep_scan_roots(repo_root, max_age, max_bytes, &scan_roots);
     report_reclaimed_caches(removed, quiet);
 }
 
@@ -612,24 +514,48 @@ pub fn sweep_old_reusable_caches(repo_root: &Path, max_age: Option<Duration>, qu
 pub fn sweep_old_reusable_caches_in(
     repo_root: &Path,
     max_age: Option<Duration>,
+    max_bytes: Option<u64>,
     quiet: bool,
     scan_root: &Path,
 ) {
-    report_reclaimed_caches(sweep_scan_root(repo_root, max_age, scan_root), quiet);
+    let removed = sweep_scan_roots(repo_root, max_age, max_bytes, &[scan_root.to_path_buf()]);
+    report_reclaimed_caches(removed, quiet);
 }
 
-fn sweep_scan_root(repo_root: &Path, max_age: Option<Duration>, scan_root: &Path) -> u32 {
-    let scope = claim_full_sweep(scan_root, SystemTime::now());
-    let report = sweep_reusable_caches_with_report(
-        repo_root,
-        max_age,
-        scan_root,
-        SweepMode::Apply,
-        SweepSizes::Skip,
-        scope,
-    );
+fn sweep_scan_roots(
+    repo_root: &Path,
+    max_age: Option<Duration>,
+    max_bytes: Option<u64>,
+    scan_roots: &[PathBuf],
+) -> u32 {
+    let mut report = SweepReport::default();
+    for scan_root in scan_roots {
+        let scope = claim_full_sweep(scan_root, SystemTime::now());
+        let part = sweep_reusable_caches_with_report(
+            repo_root,
+            max_age,
+            scan_root,
+            SweepMode::Apply,
+            SweepSizes::Skip,
+            scope,
+        );
+        report.removed += part.removed;
+        report.entries.extend(part.entries);
+    }
+    apply_reusable_cache_size_cap(repo_root, &mut report, max_bytes, SweepMode::Apply);
     log_sweep_entries(&report, SweepMode::Apply, max_age);
     report.removed
+}
+
+/// Apply the per-repository size cap to a finished age sweep; see
+/// [`size_cap`]. A `max_bytes` of `None` (`cacheMaxSizeMb: 0`) disables it.
+pub fn apply_reusable_cache_size_cap(
+    repo_root: &Path,
+    report: &mut SweepReport,
+    max_bytes: Option<u64>,
+    mode: SweepMode,
+) {
+    apply_size_cap(repo_root, report, max_bytes, mode);
 }
 
 fn report_reclaimed_caches(removed: u32, quiet: bool) {
@@ -743,9 +669,11 @@ pub enum SweepDisposition {
     /// pre-#1815 fallow; the root-owned cache cannot reuse it, so it is
     /// deregistered AND removed.
     ReclaimedLegacyRegistered,
-    /// Base-snapshot file past the newest-files cap of its cache directory.
-    /// The cap applies even when age-based GC is disabled, because each
-    /// payload can be large and a snapshot is cheap to compute again.
+    /// Base-snapshot file past the newest-files cap of its cache directory, or
+    /// a reusable cache entry of this repository past the size cap
+    /// (`audit.cacheMaxSizeMb`). Both caps apply even when age-based GC is
+    /// disabled, because each payload can be large and is cheap to compute
+    /// again.
     ReclaimedOverCapacity,
     /// The current cache path still REGISTERED as a git worktree by pre-#1815
     /// fallow (a mixed-version registration); only the git registration is
@@ -1749,6 +1677,7 @@ fn reusable_cache_entry_exists(path: &Path) -> bool {
         || path_entry_exists(&reusable_worktree_sha_path(path))
         || path_entry_exists(&reusable_worktree_last_used_path(path))
         || path_entry_exists(&reusable_worktree_overlays_path(path))
+        || path_entry_exists(&reusable_worktree_size_path(path))
         || path_entry_exists(&reusable_worktree_cache_dir(path))
 }
 
@@ -1778,6 +1707,7 @@ fn remove_reusable_cache_entry_locked(repo_root: &Path, path: &Path) -> std::io:
     remove_dir_if_exists(path)?;
     remove_dir_or_link_if_exists(&reusable_worktree_cache_dir(path))?;
     remove_file_if_exists(&reusable_worktree_overlays_path(path))?;
+    remove_file_if_exists(&reusable_worktree_size_path(path))?;
     remove_file_if_exists(&reusable_worktree_last_used_path(path))?;
     Ok(existed)
 }
@@ -1801,6 +1731,7 @@ fn cache_entry_ownership(path: &Path) -> std::io::Result<CacheEntryOwnership> {
         reusable_worktree_sha_path(path),
         reusable_worktree_last_used_path(path),
         reusable_worktree_overlays_path(path),
+        reusable_worktree_size_path(path),
         reusable_worktree_cache_dir(path),
     ] {
         let metadata = match std::fs::symlink_metadata(&entry) {
