@@ -1102,3 +1102,12 @@ fn constant_parameter_text_names_option_key_findings() {
     );
     assert!(full.contains("option key"), "{full}");
 }
+
+#[test]
+fn refactoring_target_guide_asks_for_readable_functions_not_a_split() {
+    let rule = rule_by_id("fallow/refactoring-target").unwrap();
+    assert_eq!(
+        rule_guide(rule).how_to_fix,
+        "Start with the listed evidence: remove dead exports, make complex functions easier to read, then reduce fan-out or cycles in small steps."
+    );
+}
