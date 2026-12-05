@@ -295,15 +295,18 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         estimate_ms: scaled_ms(estimate),
         part: Some(part),
         loop_settles: job.loop_settles,
+        watchdog_retry: false,
     }
 }
 
 /// True when `job` can run as parts. A static mutant splits only when the
 /// runner loads fresh modules for each run: otherwise its companion reloads
 /// around the run. A `--kill-matrix-for` job runs its target tests first, so
-/// it does not split.
+/// it does not split. The retry of a watchdog timeout does not split: its
+/// control run measures the host for the window of the whole job.
 fn splittable(job: &Job, caps: Capabilities) -> bool {
     job.part.is_none()
+        && !job.watchdog_retry
         && (!job.static_mutant || caps.fresh_modules_per_run)
         && job.targets.is_empty()
         && job.test_files.len() > 1
@@ -511,6 +514,7 @@ mod tests {
             estimate_ms: 10_000,
             part: None,
             loop_settles: true,
+            watchdog_retry: false,
         }
     }
 

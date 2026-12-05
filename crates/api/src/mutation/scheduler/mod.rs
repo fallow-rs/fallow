@@ -423,6 +423,10 @@ struct Job {
     /// parallelism, its own pool), so a loop budget from its durations can
     /// be too short, and a loop timeout gets the doubled retry.
     loop_settles: bool,
+    /// The job is the retry of a timeout that the watchdog ended before the
+    /// runner gave a result. A control run then measures the host before
+    /// the retry, see [`Worker::widen_for_load`] (issue #5561).
+    watchdog_retry: bool,
 }
 
 impl Job {
@@ -1187,9 +1191,9 @@ fn build_jobs(
         ) {
             continue;
         }
-        let loop_settles = facts.measured(&tests);
         let job = Job {
             id: mutant.id.clone(),
+            loop_settles: facts.measured(&tests),
             tests,
             targets,
             timeout_ms: timeout_ms(total),
@@ -1203,7 +1207,7 @@ fn build_jobs(
             retry_extra_ms,
             estimate_ms: scaled_ms(total + setup),
             part: None,
-            loop_settles,
+            watchdog_retry: false,
         };
         if static_mutant {
             statics.push(job);
@@ -1620,7 +1624,10 @@ fn record_first_runs(
     for (job, attempt) in attempts {
         let suspect = match retry_of(config.target_full, &job, &attempt) {
             Retry::Confirmation => Some(job.clone().for_confirmation()),
-            Retry::DoubledTimeout => Some(job.clone().with_doubled_timeout()),
+            Retry::DoubledTimeout => Some(Job {
+                watchdog_retry: attempt.no_result,
+                ..job.clone().with_doubled_timeout()
+            }),
             Retry::Same => Some(job.clone()),
             Retry::None => None,
         };
@@ -1918,6 +1925,7 @@ fn finish_outcome(outcome: &mut ScheduleOutcome, memo: &ControlMemo) {
     outcome.worker_modes = memo.modes.counts();
 }
 
+mod load_window;
 mod reserve;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
