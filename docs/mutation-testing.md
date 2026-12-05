@@ -1996,6 +1996,18 @@ itself, so the next mutant run gets the same process.
   synchronous module hook (`module.registerHooks`), so `import` and
   `require` both get the instrumented file. Node strips the types of a
   TypeScript file. `bun test` uses a `Bun.plugin` load hook.
+- The `node:test` adapter loads its preload with `--require`, not with
+  `--import`. An `--import` flag makes Node load the test file through the
+  ESM loader. That loader does not call a require hook such as
+  `@babel/register`, so a test file with only ESM syntax then does not
+  compile. With `--require`, Node keeps the CommonJS loader for a test
+  file that Node does not treat as ESM. An `--import` in the flags of the
+  project still selects the ESM loader. The preload is an ES module, so
+  the flag `--no-experimental-require-module` stops it from loading.
+- A Node process that a test starts, and a replay process, still get the
+  subprocess preload through `--import` in `NODE_OPTIONS`. In such a
+  process, a require hook does not compile an entry file with only ESM
+  syntax.
 - The `node:test` adapter gives each test process the module loading flags
   of the project test script. The API reads the `package.json` scripts at
   the root: the `test` script first, then the other scripts in name order.

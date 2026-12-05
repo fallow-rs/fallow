@@ -80,8 +80,8 @@ const start = (overlayPath) => {
 };
 
 // The node:test adapter starts one Node process for each test file with
-// `--import` of this file. It runs before the test file loads. A process that
-// a test starts with `fork()` inherits the `--import` but not the overlay
+// `--require` of this file. It runs before the test file loads. A process that
+// a test starts with `fork()` inherits the `--require` but not the overlay
 // variable. It is not a test process, so it gets no test hooks here. The
 // subprocess preload in NODE_OPTIONS serves its files.
 const overlayPath = takeChildEnv(CHILD_ENV.overlay);
