@@ -1665,3 +1665,176 @@ fn re_export_violation_names_the_export_from_line() {
          above the re-export in suppressed.ts suppresses its finding"
     );
 }
+
+const BARREL_REEXPORT_FILES: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"boundary-reexport-barrel","private":true,"type":"module","main":"src/index.ts"}"#,
+    ),
+    (
+        "src/db/repo.ts",
+        "export const r = 1;\nexport const other = 2;\nexport default function dbDefault(): number { return 1; }\nexport interface DbType { id: number; }\n",
+    ),
+    ("src/db/star.ts", "export const starred = 1;\n"),
+    (
+        "src/lib/index.ts",
+        "export { r, other, default } from '../db/repo';\nexport type { DbType } from '../db/repo';\nexport * from '../db/star';\nexport const helper = 1;\n",
+    ),
+    ("src/kit/index.ts", "export { r } from '../db/repo';\n"),
+    (
+        "src/ui/chain.ts",
+        "export const d = 1;\n\nexport { r } from '../lib';\n",
+    ),
+    (
+        "src/ui/imp.ts",
+        "import { r } from '../lib';\nexport const e = r;\n",
+    ),
+    (
+        "src/ui/alias-star.ts",
+        "export const a = 1;\n\nexport { starred as uiStarred } from '../lib';\n",
+    ),
+    (
+        "src/ui/default-reexport.ts",
+        "export const def = 1;\n\nexport { default } from '../lib';\n",
+    ),
+    (
+        "src/ui/type-only.ts",
+        "export const t = 1;\n\nexport type { DbType } from '../lib';\n",
+    ),
+    (
+        "src/ui/inline-type.ts",
+        "export const it = 1;\n\nexport { type DbType } from '../lib';\n",
+    ),
+    (
+        "src/ui/type-then-value.ts",
+        "export const m = 1;\nexport type { DbType } from '../lib';\n\nexport { r } from '../lib';\n",
+    ),
+    (
+        "src/ui/suppressed.ts",
+        "export const s = 1;\n// fallow-ignore-next-line boundary-violation\nexport { r } from '../lib';\n",
+    ),
+    (
+        "src/ui/allowed-local.ts",
+        "export { helper } from '../lib';\n",
+    ),
+    (
+        "src/ui/namespace-reexport.ts",
+        "export * as libNs from '../lib';\n",
+    ),
+    ("src/ui/star-reexport.ts", "export * from '../lib';\n"),
+    (
+        "src/ui/direct-and-barrel.ts",
+        "export { r } from '../db/repo';\nexport { other } from '../lib';\n",
+    ),
+    ("src/ui/via-kit.ts", "export { r } from '../kit';\n"),
+    (
+        "src/ui/renamed.ts",
+        "export const rn = 1;\n\nexport { r as renamed } from '../lib';\n",
+    ),
+    (
+        "src/ui/default-as.ts",
+        "export const da = 1;\n\nexport { default as dbDefault } from '../lib';\n",
+    ),
+    (
+        "src/ui/import-and-reexport.ts",
+        "export { other } from '../lib';\nimport { r } from '../lib';\nexport const ir = r;\n",
+    ),
+    ("src/index.ts", "export const entry = 1;\n"),
+];
+
+fn barrel_reexport_findings(
+    ui_allow_type_only: Vec<String>,
+) -> std::collections::BTreeSet<(String, String, u32, Option<String>)> {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path().to_path_buf();
+    for (rel, content) in BARREL_REEXPORT_FILES {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent dir")).expect("mkdir");
+        std::fs::write(&path, content).expect("write fixture file");
+    }
+    let boundaries = BoundaryConfig {
+        zones: vec![
+            zone("ui", &["src/ui/**"]),
+            zone("db", &["src/db/**"]),
+            zone("kit", &["src/kit/**"]),
+        ],
+        rules: vec![
+            BoundaryRule {
+                from: "ui".to_string(),
+                allow: vec!["kit".to_string()],
+                allow_type_only: ui_allow_type_only,
+            },
+            deny_all("kit"),
+        ],
+        ..BoundaryConfig::default()
+    };
+    let config = create_boundary_config_with_entry(root.clone(), boundaries, "src/index.ts");
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    results
+        .boundary_violations
+        .iter()
+        .map(|f| {
+            let v = &f.violation;
+            (
+                relative_to(&v.from_path, &root),
+                relative_to(&v.to_path, &root),
+                v.line,
+                v.via_path.as_deref().map(|via| relative_to(via, &root)),
+            )
+        })
+        .collect()
+}
+
+/// A named or default re-export through a barrel resolves to the origin
+/// module, names the barrel in `via_path`, anchors on the re-exported specifier
+/// line, and honors `fallow-ignore-next-line` suppressions (issue #5830).
+#[test]
+fn re_export_through_barrel_reports_violation_with_via_path_and_line() {
+    let found = barrel_reexport_findings(vec![]);
+    let via = Some("src/lib/index.ts");
+    let row = |from: &str, to: &str, line: u32, via: Option<&str>| {
+        (
+            from.to_string(),
+            to.to_string(),
+            line,
+            via.map(str::to_string),
+        )
+    };
+    let expected: std::collections::BTreeSet<_> = [
+        row("src/ui/chain.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/imp.ts", "src/db/repo.ts", 1, via),
+        row("src/ui/alias-star.ts", "src/db/star.ts", 3, via),
+        row("src/ui/default-reexport.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/type-only.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/inline-type.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/type-then-value.ts", "src/db/repo.ts", 4, via),
+        row("src/ui/direct-and-barrel.ts", "src/db/repo.ts", 1, None),
+        row("src/kit/index.ts", "src/db/repo.ts", 1, None),
+        row("src/ui/renamed.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/default-as.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/import-and-reexport.ts", "src/db/repo.ts", 2, via),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn re_export_through_barrel_keeps_allow_type_only_semantics() {
+    let found = barrel_reexport_findings(vec!["db".to_string()]);
+    assert!(
+        !found
+            .iter()
+            .any(|(from, ..)| from == "src/ui/type-only.ts" || from == "src/ui/inline-type.ts"),
+        "a type-only re-export through a barrel must use allowTypeOnly, got {found:?}"
+    );
+    assert!(
+        found.contains(&(
+            "src/ui/type-then-value.ts".to_string(),
+            "src/db/repo.ts".to_string(),
+            4,
+            Some("src/lib/index.ts".to_string()),
+        )),
+        "a value re-export must override an earlier type-only re-export and anchor on the value line, got {found:?}"
+    );
+}
