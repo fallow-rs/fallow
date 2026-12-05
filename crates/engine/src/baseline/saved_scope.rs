@@ -67,7 +67,7 @@ fn production_reason(production: bool) -> Vec<String> {
 /// The non-empty finding categories of a dead-code baseline file, by field
 /// name. Empty for a file that is not a JSON object.
 #[must_use]
-pub fn saved_finding_categories(json: &str) -> Vec<String> {
+fn saved_finding_categories(json: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
     };

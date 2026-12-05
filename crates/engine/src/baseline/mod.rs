@@ -151,7 +151,7 @@ use legacy_key_builders::{
     baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,
     baseline_graph_keys, baseline_member_import_keys,
 };
-pub use staleness::{LEGACY_BASELINE_FORMAT, LoadedBaselineFacts};
+pub use staleness::LoadedBaselineFacts;
 
 pub use config_keys::{
     BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
@@ -168,10 +168,7 @@ pub use prune::{
     BaselinePrune, BaselinePruneRefusal, PrunedEntry, prune_dead_code_baseline,
     prune_dupes_baseline, prune_health_baseline,
 };
-pub use saved_scope::{
-    SavedBaselineComparison, compare_with_saved_baseline, saved_finding_categories,
-    saved_scope_reasons,
-};
+pub use saved_scope::{SavedBaselineComparison, compare_with_saved_baseline, saved_scope_reasons};
 
 #[path = "legacy_key_filter.rs"]
 mod legacy_key_filter;
@@ -1916,7 +1913,7 @@ impl DuplicationBaselineData {
     /// True when the baseline holds a key that older versions gave to every
     /// clone group whose code did not parse on its own. A re-save replaces it.
     #[must_use]
-    pub fn has_unparsed_collision_keys(&self) -> bool {
+    pub(crate) fn has_unparsed_collision_keys(&self) -> bool {
         self.normalized_clone_fingerprints
             .iter()
             .any(|key| crate::duplicates::is_unparsed_collision_key(key))

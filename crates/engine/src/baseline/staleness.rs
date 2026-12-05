@@ -3,7 +3,7 @@
 use super::*;
 
 /// The `baseline_staleness.format` value of a legacy baseline.
-pub const LEGACY_BASELINE_FORMAT: &str = "legacy";
+const LEGACY_BASELINE_FORMAT: &str = "legacy";
 
 /// What a run learned when it loaded one baseline file, beyond the counts of
 /// [`BaselineStaleness`].
