@@ -12,8 +12,8 @@ use globset::{GlobSet, GlobSetBuilder};
 /// outside those exceptions are hidden, matching Knip's `ignore` semantics.
 #[derive(Debug, Clone, Default)]
 pub struct FindingIgnoreMatcher {
-    hidden: GlobSet,
-    reported: GlobSet,
+    hidden: Arc<GlobSet>,
+    reported: Arc<GlobSet>,
     usage: Option<Arc<PatternUsage>>,
 }
 
@@ -67,8 +67,8 @@ impl FindingIgnoreMatcher {
             .expect("ignoreFindings pattern sets were validated before config resolution");
 
         Self {
-            hidden: sets.hidden,
-            reported: sets.reported,
+            hidden: Arc::new(sets.hidden),
+            reported: Arc::new(sets.reported),
             usage: Some(Arc::new(PatternUsage {
                 patterns: patterns.to_vec(),
                 hidden_origins: sets.hidden_origins,
@@ -241,6 +241,16 @@ mod tests {
                 .map(|pattern| (*pattern).to_string())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    /// The resolved config clones this matcher. A clone must share the
+    /// compiled globs, not copy them (issue #5839).
+    #[test]
+    fn a_clone_shares_the_compiled_globs() {
+        let ignores = matcher(&["gen/**", "!gen/keep/**"]);
+        let clone = ignores.clone();
+        assert!(Arc::ptr_eq(&ignores.hidden, &clone.hidden));
+        assert!(Arc::ptr_eq(&ignores.reported, &clone.reported));
     }
 
     #[test]
