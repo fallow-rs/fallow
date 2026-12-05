@@ -1,0 +1,12 @@
+{
+  "name": "babel-module-prefix",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "devDependencies": {
+    "@babel/core": "latest",
+    "metro-react-native-babel-preset": "latest",
+    "react-native-dotenv": "latest",
+    "unused-control": "latest"
+  }
+}

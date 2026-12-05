@@ -1,0 +1,15 @@
+{
+  "name": "babel-scoped-names",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "devDependencies": {
+    "@acme/babel-plugin-strip": "latest",
+    "@acme/babel-preset": "latest",
+    "@acme/tools": "latest",
+    "@babel/core": "latest",
+    "@emotion/babel-plugin": "latest",
+    "@nx/react": "latest",
+    "unused-control": "latest"
+  }
+}

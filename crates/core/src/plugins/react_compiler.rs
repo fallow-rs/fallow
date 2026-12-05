@@ -194,7 +194,9 @@ fn credit_plugin_name_strings(
         return;
     };
     for plugin_name in collect_babel_plugin_names(entries) {
-        if super::babel::resolve_babel_plugin_name(&plugin_name) == REACT_COMPILER_BABEL_PLUGIN {
+        if super::babel::resolve_babel_plugin_name(&plugin_name).as_deref()
+            == Some(REACT_COMPILER_BABEL_PLUGIN)
+        {
             push_unique(deps, REACT_COMPILER_BABEL_PLUGIN.to_string());
         }
     }
@@ -376,6 +378,32 @@ mod tests {
             });
         "#;
         assert!(credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
+    fn babel_plugins_module_prefix_credits_react_compiler() {
+        let source = r#"
+            import { defineConfig } from "vite";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: [react({ babel: { plugins: ["module:babel-plugin-react-compiler"] } })],
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
+    fn babel_plugins_module_prefix_short_name_does_not_credit() {
+        let source = r#"
+            import { defineConfig } from "vite";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: [react({ babel: { plugins: ["module:react-compiler"] } })],
+            });
+        "#;
+        assert!(!credits_react_compiler(&vite_deps(source)));
     }
 
     #[test]
