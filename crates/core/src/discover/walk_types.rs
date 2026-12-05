@@ -51,7 +51,7 @@ fn config_candidate_basename_globs() -> &'static [String] {
 /// config-candidate basenames, so the walk yields them for the second
 /// collection channel.
 ///
-/// The visitor reads the set by reference. `WalkBuilder::types` takes an owned
+/// The walk filter reads the set by reference. `WalkBuilder::types` takes an owned
 /// `Types`, and since globset 0.4.22 a copy of its `GlobSet` copies every glob
 /// on each walk (issue #5839).
 #[expect(
@@ -89,8 +89,13 @@ pub(super) fn walk_file_types(capture_config: bool) -> &'static globset::GlobSet
     })
 }
 
+/// Whether the walk drops `entry`: a file whose name matches none of `types`.
+pub(super) fn walk_skips_file(types: &globset::GlobSet, entry: &ignore::DirEntry) -> bool {
+    !entry.file_type().is_some_and(|kind| kind.is_dir()) && !walk_admits_file(types, entry.path())
+}
+
 /// Whether the walk yields `path`: its file name matches one of `types`.
-pub(super) fn walk_admits_file(types: &globset::GlobSet, path: &Path) -> bool {
+fn walk_admits_file(types: &globset::GlobSet, path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| types.is_match(Path::new(name)))
 }

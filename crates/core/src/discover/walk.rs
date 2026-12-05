@@ -13,7 +13,7 @@ use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
 use super::legacy_glob::should_emit_note_once;
-use super::walk_types::{walk_admits_file, walk_file_types};
+use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
 
 /// A discovered file path paired with its on-disk size in bytes, as collected
@@ -955,9 +955,6 @@ struct FileVisitor<'a> {
     /// exception opened from one the walk always opens.
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    /// File-name globs from `walk_file_types`. A file that matches none of
-    /// them is not part of the walk.
-    file_types: &'static globset::GlobSet,
     shared: &'a Mutex<Vec<(std::path::PathBuf, u64)>>,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
@@ -1021,9 +1018,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         let Ok(entry) = result else {
             return ignore::WalkState::Continue;
         };
-        if entry.file_type().is_some_and(|ft| ft.is_dir())
-            || !walk_admits_file(self.file_types, entry.path())
-        {
+        if entry.file_type().is_some_and(|ft| ft.is_dir()) {
             return ignore::WalkState::Continue;
         }
         let relative = entry
@@ -1122,7 +1117,6 @@ struct FileVisitorBuilder<'a> {
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    file_types: &'static globset::GlobSet,
     shared: &'a Mutex<Vec<(std::path::PathBuf, u64)>>,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
@@ -1137,7 +1131,6 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             user_ignore_pattern_count: self.user_ignore_pattern_count,
             hidden_dir_scopes: self.hidden_dir_scopes,
             production_excludes: self.production_excludes,
-            file_types: self.file_types,
             shared: self.shared,
             config_shared: self.config_shared,
             excluded_shared: self.excluded_shared,
@@ -1245,7 +1238,8 @@ fn has_source_extension(path: &Path) -> bool {
 }
 
 /// Construct the parallel walker, applying the appropriate hidden-dir filter.
-/// The visitor selects files by name with `walk_file_types`.
+/// Outside production mode the walk also yields config-candidate files for
+/// the secondary collection channel.
 fn build_source_walk_builder(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
@@ -1259,7 +1253,11 @@ fn build_source_walk_builder(
     let sink = Arc::clone(skipped_dotdirs);
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
+    let file_types = walk_file_types(!config.production);
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
+        if walk_skips_file(file_types, entry) {
+            return false;
+        }
         if is_allowed_hidden_with_scopes(entry, &scopes) {
             return true;
         }
@@ -1377,7 +1375,6 @@ pub fn discover_files_config_candidates_and_diagnostics(
         user_ignore_pattern_count: config.user_ignore_pattern_count,
         hidden_dir_scopes: additional_hidden_dir_scopes,
         production_excludes: &production_excludes,
-        file_types: walk_file_types(capture_config),
         shared: &collected,
         config_shared: capture_config.then_some(&config_collected),
         excluded_shared: &excluded_collected,
