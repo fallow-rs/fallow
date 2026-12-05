@@ -1,0 +1,158 @@
+//! File-name globs that select the files of the source discovery walk.
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use rustc_hash::FxHashSet;
+
+use super::walk::SOURCE_EXTENSIONS;
+
+/// The set of config-file basenames (last path component of every built-in
+/// plugin `config_patterns()` entry, brace forms preserved) that the walk should
+/// additionally admit so non-source configs (`tsconfig.json`, `bunfig.toml`,
+/// `.eslintrc.json`, ...) can be captured in one traversal instead of being
+/// re-discovered by a filesystem re-walk in `discover_config_files`.
+///
+/// Derived live from the built-in plugin list, so it can never drift behind a
+/// new plugin's config patterns. Source-extension config basenames
+/// (`vite.config.{ts,js}`) are admitted too, but the walk visitor routes them
+/// back to the source channel by extension, so the config channel only ever
+/// collects genuinely non-source files.
+fn config_candidate_basename_globs() -> &'static [String] {
+    static GLOBS: OnceLock<Vec<String>> = OnceLock::new();
+    GLOBS.get_or_init(|| {
+        let mut set: FxHashSet<String> = FxHashSet::default();
+        for plugin in crate::plugins::registry::builtin::create_builtin_plugins() {
+            for pattern in plugin.config_patterns() {
+                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
+                set.insert(basename.to_string());
+            }
+            // Tooling evidence resolves always-used files, such as `.c8rc.json`,
+            // in workspace directories against the candidate index. A wildcard
+            // basename such as `*` would capture every file, so it stays out.
+            if plugin.tooling_dependencies().is_empty() {
+                continue;
+            }
+            for pattern in plugin.always_used() {
+                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
+                if !basename.starts_with('!') && !basename.contains(['*', '?', '[']) {
+                    set.insert(basename.to_string());
+                }
+            }
+        }
+        let mut globs: Vec<String> = set.into_iter().collect();
+        globs.sort_unstable();
+        globs
+    })
+}
+
+/// File-name globs that decide which files the walk yields. Always holds the
+/// known source extensions. When `capture_config` is set, it also holds the
+/// config-candidate basenames, so the walk yields them for the second
+/// collection channel.
+///
+/// The visitor reads the set by reference. `WalkBuilder::types` takes an owned
+/// `Types`, and since globset 0.4.22 a copy of its `GlobSet` copies every glob
+/// on each walk (issue #5839).
+#[expect(
+    clippy::expect_used,
+    reason = "source file globs are hard-coded compile-time constants"
+)]
+pub(super) fn walk_file_types(capture_config: bool) -> &'static globset::GlobSet {
+    static SOURCE_TYPES: OnceLock<globset::GlobSet> = OnceLock::new();
+    static SOURCE_AND_CONFIG_TYPES: OnceLock<globset::GlobSet> = OnceLock::new();
+
+    let cache = if capture_config {
+        &SOURCE_AND_CONFIG_TYPES
+    } else {
+        &SOURCE_TYPES
+    };
+    cache.get_or_init(|| {
+        let file_name_glob = |glob: &str| {
+            globset::GlobBuilder::new(glob)
+                .literal_separator(true)
+                .build()
+        };
+        let mut builder = globset::GlobSetBuilder::new();
+        let source_glob = format!("*.{{{}}}", SOURCE_EXTENSIONS.join(","));
+        builder.add(file_name_glob(&source_glob).expect("valid glob"));
+        if capture_config {
+            for glob in config_candidate_basename_globs() {
+                // A plugin pattern that does not compile admits no config
+                // file. The filesystem fallback still covers production mode.
+                if let Ok(glob) = file_name_glob(glob) {
+                    builder.add(glob);
+                }
+            }
+        }
+        builder.build().expect("valid types")
+    })
+}
+
+/// Whether the walk yields `path`: its file name matches one of `types`.
+pub(super) fn walk_admits_file(types: &globset::GlobSet, path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| types.is_match(Path::new(name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walk_types_match_every_supported_source_extension() {
+        for capture_config in [false, true] {
+            let types = walk_file_types(capture_config);
+            for extension in SOURCE_EXTENSIONS {
+                let path = format!("packages/ui/src/nested/component.{extension}");
+                assert!(
+                    walk_admits_file(types, Path::new(&path)),
+                    "expected source match for {path} with capture_config={capture_config}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn walk_types_match_typescript_declaration_files() {
+        let types = walk_file_types(true);
+        for path in [
+            "src/env.d.ts",
+            "packages/app/types/generated.d.mts",
+            "packages/app/types/compat.d.cts",
+        ] {
+            assert!(
+                walk_admits_file(types, Path::new(path)),
+                "expected declaration source match for {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn walk_types_reject_source_extension_near_misses() {
+        for capture_config in [false, true] {
+            let types = walk_file_types(capture_config);
+            for path in [
+                "src/component.tsx.bak",
+                "src/component.tsxmap",
+                "src/component.TS",
+                "src/component.gqlx",
+                "src/component.htm",
+                "src/component",
+                "assets/component.png",
+            ] {
+                assert!(
+                    !walk_admits_file(types, Path::new(path)),
+                    "expected non-source rejection for {path} with capture_config={capture_config}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn walk_types_keep_config_candidate_selection_separate() {
+        let tsconfig = Path::new("packages/app/tsconfig.json");
+        assert!(walk_admits_file(walk_file_types(true), tsconfig));
+        assert!(!walk_admits_file(walk_file_types(false), tsconfig));
+    }
+}
