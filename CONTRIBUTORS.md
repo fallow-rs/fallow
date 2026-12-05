@@ -188,6 +188,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [rodrigouroz](https://github.com/rodrigouroz)
 - [rorybush](https://github.com/rorybush)
 - [rothsandro](https://github.com/rothsandro)
+- [ruanchaves](https://github.com/ruanchaves)
 - [ryolambert](https://github.com/ryolambert)
 - [ryota-murakami](https://github.com/ryota-murakami)
 - [sam-at-work](https://github.com/sam-at-work)
