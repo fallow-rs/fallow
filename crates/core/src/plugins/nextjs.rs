@@ -924,10 +924,16 @@ mod tests {
     fn resolve_config_nested_page_extensions_scope_patterns_and_keep_defaults() {
         let source = r#"export default { pageExtensions: ["page.tsx"] };"#;
         let plugin = NextJsPlugin;
+        // `/project` has no drive letter, so Windows reads it as relative.
+        let root = if cfg!(windows) {
+            Path::new(r"C:\project")
+        } else {
+            Path::new("/project")
+        };
         let result = plugin.resolve_config(
-            Path::new("/project/apps/web/next.config.ts"),
+            &root.join("apps").join("web").join("next.config.ts"),
             source,
-            Path::new("/project"),
+            root,
         );
         assert!(!result.replace_entry_patterns);
         assert!(!result.replace_used_export_rules);
