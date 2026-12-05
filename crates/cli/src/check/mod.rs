@@ -656,13 +656,14 @@ fn run_check_analysis(
     result
 }
 
-/// Free a large value on a helper thread.
+/// Free a large value, such as a session or the parsed modules, on a helper
+/// thread.
 ///
-/// The session holds every parsed module. Freeing them took about five
-/// percent of a CLI run, on the thread that renders the report next. A short
-/// CLI run exits before the helper finishes, and the exit frees the memory.
-/// When no thread can start, the value drops here.
-fn drop_in_background<T: Send + 'static>(value: T) {
+/// Freeing every parsed module took about five percent of a CLI run, on the
+/// thread that renders the report next. A short CLI run exits before the
+/// helper finishes, and the exit frees the memory. When no thread can start,
+/// the value drops here.
+pub fn drop_in_background<T: Send + 'static>(value: T) {
     // On a spawn error the closure, and the value in it, drops here.
     let spawned = std::thread::Builder::new()
         .name("fallow-drop".to_owned())
