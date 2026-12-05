@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use super::{PROJECT_FALLOW_HANDLER_COMMAND, codex_project_handler_command};
+use crate::stub_executable::write_stub_executable;
 
 /// Runs `handler` through `sh -c` from `cwd` with a stub gate script at
 /// `<install_root>/<dir>/hooks/fallow-gate.sh` that prints its cwd.
@@ -18,12 +19,10 @@ fn run_handler_stub(
     cwd: &Path,
     project_dir: &Path,
 ) -> std::process::Output {
-    use std::os::unix::fs::PermissionsExt;
     let hooks_dir = install_root.join(dir).join("hooks");
     std::fs::create_dir_all(&hooks_dir).unwrap();
     let script = hooks_dir.join("fallow-gate.sh");
-    std::fs::write(&script, "#!/bin/sh\npwd -P\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_stub_executable(&script, "#!/bin/sh\npwd -P\n");
     std::fs::create_dir_all(cwd).unwrap();
     let mut command = std::process::Command::new("sh");
     command
@@ -327,7 +326,6 @@ fn codex_handler_runs_no_gate_in_a_submodule() {
 /// project must run only the script of the install root.
 #[test]
 fn project_handlers_never_run_the_gate_script_of_a_nested_repository() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir().unwrap();
     let repo = tmp.path().canonicalize().unwrap();
     git(&repo, &["init", "-q"]);
@@ -338,8 +336,7 @@ fn project_handlers_never_run_the_gate_script_of_a_nested_repository() {
         let nested_hooks = vendored.join(dir).join("hooks");
         std::fs::create_dir_all(&nested_hooks).unwrap();
         let nested_script = nested_hooks.join("fallow-gate.sh");
-        std::fs::write(&nested_script, "#!/bin/sh\necho nested-script\n").unwrap();
-        std::fs::set_permissions(&nested_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_stub_executable(&nested_script, "#!/bin/sh\necho nested-script\n");
         let handler = if dir == ".codex" {
             codex(".")
         } else {
@@ -360,7 +357,6 @@ fn project_handlers_never_run_the_gate_script_of_a_nested_repository() {
 /// then names one directory for both the script and the working directory.
 #[test]
 fn claude_handler_runs_the_script_of_the_physical_root() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     let real = base.join("real");
@@ -368,16 +364,10 @@ fn claude_handler_runs_the_script_of_the_physical_root() {
     std::os::unix::fs::symlink(real.join("deep"), base.join("link")).unwrap();
     let logical_hooks = base.join(".claude/hooks");
     std::fs::create_dir_all(&logical_hooks).unwrap();
-    std::fs::write(
-        logical_hooks.join("fallow-gate.sh"),
+    write_stub_executable(
+        &logical_hooks.join("fallow-gate.sh"),
         "#!/bin/sh\necho logical\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(
-        logical_hooks.join("fallow-gate.sh"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    );
 
     let out = run_handler_stub(
         PROJECT_FALLOW_HANDLER_COMMAND,

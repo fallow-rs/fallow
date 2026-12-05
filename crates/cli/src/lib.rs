@@ -106,6 +106,8 @@ mod signal;
 mod similar_code_cli;
 mod similar_code_help;
 mod state_file;
+#[cfg(all(test, unix))]
+mod stub_executable;
 mod suppressions;
 mod task_matrix;
 mod telemetry;

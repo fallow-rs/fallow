@@ -1,7 +1,6 @@
 //! Tests for quoted here-document handling in the generated agent gate script.
 
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use tempfile::tempdir;
@@ -10,10 +9,7 @@ use super::render_gate_script;
 
 fn write_executable(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-    let mut perms = std::fs::metadata(path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).unwrap();
+    crate::stub_executable::write_stub_executable(path, body);
 }
 
 /// Runs the rendered user-scope gate for `command` and returns whether it

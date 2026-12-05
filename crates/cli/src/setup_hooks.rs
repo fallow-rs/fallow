@@ -1965,7 +1965,6 @@ mod tests {
     #[test]
     fn gate_blocks_stale_fallow_on_path() {
         use std::io::Write;
-        use std::os::unix::fs::PermissionsExt;
 
         if std::process::Command::new("jq")
             .arg("--version")
@@ -1980,14 +1979,10 @@ mod tests {
         let fake_bin = tmp.path().join("bin");
         std::fs::create_dir_all(&fake_bin).unwrap();
         let fallow_path = fake_bin.join("fallow");
-        std::fs::write(
+        crate::stub_executable::write_stub_executable(
             &fallow_path,
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'fallow 2.30.0'; exit 0; fi\nexit 0\n",
-        )
-        .unwrap();
-        let mut perms = std::fs::metadata(&fallow_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&fallow_path, perms).unwrap();
+        );
 
         let script_path = tmp.path().join("project/.claude/hooks/fallow-gate.sh");
         std::fs::create_dir_all(script_path.parent().unwrap()).unwrap();
@@ -2035,20 +2030,15 @@ mod tests {
     #[cfg(unix)]
     fn probe_gate_command(command: &str, extra_env: &[(&str, &str)]) -> std::process::Output {
         use std::io::Write;
-        use std::os::unix::fs::PermissionsExt;
 
         let tmp = tempdir().unwrap();
         let fake_bin = tmp.path().join("bin");
         std::fs::create_dir_all(&fake_bin).unwrap();
         let fallow_path = fake_bin.join("fallow");
-        std::fs::write(
+        crate::stub_executable::write_stub_executable(
             &fallow_path,
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'fallow 1.0.0'; exit 0; fi\nexit 0\n",
-        )
-        .unwrap();
-        let mut perms = std::fs::metadata(&fallow_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&fallow_path, perms).unwrap();
+        );
 
         let script_path = tmp.path().join("project/.claude/hooks/fallow-gate.sh");
         std::fs::create_dir_all(script_path.parent().unwrap()).unwrap();
