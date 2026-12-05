@@ -2088,7 +2088,16 @@ itself, so the next mutant run gets the same process.
   The file name is a hash of the content, so a file never changes after a
   process writes it. The flag is `--require`, because an `--import` flag
   makes Node load the entry file of the child through the ESM loader, past
-  a require hook of the child command. In a dry
+  a require hook of the child command.
+- When `NODE_OPTIONS` already has an `--import`, `--loader` or
+  `--experimental-loader` flag of the project, the preload uses
+  `--import` of its URL, after that flag. Node then uses the ESM loader in
+  any case, and Node runs each `--require` before each `--import`. With
+  `--require`, a load hook of the project would run ahead of the overlay
+  hook and could serve the original file.
+- On Node 22, a `--require` preload also runs in the internal thread of the
+  async loader hooks that `module.register` starts. The start file does
+  nothing in that thread. In a dry
   run, the hits of such a child process count for the test that started it
   (see "Child process coverage" below). A child that is not Node (for
   example `bun`), or a child that gets an environment without

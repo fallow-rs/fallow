@@ -51,8 +51,11 @@ const createRequireHookProject = () => {
     [`project/${CHILD_TEST}`]: [
       'import assert from "node:assert/strict";',
       'import { execFileSync } from "node:child_process";',
+      'import { join } from "node:path";',
       'import { test } from "node:test";',
-      'const run = () => execFileSync(process.execPath, ["-r", "./support/hook.cjs", "src/child.js"]);',
+      "// The hook compiles this file to CommonJS, so `__dirname` is defined.",
+      'const hook = join(__dirname, "../support/hook.cjs");',
+      'const run = () => execFileSync(process.execPath, ["-r", hook, join(__dirname, "child.js")]);',
       'test("child", () => assert.equal(String(run()), "4"));',
       "",
     ].join("\n"),
@@ -63,6 +66,12 @@ const createRequireHookProject = () => {
       'test("add", () => assert.equal(add(2, 2), 4));',
       "",
     ].join("\n"),
+    "project/src/tool.cjs":
+      "module.exports = function tool() {};\nmodule.exports.helper = (a) => a + 1;\n",
+    "run/files/src/tool.cjs": `${PRELUDE}
+module.exports = function tool() {};
+module.exports.helper = (a) => (__fallow_m_a("h2") ? (a - 1) : (__fallow_m_c("h2"), (a + 1)));
+`,
     "run/files/src/add.js": `${PRELUDE}
 import { zero } from "./zero";
 export const add = (a, b) => (__fallow_m_a("h1") ? (a - b) : (__fallow_m_c("h1"), (a + b))) + zero;
@@ -76,7 +85,7 @@ export const add = (a, b) => (__fallow_m_a("h1") ? (a - b) : (__fallow_m_c("h1")
   return {
     root,
     runDir,
-    pathMap: { "src/add.js": "files/src/add.js" },
+    pathMap: { "src/add.js": "files/src/add.js", "src/tool.cjs": "files/src/tool.cjs" },
     cleanup: () => rmSync(workspace, { recursive: true, force: true }),
   };
 };
@@ -137,6 +146,7 @@ describe("node-test adapter with a require hook and an ESM-syntax test file", ()
     assert.deepEqual(
       dryRun.tests.map(({ name, status }) => ({ name, status })),
       [{ name: "child", status: "pass" }],
+      JSON.stringify(dryRun.tests),
     );
     assert.deepEqual(dryRun.hits, { [`${CHILD_TEST}::child`]: ["h1"] });
     const result = await request({
@@ -149,23 +159,45 @@ describe("node-test adapter with a require hook and an ESM-syntax test file", ()
     assert.equal(result.status, "killed", JSON.stringify(result));
   });
 
-  test("a replay loads the source module through the hook", async () => {
-    const result = await request({
+  const replay = (fields) =>
+    request({
       type: "replay",
-      file: "src/add.js",
-      export: "add",
-      mutant_id: "h1",
-      args: [2, 2],
       calls: 1,
       call_timeout_ms: 5000,
       clock_ms: 0,
       seed: 1,
+      ...fields,
+    });
+
+  test("a replay loads the source module through the hook", async () => {
+    const result = await replay({
+      file: "src/add.js",
+      export: "add",
+      mutant_id: "h1",
+      args: [2, 2],
     });
     assert.equal(result.type, "replay_result", JSON.stringify(result));
     assert.deepEqual(
       result.calls.map(({ side, outcome, value }) => ({ side, outcome, value })),
       [
         { side: "original", outcome: "returned", value: 4 },
+        { side: "mutant", outcome: "returned", value: 0 },
+      ],
+    );
+  });
+
+  test("a replay finds a named export on a CommonJS function export", async () => {
+    const result = await replay({
+      file: "src/tool.cjs",
+      export: "helper",
+      mutant_id: "h2",
+      args: [1],
+    });
+    assert.equal(result.type, "replay_result", JSON.stringify(result));
+    assert.deepEqual(
+      result.calls.map(({ side, outcome, value }) => ({ side, outcome, value })),
+      [
+        { side: "original", outcome: "returned", value: 2 },
         { side: "mutant", outcome: "returned", value: 0 },
       ],
     );

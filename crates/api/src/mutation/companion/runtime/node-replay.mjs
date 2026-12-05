@@ -26,7 +26,10 @@ const isCommonJsScope = (path) => {
 /** The value of `import()` for the exports of a module that `require()` gave. */
 const asNamespace = (exports) => {
   if (isModuleNamespaceObject(exports)) return exports;
-  const named = exports !== null && typeof exports === "object" ? exports : {};
+  const named =
+    exports !== null && (typeof exports === "object" || typeof exports === "function")
+      ? exports
+      : {};
   return { ...named, default: exports };
 };
 

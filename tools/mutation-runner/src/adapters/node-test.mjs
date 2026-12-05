@@ -40,8 +40,11 @@ const STDERR_TAIL_BYTES = 4096;
  * starts inherits the value, so it loads the same side.
  */
 const replayNodeOptions = (overlayPath, active) => {
-  const flag = subprocessPreloadFlag(SUBPROCESS_PRELOAD.href, { overlay: overlayPath, active });
-  return [process.env.NODE_OPTIONS, flag].filter(Boolean).join(" ");
+  const current = process.env.NODE_OPTIONS ?? "";
+  const params = { overlay: overlayPath, active };
+  return [current, subprocessPreloadFlag(SUBPROCESS_PRELOAD.href, params, current)]
+    .filter(Boolean)
+    .join(" ");
 };
 
 /** The record of a replay process that ended with no result. */
