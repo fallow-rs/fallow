@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e",
-    "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230"
+    "fallow_sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0",
+    "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f"
   },
   "coverage": {
     "capability_ids": [
@@ -31,8 +31,8 @@
         "path_base": "fallow-workspace-root",
         "dependency_root": ".",
         "lockfile": "pnpm-lock.yaml",
-        "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-        "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+        "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+        "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
       },
       "programs": {
         "inspect": [
@@ -10279,8 +10279,8 @@
         "path_base": "fallow-workspace-root",
         "dependency_root": ".",
         "lockfile": "pnpm-lock.yaml",
-        "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-        "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+        "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+        "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
       },
       "programs": {
         "inspect": [
