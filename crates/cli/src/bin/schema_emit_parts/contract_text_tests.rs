@@ -206,6 +206,10 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
         if !count.contains("omits `dead_code`, `duplication` and `complexity`") {
             failures.push(format!("`{envelope}.changed_files_count`: {count}"));
         }
+        let audit_clauses = ["the verdict is `pass`", "`summary.*_skipped` field is true"];
+        if envelope == "AuditOutput" && !audit_clauses.iter().all(|clause| count.contains(clause)) {
+            failures.push(format!("`{envelope}.changed_files_count`: {count}"));
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

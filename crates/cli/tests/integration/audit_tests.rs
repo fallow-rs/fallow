@@ -1215,6 +1215,29 @@ fn audit_json_omits_every_section_when_no_file_changed() {
     assert_eq!(summary["duplication_clone_groups"].as_u64(), Some(0));
 }
 
+/// A gate flag does not change the verdict of an audit over no changed file.
+#[test]
+fn audit_json_passes_with_gate_flags_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-gates");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--gate",
+        "all",
+        "--fail-on-warnings",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+}
+
 /// A skipped analysis still sets its `summary.*_skipped` flag when no file
 /// changed, so the flag keeps one meaning on every change set.
 #[test]
