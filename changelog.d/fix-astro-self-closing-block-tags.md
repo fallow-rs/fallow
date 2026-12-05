@@ -1,3 +1,0 @@
-### Fixed
-
-- **A self-closing Astro `<script ... />` or `<style ... />` tag no longer hides the markup after it.** Before, fallow paired such a tag with the next `</script>` or `</style>` tag. Components, props and imports between the two tags were then reported as unused, and fallow skipped the inline script or style block that followed. Now a self-closing tag ends at its `/>`. A `>` inside an attribute expression, as in `define:vars={{ f: () => 1 }}`, no longer ends the tag. Component tags such as `<Script />`, `<script.Card />` and `<script-widget />` are not read as native script or style blocks. The extraction cache version changes, so the first run after the update parses all files again. Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the patch.

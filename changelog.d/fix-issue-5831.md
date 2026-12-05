@@ -1,3 +1,0 @@
-### Fixed
-
-- **A finding on a multi-line import or re-export names the line of the statement.** A `boundary-violation` or `circular-dependency` finding on `import {` or `export {` with the bindings on the next lines named the line of the first binding. A `// fallow-ignore-next-line` comment above the statement, which the `suppress-line` action suggests, did not suppress it. The finding now names the first line of the statement, so the comment suppresses it. A security trace hop names the same line. A finding on a one-line statement keeps its line and column. (Closes [#5831](https://github.com/fallow-rs/fallow/issues/5831))
