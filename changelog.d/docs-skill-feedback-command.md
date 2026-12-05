@@ -1,3 +1,4 @@
 ### Changed
 
-- **The `fallow` skill routes feedback and feature-request prompts to `fallow feedback`.** The skill description and "When to Use" summary now mention `fallow feedback`, and agent rule 18 tells agents to preview first (`feedback.status: "preview"`) and pass `--yes --confirm <digest>` (or MCP `submit_feedback` with `submit: true` and `confirm`) only after user approval without including source code, secrets, or private names. (Closes [fallow-skills#330](https://github.com/fallow-rs/fallow-skills/issues/330))
+- **The `fallow` skill routes feedback and feature requests to `fallow feedback`.** The skill description and the "When to Use" list name `fallow feedback`. Agent rule 18 tells agents to show the preview first. An agent submits with `--yes --confirm <digest>`, or with MCP `submit_feedback`, only after the user approves. Thanks [@GGGODLIN](https://github.com/GGGODLIN) for the change and [@VariableVince](https://github.com/VariableVince) for the report.
+  (Closes [fallow-skills#330](https://github.com/fallow-rs/fallow-skills/issues/330))
