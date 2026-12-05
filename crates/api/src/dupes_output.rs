@@ -14,6 +14,7 @@ use fallow_types::duplicates::{
 };
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::serde_path;
+use rayon::prelude::*;
 use serde::Serialize;
 
 /// A clone instance plus its per-instance owner key (for inline JSON / SARIF
@@ -484,7 +485,7 @@ impl DupesReportPayload {
         Self {
             clone_groups: report
                 .clone_groups
-                .iter()
+                .par_iter()
                 .map(|group| {
                     CloneGroupFinding::with_fingerprint(
                         group.clone(),
@@ -494,7 +495,7 @@ impl DupesReportPayload {
                 .collect(),
             clone_families: report
                 .clone_families
-                .iter()
+                .par_iter()
                 .map(|family| CloneFamilyFinding::with_fingerprints(family.clone(), &fingerprints))
                 .collect(),
             mirrored_directories: report.mirrored_directories.clone(),

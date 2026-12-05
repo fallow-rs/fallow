@@ -1432,11 +1432,10 @@ pub fn collect_complexity_findings(report: &fallow_output::HealthReport) -> Vec<
 pub fn collect_clone_findings(
     report: &fallow_types::duplicates::DuplicationReport,
 ) -> Vec<CloneInput> {
-    report
-        .clone_groups
-        .iter()
-        .map(|g| CloneInput {
-            fingerprint: fallow_engine::duplicates::clone_fingerprint(&g.instances),
+    let fingerprints = fallow_engine::duplicates::clone_fingerprints(&report.clone_groups);
+    (report.clone_groups.iter().zip(fingerprints))
+        .map(|(g, fingerprint)| CloneInput {
+            fingerprint,
             instance_paths: g.instances.iter().map(|i| i.file.clone()).collect(),
         })
         .collect()
