@@ -10,12 +10,12 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 524;
+pub(super) const CACHE_VERSION: u32 = 525;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPES_CACHE_VERSION: u32 = 30;
+pub const DUPES_CACHE_VERSION: u32 = 31;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -81,7 +81,7 @@ assert_cached_type_size!(CachedInlineThreshold, 64);
 assert_cached_type_size!(CachedInlineThresholdProblem, 32);
 assert_cached_type_size!(CachedUnknownSuppressionKind, 56);
 assert_cached_type_size!(CachedExport, 152);
-assert_cached_type_size!(CachedImport, 96);
+assert_cached_type_size!(CachedImport, 104);
 assert_cached_type_size!(CachedDynamicImport, 112);
 assert_cached_type_size!(CachedRequireCall, 120);
 assert_cached_type_size!(CachedReExport, 128);
@@ -602,6 +602,10 @@ pub struct CachedImport {
     pub(crate) source_span_start: u32,
     /// Byte offset of the source string literal span end.
     pub(crate) source_span_end: u32,
+    /// Byte offset of the enclosing statement span start.
+    pub(crate) statement_span_start: u32,
+    /// Byte offset of the enclosing statement span end.
+    pub(crate) statement_span_end: u32,
 }
 
 /// Cached dynamic import data.

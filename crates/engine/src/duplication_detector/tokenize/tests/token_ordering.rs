@@ -418,7 +418,7 @@ fn token_spans_are_within_source_bounds() {
     let path = PathBuf::from("test.ts");
     let result = tokenize_file(&path, source, false);
     let source_len = source.len() as u32;
-    for (i, token) in result.tokens.iter().enumerate() {
+    for (i, token) in result.tokens.to_tokens().iter().enumerate() {
         assert!(
             token.span.start <= source_len,
             "Token {i} ({:?}) span.start ({}) exceeds source length ({})",
@@ -449,7 +449,7 @@ fn token_spans_are_monotonically_non_decreasing() {
     let path = PathBuf::from("test.ts");
     let result = tokenize_file(&path, source, false);
     let mut last_keyword_start = 0u32;
-    for token in &result.tokens {
+    for token in &result.tokens.to_tokens() {
         if matches!(token.kind, TokenKind::Keyword(KeywordType::Const)) {
             assert!(
                 token.span.start >= last_keyword_start,

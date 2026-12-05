@@ -16,7 +16,8 @@ use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::normalize::HashedToken;
-use super::tokenize::{FileTokens, SourceToken, TokenKind};
+use super::token_stream::{PackedKind, TokenStream};
+use super::tokenize::FileTokens;
 use crate::suppress::{IssueKind, Suppression};
 use fallow_extract::cache::DUPES_CACHE_VERSION;
 
@@ -49,8 +50,11 @@ struct CachedTokenFile {
     file_size: u64,
     normalization_hash: u64,
     hashed_tokens: Vec<CachedHashedToken>,
-    token_kinds: Vec<TokenKind>,
+    token_kinds: Vec<PackedKind>,
     token_spans: Vec<CachedSpan>,
+    /// The texts of the identifiers and literals, see [`TokenStream`].
+    token_text: String,
+    token_text_ends: Vec<u32>,
     function_spans: Vec<CachedSpan>,
     atomic_invocation_spans: Vec<CachedSpan>,
     literal_argument_spans: Vec<CachedSpan>,
@@ -72,14 +76,20 @@ impl CachedTokenFile {
         SourceFingerprint::with_ctime(self.mtime_ns, self.ctime_ns, self.file_size)
     }
 
-    /// True when each token index points at a token and each token has a
-    /// kind. The detectors index the token list with these indexes.
+    /// True when the token parts make a token stream and each token index
+    /// points at a token. The detectors index the token list with these
+    /// indexes.
     fn is_well_formed(&self) -> bool {
         let tokens = self.token_spans.len();
-        self.token_kinds.len() == tokens
-            && self.hashed_tokens.iter().all(|token| {
-                usize::try_from(token.original_index).is_ok_and(|index| index < tokens)
-            })
+        TokenStream::parts_agree(
+            &self.token_kinds,
+            tokens,
+            &self.token_text,
+            &self.token_text_ends,
+        ) && self
+            .hashed_tokens
+            .iter()
+            .all(|token| usize::try_from(token.original_index).is_ok_and(|index| index < tokens))
     }
 }
 
@@ -358,6 +368,7 @@ impl CachedTokenFile {
         suppressions: &[Suppression],
         range_problems: &[RangeMarkerProblem],
     ) -> Self {
+        let (token_kinds, token_spans, token_text, token_text_ends) = file_tokens.tokens.parts();
         Self {
             mtime_ns: fingerprint.mtime_ns,
             ctime_ns: fingerprint.ctime_ns,
@@ -370,16 +381,13 @@ impl CachedTokenFile {
                     original_index: token.original_index as u64,
                 })
                 .collect(),
-            token_kinds: file_tokens
-                .tokens
-                .iter()
-                .map(|token| token.kind.clone())
+            token_kinds,
+            token_spans: token_spans
+                .into_iter()
+                .map(|(start, end)| CachedSpan { start, end })
                 .collect(),
-            token_spans: file_tokens
-                .tokens
-                .iter()
-                .map(|token| cached_span(token.span))
-                .collect(),
+            token_text: token_text.to_owned(),
+            token_text_ends: token_text_ends.to_vec(),
             function_spans: file_tokens
                 .function_spans
                 .iter()
@@ -411,15 +419,15 @@ impl CachedTokenFile {
 
     fn to_entry(&self) -> TokenCacheEntry {
         let file_tokens = FileTokens {
-            tokens: self
-                .token_spans
-                .iter()
-                .zip(&self.token_kinds)
-                .map(|(span, kind)| SourceToken {
-                    kind: kind.clone(),
-                    span: Span::new(span.start, span.end),
-                })
-                .collect(),
+            tokens: TokenStream::from_parts(
+                &self.token_kinds,
+                self.token_spans
+                    .iter()
+                    .map(|span| Span::new(span.start, span.end)),
+                self.token_text.clone(),
+                self.token_text_ends.clone(),
+            )
+            .unwrap_or_default(),
             function_spans: self
                 .function_spans
                 .iter()
@@ -537,6 +545,7 @@ fn cache_key(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::duplicates::tokenize::{SourceToken, TokenKind, TokenKindRef};
     use fallow_config::DetectionMode;
 
     fn mode() -> TokenCacheMode {
@@ -560,7 +569,8 @@ mod tests {
                 tokens: vec![SourceToken {
                     kind: TokenKind::Identifier("value".to_string()),
                     span: Span::new(0, 5),
-                }],
+                }]
+                .into(),
                 function_spans: vec![Span::new(0, 5)],
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),
@@ -611,12 +621,10 @@ mod tests {
             .expect("cache should hit");
         assert_eq!(hit.hashed_tokens[0].hash, 42);
         assert_eq!(hit.file_tokens.source, "const value = 1;\n");
-        assert_eq!(hit.file_tokens.tokens[0].span.start, 0);
+        let token = hit.file_tokens.tokens.get(0).expect("one token");
+        assert_eq!(token.span.start, 0);
         assert_eq!(hit.file_tokens.function_spans, vec![Span::new(0, 5)]);
-        assert!(matches!(
-            &hit.file_tokens.tokens[0].kind,
-            TokenKind::Identifier(name) if name == "value"
-        ));
+        assert_eq!(token.kind, TokenKindRef::Identifier("value"));
         assert_eq!(hit.suppressions.len(), 1);
         assert_eq!(hit.suppressions[0].line, 2);
         assert_eq!(hit.suppressions[0].comment_line, 1);

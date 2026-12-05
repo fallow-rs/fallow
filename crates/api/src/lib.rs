@@ -161,6 +161,10 @@ pub use fallow_engine::post_edit;
 /// language server.
 pub use fallow_engine::project_config::find_config_file;
 pub use fallow_engine::source_edits;
+/// Stub executables for test fixtures. The LSP and MCP crates do not depend
+/// on the engine, so their tests take the helpers from here.
+#[cfg(all(unix, any(test, feature = "testing")))]
+pub use fallow_engine::stub_executable;
 /// Stack size for threads that run analysis, and the registration that lets a
 /// bounded parse stay on such a thread.
 ///

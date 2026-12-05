@@ -101,6 +101,7 @@ impl ModuleInfoExtractor {
                 from_style: false,
                 span: comment_span,
                 source_span,
+                statement_span: oxc_span::Span::default(),
             });
         }
     }

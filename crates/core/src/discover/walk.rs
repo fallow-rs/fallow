@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use fallow_config::{
     DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite, ResolvedConfig,
@@ -10,9 +10,10 @@ use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::path_util::display_relative;
 use fallow_types::workspace::glob_first_literal_segment;
 use ignore::WalkBuilder;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::legacy_glob::should_emit_note_once;
+use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
 
 /// A discovered file path paired with its on-disk size in bytes, as collected
@@ -1228,45 +1229,6 @@ pub fn discover_files(config: &ResolvedConfig) -> Vec<DiscoveredFile> {
     discover_files_with_additional_hidden_dirs(config, &[])
 }
 
-/// The set of config-file basenames (last path component of every built-in
-/// plugin `config_patterns()` entry, brace forms preserved) that the walk should
-/// additionally admit so non-source configs (`tsconfig.json`, `bunfig.toml`,
-/// `.eslintrc.json`, ...) can be captured in one traversal instead of being
-/// re-discovered by a filesystem re-walk in `discover_config_files`.
-///
-/// Derived live from the built-in plugin list, so it can never drift behind a
-/// new plugin's config patterns. Source-extension config basenames
-/// (`vite.config.{ts,js}`) are admitted too, but the walk visitor routes them
-/// back to the source channel by extension, so the config channel only ever
-/// collects genuinely non-source files.
-fn config_candidate_basename_globs() -> &'static [String] {
-    static GLOBS: OnceLock<Vec<String>> = OnceLock::new();
-    GLOBS.get_or_init(|| {
-        let mut set: FxHashSet<String> = FxHashSet::default();
-        for plugin in crate::plugins::registry::builtin::create_builtin_plugins() {
-            for pattern in plugin.config_patterns() {
-                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
-                set.insert(basename.to_string());
-            }
-            // Tooling evidence resolves always-used files, such as `.c8rc.json`,
-            // in workspace directories against the candidate index. A wildcard
-            // basename such as `*` would capture every file, so it stays out.
-            if plugin.tooling_dependencies().is_empty() {
-                continue;
-            }
-            for pattern in plugin.always_used() {
-                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
-                if !basename.starts_with('!') && !basename.contains(['*', '?', '[']) {
-                    set.insert(basename.to_string());
-                }
-            }
-        }
-        let mut globs: Vec<String> = set.into_iter().collect();
-        globs.sort_unstable();
-        globs
-    })
-}
-
 /// True when `path`'s extension is one of the known source extensions, i.e. the
 /// file belongs in the source channel rather than the config-candidate channel.
 fn has_source_extension(path: &Path) -> bool {
@@ -1275,51 +1237,12 @@ fn has_source_extension(path: &Path) -> bool {
         .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
 }
 
-/// Build the file-type filter. Always selects known source extensions; when
-/// `capture_config` is set, also selects config-candidate basenames so the
-/// walker yields them for the second collection channel.
-#[expect(
-    clippy::expect_used,
-    reason = "source file globs are hard-coded compile-time constants"
-)]
-fn build_walk_types(capture_config: bool) -> ignore::types::Types {
-    static SOURCE_TYPES: OnceLock<ignore::types::Types> = OnceLock::new();
-    static SOURCE_AND_CONFIG_TYPES: OnceLock<ignore::types::Types> = OnceLock::new();
-
-    let cache = if capture_config {
-        &SOURCE_AND_CONFIG_TYPES
-    } else {
-        &SOURCE_TYPES
-    };
-    cache
-        .get_or_init(|| {
-            let mut types_builder = ignore::types::TypesBuilder::new();
-            let source_glob = format!("*.{{{}}}", SOURCE_EXTENSIONS.join(","));
-            types_builder
-                .add("source", &source_glob)
-                .expect("valid glob");
-            types_builder.select("source");
-            if capture_config {
-                for glob in config_candidate_basename_globs() {
-                    // Ignore individually-invalid plugin patterns rather than panicking;
-                    // a malformed pattern simply fails to admit its config file (the
-                    // pre-existing filesystem fallback still covers production mode).
-                    let _ = types_builder.add("config", glob);
-                }
-                types_builder.select("config");
-            }
-            types_builder.build().expect("valid types")
-        })
-        .clone()
-}
-
 /// Construct the parallel walker, applying the appropriate hidden-dir filter.
-/// When `capture_config` is set the walk also yields config-candidate files for
+/// Outside production mode the walk also yields config-candidate files for
 /// the secondary collection channel.
 fn build_source_walk_builder(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
-    capture_config: bool,
     skipped_dotdirs: &SkippedDotdirSink,
 ) -> WalkBuilder {
     // One filter, not two: `filter_entry` replaces rather than chains, and the
@@ -1330,7 +1253,11 @@ fn build_source_walk_builder(
     let sink = Arc::clone(skipped_dotdirs);
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
+    let file_types = walk_file_types(!config.production);
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
+        if walk_skips_file(file_types, entry) {
+            return false;
+        }
         if is_allowed_hidden_with_scopes(entry, &scopes) {
             return true;
         }
@@ -1355,9 +1282,7 @@ fn build_source_walk_builder(
         }
         false
     });
-    walk_builder
-        .types(build_walk_types(capture_config))
-        .threads(config.threads);
+    walk_builder.threads(config.threads);
     walk_builder
 }
 
@@ -1435,12 +1360,8 @@ pub fn discover_files_config_candidates_and_diagnostics(
 
     let capture_config = !config.production;
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
-    let walk_builder = build_source_walk_builder(
-        config,
-        additional_hidden_dir_scopes,
-        capture_config,
-        &skipped_dotdirs,
-    );
+    let walk_builder =
+        build_source_walk_builder(config, additional_hidden_dir_scopes, &skipped_dotdirs);
     let production_excludes = super::production_excludes::build_production_excludes(config);
     let canonical_root = config.root.canonicalize().ok();
 
@@ -1885,70 +1806,6 @@ mod tests {
     fn non_hidden_dirs_not_in_allowlist() {
         assert!(!is_allowed_hidden_dir(OsStr::new("src")));
         assert!(!is_allowed_hidden_dir(OsStr::new("node_modules")));
-    }
-
-    #[test]
-    fn walk_types_match_every_supported_source_extension() {
-        for capture_config in [false, true] {
-            let types = build_walk_types(capture_config);
-            for extension in SOURCE_EXTENSIONS {
-                let path = format!("packages/ui/src/nested/component.{extension}");
-                assert!(
-                    types.matched(&path, false).is_whitelist(),
-                    "expected source match for {path} with capture_config={capture_config}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn walk_types_match_typescript_declaration_files() {
-        let types = build_walk_types(true);
-        for path in [
-            "src/env.d.ts",
-            "packages/app/types/generated.d.mts",
-            "packages/app/types/compat.d.cts",
-        ] {
-            assert!(
-                types.matched(path, false).is_whitelist(),
-                "expected declaration source match for {path}"
-            );
-        }
-    }
-
-    #[test]
-    fn walk_types_reject_source_extension_near_misses() {
-        for capture_config in [false, true] {
-            let types = build_walk_types(capture_config);
-            for path in [
-                "src/component.tsx.bak",
-                "src/component.tsxmap",
-                "src/component.TS",
-                "src/component.gqlx",
-                "src/component.htm",
-                "src/component",
-                "assets/component.png",
-            ] {
-                assert!(
-                    types.matched(path, false).is_ignore(),
-                    "expected non-source rejection for {path} with capture_config={capture_config}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn walk_types_keep_config_candidate_selection_separate() {
-        assert!(
-            build_walk_types(true)
-                .matched("packages/app/tsconfig.json", false)
-                .is_whitelist()
-        );
-        assert!(
-            build_walk_types(false)
-                .matched("packages/app/tsconfig.json", false)
-                .is_ignore()
-        );
     }
 
     #[test]
@@ -2690,6 +2547,41 @@ mod tests {
                 !names.contains(&".gitignore".to_string()),
                 ".gitignore should not be discovered"
             );
+        }
+
+        /// The walk yields source files to the source channel and config
+        /// basenames, hidden ones too, to the config channel. Other files
+        /// reach neither channel.
+        #[test]
+        fn walk_routes_files_by_file_name_type() {
+            let dir = tempfile::tempdir().expect("create temp dir");
+            let src = dir.path().join("src");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join("app.ts"), "export const a = 1;").unwrap();
+            std::fs::write(src.join("notes.txt"), "notes").unwrap();
+            std::fs::write(src.join("app.ts.bak"), "").unwrap();
+            std::fs::write(dir.path().join("README.md"), "# readme").unwrap();
+            std::fs::write(dir.path().join("tsconfig.json"), "{}").unwrap();
+            std::fs::write(dir.path().join(".eslintrc.json"), "{}").unwrap();
+
+            let config = make_config(dir.path().to_path_buf(), false);
+            let (files, config_candidates) = discover_files_and_config_candidates(&config, &[]);
+
+            assert_eq!(
+                file_names(&files, dir.path()),
+                vec!["src/app.ts".to_string()]
+            );
+            let mut candidates: Vec<String> = config_candidates
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(dir.path())
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect();
+            candidates.sort();
+            assert_eq!(candidates, vec![".eslintrc.json", "tsconfig.json"]);
         }
 
         /// Create a config with custom ignore patterns.

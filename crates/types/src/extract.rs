@@ -1268,6 +1268,12 @@ pub struct ImportInfo {
     pub span: Span,
     /// Span of the source string literal used by the LSP to highlight the specifier.
     pub source_span: Span,
+    /// Span of the whole import statement. A multi-binding statement yields
+    /// one `ImportInfo` per binding, each with a per-binding `span`. Findings
+    /// on the import anchor on this span, so a suppression comment above the
+    /// statement covers them. Empty (`start == end`) for synthesized imports
+    /// that have no owning statement.
+    pub statement_span: Span,
 }
 
 /// How a symbol is imported.
@@ -1286,7 +1292,7 @@ pub enum ImportedName {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ExportInfo>() == 152);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ImportInfo>() == 96);
+const _: () = assert!(std::mem::size_of::<ImportInfo>() == 104);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ExportName>() == 24);
 #[cfg(target_pointer_width = "64")]

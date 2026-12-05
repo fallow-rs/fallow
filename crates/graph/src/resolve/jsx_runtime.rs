@@ -137,6 +137,7 @@ pub(super) fn resolve_config_jsx_runtime_imports(
                         from_style: false,
                         span: Span::default(),
                         source_span: Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: target.clone(),
                 }),

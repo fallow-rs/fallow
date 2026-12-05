@@ -53,14 +53,10 @@ mod gated {
         } else {
             "fallow-cov"
         });
-        fs::copy(&source, &target).expect("copy stub sidecar");
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = fs::metadata(&target).expect("stat stub").permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(&target, perms).expect("chmod stub");
-        }
+        fallow_engine::stub_executable::copy_stub_executable(&source, &target);
+        #[cfg(not(unix))]
+        fs::copy(&source, &target).expect("copy stub sidecar");
         sign::sign_sidecar_binary(&target);
         target
     }

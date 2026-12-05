@@ -632,6 +632,7 @@ mod tests {
             estimate_ms: 0,
             part: None,
             loop_settles: true,
+            watchdog_retry: false,
         }
     }
 

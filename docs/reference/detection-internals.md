@@ -674,9 +674,19 @@ error by suppressing a downstream detector.
 - A trace hop names the line where a module loads the next hop.
   `ModuleGraph::outgoing_edge_summaries_with_exclusions` and
   `ModuleGraph::outgoing_edge_summaries` give that offset. A
-  re-export edge starts at 0, so the summary gives the start of the
-  re-exported specifier instead. `--gate new` matches a hop line to
-  the changed lines, so line 1 would hide a re-export that a change appends.
+  re-export edge starts at 0, so the summary takes the re-exported
+  specifier from the re-export record instead. `--gate new` matches a hop
+  line to the changed lines, so line 1 would hide a re-export that a change
+  appends.
+- An import edge finding (a boundary violation, a cycle edge, a trace hop)
+  on a binding inside a multi-line statement names the start of the
+  statement, not the binding line. `ImportInfo::statement_span` and
+  `ReExportInfo::statement_span` give the statements. The resolver keeps the
+  multi-line ones in `ResolvedModule::multiline_statement_spans`, and the
+  graph keeps them in `ModuleNode::statement_spans`. A suppression comment
+  above a multi-line `import { ... } from` or `export { ... } from` then
+  covers the finding (issue #5831). A one-line statement keeps the binding
+  position.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
   `loader`, `action`, `middleware` or `headers`. Every other sink gets the
@@ -1964,6 +1974,40 @@ as the duplication pass, and `fallow dupes` does not run it.
   the root does not tag a group.
 - The token cache does not store the location, so a change of
   `duplicates.tests` needs no `DUPES_CACHE_VERSION` bump.
+
+## Duplication tokens
+
+`FileTokens::tokens` is a `TokenStream`
+(`crates/engine/src/duplication_detector/token_stream.rs`). Each token takes
+16 bytes: a `PackedKind` with the index of its text, and the span. The texts
+of all identifiers and literals of the file are in one buffer. A reader gets a
+`TokenRef` with a `TokenKindRef` that borrows its text. The token visitor
+writes into the stream, so it allocates no string for each token. The token
+cache stores the parts of the stream, so a change of `PackedKind` or of the
+text layout needs a `DUPES_CACHE_VERSION` bump.
+
+In a bare run where health shares the parse of the dead-code analysis, the
+duplication analysis uses that parse (issue #5793):
+
+- `SharedParseTokens` implements `fallow_extract::ProgramObserver`. The
+  extraction parse gives it each JavaScript or TypeScript program that it
+  parses from source. A cache hit, a file that nests too deep, a markup file
+  and a file that a `duplicates.ignore` pattern skips give no tokens.
+- The store tokenizes the program of the first parse with the same visitor,
+  JSX retry and normalization as the duplication tokenizer. The extraction
+  parse allows a top-level `return` for a module kind that the extension does
+  not fix, and the duplication parse does not. The program is the same,
+  because the parser reports this case as a recoverable error.
+- `AnalysisSession::analyze_dead_code_sharing_parse` runs the duplication
+  analysis after the parse and before the module graph. Its memory is then
+  free before the graph needs memory. A session with a kept or a warm parse
+  gives no tokens, and the duplication analysis tokenizes each file itself.
+- The duplication analysis takes the tokens of a file in this order: a token
+  cache hit, the store, its own parse. The token cache records the time before
+  the shared parse as the read time, so a file that changes during the run is
+  read again in the next run.
+- The parsed modules and the duplication data are in memory at the same time.
+  The compact token stream pays for that overlap.
 
 ## Stale clone suppressions
 

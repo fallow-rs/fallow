@@ -121,6 +121,7 @@ fn inert_module(file_id: FileId, path: std::path::PathBuf) -> ResolvedModule {
         exported_factory_return_object_shapes: Arc::from(Vec::new()),
         type_member_types: Arc::from(Vec::new()),
         missing_export_targets: Vec::new(),
+        multiline_statement_spans: Box::default(),
     }
 }
 

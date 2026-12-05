@@ -35,6 +35,7 @@ pub(super) fn options_with_audit_config(
         // The typed audit uses a temporary base worktree, not the persistent
         // snapshot cache that this key ages out.
         cache_max_age_days: _,
+        cache_max_size_mb: _,
         // `type_aware_config::reject_config_type_aware` refuses this key when
         // it turns on type-aware analysis.
         type_aware: _,

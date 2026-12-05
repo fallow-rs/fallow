@@ -1281,6 +1281,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -1513,6 +1514,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::default(),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -1577,6 +1579,23 @@ mod tests {
                 size_bytes: 20,
             })
             .collect();
+        let named_import =
+            |source: &str, name: &str, local: &str, (start, end): (u32, u32), target| {
+                ResolvedImport {
+                    info: ImportInfo {
+                        source: source.to_string(),
+                        imported_name: ImportedName::Named(name.to_string()),
+                        local_name: local.to_string(),
+                        is_type_only: false,
+                        is_type_only_star: false,
+                        from_style: false,
+                        span: oxc_span::Span::new(start, end),
+                        source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
+                    },
+                    target: ResolveResult::InternalModule(target),
+                }
+            };
         let resolved = vec![
             ResolvedModule {
                 file_id: FileId(0),
@@ -1622,32 +1641,8 @@ mod tests {
                 file_id: FileId(4),
                 path: paths[4].clone(),
                 resolved_imports: vec![
-                    ResolvedImport {
-                        info: ImportInfo {
-                            source: "./outer".to_string(),
-                            imported_name: ImportedName::Named("left".to_string()),
-                            local_name: "left".to_string(),
-                            is_type_only: false,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(10, 20),
-                            source_span: oxc_span::Span::default(),
-                        },
-                        target: ResolveResult::InternalModule(FileId(3)),
-                    },
-                    ResolvedImport {
-                        info: ImportInfo {
-                            source: "./barrel-b".to_string(),
-                            imported_name: ImportedName::Named("foo".to_string()),
-                            local_name: "otherFoo".to_string(),
-                            is_type_only: false,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(30, 40),
-                            source_span: oxc_span::Span::default(),
-                        },
-                        target: ResolveResult::InternalModule(FileId(2)),
-                    },
+                    named_import("./outer", "left", "left", (10, 20), FileId(3)),
+                    named_import("./barrel-b", "foo", "otherFoo", (30, 40), FileId(2)),
                 ],
                 ..Default::default()
             },
@@ -1824,6 +1819,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::default(),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -1898,6 +1894,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -1954,6 +1951,7 @@ mod tests {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -2243,8 +2241,7 @@ mod tests {
                 span: oxc_span::Span::default(),
                 statement_span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
+                ..Default::default()
             },
             target: ResolveResult::InternalModule(source),
         };
@@ -2262,6 +2259,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -2351,6 +2349,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
@@ -2661,6 +2660,7 @@ mod tests {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],

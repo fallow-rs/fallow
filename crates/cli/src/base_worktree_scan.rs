@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 
 use super::{
     REUSABLE_LAST_USED_SUFFIX, REUSABLE_LOCK_SUFFIX, REUSABLE_OVERLAYS_SUFFIX, REUSABLE_SHA_SUFFIX,
-    open_or_create_owned_sidecar, sidecar_metadata_is_trusted,
+    REUSABLE_SIZE_SUFFIX, open_or_create_owned_sidecar, sidecar_metadata_is_trusted,
 };
 
 /// Minimum time between two temp-dir scans of the per-audit sweep.
@@ -311,6 +311,7 @@ fn strip_cache_sidecar_suffix(name: &str) -> &str {
         REUSABLE_SHA_SUFFIX,
         REUSABLE_LOCK_SUFFIX,
         REUSABLE_OVERLAYS_SUFFIX,
+        REUSABLE_SIZE_SUFFIX,
         REUSABLE_CACHE_DIR_SUFFIX,
     ] {
         if let Some(stripped) = name.strip_suffix(suffix) {

@@ -67,6 +67,7 @@ mod opaque_loads;
 mod parse;
 mod parse_degradation;
 mod parse_options;
+mod program_observer;
 pub mod sfc;
 mod sfc_blocks;
 pub mod sfc_css;
@@ -146,6 +147,7 @@ pub use nesting::{
     MAX_NESTING_DEPTH, fragment_within_limits, parse_bounded, parse_bounded_for_file,
     parse_bounded_or_default,
 };
+pub use program_observer::{ObservedProgram, ProgramObserver};
 pub use sfc::{
     SourceRegion, extract_sfc_scripts, extract_sfc_styles, extract_sfc_template_regions,
     is_sfc_file, sfc_merged_script_source,
@@ -320,11 +322,63 @@ pub fn parse_all_files_with_mode(
     flag_patterns: &FlagPatterns,
     mode: fallow_types::shared_state::ExtractionMode,
 ) -> ParseResult {
+    parse_all_files_observed(
+        files,
+        cache,
+        &ParseRequest {
+            needs,
+            cancellation,
+            flag_patterns,
+            mode,
+            observer: None,
+        },
+    )
+}
+
+/// The settings of [`parse_all_files_observed`].
+pub struct ParseRequest<'a> {
+    /// The optional facts of the parse, as in [`parse_all_files_with_mode`].
+    pub needs: ParseNeeds,
+    /// The cancellation token, as in [`parse_all_files_cancellable`].
+    pub cancellation: Option<&'a AtomicBool>,
+    /// The user flag patterns that the cache keys on.
+    pub flag_patterns: &'a FlagPatterns,
+    /// The extraction mode that the cache keys on.
+    pub mode: fallow_types::shared_state::ExtractionMode,
+    /// A reader of each JavaScript or TypeScript program that the parse
+    /// builds from source.
+    pub observer: Option<&'a dyn ProgramObserver>,
+}
+
+/// [`parse_all_files_with_mode`] that gives each JavaScript or TypeScript
+/// program that it parses from source to `request.observer`.
+pub fn parse_all_files_observed(
+    files: &[DiscoveredFile],
+    cache: Option<&CacheStore>,
+    request: &ParseRequest<'_>,
+) -> ParseResult {
+    let ParseRequest {
+        needs,
+        cancellation,
+        flag_patterns,
+        mode,
+        observer,
+    } = *request;
     let parse_one = |file: &DiscoveredFile| {
         if cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst)) {
             return ParseFileResult::default();
         }
-        parse_single_file_cached(file, cache, needs, flag_patterns, mode)
+        parse_single_file_cached(
+            file,
+            cache,
+            &ParseRequest {
+                needs,
+                cancellation,
+                flag_patterns,
+                mode,
+                observer,
+            },
+        )
     };
     let results: Vec<ParseFileResult> = if files.len() <= PARALLEL_PARSE_FILE_THRESHOLD {
         files.iter().map(parse_one).collect()
@@ -505,10 +559,15 @@ impl ParseFileResult {
 fn parse_single_file_cached(
     file: &DiscoveredFile,
     cache: Option<&CacheStore>,
-    needs: ParseNeeds,
-    flag_patterns: &FlagPatterns,
-    mode: fallow_types::shared_state::ExtractionMode,
+    request: &ParseRequest<'_>,
 ) -> ParseFileResult {
+    let ParseRequest {
+        needs,
+        flag_patterns,
+        mode,
+        observer,
+        ..
+    } = *request;
     let cached_by_path = cache.and_then(|store| store.get_by_path_only(&file.path));
 
     if let Some(cached) = cached_by_path
@@ -564,6 +623,7 @@ fn parse_single_file_cached(
             flags: needs.flags,
             component_contracts: needs.component_contracts,
             security: needs.security,
+            observer,
         },
     );
     let parse_cpu_nanos = u64::try_from(parse_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
@@ -592,6 +652,7 @@ pub fn parse_single_file(file: &DiscoveredFile) -> Option<ModuleInfo> {
             flags: true,
             component_contracts: true,
             security: true,
+            observer: None,
         },
     ))
 }
@@ -614,6 +675,7 @@ pub fn parse_from_content(file_id: FileId, path: &Path, content: &str) -> Module
             flags: true,
             component_contracts: true,
             security: true,
+            observer: None,
         },
     )
 }

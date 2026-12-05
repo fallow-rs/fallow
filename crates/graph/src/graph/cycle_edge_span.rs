@@ -5,6 +5,21 @@ use fallow_types::discover::FileId;
 use super::{ModuleGraph, ModuleNode};
 
 impl ModuleNode {
+    /// Start of the multi-line import or `export ... from` statement that
+    /// holds the binding at `offset`. An offset outside every recorded
+    /// statement, such as a binding of a one-line statement, a dynamic
+    /// `import()` or a `require()` call, stays unchanged.
+    pub(super) fn statement_start(&self, offset: u32) -> u32 {
+        let after = self
+            .statement_spans
+            .partition_point(|span| span.start <= offset);
+        after
+            .checked_sub(1)
+            .map(|idx| self.statement_spans[idx])
+            .filter(|span| offset < span.end)
+            .map_or(offset, |span| span.start)
+    }
+
     pub(super) fn re_export_span_start(&self, target: FileId, type_only: bool) -> Option<u32> {
         self.re_exports
             .iter()
@@ -22,8 +37,9 @@ impl ModuleGraph {
     /// first eager value import, then the first value-carrying import, so
     /// runtime-cycle diagnostics and line suppressions anchor on the import
     /// that actually participates in the cycle. With lazy edges skipped, a
-    /// lazy `import()` on a mixed edge is not part of the cycle. An edge that
-    /// only a re-export makes anchors on the re-exported specifier.
+    /// lazy `import()` on a mixed edge is not part of the cycle. A binding
+    /// inside a multi-line statement gives the start of the statement, so a
+    /// suppression comment above the statement covers the finding.
     /// Returns `None` if no edge exists or the edge has no symbols.
     #[must_use]
     pub fn find_import_span_start(&self, source: FileId, target: FileId) -> Option<u32> {
@@ -40,12 +56,14 @@ impl ModuleGraph {
                     .find(|s| s.is_eager_value())
                     .or_else(|| edge.symbols.iter().find(|s| !s.is_type_only))
                     .or_else(|| edge.symbols.first())?;
-                if symbol.import_span.is_empty()
-                    && let Some(start) = module.re_export_span_start(target, symbol.is_type_only)
-                {
-                    return Some(start);
-                }
-                return Some(symbol.import_span.start);
+                let start = if symbol.import_span.is_empty() {
+                    module
+                        .re_export_span_start(target, symbol.is_type_only)
+                        .unwrap_or(symbol.import_span.start)
+                } else {
+                    symbol.import_span.start
+                };
+                return Some(module.statement_start(start));
             }
         }
         None

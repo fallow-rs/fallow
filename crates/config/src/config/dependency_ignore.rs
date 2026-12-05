@@ -26,7 +26,7 @@ pub fn is_dependency_glob(entry: &str) -> bool {
 pub struct IgnoreDependencyMatcher {
     /// Exact package name to the config indices of the entries that name it.
     exact: FxHashMap<String, Vec<usize>>,
-    globs: GlobSet,
+    globs: Arc<GlobSet>,
     /// Config index of each glob in `globs`, in build order.
     glob_entries: Vec<usize>,
     usage: Option<Arc<EntryUsage>>,
@@ -91,7 +91,7 @@ impl IgnoreDependencyMatcher {
         });
         Self {
             exact,
-            globs,
+            globs: Arc::new(globs),
             glob_entries,
             usage,
         }
@@ -242,6 +242,16 @@ mod tests {
         (0..2_000)
             .map(|index| format!("@s{index}/{tail}"))
             .collect()
+    }
+
+    /// The resolved config clones this matcher. A clone must share the
+    /// compiled globs, not copy them (issue #5839).
+    #[test]
+    fn a_clone_shares_the_compiled_globs() {
+        let matcher = super::IgnoreDependencyMatcher::compile(&["@types/*".to_owned()]);
+        let clone = matcher.clone();
+        assert!(std::sync::Arc::ptr_eq(&matcher.globs, &clone.globs));
+        assert!(clone.is_ignored("@types/node"));
     }
 
     #[test]

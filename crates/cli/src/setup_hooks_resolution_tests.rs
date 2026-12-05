@@ -103,7 +103,7 @@ fn probe_gate_with_path(
 
 fn write_stale_fallow(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    crate::stub_executable::write_stub_executable(path, body);
+    fallow_engine::stub_executable::write_stub_executable(path, body);
 }
 
 /// A real installed Git hook keeps its caller's PATH, so a project-local

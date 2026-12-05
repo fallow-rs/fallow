@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -16,8 +16,7 @@ fn project_gate() -> String {
 }
 
 fn write_executable(path: &Path, text: &str) {
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(path, text);
 }
 
 fn no_jq_tools(bin: &Path) {

@@ -74,19 +74,14 @@ async fn wait_for_exit(pid: u32) -> bool {
 /// Write a fake CLI that records its PID and then sleeps far past every
 /// deadline of the test.
 fn fake_cli(dir: &std::path::Path, pid_path: &std::path::Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let binary = dir.join("fake-fallow");
-    std::fs::write(
+    fallow_api::stub_executable::write_stub_executable(
         &binary,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ > '{}'\nexec sleep 600\n",
             pid_path.display()
         ),
-    )
-    .expect("write the fake CLI");
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-        .expect("make the fake CLI executable");
+    );
     binary
 }
 

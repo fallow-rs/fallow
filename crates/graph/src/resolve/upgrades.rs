@@ -185,6 +185,7 @@ mod tests {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         }
     }
 
@@ -200,6 +201,7 @@ mod tests {
                 from_style: false,
                 span: Span::new(0, 0),
                 source_span: Span::new(0, 0),
+                statement_span: oxc_span::Span::default(),
             },
             target,
         }

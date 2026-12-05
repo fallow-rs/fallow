@@ -524,7 +524,18 @@ fn the_watchdog_adds_the_setup_time_of_each_covering_file() {
             "m1" => Err(LinkFault::Timeout),
             _ => Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
         },
-    ));
+    ))
+    // A control run as fast as the dry run (2 ms) shows no host load before
+    // the retry of m1, so the retry keeps the doubled window.
+    .with_control(|_, run| {
+        let Response::Run(result) = passing_control(run) else {
+            unreachable!("passing_control gives a run response")
+        };
+        Ok(Response::Run(RunResult {
+            duration_ms: Some(2.0),
+            ..result
+        }))
+    });
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
     let runs = spawner.runs();
     assert_eq!(
@@ -3194,6 +3205,7 @@ fn load_kill_job() -> Job {
         estimate_ms: 0,
         part: None,
         loop_settles: true,
+        watchdog_retry: false,
     }
 }
 
@@ -3915,6 +3927,8 @@ mod worker_checks_tests;
 
 #[path = "kill_order_tests.rs"]
 mod kill_order_tests;
+#[path = "load_window_tests.rs"]
+mod load_window_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "retry_order_tests.rs"]

@@ -26,7 +26,7 @@ import {
 } from "./common.mjs";
 
 const RUNNER_NAME = "node-test";
-const PRELOAD = new URL("../runtime/node-test-preload.mjs", import.meta.url).href;
+const PRELOAD = fileURLToPath(new URL("../runtime/node-test-preload.mjs", import.meta.url));
 const SUBPROCESS_PRELOAD = new URL("../runtime/node-subprocess-preload.mjs", import.meta.url);
 const REPLAY_FILE = fileURLToPath(new URL("../runtime/node-replay.mjs", import.meta.url));
 // The time of the process start and the module loads of one replay call, on
@@ -418,7 +418,10 @@ export const createAdapter = async (init) => {
   const testFiles = initTestFiles(root, init, TEST_FILE_PATTERNS);
   const workDir = createWorkDir("fallow-mutation-node-", overlay);
   // The preload comes first, so a loader of the project wraps its hook.
-  const execArgv = ["--import", PRELOAD, ...nodeArgs(root, init.options?.node_args)];
+  // `--require` loads the preload. An `--import` flag makes Node load each
+  // test file through the ESM loader, and that loader skips a require hook
+  // such as `@babel/register` for a test file with only ESM syntax.
+  const execArgv = ["--require", PRELOAD, ...nodeArgs(root, init.options?.node_args)];
   // A companion that a node:test process starts inherits its test context.
   // The test processes of the adapter must report to this companion instead.
   delete process.env.NODE_TEST_CONTEXT;

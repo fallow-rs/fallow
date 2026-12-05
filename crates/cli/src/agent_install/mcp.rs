@@ -1334,7 +1334,7 @@ mod serves_mcp_tests {
     use std::path::PathBuf;
 
     use super::serves_mcp;
-    use crate::stub_executable::write_stub_executable;
+    use fallow_engine::stub_executable::write_stub_executable;
 
     fn script(dir: &tempfile::TempDir, body: &str) -> PathBuf {
         let path = dir.path().join("fallow");

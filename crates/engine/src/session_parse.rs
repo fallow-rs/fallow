@@ -23,6 +23,97 @@ pub(super) fn parse_files_with_config(
     need_complexity: bool,
     cancellation: Option<&AtomicBool>,
 ) -> ParsedModules {
+    parse_files_observed(config, files, need_complexity, cancellation, None)
+}
+
+impl AnalysisSession {
+    /// Run the dead-code analysis, and give the tokens of the duplication
+    /// analysis to `tokens` from the same parse.
+    ///
+    /// `after_parse` runs once after the parse and before the module graph.
+    /// The duplication analysis can run there, so its memory is free again
+    /// before the graph needs memory. A session that has a kept or a warm
+    /// parse uses that parse and gives no tokens, and the duplication
+    /// analysis then tokenizes the files itself. The session does not keep
+    /// the modules of this parse for a later call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing or analysis fails.
+    pub fn analyze_dead_code_sharing_parse(
+        &self,
+        need_complexity: bool,
+        retain_graph: bool,
+        tokens: &crate::duplicates::SharedParseTokens,
+        after_parse: &mut dyn FnMut(),
+    ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
+        self.ensure_not_cancelled("parsing")?;
+        let cancellation = self.cancellation.as_deref();
+        let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
+        let (parsed, prelude) = run_beside(parse, || {
+            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
+        });
+        let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
+        self.ensure_not_cancelled("the dead-code pipeline")?;
+        after_parse();
+        run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            config: &self.config,
+            discovery: &self.discovery,
+            prelude: Some(prelude),
+            modules,
+            metrics,
+            collect_usages: true,
+            graph: retain_graph.into(),
+            retain_modules: need_complexity,
+            retain_files: need_complexity,
+            cancellation,
+        })
+    }
+
+    fn parse_modules_sharing_parse(
+        &self,
+        need_complexity: bool,
+        cancellation: Option<&AtomicBool>,
+        tokens: &crate::duplicates::SharedParseTokens,
+    ) -> SharedParsedModules {
+        let kept = self
+            .parsed_cache
+            .lock()
+            .map_or(true, |cache| cache.is_some());
+        if kept || self.warm_parse.is_some() {
+            return self.parse_modules(need_complexity, cancellation);
+        }
+        let ParsedModules {
+            modules, metrics, ..
+        } = parse_files_observed(
+            &self.config,
+            self.files(),
+            need_complexity,
+            cancellation,
+            Some(tokens as &dyn fallow_extract::ProgramObserver),
+        );
+        self.parse_counts.record(SessionParseCounts {
+            modules_parsed: metrics.cache_misses,
+            disk_cache_hits: metrics.cache_hits,
+            modules_reused: 0,
+        });
+        if !token_is_set(cancellation) {
+            self.disk_cache_stale.store(false, Ordering::SeqCst);
+        }
+        SharedParsedModules {
+            modules: modules.into(),
+            metrics,
+        }
+    }
+}
+
+fn parse_files_observed(
+    config: &ResolvedConfig,
+    files: &[DiscoveredFile],
+    need_complexity: bool,
+    cancellation: Option<&AtomicBool>,
+    observer: Option<&dyn fallow_extract::ProgramObserver>,
+) -> ParsedModules {
     let parse_start = Instant::now();
     let cache_max_size_bytes = crate::project_config::resolve_cache_max_size_bytes(config);
     let mut cache_rejection = None;
@@ -49,13 +140,16 @@ pub(super) fn parse_files_with_config(
         }
     };
     let read_started_ns = now_ns();
-    let parse_result = crate::source::parse_all_files(
+    let parse_result = fallow_extract::parse_all_files_observed(
         files,
         cache.as_ref(),
-        parse_needs(config, need_complexity),
-        cancellation,
-        &config.flags.patterns(),
-        config.extraction_mode,
+        &fallow_extract::ParseRequest {
+            needs: parse_needs(config, need_complexity),
+            cancellation,
+            flag_patterns: &config.flags.patterns(),
+            mode: config.extraction_mode,
+            observer,
+        },
     );
     record_source_diagnostics(
         config,
@@ -279,6 +373,77 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
             !module.flag_uses.is_empty(),
             module.component_contracts.is_some(),
         )
+    }
+
+    const CLONE: &str = "export function total(items: Item[]): number {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price > 0 && item.count > 0) {\n      sum += item.price * item.count;\n    } else {\n      sum -= item.discount ?? 0;\n    }\n  }\n  return Math.round(sum * 100) / 100;\n}\n";
+
+    #[test]
+    fn the_duplication_analysis_reads_the_tokens_of_the_dead_code_parse() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let mut config = scanned_project_config(root, "{}");
+        config.no_cache = true;
+        std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
+        std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
+        let session = AnalysisSession::from_resolved_config(config).expect("session");
+        let dupes = fallow_config::DuplicatesConfig::default();
+        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let mut runs = 0;
+        let mut clone_groups = None;
+        session
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &mut || {
+                runs += 1;
+                // A file that changes after the parse keeps the tokens of the
+                // parse, so the duplication analysis did not read it again.
+                std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
+                    .expect("rewrite b");
+                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                    root,
+                    session.files(),
+                    &dupes,
+                    None,
+                    None,
+                    &tokens,
+                );
+                clone_groups = Some(analysis.report.clone_groups.len());
+            })
+            .expect("analysis");
+        assert_eq!(runs, 1);
+        assert_eq!(clone_groups, Some(1));
+    }
+
+    #[test]
+    fn a_session_with_a_kept_parse_gives_no_tokens_and_the_duplication_analysis_reads_the_files() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let mut config = scanned_project_config(root, "{}");
+        config.no_cache = true;
+        std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
+        std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
+        let session = AnalysisSession::from_resolved_config(config).expect("session");
+        let _kept = session.shared_parsed_modules(true);
+        let dupes = fallow_config::DuplicatesConfig::default();
+        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let mut runs = 0;
+        let mut clone_groups = None;
+        session
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &mut || {
+                runs += 1;
+                std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
+                    .expect("rewrite b");
+                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                    root,
+                    session.files(),
+                    &dupes,
+                    None,
+                    None,
+                    &tokens,
+                );
+                clone_groups = Some(analysis.report.clone_groups.len());
+            })
+            .expect("analysis");
+        assert_eq!(runs, 1);
+        assert_eq!(clone_groups, Some(0));
     }
 
     #[test]

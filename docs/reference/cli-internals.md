@@ -1444,7 +1444,7 @@ and garbage-collects. Two subcommands with distinct semantics:
   incomplete removal because it promises completeness.
 - `audit-cache prune`: apply the same GC policy every audit run applies
   silently (orphaned-sidecar cleanup, age-based reclaim, cross-repo reclaim
-  of abandoned entries), report every considered entry with sizes, and exit
+  of abandoned entries, per-repository size cap), report every considered entry with sizes, and exit
   0 whenever the command ran, including lock-contention skips and per-entry
   failures. Machine consumers gate on the envelope's `complete` field.
   Defaults to the current directory as root. A pre-#1815 registration at the
@@ -1478,7 +1478,7 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   `remove` scan that directory and the temp dir, where earlier versions kept
   the snapshots. In the temp dir, an entry with the name of the requested
   root's cache counts as that root's own entry.
-- The `.sha` and `.last-used` sidecars are read only when they are regular
+- The `.sha`, `.last-used` and `.size` sidecars are read only when they are regular
   files of the effective user (`sidecar_metadata_is_trusted`).
 - An analysis of a snapshot reads nothing above the snapshot root.
   `fallow_types::audit_snapshot::snapshot_root` finds the root by its
@@ -1531,6 +1531,29 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`, then `audit.cacheMaxAgeDays`, then the
   30-day default. `0` disables age-based reclaim but still reclaims
   orphaned sidecars and dead-owner entries.
+- Size cap (`crates/cli/src/base_worktree_size_cap.rs`): after the age
+  pass, `apply_reusable_cache_size_cap` removes the least recently used
+  entries of the sweeping repository (passes `owned` and `legacy`) until the
+  total size of its entries fits the cap. It reports each removal with reason
+  `over-capacity`. The total also counts the entries that must stay (a locked
+  entry, an entry of another user). The cap is per repository. Foreign
+  entries never count and are never removed by size, so a live repository
+  with `cacheMaxAgeDays: 0` keeps its caches. The `legacy` pass includes the
+  pre-upgrade entries of linked worktrees of the same repository, so one
+  worktree can remove the idle legacy entry of another; that entry rebuilds
+  on demand. The entry of the requested root always stays, because the audit
+  that runs the sweep uses it next. Precedence: `--max-size-mb`, then
+  `FALLOW_AUDIT_CACHE_MAX_SIZE_MB`, then `audit.cacheMaxSizeMb`, then the
+  10240 MiB default. `0` disables the cap. The cap sees only the entries that
+  the sweep visits, so in the per-audit sweep the sibling scope entries count
+  only on a full scan.
+- Each entry records the byte size of its materialized tree in a `.size`
+  sidecar after a build. The tree does not change after the build, because
+  the host overlays are links and the size walk does not follow links. The
+  sweep reads the sidecar in O(1) and measures only the `.cache` sibling,
+  which grows with the parse caches of the base run. The sweep measures an
+  entry without a trusted, readable `.size` sidecar one time and seeds the
+  sidecar. The sidecar ranks entries only and is never used as a path.
 - Per-entry GC diagnostics are debug-level tracing shared by the audit sweep
   and prune: `RUST_LOG=fallow=debug fallow audit ...` (or any prune run)
   emits one `audit cache sweep considered entry` line per candidate with

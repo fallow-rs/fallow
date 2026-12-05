@@ -53,6 +53,7 @@ pub(super) fn resolve_single_require(
                 from_style: false,
                 span: req.span,
                 source_span: req.source_span,
+                statement_span: oxc_span::Span::default(),
             },
             target,
         }];
@@ -81,6 +82,7 @@ pub(super) fn resolve_single_require(
                     from_style: false,
                     span: req.span,
                     source_span: req.source_span,
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: target.clone(),
             }

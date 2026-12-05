@@ -45,6 +45,9 @@ use wrapped_config::{
     resolve_config_argument, resolve_wrapped_config_object, unwrap_to_identifier_name, with_budget,
 };
 #[cfg(test)]
+#[path = "config_parser_vite_babel_tests.rs"]
+mod vite_babel_tests;
+#[cfg(test)]
 #[path = "config_parser_wrapped_const_tests.rs"]
 mod wrapped_const_tests;
 
@@ -1336,30 +1339,34 @@ fn collect_babel_plugin_and_preset_dependencies(
     babel: &ObjectExpression<'_>,
     deps: &mut Vec<String>,
 ) {
-    for key in ["plugins", "presets"] {
-        let Some(prop) = find_property(babel, key) else {
-            continue;
-        };
-        for raw in collect_shallow_string_values(&prop.value) {
-            if let Some(dep) = vite_react_babel_dependency_name(&raw) {
-                push_unique_string(deps, dep);
-            }
-        }
-    }
+    collect_babel_names(
+        babel,
+        "plugins",
+        super::babel::resolve_babel_plugin_name,
+        deps,
+    );
+    collect_babel_names(
+        babel,
+        "presets",
+        super::babel::resolve_babel_preset_name,
+        deps,
+    );
 }
 
-fn vite_react_babel_dependency_name(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    let specifier = raw.strip_prefix("module:").unwrap_or(raw).trim();
-    if specifier.is_empty()
-        || specifier.starts_with('.')
-        || specifier.starts_with('/')
-        || specifier.contains(':')
-        || specifier.contains('\\')
-    {
-        return None;
+fn collect_babel_names(
+    babel: &ObjectExpression<'_>,
+    key: &str,
+    resolve: fn(&str) -> Option<String>,
+    deps: &mut Vec<String>,
+) {
+    let Some(prop) = find_property(babel, key) else {
+        return;
+    };
+    for raw in collect_shallow_string_values(&prop.value) {
+        if let Some(dep) = resolve(&raw) {
+            push_unique_string(deps, dep);
+        }
     }
-    Some(crate::resolve::extract_package_name(specifier))
 }
 
 fn push_unique_string(items: &mut Vec<String>, value: String) {
@@ -3292,101 +3299,6 @@ mod tests {
         );
 
         assert_eq!(value, None);
-    }
-
-    #[test]
-    fn vite_react_babel_dependencies_extract_plain_tuple_and_prefixed_entries() {
-        let source = r#"
-            import react from "@vitejs/plugin-react";
-
-            export default defineConfig({
-                plugins: [
-                    react({
-                        babel: {
-                            plugins: [
-                                "babel-plugin-plain",
-                                ["module:@preact/signals-react-transform", { mode: "auto" }],
-                            ],
-                            presets: [["@babel/preset-react", { runtime: "automatic" }]],
-                        },
-                    }),
-                ],
-            });
-        "#;
-
-        let deps = extract_vite_plugin_option_dependencies(source, &ts_path());
-
-        assert_eq!(
-            deps,
-            vec![
-                "babel-plugin-plain".to_string(),
-                "@preact/signals-react-transform".to_string(),
-                "@babel/preset-react".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn vite_react_babel_dependencies_support_default_alias_import() {
-        let source = r#"
-            import { default as viteReact } from "@vitejs/plugin-react";
-
-            export default {
-                plugins: [
-                    viteReact({
-                        babel: {
-                            plugins: [["module:@scope/pkg/plugin", {}]],
-                        },
-                    }),
-                ],
-            };
-        "#;
-
-        let deps = extract_vite_plugin_option_dependencies(source, &ts_path());
-
-        assert_eq!(deps, vec!["@scope/pkg".to_string()]);
-    }
-
-    #[test]
-    fn vite_react_babel_dependencies_ignore_unrelated_plugin_calls() {
-        let source = r#"
-            import vue from "@vitejs/plugin-vue";
-
-            export default {
-                plugins: [
-                    vue({
-                        babel: {
-                            plugins: ["@preact/signals-react-transform"],
-                        },
-                    }),
-                ],
-            };
-        "#;
-
-        let deps = extract_vite_plugin_option_dependencies(source, &ts_path());
-
-        assert!(deps.is_empty());
-    }
-
-    #[test]
-    fn vite_react_babel_dependencies_skip_relative_and_protocol_entries() {
-        let source = r#"
-            import react from "@vitejs/plugin-react";
-
-            export default {
-                plugins: [
-                    react({
-                        babel: {
-                            plugins: ["./local-plugin", "module:./local-prefixed", "http://example.com/plugin"],
-                        },
-                    }),
-                ],
-            };
-        "#;
-
-        let deps = extract_vite_plugin_option_dependencies(source, &ts_path());
-
-        assert!(deps.is_empty());
     }
 
     #[test]

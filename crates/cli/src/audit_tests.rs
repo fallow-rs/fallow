@@ -105,7 +105,7 @@ fn completeness_gate_uses_effective_metadata_requirement() {
     assert!(type_aware_meta_completeness_failed(Some(&meta)));
 }
 use crate::base_worktree::{
-    CacheMaxAgeSource, SweepDecision, SweepDisposition, SweepMode, SweepPass, SweepScope,
+    CacheLimitSource, SweepDecision, SweepDisposition, SweepMode, SweepPass, SweepScope,
     SweepSizes, canonical_root_hash, full_sweep_marker_path, legacy_reusable_audit_worktree_path,
     reclaim_orphan_cache_entry, remove_reusable_audit_caches, resolve_cache_max_age_with_source,
     sweep_old_reusable_caches_in, sweep_reusable_caches_with_report,
@@ -525,7 +525,13 @@ fn reusable_cache_gc_removes_old_entry_with_backdated_sidecar() {
     let worktree_path = create_unregistered_reusable_cache(&repo);
     write_sidecar_with_age(&worktree_path, Duration::from_hours(31 * 24));
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !worktree_path.exists(),
@@ -564,12 +570,12 @@ fn per_audit_sweep_skips_temp_dir_scan_within_interval() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-gc-interval");
     let max_age = Some(Duration::from_hours(30 * 24));
-    sweep_old_reusable_caches_in(&repo, max_age, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, max_age, None, true, tmp.path());
     let orphan = write_foreign_orphan_sidecar(tmp.path());
     let owned = create_unregistered_reusable_cache(&repo);
     write_sidecar_with_age(&owned, Duration::from_hours(31 * 24));
 
-    sweep_old_reusable_caches_in(&repo, max_age, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, max_age, None, true, tmp.path());
 
     assert!(
         reusable_worktree_last_used_path(&orphan).exists(),
@@ -588,7 +594,7 @@ fn per_audit_sweep_skips_temp_dir_scan_within_interval() {
         .set_modified(SystemTime::now() - Duration::from_hours(2))
         .expect("set_modified should succeed");
 
-    sweep_old_reusable_caches_in(&repo, max_age, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, max_age, None, true, tmp.path());
 
     assert!(
         !reusable_worktree_last_used_path(&orphan).exists(),
@@ -607,7 +613,13 @@ fn per_audit_sweep_scans_when_marker_is_from_the_future() {
         .expect("set_modified should succeed");
     let orphan = write_foreign_orphan_sidecar(tmp.path());
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !reusable_worktree_last_used_path(&orphan).exists(),
@@ -621,10 +633,10 @@ fn per_audit_sweep_ignores_marker_that_is_not_a_regular_file() {
     let repo = init_throwaway_repo(tmp.path(), "repo-gc-dir-marker");
     fs::create_dir(full_sweep_marker_path(tmp.path())).expect("marker dir should be created");
     let max_age = Some(Duration::from_hours(30 * 24));
-    sweep_old_reusable_caches_in(&repo, max_age, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, max_age, None, true, tmp.path());
     let orphan = write_foreign_orphan_sidecar(tmp.path());
 
-    sweep_old_reusable_caches_in(&repo, max_age, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, max_age, None, true, tmp.path());
 
     assert!(
         !reusable_worktree_last_used_path(&orphan).exists(),
@@ -639,7 +651,13 @@ fn reusable_cache_gc_keeps_fresh_entry() {
     let worktree_path = create_unregistered_reusable_cache(&repo);
     write_sidecar_with_age(&worktree_path, Duration::from_mins(1));
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         worktree_path.is_dir(),
@@ -660,7 +678,13 @@ fn reusable_cache_gc_skips_locked_entry() {
         .expect("test should acquire the lock first");
     write_sidecar_with_age(&worktree_path, Duration::from_hours(31 * 24));
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         worktree_path.is_dir(),
@@ -684,7 +708,13 @@ fn reusable_cache_gc_grace_when_sidecar_absent() {
         "test pre-condition: sidecar should not exist",
     );
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         worktree_path.is_dir(),
@@ -730,7 +760,13 @@ fn reusable_cache_gc_reclaims_sidecar_orphan_when_dir_missing() {
         "test pre-condition: sidecars survive a dir-only reaper",
     );
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !last_used.exists(),
@@ -759,7 +795,7 @@ fn reusable_cache_gc_reclaims_sidecar_orphan_even_when_age_gc_disabled() {
 
     // `None` = age-based GC disabled (`cacheMaxAgeDays = 0`). Sidecar-orphan
     // reclaim must still run so dead sidecars do not accumulate forever.
-    sweep_old_reusable_caches_in(&repo, None, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, None, None, true, tmp.path());
 
     assert!(
         !last_used.exists(),
@@ -789,7 +825,13 @@ fn reusable_cache_gc_removes_lock_file_with_the_entry() {
         "test pre-condition: lock file should exist before sweep",
     );
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !worktree_path.exists(),
@@ -815,7 +857,13 @@ fn reusable_cache_gc_keeps_foreign_entry_with_live_owner() {
     record_last_used(&other_path, &other_repo);
     write_sidecar_with_age(&other_path, Duration::from_hours(31 * 24));
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         other_path.is_dir(),
@@ -836,7 +884,13 @@ fn reusable_cache_gc_reclaims_abandoned_foreign_entry() {
     // is exactly the multi-worktree / deleted-repo leak from issue #2169.
     fs::remove_dir_all(&other_repo).expect("owner repo should be removable");
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !other_path.exists(),
@@ -866,7 +920,7 @@ fn reusable_cache_gc_reclaims_abandoned_foreign_entry_with_age_gc_disabled() {
     record_last_used(&other_path, &other_repo);
     fs::remove_dir_all(&other_repo).expect("owner repo should be removable");
 
-    sweep_old_reusable_caches_in(&repo, None, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, None, None, true, tmp.path());
 
     assert!(
         !other_path.exists(),
@@ -889,7 +943,7 @@ fn reusable_cache_gc_keeps_live_owner_foreign_entry_with_age_gc_disabled() {
     let other_path = create_unregistered_foreign_cache(&other_repo, tmp.path());
     record_last_used(&other_path, &other_repo);
 
-    sweep_old_reusable_caches_in(&repo, None, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, None, None, true, tmp.path());
 
     assert!(
         other_path.is_dir(),
@@ -909,7 +963,13 @@ fn reusable_cache_gc_reclaims_aged_foreign_entry_without_recorded_owner() {
     let other_path = create_unregistered_foreign_cache(&other_repo, tmp.path());
     write_sidecar_with_age(&other_path, Duration::from_hours(31 * 24));
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         !other_path.exists(),
@@ -930,7 +990,13 @@ fn reusable_cache_gc_grace_seeds_foreign_entry_without_sidecar() {
         "test pre-condition: sidecar should not exist",
     );
 
-    sweep_old_reusable_caches_in(&repo, Some(Duration::from_hours(30 * 24)), true, tmp.path());
+    sweep_old_reusable_caches_in(
+        &repo,
+        Some(Duration::from_hours(30 * 24)),
+        None,
+        true,
+        tmp.path(),
+    );
 
     assert!(
         other_path.is_dir(),
@@ -1363,13 +1429,13 @@ fn cache_max_age_flag_wins_and_reports_source() {
     let flagged = resolve_cache_max_age_with_source(tmp.path(), None, false, Some(0));
     assert_eq!(flagged.max_age, None);
     assert_eq!(flagged.days, 0);
-    assert_eq!(flagged.source, CacheMaxAgeSource::Flag);
+    assert_eq!(flagged.source, CacheLimitSource::Flag);
     assert_eq!(flagged.source.as_str(), "flag");
 
     if std::env::var("FALLOW_AUDIT_CACHE_MAX_AGE_DAYS").is_err() {
         let defaulted = resolve_cache_max_age_with_source(tmp.path(), None, false, None);
         assert_eq!(defaulted.days, 30);
-        assert_eq!(defaulted.source, CacheMaxAgeSource::Default);
+        assert_eq!(defaulted.source, CacheLimitSource::Default);
         assert!(defaulted.max_age.is_some());
     }
 }
@@ -2099,7 +2165,7 @@ fn released_sha_keyed_registered_cache_is_deregistered_and_removed() {
         .expect("released legacy cache should materialize");
     assert!(worktree_is_registered_with_git(&repo, &legacy_path));
 
-    sweep_old_reusable_caches_in(&repo, None, true, tmp.path());
+    sweep_old_reusable_caches_in(&repo, None, None, true, tmp.path());
 
     assert!(
         !legacy_path.exists(),
@@ -2261,7 +2327,7 @@ fn audit_base_worktree_uses_no_checkout_engine_materializer() {
     let repo = init_throwaway_repo(temp.path(), "repo-no-checkout");
     let sentinel = temp.path().join("post-checkout-ran");
     let hook = repo.join(".git/hooks/post-checkout");
-    crate::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &hook,
         &format!("#!/bin/sh\nprintf ran > '{}'\n", sentinel.display()),
     );

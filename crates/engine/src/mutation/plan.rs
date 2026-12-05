@@ -1475,6 +1475,7 @@ mod tests {
             from_style: false,
             span: oxc_span::Span::default(),
             source_span: oxc_span::Span::default(),
+            statement_span: oxc_span::Span::default(),
         }
     }
 

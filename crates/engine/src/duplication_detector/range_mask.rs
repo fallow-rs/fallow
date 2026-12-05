@@ -12,7 +12,7 @@ use fallow_types::duplicates::RangeMarkerFinding;
 use rustc_hash::FxHashMap;
 
 use super::TokenizedFile;
-use super::tokenize::{FileTokens, TokenKind};
+use super::tokenize::{FileTokens, TokenKindRef};
 use super::types::DuplicationReport;
 use crate::suppress::Suppression;
 
@@ -32,7 +32,7 @@ pub(super) fn drop_markers_in_strings(parsed: &mut ParsedSuppressions, tokens: &
         .filter(|token| {
             matches!(
                 token.kind,
-                TokenKind::StringLiteral(_) | TokenKind::TemplateLiteral(_)
+                TokenKindRef::StringLiteral(_) | TokenKindRef::TemplateLiteral(_)
             )
         })
         .map(|token| (token.span.start, token.span.end))

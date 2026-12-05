@@ -323,6 +323,8 @@ fn audit_cache_prune_dry_run_reports_without_filesystem_mutation() {
     assert_eq!(json["dry_run"], serde_json::json!(true));
     assert_eq!(json["max_age_days"], serde_json::json!(30));
     assert_eq!(json["max_age_source"], serde_json::json!("default"));
+    assert_eq!(json["max_size_mb"], serde_json::json!(10240));
+    assert_eq!(json["max_size_source"], serde_json::json!("default"));
     assert_eq!(json["found"], serde_json::json!(1));
     assert_eq!(json["removed"], serde_json::json!(1));
     assert_eq!(json["kept"], serde_json::json!(0));
@@ -486,8 +488,10 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
     );
     let stdout = &output.stdout;
     assert!(
-        stdout.contains("audit cache prune (threshold 30d from flag) in "),
-        "header should name the threshold, source, and scan root: {stdout}"
+        stdout.contains(
+            "audit cache prune (threshold 30d from flag; size cap 10240 MiB per repository from default) in "
+        ),
+        "header should name both limits, their sources, and the scan root: {stdout}"
     );
     assert!(
         stdout.contains("would remove") && stdout.contains("aged 40d"),
@@ -541,6 +545,8 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
             "prune",
             "--max-age-days",
             "0",
+            "--max-size-mb",
+            "0",
             "--root",
             root.to_str().expect("root should be utf-8"),
         ],
@@ -554,7 +560,7 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
     );
     assert!(
         output.stdout.contains(
-            "audit cache prune (age-based reclaim disabled by --max-age-days 0; reclaiming orphaned entries only) in "
+            "audit cache prune (age-based reclaim disabled by --max-age-days 0; size cap disabled; reclaiming orphaned entries only) in "
         ),
         "the zero-threshold header must say age-based reclaim is disabled: {}",
         output.stdout
@@ -823,6 +829,8 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             "--dry-run",
             "--max-age-days",
             "9",
+            "--max-size-mb",
+            "5",
             "--root",
             root.to_str().expect("root should be utf-8"),
             "--format",
@@ -834,11 +842,14 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             ("TMP", scan.path()),
             ("TEMP", scan.path()),
             ("FALLOW_AUDIT_CACHE_MAX_AGE_DAYS", Path::new("7")),
+            ("FALLOW_AUDIT_CACHE_MAX_SIZE_MB", Path::new("3")),
         ],
     );
     let flag_json = parse_json(&flag_wins);
     assert_eq!(flag_json["max_age_days"], serde_json::json!(9));
     assert_eq!(flag_json["max_age_source"], serde_json::json!("flag"));
+    assert_eq!(flag_json["max_size_mb"], serde_json::json!(5));
+    assert_eq!(flag_json["max_size_source"], serde_json::json!("flag"));
     let env_wins = run_fallow_raw_with_env(
         &[
             "audit-cache",
@@ -855,11 +866,14 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             ("TMP", scan.path()),
             ("TEMP", scan.path()),
             ("FALLOW_AUDIT_CACHE_MAX_AGE_DAYS", Path::new("7")),
+            ("FALLOW_AUDIT_CACHE_MAX_SIZE_MB", Path::new("3")),
         ],
     );
     let env_json = parse_json(&env_wins);
     assert_eq!(env_json["max_age_days"], serde_json::json!(7));
     assert_eq!(env_json["max_age_source"], serde_json::json!("env"));
+    assert_eq!(env_json["max_size_mb"], serde_json::json!(3));
+    assert_eq!(env_json["max_size_source"], serde_json::json!("env"));
 }
 
 #[test]
@@ -2867,8 +2881,6 @@ fn audit_demotion_skipped_diff_source_prints_explain_line() {
 /// command with `--unified=0` and runs the real `git` for each other command.
 #[cfg(unix)]
 fn git_wrapper_refusing_patch_diffs(dir: &Path) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = std::env::var_os("PATH").unwrap_or_default();
     let real_git = std::env::split_paths(&path)
         .map(|folder| folder.join("git"))
@@ -2877,15 +2889,13 @@ fn git_wrapper_refusing_patch_diffs(dir: &Path) -> std::ffi::OsString {
     let bin = dir.join("git-wrapper-bin");
     fs::create_dir_all(&bin).unwrap();
     let script = bin.join("git");
-    fs::write(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = --unified=0 ]; then\n    echo 'fatal: patch diff refused' >&2\n    exit 128\n  fi\ndone\nexec '{}' \"$@\"\n",
             real_git.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
 }
 

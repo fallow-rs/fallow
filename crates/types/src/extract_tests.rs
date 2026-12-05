@@ -361,6 +361,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             from_style: false,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         }],
         re_exports: vec![ReExportInfo {
             source: "./kept".to_string(),
@@ -954,6 +955,7 @@ fn release_payload_referenced_bindings_excludes_empty_local_names() {
             from_style: true,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         },
         ImportInfo {
             source: "react".to_string(),
@@ -964,6 +966,7 @@ fn release_payload_referenced_bindings_excludes_empty_local_names() {
             from_style: false,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         },
     ];
     m.unused_import_bindings = vec!["React".to_string()];
@@ -986,6 +989,7 @@ fn release_payload_referenced_bindings_sorted_and_deduped() {
             from_style: false,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         },
         ImportInfo {
             source: "b".to_string(),
@@ -996,6 +1000,7 @@ fn release_payload_referenced_bindings_sorted_and_deduped() {
             from_style: false,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         },
         ImportInfo {
             source: "c".to_string(),
@@ -1006,6 +1011,7 @@ fn release_payload_referenced_bindings_sorted_and_deduped() {
             from_style: false,
             span: span(),
             source_span: span(),
+            statement_span: oxc_span::Span::default(),
         },
     ];
     m.unused_import_bindings = Vec::new();

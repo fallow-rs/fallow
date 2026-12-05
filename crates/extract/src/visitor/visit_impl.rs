@@ -632,6 +632,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         let source = decl.source.value.text().into_owned();
         let is_type_only = decl.import_kind.is_type();
         let source_span = decl.source.span;
+        let first_import = self.imports.len();
 
         match &decl.specifiers {
             // `import {} from 'x'` and `import type {} from 'x'` bind nothing
@@ -666,6 +667,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 }
             }
             None => self.push_side_effect_import(decl, source, false),
+        }
+        for import in &mut self.imports[first_import..] {
+            import.statement_span = decl.span;
         }
         self.mark_macro_import_bindings(decl);
     }
@@ -797,6 +801,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                     from_style: false,
                     span: decl.span,
                     source_span: source.span,
+                    statement_span: decl.span,
                 });
             } else {
                 for spec in &decl.specifiers {
@@ -809,6 +814,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                         from_style: false,
                         span: spec.span,
                         source_span: source.span,
+                        statement_span: decl.span,
                     });
                 }
             }
@@ -1010,6 +1016,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 from_style: false,
                 span: decl.span,
                 source_span: decl.source.span,
+                statement_span: decl.span,
             });
             if decl.exported.is_some() {
                 self.imports.push(ImportInfo {
@@ -1021,6 +1028,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                     from_style: false,
                     span: decl.span,
                     source_span: decl.source.span,
+                    statement_span: decl.span,
                 });
             }
             walk::walk_export_all_declaration(self, decl);
@@ -1326,6 +1334,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             from_style: false,
             span: node.span,
             source_span,
+            statement_span: oxc_span::Span::default(),
         });
 
         walk::walk_ts_import_type(self, node);

@@ -351,15 +351,15 @@ pub fn source_token_kinds_equivalent(
     current_tokens
         .tokens
         .iter()
-        .zip(&base_tokens.tokens)
+        .zip(base_tokens.tokens.iter())
         .all(|(current_token, base_token)| {
             if current_token.kind != base_token.kind {
                 return false;
             }
             if matches!(
                 current_token.kind,
-                detector::token_types::TokenKind::TemplateLiteral(_)
-                    | detector::token_types::TokenKind::RegExpLiteral
+                detector::tokenize::TokenKindRef::TemplateLiteral(_)
+                    | detector::tokenize::TokenKindRef::RegExpLiteral
             ) {
                 return match (
                     current.get(current_token.span.start as usize..current_token.span.end as usize),
@@ -421,6 +421,33 @@ pub fn find_duplicates_touching_files_with_defaults(
 ) -> DuplicationAnalysis {
     let changed_files = changed_files.iter().cloned().collect::<FxHashSet<_>>();
     detector::detect_duplicates(root, files, config, Some(&changed_files), cache_dir)
+}
+
+pub use detector::SharedParseTokens;
+
+/// [`find_duplicates_with_defaults`], or with `changed_files`
+/// [`find_duplicates_touching_files_with_defaults`], that takes the tokens
+/// of each file from `shared_parse` when the token cache has no entry for
+/// it. The report is the same as the report of a run without the store.
+#[must_use]
+pub fn find_duplicates_sharing_parse(
+    root: &Path,
+    files: &[DiscoveredFile],
+    config: &DuplicatesConfig,
+    changed_files: Option<&[PathBuf]>,
+    cache_dir: Option<&Path>,
+    shared_parse: &SharedParseTokens,
+) -> DuplicationAnalysis {
+    let changed_files =
+        changed_files.map(|changed| changed.iter().cloned().collect::<FxHashSet<_>>());
+    detector::detect_duplicates_sharing_parse(
+        root,
+        files,
+        config,
+        changed_files.as_ref(),
+        cache_dir,
+        Some(shared_parse),
+    )
 }
 
 #[cfg(test)]

@@ -1979,7 +1979,7 @@ mod tests {
         let fake_bin = tmp.path().join("bin");
         std::fs::create_dir_all(&fake_bin).unwrap();
         let fallow_path = fake_bin.join("fallow");
-        crate::stub_executable::write_stub_executable(
+        fallow_engine::stub_executable::write_stub_executable(
             &fallow_path,
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'fallow 2.30.0'; exit 0; fi\nexit 0\n",
         );
@@ -2035,7 +2035,7 @@ mod tests {
         let fake_bin = tmp.path().join("bin");
         std::fs::create_dir_all(&fake_bin).unwrap();
         let fallow_path = fake_bin.join("fallow");
-        crate::stub_executable::write_stub_executable(
+        fallow_engine::stub_executable::write_stub_executable(
             &fallow_path,
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'fallow 1.0.0'; exit 0; fi\nexit 0\n",
         );

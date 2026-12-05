@@ -518,6 +518,7 @@ fn scan_jsdoc_appends_to_existing_imports() {
         from_style: false,
         span: oxc_span::Span::default(),
         source_span: oxc_span::Span::default(),
+        statement_span: oxc_span::Span::default(),
     }];
     scan_jsdoc_imports_in(" * @type {import('./new').Foo}", &mut imports);
     assert_eq!(imports.len(), 2);

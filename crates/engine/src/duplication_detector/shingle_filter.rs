@@ -104,26 +104,49 @@ fn insert_shingles(tokens: &[HashedToken], window: usize, out: &mut FxHashSet<u6
 /// The rolling shingle hashes that occur two or more times over all files,
 /// in one file or in different files.
 ///
-/// The hashes of each file are computed on all cores, then sorted, so equal
-/// hashes are neighbors.
+/// The hashes of each file are computed on all cores into one buffer of the
+/// exact size, then sorted, so equal hashes are neighbors. The buffer holds
+/// one hash for each token of the corpus, and it is the largest allocation of
+/// the prefilter.
 fn find_duplicate_shingles(files: &[TokenizedFile], window: usize) -> FxHashSet<u64> {
-    let mut hashes: Vec<u64> = files
-        .par_iter()
-        .flat_map_iter(|file| {
-            let mut file_hashes =
-                Vec::with_capacity((file.hashed_tokens.len() + 1).saturating_sub(window));
-            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
-                file_hashes.push(hash);
-            });
-            file_hashes
-        })
+    let counts: Vec<usize> = files
+        .iter()
+        .map(|file| shingle_count(file.hashed_tokens.len(), window))
         .collect();
+    let mut hashes = vec![0_u64; counts.iter().sum()];
+    let mut slices = Vec::with_capacity(files.len());
+    let mut rest = hashes.as_mut_slice();
+    for &count in &counts {
+        let (slice, tail) = rest.split_at_mut(count);
+        slices.push(slice);
+        rest = tail;
+    }
+    files
+        .par_iter()
+        .zip(slices.into_par_iter())
+        .for_each(|(file, slice)| {
+            let mut slots = slice.iter_mut();
+            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
+                if let Some(slot) = slots.next() {
+                    *slot = hash;
+                }
+            });
+        });
     hashes.par_sort_unstable();
     hashes
         .windows(2)
         .filter(|pair| pair[0] == pair[1])
         .map(|pair| pair[0])
         .collect()
+}
+
+/// The number of shingles of `window` tokens in `tokens` tokens.
+const fn shingle_count(tokens: usize, window: usize) -> usize {
+    if tokens < window {
+        0
+    } else {
+        tokens - window + 1
+    }
 }
 
 fn for_each_rolling_shingle_hash(
@@ -207,7 +230,7 @@ mod tests {
                 })
                 .collect(),
             file_tokens: FileTokens {
-                tokens: Vec::new(),
+                tokens: crate::duplicates::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),

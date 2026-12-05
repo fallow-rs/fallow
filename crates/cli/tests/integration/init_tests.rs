@@ -157,13 +157,11 @@ fn lefthook_run_script(hint: &str) -> String {
 
 #[cfg(unix)]
 fn write_test_executable(path: &Path, shell: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     fs::create_dir_all(path.parent().expect("test executable has a parent")).unwrap();
-    fs::write(path, format!("#!{}\n{body}\n", shell.display())).unwrap();
-    let mut permissions = fs::metadata(path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(
+        path,
+        &format!("#!{}\n{body}\n", shell.display()),
+    );
 }
 
 #[test]

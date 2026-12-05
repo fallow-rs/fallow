@@ -90,6 +90,7 @@ fn make_import(source: &str, imported: ImportedName, local: &str) -> ImportInfo 
         from_style: false,
         span: dummy_span(),
         source_span: Span::default(),
+        statement_span: oxc_span::Span::default(),
     }
 }
 
@@ -189,6 +190,7 @@ fn make_resolved_module(
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }
 }
 
@@ -496,6 +498,7 @@ fn static_imports_preserves_type_only() {
             from_style: false,
             span: dummy_span(),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         }];
         let file = Path::new("/project/src/app.ts");
         let result = resolve_static_imports(ctx, file, &imports);
@@ -3067,5 +3070,48 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
         resolve(&android_only, "./Chip"),
         Some(FileId(3)),
         "without a base file the original resolution stays"
+    );
+}
+
+/// Only a statement that spans more than one line is recorded. A one-line
+/// statement keeps the binding position of its findings (issue #5831).
+#[test]
+fn multiline_statement_spans_keep_only_multi_line_statements() {
+    let source =
+        "import { a } from './a';\nimport {\n  b,\n} from './b';\nexport {\n  c,\n} from './c';\n";
+    let mut module = fallow_types::extract::ModuleInfo::empty(FileId(0));
+    module.line_offsets = fallow_types::extract::compute_line_offsets(source);
+    let span_of = |text: &str| {
+        let start = u32::try_from(source.find(text).expect("statement in source"))
+            .expect("offset fits u32");
+        oxc_span::Span::new(
+            start,
+            start + u32::try_from(text.len()).expect("length fits u32"),
+        )
+    };
+    let one_line = span_of("import { a } from './a';");
+    let import = span_of("import {\n  b,\n} from './b';");
+    let re_export = span_of("export {\n  c,\n} from './c';");
+    for statement_span in [one_line, import, import] {
+        module.imports.push(ImportInfo {
+            source: "./x".to_string(),
+            imported_name: ImportedName::SideEffect,
+            local_name: String::new(),
+            is_type_only: false,
+            is_type_only_star: false,
+            from_style: false,
+            span: statement_span,
+            source_span: oxc_span::Span::default(),
+            statement_span,
+        });
+    }
+    module.re_exports.push(fallow_types::extract::ReExportInfo {
+        statement_span: re_export,
+        ..Default::default()
+    });
+
+    assert_eq!(
+        &*super::multiline_statement_spans(&module),
+        &[import, re_export]
     );
 }

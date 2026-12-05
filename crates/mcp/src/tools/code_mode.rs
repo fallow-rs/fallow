@@ -4195,11 +4195,8 @@ mod tests {
     /// ignores the analysis arguments, so only its timing matters.
     #[cfg(unix)]
     fn stub_binary(dir: &std::path::Path, name: &str, script: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-
         let path = dir.join(name);
-        fs::write(&path, script).expect("stub binary");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+        fallow_api::stub_executable::write_stub_executable(&path, script);
         path.display().to_string()
     }
 

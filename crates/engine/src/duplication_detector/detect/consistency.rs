@@ -30,7 +30,7 @@ use rustc_hash::FxHashMap;
 
 use super::FileData;
 use super::extraction::RawGroup;
-use crate::duplicates::tokenize::TokenKind;
+use crate::duplicates::tokenize::TokenKindRef;
 
 /// Refine raw groups so that each emitted group has a one-to-one identifier
 /// mapping between its instances.
@@ -105,8 +105,8 @@ fn identifier_names(file: &FileData, offset: usize, length: usize) -> Vec<Option
     file.hashed_tokens[offset..offset + length]
         .iter()
         .map(
-            |hashed| match &file.file_tokens.tokens[hashed.original_index].kind {
-                TokenKind::Identifier(name) => Some(name.as_str()),
+            |hashed| match file.file_tokens.tokens.get(hashed.original_index)?.kind {
+                TokenKindRef::Identifier(name) => Some(name),
                 _ => None,
             },
         )

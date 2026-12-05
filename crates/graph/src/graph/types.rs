@@ -26,8 +26,8 @@ pub struct ReachabilityRoots<'a> {
 
 /// A single module in the graph.
 ///
-/// Boolean flags are packed into a `u8` to keep the struct at 96 bytes
-/// (down from 104 with 5 separate `bool` fields), improving cache line
+/// Boolean flags are packed into a `u8` to keep the struct at 112 bytes
+/// (instead of 120 with separate `bool` fields), improving cache line
 /// utilization in hot graph traversal loops.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleNode {
@@ -41,6 +41,12 @@ pub struct ModuleNode {
     pub exports: Vec<ExportSymbol>,
     /// Re-exports from this module (export { x } from './y', export * from './z').
     pub re_exports: Vec<ReExportEdge>,
+    /// Spans of the multi-line import and `export ... from` statements of
+    /// this module, sorted by start. A finding on a binding inside such a
+    /// statement anchors on the statement start, so a suppression comment
+    /// above the statement covers the finding.
+    #[serde(with = "crate::cache::span_slice_serde")]
+    pub(crate) statement_spans: Box<[oxc_span::Span]>,
     /// Packed boolean flags (entry point, reachability, CJS).
     pub(crate) flags: u8,
 }
@@ -1014,7 +1020,7 @@ const _: () = assert!(std::mem::size_of::<SymbolReference>() == 16);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ReExportEdge>() == 64);
 #[cfg(all(target_pointer_width = "64", unix))]
-const _: () = assert!(std::mem::size_of::<ModuleNode>() == 96);
+const _: () = assert!(std::mem::size_of::<ModuleNode>() == 112);
 
 #[cfg(test)]
 mod tests {
@@ -1049,6 +1055,7 @@ mod tests {
                 deprecated_reason: None,
             }],
             re_exports: Vec::new(),
+            statement_spans: Box::default(),
             flags: 0,
         }
     }
@@ -1298,6 +1305,7 @@ mod tests {
             edge_range: 0..5,
             exports: vec![],
             re_exports: vec![],
+            statement_spans: Box::default(),
             flags: ModuleNode::flags_from(true, true, false),
         };
         node.set_reachable(true);
@@ -1318,6 +1326,7 @@ mod tests {
             edge_range: 0..0,
             exports: vec![],
             re_exports: vec![],
+            statement_spans: Box::default(),
             flags: ModuleNode::flags_from(false, false, false),
         };
         assert!(!node.is_entry_point());
@@ -1335,6 +1344,7 @@ mod tests {
             edge_range: 3..7,
             exports: vec![],
             re_exports: vec![],
+            statement_spans: Box::default(),
             flags: ModuleNode::flags_from(false, true, true),
         };
         node.set_reachable(true);
@@ -1369,6 +1379,7 @@ mod tests {
                 is_type_only: false,
                 span: oxc_span::Span::default(),
             }],
+            statement_spans: Box::default(),
             flags: ModuleNode::flags_from(false, true, false),
         };
         assert_eq!(node.exports.len(), 1);

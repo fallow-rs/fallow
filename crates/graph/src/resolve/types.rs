@@ -297,6 +297,34 @@ pub struct ResolvedModule {
     /// them against the ignore rules of the repository. No edge points at
     /// these paths.
     pub missing_export_targets: Vec<MissingExportTarget>,
+    /// Spans of the import and `export ... from` statements of this module
+    /// that span more than one line, sorted by start and without duplicates.
+    /// A finding on a binding inside such a statement anchors on the
+    /// statement start, so a suppression comment above the statement covers
+    /// it (issue #5831). A one-line statement keeps the binding position.
+    pub multiline_statement_spans: Box<[oxc_span::Span]>,
+}
+
+/// Collect the spans of the import and `export ... from` statements of
+/// `module` that span more than one line. The line offsets of the module
+/// decide the lines.
+#[must_use]
+pub fn multiline_statement_spans(
+    module: &fallow_types::extract::ModuleInfo,
+) -> Box<[oxc_span::Span]> {
+    let line_of = |offset: u32| {
+        fallow_types::extract::byte_offset_to_line_col(&module.line_offsets, offset).0
+    };
+    let mut spans: Vec<oxc_span::Span> = module
+        .imports
+        .iter()
+        .map(|import| import.statement_span)
+        .chain(module.re_exports.iter().map(|re| re.statement_span))
+        .filter(|span| !span.is_empty() && line_of(span.start) != line_of(span.end - 1))
+        .collect();
+    spans.sort_unstable_by_key(|span| (span.start, span.end));
+    spans.dedup();
+    spans.into_boxed_slice()
 }
 
 /// A plugin path alias that applies only to the files of one workspace package.
@@ -349,6 +377,7 @@ impl Default for ResolvedModule {
             exported_factory_return_object_shapes: Arc::default(),
             type_member_types: Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         }
     }
 }

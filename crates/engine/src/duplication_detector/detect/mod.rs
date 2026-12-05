@@ -25,7 +25,7 @@ use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
 use super::normalize::HashedToken;
-use super::tokenize::{FileTokens, TokenKind};
+use super::tokenize::{FileTokens, TokenKindRef};
 use super::types::{DuplicationReport, DuplicationStats};
 use crate::duplicates::CorpusTotals;
 
@@ -409,7 +409,7 @@ fn file_has_boundary(file: &FileData) -> bool {
         file.file_tokens
             .tokens
             .get(token.original_index)
-            .is_some_and(|source| matches!(source.kind, TokenKind::Boundary(_)))
+            .is_some_and(|source| matches!(source.kind, TokenKindRef::Boundary(_)))
     })
 }
 

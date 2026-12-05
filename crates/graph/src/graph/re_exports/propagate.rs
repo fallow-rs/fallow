@@ -1728,6 +1728,7 @@ mod star_index_tests {
             edge_range: 0..0,
             exports,
             re_exports: Vec::new(),
+            statement_spans: Box::default(),
             flags: 0,
         }
     }

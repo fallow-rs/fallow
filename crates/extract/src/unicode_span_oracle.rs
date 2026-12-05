@@ -165,6 +165,11 @@ fn spans(info: &ModuleInfo) -> Vec<(&'static str, u32, u32)> {
             import.source_span.start,
             import.source_span.end,
         ));
+        spans.push((
+            "import statement",
+            import.statement_span.start,
+            import.statement_span.end,
+        ));
     }
     for re_export in &info.re_exports {
         spans.push(("re-export", re_export.span.start, re_export.span.end));

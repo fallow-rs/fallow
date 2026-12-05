@@ -3,7 +3,7 @@
 
 use fallow_api::audit_run::DuplicationView;
 use fallow_config::ResolvedConfig;
-use fallow_engine::duplicates::DuplicationAnalysis;
+use fallow_engine::duplicates::{DuplicationAnalysis, SharedParseTokens};
 
 use std::process::ExitCode;
 
@@ -62,15 +62,75 @@ pub(super) fn print_test_minimum_note(stats: &fallow_engine::duplicates::Duplica
     eprintln!("  (duplicates.tests.minTokens and duplicates.tests.minLines)");
 }
 
+/// The files of a duplication run that an earlier analysis of the run
+/// walked, with the tokens that its parse gave.
+pub(super) struct PreDiscoveredFiles<'a> {
+    pub(super) files: Vec<fallow_types::discover::DiscoveredFile>,
+    pub(super) shared_parse: Option<&'a SharedParseTokens>,
+}
+
+/// Run duplication analysis using a pre-discovered file list (e.g. from the dead-code
+/// pipeline). Skips re-running `discover_files`, mirroring the audit/combined-mode path
+/// that already shares parsed modules with health.
+pub fn execute_dupes_with_files(
+    opts: &DupesOptions<'_>,
+    files: Vec<fallow_types::discover::DiscoveredFile>,
+) -> Result<DupesResult, ExitCode> {
+    let pre = PreDiscoveredFiles {
+        files,
+        shared_parse: None,
+    };
+    super::execute_dupes_inner(opts, Some(pre))
+}
+
+/// [`execute_dupes_with_files`] that takes the tokens of each file from
+/// `shared_parse` when the token cache has no entry for it. `shared_parse`
+/// comes from [`shared_parse_tokens`] with the same `opts`.
+pub fn execute_dupes_sharing_parse(
+    opts: &DupesOptions<'_>,
+    files: Vec<fallow_types::discover::DiscoveredFile>,
+    shared_parse: &SharedParseTokens,
+) -> Result<DupesResult, ExitCode> {
+    let pre = PreDiscoveredFiles {
+        files,
+        shared_parse: Some(shared_parse),
+    };
+    super::execute_dupes_inner(opts, Some(pre))
+}
+
+/// An empty token store for a duplication run with `opts`. The parse of the
+/// dead-code analysis fills it.
+#[must_use]
+pub fn shared_parse_tokens(opts: &DupesOptions<'_>) -> SharedParseTokens {
+    let config = opts.run.config();
+    SharedParseTokens::new(
+        &config.root,
+        &super::build_dupes_config(opts, &config.duplicates),
+    )
+}
+
 pub(super) fn run_duplication_analysis(
     opts: &DupesOptions<'_>,
     config: &ResolvedConfig,
-    files: &[fallow_types::discover::DiscoveredFile],
+    pre: &PreDiscoveredFiles<'_>,
     dupes_config: &fallow_config::DuplicatesConfig,
     changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> DuplicationAnalysis {
     let cache_dir = (!opts.no_cache).then_some(config.cache_dir.as_path());
     let dupes_config = &fallow_engine::duplicates::with_stale_marker_check(dupes_config, config);
+    let files = pre.files.as_slice();
+    if let Some(shared_parse) = pre.shared_parse {
+        let changed_files =
+            changed_files.map(|changed| changed.iter().cloned().collect::<Vec<_>>());
+        return fallow_engine::duplicates::find_duplicates_sharing_parse(
+            &config.root,
+            files,
+            dupes_config,
+            changed_files.as_deref(),
+            cache_dir,
+            shared_parse,
+        );
+    }
     if let Some(changed_files) = changed_files {
         let changed_files = changed_files.iter().cloned().collect::<Vec<_>>();
         fallow_engine::duplicates::find_duplicates_touching_files_with_defaults(

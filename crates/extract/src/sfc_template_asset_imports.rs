@@ -23,6 +23,7 @@ pub(super) fn append_template_asset_imports(
             from_style: false,
             span,
             source_span: span,
+            statement_span: oxc_span::Span::default(),
         });
     }
     combined.runtime_stylesheet_urls =
