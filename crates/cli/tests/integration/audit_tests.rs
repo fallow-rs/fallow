@@ -1174,6 +1174,120 @@ fn audit_pass_verdict_when_no_changes() {
     );
 }
 
+/// An audit over no changed file runs no analysis. The JSON omits every
+/// analysis section and every `summary.*_skipped` flag, so a consumer reads
+/// `changed_files_count` to tell this case from a skipped analysis.
+#[test]
+fn audit_json_omits_every_section_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-sections");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            json.get(section).is_none(),
+            "`{section}` must be absent when no file changed: {json}"
+        );
+    }
+    let summary = &json["summary"];
+    for flag in [
+        "dead_code_skipped",
+        "duplication_skipped",
+        "complexity_skipped",
+    ] {
+        assert!(
+            summary.get(flag).is_none(),
+            "`summary.{flag}` must be absent when no analysis was skipped: {summary}"
+        );
+    }
+    assert_eq!(summary["dead_code_issues"].as_u64(), Some(0));
+    assert_eq!(summary["complexity_findings"].as_u64(), Some(0));
+    assert_eq!(summary["duplication_clone_groups"].as_u64(), Some(0));
+}
+
+/// A gate flag does not change the verdict of an audit over no changed file.
+#[test]
+fn audit_json_passes_with_gate_flags_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-gates");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--gate",
+        "all",
+        "--fail-on-warnings",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+}
+
+/// A skipped analysis still sets its `summary.*_skipped` flag when no file
+/// changed, so the flag keeps one meaning on every change set.
+#[test]
+fn audit_json_marks_a_skipped_analysis_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-skip");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--skip",
+        "dupes",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["summary"]["duplication_skipped"], true, "{json}");
+    assert!(json["summary"].get("dead_code_skipped").is_none(), "{json}");
+    assert!(json.get("duplication").is_none(), "{json}");
+}
+
+/// A review brief over no changed file omits every analysis section too.
+#[test]
+fn review_brief_json_omits_every_section_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-brief");
+    let output = run_fallow_raw(&[
+        "review",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--brief",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            json.get(section).is_none(),
+            "`{section}` must be absent when no file changed: {json}"
+        );
+    }
+}
+
 #[test]
 fn audit_with_changed_files_prints_no_empty_scope_note() {
     let dir = create_audit_fixture("withchanges");
