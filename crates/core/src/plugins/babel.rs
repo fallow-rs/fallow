@@ -97,7 +97,7 @@ impl BabelEntryKind {
 /// Resolve a Babel preset name to the npm package that Babel loads.
 ///
 /// Returns `None` for a relative or absolute path.
-fn resolve_babel_preset_name(name: &str) -> Option<String> {
+pub(super) fn resolve_babel_preset_name(name: &str) -> Option<String> {
     standardize_babel_name(BabelEntryKind::Preset, name)
 }
 
@@ -165,8 +165,10 @@ fn is_path(name: &str) -> bool {
         || name.as_bytes().get(1) == Some(&b':')
 }
 
+/// The npm package of a specifier. A URL or another protocol gives `None`,
+/// because a package name never contains `:`.
 fn package_of(specifier: &str) -> Option<String> {
-    if specifier.is_empty() || is_path(specifier) {
+    if specifier.is_empty() || is_path(specifier) || specifier.contains(':') {
         return None;
     }
     Some(crate::resolve::extract_package_name(specifier))
@@ -290,6 +292,41 @@ mod tests {
             ("../local", None, None),
             ("/abs/plugin.js", None, None),
             ("module:./local", None, None),
+            ("module:", None, None),
+            ("module:file:///x/y", None, None),
+            ("C:\\babel\\plugin.js", None, None),
+            ("C:/babel/plugin.js", None, None),
+            ("@babel", Some("@babel"), Some("@babel")),
+            (
+                "@babel/preset-env",
+                Some("@babel/preset-env"),
+                Some("@babel/plugin-preset-env"),
+            ),
+            (
+                "@babel/plugin-foo/bar",
+                Some("@babel/plugin-foo"),
+                Some("@babel/plugin-foo"),
+            ),
+            (
+                "@scope/babel-pluginx",
+                Some("@scope/babel-preset-babel-pluginx"),
+                Some("@scope/babel-plugin-babel-pluginx"),
+            ),
+            (
+                "@scope/babel-plugin",
+                Some("@scope/babel-preset-babel-plugin"),
+                Some("@scope/babel-plugin"),
+            ),
+            (
+                "@scope/babel-plugin/sub",
+                Some("@scope/babel-plugin"),
+                Some("@scope/babel-plugin"),
+            ),
+            (
+                "foo-babel-plugin",
+                Some("babel-preset-foo-babel-plugin"),
+                Some("babel-plugin-foo-babel-plugin"),
+            ),
         ];
         for &(name, preset, plugin) in cases {
             assert_eq!(

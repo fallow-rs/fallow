@@ -381,6 +381,32 @@ mod tests {
     }
 
     #[test]
+    fn babel_plugins_module_prefix_credits_react_compiler() {
+        let source = r#"
+            import { defineConfig } from "vite";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: [react({ babel: { plugins: ["module:babel-plugin-react-compiler"] } })],
+            });
+        "#;
+        assert!(credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
+    fn babel_plugins_module_prefix_short_name_does_not_credit() {
+        let source = r#"
+            import { defineConfig } from "vite";
+            import react from "@vitejs/plugin-react";
+
+            export default defineConfig({
+                plugins: [react({ babel: { plugins: ["module:react-compiler"] } })],
+            });
+        "#;
+        assert!(!credits_react_compiler(&vite_deps(source)));
+    }
+
+    #[test]
     fn preset_helper_call_in_babel_plugins_array_does_not_credit() {
         let source = r#"
             import { defineConfig } from "vite";
