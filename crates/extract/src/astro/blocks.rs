@@ -62,6 +62,10 @@ fn unquoted_value_eq_before_slash(bytes: &[u8], slash_pos: usize) -> Option<usiz
 }
 
 /// Resolve quoted opening tags backwards so failed candidates never rescan a suffix.
+///
+/// A `>` inside a quoted value or a `{ ... }` attribute expression does not end
+/// the tag. Astro allows `define:vars={{ f: () => 1 }}`, so each `{` takes the
+/// tag end that follows its matching `}`. The brace stack keeps the scan linear.
 fn openings(source: &str, prefix: &regex::Regex) -> Vec<Block> {
     let bytes = source.as_bytes();
     let mut tags: Vec<_> = prefix
@@ -86,6 +90,7 @@ fn openings(source: &str, prefix: &regex::Regex) -> Vec<Block> {
     let mut end: Option<OpenEnd> = None;
     let mut after_single: Option<OpenEnd> = None;
     let mut after_double: Option<OpenEnd> = None;
+    let mut after_braces: Vec<Option<OpenEnd>> = Vec::new();
     for (pos, byte) in bytes.iter().copied().enumerate().rev() {
         let after = end;
         end = match byte {
@@ -109,6 +114,11 @@ fn openings(source: &str, prefix: &regex::Regex) -> Vec<Block> {
                 after_double = after;
                 paired
             }
+            b'}' => {
+                after_braces.push(after);
+                after
+            }
+            b'{' => after_braces.pop().unwrap_or(after),
             _ => end,
         };
         if pending > 0 && tags[pending - 1].attrs.start == pos {
@@ -231,6 +241,30 @@ mod tests {
         assert_eq!(&source[blocks[6].body.clone()], "const b = 2;");
         assert_eq!(&source[blocks[7].body.clone()], "const c = 3;");
         assert_eq!(&source[blocks[8].body.clone()], "const d = 4;");
+    }
+
+    #[test]
+    fn greater_than_inside_attribute_expressions_does_not_end_the_tag() {
+        let source = concat!(
+            "<script is:inline define:vars={{ f: () => 1 }} />\n",
+            "<p>{label}</p>\n",
+            "<script define:vars={{ big: count > 1, nested: { a: '>' } }}>const a = 1;</script>\n",
+            "<script>const b = 2;</script>",
+        );
+
+        let blocks = scan(source, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE));
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(
+            &source[blocks[0].attrs.clone()],
+            " is:inline define:vars={{ f: () => 1 }} "
+        );
+        assert!(source[blocks[0].body.clone()].is_empty());
+        assert_eq!(
+            &source[blocks[1].attrs.clone()],
+            " define:vars={{ big: count > 1, nested: { a: '>' } }}"
+        );
+        assert_eq!(&source[blocks[1].body.clone()], "const a = 1;");
+        assert_eq!(&source[blocks[2].body.clone()], "const b = 2;");
     }
 
     #[test]
