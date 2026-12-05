@@ -50,7 +50,7 @@ fn make_source_tokens(count: usize) -> Vec<SourceToken> {
 
 fn make_file_tokens(source: &str, count: usize) -> FileTokens {
     FileTokens {
-        tokens: make_source_tokens(count),
+        tokens: make_source_tokens(count).into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -75,7 +75,8 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
             tokens: vec![SourceToken {
                 kind,
                 span: Span::new(0, 1),
-            }],
+            }]
+            .into(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
@@ -152,11 +153,13 @@ fn make_two_section_file(path: &str) -> (PathBuf, Vec<HashedToken>, FileTokens) 
         .collect();
     let source = "aa\n".repeat(hashes.len());
     let mut file_tokens = make_file_tokens(&source, hashes.len());
-    for (token, &hash) in file_tokens.tokens.iter_mut().zip(&hashes) {
+    let mut tokens = file_tokens.tokens.to_tokens();
+    for (token, &hash) in tokens.iter_mut().zip(&hashes) {
         if hash == BOUNDARY {
             token.kind = TokenKind::Boundary("section".to_string());
         }
     }
+    file_tokens.tokens = tokens.into();
     (
         PathBuf::from(path),
         make_hashed_tokens(&hashes),

@@ -2,12 +2,12 @@ use super::*;
 
 fn tokenize_skip_imports(code: &str) -> Vec<SourceToken> {
     let path = PathBuf::from("test.ts");
-    tokenize_file(&path, code, true).tokens
+    tokenize_file(&path, code, true).tokens.to_tokens()
 }
 
 fn tokenize_no_skip(code: &str) -> Vec<SourceToken> {
     let path = PathBuf::from("test.ts");
-    tokenize_file(&path, code, false).tokens
+    tokenize_file(&path, code, false).tokens.to_tokens()
 }
 
 fn has_keyword(tokens: &[SourceToken], keyword: KeywordType) -> bool {
@@ -288,7 +288,9 @@ fn skip_imports_with_cross_language() {
     let path = PathBuf::from("test.ts");
     let code =
         "import type { Foo } from './foo';\nimport { bar } from './bar';\nconst x: Foo = bar();";
-    let tokens = tokenize_file_cross_language(&path, code, true, true).tokens;
+    let tokens = tokenize_file_cross_language(&path, code, true, true)
+        .tokens
+        .to_tokens();
     let import_count = tokens
         .iter()
         .filter(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)))

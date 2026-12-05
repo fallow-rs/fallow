@@ -11,9 +11,8 @@ use oxc_ast_visit::walk;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
-use super::token_types::{
-    KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind, point_span,
-};
+use super::token_stream::{TokenKindRef, TokenStream};
+use super::token_types::{KeywordType, OperatorType, PunctuationType, point_span};
 
 /// Nesting of parameter lists below which the function walk tokenizes the
 /// parameter patterns a second time. The function visitors tokenize each
@@ -27,7 +26,7 @@ const MAX_PARAM_REPLAY_DEPTH: u32 = 4;
 pub(super) struct TokenExtractor<'s> {
     /// The text that the parser read. Token spans index into it.
     source: &'s str,
-    pub(super) tokens: Vec<SourceToken>,
+    pub(super) tokens: TokenStream,
     pub(super) function_spans: Vec<Span>,
     pub(super) atomic_invocation_spans: Vec<Span>,
     pub(super) literal_argument_spans: Vec<Span>,
@@ -48,7 +47,7 @@ impl<'s> TokenExtractor<'s> {
     pub(super) const fn new(source: &'s str, strip_types: bool, skip_imports: bool) -> Self {
         Self {
             source,
-            tokens: Vec::new(),
+            tokens: TokenStream::new(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
@@ -125,20 +124,20 @@ impl<'s> TokenExtractor<'s> {
         }
     }
 
-    fn push(&mut self, kind: TokenKind, span: Span) {
-        self.tokens.push(SourceToken { kind, span });
+    fn push(&mut self, kind: TokenKindRef<'_>, span: Span) {
+        self.tokens.push_kind(kind, span);
     }
 
     fn push_keyword(&mut self, kw: KeywordType, span: Span) {
-        self.push(TokenKind::Keyword(kw), span);
+        self.push(TokenKindRef::Keyword(kw), span);
     }
 
     fn push_op(&mut self, op: OperatorType, span: Span) {
-        self.push(TokenKind::Operator(op), span);
+        self.push(TokenKindRef::Operator(op), span);
     }
 
     fn push_punc(&mut self, p: PunctuationType, span: Span) {
-        self.push(TokenKind::Punctuation(p), span);
+        self.push(TokenKindRef::Punctuation(p), span);
     }
 
     fn push_atomic_invocation_span(&mut self, span: Span) {
@@ -151,11 +150,11 @@ impl<'s> TokenExtractor<'s> {
         let meta_end = span.start.saturating_add(len_u32(meta)).min(span.end);
         let property_start = span.end.saturating_sub(len_u32(property)).max(span.start);
         self.push(
-            TokenKind::Identifier(meta.to_string()),
+            TokenKindRef::Identifier(meta),
             Span::new(span.start, meta_end),
         );
         self.push(
-            TokenKind::Identifier(property.to_string()),
+            TokenKindRef::Identifier(property),
             Span::new(property_start, span.end),
         );
     }
@@ -168,7 +167,7 @@ impl<'s> TokenExtractor<'s> {
                 self.visit_heritage_type_name(&qualified.left);
                 self.push_punc(PunctuationType::Dot, point_span(qualified.left.span().end));
                 self.push(
-                    TokenKind::Identifier(qualified.right.name.to_string()),
+                    TokenKindRef::Identifier(qualified.right.name.as_str()),
                     qualified.right.span,
                 );
             }
@@ -515,18 +514,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
-        self.push(TokenKind::Identifier(ident.name.to_string()), ident.span);
+        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
     }
 
     fn visit_binding_identifier(&mut self, ident: &BindingIdentifier<'a>) {
-        self.push(TokenKind::Identifier(ident.name.to_string()), ident.span);
+        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
     }
 
     fn visit_string_literal(&mut self, lit: &StringLiteral<'a>) {
-        self.push(
-            TokenKind::StringLiteral(lit.value.text().into_owned()),
-            lit.span,
-        );
+        self.push(TokenKindRef::StringLiteral(&lit.value.text()), lit.span);
     }
 
     fn visit_numeric_literal(&mut self, lit: &NumericLiteral<'a>) {
@@ -534,15 +530,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             .raw
             .as_ref()
             .map_or_else(|| lit.value.to_string(), ToString::to_string);
-        self.push(TokenKind::NumericLiteral(raw_str), lit.span);
+        self.push(TokenKindRef::NumericLiteral(&raw_str), lit.span);
     }
 
     fn visit_boolean_literal(&mut self, lit: &BooleanLiteral) {
-        self.push(TokenKind::BooleanLiteral(lit.value), lit.span);
+        self.push(TokenKindRef::BooleanLiteral(lit.value), lit.span);
     }
 
     fn visit_null_literal(&mut self, lit: &NullLiteral) {
-        self.push(TokenKind::NullLiteral, lit.span);
+        self.push(TokenKindRef::NullLiteral, lit.span);
     }
 
     fn visit_template_literal(&mut self, lit: &TemplateLiteral<'a>) {
@@ -559,12 +555,12 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
                 None => text.push_str(quasi.value.raw.as_str()),
             }
         }
-        self.push(TokenKind::TemplateLiteral(text), lit.span);
+        self.push(TokenKindRef::TemplateLiteral(&text), lit.span);
         walk::walk_template_literal(self, lit);
     }
 
     fn visit_reg_exp_literal(&mut self, lit: &RegExpLiteral<'a>) {
-        self.push(TokenKind::RegExpLiteral, lit.span);
+        self.push(TokenKindRef::RegExpLiteral, lit.span);
     }
 
     fn visit_this_expression(&mut self, expr: &ThisExpression) {
@@ -621,7 +617,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         let dot = point_span(expr.object.span().end);
         self.push_punc(PunctuationType::Dot, dot);
         self.push(
-            TokenKind::Identifier(expr.property.name.to_string()),
+            TokenKindRef::Identifier(expr.property.name.as_str()),
             expr.property.span,
         );
     }
@@ -861,7 +857,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             self.keyword_text(function_start, "function"),
         );
         if let Some(id) = &func.id {
-            self.push(TokenKind::Identifier(id.name.to_string()), id.span);
+            self.push(TokenKindRef::Identifier(id.name.as_str()), id.span);
         }
         let params_span = func.params.span;
         self.push_punc(PunctuationType::OpenParen, point_span(params_span.start));
@@ -882,7 +878,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     fn visit_class(&mut self, class: &Class<'a>) {
         self.push_keyword(KeywordType::Class, self.word(class.span.start));
         if let Some(id) = &class.id {
-            self.push(TokenKind::Identifier(id.name.to_string()), id.span);
+            self.push(TokenKindRef::Identifier(id.name.as_str()), id.span);
         }
         if let Some(heritage) = &class.heritage {
             let extends = self.prev_text(heritage.expression.span().start, "extends");
@@ -909,7 +905,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             self.prev_text(decl.source.span.start, "from"),
         );
         self.push(
-            TokenKind::StringLiteral(decl.source.value.text().into_owned()),
+            TokenKindRef::StringLiteral(&decl.source.value.text()),
             decl.source.span,
         );
     }
@@ -997,14 +993,14 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if let Some(exported) = &decl.exported {
             let span = exported.span();
             self.push_keyword(KeywordType::As, self.prev_text(span.start, "as"));
-            self.push(TokenKind::Identifier(exported.name().to_string()), span);
+            self.push(TokenKindRef::Identifier(&exported.name()), span);
         }
         self.push_keyword(
             KeywordType::From,
             self.prev_text(decl.source.span.start, "from"),
         );
         self.push(
-            TokenKind::StringLiteral(decl.source.value.text().into_owned()),
+            TokenKindRef::StringLiteral(&decl.source.value.text()),
             decl.source.span,
         );
     }
@@ -1110,7 +1106,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_identifier_name(&mut self, ident: &IdentifierName<'a>) {
-        self.push(TokenKind::Identifier(ident.name.to_string()), ident.span);
+        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
     }
 
     // Before Oxc 0.151 `import.meta` and `new.target` were one meta-property
@@ -1134,39 +1130,39 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_string_keyword(&mut self, it: &TSStringKeyword) {
-        self.push(TokenKind::Identifier("string".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("string"), it.span);
     }
 
     fn visit_ts_number_keyword(&mut self, it: &TSNumberKeyword) {
-        self.push(TokenKind::Identifier("number".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("number"), it.span);
     }
 
     fn visit_ts_boolean_keyword(&mut self, it: &TSBooleanKeyword) {
-        self.push(TokenKind::Identifier("boolean".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("boolean"), it.span);
     }
 
     fn visit_ts_any_keyword(&mut self, it: &TSAnyKeyword) {
-        self.push(TokenKind::Identifier("any".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("any"), it.span);
     }
 
     fn visit_ts_void_keyword(&mut self, it: &TSVoidKeyword) {
-        self.push(TokenKind::Identifier("void".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("void"), it.span);
     }
 
     fn visit_ts_null_keyword(&mut self, it: &TSNullKeyword) {
-        self.push(TokenKind::NullLiteral, it.span);
+        self.push(TokenKindRef::NullLiteral, it.span);
     }
 
     fn visit_ts_undefined_keyword(&mut self, it: &TSUndefinedKeyword) {
-        self.push(TokenKind::Identifier("undefined".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("undefined"), it.span);
     }
 
     fn visit_ts_never_keyword(&mut self, it: &TSNeverKeyword) {
-        self.push(TokenKind::Identifier("never".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("never"), it.span);
     }
 
     fn visit_ts_unknown_keyword(&mut self, it: &TSUnknownKeyword) {
-        self.push(TokenKind::Identifier("unknown".to_string()), it.span);
+        self.push(TokenKindRef::Identifier("unknown"), it.span);
     }
 
     fn visit_jsx_opening_element(&mut self, elem: &JSXOpeningElement<'a>) {
@@ -1182,7 +1178,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_jsx_identifier(&mut self, ident: &JSXIdentifier<'a>) {
-        self.push(TokenKind::Identifier(ident.name.to_string()), ident.span);
+        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
     }
 
     fn visit_jsx_spread_attribute(&mut self, attr: &JSXSpreadAttribute<'a>) {

@@ -24,6 +24,7 @@ mod shingle_filter;
 #[cfg(test)]
 mod stale_marker_tests;
 mod stale_markers;
+pub mod token_stream;
 pub mod token_types;
 mod token_visitor;
 /// AST-based tokenization of source files into normalized token streams.

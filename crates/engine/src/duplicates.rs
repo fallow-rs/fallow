@@ -351,15 +351,15 @@ pub fn source_token_kinds_equivalent(
     current_tokens
         .tokens
         .iter()
-        .zip(&base_tokens.tokens)
+        .zip(base_tokens.tokens.iter())
         .all(|(current_token, base_token)| {
             if current_token.kind != base_token.kind {
                 return false;
             }
             if matches!(
                 current_token.kind,
-                detector::token_types::TokenKind::TemplateLiteral(_)
-                    | detector::token_types::TokenKind::RegExpLiteral
+                detector::tokenize::TokenKindRef::TemplateLiteral(_)
+                    | detector::tokenize::TokenKindRef::RegExpLiteral
             ) {
                 return match (
                     current.get(current_token.span.start as usize..current_token.span.end as usize),

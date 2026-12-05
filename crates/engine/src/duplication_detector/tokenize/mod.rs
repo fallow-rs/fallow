@@ -14,6 +14,7 @@ pub(crate) use fragment::{
     tokenize_fragment,
 };
 
+pub use super::token_stream::{TokenKindRef, TokenRef, TokenStream};
 #[cfg(test)]
 pub use super::token_types::KeywordType;
 pub use super::token_types::{FileTokens, OperatorType, PunctuationType, SourceToken, TokenKind};
@@ -43,8 +44,8 @@ pub fn tokenize_file(path: &Path, source: &str, skip_imports: bool) -> FileToken
 /// comments, like the parser-based stream does. Identifiers are lowercase, so
 /// two fragments that differ only in identifier case share a fingerprint.
 #[must_use]
-pub(crate) fn tokenize_unparsed_fragment(fragment: &str) -> Vec<SourceToken> {
-    lexical::tokenize_lexical_region(fragment, 0, false)
+pub(crate) fn tokenize_unparsed_fragment(fragment: &str) -> TokenStream {
+    lexical::tokenize_lexical_region(fragment, 0, false).into()
 }
 
 /// Tokenize a source file with optional type stripping for cross-language detection.
@@ -75,7 +76,7 @@ pub(crate) fn tokenize_file_cross_language(
         tokenize_js_ts(path, source, strip_types, skip_imports)
     })
     .unwrap_or_else(|| FileTokens {
-        tokens: Vec::new(),
+        tokens: TokenStream::default(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -214,9 +215,9 @@ fn tokenize_mdx(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
 
         let mut extractor = TokenExtractor::new(&statements.body, strip_types, skip_imports);
         extractor.visit_program(&parser_return.program);
-        for token in &mut extractor.tokens {
-            token.span = statements.remap_span(token.span);
-        }
+        extractor
+            .tokens
+            .map_spans(|span| statements.remap_span(span));
         for span in &mut extractor.function_spans {
             *span = statements.remap_span(*span);
         }
@@ -242,7 +243,7 @@ fn tokenize_mdx(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
 /// Return empty tokens for a source file that has no tokenized regions.
 fn empty_tokens(source: &str) -> FileTokens {
     FileTokens {
-        tokens: Vec::new(),
+        tokens: TokenStream::default(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -256,7 +257,7 @@ fn tokenize_style_source(source: &str) -> FileTokens {
     tokens.push(lexical::boundary_token("style", 0));
     tokens.extend(lexical::tokenize_lexical_region(source, 0, true));
     FileTokens {
-        tokens,
+        tokens: tokens.into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -268,7 +269,7 @@ fn tokenize_style_source(source: &str) -> FileTokens {
 struct TokenSection {
     name: &'static str,
     start: usize,
-    tokens: Vec<SourceToken>,
+    tokens: TokenStream,
     function_spans: Vec<Span>,
     atomic_invocation_spans: Vec<Span>,
     literal_argument_spans: Vec<Span>,
@@ -288,7 +289,7 @@ fn tokenize_js_section(
         return TokenSection {
             name,
             start: byte_offset,
-            tokens: Vec::new(),
+            tokens: TokenStream::default(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
@@ -301,9 +302,9 @@ fn tokenize_js_section(
     extractor.visit_program(&parser_return.program);
 
     let offset = byte_offset as u32;
-    for token in &mut extractor.tokens {
-        token.span = Span::new(token.span.start + offset, token.span.end + offset);
-    }
+    extractor
+        .tokens
+        .map_spans(|span| Span::new(span.start + offset, span.end + offset));
     for span in &mut extractor.function_spans {
         *span = Span::new(span.start + offset, span.end + offset);
     }
@@ -331,27 +332,27 @@ fn tokenize_lexical_section(name: &'static str, source: &str, byte_offset: usize
     TokenSection {
         name,
         start: byte_offset,
-        tokens: lexical::tokenize_lexical_region(source, byte_offset, css),
+        tokens: lexical::tokenize_lexical_region(source, byte_offset, css).into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
     }
 }
 
-type MergedSections = (Vec<SourceToken>, Vec<Span>, Vec<Span>, Vec<Span>);
+type MergedSections = (TokenStream, Vec<Span>, Vec<Span>, Vec<Span>);
 
 fn merge_sections(mut sections: Vec<TokenSection>) -> MergedSections {
     sections.retain(|section| !section.tokens.is_empty());
     sections.sort_by_key(|section| section.start);
 
-    let mut tokens = Vec::new();
+    let mut tokens = TokenStream::default();
     let mut function_spans = Vec::new();
     let mut atomic_invocation_spans = Vec::new();
     let mut literal_argument_spans = Vec::new();
 
     for section in sections {
-        tokens.push(lexical::boundary_token(section.name, section.start));
-        tokens.extend(section.tokens);
+        tokens.push(&lexical::boundary_token(section.name, section.start));
+        tokens.append(&section.tokens);
         function_spans.extend(section.function_spans);
         atomic_invocation_spans.extend(section.atomic_invocation_spans);
         literal_argument_spans.extend(section.literal_argument_spans);

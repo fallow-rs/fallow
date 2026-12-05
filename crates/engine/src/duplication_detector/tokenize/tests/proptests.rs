@@ -14,8 +14,8 @@ mod inner {
         #[test]
         fn tokenize_is_deterministic(source in "[a-zA-Z0-9 (){};=+\\-*/'\",.<>:!?\\n]{1,200}") {
             let path = PathBuf::from("test.ts");
-            let tokens1 = tokenize_file(&path, &source, false).tokens;
-            let tokens2 = tokenize_file(&path, &source, false).tokens;
+            let tokens1 = tokenize_file(&path, &source, false).tokens.to_tokens();
+            let tokens2 = tokenize_file(&path, &source, false).tokens.to_tokens();
             prop_assert_eq!(tokens1.len(), tokens2.len(), "Token count should be deterministic");
             for (a, b) in tokens1.iter().zip(tokens2.iter()) {
                 prop_assert_eq!(&a.kind, &b.kind, "Token kinds should match");
@@ -30,7 +30,7 @@ mod inner {
             let path = PathBuf::from("test.ts");
             let file_tokens = tokenize_file(&path, &source, false);
             let source_len = file_tokens.source.len() as u32;
-            for token in &file_tokens.tokens {
+            for token in &file_tokens.tokens.to_tokens() {
                 prop_assert!(
                     token.span.start <= source_len,
                     "Span start {} exceeds source length {}",
