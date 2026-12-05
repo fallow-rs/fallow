@@ -272,11 +272,9 @@ pub trait DupesOnSharedParse: Sync {
     /// The store that the parse gives the duplication tokens to.
     fn tokens(&self) -> &fallow_engine::duplicates::SharedParseTokens;
     /// Run the duplication pass. The dead-code pass calls this at most once,
-    /// after its parse and before its module graph.
+    /// after its parse, on a helper thread beside its module graph and its
+    /// detectors.
     fn run(&self);
-    /// The time that [`Self::run`] took, or zero before it ran. The elapsed
-    /// time of the dead-code pass leaves it out.
-    fn elapsed(&self) -> std::time::Duration;
 }
 
 pub struct CheckOptions<'a> {
@@ -621,7 +619,7 @@ fn run_check_analysis(
         // session drops.
         match opts.handover.dupes_on_parse {
             Some(dupes) => {
-                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &mut || {
+                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
                     dupes.run();
                 })
             }
@@ -1169,11 +1167,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     if let Some(trace) = finding_id_trace.as_mut() {
         trace.start_stage(&mut data.results);
     }
-    let elapsed = start.elapsed().saturating_sub(
-        opts.handover
-            .dupes_on_parse
-            .map_or(std::time::Duration::ZERO, |dupes| dupes.elapsed()),
-    );
+    let elapsed = start.elapsed();
     let analysis_identity = type_aware
         .as_ref()
         .and_then(|outcome| outcome.meta.identity.clone())

@@ -1057,10 +1057,11 @@ fn combined_performance_json_has_a_duplication_span() {
     assert!(timings.get("process").is_none(), "{timings}");
 }
 
-/// With health, dead code and duplication share one file walk, so the
-/// duplication pass runs after the dead-code pass.
+/// With health, dead code and duplication share one file walk and one parse.
+/// The duplication pass runs beside the graph and the detectors of the
+/// dead-code pass.
 #[test]
-fn combined_performance_with_health_runs_duplication_after_dead_code() {
+fn combined_performance_with_health_runs_duplication_beside_dead_code() {
     let output = run_fallow_combined(
         "duplicate-code",
         &[
@@ -1075,7 +1076,7 @@ fn combined_performance_with_health_runs_duplication_after_dead_code() {
     let timings = performance_timings(&output);
     let spans = timings["spans"].as_array().expect("spans array");
     let duplication = span(spans, "duplication");
-    assert_eq!(duplication["concurrent"], false, "{duplication}");
+    assert_eq!(duplication["concurrent"], true, "{duplication}");
 }
 
 /// Audit does not clock the report output, so its timings have no process

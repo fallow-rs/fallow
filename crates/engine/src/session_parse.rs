@@ -30,12 +30,14 @@ impl AnalysisSession {
     /// Run the dead-code analysis, and give the tokens of the duplication
     /// analysis to `tokens` from the same parse.
     ///
-    /// `after_parse` runs once after the parse and before the module graph.
-    /// The duplication analysis can run there, so its memory is free again
-    /// before the graph needs memory. A session that has a kept or a warm
-    /// parse uses that parse and gives no tokens, and the duplication
-    /// analysis then tokenizes the files itself. The session does not keep
-    /// the modules of this parse for a later call.
+    /// `after_parse` runs once after the parse, on a helper thread beside the
+    /// module graph and the detectors. The duplication analysis runs there,
+    /// so its serial steps do not add to the wall time. Its tokens are then
+    /// in memory during the graph build. When the helper thread cannot start,
+    /// `after_parse` runs after the dead-code pipeline. A session that has a
+    /// kept or a warm parse uses that parse and gives no tokens, and the
+    /// duplication analysis then tokenizes the files itself. The session does
+    /// not keep the modules of this parse for a later call.
     ///
     /// # Errors
     ///
@@ -45,7 +47,7 @@ impl AnalysisSession {
         need_complexity: bool,
         retain_graph: bool,
         tokens: &crate::duplicates::SharedParseTokens,
-        after_parse: &mut dyn FnMut(),
+        after_parse: &(dyn Fn() + Sync),
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
@@ -55,19 +57,25 @@ impl AnalysisSession {
         });
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
-        after_parse();
-        run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
-            config: &self.config,
-            discovery: &self.discovery,
-            prelude: Some(prelude),
-            modules,
-            metrics,
-            collect_usages: true,
-            graph: retain_graph.into(),
-            retain_modules: need_complexity,
-            retain_files: need_complexity,
-            cancellation,
-        })
+        let pipeline = || {
+            run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+                config: &self.config,
+                discovery: &self.discovery,
+                prelude: Some(prelude),
+                modules,
+                metrics,
+                collect_usages: true,
+                graph: retain_graph.into(),
+                retain_modules: need_complexity,
+                retain_files: need_complexity,
+                cancellation,
+            })
+        };
+        let (ran_beside, result) = run_beside(after_parse, pipeline);
+        if ran_beside.is_none() {
+            after_parse();
+        }
+        result
     }
 
     fn parse_modules_sharing_parse(
@@ -378,6 +386,30 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
     const CLONE: &str = "export function total(items: Item[]): number {\n  let sum = 0;\n  for (const item of items) {\n    if (item.price > 0 && item.count > 0) {\n      sum += item.price * item.count;\n    } else {\n      sum -= item.discount ?? 0;\n    }\n  }\n  return Math.round(sum * 100) / 100;\n}\n";
 
     #[test]
+    fn the_duplication_analysis_runs_on_a_helper_thread_beside_the_dead_code_pipeline() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let mut config = scanned_project_config(root, "{}");
+        config.no_cache = true;
+        std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
+        let session = AnalysisSession::from_resolved_config(config).expect("session");
+        let tokens = crate::duplicates::SharedParseTokens::new(
+            root,
+            &fallow_config::DuplicatesConfig::default(),
+        );
+        let caller = std::thread::current().id();
+        let ran_on = std::sync::Mutex::new(None);
+        session
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &|| {
+                *ran_on.lock().expect("thread") = Some(std::thread::current().id());
+            })
+            .expect("analysis");
+        let ran_on = ran_on.into_inner().expect("thread");
+        assert!(ran_on.is_some(), "the step after the parse must run");
+        assert_ne!(ran_on, Some(caller), "the step must not block the pipeline");
+    }
+
+    #[test]
     fn the_duplication_analysis_reads_the_tokens_of_the_dead_code_parse() {
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
@@ -388,11 +420,11 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let session = AnalysisSession::from_resolved_config(config).expect("session");
         let dupes = fallow_config::DuplicatesConfig::default();
         let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
-        let mut runs = 0;
-        let mut clone_groups = None;
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let clone_groups = std::sync::Mutex::new(None);
         session
-            .analyze_dead_code_sharing_parse(true, true, &tokens, &mut || {
-                runs += 1;
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &|| {
+                runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 // A file that changes after the parse keeps the tokens of the
                 // parse, so the duplication analysis did not read it again.
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
@@ -405,11 +437,12 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                     None,
                     &tokens,
                 );
-                clone_groups = Some(analysis.report.clone_groups.len());
+                *clone_groups.lock().expect("clone groups") =
+                    Some(analysis.report.clone_groups.len());
             })
             .expect("analysis");
-        assert_eq!(runs, 1);
-        assert_eq!(clone_groups, Some(1));
+        assert_eq!(runs.into_inner(), 1);
+        assert_eq!(clone_groups.into_inner().expect("clone groups"), Some(1));
     }
 
     #[test]
@@ -424,11 +457,11 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let _kept = session.shared_parsed_modules(true);
         let dupes = fallow_config::DuplicatesConfig::default();
         let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
-        let mut runs = 0;
-        let mut clone_groups = None;
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let clone_groups = std::sync::Mutex::new(None);
         session
-            .analyze_dead_code_sharing_parse(true, true, &tokens, &mut || {
-                runs += 1;
+            .analyze_dead_code_sharing_parse(true, true, &tokens, &|| {
+                runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
                     .expect("rewrite b");
                 let analysis = crate::duplicates::find_duplicates_sharing_parse(
@@ -439,11 +472,12 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                     None,
                     &tokens,
                 );
-                clone_groups = Some(analysis.report.clone_groups.len());
+                *clone_groups.lock().expect("clone groups") =
+                    Some(analysis.report.clone_groups.len());
             })
             .expect("analysis");
-        assert_eq!(runs, 1);
-        assert_eq!(clone_groups, Some(0));
+        assert_eq!(runs.into_inner(), 1);
+        assert_eq!(clone_groups.into_inner().expect("clone groups"), Some(0));
     }
 
     #[test]
