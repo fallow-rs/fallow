@@ -1077,4 +1077,15 @@ test("fallow skill routes feedback requests to fallow feedback", () => {
   assert.ok(skill.split("\n").length < 500, "SKILL.md must stay short; detail goes to references");
   assert.match(description, /\bfallow feedback\b/u, "description must route to fallow feedback");
   assert.match(whenToUse, /`fallow feedback`/u, "When to Use must name `fallow feedback`");
+  const rule = skill.match(/^18\. \*\*Preview `fallow feedback`.*$/mu)?.[0] ?? "";
+  for (const required of [
+    "--type <kind>",
+    "`feature`",
+    "only after the user approves",
+    "--yes --confirm <digest>",
+    "`submit: true`",
+    "`new_issue_url`",
+  ]) {
+    assert.ok(rule.includes(required), `feedback rule 18 is missing: ${required}`);
+  }
 });
