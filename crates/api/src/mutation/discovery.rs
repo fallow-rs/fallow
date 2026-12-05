@@ -240,14 +240,15 @@ fn discover_runtime_in(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const BOTH: &[RuntimeKind] = &[RuntimeKind::Node, RuntimeKind::Bun];
 
     fn fake_runtime(dir: &Path, name: &str, version: &str) -> PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\necho '{version}'\n")).expect("write");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        fallow_engine::stub_executable::write_stub_executable(
+            &path,
+            &format!("#!/bin/sh\necho '{version}'\n"),
+        );
         path
     }
 

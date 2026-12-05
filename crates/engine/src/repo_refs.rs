@@ -1402,14 +1402,7 @@ mod tests {
 
     #[cfg(unix)]
     fn write_executable(path: &Path, source: &str) {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        fs::write(path, source).expect("write executable");
-        let mut permissions = fs::metadata(path)
-            .expect("executable metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).expect("set executable mode");
+        crate::stub_executable::write_stub_executable(path, source);
     }
 
     /// Concurrent callers whose clock reads land in the same tick must still
@@ -2218,19 +2211,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn temporary_base_worktree_preserves_modes_symlinks_and_gitlinks() {
-        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        use std::os::unix::fs::MetadataExt as _;
 
         let temp = tempfile::tempdir().expect("temp dir");
         let repo = temp.path().join("repo");
         init_repo(&repo);
         fs::write(repo.join("regular.txt"), "regular\n").expect("write regular file");
         let executable = repo.join("run.sh");
-        fs::write(&executable, "#!/bin/sh\nexit 0\n").expect("write executable");
-        let mut permissions = fs::metadata(&executable)
-            .expect("executable metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&executable, permissions).expect("set executable mode");
+        crate::stub_executable::write_stub_executable(&executable, "#!/bin/sh\nexit 0\n");
         std::os::unix::fs::symlink("regular.txt", repo.join("regular-link"))
             .expect("create symlink");
         commit_all(&repo, "files");

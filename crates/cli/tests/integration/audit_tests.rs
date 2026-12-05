@@ -2867,8 +2867,6 @@ fn audit_demotion_skipped_diff_source_prints_explain_line() {
 /// command with `--unified=0` and runs the real `git` for each other command.
 #[cfg(unix)]
 fn git_wrapper_refusing_patch_diffs(dir: &Path) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = std::env::var_os("PATH").unwrap_or_default();
     let real_git = std::env::split_paths(&path)
         .map(|folder| folder.join("git"))
@@ -2877,15 +2875,13 @@ fn git_wrapper_refusing_patch_diffs(dir: &Path) -> std::ffi::OsString {
     let bin = dir.join("git-wrapper-bin");
     fs::create_dir_all(&bin).unwrap();
     let script = bin.join("git");
-    fs::write(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = --unified=0 ]; then\n    echo 'fatal: patch diff refused' >&2\n    exit 128\n  fi\ndone\nexec '{}' \"$@\"\n",
             real_git.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap()
 }
 

@@ -110,6 +110,10 @@ pub mod similar_code;
 pub mod sink_substitution;
 pub mod source;
 pub mod source_edits;
+/// Stub executables for the tests of this crate and of the crates that use
+/// it.
+#[cfg(all(unix, any(test, feature = "testing")))]
+pub mod stub_executable;
 mod suppress;
 pub mod test_paths;
 pub mod test_side_imports;

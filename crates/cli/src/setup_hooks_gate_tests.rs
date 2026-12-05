@@ -14,7 +14,7 @@ use std::process::{Command, Output, Stdio};
 use tempfile::{TempDir, tempdir};
 
 use super::rendered_gate_script;
-use crate::stub_executable::write_stub_executable;
+use fallow_engine::stub_executable::write_stub_executable;
 
 const STUB_FALLOW: &str = "#!/bin/sh\n\
 if [ \"$1\" = \"hooks\" ]; then exit 2; fi\n\

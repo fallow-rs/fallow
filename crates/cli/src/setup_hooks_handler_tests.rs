@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use super::{PROJECT_FALLOW_HANDLER_COMMAND, codex_project_handler_command};
-use crate::stub_executable::write_stub_executable;
+use fallow_engine::stub_executable::write_stub_executable;
 
 /// Runs `handler` through `sh -c` from `cwd` with a stub gate script at
 /// `<install_root>/<dir>/hooks/fallow-gate.sh` that prints its cwd.

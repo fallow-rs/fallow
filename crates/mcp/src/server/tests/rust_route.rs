@@ -1,6 +1,5 @@
 //! The server handlers pick the Rust route from the root, and only from it.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -17,16 +16,14 @@ fn stub(dir: &Path, name: &str, stdout: &str) -> PathBuf {
     let report = dir.join(format!("{name}.json"));
     std::fs::write(&report, stdout).expect("write report");
     let binary = dir.join(name);
-    std::fs::write(
+    fallow_api::stub_executable::write_stub_executable(
         &binary,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$@\" > '{}'\ncat '{}'\n",
             dir.join(format!("{name}.args")).display(),
             report.display()
         ),
-    )
-    .expect("write stub");
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    );
     binary
 }
 

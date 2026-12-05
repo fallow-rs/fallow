@@ -914,7 +914,7 @@ mod tests {
     fn a_touched_or_replaced_identical_server_binary_still_runs_snippets() {
         let dir = tempfile::tempdir().expect("tempdir");
         let program = dir.path().join("fallow-mcp");
-        std::fs::copy(server_binary(), &program).expect("copy the binary");
+        fallow_api::stub_executable::copy_stub_executable(&server_binary(), &program);
         let worker = CodeModeWorker::server_binary(program.clone());
         run(&worker, "return 1;", 5_000, dir.path()).expect("first snippet");
 
@@ -927,7 +927,7 @@ mod tests {
 
         worker.discard_idle();
         let copy = dir.path().join("fallow-mcp.new");
-        std::fs::copy(server_binary(), &copy).expect("copy the binary again");
+        fallow_api::stub_executable::copy_stub_executable(&server_binary(), &copy);
         std::fs::rename(&copy, &program).expect("replace the binary");
         run(&worker, "return 3;", 5_000, dir.path()).expect("snippet after a replace");
     }

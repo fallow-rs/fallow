@@ -214,8 +214,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_global_hooks_path_does_not_reach_a_fixture_commit() {
-        use std::os::unix::fs::PermissionsExt;
-
         let temp = tempfile::tempdir().expect("temp dir");
         let (home, hooks, repo) = (
             temp.path().join("home"),
@@ -227,13 +225,10 @@ mod tests {
         }
         let marker = temp.path().join("hook-ran");
         let hook = hooks.join("pre-commit");
-        std::fs::write(
+        crate::stub_executable::write_stub_executable(
             &hook,
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
-        )
-        .expect("write hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
-            .expect("make the hook executable");
+            &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        );
         std::fs::write(
             home.join(".gitconfig"),
             format!("[core]\n\thooksPath = {}\n", hooks.display()),

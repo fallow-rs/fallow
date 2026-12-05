@@ -619,20 +619,16 @@ mod tests {
     /// A stub binary that prints a fixed report and exits with a fixed code.
     #[cfg(unix)]
     fn stub_binary(dir: &Path, stdout: &str, exit_code: i32) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let report = dir.join("report.json");
         std::fs::write(&report, stdout).expect("write report");
         let stub = dir.join("cargo-fallow");
-        std::fs::write(
+        fallow_api::stub_executable::write_stub_executable(
             &stub,
-            format!(
+            &format!(
                 "#!/bin/sh\ncat '{}'\nexit {exit_code}\n",
                 report.to_string_lossy()
             ),
-        )
-        .expect("write stub");
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod stub");
+        );
         stub.to_string_lossy().into_owned()
     }
 

@@ -713,8 +713,10 @@ fn status_reports_path_drift_only_when_the_gate_runs_the_path_fallow() {
 
     let write_stub = |path: &Path| {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "#!/bin/sh\necho 'fallow 0.0.1'\n").unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        fallow_engine::stub_executable::write_stub_executable(
+            path,
+            "#!/bin/sh\necho 'fallow 0.0.1'\n",
+        );
     };
     let dir = agent_temp_dir("path-drift");
     let home = dir.join("home");
