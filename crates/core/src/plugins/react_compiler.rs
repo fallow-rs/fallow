@@ -194,7 +194,9 @@ fn credit_plugin_name_strings(
         return;
     };
     for plugin_name in collect_babel_plugin_names(entries) {
-        if super::babel::resolve_babel_plugin_name(&plugin_name) == REACT_COMPILER_BABEL_PLUGIN {
+        if super::babel::resolve_babel_plugin_name(&plugin_name).as_deref()
+            == Some(REACT_COMPILER_BABEL_PLUGIN)
+        {
             push_unique(deps, REACT_COMPILER_BABEL_PLUGIN.to_string());
         }
     }

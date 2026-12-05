@@ -33,6 +33,8 @@ mod astro_unrendered_component;
 mod astro_unused_component_prop;
 #[path = "integration_test/babel_module_prefix.rs"]
 mod babel_module_prefix;
+#[path = "integration_test/babel_scoped_names.rs"]
+mod babel_scoped_names;
 #[path = "integration_test/barrel_exports.rs"]
 mod barrel_exports;
 #[path = "integration_test/basic_analysis.rs"]
