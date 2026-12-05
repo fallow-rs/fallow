@@ -1,28 +1,93 @@
 // Generated from tools/mutation-runner/src/runtime/subprocess-options.mjs. Do not edit.
-// This module has no Node import, because the Vitest setup file loads it
-// also in browser mode.
+// This module has no static Node import, because the Vitest setup file loads
+// it also in browser mode. Only a Node process calls its functions, so they
+// take the Node modules from `process.getBuiltinModule`.
 
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const START_FILE_PREFIX = "fallow-subprocess-";
+// A `--require` flag of an earlier call: a quoted path whose file name is a
+// start file. Inside quotes, NODE_OPTIONS reads a backslash as an escape.
+const EARLIER_FLAG = new RegExp(
+  `(?:^|\\s+)--require="(?:[^"\\\\]|\\\\.)*${START_FILE_PREFIX}[0-9a-f]{16}\\.cjs"(?=\\s|$)`,
+  "gu",
+);
+const written = new Map();
+
+const builtin = (name) => process.getBuiltinModule(name);
 
 /**
- * Sets the `--import` flag of the subprocess preload in NODE_OPTIONS, so a
- * Node process that a test starts (spawn, exec, execFile or fork) loads the
- * instrumented files. `preload` is the preload URL with its base query, and
- * `params` adds query values; a null value is not added.
- *
- * The function first removes the flag of an earlier call, because a test
- * process keeps its environment from one test to the next. The preload URL
- * has no space or quote, so the NODE_OPTIONS parse keeps it as one argument.
- * The existing value comes first, so a loader of the project keeps its order.
+ * Writes the start file of one preload URL, and gives its path. The start
+ * file is CommonJS: it puts the query values of the URL in a global, and
+ * then it loads the subprocess preload, which reads them. The file name is a hash of the content, so a process
+ * writes each file once and never changes it. The file goes next to the
+ * overlay file, so the run directory holds it.
  */
-export const setSubprocessPreload = (preload, params) => {
+const writeStartFile = (url) => {
+  const { createHash } = builtin("node:crypto");
+  const { existsSync, mkdirSync, renameSync, writeFileSync } = builtin("node:fs");
+  const { join } = builtin("node:path");
+  const { fileURLToPath } = builtin("node:url");
+  const base = new URL(url);
+  base.search = "";
+  const preload = fileURLToPath(base);
+  const params = Object.fromEntries(url.searchParams);
+  const content = [
+    `globalThis[Symbol.for("fallow.mutation.subprocessParams")] = ${JSON.stringify(params)};`,
+    `require(${JSON.stringify(preload)});`,
+    "",
+  ].join("\n");
+  const known = written.get(content);
+  if (known !== undefined) return known;
+  const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
+  const dir = `${params.overlay}.preload`;
+  const path = join(dir, `${START_FILE_PREFIX}${hash}.cjs`);
+  if (!existsSync(path)) {
+    mkdirSync(dir, { recursive: true });
+    // Parallel test processes can write the same file. The rename makes each
+    // write complete before a child can read it.
+    const temporary = `${path}.${process.pid}.tmp`;
+    writeFileSync(temporary, content);
+    try {
+      renameSync(temporary, path);
+    } catch (error) {
+      if (!existsSync(path)) throw error;
+    }
+  }
+  written.set(content, path);
+  return path;
+};
+
+/**
+ * The NODE_OPTIONS flag that loads the subprocess preload with the query
+ * values of `preload` and `params`; a null value is not added.
+ *
+ * The flag is `--require`, not `--import`. An `--import` flag makes Node load
+ * the entry file of the process through the ESM loader, and that loader does
+ * not call a require hook of the project, such as `@babel/register`. A
+ * `--require` value is a path, so it cannot carry a query. The start file
+ * carries the values instead. The path is quoted, because a path can have a
+ * space.
+ */
+export const subprocessPreloadFlag = (preload, params) => {
   const url = new URL(preload);
   for (const [name, value] of Object.entries(params)) {
     if (value !== null) url.searchParams.set(name, value);
   }
-  const base = preload.split("?", 1)[0];
-  const earlier = new RegExp(`(?:^|\\s+)--import=${escapeRegExp(base)}(?:\\?\\S*)?(?=\\s|$)`, "gu");
-  const current = (process.env.NODE_OPTIONS ?? "").replace(earlier, "").trim();
-  const flag = `--import=${url.href}`;
+  const path = writeStartFile(url);
+  return `--require="${path.replace(/[\\"]/gu, "\\$&")}"`;
+};
+
+/**
+ * Sets the subprocess preload in NODE_OPTIONS, so a Node process that a test
+ * starts (spawn, exec, execFile or fork) loads the instrumented files.
+ * `preload` is the preload URL with its base query, and `params` adds query
+ * values; a null value is not added.
+ *
+ * The function first removes the flag of an earlier call, because a test
+ * process keeps its environment from one test to the next. The existing
+ * value comes first, so a loader of the project keeps its order.
+ */
+export const setSubprocessPreload = (preload, params) => {
+  const current = (process.env.NODE_OPTIONS ?? "").replace(EARLIER_FLAG, "").trim();
+  const flag = subprocessPreloadFlag(preload, params);
   process.env.NODE_OPTIONS = current ? `${current} ${flag}` : flag;
 };

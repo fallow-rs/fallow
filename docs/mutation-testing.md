@@ -1852,9 +1852,9 @@ test run.
 - The hook needs Node 22.15 or later. On an older Node, and in browser mode,
   a native `require` loads the original file, and the path stays in
   `unloaded_paths`. A static `import` of the file is the workaround.
-- The setup file also adds `--import` of
-  `runtime/node-subprocess-preload.mjs` to `NODE_OPTIONS` of the worker,
-  with the overlay path and the active mutant in the URL. So a Node process
+- The setup file also adds the subprocess preload to `NODE_OPTIONS` of the
+  worker, with the overlay path and the active mutant (see the `node:test`
+  section). So a Node process
   that a test starts (`spawn`, `exec`, `execFile` or `fork`) loads the
   instrumented files with the same mutant, as with `node:test`. The setup
   file sets the value again before each test and removes the value of an
@@ -2027,10 +2027,15 @@ itself, so the next mutant run gets the same process.
   file that Node does not treat as ESM. An `--import` in the flags of the
   project still selects the ESM loader. The preload is an ES module, so
   the flag `--no-experimental-require-module` stops it from loading.
-- A Node process that a test starts, and a replay process, still get the
-  subprocess preload through `--import` in `NODE_OPTIONS`. In such a
-  process, a require hook does not compile an entry file with only ESM
-  syntax.
+- A Node process that a test starts, and a replay process, also get the
+  subprocess preload through `--require` in `NODE_OPTIONS`. So a require
+  hook of the child command compiles an entry file with only ESM syntax.
+- A replay process loads the source module with `require()` when Node
+  loads the file through the CommonJS loader by default: a `.cjs` or `.cts`
+  file, or a file outside `.mjs` and `.mts` whose nearest `package.json`
+  has no `"type": "module"`. So a require hook of the project flags compiles
+  the module. Another file, and a module that `require()` cannot load (for
+  example one with top-level await), loads with `import()`.
 - The `node:test` adapter gives each test process the module loading flags
   of the project test script. The API reads the `package.json` scripts at
   the root: the `test` script first, then the other scripts in name order.
@@ -2073,12 +2078,17 @@ itself, so the next mutant run gets the same process.
 - With `bail`, a run stops the test process at the first failure. Node 22
   applies the run timeout to the whole test file process. A requested test
   with no result after that timeout counts as a timeout.
-- The `node:test` preload adds `--import` of
-  `runtime/node-subprocess-preload.mjs` to `NODE_OPTIONS` of the test
-  process. So a Node process that a test starts (`spawn`, `exec`,
-  `execFile` or `fork`) also loads the instrumented files with the active
-  mutant. The URL of that import carries the overlay path and the mutant
-  id, so the test environment has no `FALLOW_MUTATION_*` variable. In a dry
+- The `node:test` preload adds `--require` of a start file to
+  `NODE_OPTIONS` of the test process. So a Node process that a test starts
+  (`spawn`, `exec`, `execFile` or `fork`) also loads the instrumented files
+  with the active mutant. The start file is a CommonJS file in the
+  `<overlay>.preload` directory of the run. It loads
+  `runtime/node-subprocess-preload.mjs` with the overlay path and the
+  mutant id, so the test environment has no `FALLOW_MUTATION_*` variable.
+  The file name is a hash of the content, so a file never changes after a
+  process writes it. The flag is `--require`, because an `--import` flag
+  makes Node load the entry file of the child through the ESM loader, past
+  a require hook of the child command. In a dry
   run, the hits of such a child process count for the test that started it
   (see "Child process coverage" below). A child that is not Node (for
   example `bun`), or a child that gets an environment without
@@ -2116,7 +2126,7 @@ mutants that the child reaches
 (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
 - Before each test of a dry run, the test process sets a new token in the
-  URL of the subprocess preload in `NODE_OPTIONS`. Tests that run at the
+  start file of the subprocess preload in `NODE_OPTIONS`. Tests that run at the
   same time share one token, as they share the hits of the test process.
   Outside each test (for example in a `before` hook), the preload has the
   file token of the test process.

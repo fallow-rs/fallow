@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CompanionError } from "../protocol.mjs";
 import { CHILD_ENV, HITS_DIAGNOSTIC, overlayErrorsPath } from "../runtime/child.mjs";
 import { SIDES } from "../runtime/replay.mjs";
+import { subprocessPreloadFlag } from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
   createWorkDir,
@@ -39,10 +40,8 @@ const STDERR_TAIL_BYTES = 4096;
  * starts inherits the value, so it loads the same side.
  */
 const replayNodeOptions = (overlayPath, active) => {
-  const preload = new URL(SUBPROCESS_PRELOAD);
-  preload.searchParams.set("overlay", overlayPath);
-  if (active !== null) preload.searchParams.set("active", active);
-  return [process.env.NODE_OPTIONS, `--import=${preload.href}`].filter(Boolean).join(" ");
+  const flag = subprocessPreloadFlag(SUBPROCESS_PRELOAD.href, { overlay: overlayPath, active });
+  return [process.env.NODE_OPTIONS, flag].filter(Boolean).join(" ");
 };
 
 /** The record of a replay process that ended with no result. */
