@@ -49,6 +49,7 @@ pub fn push_composes_from_imports(stripped: &str, imports: &mut Vec<ImportInfo>)
                 is_type_only_star: false,
                 from_style: false,
                 span: source_span,
+                statement_span: oxc_span::Span::default(),
                 source_span,
             });
         }

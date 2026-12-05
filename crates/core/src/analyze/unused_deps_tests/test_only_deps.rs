@@ -29,6 +29,7 @@ fn test_only_dep_from_root_test_file() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
@@ -47,6 +48,7 @@ fn test_only_dep_from_root_test_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -90,6 +92,7 @@ fn test_only_dep_from_root_config_file() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
@@ -108,6 +111,7 @@ fn test_only_dep_from_root_config_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -153,6 +157,7 @@ fn test_only_dep_from_workspace_config_file() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
@@ -171,6 +176,7 @@ fn test_only_dep_from_workspace_config_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -215,6 +221,7 @@ fn not_test_only_when_imported_from_app_config() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("@angular/router".to_string()),
         }],
@@ -233,6 +240,7 @@ fn not_test_only_when_imported_from_app_config() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -278,8 +286,6 @@ fn not_test_only_when_also_imported_from_source() {
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/project/packages/foo/vitest.config.ts"),
-            exports: vec![].into(),
-            re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
                 info: ImportInfo {
                     source: "some-lib".to_string(),
@@ -290,30 +296,20 @@ fn not_test_only_when_also_imported_from_source() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("some-lib".to_string()),
             }],
-            resolved_dynamic_imports: vec![],
-            resolved_dynamic_patterns: vec![],
-            member_accesses: vec![].into(),
             semantic_facts: std::sync::Arc::default(),
             whole_object_uses: std::sync::Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
-            unused_import_bindings: FxHashSet::default(),
-            type_referenced_import_bindings: vec![],
-            value_referenced_import_bindings: vec![],
-            namespace_object_aliases: vec![],
             exported_factory_returns: std::sync::Arc::default(),
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
-            missing_export_targets: vec![],
+            ..Default::default()
         },
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/app.ts"),
-            exports: vec![].into(),
-            re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
                 info: ImportInfo {
                     source: "some-lib".to_string(),
@@ -324,24 +320,16 @@ fn not_test_only_when_also_imported_from_source() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("some-lib".to_string()),
             }],
-            resolved_dynamic_imports: vec![],
-            resolved_dynamic_patterns: vec![],
-            member_accesses: vec![].into(),
             semantic_facts: std::sync::Arc::default(),
             whole_object_uses: std::sync::Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
-            unused_import_bindings: FxHashSet::default(),
-            type_referenced_import_bindings: vec![],
-            value_referenced_import_bindings: vec![],
-            namespace_object_aliases: vec![],
             exported_factory_returns: std::sync::Arc::default(),
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
-            missing_export_targets: vec![],
+            ..Default::default()
         },
     ];
 
@@ -386,6 +374,7 @@ fn test_only_dep_from_workspace_jest_config() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("ts-jest".to_string()),
         }],
@@ -404,6 +393,7 @@ fn test_only_dep_from_workspace_jest_config() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -462,6 +452,7 @@ fn graph_with_importers(importers: &[(&str, &[&str])]) -> ModuleGraph {
                         from_style: false,
                         span: oxc_span::Span::new((j * 20) as u32, (j * 20 + 15) as u32),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::NpmPackage((*package).to_string()),
                 })
@@ -481,6 +472,7 @@ fn graph_with_importers(importers: &[(&str, &[&str])]) -> ModuleGraph {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         })
         .collect();
     ModuleGraph::build(&resolved_modules, &entry_points, &files)

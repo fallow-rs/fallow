@@ -217,6 +217,7 @@ fn dynamic_import_with(
             from_style: false,
             span: imp.span,
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target,
     }

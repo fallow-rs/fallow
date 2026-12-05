@@ -186,6 +186,7 @@ mod tests {
                 exported_factory_return_object_shapes: std::sync::Arc::default(),
                 type_member_types: std::sync::Arc::default(),
                 missing_export_targets: vec![],
+                multiline_statement_spans: Box::default(),
             })
             .collect();
 
@@ -248,6 +249,7 @@ mod tests {
                     from_style: false,
                     span: Span::new(0, 10),
                     source_span: Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             });
@@ -388,6 +390,7 @@ mod tests {
                 exported_factory_return_object_shapes: std::sync::Arc::default(),
                 type_member_types: std::sync::Arc::default(),
                 missing_export_targets: vec![],
+                multiline_statement_spans: Box::default(),
             })
             .collect();
         let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -476,6 +479,7 @@ mod barrel_tests {
                 exported_factory_return_object_shapes: std::sync::Arc::default(),
                 type_member_types: std::sync::Arc::default(),
                 missing_export_targets: vec![],
+                multiline_statement_spans: Box::default(),
             })
             .collect();
 

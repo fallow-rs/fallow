@@ -141,6 +141,7 @@ fn builtin_modules_not_reported_as_unlisted() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 25),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("node:fs".to_string()),
         }],
@@ -159,6 +160,7 @@ fn builtin_modules_not_reported_as_unlisted() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     let pkg = make_pkg(&[], &[], &[]);
@@ -207,6 +209,7 @@ fn virtual_modules_not_reported_as_unlisted() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 30),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("virtual:pwa-register".to_string()),
         }],
@@ -225,6 +228,7 @@ fn virtual_modules_not_reported_as_unlisted() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     let pkg = make_pkg(&[], &[], &[]);
@@ -309,6 +313,7 @@ fn undeclared_workspace_commonjs_require_retains_import_site() {
                 from_style: false,
                 span: oxc_span::Span::new(42, 73),
                 source_span: oxc_span::Span::new(64, 76),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::CommonJsInternalPackageModule {
                 file_id: FileId(1),
@@ -467,6 +472,7 @@ fn unlisted_dep_detected_across_multiple_files() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
             }],
@@ -485,6 +491,7 @@ fn unlisted_dep_detected_across_multiple_files() {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         },
         ResolvedModule {
             file_id: FileId(1),
@@ -501,6 +508,7 @@ fn unlisted_dep_detected_across_multiple_files() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
             }],
@@ -519,6 +527,7 @@ fn unlisted_dep_detected_across_multiple_files() {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         },
     ];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -572,6 +581,7 @@ fn dynamic_import_unlisted_dep_has_import_site() {
                 from_style: false,
                 span: oxc_span::Span::new(14, 40),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
         }],
@@ -589,6 +599,7 @@ fn dynamic_import_unlisted_dep_has_import_site() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     let pkg = make_pkg(&[], &[], &[]);
@@ -1237,6 +1248,7 @@ fn build_workspace_case(spec: &WorkspaceCaseSpec<'_>, is_type_only: bool) -> Wor
                 from_style: false,
                 span: oxc_span::Span::new(0, 35),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage(package_name.to_string()),
         }],
@@ -1255,6 +1267,7 @@ fn build_workspace_case(spec: &WorkspaceCaseSpec<'_>, is_type_only: bool) -> Wor
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
 

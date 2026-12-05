@@ -35,6 +35,7 @@ fn trace_dependency_used() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 10),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage("lodash".to_string()),
         }],

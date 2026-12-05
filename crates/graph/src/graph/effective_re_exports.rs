@@ -333,6 +333,7 @@ mod tests {
             edge_range: 0..0,
             exports,
             re_exports,
+            statement_spans: Box::default(),
             flags: 0,
         }
     }

@@ -41,6 +41,7 @@ mod static_imports;
 mod tests;
 mod tsconfig_scope;
 mod types;
+pub(crate) use types::multiline_statement_spans;
 mod upgrades;
 mod url_suffix;
 mod work;
@@ -703,6 +704,7 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
         ),
         type_member_types: Arc::clone(&input.module.type_member_types),
         missing_export_targets: Vec::new(),
+        multiline_statement_spans: types::multiline_statement_spans(input.module),
     }
 }
 
@@ -848,5 +850,6 @@ fn synthetic_auto_import_info(name: &str, kind: AutoImportKind) -> ImportInfo {
         from_style: false,
         span: Span::default(),
         source_span: Span::default(),
+        statement_span: oxc_span::Span::default(),
     }
 }

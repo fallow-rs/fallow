@@ -37,6 +37,7 @@ fn build_simple_graph() -> ModuleGraph {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -115,6 +116,7 @@ fn declaration_seeding_graph(unseeded: &FxHashSet<FileId>) -> ModuleGraph {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(2)),
             }],
@@ -258,6 +260,7 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -295,6 +298,7 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(4)),
             }],
@@ -313,6 +317,7 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -433,6 +438,7 @@ fn graph_has_namespace_import() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -514,6 +520,7 @@ fn reconstruct_namespace_imported_matches_fresh_build() {
                         from_style: false,
                         span: oxc_span::Span::new(0, 10),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
@@ -527,6 +534,7 @@ fn reconstruct_namespace_imported_matches_fresh_build() {
                         from_style: false,
                         span: oxc_span::Span::new(11, 20),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(2)),
                 },
@@ -618,6 +626,7 @@ fn graph_unreachable_module() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -702,6 +711,7 @@ fn graph_package_usage_tracked() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
@@ -715,6 +725,7 @@ fn graph_package_usage_tracked() {
                     from_style: false,
                     span: oxc_span::Span::new(15, 30),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("lodash".to_string()),
             },
@@ -880,6 +891,7 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
                         from_style: false,
                         span: oxc_span::Span::new(10, 20),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
@@ -893,6 +905,7 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
                         from_style: false,
                         span: oxc_span::Span::new(50, 60),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
@@ -908,6 +921,84 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     assert_eq!(graph.find_import_span_start(FileId(0), FileId(1)), Some(50));
+}
+
+/// A binding inside a multi-line import anchors on the statement start, so a
+/// suppression comment above the statement covers the cycle edge (issue
+/// #5831). A dynamic `import()` outside every multi-line statement keeps its
+/// offset.
+#[test]
+fn graph_find_import_span_start_names_the_statement_start() {
+    let files = vec![
+        DiscoveredFile {
+            id: FileId(0),
+            path: PathBuf::from("/project/entry.ts"),
+            size_bytes: 100,
+        },
+        DiscoveredFile {
+            id: FileId(1),
+            path: PathBuf::from("/project/utils.ts"),
+            size_bytes: 50,
+        },
+        DiscoveredFile {
+            id: FileId(2),
+            path: PathBuf::from("/project/lazy.ts"),
+            size_bytes: 50,
+        },
+    ];
+    let entry_points = vec![EntryPoint {
+        path: PathBuf::from("/project/entry.ts"),
+        source: EntryPointSource::PackageJsonMain,
+    }];
+    let import =
+        |name: &str, span: oxc_span::Span, statement_span: oxc_span::Span, target| ResolvedImport {
+            info: ImportInfo {
+                source: "./utils".to_string(),
+                imported_name: ImportedName::Named(name.to_string()),
+                local_name: name.to_string(),
+                is_type_only: false,
+                is_type_only_star: false,
+                from_style: false,
+                span,
+                source_span: oxc_span::Span::default(),
+                statement_span,
+            },
+            target: ResolveResult::InternalModule(target),
+        };
+    let resolved_modules = vec![
+        ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/project/entry.ts"),
+            resolved_imports: vec![import(
+                "foo",
+                oxc_span::Span::new(12, 15),
+                oxc_span::Span::new(3, 40),
+                FileId(1),
+            )],
+            multiline_statement_spans: vec![oxc_span::Span::new(3, 40)].into(),
+            resolved_dynamic_imports: vec![import(
+                "lazy",
+                oxc_span::Span::new(60, 80),
+                oxc_span::Span::default(),
+                FileId(2),
+            )],
+            ..Default::default()
+        },
+        ResolvedModule {
+            file_id: FileId(1),
+            path: PathBuf::from("/project/utils.ts"),
+            ..Default::default()
+        },
+        ResolvedModule {
+            file_id: FileId(2),
+            path: PathBuf::from("/project/lazy.ts"),
+            ..Default::default()
+        },
+    ];
+
+    let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
+    assert_eq!(graph.find_import_span_start(FileId(0), FileId(1)), Some(3));
+    assert_eq!(graph.find_import_span_start(FileId(0), FileId(2)), Some(60));
 }
 
 #[test]
@@ -963,6 +1054,7 @@ fn graph_type_only_package_usage_tracked() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
@@ -976,6 +1068,7 @@ fn graph_type_only_package_usage_tracked() {
                     from_style: false,
                     span: oxc_span::Span::new(15, 30),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
@@ -1020,6 +1113,7 @@ fn graph_default_import_reference() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -1092,6 +1186,7 @@ fn graph_side_effect_import_no_export_reference() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
@@ -1178,6 +1273,7 @@ fn graph_multiple_entry_points() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 10),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(2)),
             }],

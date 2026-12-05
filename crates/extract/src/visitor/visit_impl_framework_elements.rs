@@ -76,6 +76,7 @@ impl<'a> ModuleInfoExtractor {
                 from_style: false,
                 span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             });
             self.has_angular_component_template_url = true;
         }
@@ -89,6 +90,7 @@ impl<'a> ModuleInfoExtractor {
                 from_style: false,
                 span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             });
         }
     }

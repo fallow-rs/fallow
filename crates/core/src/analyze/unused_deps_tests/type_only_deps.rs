@@ -44,8 +44,6 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
-            exports: vec![].into(),
-            re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
                 info: ImportInfo {
                     source: "zod".to_string(),
@@ -56,30 +54,20 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("zod".to_string()),
             }],
-            resolved_dynamic_imports: vec![],
-            resolved_dynamic_patterns: vec![],
-            member_accesses: vec![].into(),
             semantic_facts: std::sync::Arc::default(),
             whole_object_uses: std::sync::Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
-            unused_import_bindings: FxHashSet::default(),
-            type_referenced_import_bindings: vec![],
-            value_referenced_import_bindings: vec![],
-            namespace_object_aliases: vec![],
             exported_factory_returns: std::sync::Arc::default(),
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
-            missing_export_targets: vec![],
+            ..Default::default()
         },
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/other.ts"),
-            exports: vec![].into(),
-            re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
                 info: ImportInfo {
                     source: "zod".to_string(),
@@ -90,24 +78,16 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("zod".to_string()),
             }],
-            resolved_dynamic_imports: vec![],
-            resolved_dynamic_patterns: vec![],
-            member_accesses: vec![].into(),
             semantic_facts: std::sync::Arc::default(),
             whole_object_uses: std::sync::Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
-            unused_import_bindings: FxHashSet::default(),
-            type_referenced_import_bindings: vec![],
-            value_referenced_import_bindings: vec![],
-            namespace_object_aliases: vec![],
             exported_factory_returns: std::sync::Arc::default(),
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
-            missing_export_targets: vec![],
+            ..Default::default()
         },
     ];
 

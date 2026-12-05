@@ -209,6 +209,7 @@ fn build_graph(root: &std::path::Path, file_names: &[&str]) -> ModuleGraph {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         })
         .collect();
 
@@ -264,6 +265,7 @@ fn import(source: &str, imported: ImportedName, local: &str, is_type_only: bool)
         from_style: false,
         span: oxc_span::Span::new(0, 10),
         source_span: oxc_span::Span::new(0, 10),
+        statement_span: oxc_span::Span::default(),
     }
 }
 

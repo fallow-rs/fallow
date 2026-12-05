@@ -1068,12 +1068,11 @@ fn build_css_imports(stripped: &str, is_scss: bool) -> Vec<ImportInfo> {
             from_style: false,
             span: css_source.span,
             source_span: css_source.span,
+            statement_span: oxc_span::Span::default(),
         });
     }
 
-    let has_apply = CSS_APPLY_RE.is_match(stripped);
-    let has_tailwind = CSS_TAILWIND_RE.is_match(stripped);
-    if has_apply || has_tailwind {
+    if CSS_APPLY_RE.is_match(stripped) || CSS_TAILWIND_RE.is_match(stripped) {
         imports.push(ImportInfo {
             source: "tailwindcss".to_string(),
             imported_name: ImportedName::SideEffect,
@@ -1083,6 +1082,7 @@ fn build_css_imports(stripped: &str, is_scss: bool) -> Vec<ImportInfo> {
             from_style: false,
             span: Span::default(),
             source_span: Span::default(),
+            statement_span: oxc_span::Span::default(),
         });
     }
 

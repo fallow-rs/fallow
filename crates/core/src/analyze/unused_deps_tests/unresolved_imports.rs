@@ -11,6 +11,7 @@ fn unresolved_import(specifier: &str) -> ResolvedImport {
             from_style: false,
             span: oxc_span::Span::default(),
             source_span: oxc_span::Span::default(),
+            statement_span: oxc_span::Span::default(),
         },
         target: ResolveResult::Unresolvable(specifier.to_string()),
     }
@@ -33,6 +34,7 @@ fn unresolved_import_detected() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 30),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./missing-file".to_string()),
         }],
@@ -51,6 +53,7 @@ fn unresolved_import_detected() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -101,6 +104,7 @@ fn ignore_unresolved_imports_filters_raw_specifier_globs() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let mut config = test_config(PathBuf::from("/project"));
@@ -165,6 +169,7 @@ fn ignore_unresolved_imports_matches_leading_dot_slash_specifiers() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     // Resolve through the real config pipeline so the leading "./" strip
@@ -247,6 +252,7 @@ fn multi_binding_re_export_reports_one_unresolved_finding_per_specifier() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -502,6 +508,7 @@ fn unresolved_dynamic_import_detected_with_real_location() {
                 from_style: false,
                 span: oxc_span::Span::new(14, 41),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./missing-dynamic".to_string()),
         }],
@@ -519,6 +526,7 @@ fn unresolved_dynamic_import_detected_with_real_location() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -571,6 +579,7 @@ fn unresolved_platform_builtins_not_reported() {
                 from_style: false,
                 span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable((*spec).to_string()),
         })
@@ -597,6 +606,7 @@ fn unresolved_platform_builtins_not_reported() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -641,6 +651,7 @@ fn unresolved_virtual_module_not_reported() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 40),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("virtual:generated-pages".to_string()),
         }],
@@ -659,6 +670,7 @@ fn unresolved_virtual_module_not_reported() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -699,6 +711,7 @@ fn unresolved_import_with_virtual_prefix_not_reported() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 25),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("#imports".to_string()),
         }],
@@ -717,6 +730,7 @@ fn unresolved_import_with_virtual_prefix_not_reported() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -763,6 +777,7 @@ fn unresolved_tanstack_start_virtual_imports_not_reported() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 15),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable(spec.to_string()),
         })
@@ -782,6 +797,7 @@ fn unresolved_tanstack_start_virtual_imports_not_reported() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -826,6 +842,7 @@ fn unresolved_import_suppressed_by_generated_import_pattern() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 40),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./$types".to_string()),
             },
@@ -839,6 +856,7 @@ fn unresolved_import_suppressed_by_generated_import_pattern() {
                     from_style: false,
                     span: oxc_span::Span::new(50, 90),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./$types.js".to_string()),
             },
@@ -852,6 +870,7 @@ fn unresolved_import_suppressed_by_generated_import_pattern() {
                     from_style: false,
                     span: oxc_span::Span::new(100, 140),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./$types.ts".to_string()),
             },
@@ -871,6 +890,7 @@ fn unresolved_import_suppressed_by_generated_import_pattern() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -912,6 +932,7 @@ fn unresolved_import_suppressed_by_generated_type_import_prefix() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 45),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./+types/root".to_string()),
             },
@@ -925,6 +946,7 @@ fn unresolved_import_suppressed_by_generated_type_import_prefix() {
                     from_style: false,
                     span: oxc_span::Span::new(50, 100),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./+types/runtime".to_string()),
             },
@@ -938,6 +960,7 @@ fn unresolved_import_suppressed_by_generated_type_import_prefix() {
                     from_style: false,
                     span: oxc_span::Span::new(105, 150),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::Unresolvable("./not-types/root".to_string()),
             },
@@ -957,6 +980,7 @@ fn unresolved_import_suppressed_by_generated_type_import_prefix() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1003,6 +1027,7 @@ fn generated_type_import_prefix_is_plugin_gated() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 45),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./+types/root".to_string()),
         }],
@@ -1021,6 +1046,7 @@ fn generated_type_import_prefix_is_plugin_gated() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1059,6 +1085,7 @@ fn unresolved_import_suppressed_by_inline_comment() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./broken".to_string()),
         }],
@@ -1077,6 +1104,7 @@ fn unresolved_import_suppressed_by_inline_comment() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1125,6 +1153,7 @@ fn unresolved_dynamic_import_suppressed_by_inline_comment() {
                 from_style: false,
                 span: oxc_span::Span::new(14, 40),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./broken-dynamic".to_string()),
         }],
@@ -1142,6 +1171,7 @@ fn unresolved_dynamic_import_suppressed_by_inline_comment() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1191,6 +1221,7 @@ fn unresolved_import_file_level_suppression() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 25),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./nonexistent".to_string()),
         }],
@@ -1209,6 +1240,7 @@ fn unresolved_import_file_level_suppression() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1257,6 +1289,7 @@ fn resolved_import_not_reported_as_unresolved() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
@@ -1270,6 +1303,7 @@ fn resolved_import_not_reported_as_unresolved() {
                     from_style: false,
                     span: oxc_span::Span::new(25, 50),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(FileId(1)),
             },
@@ -1289,6 +1323,7 @@ fn resolved_import_not_reported_as_unresolved() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1353,6 +1388,7 @@ fn unresolved_import_not_suppressed_by_wrong_kind() {
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::Unresolvable("./broken".to_string()),
         }],
@@ -1371,6 +1407,7 @@ fn unresolved_import_not_suppressed_by_wrong_kind() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let config = test_config(PathBuf::from("/project"));
@@ -1462,6 +1499,7 @@ fn module_with_unresolved(path: PathBuf, specifiers: &[&str]) -> ResolvedModule 
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }
 }
 

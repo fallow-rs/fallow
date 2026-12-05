@@ -56,6 +56,7 @@ pub fn extract_graphql_imports(source: &str) -> Vec<ImportInfo> {
                 .get(0)
                 .map_or_else(Span::default, |m| span_from_usize(m.start(), m.end())),
             source_span: span_from_usize(source_match.start(), source_match.end()),
+            statement_span: oxc_span::Span::default(),
         });
     }
 

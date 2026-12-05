@@ -118,6 +118,7 @@ impl<'a> ModuleInfoExtractor {
             from_style: false,
             span: decl.span,
             source_span: decl.source.span,
+            statement_span: decl.span,
         });
     }
 
@@ -160,6 +161,7 @@ impl<'a> ModuleInfoExtractor {
             from_style: false,
             span: s.span,
             source_span,
+            statement_span: Span::default(),
         });
     }
 
@@ -189,6 +191,7 @@ impl<'a> ModuleInfoExtractor {
             from_style: false,
             span: s.span,
             source_span,
+            statement_span: Span::default(),
         });
     }
 
@@ -230,6 +233,7 @@ impl<'a> ModuleInfoExtractor {
             from_style: false,
             span: s.span,
             source_span,
+            statement_span: Span::default(),
         });
     }
 

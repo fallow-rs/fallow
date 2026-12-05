@@ -82,6 +82,7 @@ fn re_export_edges(ctx: &ResolveContext<'_>, module: &ResolvedModule) -> Vec<Res
                     from_style: false,
                     span: oxc_span::Span::default(),
                     source_span: re_export.info.source_span,
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::InternalModule(other),
             });

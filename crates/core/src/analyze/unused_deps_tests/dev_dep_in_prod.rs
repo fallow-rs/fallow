@@ -31,6 +31,7 @@ fn graph_with_import_from(
                 from_style: false,
                 span: oxc_span::Span::new(0, 20),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::NpmPackage(package.to_string()),
         }],
@@ -49,6 +50,7 @@ fn graph_with_import_from(
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
     (graph, resolved_modules)
@@ -268,6 +270,7 @@ fn dev_dep_not_flagged_when_importing_file_is_unreachable() {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::default(),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: ResolveResult::NpmPackage("enquirer".to_string()),
             }],
@@ -286,6 +289,7 @@ fn dev_dep_not_flagged_when_importing_file_is_unreachable() {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         }];
         let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
         (graph, resolved_modules)

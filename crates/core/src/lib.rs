@@ -2744,13 +2744,13 @@ mod tests {
                     from_style: false,
                     span: oxc_span::Span::new(0, 20),
                     source_span: oxc_span::Span::new(8, 20),
+                    statement_span: oxc_span::Span::default(),
                 },
                 target: crate::resolve::ResolveResult::CommonJsInternalModule(FileId(1)),
             }],
             ..crate::resolve::ResolvedModule::default()
         }];
         let mut graph = crate::graph::ModuleGraph::build(&[], &[], &[]);
-
         credit_workspace_package_usage(&mut graph, &resolved, &[workspace]);
 
         assert_eq!(

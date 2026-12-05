@@ -259,6 +259,7 @@ pub(super) fn synthesize_platform_family_edges(
                         from_style: false,
                         span: oxc_span::Span::default(),
                         source_span: oxc_span::Span::default(),
+                        statement_span: oxc_span::Span::default(),
                     },
                     target: ResolveResult::InternalModule(*sibling),
                 });
@@ -575,6 +576,7 @@ mod tests {
                 from_style: false,
                 span: oxc_span::Span::default(),
                 source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
             },
             target: ResolveResult::InternalModule(FileId(0)),
         };

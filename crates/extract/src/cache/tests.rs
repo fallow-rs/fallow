@@ -589,6 +589,7 @@ fn module_to_cached_roundtrip_imports() {
                 from_style: false,
                 span: Span::new(0, 10),
                 source_span: Span::new(5, 10),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "react".to_string(),
@@ -599,6 +600,7 @@ fn module_to_cached_roundtrip_imports() {
                 from_style: false,
                 span: Span::new(15, 30),
                 source_span: Span::new(20, 30),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "./all".to_string(),
@@ -609,6 +611,7 @@ fn module_to_cached_roundtrip_imports() {
                 from_style: false,
                 span: Span::new(35, 50),
                 source_span: Span::new(40, 50),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "./styles.css".to_string(),
@@ -619,6 +622,7 @@ fn module_to_cached_roundtrip_imports() {
                 from_style: false,
                 span: Span::new(55, 70),
                 source_span: Span::new(60, 70),
+                statement_span: oxc_span::Span::default(),
             },
         ],
         content_hash: 789,
@@ -1046,6 +1050,7 @@ fn module_to_cached_roundtrip_type_only_import() {
                 from_style: false,
                 span: Span::new(0, 10),
                 source_span: Span::new(5, 10),
+                statement_span: oxc_span::Span::default(),
             },
             ImportInfo {
                 source: "./impl".to_string(),
@@ -1056,6 +1061,7 @@ fn module_to_cached_roundtrip_type_only_import() {
                 from_style: false,
                 span: Span::new(20, 40),
                 source_span: Span::new(30, 40),
+                statement_span: oxc_span::Span::default(),
             },
         ],
         ..ModuleInfo::empty(FileId(0))
@@ -1540,6 +1546,7 @@ fn module_to_cached_roundtrip_source_span() {
             from_style: false,
             span: Span::new(0, 30),
             source_span: Span::new(25, 33),
+            statement_span: oxc_span::Span::default(),
         }],
         ..ModuleInfo::empty(FileId(0))
     };
