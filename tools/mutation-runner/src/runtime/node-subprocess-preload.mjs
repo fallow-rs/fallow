@@ -2,20 +2,24 @@ import { reportChildHitsAtExit } from "./child-coverage.mjs";
 import { installFallowMutation } from "./global.mjs";
 import { serveOverlay } from "./overlay-hook.mjs";
 
-// The node:test preload and the Vitest setup file add `--import` of this file
-// to NODE_OPTIONS, so each Node process that a test starts loads it. The URL
-// carries the overlay path and the active mutant, because the test
-// environment has no Fallow variable. In a dry run, the URL also carries the
-// token of the test that started this process, and this process gives its
-// hits to that test at exit (see `child-coverage.mjs`). This process runs no
-// test, so each hit is a module-scope hit of the runtime, and all of them
-// belong to the test.
-const params = new URL(import.meta.url).searchParams;
+// The node:test preload and the Vitest setup file add the subprocess preload
+// to NODE_OPTIONS (see `subprocess-options.mjs`), so each Node process that a
+// test starts loads this file. The overlay path and the active mutant come
+// from a global that a `--require` start file sets, or from the query of the
+// `--import` URL of this file, because the test environment has no Fallow
+// variable. This file removes the global.
+// In a dry run, the values also hold the token of the test that started this
+// process, and this process gives its hits to that test at exit (see
+// `child-coverage.mjs`). This process runs no test, so each hit is a
+// module-scope hit of the runtime, and all of them belong to the test.
+const PARAMS = Symbol.for("fallow.mutation.subprocessParams");
+const params = globalThis[PARAMS] ?? Object.fromEntries(new URL(import.meta.url).searchParams);
+delete globalThis[PARAMS];
 const mutation = installFallowMutation();
-mutation.setActive(params.get("active"));
-const overlayPath = params.get("overlay");
+mutation.setActive(params.active ?? null);
+const overlayPath = params.overlay ?? null;
 const loaded = serveOverlay(overlayPath);
-reportChildHitsAtExit(overlayPath, params.get("test"), () => {
+reportChildHitsAtExit(overlayPath, params.test ?? null, () => {
   const { hits, staticHits } = mutation.finishTest();
   return { hits: [...new Set([...hits, ...staticHits])], loaded: [...loaded] };
 });

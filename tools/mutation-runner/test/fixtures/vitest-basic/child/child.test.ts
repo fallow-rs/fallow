@@ -21,6 +21,7 @@ test("adds in a Node child process", () => {
 });
 
 test("keeps one subprocess preload in NODE_OPTIONS", () => {
-  const preloads = (process.env.NODE_OPTIONS ?? "").match(/node-subprocess-preload\.mjs/gu) ?? [];
+  const preloads =
+    (process.env.NODE_OPTIONS ?? "").match(/fallow-subprocess-[0-9a-f]{16}\.cjs/gu) ?? [];
   expect(preloads).toHaveLength(1);
 });
