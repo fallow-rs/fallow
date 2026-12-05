@@ -17,6 +17,7 @@ use crate::report;
 mod impact;
 mod orientation;
 mod output;
+pub mod report_probes;
 mod shared_parse;
 
 pub use orientation::print_entry_point_summary;
@@ -255,6 +256,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         return code;
     }
     let start = Instant::now();
+    let _probes = report_probes::begin(&report_probe_request(opts));
     let mut check_result: Option<CheckResult> = None;
     let mut dupes_result: Option<DupesResult> = None;
     let mut health_result: Option<HealthResult> = None;
@@ -318,6 +320,21 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         health_result.as_ref(),
         total_elapsed,
     )
+}
+
+/// The repository facts that the report of this run reads.
+fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::ProbeRequest<'a> {
+    let duplicates_off = crate::cli_production::run_plan(opts.run)
+        .duplication
+        .off_by(ConfigKey::DuplicatesEnabled);
+    report_probes::ProbeRequest {
+        root: opts.root,
+        next_steps: matches!(opts.output, OutputFormat::Json)
+            && crate::report::suggestions::suggestions_enabled(),
+        head: opts.run_check
+            && opts.run_health
+            && impact::is_whole_project_run(opts, duplicates_off),
+    }
 }
 
 /// Refuse `--format badge` before the analysis when the run includes the
