@@ -241,6 +241,13 @@ fn push_baseline(args: &mut Vec<String>, baseline: Option<&str>, save_baseline: 
     push_str_flag(args, "--save-baseline", save_baseline);
 }
 
+/// Push `--no-baseline` when the call turns the config baselines off.
+fn push_no_baseline(args: &mut Vec<String>, no_baseline: Option<bool>) {
+    if no_baseline == Some(true) {
+        args.push("--no-baseline".to_string());
+    }
+}
+
 /// Push regression comparison flags.
 fn push_regression(
     args: &mut Vec<String>,

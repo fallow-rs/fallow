@@ -293,7 +293,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         return code;
     }
     if let Some(result) = health_result.as_mut() {
-        crate::health::note_unrecognised_health_baseline(
+        crate::health::annotate_loaded_health_baseline(
             result,
             opts.health_baseline,
             "--health-baseline",

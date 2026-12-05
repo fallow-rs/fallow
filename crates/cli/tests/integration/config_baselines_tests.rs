@@ -8,7 +8,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
 use tempfile::TempDir;
 
 fn project(config: &str) -> TempDir {
@@ -200,4 +200,69 @@ fn baselines_prune_reads_the_baselines_section() {
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_json(&output);
     assert_eq!(json["files"][0]["path"], "dead-code.json", "{json}");
+}
+
+#[test]
+fn baseline_staleness_names_the_source_of_the_baseline_path() {
+    let dir = project(
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","dupes":"dupes.json"}}"#,
+    );
+    save(&dir, "dead-code", "dead-code.json");
+    save(&dir, "health", "health.json");
+    save(&dir, "dupes", "dupes.json");
+
+    let json = parse_json(&run(&dir, &["dead-code"]));
+    assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
+    let json = parse_json(&run(&dir, &["health"]));
+    assert_eq!(
+        json["summary"]["baseline_staleness"]["source"], "config",
+        "{json}"
+    );
+    let json = parse_json(&run(&dir, &["dupes"]));
+    assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
+
+    let json = parse_json(&run(&dir, &[]));
+    assert_eq!(
+        json["check"]["baseline_staleness"]["source"], "config",
+        "{json}"
+    );
+    assert_eq!(
+        json["dupes"]["baseline_staleness"]["source"], "config",
+        "{json}"
+    );
+    assert_eq!(
+        json["health"]["summary"]["baseline_staleness"]["source"], "config",
+        "{json}"
+    );
+
+    let flag = dir.path().join("dead-code.json");
+    let flag = flag.to_str().expect("UTF-8 path");
+    let json = parse_json(&run(&dir, &["dead-code", "--baseline", flag]));
+    assert_eq!(json["baseline_staleness"]["source"], "flag", "{json}");
+}
+
+#[test]
+fn audit_names_the_config_section_of_each_baseline() {
+    let dir = project(
+        r#"{"baselines":{"health":"health.json"},"audit":{"deadCodeBaseline":"dead-code.json"}}"#,
+    );
+    git(dir.path(), &["init", "-b", "main"]);
+    commit_all(dir.path(), "initial");
+    save(&dir, "dead-code", "dead-code.json");
+    save(&dir, "health", "health.json");
+    std::fs::write(
+        dir.path().join("src/lib.js"),
+        "export const used = 1;\nexport const unused = 3;\n",
+    )
+    .expect("change lib");
+
+    let json = parse_json(&run(&dir, &["audit", "--base", "main"]));
+    assert_eq!(
+        json["dead_code"]["baseline_staleness"]["source"], "audit_config",
+        "{json}"
+    );
+    assert_eq!(
+        json["complexity"]["summary"]["baseline_staleness"]["source"], "config",
+        "{json}"
+    );
 }

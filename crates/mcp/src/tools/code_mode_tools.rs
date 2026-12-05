@@ -674,6 +674,9 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
     if params.show_cascade == Some(true) {
         args.push("--show-cascade".to_string());
     }
+    if params.no_baseline == Some(true) {
+        args.push("--no-baseline".to_string());
+    }
     push_combined_duplication_args(&mut args, params);
     if params.score == Some(true) {
         args.push("--score".to_string());
@@ -1105,6 +1108,18 @@ mod tests {
         }
         let args = build_combined_args(&CombinedParams::default());
         assert!(!args.iter().any(|arg| arg.contains("ignore-symlinks")));
+    }
+
+    #[test]
+    fn combined_args_forward_no_baseline() {
+        let args = build_combined_args(&CombinedParams {
+            no_baseline: Some(true),
+            ..CombinedParams::default()
+        });
+        assert!(args.contains(&"--no-baseline".to_string()), "{args:?}");
+
+        let args = build_combined_args(&CombinedParams::default());
+        assert!(!args.contains(&"--no-baseline".to_string()), "{args:?}");
     }
 
     #[test]

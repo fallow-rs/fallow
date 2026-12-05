@@ -344,6 +344,7 @@ mod tests {
                 saved_by: None,
                 format: None,
                 scope_reasons: BaselineScopeReasons::empty(),
+                source: None,
             };
             let envelope = serde_json::json!({ "baseline_staleness": typed });
 

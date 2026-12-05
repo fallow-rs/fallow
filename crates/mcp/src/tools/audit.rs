@@ -204,6 +204,7 @@ fn push_audit_baseline_flags(args: &mut Vec<String>, params: &AuditParams) {
         params.health_baseline_mode.map(|mode| mode.as_cli()),
     );
     push_str_flag(args, "--dupes-baseline", params.dupes_baseline.as_deref());
+    super::push_no_baseline(args, params.no_baseline);
 }
 
 /// Push the coverage, entry-export, and runtime-coverage flags for `audit`.

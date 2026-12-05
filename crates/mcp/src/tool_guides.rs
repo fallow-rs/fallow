@@ -45,6 +45,12 @@ const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
     detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `issue_types` set, a `file` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
 };
 
+const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
+    topic: "config_baselines",
+    summary: "How the `baselines` config section hides findings by default.",
+    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.deadCode`, `baselines.health` or `baselines.dupes`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `check_health`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `dupes_baseline` on `audit`) wins over the config key, with `source` set to `flag`. A call with `save_baseline` does not read the config key of the baseline that it saves. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
+};
+
 const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "top",
@@ -145,6 +151,7 @@ A baselined run also carries `baseline_staleness`. Read `gate_trips` for the `--
 
 The MCP server converts the CLI's exit 1 into a successful result so the findings reach you. Read `gate_outcomes` and `baseline_staleness` for the verdict. Every entry that reported `fail` or `warn`, and a baseline that matched less than it was saved with, is also restated as a plain sentence in the result's root `warnings` array.",
     },
+    CONFIG_BASELINES_SECTION,
     OUTPUT_LIMIT_SECTION,
 ];
 
@@ -184,6 +191,7 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         summary: "How to dispatch the follow-up commands a response suggests.",
         detail: r"Responses also include a top-level `next_steps[]` array of read-only follow-up commands (`{id, command, reason}`) computed from the findings. The stable `id` (e.g. `trace-unused-export`, `trace-clone`, `complexity-breakdown`) maps to a sibling tool or `code_execute` host call (`traceExport`, `traceClone`, `checkHealth({complexity_breakdown:true})`), so dispatch on `id` rather than running the CLI `command` string verbatim.",
     },
+    CONFIG_BASELINES_SECTION,
     OUTPUT_LIMIT_SECTION,
 ];
 
@@ -328,7 +336,7 @@ When the config sets `health.thresholdOverrides`, audit complexity findings use 
     ToolGuideSection {
         topic: "baselines",
         summary: "How saved baselines keep old issues out of the verdict.",
-        detail: r"Set dead_code_baseline, health_baseline, and dupes_baseline to the baseline files that `fallow dead-code|health|dupes --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `baselines.deadCode`, `baselines.health`, and `baselines.dupes` config keys apply, then the older `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` keys, as in `fallow audit`. A parameter wins over the config key.
+        detail: r"Set dead_code_baseline, health_baseline, and dupes_baseline to the baseline files that `fallow dead-code|health|dupes --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `baselines.deadCode`, `baselines.health`, and `baselines.dupes` config keys apply, then the older `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` keys, as in `fallow audit`. A parameter wins over the config key. `baseline_staleness.source` in each section says which one applied: `flag`, `config` or `audit_config`. Set `no_baseline: true` to ignore every config key for one call.
 
 Set include_entry_exports=true to also report unused exports in entry files. This finds typos in framework exports, such as `meatdata` for `metadata`. The flag ORs with the `includeEntryExports` config value. explain_skipped only changes the human-format note about skipped default ignores; MCP JSON responses do not change.",
     },
@@ -346,6 +354,7 @@ For PR review, `runtime_coverage.verdict` puts `hot-path-touched` before `cold-c
 
 Dependency-level findings (unused, misplaced, type-only, or test-only dependencies, overrides, and catalog entries) are in audit scope only when the changed set holds the package manifest that declares them, workspace manifests included. Unlisted dependencies follow imports. Use `analyze` to see every dependency finding.",
     },
+    CONFIG_BASELINES_SECTION,
     OUTPUT_LIMIT_SECTION,
 ];
 

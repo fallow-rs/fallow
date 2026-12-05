@@ -6,6 +6,7 @@
 //! keys, so a config that sets only them keeps its meaning there.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use fallow_config::{AuditConfig, BaselinesConfig};
 use fallow_engine::baseline::BaselineKind;
@@ -33,12 +34,37 @@ pub struct BaselineConfigKeys<'a> {
     pub audit: Option<&'a AuditConfig>,
 }
 
-/// Where the baseline path of a run came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BaselineSource {
-    Flag,
-    Config,
-    AuditConfig,
+pub use fallow_output::BaselineSource;
+
+/// The source of each baseline that this run loads, by [`BaselineKind`].
+///
+/// The CLI runs one command per process. The dispatch records each source
+/// when it picks the baseline, and the envelope builders read it back for
+/// `baseline_staleness.source`, so the source does not pass through every
+/// options struct between the two.
+static LOADED_SOURCES: Mutex<[Option<BaselineSource>; 3]> = Mutex::new([None; 3]);
+
+const fn source_slot(kind: BaselineKind) -> usize {
+    match kind {
+        BaselineKind::DeadCode => 0,
+        BaselineKind::Health => 1,
+        BaselineKind::Dupes => 2,
+    }
+}
+
+/// Record the source of the baseline of `kind` that this run loads.
+pub fn record_source(kind: BaselineKind, source: BaselineSource) {
+    let mut sources = LOADED_SOURCES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    sources[source_slot(kind)] = Some(source);
+}
+
+/// The source that [`record_source`] recorded for `kind`, if any.
+pub fn recorded_source(kind: BaselineKind) -> Option<BaselineSource> {
+    LOADED_SOURCES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)[source_slot(kind)]
 }
 
 /// The baseline file of one analysis.
@@ -311,6 +337,9 @@ impl crate::DispatchContext<'_> {
         for (slot, request) in resolved.iter_mut().zip(requests) {
             *slot = effective_baseline(self.root, request, self.cli.no_baseline, keys)
                 .map_err(|message| crate::error::emit_input_error(&message, self.output))?;
+            if let Some(baseline) = slot {
+                record_source(request.kind, baseline.source);
+            }
         }
         Ok(resolved)
     }

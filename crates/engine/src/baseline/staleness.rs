@@ -99,6 +99,7 @@ impl BaselineStaleness {
             saved_by: None,
             format: None,
             scope_reasons,
+            source: None,
         }
     }
 }

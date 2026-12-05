@@ -603,6 +603,7 @@ mod status_note_tests {
             saved_by: None,
             format: None,
             scope_reasons: BaselineScopeReasons::empty(),
+            source: None,
         }
     }
 

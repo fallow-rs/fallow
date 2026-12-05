@@ -18,7 +18,7 @@ use super::{
         workspace_patterns_from_param,
     },
     fallback_policy::{baseline_requested, filled, grouped_requested},
-    push_baseline, push_global, push_remote_extends, push_scope, push_str_flag,
+    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
     run_tool,
 };
@@ -84,6 +84,7 @@ pub fn build_architecture_args(params: &ArchitectureParams) -> Vec<String> {
         }
     }
     push_baseline(&mut args, params.baseline.as_deref(), None);
+    push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
     for file in params.file.as_deref().unwrap_or_default() {
         if !file.is_empty() {

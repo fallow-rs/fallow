@@ -63,6 +63,7 @@ pub(super) fn resolve_audit_inputs(
             )
             .map(|baseline| {
                 baseline.and_then(|baseline| {
+                    crate::config_baselines::record_source(kind, baseline.source);
                     resolve_audit_baseline_path(root, Some(&baseline.path), None)
                 })
             })

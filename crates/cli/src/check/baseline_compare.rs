@@ -100,5 +100,8 @@ pub(super) fn load_and_compare_baseline(
         saved_by,
         legacy_keys,
         install_state,
+        source: crate::config_baselines::recorded_source(
+            fallow_engine::baseline::BaselineKind::DeadCode,
+        ),
     })
 }
