@@ -27,25 +27,24 @@ pub struct AuditSummary {
     pub dead_code_issues: usize,
     /// Whether any reported dead-code issue has error severity.
     pub dead_code_has_errors: bool,
-    /// True when the effective audit selection skips the dead-code
-    /// sub-analysis (via `--only`, `--skip`, `audit.deadCode = false`, or
-    /// programmatic `AuditOptions`). The dead-code counts are then 0 and do not
-    /// mean a clean result. Still emitted when `changed_files_count` is `0`;
-    /// omitted otherwise.
+    /// True when the audit selection skips the dead-code sub-analysis: by
+    /// `--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The
+    /// dead-code counts are then 0 and do not mean a clean result. A skip
+    /// sets this field also when `changed_files_count` is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dead_code_skipped: bool,
-    /// True when the effective audit selection skips the health sub-analysis
-    /// (via `--only`, `--skip`, `audit.health = false`, or programmatic
-    /// `AuditOptions`). The complexity and styling counts are then 0 and do not
-    /// mean a clean result. Still emitted when `changed_files_count` is `0`;
-    /// omitted otherwise.
+    /// True when the audit selection skips the health sub-analysis: by
+    /// `--only`, `--skip`, `audit.health = false` or `AuditOptions`. The
+    /// complexity and styling counts are then 0 and do not mean a clean
+    /// result. A skip sets this field also when `changed_files_count` is 0.
+    /// Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complexity_skipped: bool,
-    /// True when the effective audit selection skips the duplication
-    /// sub-analysis (via `--only`, `--skip`, `audit.dupes = false`,
-    /// `duplicates.enabled = false`, or programmatic `AuditOptions`). The
-    /// clone-group counts are then 0 and do not mean a clean result. Still
-    /// emitted when `changed_files_count` is `0`; omitted otherwise.
+    /// True when the audit selection skips the duplication sub-analysis: by
+    /// `--only`, `--skip`, `audit.dupes = false`, `duplicates.enabled = false`
+    /// or `AuditOptions`. The clone-group counts are then 0 and do not mean a
+    /// clean result. A skip sets this field also when `changed_files_count`
+    /// is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub duplication_skipped: bool,
     /// Total complexity findings reported for the changed files.
