@@ -25,6 +25,9 @@ fallow-mcp = { version = "3.53.0", path = "../mcp" }
 mimalloc = { workspace = true }
 
 [dev-dependencies]
+# The tests copy the binary with `fallow_api::stub_executable`, which only
+# the `testing` feature exports.
+fallow-api = { workspace = true, features = ["testing"] }
 # The editor parity test reads the JSON of the CLI and the server.
 serde_json = { workspace = true }
 tempfile = { workspace = true }

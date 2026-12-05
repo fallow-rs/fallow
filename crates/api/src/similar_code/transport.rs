@@ -639,7 +639,6 @@ impl ProcessTimeout {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn discovery_only_accepts_a_sibling_file() {
         let temp = tempfile::tempdir().unwrap();

@@ -111,6 +111,9 @@ fn agent_install_resolves_the_multicall_binary_as_mcp_launcher() {
     std::fs::create_dir_all(&bin_dir).expect("create binary directory");
     let source = std::path::Path::new(MULTICALL);
     let multicall = bin_dir.join(source.file_name().expect("multicall file name"));
+    #[cfg(unix)]
+    fallow_api::stub_executable::copy_stub_executable(source, &multicall);
+    #[cfg(not(unix))]
     std::fs::copy(source, &multicall).expect("copy multicall binary");
     let out = Command::new(&multicall)
         .args(["agent", "install", "--dry-run", "--harness", "codex"])

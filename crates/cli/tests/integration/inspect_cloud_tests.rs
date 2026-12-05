@@ -294,7 +294,6 @@ fn inspect_cloud_without_a_key_reports_no_key_and_succeeds() {
 /// on macOS the keychain tool has a fixed path.
 #[cfg(target_os = "linux")]
 fn hanging_keychain(tools: &Path) -> impl FnOnce(&mut Command) {
-    use std::os::unix::fs::PermissionsExt as _;
     let tool = tools.join("secret-tool");
     fallow_engine::stub_executable::write_stub_executable(&tool, "#!/bin/sh\nexec sleep 60\n");
     let path = std::env::join_paths(

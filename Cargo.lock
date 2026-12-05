@@ -1485,6 +1485,7 @@ dependencies = [
 name = "fallow-multicall"
 version = "3.53.0"
 dependencies = [
+ "fallow-api",
  "fallow-cli",
  "fallow-lsp",
  "fallow-mcp",
