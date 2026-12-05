@@ -1068,3 +1068,13 @@ test("no tracked .npmrc holds the pnpm minimum-release-age key", () => {
     assert.doesNotMatch(npmrc, /^minimum-release-age=/mu, `${file}: pnpm 11 ignores this key`);
   }
 });
+
+test("fallow skill routes feedback requests to fallow feedback", () => {
+  const skill = readFileSync("npm/fallow/skills/fallow/SKILL.md", "utf8");
+  const description = skill.match(/^description: (.+)$/mu)?.[1] ?? "";
+  const whenToUse = skill.match(/^## When to Use\n([\s\S]*?)\n## /mu)?.[1] ?? "";
+  assert.ok(description.length <= 1536, `description has ${description.length} characters`);
+  assert.ok(skill.split("\n").length < 500, "SKILL.md must stay short; detail goes to references");
+  assert.match(description, /\bfallow feedback\b/u, "description must route to fallow feedback");
+  assert.match(whenToUse, /`fallow feedback`/u, "When to Use must name `fallow feedback`");
+});
