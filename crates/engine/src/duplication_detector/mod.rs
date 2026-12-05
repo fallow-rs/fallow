@@ -576,19 +576,28 @@ fn duplication_token_cache_entry(
 
     let raw = std::fs::read_to_string(&file.path).ok()?;
     let source = without_byte_order_mark(&raw);
-    let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(source);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
+    let entry = token_cache_entry(source, file_tokens, ctx.normalization);
+    let suppressions = entry.suppressions.clone();
+    Some((entry, suppressions))
+}
+
+/// The token cache entry of `source`: the tokens, their hashes, and the
+/// suppression markers outside string literals.
+fn token_cache_entry(
+    source: &str,
+    file_tokens: tokenize::FileTokens,
+    normalization: fallow_config::ResolvedNormalization,
+) -> TokenCacheEntry {
+    let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
-    let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, ctx.normalization);
-    Some((
-        TokenCacheEntry {
-            hashed_tokens,
-            file_tokens,
-            suppressions: parsed.suppressions.clone(),
-            range_problems: parsed.range_problems,
-        },
-        parsed.suppressions,
-    ))
+    let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, normalization);
+    TokenCacheEntry {
+        hashed_tokens,
+        file_tokens,
+        suppressions: parsed.suppressions,
+        range_problems: parsed.range_problems,
+    }
 }
 
 /// The source without its leading UTF-8 byte order mark.

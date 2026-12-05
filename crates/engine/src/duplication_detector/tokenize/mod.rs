@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
@@ -377,9 +378,47 @@ fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bo
     let parser_source = stripped_glimmer_source.as_deref().unwrap_or(source);
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, parser_source, source_type).parse();
+    tokenize_js_ts_program(
+        &ParsedScript {
+            source,
+            parser_source,
+            source_type,
+            program: &parser_return.program,
+        },
+        strip_types,
+        skip_imports,
+    )
+}
 
+/// The parse of a standard JS/TS file.
+pub(crate) struct ParsedScript<'p, 'a> {
+    /// The source of the file, without its byte order mark.
+    pub source: &'p str,
+    /// The text that the parser read. It differs from `source` only for a
+    /// Glimmer file, whose templates are blanked out.
+    pub parser_source: &'p str,
+    /// The source type of the parse.
+    pub source_type: SourceType,
+    /// The program that the parser built from `parser_source`.
+    pub program: &'p Program<'a>,
+}
+
+/// Tokenize the program of a standard JS/TS file. A file with fewer than 5
+/// tokens and more than 100 bytes gets a JSX parse too, and the parse with
+/// more tokens wins.
+pub(crate) fn tokenize_js_ts_program(
+    parsed: &ParsedScript<'_, '_>,
+    strip_types: bool,
+    skip_imports: bool,
+) -> FileTokens {
+    let ParsedScript {
+        source,
+        parser_source,
+        source_type,
+        program,
+    } = *parsed;
     let mut extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
-    extractor.visit_program(&parser_return.program);
+    extractor.visit_program(program);
 
     if extractor.tokens.len() < 5 && source.len() > 100 && !source_type.is_jsx() {
         let jsx_type = if source_type.is_typescript() {
@@ -387,8 +426,8 @@ fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bo
         } else {
             SourceType::jsx()
         };
-        let allocator2 = Allocator::default();
-        let retry_return = Parser::new(&allocator2, parser_source, jsx_type).parse();
+        let allocator = Allocator::default();
+        let retry_return = Parser::new(&allocator, parser_source, jsx_type).parse();
         let mut retry_extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
         retry_extractor.visit_program(&retry_return.program);
         if retry_extractor.tokens.len() > extractor.tokens.len() {
