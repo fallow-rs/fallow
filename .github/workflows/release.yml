@@ -1743,22 +1743,33 @@ jobs:
     name: SBOM (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
     needs: [release-context]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    # Cargo resolves build dependencies for the host. A crate such as
+    # aws-lc-sys declares a build dependency for cfg(unix) only, so the tree of
+    # a Windows target must come from a Windows host, as its build does.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-apple-darwin
-          - aarch64-apple-darwin
-          - x86_64-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-          - x86_64-unknown-linux-musl
-          - aarch64-unknown-linux-musl
-          - x86_64-pc-windows-msvc
-          - aarch64-pc-windows-msvc
+        include:
+          - target: x86_64-apple-darwin
+            os: ubuntu-26.04
+          - target: aarch64-apple-darwin
+            os: ubuntu-26.04
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-26.04
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
