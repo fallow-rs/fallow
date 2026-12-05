@@ -3,8 +3,6 @@ use crate::check::CheckResult;
 use crate::dupes::DupesResult;
 use crate::health::HealthResult;
 
-use fallow_engine::repo_refs::short_head_sha;
-
 use super::CombinedOptions;
 
 pub(super) fn record_combined_cache_state(
@@ -38,7 +36,10 @@ pub(super) fn record_combined_cache_state(
 ///   read from the shared cache, NOT a `CombinedOptions` field): diff-scoped;
 /// - production mode (global or per-analysis): a different finding denominator
 ///   that must not interleave with default-mode records.
-fn is_whole_project_run(opts: &CombinedOptions<'_>, duplicates_off_in_config: bool) -> bool {
+pub(super) fn is_whole_project_run(
+    opts: &CombinedOptions<'_>,
+    duplicates_off_in_config: bool,
+) -> bool {
     let all_analyses = AuditAnalysisSelection {
         dead_code: opts.run_check,
         health: opts.run_health,
@@ -108,7 +109,7 @@ pub(super) fn record_combined_impact(
     crate::impact::record_combined_run(
         opts.root,
         counts,
-        short_head_sha(opts.root).as_deref(),
+        super::report_probes::short_head(opts.root).as_deref(),
         env!("CARGO_PKG_VERSION"),
         &crate::vital_signs::chrono_timestamp(),
         Some(&attribution),

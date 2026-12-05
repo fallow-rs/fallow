@@ -351,7 +351,7 @@ fn repo_basename(common_or_dir: &Path) -> Option<String> {
 }
 
 #[path = "impact_identity.rs"]
-mod impact_identity;
+pub mod impact_identity;
 #[cfg(test)]
 use impact_identity::identity_paths_from;
 use impact_identity::project_identity;
