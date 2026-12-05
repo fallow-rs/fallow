@@ -347,7 +347,7 @@ mod tests {
             &[],
             |ctx, _, root| {
                 assert_eq!(
-                    super::super::missing_package_export_paths(ctx, "pkg/x"),
+                    super::super::missing_package_export_paths(ctx, "pkg/x", false),
                     Some(vec![root.join("dist/x.mjs")])
                 );
             },

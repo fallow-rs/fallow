@@ -2389,14 +2389,17 @@ fn css_package_subpath_imports_credit_uninstalled_declared_dependencies() {
 fn css_package_subpath_imports_report_missing_subpath_in_installed_package() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
+    let local_inter = root.join("packages/inter");
 
     std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::create_dir_all(local_inter.join("src")).expect("local inter src");
     std::fs::create_dir_all(root.join("node_modules/@fontsource/inter")).expect("installed pkg");
     std::fs::write(
         root.join("package.json"),
         r#"{
             "name": "css-installed-broken-subpath-fixture",
             "private": true,
+            "workspaces": ["packages/*"],
             "main": "src/main.ts",
             "dependencies": {
                 "@fontsource/inter": "5.2.8"
@@ -2404,6 +2407,26 @@ fn css_package_subpath_imports_report_missing_subpath_in_installed_package() {
         }"#,
     )
     .expect("package json");
+    // A local workspace of the same name must not mask a missing subpath inside
+    // an installed external copy in node_modules.
+    std::fs::write(
+        local_inter.join("package.json"),
+        r#"{
+            "name": "@fontsource/inter",
+            "version": "1.0.0",
+            "exports": {
+                "./999-missing.css": {
+                    "style": "./src/999-missing.css"
+                }
+            }
+        }"#,
+    )
+    .expect("local workspace package json");
+    std::fs::write(
+        local_inter.join("src/999-missing.css"),
+        "@font-face { font-family: 'Local'; }\n",
+    )
+    .expect("local 999-missing.css");
     std::fs::write(
         root.join("node_modules/@fontsource/inter/package.json"),
         r#"{"name": "@fontsource/inter", "version": "5.2.8"}"#,
@@ -2433,7 +2456,8 @@ fn css_package_subpath_imports_report_missing_subpath_in_installed_package() {
     assert_eq!(
         unresolved_specs,
         vec!["@fontsource/inter/999-missing.css"],
-        "missing subpath inside an installed CSS package must stay unresolved: {unresolved_specs:?}"
+        "missing subpath inside an installed CSS package must stay unresolved even when a \
+         same-name workspace exists: {unresolved_specs:?}"
     );
 }
 
@@ -2442,10 +2466,14 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
     let ui = root.join("packages/ui");
+    let styles = root.join("packages/styles");
     let web = root.join("packages/web");
 
+    std::fs::create_dir_all(root.join(".git")).expect(".git dir");
     std::fs::create_dir_all(ui.join("src")).expect("ui src");
+    std::fs::create_dir_all(styles.join("src")).expect("styles src");
     std::fs::create_dir_all(web.join("src")).expect("web src");
+    std::fs::write(root.join(".gitignore"), "dist/\n").expect(".gitignore");
     std::fs::write(
         root.join("package.json"),
         r#"{
@@ -2466,17 +2494,39 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
             "exports": {
                 "./tokens.css": {
                     "style": "./src/tokens.css"
+                },
+                "./generated.css": {
+                    "style": "./dist/generated.css"
                 }
             }
         }"#,
     )
     .expect("ui package json");
     std::fs::write(ui.join("src/tokens.css"), ":root { --brand: #111; }\n").expect("tokens.css");
+    // Workspace without an exports map, containing both a same-stem TypeScript
+    // file and an actual stylesheet so `.css` imports must reach the stylesheet
+    // rather than `src/palette.ts` or `src/only-ts.ts`.
     std::fs::write(
-        ui.join("src/unused-tokens.css"),
+        styles.join("package.json"),
+        r#"{
+            "name": "@acme/styles",
+            "version": "1.0.0",
+            "main": "src/palette.ts"
+        }"#,
+    )
+    .expect("styles package json");
+    std::fs::write(
+        styles.join("src/palette.ts"),
+        "export const palette = true;\nexport * from './only-ts';\n",
+    )
+    .expect("palette.ts");
+    std::fs::write(styles.join("src/only-ts.ts"), "export const tsOnly = 1;\n").expect("only-ts");
+    std::fs::write(styles.join("palette.css"), ":root { --accent: #09f; }\n").expect("palette.css");
+    std::fs::write(
+        styles.join("unused-palette.css"),
         ":root { --unused: #999; }\n",
     )
-    .expect("unused-tokens.css");
+    .expect("unused-palette.css");
     std::fs::write(
         web.join("package.json"),
         r#"{
@@ -2484,7 +2534,8 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
             "private": true,
             "main": "src/main.ts",
             "dependencies": {
-                "@acme/ui": "workspace:*"
+                "@acme/ui": "workspace:*",
+                "@acme/styles": "workspace:*"
             }
         }"#,
     )
@@ -2493,7 +2544,10 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
     std::fs::write(
         web.join("src/styles.css"),
         "@import '@acme/ui/tokens.css';\n\
+         @import '@acme/ui/generated.css';\n\
          @import '@acme/ui/missing.css';\n\
+         @import '@acme/styles/palette.css';\n\
+         @import '@acme/styles/only-ts.css';\n\
          @import '@fontsource/jetbrains-mono/400.css';\n",
     )
     .expect("web styles.css");
@@ -2508,9 +2562,9 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
         .collect();
     assert_eq!(
         unresolved_specs,
-        vec!["@acme/ui/missing.css"],
-        "existing workspace and hoisted CSS subpaths should resolve while missing subpath stays \
-         unresolved: {unresolved_specs:?}"
+        vec!["@acme/ui/missing.css", "@acme/styles/only-ts.css"],
+        "missing workspace subpaths and TS-only stems must be unresolved while gitignored style \
+         exports and real stylesheets resolve: {unresolved_specs:?}"
     );
 
     let unused_files: Vec<String> = results
@@ -2527,8 +2581,9 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
         .collect();
     assert_eq!(
         unused_files,
-        vec!["packages/ui/src/unused-tokens.css"],
-        "workspace CSS subpath should mark tokens.css reachable: {unused_files:?}"
+        vec!["packages/styles/unused-palette.css"],
+        "workspace CSS subpath without exports should mark palette.css reachable instead of \
+         binding to src/palette.ts: {unused_files:?}"
     );
 
     let unused_deps: Vec<&str> = results
@@ -2537,7 +2592,9 @@ fn css_workspace_package_subpath_imports_resolve_without_node_modules() {
         .map(|d| d.dep.package_name.as_str())
         .collect();
     assert!(
-        !unused_deps.contains(&"@acme/ui") && !unused_deps.contains(&"@fontsource/jetbrains-mono"),
+        !unused_deps.contains(&"@acme/ui")
+            && !unused_deps.contains(&"@acme/styles")
+            && !unused_deps.contains(&"@fontsource/jetbrains-mono"),
         "workspace and root-declared CSS subpath imports should credit their packages: \
          {unused_deps:?}"
     );

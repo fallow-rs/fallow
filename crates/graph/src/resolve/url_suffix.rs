@@ -65,12 +65,22 @@ pub(super) fn resolve_failed_bare_query_specifier(
     }
 }
 
+/// First `node_modules/<package_name>` directory in an ancestor of `from_file`,
+/// matching the lookup order of Node and the resolver.
+pub(super) fn installed_package_dir(
+    from_file: &Path,
+    package_name: &str,
+) -> Option<std::path::PathBuf> {
+    fallow_types::audit_snapshot::lookup_ancestors(from_file)
+        .skip(1)
+        .map(|dir| dir.join("node_modules").join(package_name))
+        .find(|candidate| candidate.traced_is_dir())
+}
+
 /// True when a `node_modules` directory in an ancestor of `from_file` holds
 /// the package, which is the lookup that Node and the resolver do.
 pub(super) fn is_package_installed(from_file: &Path, package_name: &str) -> bool {
-    fallow_types::audit_snapshot::lookup_ancestors(from_file)
-        .skip(1)
-        .any(|dir| dir.join("node_modules").join(package_name).traced_is_dir())
+    installed_package_dir(from_file, package_name).is_some()
 }
 
 #[cfg(test)]

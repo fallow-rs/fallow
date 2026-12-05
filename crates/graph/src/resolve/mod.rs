@@ -621,22 +621,34 @@ fn collect_missing_export_targets(
     ctx: &ResolveContext<'_>,
     module: &ResolvedModule,
 ) -> Vec<MissingExportTarget> {
-    let mut seen: FxHashSet<&str> = FxHashSet::default();
-    let mut targets: Vec<MissingExportTarget> = module
-        .all_resolved_source_edges()
-        .filter_map(|edge| match edge.target() {
-            ResolveResult::Unresolvable(specifier) => Some(specifier.as_str()),
-            _ => None,
-        })
-        .filter(|specifier| seen.insert(specifier))
-        .filter_map(|specifier| {
+    let file_is_style = specifier::is_style_file(&module.path);
+    let mut style_by_specifier: FxHashMap<&str, bool> = FxHashMap::default();
+    for edge in module.all_resolved_source_edges() {
+        let ResolveResult::Unresolvable(specifier) = edge.target() else {
+            continue;
+        };
+        let from_style = match edge {
+            types::ResolvedSourceEdge::Import(import) => import.info.from_style,
+            types::ResolvedSourceEdge::ReExport(_) => false,
+        };
+        *style_by_specifier
+            .entry(specifier.as_str())
+            .or_insert(false) |= from_style || file_is_style;
+    }
+    let mut targets: Vec<MissingExportTarget> = style_by_specifier
+        .into_iter()
+        .filter_map(|(specifier, style_context)| {
             let aliased = workspace_alias::aliased_specifier(ctx, &module.path, specifier);
-            fallbacks::missing_package_export_paths(ctx, aliased.as_deref().unwrap_or(specifier))
-                .or_else(|| missing_alias_targets(ctx, &module.path, specifier))
-                .map(|paths| MissingExportTarget {
-                    specifier: specifier.to_string(),
-                    paths,
-                })
+            fallbacks::missing_package_export_paths(
+                ctx,
+                aliased.as_deref().unwrap_or(specifier),
+                style_context,
+            )
+            .or_else(|| missing_alias_targets(ctx, &module.path, specifier))
+            .map(|paths| MissingExportTarget {
+                specifier: specifier.to_string(),
+                paths,
+            })
         })
         .collect();
     targets.sort_unstable_by(|left, right| left.specifier.cmp(&right.specifier));

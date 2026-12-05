@@ -667,9 +667,14 @@ pub(super) fn resolve_package_map_target(
     source_subpath: Option<&Path>,
 ) -> Option<FileId> {
     let target_path = package_map_target_path(manifest, target)?;
+    if let Some(file_id) = lookup_internal_file_id(ctx, &target_path) {
+        return Some(file_id);
+    }
+    if super::specifier::is_style_file(&target_path) {
+        return None;
+    }
 
-    lookup_internal_file_id(ctx, &target_path)
-        .or_else(|| try_source_fallback(&target_path, ctx.raw_path_to_id))
+    try_source_fallback(&target_path, ctx.raw_path_to_id)
         .or_else(|| try_source_fallback(&target_path, ctx.path_to_id))
         .or_else(|| {
             try_missing_only_source_fallback(&manifest.root, &target_path, ctx.raw_path_to_id)
@@ -1006,7 +1011,9 @@ fn try_manifest_workspace_resolution(
         };
     }
 
-    if let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath) {
+    if !super::specifier::is_style_file(source_subpath)
+        && let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath)
+    {
         return ManifestWorkspaceResolution::Resolved(ResolveResult::InternalPackageModule {
             file_id,
             package_name: pkg_name.to_string(),
@@ -1052,6 +1059,7 @@ fn export_key(subpath: &str) -> String {
 pub(super) fn missing_package_export_paths(
     ctx: &ResolveContext<'_>,
     specifier: &str,
+    style_context: bool,
 ) -> Option<Vec<PathBuf>> {
     if !is_bare_specifier(specifier) {
         return None;
@@ -1063,8 +1071,9 @@ pub(super) fn missing_package_export_paths(
         .strip_prefix(pkg_name.as_str())
         .and_then(|s| s.strip_prefix('/'))
         .unwrap_or("");
+    let conditions = workspace_export_conditions(ctx.condition_names, style_context);
     let PackageMapTarget::Targets(targets) =
-        package_map_target(exports, &export_key(subpath), ctx.condition_names)
+        package_map_target(exports, &export_key(subpath), &conditions)
     else {
         return None;
     };
@@ -1106,6 +1115,11 @@ fn resolve_workspace_self_reference(
         return None;
     };
     let resolved_path = resolved.path();
+    if super::specifier::is_style_file(Path::new(subpath))
+        && !super::specifier::is_style_file(resolved_path)
+    {
+        return None;
+    }
 
     if let Some(&file_id) = ctx.raw_path_to_id.get(resolved_path) {
         return Some(ResolveResult::InternalPackageModule {
