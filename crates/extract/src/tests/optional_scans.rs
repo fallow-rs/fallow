@@ -43,6 +43,7 @@ fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) 
             flags,
             component_contracts,
             security: true,
+            observer: None,
         },
     )
 }
@@ -193,6 +194,7 @@ fn parse_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
             flags: false,
             component_contracts: false,
             security,
+            observer: None,
         },
     )
 }
@@ -316,6 +318,7 @@ fn walk_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {
             flags: false,
             component_contracts: false,
             security,
+            observer: None,
         },
     )
 }

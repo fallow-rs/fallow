@@ -19,6 +19,7 @@ pub mod normalize;
 mod range_mask;
 #[cfg(test)]
 mod range_tests;
+mod shared_parse;
 mod shingle_filter;
 #[cfg(test)]
 mod stale_marker_tests;
@@ -46,6 +47,7 @@ pub use deepdive::{
 };
 use detect::CloneDetector;
 use normalize::normalize_and_hash_resolved;
+pub use shared_parse::SharedParseTokens;
 use tokenize::{tokenize_file, tokenize_file_cross_language};
 #[cfg(test)]
 pub use types::DetectionMode;
@@ -137,6 +139,7 @@ struct DuplicationTokenizeContext<'a> {
     normalization: fallow_config::ResolvedNormalization,
     strip_types: bool,
     skip_imports: bool,
+    shared_parse: Option<&'a SharedParseTokens>,
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +150,7 @@ struct TokenizeCorpusInput<'a> {
     extra_ignores: Option<&'a IgnoreSet>,
     default_skip_counts: &'a [AtomicUsize],
     cache_root: Option<&'a Path>,
+    shared_parse: Option<&'a SharedParseTokens>,
 }
 
 /// Run duplication detection on the given files.
@@ -193,7 +197,11 @@ fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCo
         )
     });
 
-    let read_started_ns = fallow_types::source_fingerprint::now_ns();
+    let shared_parse = input.shared_parse.filter(|shared| shared.serves(config));
+    let read_started_ns = shared_parse.map_or_else(
+        fallow_types::source_fingerprint::now_ns,
+        SharedParseTokens::read_started_ns,
+    );
     let (file_data, small_files) = tokenize_duplication_files(
         files,
         &DuplicationTokenizeContext {
@@ -206,6 +214,7 @@ fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCo
             normalization,
             strip_types,
             skip_imports,
+            shared_parse,
         },
     );
 
@@ -457,6 +466,19 @@ pub fn detect_duplicates(
     focus_files: Option<&FxHashSet<PathBuf>>,
     cache_root: Option<&Path>,
 ) -> DuplicationAnalysis {
+    detect_duplicates_sharing_parse(root, files, config, focus_files, cache_root, None)
+}
+
+/// [`detect_duplicates`] that takes the tokens of a file from `shared_parse`
+/// when the token cache has no entry for it.
+pub fn detect_duplicates_sharing_parse(
+    root: &Path,
+    files: &[DiscoveredFile],
+    config: &DuplicatesConfig,
+    focus_files: Option<&FxHashSet<PathBuf>>,
+    cache_root: Option<&Path>,
+    shared_parse: Option<&SharedParseTokens>,
+) -> DuplicationAnalysis {
     let _span = tracing::info_span!("find_duplicates").entered();
 
     let extra_ignores = build_ignore_set(config);
@@ -476,6 +498,7 @@ pub fn detect_duplicates(
         extra_ignores: extra_ignores.as_ref(),
         default_skip_counts: &default_skip_counts,
         cache_root,
+        shared_parse,
     });
 
     let (report, ignored_clone_groups) = detect_and_postprocess(root, config, corpus, focus_files);
@@ -524,6 +547,7 @@ fn tokenize_duplication_file(
         .token_cache
         .and_then(|cache| cache.get(&file.path, &metadata, ctx.token_cache_mode));
     let cache_hit = cached_entry.is_some();
+    let cached_entry = cached_entry.or_else(|| ctx.shared_parse?.take(file.id));
     let (mut entry, suppressions) = duplication_token_cache_entry(file, ctx, cached_entry)?;
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {

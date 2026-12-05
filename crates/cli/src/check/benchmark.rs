@@ -68,7 +68,7 @@ pub fn benchmark_dead_code_json(
             output: OutputFormat::Json,
         },
         retain_modules_for_health: false,
-        walked_files: None,
+        handover: crate::check::RunHandover::default(),
         defer_performance: false,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
         explain_skipped: false,

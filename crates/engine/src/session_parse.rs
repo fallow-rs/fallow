@@ -23,6 +23,97 @@ pub(super) fn parse_files_with_config(
     need_complexity: bool,
     cancellation: Option<&AtomicBool>,
 ) -> ParsedModules {
+    parse_files_observed(config, files, need_complexity, cancellation, None)
+}
+
+impl AnalysisSession {
+    /// Run the dead-code analysis, and give the tokens of the duplication
+    /// analysis to `tokens` from the same parse.
+    ///
+    /// `after_parse` runs once after the parse and before the module graph.
+    /// The duplication analysis can run there, so its memory is free again
+    /// before the graph needs memory. A session that has a kept or a warm
+    /// parse uses that parse and gives no tokens, and the duplication
+    /// analysis then tokenizes the files itself. The session does not keep
+    /// the modules of this parse for a later call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing or analysis fails.
+    pub fn analyze_dead_code_sharing_parse(
+        &self,
+        need_complexity: bool,
+        retain_graph: bool,
+        tokens: &crate::duplicates::SharedParseTokens,
+        after_parse: &mut dyn FnMut(),
+    ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
+        self.ensure_not_cancelled("parsing")?;
+        let cancellation = self.cancellation.as_deref();
+        let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
+        let (parsed, prelude) = run_beside(parse, || {
+            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
+        });
+        let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
+        self.ensure_not_cancelled("the dead-code pipeline")?;
+        after_parse();
+        run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            config: &self.config,
+            discovery: &self.discovery,
+            prelude: Some(prelude),
+            modules,
+            metrics,
+            collect_usages: true,
+            graph: retain_graph.into(),
+            retain_modules: need_complexity,
+            retain_files: need_complexity,
+            cancellation,
+        })
+    }
+
+    fn parse_modules_sharing_parse(
+        &self,
+        need_complexity: bool,
+        cancellation: Option<&AtomicBool>,
+        tokens: &crate::duplicates::SharedParseTokens,
+    ) -> SharedParsedModules {
+        let kept = self
+            .parsed_cache
+            .lock()
+            .map_or(true, |cache| cache.is_some());
+        if kept || self.warm_parse.is_some() {
+            return self.parse_modules(need_complexity, cancellation);
+        }
+        let ParsedModules {
+            modules, metrics, ..
+        } = parse_files_observed(
+            &self.config,
+            self.files(),
+            need_complexity,
+            cancellation,
+            Some(tokens.observer()),
+        );
+        self.parse_counts.record(SessionParseCounts {
+            modules_parsed: metrics.cache_misses,
+            disk_cache_hits: metrics.cache_hits,
+            modules_reused: 0,
+        });
+        if !token_is_set(cancellation) {
+            self.disk_cache_stale.store(false, Ordering::SeqCst);
+        }
+        SharedParsedModules {
+            modules: modules.into(),
+            metrics,
+        }
+    }
+}
+
+fn parse_files_observed(
+    config: &ResolvedConfig,
+    files: &[DiscoveredFile],
+    need_complexity: bool,
+    cancellation: Option<&AtomicBool>,
+    observer: Option<&dyn fallow_extract::ProgramObserver>,
+) -> ParsedModules {
     let parse_start = Instant::now();
     let cache_max_size_bytes = crate::project_config::resolve_cache_max_size_bytes(config);
     let mut cache_rejection = None;
@@ -49,13 +140,16 @@ pub(super) fn parse_files_with_config(
         }
     };
     let read_started_ns = now_ns();
-    let parse_result = crate::source::parse_all_files(
+    let parse_result = fallow_extract::parse_all_files_observed(
         files,
         cache.as_ref(),
-        parse_needs(config, need_complexity),
-        cancellation,
-        &config.flags.patterns(),
-        config.extraction_mode,
+        &fallow_extract::ParseRequest {
+            needs: parse_needs(config, need_complexity),
+            cancellation,
+            flag_patterns: &config.flags.patterns(),
+            mode: config.extraction_mode,
+            observer,
+        },
     );
     record_source_diagnostics(
         config,

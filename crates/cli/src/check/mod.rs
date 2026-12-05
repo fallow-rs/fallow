@@ -255,6 +255,27 @@ pub const ARCHITECTURE_HINT: &str = "Tip: run `fallow architecture` for import c
 /// A file walk that one analysis of a run hands to the next analysis.
 pub type WalkedFilesSlot = std::sync::Mutex<Option<fallow_engine::resolved_run::WalkedFiles>>;
 
+/// What another analysis of a combined run hands to the dead-code analysis.
+#[derive(Clone, Copy, Default)]
+pub struct RunHandover<'a> {
+    /// A file walk that an earlier analysis of the run made. The session of
+    /// this analysis takes it over in place of a second walk. `None`, or an
+    /// empty slot, walks the files.
+    pub walked_files: Option<&'a WalkedFilesSlot>,
+    /// A duplication pass that runs on the parse of this analysis. Only an
+    /// analysis that keeps its modules for health runs it.
+    pub dupes_on_parse: Option<&'a dyn DupesOnSharedParse>,
+}
+
+/// A duplication pass that uses the parse of the dead-code pass.
+pub trait DupesOnSharedParse: Sync {
+    /// The store that the parse gives the duplication tokens to.
+    fn tokens(&self) -> &fallow_engine::duplicates::SharedParseTokens;
+    /// Run the duplication pass. The dead-code pass calls this at most once,
+    /// after its parse and before its module graph.
+    fn run(&self);
+}
+
 pub struct CheckOptions<'a> {
     pub root: &'a std::path::Path,
     pub config_path: &'a Option<std::path::PathBuf>,
@@ -286,10 +307,8 @@ pub struct CheckOptions<'a> {
     pub sarif_file: Option<&'a std::path::Path>,
     /// The dead-code analysis of the resolved run.
     pub run: fallow_engine::resolved_run::Runnable<'a>,
-    /// A file walk that an earlier analysis of the run made. The session of
-    /// this analysis takes it over in place of a second walk. `None`, or an
-    /// empty slot, walks the files.
-    pub walked_files: Option<&'a WalkedFilesSlot>,
+    /// What another analysis of the run hands to this analysis.
+    pub handover: RunHandover<'a>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
     pub group_by: Option<crate::GroupBy>,
@@ -568,6 +587,7 @@ fn run_check_analysis(
     // The command settings of a resolved run must leave its decided fields as
     // the resolver set them.
     let walked = opts
+        .handover
         .walked_files
         .and_then(|slot| slot.lock().ok().and_then(|mut walked| walked.take()));
     let session = match walked {
@@ -596,10 +616,16 @@ fn run_check_analysis(
         // Health reads the modules only, so it shares the parsed modules of
         // the session. An owned copy holds every module twice until the
         // session drops.
-        session
-            .analyze_dead_code_with_shared_artifacts(true, true)
-            .map(|output| check_data_from_shared_artifacts(output, &session))
-            .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
+        match opts.handover.dupes_on_parse {
+            Some(dupes) => {
+                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &mut || {
+                    dupes.run();
+                })
+            }
+            None => session.analyze_dead_code_with_shared_artifacts(true, true),
+        }
+        .map(|output| check_data_from_shared_artifacts(output, &session))
+        .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
     } else if opts.include_dupes {
         session
             .analyze_dead_code_retaining_files(false, opts.trace_opts.any_active())

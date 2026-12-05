@@ -365,13 +365,26 @@ fn merge_sections(mut sections: Vec<TokenSection>) -> MergedSections {
     )
 }
 
-/// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
-fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
-    let source_type = match path.extension().and_then(|ext| ext.to_str()) {
+/// The source type of the parse of `path` when [`tokenize_file`] tokenizes
+/// it as a standard JS/TS file, or `None` for a markup or style file.
+pub(crate) fn standard_script_source_type(path: &Path) -> Option<SourceType> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let markup_or_style = fallow_extract::is_sfc_file(path)
+        || matches!(ext, "astro" | "mdx" | "css" | "scss" | "sass" | "less");
+    (!markup_or_style).then(|| js_ts_source_type(path))
+}
+
+fn js_ts_source_type(path: &Path) -> SourceType {
+    match path.extension().and_then(|ext| ext.to_str()) {
         Some("gts") => SourceType::ts(),
         Some("gjs") => SourceType::mjs(),
         _ => SourceType::from_path(path).unwrap_or_default(),
-    };
+    }
+}
+
+/// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
+fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
+    let source_type = js_ts_source_type(path);
     let stripped_glimmer_source = fallow_extract::is_glimmer_file(path)
         .then(|| fallow_extract::strip_glimmer_templates(source))
         .flatten();
