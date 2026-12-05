@@ -205,3 +205,98 @@ fn a_selection_without_any_domain_is_an_error() {
     let err = run_audit(&options).expect_err("nothing to run");
     assert_eq!(err.code.as_deref(), Some("FALLOW_AUDIT_NO_ANALYSIS"));
 }
+
+const SKIP_FLAGS: [&str; 3] = [
+    "dead_code_skipped",
+    "complexity_skipped",
+    "duplication_skipped",
+];
+
+/// Audit the head commit against itself: a change set with no file.
+fn audit_empty(root: &Path, selection: AuditOptions) -> Value {
+    let options = AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD".to_string()),
+        css: Some(false),
+        ..selection
+    };
+    run_audit(&options)
+        .and_then(serialize_audit_programmatic_json)
+        .expect("run the programmatic audit")
+}
+
+/// Check an empty audit: no analysis section, and exactly the `skipped`
+/// flag in `summary`.
+fn assert_empty_audit(report: &Value, skipped: Option<&str>) {
+    assert_eq!(report["changed_files_count"], 0, "{report:#}");
+    assert_eq!(report["verdict"], "pass", "{report:#}");
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(report.get(section).is_none(), "`{section}`: {report:#}");
+    }
+    for flag in SKIP_FLAGS {
+        let expected = (Some(flag) == skipped).then_some(&Value::Bool(true));
+        assert_eq!(
+            report["summary"].get(flag),
+            expected,
+            "`{flag}`: {report:#}"
+        );
+    }
+}
+
+/// An empty change set runs no analysis, so the JSON omits every section.
+/// A skip still sets its `summary.*_skipped` flag, from an option or from
+/// the config, and no other flag.
+#[test]
+fn empty_diff_omits_all_analysis_sections_and_keeps_skip_flags() {
+    let dir = repository("{}");
+    let root = dir.path().join("project");
+    assert_empty_audit(&audit_empty(&root, AuditOptions::default()), None);
+
+    let off = Some(false);
+    let by_option = [
+        (
+            "dead_code_skipped",
+            AuditOptions {
+                dead_code: off,
+                ..AuditOptions::default()
+            },
+        ),
+        (
+            "complexity_skipped",
+            AuditOptions {
+                health: off,
+                ..AuditOptions::default()
+            },
+        ),
+        (
+            "duplication_skipped",
+            AuditOptions {
+                duplication: off,
+                ..AuditOptions::default()
+            },
+        ),
+    ];
+    for (flag, selection) in by_option {
+        assert_empty_audit(&audit_empty(&root, selection), Some(flag));
+    }
+
+    // `repository` puts its argument after `"audit": `.
+    let by_config = [
+        ("dead_code_skipped", r#"{"deadCode": false}"#),
+        ("complexity_skipped", r#"{"health": false}"#),
+        ("duplication_skipped", r#"{"dupes": false}"#),
+        (
+            "duplication_skipped",
+            r#"{}, "duplicates": {"enabled": false}"#,
+        ),
+    ];
+    for (flag, audit) in by_config {
+        let dir = repository(audit);
+        let report = audit_empty(&dir.path().join("project"), AuditOptions::default());
+        assert_empty_audit(&report, Some(flag));
+    }
+}

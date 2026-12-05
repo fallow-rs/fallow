@@ -9224,15 +9224,15 @@
         },
         "dead_code_skipped": {
           "type": "boolean",
-          "description": "True when `--only`, `--skip` or `audit.deadCode = false` skipped the\ndead-code sub-analysis. The dead-code counts are then 0 and do not mean\na clean result. Omitted when the sub-analysis ran."
+          "description": "True when the audit selection skips the dead-code sub-analysis: by\n`--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The\ndead-code counts are then 0 and do not mean a clean result. A skip\nsets this field also when `changed_files_count` is 0. Omitted when false."
         },
         "complexity_skipped": {
           "type": "boolean",
-          "description": "True when `--only`, `--skip` or `audit.health = false` skipped the\nhealth sub-analysis. The complexity and styling counts are then 0 and\ndo not mean a clean result. Omitted when the sub-analysis ran."
+          "description": "True when the audit selection skips the health sub-analysis: by\n`--only`, `--skip`, `audit.health = false` or `AuditOptions`. The\ncomplexity and styling counts are then 0 and do not mean a clean\nresult. A skip sets this field also when `changed_files_count` is 0.\nOmitted when false."
         },
         "duplication_skipped": {
           "type": "boolean",
-          "description": "True when `--only`, `--skip` or `audit.dupes = false` skipped the\nduplication sub-analysis. The clone-group counts are then 0 and do not\nmean a clean result. Omitted when the sub-analysis ran."
+          "description": "True when the audit selection skips the duplication sub-analysis: by\n`--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The\nconfig key `duplicates.enabled = false` also skips it, unless\n`audit.dupes`, a flag or an option selects it. The clone-group counts\nare then 0 and do not mean a clean result. A skip sets this field also\nwhen `changed_files_count` is 0. Omitted when false."
         },
         "complexity_findings": {
           "type": "integer",

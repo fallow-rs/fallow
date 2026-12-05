@@ -2305,21 +2305,27 @@ dead_code_issues: number
  */
 dead_code_has_errors: boolean
 /**
- * True when `--only`, `--skip` or `audit.deadCode = false` skipped the
- * dead-code sub-analysis. The dead-code counts are then 0 and do not mean
- * a clean result. Omitted when the sub-analysis ran.
+ * True when the audit selection skips the dead-code sub-analysis: by
+ * `--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The
+ * dead-code counts are then 0 and do not mean a clean result. A skip
+ * sets this field also when `changed_files_count` is 0. Omitted when false.
  */
 dead_code_skipped?: boolean
 /**
- * True when `--only`, `--skip` or `audit.health = false` skipped the
- * health sub-analysis. The complexity and styling counts are then 0 and
- * do not mean a clean result. Omitted when the sub-analysis ran.
+ * True when the audit selection skips the health sub-analysis: by
+ * `--only`, `--skip`, `audit.health = false` or `AuditOptions`. The
+ * complexity and styling counts are then 0 and do not mean a clean
+ * result. A skip sets this field also when `changed_files_count` is 0.
+ * Omitted when false.
  */
 complexity_skipped?: boolean
 /**
- * True when `--only`, `--skip` or `audit.dupes = false` skipped the
- * duplication sub-analysis. The clone-group counts are then 0 and do not
- * mean a clean result. Omitted when the sub-analysis ran.
+ * True when the audit selection skips the duplication sub-analysis: by
+ * `--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The
+ * config key `duplicates.enabled = false` also skips it, unless
+ * `audit.dupes`, a flag or an option selects it. The clone-group counts
+ * are then 0 and do not mean a clean result. A skip sets this field also
+ * when `changed_files_count` is 0. Omitted when false.
  */
 duplication_skipped?: boolean
 /**
