@@ -278,6 +278,7 @@ jobs:
               - 'crates/graph/src/resolve/specifier.rs'
               - 'crates/graph/src/resolve/tests.rs'
               - 'crates/multicall/tests/integration/parity.rs'
+              - 'crates/multicall/tests/integration/server_dispatch.rs'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
               - 'scripts/workflow-policy.test.mjs'
