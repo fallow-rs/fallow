@@ -1727,6 +1727,18 @@ const BARREL_REEXPORT_FILES: &[(&str, &str)] = &[
         "export { r } from '../db/repo';\nexport { other } from '../lib';\n",
     ),
     ("src/ui/via-kit.ts", "export { r } from '../kit';\n"),
+    (
+        "src/ui/renamed.ts",
+        "export const rn = 1;\n\nexport { r as renamed } from '../lib';\n",
+    ),
+    (
+        "src/ui/default-as.ts",
+        "export const da = 1;\n\nexport { default as dbDefault } from '../lib';\n",
+    ),
+    (
+        "src/ui/import-and-reexport.ts",
+        "export { other } from '../lib';\nimport { r } from '../lib';\nexport const ir = r;\n",
+    ),
     ("src/index.ts", "export const entry = 1;\n"),
 ];
 
@@ -1798,6 +1810,9 @@ fn re_export_through_barrel_reports_violation_with_via_path_and_line() {
         row("src/ui/type-then-value.ts", "src/db/repo.ts", 4, via),
         row("src/ui/direct-and-barrel.ts", "src/db/repo.ts", 1, None),
         row("src/kit/index.ts", "src/db/repo.ts", 1, None),
+        row("src/ui/renamed.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/default-as.ts", "src/db/repo.ts", 3, via),
+        row("src/ui/import-and-reexport.ts", "src/db/repo.ts", 2, via),
     ]
     .into_iter()
     .collect();

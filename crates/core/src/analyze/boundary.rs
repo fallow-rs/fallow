@@ -198,49 +198,71 @@ fn chain_origin_edges(
     zone_cache: &mut FxHashMap<FileId, Option<String>>,
     ctx: &BoundaryContext<'_>,
 ) -> Vec<BoundaryEdge> {
-    let mut origins: Vec<BoundaryEdge> = Vec::new();
-    for &(barrel_id, symbols) in barrel_edges {
-        let import_refs = symbols
+    let import_refs = barrel_edges.iter().flat_map(|&(barrel_id, symbols)| {
+        symbols
             .iter()
             .filter(|symbol| symbol.loads_target())
-            .filter_map(|symbol| {
+            .filter_map(move |symbol| {
                 let name = match &symbol.imported_name {
                     ImportedName::Named(name) => name.as_str(),
                     ImportedName::Default => "default",
                     ImportedName::Namespace | ImportedName::SideEffect => return None,
                 };
-                Some((name, symbol.is_type_only, symbol.import_span.start))
-            });
-        let re_export_refs = node
-            .re_exports
+                Some((
+                    barrel_id,
+                    name,
+                    symbol.is_type_only,
+                    symbol.import_span.start,
+                ))
+            })
+    });
+    // One set lookup per re-export keeps a large barrel linear: a scan of
+    // `re_exports` for each barrel edge is quadratic in the re-export count.
+    let barrel_ids: FxHashSet<FileId> = if node.re_exports.is_empty() {
+        FxHashSet::default()
+    } else {
+        barrel_edges
             .iter()
-            .filter(move |re| re.source_file == barrel_id && re.imported_name != "*")
-            .map(|re| (re.imported_name.as_str(), re.is_type_only, re.span.start));
+            .map(|&(barrel_id, _)| barrel_id)
+            .collect()
+    };
+    let re_export_refs = node
+        .re_exports
+        .iter()
+        .filter(|re| re.imported_name != "*" && barrel_ids.contains(&re.source_file))
+        .map(|re| {
+            (
+                re.source_file,
+                re.imported_name.as_str(),
+                re.is_type_only,
+                re.span.start,
+            )
+        });
 
-        for (name, is_type_only, span_start) in import_refs.chain(re_export_refs) {
-            let Some(origin) = resolve_chain_origin(barrel_id, name, is_type_only, zone_cache, ctx)
-            else {
-                continue;
-            };
-            if origin.file_id == barrel_id {
-                continue;
-            }
-            let span_start = Some(span_start);
-            if let Some(existing) = origins.iter_mut().find(|e| e.target_id == origin.file_id) {
-                if existing.all_type_only && !origin.type_only {
-                    existing.span_start = span_start;
-                    existing.via = Some(barrel_id);
-                }
-                existing.all_type_only &= origin.type_only;
-                continue;
-            }
-            origins.push(BoundaryEdge {
-                target_id: origin.file_id,
-                all_type_only: origin.type_only,
-                span_start,
-                via: Some(barrel_id),
-            });
+    let mut origins: Vec<BoundaryEdge> = Vec::new();
+    for (barrel_id, name, is_type_only, span_start) in import_refs.chain(re_export_refs) {
+        let Some(origin) = resolve_chain_origin(barrel_id, name, is_type_only, zone_cache, ctx)
+        else {
+            continue;
+        };
+        if origin.file_id == barrel_id {
+            continue;
         }
+        let span_start = Some(span_start);
+        if let Some(existing) = origins.iter_mut().find(|e| e.target_id == origin.file_id) {
+            if existing.all_type_only && !origin.type_only {
+                existing.span_start = span_start;
+                existing.via = Some(barrel_id);
+            }
+            existing.all_type_only &= origin.type_only;
+            continue;
+        }
+        origins.push(BoundaryEdge {
+            target_id: origin.file_id,
+            all_type_only: origin.type_only,
+            span_start,
+            via: Some(barrel_id),
+        });
     }
     origins
 }
