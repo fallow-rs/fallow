@@ -164,8 +164,7 @@ fn logout_with_fake_secret_tool(script: &str) -> (CommandOutput, String) {
     let bin = home.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("secret-tool");
-    std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(&fake, &format!("#!/bin/sh\n{script}\n"));
     let endpoint = "http://127.0.0.1:9";
     let config = home.path().join(".config").join("fallow");
     std::fs::create_dir_all(&config).unwrap();

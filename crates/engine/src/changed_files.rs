@@ -1311,8 +1311,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_changed_diff_ignores_an_external_diff_program() {
-        use std::os::unix::fs::PermissionsExt;
-
         let repo = tempfile::tempdir().expect("tempdir");
         let root = dunce::canonicalize(repo.path()).expect("canonical root");
         for args in [
@@ -1330,8 +1328,7 @@ mod tests {
         std::fs::write(root.join("a.ts"), "new\n").expect("change");
         std::fs::write(root.join("b.ts"), "added\n").expect("untracked file");
         let tool = repo.path().join("silent-diff.sh");
-        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("diff program");
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::stub_executable::write_stub_executable(&tool, "#!/bin/sh\nexit 0\n");
         run_git(
             &root,
             &[

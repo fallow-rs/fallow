@@ -4388,8 +4388,6 @@ struct GitShim {
 #[cfg(unix)]
 impl GitShim {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().expect("shim directory");
         let real_git = String::from_utf8(
             std::process::Command::new("sh")
@@ -4400,17 +4398,14 @@ impl GitShim {
         )
         .expect("git path is UTF-8");
         let shim = dir.path().join("git");
-        std::fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &shim,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"$@\" >> '{}'\nexec '{}' \"$@\"\n",
                 dir.path().join("git.log").display(),
                 real_git.trim()
             ),
-        )
-        .expect("write git shim");
-        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod shim");
+        );
         Self { dir }
     }
 

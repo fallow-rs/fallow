@@ -403,13 +403,9 @@ fn missing_sidecar_reports_refinable_findings_as_warn() {
 #[cfg(unix)]
 #[test]
 fn failed_sidecar_keeps_refinable_findings_at_error() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().expect("temp dir");
     let sidecar = dir.path().join("fallow-type-aware");
-    std::fs::write(&sidecar, "#!/bin/sh\nexit 3\n").expect("write sidecar");
-    std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod sidecar");
+    fallow_engine::stub_executable::write_stub_executable(&sidecar, "#!/bin/sh\nexit 3\n");
     let sidecar_arg = sidecar.to_string_lossy().to_string();
 
     let output = run_without_sidecar(

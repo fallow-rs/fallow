@@ -46,10 +46,8 @@ fn feedback(bin: &Path, args: &[&str], stdin: Option<&str>) -> CommandOutput {
 
 #[cfg(unix)]
 fn fake_gh(dir: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
     let path = dir.join("gh");
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(&path, &format!("#!/bin/sh\n{script}\n"));
 }
 
 #[test]

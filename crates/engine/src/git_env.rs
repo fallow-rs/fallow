@@ -182,8 +182,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn git_command_runs_no_hook_of_the_repository() {
-        use std::os::unix::fs::PermissionsExt;
-
         let temp = tempfile::tempdir().expect("temp dir");
         let repo = temp.path().join("repo");
         let marker = temp.path().join("hook-ran");
@@ -193,8 +191,10 @@ mod tests {
         fixture_git(&repo, &["add", "."]);
         fixture_git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
         let hook = repo.join(".git/hooks/reference-transaction");
-        std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).expect("hook");
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::stub_executable::write_stub_executable(
+            &hook,
+            &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        );
 
         fixture_git(&repo, &["branch", "probe"]);
         assert!(marker.exists(), "the fixture repository runs its hook");

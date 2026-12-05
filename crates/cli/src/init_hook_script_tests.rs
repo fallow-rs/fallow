@@ -128,7 +128,7 @@ fn run_resolution_block_with_path(
             .lines()
             .map(|line| format!("'{line}'"))
             .collect();
-        crate::stub_executable::write_stub_executable(
+        fallow_engine::stub_executable::write_stub_executable(
             path,
             &format!("#!/bin/sh\nprintf '%s\\n' {}\n", lines.join(" ")),
         );

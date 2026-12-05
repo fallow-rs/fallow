@@ -979,24 +979,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_older_protocol_companion_gets_the_install_hint() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         let root = tempfile::tempdir().expect("temporary sidecar root");
         let sidecar = root.path().join("protocol-7-sidecar.sh");
-        fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &sidecar,
-            format!(
+            &format!(
                 "#!/bin/sh\ncat >/dev/null\necho 'fallow-type-aware: unsupported protocol_version {TYPE_AWARE_PROTOCOL_VERSION}' >&2\nexit 2\n"
             ),
-        )
-        .expect("write sidecar");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        );
 
         let request = StatusRequest {
             protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
@@ -1022,19 +1013,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn timeout_covers_blocked_stdin() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Instant;
 
         let _lifecycle_lock = lock_sidecar_lifecycle_tests();
         let root = tempfile::tempdir().expect("temporary sidecar root");
         let sidecar = root.path().join("blocked-sidecar.sh");
-        fs::write(&sidecar, "#!/bin/sh\nsleep 30\n").expect("write sidecar");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        fallow_engine::stub_executable::write_stub_executable(&sidecar, "#!/bin/sh\nsleep 30\n");
 
         let request = StatusRequest {
             protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
@@ -1060,8 +1044,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn active_sidecar_termination_interrupts_blocking_request() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Instant;
 
         let _lifecycle_lock = lock_sidecar_lifecycle_tests();
@@ -1072,16 +1054,10 @@ mod tests {
         // termination-epoch re-check passed, so signaling readiness after
         // consuming stdin guarantees termination lands past the start window
         // and surfaces the exit status instead of start cancellation (#2231).
-        fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &sidecar,
             "#!/bin/sh\nread request\nprintf ready > sidecar-ready\nexec sleep 30\n",
-        )
-        .expect("write sidecar");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        );
 
         let root_path = root.path().to_path_buf();
         let request = std::thread::spawn(move || {
@@ -1130,9 +1106,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn persistent_session_reuses_one_process_and_preserves_revision_identity() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         #[derive(Serialize)]
         struct Request {
             value: u32,
@@ -1150,7 +1123,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temporary sidecar root");
         let install = tempfile::tempdir().expect("temporary sidecar install");
         let sidecar = install.path().join("session-sidecar.mjs");
-        fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &sidecar,
             r#"#!/usr/bin/env node
 import readline from "node:readline";
@@ -1170,13 +1143,7 @@ for await (const line of lines) {
   })}\n`);
 }
 "#,
-        )
-        .expect("write persistent sidecar fixture");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        );
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
@@ -1230,9 +1197,6 @@ for await (const line of lines) {
     #[cfg(unix)]
     #[test]
     fn persistent_session_restarts_once_with_full_invalidation() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
         #[derive(Serialize)]
         struct Request {
             value: u32,
@@ -1253,7 +1217,7 @@ for await (const line of lines) {
         let root = tempfile::tempdir().expect("temporary sidecar root");
         let install = tempfile::tempdir().expect("temporary sidecar install");
         let sidecar = install.path().join("restart-sidecar.mjs");
-        fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &sidecar,
             r#"#!/usr/bin/env node
 import fs from "node:fs";
@@ -1292,13 +1256,7 @@ for await (const line of lines) {
   })}\n`);
 }
 "#,
-        )
-        .expect("write restart sidecar fixture");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        );
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
@@ -1331,7 +1289,6 @@ for await (const line of lines) {
     #[test]
     fn cancelled_session_does_not_restart_after_request_failure() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Instant;
 
         #[derive(Serialize)]
@@ -1343,7 +1300,7 @@ for await (const line of lines) {
         let root = tempfile::tempdir().expect("temporary sidecar root");
         let install = tempfile::tempdir().expect("temporary sidecar install");
         let sidecar = install.path().join("cancelled-restart-sidecar.mjs");
-        fs::write(
+        fallow_engine::stub_executable::write_stub_executable(
             &sidecar,
             r#"#!/usr/bin/env node
 import fs from "node:fs";
@@ -1367,13 +1324,7 @@ for await (const line of lines) {
   process.exit(1);
 }
 "#,
-        )
-        .expect("write cancelled restart sidecar fixture");
-        let mut permissions = fs::metadata(&sidecar)
-            .expect("sidecar metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&sidecar, permissions).expect("make sidecar executable");
+        );
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");

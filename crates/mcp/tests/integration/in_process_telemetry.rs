@@ -209,21 +209,16 @@ fn a_failed_in_process_call_gives_a_failed_event() {
 /// telemetry processes the server starts.
 #[cfg(unix)]
 fn logging_binary(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-
     let log = dir.join("calls.log");
     let script = dir.join("fallow-logged");
-    std::fs::write(
+    fallow_api::stub_executable::write_stub_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
             log.display(),
             crate::fallow_binary().display()
         ),
-    )
-    .expect("write wrapper");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-        .expect("make wrapper executable");
+    );
     (script, log)
 }
 
@@ -268,22 +263,17 @@ fn with_telemetry_off_the_server_reads_the_state_once_and_records_nothing() {
 #[cfg(unix)]
 #[test]
 fn a_slow_status_read_does_not_delay_the_answer() {
-    use std::os::unix::fs::PermissionsExt;
-
     let project = tempfile::tempdir().expect("project");
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let script = home.path().join("fallow-slow-status");
-    std::fs::write(
+    fallow_api::stub_executable::write_stub_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = telemetry ]; then sleep 4; fi\nexec '{}' \"$@\"\n",
             crate::fallow_binary().display()
         ),
-    )
-    .expect("write wrapper");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-        .expect("make wrapper executable");
+    );
     let mut server = McpServer::start_with(home.path(), Some("on"), &script, &[]);
     let root = serde_json::json!({ "root": project.path() });
     let started = Instant::now();

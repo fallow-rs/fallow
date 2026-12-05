@@ -640,8 +640,6 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
     #[test]
     fn discovery_only_accepts_a_sibling_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -811,10 +809,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let sidecar = temp.path().join("fallow-similar-code");
-        std::fs::write(&sidecar, "#!/bin/sh\nsleep 5\n").unwrap();
-        let mut permissions = std::fs::metadata(&sidecar).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&sidecar, permissions).unwrap();
+        fallow_engine::stub_executable::write_stub_executable(&sidecar, "#!/bin/sh\nsleep 5\n");
 
         let mut session = ProviderSession::spawn(&sidecar).unwrap();
         let source = "x".repeat(MAX_REQUEST_BYTES - SERIALIZATION_HEADROOM_BYTES);

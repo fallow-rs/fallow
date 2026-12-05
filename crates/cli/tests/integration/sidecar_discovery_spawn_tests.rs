@@ -11,7 +11,6 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -41,16 +40,13 @@ impl Sandbox {
         fs::create_dir_all(&fake_bin).expect("create fake bin");
         for tool in FAKE_TOOLS {
             let script = fake_bin.join(tool);
-            fs::write(
+            fallow_engine::stub_executable::write_stub_executable(
                 &script,
-                format!(
+                &format!(
                     "#!/bin/sh\nprintf '%s %s\\n' '{tool}' \"$*\" >> '{}'\nexit 1\n",
                     marker.display()
                 ),
-            )
-            .expect("write fake tool");
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-                .expect("chmod fake tool");
+            );
         }
 
         let coverage = base.join("coverage-final.json");

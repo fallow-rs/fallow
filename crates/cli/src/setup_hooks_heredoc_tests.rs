@@ -9,7 +9,7 @@ use super::render_gate_script;
 
 fn write_executable(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    crate::stub_executable::write_stub_executable(path, body);
+    fallow_engine::stub_executable::write_stub_executable(path, body);
 }
 
 /// Runs the rendered user-scope gate for `command` and returns whether it

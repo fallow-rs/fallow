@@ -135,12 +135,8 @@ fn request_meta(tasks: bool) -> serde_json::Value {
 }
 
 fn write_script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let binary = dir.join("fake-fallow");
-    std::fs::write(&binary, format!("#!/bin/sh\n{body}\n")).expect("write the fake CLI");
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-        .expect("make the fake CLI executable");
+    fallow_api::stub_executable::write_stub_executable(&binary, &format!("#!/bin/sh\n{body}\n"));
     binary
 }
 

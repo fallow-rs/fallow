@@ -614,12 +614,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn ages_ignore_a_textconv_filter() {
-        use std::os::unix::fs::PermissionsExt;
-
         let (dir, root) = fixture();
         let filter = dir.path().join("one-line.sh");
-        std::fs::write(&filter, "#!/bin/sh\necho converted\n").expect("filter");
-        std::fs::set_permissions(&filter, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::stub_executable::write_stub_executable(&filter, "#!/bin/sh\necho converted\n");
         git(
             &root,
             &[

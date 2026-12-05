@@ -2261,7 +2261,7 @@ fn audit_base_worktree_uses_no_checkout_engine_materializer() {
     let repo = init_throwaway_repo(temp.path(), "repo-no-checkout");
     let sentinel = temp.path().join("post-checkout-ran");
     let hook = repo.join(".git/hooks/post-checkout");
-    crate::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &hook,
         &format!("#!/bin/sh\nprintf ran > '{}'\n", sentinel.display()),
     );

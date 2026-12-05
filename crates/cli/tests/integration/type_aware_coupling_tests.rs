@@ -250,8 +250,6 @@ fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
 #[cfg(unix)]
 #[test]
 fn combined_dead_code_and_type_coupling_start_one_companion_process() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir().expect("temp project");
     let project = dir.path().join("project");
     write_wide_coupling_project(&project);
@@ -261,16 +259,14 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
     .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
     let starts = dir.path().join("starts.log");
     let wrapper = dir.path().join("count-starts.sh");
-    std::fs::write(
+    fallow_engine::stub_executable::write_stub_executable(
         &wrapper,
-        format!(
+        &format!(
             "#!/bin/sh\necho start >> '{}'\nexec '{}' \"$@\"\n",
             starts.display(),
             sidecar.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let output = crate::common::type_aware_sidecar_command(&[
         "--root",

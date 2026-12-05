@@ -296,8 +296,7 @@ fn inspect_cloud_without_a_key_reports_no_key_and_succeeds() {
 fn hanging_keychain(tools: &Path) -> impl FnOnce(&mut Command) {
     use std::os::unix::fs::PermissionsExt as _;
     let tool = tools.join("secret-tool");
-    std::fs::write(&tool, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(&tool, "#!/bin/sh\nexec sleep 60\n");
     let path = std::env::join_paths(
         std::iter::once(tools.to_path_buf())
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
