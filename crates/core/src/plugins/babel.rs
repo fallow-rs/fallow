@@ -85,7 +85,9 @@ define_plugin! {
 /// - `"babel-preset-foo"` → `"babel-preset-foo"` (already full)
 /// - `"module:my-preset"` → `"my-preset"` (module: prefix)
 fn resolve_babel_preset_name(name: &str) -> String {
-    let name = name.strip_prefix("module:").unwrap_or(name);
+    if let Some(name) = name.strip_prefix("module:") {
+        return name.to_string();
+    }
 
     if name.starts_with("babel-preset-") || name.contains("/preset-") {
         name.to_string()
@@ -110,7 +112,9 @@ fn resolve_babel_preset_name(name: &str) -> String {
 /// - `"babel-plugin-foo"` → `"babel-plugin-foo"` (already full)
 /// - `"module:my-plugin"` → `"my-plugin"` (module: prefix)
 pub(super) fn resolve_babel_plugin_name(name: &str) -> String {
-    let name = name.strip_prefix("module:").unwrap_or(name);
+    if let Some(name) = name.strip_prefix("module:") {
+        return name.to_string();
+    }
 
     if name.starts_with("babel-plugin-") || name.contains("/plugin-") {
         name.to_string()
@@ -152,8 +156,16 @@ mod tests {
     #[test]
     fn preset_module_prefix() {
         assert_eq!(
-            resolve_babel_preset_name("module:my-preset"),
-            "babel-preset-my-preset"
+            resolve_babel_preset_name("module:metro-react-native-babel-preset"),
+            "metro-react-native-babel-preset"
+        );
+    }
+
+    #[test]
+    fn plugin_module_prefix() {
+        assert_eq!(
+            resolve_babel_plugin_name("module:react-native-dotenv"),
+            "react-native-dotenv"
         );
     }
 

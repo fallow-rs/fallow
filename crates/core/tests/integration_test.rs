@@ -31,6 +31,8 @@ mod astro_starlight_config;
 mod astro_unrendered_component;
 #[path = "integration_test/astro_unused_component_prop.rs"]
 mod astro_unused_component_prop;
+#[path = "integration_test/babel_module_prefix.rs"]
+mod babel_module_prefix;
 #[path = "integration_test/barrel_exports.rs"]
 mod barrel_exports;
 #[path = "integration_test/basic_analysis.rs"]
