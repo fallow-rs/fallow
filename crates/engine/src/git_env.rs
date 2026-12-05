@@ -30,6 +30,9 @@ pub fn clear_ambient_git_env(cmd: &mut Command) -> &mut Command {
 ///
 /// Every Fallow-owned Git process starts here:
 /// - The ambient repository-state environment is cleared.
+/// - `LC_ALL=C` is set so Rust engine Git subprocesses emit untranslated
+///   English diagnostics that error classifiers can match regardless of the
+///   host locale.
 /// - Stdin is closed. Long-lived embedders keep protocol stdin open, which Git
 ///   for Windows can inherit and hold.
 /// - Inside a deregistered base snapshot, which holds an untrusted commit, the
@@ -124,6 +127,7 @@ pub fn git_command_with_repository_hooks(cwd: &Path) -> Command {
     crate::base_worktree_registration::confine_git_to_host(&mut command, cwd);
     command
         .stdin(Stdio::null())
+        .env("LC_ALL", "C")
         .args([
             "-c",
             "safe.bareRepository=explicit",
@@ -136,6 +140,7 @@ pub fn git_command_with_repository_hooks(cwd: &Path) -> Command {
 
 #[cfg(test)]
 mod path_tests {
+    use std::ffi::OsStr;
     use std::path::Path;
 
     /// Git reads a relative `core.hooksPath` against the work tree, so the
@@ -157,6 +162,22 @@ mod path_tests {
                 .any(|ancestor| ancestor.exists() && !ancestor.is_dir()),
             "a folder can exist at {value}"
         );
+    }
+
+    #[test]
+    fn git_command_pins_c_locale_for_untranslated_diagnostics() {
+        for command in [
+            super::git_command(Path::new(".")),
+            super::git_command_with_repository_hooks(Path::new(".")),
+        ] {
+            let envs: Vec<_> = command.get_envs().collect();
+            assert!(
+                envs.iter().any(|(key, value)| {
+                    *key == OsStr::new("LC_ALL") && *value == Some(OsStr::new("C"))
+                }),
+                "git command must set LC_ALL=C so diagnostics stay English: {envs:?}"
+            );
+        }
     }
 }
 
