@@ -684,6 +684,7 @@ fn restore_cached_resolved_module(
         ),
         type_member_types: Arc::clone(&module.type_member_types),
         missing_export_targets: entry.missing_export_targets.clone(),
+        multiline_statement_spans: crate::resolve::multiline_statement_spans(module),
     })
 }
 

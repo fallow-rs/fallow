@@ -48,6 +48,7 @@ fn test_only_dep_from_root_test_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -110,6 +111,7 @@ fn test_only_dep_from_root_config_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -174,6 +176,7 @@ fn test_only_dep_from_workspace_config_file() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -237,6 +240,7 @@ fn not_test_only_when_imported_from_app_config() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -389,6 +393,7 @@ fn test_only_dep_from_workspace_jest_config() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        multiline_statement_spans: Box::default(),
     }];
 
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -467,6 +472,7 @@ fn graph_with_importers(importers: &[(&str, &[&str])]) -> ModuleGraph {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         })
         .collect();
     ModuleGraph::build(&resolved_modules, &entry_points, &files)

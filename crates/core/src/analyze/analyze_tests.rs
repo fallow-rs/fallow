@@ -288,6 +288,7 @@ mod orchestration {
                 exported_factory_return_object_shapes: std::sync::Arc::default(),
                 type_member_types: std::sync::Arc::default(),
                 missing_export_targets: vec![],
+                multiline_statement_spans: Box::default(),
             })
             .collect();
         let mut graph = ModuleGraph::build(&resolved, &entry_points, &files);
@@ -376,6 +377,7 @@ mod orchestration {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            multiline_statement_spans: Box::default(),
         }];
         let mut graph = ModuleGraph::build(&resolved, &entry_points, &files);
         graph.modules_mut()[0].exports = vec![ExportSymbol {
@@ -478,6 +480,7 @@ mod orchestration {
                 exported_factory_return_object_shapes: std::sync::Arc::default(),
                 type_member_types: std::sync::Arc::default(),
                 missing_export_targets: vec![],
+                multiline_statement_spans: Box::default(),
             })
             .collect::<Vec<_>>();
         let graph = ModuleGraph::build(&resolved, &entry_points, &files);

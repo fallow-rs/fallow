@@ -679,11 +679,14 @@ error by suppressing a downstream detector.
   line to the changed lines, so line 1 would hide a re-export that a change
   appends.
 - An import edge finding (a boundary violation, a cycle edge, a trace hop)
-  names the start of the statement that holds the binding, not the binding
-  line. `ImportInfo::statement_span` and `ReExportInfo::statement_span` give
-  the statements, and `ModuleNode::statement_spans` keeps them in the graph.
-  A suppression comment above a multi-line `import { ... } from` or
-  `export { ... } from` then covers the finding (issue #5831).
+  on a binding inside a multi-line statement names the start of the
+  statement, not the binding line. `ImportInfo::statement_span` and
+  `ReExportInfo::statement_span` give the statements. The resolver keeps the
+  multi-line ones in `ResolvedModule::multiline_statement_spans`, and the
+  graph keeps them in `ModuleNode::statement_spans`. A suppression comment
+  above a multi-line `import { ... } from` or `export { ... } from` then
+  covers the finding (issue #5831). A one-line statement keeps the binding
+  position.
 - The text of a `server-only-import` finding follows the origin of its sink.
   A React Router `.server` sink gets React Router advice: move the call into
   `loader`, `action`, `middleware` or `headers`. Every other sink gets the

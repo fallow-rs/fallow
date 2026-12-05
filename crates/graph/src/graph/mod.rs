@@ -690,10 +690,9 @@ pub struct OutgoingEdgeSummary<'a> {
     /// Whether every symbol that loads the target is type-only, so the build
     /// erases the import.
     pub all_type_only: bool,
-    /// Byte offset of the statement that holds the first value symbol that
-    /// loads the target, or the first loading symbol when all of them are
-    /// type-only. A dynamic `import()` or a `require()` call gives its own
-    /// offset.
+    /// Byte offset of the first value symbol that loads the target, or the
+    /// first loading symbol when all of them are type-only. A symbol inside a
+    /// multi-line statement gives the start of the statement.
     pub span_start: Option<u32>,
     /// Every symbol of the edge, also the symbols that do not load the
     /// target. Filter with [`ImportedSymbol::loads_target`].
@@ -1561,9 +1560,9 @@ impl ModuleGraph {
     /// line; otherwise a `// fallow-ignore-next-line` above the type-only line
     /// would silently suppress the real violation.
     ///
-    /// The span start is the start of the statement that holds the anchor
-    /// symbol. For a re-export edge, the re-export record gives the symbol,
-    /// because the `import_span` of the edge is empty.
+    /// For a re-export edge, the re-export record gives the anchor symbol,
+    /// because the `import_span` of the edge is empty. An anchor inside a
+    /// multi-line statement gives the start of the statement.
     ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries(
@@ -1590,9 +1589,10 @@ impl ModuleGraph {
 
     /// Byte offset of the statement that makes `anchor` on the edge from
     /// `source` to `target`. A re-export symbol has an empty `import_span`,
-    /// so its re-export record gives the binding. The offset is the start of
-    /// the statement that holds the binding, so a suppression comment above
-    /// a multi-line statement covers the finding (issue #5831). A re-export
+    /// so its re-export record gives the binding. A binding inside a
+    /// multi-line statement gives the start of the statement, so a
+    /// suppression comment above the statement covers the finding (issue
+    /// #5831). A re-export
     /// through an inline loader has no re-export record and keeps offset 0.
     fn edge_anchor_span_start(
         &self,
@@ -1654,9 +1654,9 @@ impl ModuleGraph {
     /// leak into a client bundle. Default, namespace, and side-effect imports,
     /// and names that do not resolve to a type, stay live.
     ///
-    /// The span start is the start of the statement that holds the anchor
-    /// symbol. For a re-export edge, the re-export record gives the symbol,
-    /// because the `import_span` of the edge is empty.
+    /// For a re-export edge, the re-export record gives the anchor symbol,
+    /// because the `import_span` of the edge is empty. An anchor inside a
+    /// multi-line statement gives the start of the statement.
     ///
     /// Returns an empty iterator for out-of-range file ids.
     pub fn outgoing_edge_summaries_with_exclusions<'a>(

@@ -521,7 +521,8 @@ fn build_module_node(
         edge_range,
         exports,
         re_exports: re_export_edges,
-        statement_spans: resolved.map_or_else(Box::default, ModuleNode::binding_statement_spans),
+        statement_spans: resolved
+            .map_or_else(Box::default, |m| m.multiline_statement_spans.clone()),
         flags: ModuleNode::flags_from(entry_point_ids.contains(&file.id), false, has_cjs_exports),
     };
     if resolved.is_some_and(|m| {

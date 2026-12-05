@@ -41,10 +41,10 @@ pub struct ModuleNode {
     pub exports: Vec<ExportSymbol>,
     /// Re-exports from this module (export { x } from './y', export * from './z').
     pub re_exports: Vec<ReExportEdge>,
-    /// Spans of the import and `export ... from` statements of this module
-    /// that hold a binding, sorted by start. A finding on an import edge
-    /// anchors on the statement, not on the binding inside it, so a
-    /// suppression comment above a multi-line statement covers the finding.
+    /// Spans of the multi-line import and `export ... from` statements of
+    /// this module, sorted by start. A finding on a binding inside such a
+    /// statement anchors on the statement start, so a suppression comment
+    /// above the statement covers the finding.
     #[serde(with = "crate::cache::span_slice_serde")]
     pub(crate) statement_spans: Box<[oxc_span::Span]>,
     /// Packed boolean flags (entry point, reachability, CJS).

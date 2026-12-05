@@ -925,7 +925,8 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
 
 /// A binding inside a multi-line import anchors on the statement start, so a
 /// suppression comment above the statement covers the cycle edge (issue
-/// #5831). A dynamic `import()` outside every statement keeps its offset.
+/// #5831). A dynamic `import()` outside every multi-line statement keeps its
+/// offset.
 #[test]
 fn graph_find_import_span_start_names_the_statement_start() {
     let files = vec![
@@ -974,6 +975,7 @@ fn graph_find_import_span_start_names_the_statement_start() {
                 oxc_span::Span::new(3, 40),
                 FileId(1),
             )],
+            multiline_statement_spans: vec![oxc_span::Span::new(3, 40)].into(),
             resolved_dynamic_imports: vec![import(
                 "lazy",
                 oxc_span::Span::new(60, 80),
