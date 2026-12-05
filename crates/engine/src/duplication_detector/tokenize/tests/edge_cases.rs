@@ -531,6 +531,7 @@ fn escaped_less_than_in_mdx_prose_keeps_the_tokens() {
     assert!(
         !tokenize_file_cross_language(&path, &page, false, false)
             .tokens
+            .to_tokens()
             .is_empty()
     );
 }
@@ -548,6 +549,8 @@ fn a_hidden_nested_script_block_is_not_tokenized() {
     let script_start = source
         .find("<script")
         .expect("the source has a script block") as u32;
-    let tokens = tokenize_file_cross_language(&path, &source, false, false).tokens;
+    let tokens = tokenize_file_cross_language(&path, &source, false, false)
+        .tokens
+        .to_tokens();
     assert!(tokens.iter().all(|token| token.span.start < script_start));
 }

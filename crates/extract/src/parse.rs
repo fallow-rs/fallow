@@ -253,6 +253,16 @@ fn parse_source_to_module_inner(
     let parser_return = Parser::new(&allocator, parser_source, source_type)
         .with_options(parse_options_for(source_type))
         .parse();
+    if let Some(observer) = options.observer {
+        observer.observe(&crate::ObservedProgram {
+            file_id,
+            path,
+            source,
+            parser_source,
+            source_type,
+            program: &parser_return.program,
+        });
+    }
     let mut degradation = ParseDegradation::from_parser(&parser_return);
 
     let mut parsed_suppressions =

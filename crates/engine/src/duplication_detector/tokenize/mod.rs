@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
@@ -13,6 +14,7 @@ pub(crate) use fragment::{
     tokenize_fragment,
 };
 
+pub use super::token_stream::{TokenKindRef, TokenRef, TokenStream};
 #[cfg(test)]
 pub use super::token_types::KeywordType;
 pub use super::token_types::{FileTokens, OperatorType, PunctuationType, SourceToken, TokenKind};
@@ -42,8 +44,8 @@ pub fn tokenize_file(path: &Path, source: &str, skip_imports: bool) -> FileToken
 /// comments, like the parser-based stream does. Identifiers are lowercase, so
 /// two fragments that differ only in identifier case share a fingerprint.
 #[must_use]
-pub(crate) fn tokenize_unparsed_fragment(fragment: &str) -> Vec<SourceToken> {
-    lexical::tokenize_lexical_region(fragment, 0, false)
+pub(crate) fn tokenize_unparsed_fragment(fragment: &str) -> TokenStream {
+    lexical::tokenize_lexical_region(fragment, 0, false).into()
 }
 
 /// Tokenize a source file with optional type stripping for cross-language detection.
@@ -74,7 +76,7 @@ pub(crate) fn tokenize_file_cross_language(
         tokenize_js_ts(path, source, strip_types, skip_imports)
     })
     .unwrap_or_else(|| FileTokens {
-        tokens: Vec::new(),
+        tokens: TokenStream::default(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -213,9 +215,9 @@ fn tokenize_mdx(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
 
         let mut extractor = TokenExtractor::new(&statements.body, strip_types, skip_imports);
         extractor.visit_program(&parser_return.program);
-        for token in &mut extractor.tokens {
-            token.span = statements.remap_span(token.span);
-        }
+        extractor
+            .tokens
+            .map_spans(|span| statements.remap_span(span));
         for span in &mut extractor.function_spans {
             *span = statements.remap_span(*span);
         }
@@ -241,7 +243,7 @@ fn tokenize_mdx(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
 /// Return empty tokens for a source file that has no tokenized regions.
 fn empty_tokens(source: &str) -> FileTokens {
     FileTokens {
-        tokens: Vec::new(),
+        tokens: TokenStream::default(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -255,7 +257,7 @@ fn tokenize_style_source(source: &str) -> FileTokens {
     tokens.push(lexical::boundary_token("style", 0));
     tokens.extend(lexical::tokenize_lexical_region(source, 0, true));
     FileTokens {
-        tokens,
+        tokens: tokens.into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
@@ -267,7 +269,7 @@ fn tokenize_style_source(source: &str) -> FileTokens {
 struct TokenSection {
     name: &'static str,
     start: usize,
-    tokens: Vec<SourceToken>,
+    tokens: TokenStream,
     function_spans: Vec<Span>,
     atomic_invocation_spans: Vec<Span>,
     literal_argument_spans: Vec<Span>,
@@ -287,7 +289,7 @@ fn tokenize_js_section(
         return TokenSection {
             name,
             start: byte_offset,
-            tokens: Vec::new(),
+            tokens: TokenStream::default(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
@@ -300,9 +302,9 @@ fn tokenize_js_section(
     extractor.visit_program(&parser_return.program);
 
     let offset = byte_offset as u32;
-    for token in &mut extractor.tokens {
-        token.span = Span::new(token.span.start + offset, token.span.end + offset);
-    }
+    extractor
+        .tokens
+        .map_spans(|span| Span::new(span.start + offset, span.end + offset));
     for span in &mut extractor.function_spans {
         *span = Span::new(span.start + offset, span.end + offset);
     }
@@ -330,27 +332,27 @@ fn tokenize_lexical_section(name: &'static str, source: &str, byte_offset: usize
     TokenSection {
         name,
         start: byte_offset,
-        tokens: lexical::tokenize_lexical_region(source, byte_offset, css),
+        tokens: lexical::tokenize_lexical_region(source, byte_offset, css).into(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
     }
 }
 
-type MergedSections = (Vec<SourceToken>, Vec<Span>, Vec<Span>, Vec<Span>);
+type MergedSections = (TokenStream, Vec<Span>, Vec<Span>, Vec<Span>);
 
 fn merge_sections(mut sections: Vec<TokenSection>) -> MergedSections {
     sections.retain(|section| !section.tokens.is_empty());
     sections.sort_by_key(|section| section.start);
 
-    let mut tokens = Vec::new();
+    let mut tokens = TokenStream::default();
     let mut function_spans = Vec::new();
     let mut atomic_invocation_spans = Vec::new();
     let mut literal_argument_spans = Vec::new();
 
     for section in sections {
-        tokens.push(lexical::boundary_token(section.name, section.start));
-        tokens.extend(section.tokens);
+        tokens.push(&lexical::boundary_token(section.name, section.start));
+        tokens.append(&section.tokens);
         function_spans.extend(section.function_spans);
         atomic_invocation_spans.extend(section.atomic_invocation_spans);
         literal_argument_spans.extend(section.literal_argument_spans);
@@ -364,22 +366,73 @@ fn merge_sections(mut sections: Vec<TokenSection>) -> MergedSections {
     )
 }
 
-/// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
-fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
-    let source_type = match path.extension().and_then(|ext| ext.to_str()) {
+/// The source type of the parse of `path` when [`tokenize_file`] tokenizes
+/// it as a standard JS/TS file, or `None` for a markup or style file.
+pub(crate) fn standard_script_source_type(path: &Path) -> Option<SourceType> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let markup_or_style = fallow_extract::is_sfc_file(path)
+        || matches!(ext, "astro" | "mdx" | "css" | "scss" | "sass" | "less");
+    (!markup_or_style).then(|| js_ts_source_type(path))
+}
+
+fn js_ts_source_type(path: &Path) -> SourceType {
+    match path.extension().and_then(|ext| ext.to_str()) {
         Some("gts") => SourceType::ts(),
         Some("gjs") => SourceType::mjs(),
         _ => SourceType::from_path(path).unwrap_or_default(),
-    };
+    }
+}
+
+/// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
+fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
+    let source_type = js_ts_source_type(path);
     let stripped_glimmer_source = fallow_extract::is_glimmer_file(path)
         .then(|| fallow_extract::strip_glimmer_templates(source))
         .flatten();
     let parser_source = stripped_glimmer_source.as_deref().unwrap_or(source);
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, parser_source, source_type).parse();
+    tokenize_js_ts_program(
+        &ParsedScript {
+            source,
+            parser_source,
+            source_type,
+            program: &parser_return.program,
+        },
+        strip_types,
+        skip_imports,
+    )
+}
 
+/// The parse of a standard JS/TS file.
+pub(crate) struct ParsedScript<'p, 'a> {
+    /// The source of the file, without its byte order mark.
+    pub source: &'p str,
+    /// The text that the parser read. It differs from `source` only for a
+    /// Glimmer file, whose templates are blanked out.
+    pub parser_source: &'p str,
+    /// The source type of the parse.
+    pub source_type: SourceType,
+    /// The program that the parser built from `parser_source`.
+    pub program: &'p Program<'a>,
+}
+
+/// Tokenize the program of a standard JS/TS file. A file with fewer than 5
+/// tokens and more than 100 bytes gets a JSX parse too, and the parse with
+/// more tokens wins.
+pub(crate) fn tokenize_js_ts_program(
+    parsed: &ParsedScript<'_, '_>,
+    strip_types: bool,
+    skip_imports: bool,
+) -> FileTokens {
+    let ParsedScript {
+        source,
+        parser_source,
+        source_type,
+        program,
+    } = *parsed;
     let mut extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
-    extractor.visit_program(&parser_return.program);
+    extractor.visit_program(program);
 
     if extractor.tokens.len() < 5 && source.len() > 100 && !source_type.is_jsx() {
         let jsx_type = if source_type.is_typescript() {
@@ -387,8 +440,8 @@ fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bo
         } else {
             SourceType::jsx()
         };
-        let allocator2 = Allocator::default();
-        let retry_return = Parser::new(&allocator2, parser_source, jsx_type).parse();
+        let allocator = Allocator::default();
+        let retry_return = Parser::new(&allocator, parser_source, jsx_type).parse();
         let mut retry_extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
         retry_extractor.visit_program(&retry_return.program);
         if retry_extractor.tokens.len() > extractor.tokens.len() {

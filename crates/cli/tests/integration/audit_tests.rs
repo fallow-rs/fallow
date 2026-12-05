@@ -323,6 +323,8 @@ fn audit_cache_prune_dry_run_reports_without_filesystem_mutation() {
     assert_eq!(json["dry_run"], serde_json::json!(true));
     assert_eq!(json["max_age_days"], serde_json::json!(30));
     assert_eq!(json["max_age_source"], serde_json::json!("default"));
+    assert_eq!(json["max_size_mb"], serde_json::json!(10240));
+    assert_eq!(json["max_size_source"], serde_json::json!("default"));
     assert_eq!(json["found"], serde_json::json!(1));
     assert_eq!(json["removed"], serde_json::json!(1));
     assert_eq!(json["kept"], serde_json::json!(0));
@@ -486,8 +488,10 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
     );
     let stdout = &output.stdout;
     assert!(
-        stdout.contains("audit cache prune (threshold 30d from flag) in "),
-        "header should name the threshold, source, and scan root: {stdout}"
+        stdout.contains(
+            "audit cache prune (threshold 30d from flag; size cap 10240 MiB per repository from default) in "
+        ),
+        "header should name both limits, their sources, and the scan root: {stdout}"
     );
     assert!(
         stdout.contains("would remove") && stdout.contains("aged 40d"),
@@ -541,6 +545,8 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
             "prune",
             "--max-age-days",
             "0",
+            "--max-size-mb",
+            "0",
             "--root",
             root.to_str().expect("root should be utf-8"),
         ],
@@ -554,7 +560,7 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
     );
     assert!(
         output.stdout.contains(
-            "audit cache prune (age-based reclaim disabled by --max-age-days 0; reclaiming orphaned entries only) in "
+            "audit cache prune (age-based reclaim disabled by --max-age-days 0; size cap disabled; reclaiming orphaned entries only) in "
         ),
         "the zero-threshold header must say age-based reclaim is disabled: {}",
         output.stdout
@@ -823,6 +829,8 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             "--dry-run",
             "--max-age-days",
             "9",
+            "--max-size-mb",
+            "5",
             "--root",
             root.to_str().expect("root should be utf-8"),
             "--format",
@@ -834,11 +842,14 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             ("TMP", scan.path()),
             ("TEMP", scan.path()),
             ("FALLOW_AUDIT_CACHE_MAX_AGE_DAYS", Path::new("7")),
+            ("FALLOW_AUDIT_CACHE_MAX_SIZE_MB", Path::new("3")),
         ],
     );
     let flag_json = parse_json(&flag_wins);
     assert_eq!(flag_json["max_age_days"], serde_json::json!(9));
     assert_eq!(flag_json["max_age_source"], serde_json::json!("flag"));
+    assert_eq!(flag_json["max_size_mb"], serde_json::json!(5));
+    assert_eq!(flag_json["max_size_source"], serde_json::json!("flag"));
     let env_wins = run_fallow_raw_with_env(
         &[
             "audit-cache",
@@ -855,11 +866,14 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
             ("TMP", scan.path()),
             ("TEMP", scan.path()),
             ("FALLOW_AUDIT_CACHE_MAX_AGE_DAYS", Path::new("7")),
+            ("FALLOW_AUDIT_CACHE_MAX_SIZE_MB", Path::new("3")),
         ],
     );
     let env_json = parse_json(&env_wins);
     assert_eq!(env_json["max_age_days"], serde_json::json!(7));
     assert_eq!(env_json["max_age_source"], serde_json::json!("env"));
+    assert_eq!(env_json["max_size_mb"], serde_json::json!(3));
+    assert_eq!(env_json["max_size_source"], serde_json::json!("env"));
 }
 
 #[test]
@@ -1158,6 +1172,120 @@ fn audit_pass_verdict_when_no_changes() {
         "an empty audit must say that it compared nothing: {}",
         output.stderr
     );
+}
+
+/// An audit over no changed file runs no analysis. The JSON omits every
+/// analysis section and every `summary.*_skipped` flag, so a consumer reads
+/// `changed_files_count` to tell this case from a skipped analysis.
+#[test]
+fn audit_json_omits_every_section_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-sections");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            json.get(section).is_none(),
+            "`{section}` must be absent when no file changed: {json}"
+        );
+    }
+    let summary = &json["summary"];
+    for flag in [
+        "dead_code_skipped",
+        "duplication_skipped",
+        "complexity_skipped",
+    ] {
+        assert!(
+            summary.get(flag).is_none(),
+            "`summary.{flag}` must be absent when no analysis was skipped: {summary}"
+        );
+    }
+    assert_eq!(summary["dead_code_issues"].as_u64(), Some(0));
+    assert_eq!(summary["complexity_findings"].as_u64(), Some(0));
+    assert_eq!(summary["duplication_clone_groups"].as_u64(), Some(0));
+}
+
+/// A gate flag does not change the verdict of an audit over no changed file.
+#[test]
+fn audit_json_passes_with_gate_flags_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-gates");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--gate",
+        "all",
+        "--fail-on-warnings",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+}
+
+/// A skipped analysis still sets its `summary.*_skipped` flag when no file
+/// changed, so the flag keeps one meaning on every change set.
+#[test]
+fn audit_json_marks_a_skipped_analysis_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-skip");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--skip",
+        "dupes",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["summary"]["duplication_skipped"], true, "{json}");
+    assert!(json["summary"].get("dead_code_skipped").is_none(), "{json}");
+    assert!(json.get("duplication").is_none(), "{json}");
+}
+
+/// A review brief over no changed file omits every analysis section too.
+#[test]
+fn review_brief_json_omits_every_section_when_no_file_changed() {
+    let dir = create_audit_fixture("nochanges-brief");
+    let output = run_fallow_raw(&[
+        "review",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--brief",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["changed_files_count"].as_u64(), Some(0));
+    for section in ["dead_code", "duplication", "complexity"] {
+        assert!(
+            json.get(section).is_none(),
+            "`{section}` must be absent when no file changed: {json}"
+        );
+    }
 }
 
 #[test]

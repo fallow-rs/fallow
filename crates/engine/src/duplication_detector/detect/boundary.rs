@@ -1,5 +1,5 @@
 use super::FileData;
-use crate::duplicates::tokenize::TokenKind;
+use crate::duplicates::tokenize::TokenKindRef;
 
 pub(super) fn build_boundary_prefixes(files: &[FileData]) -> Vec<Option<Vec<u32>>> {
     files
@@ -52,7 +52,7 @@ fn hashed_token_is_boundary(file: &FileData, original_index: usize) -> bool {
     file.file_tokens
         .tokens
         .get(original_index)
-        .is_some_and(|source| matches!(source.kind, TokenKind::Boundary(_)))
+        .is_some_and(|source| matches!(source.kind, TokenKindRef::Boundary(_)))
 }
 
 pub(super) fn range_contains_boundary(

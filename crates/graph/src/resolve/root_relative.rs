@@ -6,8 +6,11 @@
 use std::path::Path;
 
 use super::project_root::is_inside_project_root;
-use super::specifier::{resolve_with_extension_policy, try_html_root_relative_asset};
+use super::specifier::{
+    is_safe_static_dir_relative_path, resolve_filesystem_path, resolve_with_extension_policy,
+};
 use super::types::{ResolveContext, ResolveResult};
+use super::url_suffix::strip_url_suffix;
 use crate::read_trace::TracedPath;
 
 pub(super) fn try_root_relative_specifier(
@@ -35,7 +38,7 @@ pub(super) fn try_root_relative_specifier(
     {
         return Some(result);
     }
-    if let Some(result) = try_html_root_relative_asset(ctx, from_file, specifier) {
+    if let Some(result) = try_html_root_relative_asset(ctx, from_file, &base_dirs, specifier) {
         return Some(result);
     }
     if is_mdx_importer(from_file)
@@ -47,6 +50,33 @@ pub(super) fn try_root_relative_specifier(
         return Some(result);
     }
     Some(ResolveResult::Unresolvable(specifier.to_string()))
+}
+
+fn try_html_root_relative_asset(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    base_dirs: &[Option<&Path>],
+    specifier: &str,
+) -> Option<ResolveResult> {
+    if from_file.extension().and_then(|ext| ext.to_str()) != Some("html") {
+        return None;
+    }
+
+    let relative = strip_url_suffix(specifier).strip_prefix('/')?;
+    if relative.is_empty() || !is_safe_static_dir_relative_path(relative) {
+        return None;
+    }
+
+    base_dirs.iter().flatten().find_map(|dir| {
+        let candidate = dir.join("public").join(relative);
+        let resolved = resolve_filesystem_path(ctx, &candidate)?;
+        if let ResolveResult::ExternalFile(_) = resolved
+            && !candidate.traced_is_file()
+        {
+            return None;
+        }
+        Some(resolved)
+    })
 }
 
 fn is_mdx_importer(from_file: &Path) -> bool {
@@ -127,4 +157,148 @@ fn resolve_root_relative_from_dir(
         return Some(ResolveResult::InternalModule(file_id));
     }
     None
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use fallow_types::discover::FileId;
+    use rustc_hash::{FxHashMap, FxHashSet};
+
+    use super::super::package_manifests::PackageManifests;
+    use super::super::react_native;
+    use super::super::specifier;
+    use super::super::types::{CanonicalizeCache, ResolveContext, ResolveResult, TsconfigCache};
+
+    fn with_indexed_ctx<F: FnOnce(&ResolveContext<'_>)>(
+        root: &Path,
+        indexed: &[(&Path, FileId)],
+        f: F,
+    ) {
+        let resolver = specifier::create_resolver(root, &[], &[]);
+        let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
+        let script_resolver = specifier::create_script_resolver(&resolver);
+        let extensions = react_native::build_extensions(&[]);
+        let condition_names = react_native::build_condition_names(&[], &[]);
+        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_cache = TsconfigCache::default();
+        let canonicalize_cache = CanonicalizeCache::default();
+
+        let canonicals: Vec<_> = indexed
+            .iter()
+            .map(|(path, id)| (fs::canonicalize(path).unwrap(), *id))
+            .collect();
+        let mut raw_path_to_id: FxHashMap<&Path, FileId> = FxHashMap::default();
+        let mut path_to_id: FxHashMap<&Path, FileId> = FxHashMap::default();
+        for ((raw, id), (canon, _)) in indexed.iter().zip(&canonicals) {
+            raw_path_to_id.insert(raw, *id);
+            path_to_id.insert(canon.as_path(), *id);
+        }
+        let workspace_roots: FxHashMap<&str, &Path> = FxHashMap::default();
+
+        let ctx = ResolveContext {
+            resolver: &resolver,
+            script_resolver: &script_resolver,
+            style_resolver: &style_resolver,
+            extensions: &extensions,
+            path_to_id: &path_to_id,
+            raw_path_to_id: &raw_path_to_id,
+            workspace_roots: &workspace_roots,
+            package_manifests: &PackageManifests::default(),
+            has_deno_import_maps: false,
+            condition_names: &condition_names,
+            path_aliases: &[],
+            scoped_path_aliases: &[],
+            scss_include_paths: &[],
+            static_dir_mappings: &[],
+            framework_static_dir_mappings: &[],
+            root,
+            canonical_fallback: None,
+            tsconfig_warned: &tsconfig_warned,
+            tsconfig_cache: &tsconfig_cache,
+            canonicalize_cache: &canonicalize_cache,
+        };
+        f(&ctx);
+    }
+
+    #[test]
+    fn html_root_relative_resolves_subpackage_public_and_nested_package_public() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+
+        fs::create_dir_all(root.join("web/public/sub")).unwrap();
+        fs::create_dir_all(root.join("web/pages")).unwrap();
+        fs::create_dir_all(root.join("public")).unwrap();
+
+        fs::write(root.join("web/package.json"), r#"{"name":"web"}"#).unwrap();
+        let web_index = root.join("web/index.html");
+        let nested_html = root.join("web/pages/about.html");
+        let web_theme = root.join("web/public/theme-init.js");
+        let web_icon = root.join("web/public/icon.svg");
+        let web_secret = root.join("web/secret.js");
+        let root_only = root.join("public/root-only.js");
+        let root_theme = root.join("public/theme-init.js");
+
+        fs::write(&web_index, "<script src=\"/theme-init.js\"></script>").unwrap();
+        fs::write(&nested_html, "<script src=\"/theme-init.js\"></script>").unwrap();
+        fs::write(&web_theme, "console.log('web');").unwrap();
+        fs::write(&web_icon, "<svg/>").unwrap();
+        fs::write(&web_secret, "console.log('secret');").unwrap();
+        fs::write(&root_only, "console.log('root');").unwrap();
+        fs::write(&root_theme, "console.log('root-theme');").unwrap();
+
+        let indexed = [
+            (web_theme.as_path(), FileId(1)),
+            (root_only.as_path(), FileId(2)),
+            (root_theme.as_path(), FileId(3)),
+        ];
+        with_indexed_ctx(root, &indexed, |ctx| {
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &web_index, "/theme-init.js", false),
+                    ResolveResult::InternalModule(FileId(1))
+                ),
+                "subpackage public asset must take precedence over repo root public asset"
+            );
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &web_index, "/theme-init.js?v=1", false),
+                    ResolveResult::InternalModule(FileId(1))
+                ),
+                "query suffix on subpackage public asset must still resolve"
+            );
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &web_index, "/icon.svg", false),
+                    ResolveResult::ExternalFile(ref p) if p.ends_with("web/public/icon.svg")
+                ),
+                "unindexed external asset in subpackage public/ must resolve"
+            );
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &nested_html, "/theme-init.js", false),
+                    ResolveResult::InternalModule(FileId(1))
+                ),
+                "nested HTML under subpackage must resolve via nearest package public/"
+            );
+            assert!(
+                matches!(
+                    specifier::resolve_specifier(ctx, &web_index, "/root-only.js", false),
+                    ResolveResult::InternalModule(FileId(2))
+                ),
+                "missing in subpackage public/ must still fall back to repo root public/"
+            );
+            for bad in ["/", "/?v=1", "/sub", "/../secret.js", "/missing.js"] {
+                assert!(
+                    matches!(
+                        specifier::resolve_specifier(ctx, &web_index, bad, false),
+                        ResolveResult::Unresolvable(ref s) if s == bad
+                    ),
+                    "invalid or missing path {bad} must stay Unresolvable"
+                );
+            }
+        });
+    }
 }

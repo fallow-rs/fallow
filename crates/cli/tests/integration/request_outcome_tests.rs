@@ -196,16 +196,23 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
 fn the_changed_since_reason_names_the_cause() {
     let outside_any_repo = TempDir::new().expect("non-repo dir");
     let outside = outside_any_repo.path().to_str().expect("utf8");
-    let envelope = parse_json(&run(&[
-        "dead-code",
-        "--root",
-        outside,
-        "--changed-since",
-        "HEAD",
-        "--format",
-        "json",
-        "--quiet",
-    ]));
+    let envelope = parse_json(&run_fallow_raw_with_env(
+        &[
+            "dead-code",
+            "--root",
+            outside,
+            "--changed-since",
+            "HEAD",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[
+            ("LC_ALL", "zh_TW.UTF-8"),
+            ("LANG", "zh_TW.UTF-8"),
+            ("LANGUAGE", "zh_TW:de:fr"),
+        ],
+    ));
     let entry = request(&envelope, "changed-since");
     assert_eq!(entry["status"], "not-applied");
     assert_eq!(

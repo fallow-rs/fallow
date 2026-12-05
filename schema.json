@@ -4101,6 +4101,15 @@
           "format": "uint32",
           "minimum": 0
         },
+        "cacheMaxSizeMb": {
+          "description": "Size cap, in MiB, for the reusable base-snapshot worktree caches of this repository (default: `10240`; `0` disables the size cap; overridden by `FALLOW_AUDIT_CACHE_MAX_SIZE_MB`).\n\nAfter the age-based cleanup, each audit run keeps the most recently used cache entries of this repository until their total size reaches the cap, and removes the other entries. The entry that the current run uses is never removed by size. Entries of other repositories never count toward this cap.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "typeAware": {
           "description": "Override `typeAware.enabled` for `fallow audit` only. Set `false` to keep type-aware analysis enabled for cleanup commands (`dead-code`, `fix`, `health`) while keeping `fallow audit` syntactic, or `true` to enable it only for `fallow audit`. Unset inherits `typeAware.enabled`. Overridden by `--type-aware`, `--no-type-aware`, and `FALLOW_TYPE_AWARE`.",
           "type": [

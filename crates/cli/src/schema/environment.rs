@@ -237,6 +237,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Maximum age in days for cached audit base snapshots before cleanup (default 30; 0 disables cleanup). Fallow retains at most the 32 newest snapshot files per cache version.",
     ),
     var(
+        "FALLOW_AUDIT_CACHE_MAX_SIZE_MB",
+        CACHE,
+        Some("10240"),
+        "Size cap in MiB for the cached audit base snapshots of one repository (default 10240; 0 disables the size cap). After the age cleanup, fallow keeps the most recently used snapshots that fit the cap and removes the others.",
+    ),
+    var(
         "FALLOW_IMPACT_STORE_MAX_AGE_DAYS",
         CACHE,
         None,

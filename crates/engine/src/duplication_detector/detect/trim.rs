@@ -6,7 +6,7 @@
 
 use super::FileData;
 use super::extraction::RawGroup;
-use crate::duplicates::tokenize::{PunctuationType, TokenKind};
+use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
 
 /// Drop the leading `;` tokens of each group, and each group that then has
 /// fewer than `min_tokens` tokens.
@@ -42,7 +42,7 @@ fn is_semicolon(file: &FileData, index: usize) -> bool {
         .is_some_and(|token| {
             matches!(
                 token.kind,
-                TokenKind::Punctuation(PunctuationType::Semicolon)
+                TokenKindRef::Punctuation(PunctuationType::Semicolon)
             )
         })
 }

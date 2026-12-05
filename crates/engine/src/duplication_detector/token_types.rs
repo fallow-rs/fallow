@@ -284,7 +284,7 @@ pub enum PunctuationType {
 #[derive(Debug, Clone)]
 pub struct FileTokens {
     /// The extracted token sequence.
-    pub tokens: Vec<SourceToken>,
+    pub tokens: super::token_stream::TokenStream,
     /// Source spans for function-like regions eligible for near-miss clone
     /// detection. Includes declarations, expressions, arrows, and methods.
     pub function_spans: Vec<Span>,
