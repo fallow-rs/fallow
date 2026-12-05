@@ -262,14 +262,10 @@ mod tests {
     use super::{MAX_REQUESTED_ENTRY_POINTS, type_coupling_wire_entry_points};
     use std::path::PathBuf;
 
-    /// A root that is absolute on every platform: `/project` has no drive
-    /// letter, so Windows reads it as relative.
+    /// A root that is absolute on every platform. Windows reads `/project`
+    /// as relative, because it has no drive letter.
     fn project_root() -> PathBuf {
-        if cfg!(windows) {
-            PathBuf::from(r"C:\project")
-        } else {
-            PathBuf::from("/project")
-        }
+        std::env::temp_dir().join("project")
     }
 
     fn entry_points(root: &std::path::Path, count: usize) -> Vec<PathBuf> {
