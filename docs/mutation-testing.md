@@ -809,6 +809,12 @@ select nothing for it. `--function-scope` (config key
   directory names have no leading dot. A static test file that the adapter
   does not add stays a `test-files-not-discovered` error. The Vitest adapter
   does not get this list, because Vitest has its own `include` setting.
+- A run with reach selection gives the companion a copy with only entry
+  probes of each reached file that has no mutant. Fallow names these files
+  in `init.options.probe_only_files`. The run reads no loaded path of them,
+  so the Vitest adapter keeps their copies in the transform cache of the run
+  directory, with a hash of the copy in the cache key. Each other copy that
+  the overlay serves stays out of the cache.
 - A `partial` completion does not change the exit code. The run exits `0`,
   or `1` when the score is under `--min-score`, or `2` when baseline
   failures leave each mutant without a test result (see Exit codes).

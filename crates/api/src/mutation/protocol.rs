@@ -27,6 +27,12 @@ pub struct InitOptions {
     /// project.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
+    /// The root-relative files of the `path_map` whose copies have only the
+    /// entry probes of a reach selection. The run reads no loaded path of
+    /// them, so the Vitest adapter can serve their copies from its transform
+    /// cache.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub probe_only_files: Vec<String>,
 }
 
 /// The body of an `init` request.

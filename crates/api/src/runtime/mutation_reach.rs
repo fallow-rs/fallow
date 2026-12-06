@@ -167,19 +167,27 @@ pub(super) fn schedule_config(
     plan: &MutationPlan,
     dry_cache: Option<&Arc<DryRunCache>>,
 ) -> Option<ReachConfig> {
-    let probes = plan.probes.as_ref()?;
+    plan.probes.as_ref()?;
     let lookup = Arc::clone(dry_cache?) as Arc<dyn ReachLookup>;
-    let planned: FxHashSet<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
     Some(ReachConfig {
         lookup,
         check: options.reach_selection == ReachSelectionMode::Check,
-        probe_only: probes
-            .files
-            .keys()
-            .filter(|path| !planned.contains(path.as_str()))
-            .cloned()
-            .collect(),
+        probe_only: probe_only_files(plan).into_iter().collect(),
     })
+}
+
+/// The probed files of `plan` with no mutant, in sorted order.
+pub(super) fn probe_only_files(plan: &MutationPlan) -> Vec<String> {
+    let Some(probes) = &plan.probes else {
+        return Vec::new();
+    };
+    let planned: FxHashSet<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
+    probes
+        .files
+        .keys()
+        .filter(|path| !planned.contains(path.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// The reach selection that the caller asked for, and why the run does not

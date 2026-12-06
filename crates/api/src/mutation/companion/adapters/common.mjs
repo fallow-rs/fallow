@@ -90,6 +90,10 @@ export const validateInit = (init) => {
     isOptional(options.extra_test_files, isStringList),
     "options.extra_test_files must be a list of paths",
   );
+  expectRequest(
+    isOptional(options.probe_only_files, isStringList),
+    "options.probe_only_files must be a list of paths",
+  );
   expectRequest(isOptional(options.env, isStringMap), "options.env must map names to strings");
   expectRequest(
     isOptional(options.projects, isStringList),
