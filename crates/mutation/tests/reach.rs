@@ -124,7 +124,7 @@ fn each_outer_function_gets_one_probe_and_the_module_one() {
         let call = if ordinal == "m" {
             format!("m.r(\"{}\")", probe(ordinal))
         } else {
-            format!("__fallow_m_r({ordinal}, \"{}\")", probe_key(PATH))
+            format!("__fallow_m_r({ordinal},\"{}\")", probe_key(PATH))
         };
         assert_eq!(code.matches(&call).count(), 1, "{ordinal}\n{code}");
     }
@@ -247,6 +247,20 @@ fn two_classic_scripts_in_one_scope_keep_the_probes_of_each() {
 }
 
 #[test]
+fn a_probed_text_with_no_mutant_has_no_mutant_prelude() {
+    let source = "\"use strict\";\nexport const f = (a) => a + 1;\n";
+    let (plain, _) = probed(source, SourceKind::Js, &no_mutants());
+    assert!(!plain.contains("function __fallow_m_a"), "{plain}");
+    assert!(!plain.contains("function __fallow_m_c"), "{plain}");
+    assert!(
+        plain.starts_with("// @ts-nocheck\n\"use strict\";"),
+        "the directive stays the first statement: {plain}"
+    );
+    let (mutated, _) = probed(source, SourceKind::Js, &MutationOptions::default());
+    assert!(mutated.contains("function __fallow_m_a"), "{mutated}");
+}
+
+#[test]
 fn arrow_source_keeps_the_returned_call_visible() {
     let source = r"const getCount = value => ({ count: value });
 const handler = value => getCount(value);
@@ -277,7 +291,7 @@ fn probes_and_mutants_share_one_text() {
         let (plain, _) = probed(source, SourceKind::Js, &no_mutants());
         assert!(code.contains("__fallow_m_a("), "{source}");
         for text in [&code, &plain] {
-            let calls = text.matches("typeof __fallow_m_r ").count();
+            let calls = text.matches("typeof __fallow_m_r==").count();
             assert!(calls >= 1, "{text}");
         }
     }
@@ -400,7 +414,7 @@ fn check_corpus_file(path: &std::path::Path, kind: SourceKind) -> Option<bool> {
         assert_eq!(plain, Ok(false), "{}", path.display());
         return Some(false);
     }
-    let probes = result.code.matches("typeof __fallow_m_r ").count();
+    let probes = result.code.matches("typeof __fallow_m_r==").count();
     assert_eq!(probes, outline.bodies.len(), "{}", path.display());
     Some(true)
 }

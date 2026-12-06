@@ -73,7 +73,7 @@ pub fn probe_prelude(key: &str, bodies: usize) -> String {
     let slots = probe_slots(key);
     let module = module_probe(key);
     format!(
-        " var {slots}; function {PROBE_FUNCTION}(i, k) {{ const m = globalThis.__fallowMutation; if (!m) return; if (k !== \"{key}\") {{ if (typeof m.r === \"function\") m.r(\"r\" + k + \".\" + i); return; }} const s = {slots} || ({slots} = new Int32Array({bodies})); if (s[i] !== m.g) {{ s[i] = m.g; if (typeof m.r === \"function\") m.r(\"r{key}.\" + i); }} }} {{ const m = globalThis.__fallowMutation; if (m && typeof m.r === \"function\") m.r(\"{module}\"); }}"
+        " var {slots};function {PROBE_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s;if(!m)return;if(k!==\"{key}\"){{if(typeof m.r===\"function\")m.r(\"r\"+k+\".\"+i);return}}s={slots}||({slots}=new Int32Array({bodies}));if(s[i]!==m.g){{s[i]=m.g;if(typeof m.r===\"function\")m.r(\"r{key}.\"+i)}}}}{{let m=globalThis.__fallowMutation;if(m&&typeof m.r===\"function\")m.r(\"{module}\")}}"
     )
 }
 
@@ -198,7 +198,7 @@ pub struct Probe {
 /// out of its module (for example by `toString` and `eval`) can run where no
 /// prelude function exists, so the call checks for it first.
 fn guarded_call(key: &str, ordinal: usize) -> String {
-    format!("typeof {PROBE_FUNCTION} === \"function\" && {PROBE_FUNCTION}({ordinal}, \"{key}\")")
+    format!("typeof {PROBE_FUNCTION}==\"function\"&&{PROBE_FUNCTION}({ordinal},\"{key}\")")
 }
 
 /// The probes of the outer function bodies of `program`, sorted by offset,
