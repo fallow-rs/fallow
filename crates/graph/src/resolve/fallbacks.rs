@@ -31,7 +31,8 @@ mod tsconfig_output;
 #[path = "fallbacks_workspace_package_asset.rs"]
 mod workspace_package_asset;
 
-pub(super) use package_map::{PackageMapTarget, package_map_target};
+pub(super) use package_map::{PackageMapTarget, missing_package_export_paths, package_map_target};
+use package_map::{export_key, workspace_export_conditions};
 pub(super) use path_aliases::{
     alias_match_remainder, applicable_path_aliases, matches_plugin_path_alias,
     missing_path_alias_targets, try_path_alias_fallback,
@@ -673,9 +674,14 @@ pub(super) fn resolve_package_map_target(
     source_subpath: Option<&Path>,
 ) -> Option<FileId> {
     let target_path = package_map_target_path(manifest, target)?;
+    if let Some(file_id) = lookup_internal_file_id(ctx, &target_path) {
+        return Some(file_id);
+    }
+    if super::specifier::is_style_file(&target_path) {
+        return None;
+    }
 
-    lookup_internal_file_id(ctx, &target_path)
-        .or_else(|| try_source_fallback(&target_path, ctx.raw_path_to_id))
+    try_source_fallback(&target_path, ctx.raw_path_to_id)
         .or_else(|| try_source_fallback(&target_path, ctx.path_to_id))
         .or_else(|| {
             try_missing_only_source_fallback(&manifest.root, &target_path, ctx.raw_path_to_id)
@@ -888,7 +894,8 @@ pub(super) fn try_workspace_package_fallback(
         .unwrap_or("");
     let source_subpath = PathBuf::from(subpath);
 
-    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath) {
+    match try_manifest_workspace_resolution(ctx, &pkg_name, subpath, &source_subpath, style_context)
+    {
         ManifestWorkspaceResolution::Resolved(result) => return Some(result),
         ManifestWorkspaceResolution::Blocked => return None,
         ManifestWorkspaceResolution::Continue => {}
@@ -922,29 +929,22 @@ fn try_manifest_workspace_resolution(
     pkg_name: &str,
     subpath: &str,
     source_subpath: &Path,
+    style_context: bool,
 ) -> ManifestWorkspaceResolution {
     let Some(manifest) = find_package_manifest(ctx.package_manifests, pkg_name) else {
         return ManifestWorkspaceResolution::Continue;
     };
 
     if let Some(exports) = manifest.package_json.exports.as_ref() {
-        let svelte_conditions: Vec<String>;
+        let mut conditions = workspace_export_conditions(ctx.condition_names, style_context);
         // `svelte-package` libraries publish their entry under the `svelte`
         // condition, which a bundler with the Svelte plugin always matches.
-        let conditions = if manifest.package_json.has_svelte_export_condition()
-            && !ctx.condition_names.iter().any(|name| name == "svelte")
+        if manifest.package_json.has_svelte_export_condition()
+            && !conditions.iter().any(|name| name == "svelte")
         {
-            svelte_conditions = ctx
-                .condition_names
-                .iter()
-                .cloned()
-                .chain(std::iter::once("svelte".to_string()))
-                .collect();
-            svelte_conditions.as_slice()
-        } else {
-            ctx.condition_names
-        };
-        return match package_map_target(exports, &export_key(subpath), conditions) {
+            conditions.to_mut().push("svelte".to_string());
+        }
+        return match package_map_target(exports, &export_key(subpath), &conditions) {
             PackageMapTarget::Targets(targets) => {
                 if let Some(file_id) =
                     resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
@@ -967,7 +967,9 @@ fn try_manifest_workspace_resolution(
         };
     }
 
-    if let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath) {
+    if !super::specifier::is_style_file(source_subpath)
+        && let Some(file_id) = try_package_source_or_output(ctx, manifest, subpath)
+    {
         return ManifestWorkspaceResolution::Resolved(ResolveResult::InternalPackageModule {
             file_id,
             package_name: pkg_name.to_string(),
@@ -975,52 +977,6 @@ fn try_manifest_workspace_resolution(
     }
 
     ManifestWorkspaceResolution::Continue
-}
-
-/// The `exports` key that a package subpath matches: `.` for the package
-/// root, else `./<subpath>`.
-fn export_key(subpath: &str) -> String {
-    if subpath.is_empty() {
-        ".".to_string()
-    } else {
-        format!("./{subpath}")
-    }
-}
-
-/// Return the paths that the `exports` map of a project package names for a
-/// bare `specifier` and that do not exist on disk.
-///
-/// Generated code (`./src/generated/enums.ts`) does not exist before the
-/// generator runs, so such an import does not resolve. The unresolved-import
-/// check uses these paths to find out if the repository ignores the target.
-/// The result is `None` when the specifier does not name a project package,
-/// when the package has no `exports` map, when no `exports` key matches the
-/// subpath, or when no target inside the package root is missing.
-pub(super) fn missing_package_export_paths(
-    ctx: &ResolveContext<'_>,
-    specifier: &str,
-) -> Option<Vec<PathBuf>> {
-    if !is_bare_specifier(specifier) {
-        return None;
-    }
-    let pkg_name = extract_package_name(specifier);
-    let manifest = find_package_manifest(ctx.package_manifests, &pkg_name)?;
-    let exports = manifest.package_json.exports.as_ref()?;
-    let subpath = specifier
-        .strip_prefix(pkg_name.as_str())
-        .and_then(|s| s.strip_prefix('/'))
-        .unwrap_or("");
-    let PackageMapTarget::Targets(targets) =
-        package_map_target(exports, &export_key(subpath), ctx.condition_names)
-    else {
-        return None;
-    };
-    let paths: Vec<PathBuf> = targets
-        .iter()
-        .filter_map(|target| package_map_target_path(manifest, target))
-        .filter(|path| !path.traced_exists())
-        .collect();
-    (!paths.is_empty()).then_some(paths)
 }
 
 /// Resolve the stripped subpath as a relative import from inside the package
@@ -1053,6 +1009,11 @@ fn resolve_workspace_self_reference(
         return None;
     };
     let resolved_path = resolved.path();
+    if super::specifier::is_style_file(Path::new(subpath))
+        && !super::specifier::is_style_file(resolved_path)
+    {
+        return None;
+    }
 
     if let Some(&file_id) = ctx.raw_path_to_id.get(resolved_path) {
         return Some(ResolveResult::InternalPackageModule {
