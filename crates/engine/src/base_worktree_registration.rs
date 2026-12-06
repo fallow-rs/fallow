@@ -196,15 +196,22 @@ fn read_regular_gitfile(gitfile: &Path) -> std::io::Result<String> {
     clippy::redundant_pub_crate,
     reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal lock guard; sibling engine modules share it"
 )]
-pub(crate) struct RepoWorktreeAdminLock(fs::File);
+pub(crate) struct RepoWorktreeAdminLock(Option<fs::File>);
 
 impl Drop for RepoWorktreeAdminLock {
     fn drop(&mut self) {
-        let _ = self.0.unlock();
+        if let Some(file) = &self.0 {
+            let _ = file.unlock();
+        }
     }
 }
 
 /// Acquire the repository-scoped advisory lock in `<git-common-dir>/fallow-worktrees.lock`.
+///
+/// In a repository that several users share, another user can own the lock
+/// file. The flock then uses a read-only handle. When the user cannot open
+/// the file at all, the mutation runs without the lock, as Git itself allows
+/// it. A directory, a symlink or a FIFO at the lock path still fails closed.
 #[expect(
     clippy::redundant_pub_crate,
     reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal helper; sibling engine modules share it"
@@ -213,16 +220,21 @@ pub(crate) fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<Repo
     let common_dir = crate::changed_files::resolve_git_common_dir(repo_root)
         .map_err(|error| std::io::Error::other(error.describe()))?;
     let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
-    let mut options = fs::OpenOptions::new();
-    options.create(true).truncate(false).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(&lock_path)?;
+    let file = match open_admin_lock_file(&lock_path, true) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            match open_admin_lock_file(&lock_path, false) {
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    tracing::debug!(
+                        path = %lock_path.display(),
+                        "repository worktree lock is not readable; running without it",
+                    );
+                    return Ok(RepoWorktreeAdminLock(None));
+                }
+                result => result?,
+            }
+        }
+        result => result?,
+    };
     if !is_regular_file(&file.metadata()?) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -230,7 +242,26 @@ pub(crate) fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<Repo
         ));
     }
     file.lock()?;
-    Ok(RepoWorktreeAdminLock(file))
+    Ok(RepoWorktreeAdminLock(Some(file)))
+}
+
+/// Open the lock file. A writable open creates the file with mode `0666`
+/// minus the umask, so other users of a shared repository can read it.
+fn open_admin_lock_file(lock_path: &Path, writable: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    if writable {
+        options.create(true).truncate(false).write(true);
+    } else {
+        options.read(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options
+            .mode(0o666)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options.open(lock_path)
 }
 
 /// Register a detached `--no-checkout` worktree while holding the repository worktree lock.
@@ -733,6 +764,37 @@ mod tests {
         }
 
         assert_eq!(registered_worktrees(&repo), before);
+    }
+
+    /// In a repository that several users share, another user owns the lock
+    /// file. Registration must still work, as `git worktree add` does.
+    #[cfg(unix)]
+    #[test]
+    fn worktree_registration_works_when_another_user_owns_the_admin_lock() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let common_dir = crate::changed_files::resolve_git_common_dir(&repo).expect("common dir");
+        let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::write(&lock_path, "").expect("write lock file");
+
+        for (mode, name) in [(0o444, "read-only"), (0o000, "unreadable")] {
+            fs::set_permissions(&lock_path, fs::Permissions::from_mode(mode))
+                .expect("set lock mode");
+            let destination = temp.path().join(format!("fallow-audit-base-{name}"));
+            create_detached_base_worktree(&repo, &destination, "HEAD")
+                .unwrap_or_else(|error| panic!("registration with a {name} lock failed: {error}"));
+            deregister_base_worktree(&repo, &destination).unwrap_or_else(|error| {
+                panic!("deregistration with a {name} lock failed: {error}")
+            });
+            assert_eq!(registered_worktrees(&repo).len(), 1);
+            let _ = fs::remove_dir_all(&destination);
+        }
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o644)).expect("restore mode");
     }
 
     #[test]
