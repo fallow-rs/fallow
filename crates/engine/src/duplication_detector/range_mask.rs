@@ -84,8 +84,8 @@ pub(super) fn mask_range_tokens(files: &mut [TokenizedFile]) {
             continue;
         }
         let index = LineIndex::new(&file.file_tokens.source);
-        for token in &mut file.hashed_tokens {
-            let Some(source) = file.file_tokens.tokens.get(token.original_index) else {
+        for (token_index, token) in file.hashed_tokens.iter_mut().enumerate() {
+            let Some(source) = file.file_tokens.tokens.get(token_index) else {
                 continue;
             };
             let line = index.line_of(source.span.start as usize);

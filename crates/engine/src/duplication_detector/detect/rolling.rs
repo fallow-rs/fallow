@@ -814,14 +814,7 @@ mod tests {
             .join("\n");
         FileData {
             path: PathBuf::from(path),
-            hashed_tokens: hashes
-                .iter()
-                .enumerate()
-                .map(|(index, &hash)| HashedToken {
-                    hash,
-                    original_index: index,
-                })
-                .collect(),
+            hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {
                 tokens: (0..hashes.len())
                     .map(|index| SourceToken {

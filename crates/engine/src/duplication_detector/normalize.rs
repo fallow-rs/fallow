@@ -4,12 +4,14 @@ use super::tokenize::{TokenKindRef, TokenStream};
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 
 /// A token with a precomputed hash for use in the detection engine.
+///
+/// The hashed tokens of a file have one entry per token of its
+/// [`TokenStream`], in the same order. So the token of the hashed token at
+/// index `i` is token `i` of the stream.
 #[derive(Debug, Clone)]
 pub struct HashedToken {
     /// Hash of the normalized token.
     pub hash: u64,
-    /// Index of this token in the original (pre-normalization) token sequence.
-    pub original_index: usize,
 }
 
 /// Normalize and hash a token sequence according to the detection mode.
@@ -33,15 +35,12 @@ pub(crate) fn normalize_and_hash_resolved(
     let mut result = Vec::with_capacity(tokens.len());
     let mut namespace = "js";
 
-    for (i, token) in tokens.iter().enumerate() {
+    for token in tokens.iter() {
         if let TokenKindRef::Boundary(name) = token.kind {
             namespace = name;
         }
         let hash = hash_token_resolved(token.kind, normalization, namespace);
-        result.push(HashedToken {
-            hash,
-            original_index: i,
-        });
+        result.push(HashedToken { hash });
     }
 
     result
@@ -206,21 +205,6 @@ mod tests {
         let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_ne!(hashed[0].hash, hashed[1].hash);
-    }
-
-    #[test]
-    fn preserves_original_indices() {
-        let tokens = vec![
-            make_token(TokenKind::Keyword(KeywordType::Const)),
-            make_token(TokenKind::Identifier("x".to_string())),
-            make_token(TokenKind::Operator(OperatorType::Assign)),
-        ];
-
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
-        assert_eq!(hashed.len(), 3);
-        assert_eq!(hashed[0].original_index, 0);
-        assert_eq!(hashed[1].original_index, 1);
-        assert_eq!(hashed[2].original_index, 2);
     }
 
     #[test]
@@ -551,7 +535,6 @@ mod tests {
                 prop_assert_eq!(result1.len(), result2.len());
                 for (a, b) in result1.iter().zip(result2.iter()) {
                     prop_assert_eq!(a.hash, b.hash, "Same input must produce same hash");
-                    prop_assert_eq!(a.original_index, b.original_index);
                 }
             }
 
@@ -569,16 +552,31 @@ mod tests {
                 );
             }
 
-            /// Original indices should be sequential 0..n.
+            /// Each normalization gives one hash per token.
             #[test]
-            fn original_indices_are_sequential(
-                kinds in prop::collection::vec(arb_token_kind(), 1..20),
+            fn each_normalization_gives_one_hash_per_token(
+                kinds in prop::collection::vec(arb_token_kind(), 0..30),
                 norm in arb_normalization(),
             ) {
                 let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
                 let result = normalize_and_hash_resolved(&stream(&tokens), norm);
-                for (i, hashed) in result.iter().enumerate() {
-                    prop_assert_eq!(hashed.original_index, i);
+                prop_assert_eq!(result.len(), tokens.len());
+            }
+
+            /// The hash at index `i` is the hash of token `i`. A boundary
+            /// token changes the hash of the tokens after it, so the inputs
+            /// hold no boundary.
+            #[test]
+            fn the_hash_at_each_index_is_the_hash_of_that_token(
+                kinds in prop::collection::vec(arb_token_kind(), 1..30),
+                norm in arb_normalization(),
+            ) {
+                prop_assume!(!kinds.iter().any(|kind| matches!(kind, TokenKind::Boundary(_))));
+                let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
+                let result = normalize_and_hash_resolved(&stream(&tokens), norm);
+                for (hashed, token) in result.iter().zip(&tokens) {
+                    let alone = normalize_and_hash_resolved(&stream(std::slice::from_ref(token)), norm);
+                    prop_assert_eq!(hashed.hash, alone[0].hash);
                 }
             }
         }
