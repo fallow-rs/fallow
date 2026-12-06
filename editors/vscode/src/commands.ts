@@ -1148,6 +1148,33 @@ const showApplySummary = (result: FallowFixResult): void => {
   void vscode.window.showInformationMessage(`Fallow: ${fixSummary(result)}.`);
 };
 
+/** Build the arguments of a `fallow fix` run, run the CLI and parse its report. */
+const execFixCli = async (
+  context: vscode.ExtensionContext,
+  root: string,
+  dryRun: boolean,
+): Promise<FallowFixResult> => {
+  const { binary, version: cliVersion } = await resolveCliForRun(context);
+  const { args: fixArgs, skipped: skippedRemote } = buildFixArgs(
+    dryRun,
+    getProductionOverride(),
+    getAllowRemoteExtends(),
+    cliVersion,
+  );
+  const configPath = getResolvedConfigPath();
+  if (configPath) {
+    fixArgs.push("--config", configPath);
+  }
+
+  const skippedTypeAware = appendTypeAwareArgs(fixArgs, getTypeAwareSettings(), cliVersion);
+  const skipped = skippedTypeAware ? [...skippedRemote, skippedTypeAware] : skippedRemote;
+  if (skipped.length > 0) {
+    noteSkippedCapabilities(skipped, binary);
+  }
+  const output = await execFallowTolerant(fixArgs, root, binary);
+  return JSON.parse(output) as FallowFixResult;
+};
+
 /**
  * Run `fallow fix`. An apply run asks for confirmation and saves all editors
  * first. `afterRun` runs once the CLI was started, also when it failed, since
@@ -1169,25 +1196,7 @@ export const runFix = async (
   }
 
   try {
-    const { binary, version: cliVersion } = await resolveCliForRun(context);
-    const { args: fixArgs, skipped: skippedRemote } = buildFixArgs(
-      dryRun,
-      getProductionOverride(),
-      getAllowRemoteExtends(),
-      cliVersion,
-    );
-    const configPath = getResolvedConfigPath();
-    if (configPath) {
-      fixArgs.push("--config", configPath);
-    }
-
-    const skippedTypeAware = appendTypeAwareArgs(fixArgs, getTypeAwareSettings(), cliVersion);
-    const skipped = skippedTypeAware ? [...skippedRemote, skippedTypeAware] : skippedRemote;
-    if (skipped.length > 0) {
-      noteSkippedCapabilities(skipped, binary);
-    }
-    const output = await execFallowTolerant(fixArgs, root, binary);
-    const result = JSON.parse(output) as FallowFixResult;
+    const result = await execFixCli(context, root, dryRun);
 
     if (dryRun) {
       await showDryRunPreview(root, result);
