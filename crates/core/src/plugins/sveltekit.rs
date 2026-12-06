@@ -10,7 +10,7 @@ use super::{Plugin, PluginResult};
 
 pub struct SvelteKitPlugin;
 
-const ENABLERS: &[&str] = &["@sveltejs/kit", "@sveltejs/package"];
+const ENABLERS: &[&str] = &["@sveltejs/kit"];
 
 const ENTRY_PATTERNS: &[&str] = &[
     "src/routes/**/+page.svelte",
@@ -425,9 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn enables_on_svelte_package_and_extracts_kit_files_lib() {
+    fn credits_svelte_package_and_extracts_kit_files_lib() {
         let plugin = SvelteKitPlugin;
-        assert!(plugin.enablers().contains(&"@sveltejs/package"));
+        // Route and hook entry patterns belong to a Kit app, so
+        // `@sveltejs/package` alone does not enable the plugin.
+        assert!(!plugin.enablers().contains(&"@sveltejs/package"));
         assert!(plugin.tooling_dependencies().contains(&"@sveltejs/package"));
 
         let source = r#"
