@@ -649,6 +649,9 @@ struct MemberPassIndexes<'a> {
     /// Named types with a property map in a global declaration file, keyed
     /// by type name. See [`is_global_declaration_file`].
     global_typed_property_modules: FxHashMap<&'a str, Vec<&'a ResolvedModule>>,
+    has_exported_factory_returns: bool,
+    has_exported_factory_return_object_shapes: bool,
+    has_instance_returning_static: bool,
     facts: fact_index::MemberFactIndex<'a>,
     empty: FxHashMap<&'a str, Vec<ExportKey>>,
 }
@@ -678,50 +681,97 @@ fn is_global_declaration_file(module: &ResolvedModule) -> bool {
 }
 
 impl<'a> MemberPassIndexes<'a> {
-    /// Build the lookup maps and fact index eagerly in one loop over
-    /// `resolved_modules`, keeping borrow lifetimes simple across all passes.
+    /// Build the local-export-key map in parallel with the single-pass module
+    /// and fact index scan, keeping borrow lifetimes simple across all passes.
     fn build(resolved_modules: &'a [ResolvedModule]) -> Self {
-        let mut module_by_id: FxHashMap<FileId, &'a ResolvedModule> =
-            FxHashMap::with_capacity_and_hasher(resolved_modules.len(), rustc_hash::FxBuildHasher);
-        let mut local_keys_by_file: FxHashMap<FileId, FxHashMap<&'a str, Vec<ExportKey>>> =
-            FxHashMap::with_capacity_and_hasher(resolved_modules.len(), rustc_hash::FxBuildHasher);
-        let mut exported_object_classes_by_property = FxHashMap::default();
-        let mut global_typed_property_modules: FxHashMap<&'a str, Vec<&'a ResolvedModule>> =
-            FxHashMap::default();
-        let mut facts = fact_index::MemberFactIndex::default();
-        for module in resolved_modules {
-            module_by_id.insert(module.file_id, module);
-            if is_global_declaration_file(module) {
-                let mut type_names: Vec<&str> = module
-                    .type_member_types
-                    .iter()
-                    .map(|entry| entry.type_name.as_str())
-                    .collect();
-                type_names.dedup();
-                for type_name in type_names {
-                    global_typed_property_modules
-                        .entry(type_name)
-                        .or_default()
-                        .push(module);
+        let (
+            local_keys_by_file,
+            (
+                module_by_id,
+                exported_object_classes_by_property,
+                global_typed_property_modules,
+                has_exported_factory_returns,
+                has_exported_factory_return_object_shapes,
+                has_instance_returning_static,
+                facts,
+            ),
+        ) = rayon::join(
+            || {
+                resolved_modules
+                    .par_iter()
+                    .map(|module| (module.file_id, build_local_to_export_keys(module)))
+                    .collect::<FxHashMap<_, _>>()
+            },
+            || {
+                let mut module_by_id: FxHashMap<FileId, &'a ResolvedModule> =
+                    FxHashMap::with_capacity_and_hasher(
+                        resolved_modules.len(),
+                        rustc_hash::FxBuildHasher,
+                    );
+                let mut exported_object_classes_by_property = FxHashMap::default();
+                let mut global_typed_property_modules: FxHashMap<&'a str, Vec<&'a ResolvedModule>> =
+                    FxHashMap::default();
+                let mut has_exported_factory_returns = false;
+                let mut has_exported_factory_return_object_shapes = false;
+                let mut has_instance_returning_static = false;
+                let mut facts = fact_index::MemberFactIndex::default();
+                for module in resolved_modules {
+                    module_by_id.insert(module.file_id, module);
+                    has_exported_factory_returns |= !module.exported_factory_returns.is_empty();
+                    has_exported_factory_return_object_shapes |=
+                        !module.exported_factory_return_object_shapes.is_empty();
+                    if !has_instance_returning_static {
+                        has_instance_returning_static = module.exports.iter().any(|export| {
+                            export.members.iter().any(|member| {
+                                member.is_instance_returning_static
+                                    && member.kind == MemberKind::ClassMethod
+                            })
+                        });
+                    }
+                    if is_global_declaration_file(module) {
+                        let mut type_names: Vec<&str> = module
+                            .type_member_types
+                            .iter()
+                            .map(|entry| entry.type_name.as_str())
+                            .collect();
+                        type_names.dedup();
+                        for type_name in type_names {
+                            global_typed_property_modules
+                                .entry(type_name)
+                                .or_default()
+                                .push(module);
+                        }
+                    }
+                    facts.push_module(module, |property| {
+                        exported_object_classes_by_property
+                            .entry((
+                                module.file_id,
+                                property.export_name.as_str(),
+                                property.property_path.as_str(),
+                            ))
+                            .or_insert_with(Vec::new)
+                            .push(property.class_local_name.as_str());
+                    });
                 }
-            }
-            local_keys_by_file.insert(module.file_id, build_local_to_export_keys(module));
-            facts.push_module(module, |property| {
-                exported_object_classes_by_property
-                    .entry((
-                        module.file_id,
-                        property.export_name.as_str(),
-                        property.property_path.as_str(),
-                    ))
-                    .or_insert_with(Vec::new)
-                    .push(property.class_local_name.as_str());
-            });
-        }
+                (
+                    module_by_id,
+                    exported_object_classes_by_property,
+                    global_typed_property_modules,
+                    has_exported_factory_returns,
+                    has_exported_factory_return_object_shapes,
+                    has_instance_returning_static,
+                    facts,
+                )
+            },
+        );
         Self {
             module_by_id,
             local_keys_by_file,
             exported_object_classes_by_property,
             global_typed_property_modules,
+            has_exported_factory_returns,
+            has_exported_factory_return_object_shapes,
+            has_instance_returning_static,
             facts,
             empty: FxHashMap::default(),
         }
@@ -1060,12 +1110,22 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
     // Build the shared local-export-key and module-index maps once per scan; the
     // passes below all borrow them instead of rebuilding per module.
     let indexes = MemberPassIndexes::build(input.resolved_modules);
-    let heritage_context =
-        build_member_heritage_context(input.graph, input.resolved_modules, input.modules, &indexes);
-    let parent_to_children =
-        build_parent_to_children(input.graph, input.resolved_modules, &indexes);
-
-    let class_aliases = ClassExportAliases::build(input.resolved_modules);
+    let (heritage_context, (parent_to_children, class_aliases)) = rayon::join(
+        || {
+            build_member_heritage_context(
+                input.graph,
+                input.resolved_modules,
+                input.modules,
+                &indexes,
+            )
+        },
+        || {
+            rayon::join(
+                || build_parent_to_children(input.graph, input.resolved_modules, &indexes),
+                || ClassExportAliases::build(input.resolved_modules),
+            )
+        },
+    );
     let MemberAccessCollections {
         accessed_members,
         self_accessed_members,
@@ -1181,6 +1241,102 @@ fn build_ol_interaction_subclass_keys(
     ol_keys
 }
 
+/// Merge member access sets from `additions` into `target`.
+fn merge_accessed_members(
+    target: &mut FxHashMap<ExportKey, FxHashSet<String>>,
+    additions: FxHashMap<ExportKey, FxHashSet<String>>,
+) {
+    for (key, members) in additions {
+        match target.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().extend(members);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(members);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct PropagatedMemberDelta {
+    accessed_members: FxHashMap<ExportKey, FxHashSet<String>>,
+    whole_object_used_exports: FxHashSet<ExportKey>,
+}
+
+fn collect_typed_and_aux_member_accesses(
+    input: UnusedMemberScanInput<'_>,
+    heritage_context: &MemberHeritageContext<'_>,
+    indexes: &MemberPassIndexes<'_>,
+) -> (PropagatedMemberDelta, PropagatedMemberDelta) {
+    let class_heritage_by_file = &heritage_context.class_heritage_by_file;
+    let interface_to_implementers = &heritage_context
+        .interface_implementations
+        .implementers_by_interface;
+    rayon::join(
+        || {
+            let mut delta = PropagatedMemberDelta::default();
+            propagate_typed_property_accesses(
+                input.graph,
+                indexes,
+                class_heritage_by_file,
+                interface_to_implementers,
+                &mut delta.accessed_members,
+            );
+            propagate_accesses_through_typed_instance_bindings(
+                input.graph,
+                input.resolved_modules,
+                input.modules,
+                indexes,
+                &mut delta.accessed_members,
+                &mut delta.whole_object_used_exports,
+            );
+            delta
+        },
+        || {
+            let mut delta = PropagatedMemberDelta::default();
+            propagate_computed_enum_key_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_member_name_probe_accesses(
+                input.graph,
+                input.resolved_modules,
+                indexes,
+                &mut delta.accessed_members,
+            );
+            propagate_playwright_fixture_accesses(
+                input.graph,
+                input.resolved_modules,
+                input.modules,
+                indexes,
+                &mut delta.accessed_members,
+            );
+            propagate_factory_call_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_factory_fn_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_factory_return_object_accesses(
+                input.graph,
+                input.resolved_modules,
+                indexes,
+                class_heritage_by_file,
+                &mut delta.accessed_members,
+            );
+            propagate_exported_object_instance_accesses(
+                input.graph,
+                input.resolved_modules,
+                indexes,
+                &mut delta.accessed_members,
+                &mut delta.whole_object_used_exports,
+            );
+            propagate_fluent_chain_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_fluent_chain_new_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_factory_fn_whole_object_uses(
+                input.graph,
+                indexes,
+                &mut delta.whole_object_used_exports,
+            );
+            delta
+        },
+    )
+}
+
 /// Collect direct member accesses and run every access-propagation pass
 /// (fixtures, factory/fluent chains, typed instances, re-exports, instance
 /// exports, interfaces, Angular templates, class inheritance) into one populated
@@ -1192,19 +1348,40 @@ fn collect_propagated_member_accesses(
     indexes: &MemberPassIndexes<'_>,
     class_aliases: &ClassExportAliases,
 ) -> MemberAccessCollections {
-    let MemberAccessCollections {
-        mut accessed_members,
-        mut self_accessed_members,
-        mut whole_object_used_exports,
-    } = collect_direct_member_accesses(input.graph, input.resolved_modules, indexes);
+    let interface_to_implementers = &heritage_context
+        .interface_implementations
+        .implementers_by_interface;
 
-    propagate_common_member_accesses(
-        input,
-        indexes,
-        &heritage_context.class_heritage_by_file,
-        &heritage_context
-            .interface_implementations
-            .implementers_by_interface,
+    // Direct accesses, typed-instance/property passes, and factory/Playwright
+    // passes read immutable graph and index slices independently. Run the three
+    // groups in parallel and merge their deltas before the dependent passes.
+    let (
+        MemberAccessCollections {
+            mut accessed_members,
+            mut self_accessed_members,
+            mut whole_object_used_exports,
+        },
+        (typed, aux),
+    ) = rayon::join(
+        || collect_direct_member_accesses(input.graph, input.resolved_modules, indexes),
+        || collect_typed_and_aux_member_accesses(input, heritage_context, indexes),
+    );
+
+    merge_accessed_members(&mut accessed_members, typed.accessed_members);
+    merge_accessed_members(&mut accessed_members, aux.accessed_members);
+    whole_object_used_exports.extend(typed.whole_object_used_exports);
+    whole_object_used_exports.extend(aux.whole_object_used_exports);
+
+    // After every pass above that credits a member on a type, so a member
+    // credited on a union alias (`type Table = RectTable | RoundTable`) also
+    // reaches each class of the union. The typed instance pass credits such
+    // an alias for an inherited `this.find()` (issue #4183).
+    propagate_type_alias_surface_accesses(indexes, &mut accessed_members);
+    propagate_accesses_through_re_exports(input.graph, &mut accessed_members);
+    propagate_whole_object_through_re_exports(input.graph, &mut whole_object_used_exports);
+    let instance_targets = build_instance_export_targets(input.graph, indexes);
+    propagate_accesses_through_instance_exports(
+        &instance_targets,
         &mut accessed_members,
         &mut whole_object_used_exports,
     );
@@ -1219,12 +1396,7 @@ fn collect_propagated_member_accesses(
             .extend(required.iter().cloned());
     }
 
-    propagate_interface_member_accesses(
-        &heritage_context
-            .interface_implementations
-            .implementers_by_interface,
-        &mut accessed_members,
-    );
+    propagate_interface_member_accesses(interface_to_implementers, &mut accessed_members);
 
     credit_external_override_members(input.resolved_modules, input.modules, &mut accessed_members);
 
@@ -1254,79 +1426,6 @@ fn collect_propagated_member_accesses(
         self_accessed_members,
         whole_object_used_exports,
     }
-}
-
-fn propagate_common_member_accesses(
-    input: UnusedMemberScanInput<'_>,
-    indexes: &MemberPassIndexes<'_>,
-    class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
-    interface_to_implementers: &FxHashMap<ExportKey, Vec<ExportKey>>,
-    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
-    whole_object_used_exports: &mut FxHashSet<ExportKey>,
-) {
-    propagate_computed_enum_key_accesses(input.graph, indexes, accessed_members);
-    propagate_member_name_probe_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-    );
-    propagate_playwright_fixture_accesses(
-        input.graph,
-        input.resolved_modules,
-        input.modules,
-        indexes,
-        accessed_members,
-    );
-    propagate_factory_call_accesses(input.graph, indexes, accessed_members);
-    propagate_factory_fn_accesses(input.graph, indexes, accessed_members);
-    propagate_factory_return_object_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        class_heritage_by_file,
-        accessed_members,
-    );
-    propagate_exported_object_instance_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-        whole_object_used_exports,
-    );
-    propagate_typed_property_accesses(
-        input.graph,
-        indexes,
-        class_heritage_by_file,
-        interface_to_implementers,
-        accessed_members,
-    );
-    propagate_fluent_chain_accesses(input.graph, indexes, accessed_members);
-    propagate_fluent_chain_new_accesses(input.graph, indexes, accessed_members);
-    propagate_accesses_through_typed_instance_bindings(
-        input.graph,
-        input.resolved_modules,
-        input.modules,
-        indexes,
-        accessed_members,
-        whole_object_used_exports,
-    );
-    // After every pass above that credits a member on a type, so a member
-    // credited on a union alias (`type Table = RectTable | RoundTable`) also
-    // reaches each class of the union. The typed instance pass credits such
-    // an alias for an inherited `this.find()` (issue #4183).
-    propagate_type_alias_surface_accesses(indexes, accessed_members);
-    // Before the re-export propagation below, so a class suppressed through an
-    // opaque destructure is suppressed at every name it is re-exported under.
-    propagate_factory_fn_whole_object_uses(input.graph, indexes, whole_object_used_exports);
-    propagate_accesses_through_re_exports(input.graph, accessed_members);
-    propagate_whole_object_through_re_exports(input.graph, whole_object_used_exports);
-    let instance_targets = build_instance_export_targets(input.graph, indexes);
-    propagate_accesses_through_instance_exports(
-        &instance_targets,
-        accessed_members,
-        whole_object_used_exports,
-    );
 }
 
 fn propagate_computed_enum_key_accesses(

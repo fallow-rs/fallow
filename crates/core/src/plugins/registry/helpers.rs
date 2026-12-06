@@ -494,54 +494,85 @@ pub fn discover_config_files<'a>(
     candidate_index: Option<&ConfigCandidateIndex>,
 ) -> Vec<(PathBuf, &'a dyn Plugin)> {
     use rayon::prelude::*;
-    let mut pending: Vec<(&'a dyn Plugin, &Path, String, bool)> = Vec::new();
-    for (plugin, _) in config_matchers {
-        // A resolved plugin still probes the patterns that Phase 3a cannot
-        // read: files under a directory that source discovery does not index,
-        // such as `build/webpack.prod.js`, and non-source files, such as a
-        // root `.eslintrc.json` next to a workspace `eslint.config.mjs`. A
-        // source config that Phase 3a read does not cover those files.
-        let resolved = resolved_plugins.contains(plugin.name());
-        for root in roots {
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    struct ExpandedPluginPatterns<'p> {
+        plugin: &'p dyn Plugin,
+        patterns: Vec<(String, bool)>,
+        resolved: bool,
+    }
+    // Filter and brace-expand each plugin's patterns once instead of repeating
+    // the expansion for every workspace root.
+    let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a>> = config_matchers
+        .iter()
+        .filter_map(|(plugin, _)| {
+            // A resolved plugin still probes the patterns that Phase 3a cannot
+            // read: files under a directory that source discovery does not index,
+            // such as `build/webpack.prod.js`, and non-source files, such as a
+            // root `.eslintrc.json` next to a workspace `eslint.config.mjs`. A
+            // source config that Phase 3a read does not cover those files.
+            let resolved = resolved_plugins.contains(plugin.name());
+            let mut patterns = Vec::new();
             for pat in plugin.config_patterns() {
                 if !production_mode && is_source_ext_root_pattern(pat) {
                     continue;
                 }
+                let expanded = expand_brace_pattern(pat);
                 if resolved
                     && !pattern_needs_filesystem(pat)
-                    && pattern_names_only_source_files(pat)
+                    && expanded
+                        .iter()
+                        .all(|alt| has_source_extension(Path::new(alt)))
                 {
                     continue;
                 }
-                pending.push((*plugin, *root, pat.to_string(), resolved));
+                for alt in expanded {
+                    let needs_fs = pattern_needs_filesystem(&alt);
+                    patterns.push((alt, needs_fs));
+                }
+            }
+            (!patterns.is_empty()).then_some(ExpandedPluginPatterns {
+                plugin: *plugin,
+                patterns,
+                resolved,
+            })
+        })
+        .collect();
+
+    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool, bool)> = Vec::new();
+    for entry in &expanded_by_plugin {
+        for root in roots {
+            for (expanded, needs_fs) in &entry.patterns {
+                pending.push((
+                    entry.plugin,
+                    *root,
+                    expanded.as_str(),
+                    *needs_fs,
+                    entry.resolved,
+                ));
             }
         }
     }
 
     let hits: Vec<(PathBuf, &'a dyn Plugin)> = pending
         .par_iter()
-        .flat_map_iter(|(plugin, root, pat, resolved)| {
-            expand_brace_pattern(pat)
+        .flat_map_iter(|&(plugin, root, expanded, needs_fs, resolved)| {
+            let paths = match candidate_index {
+                // A pattern under a non-allowlisted hidden directory
+                // (e.g. `.config/prisma.ts`) is never descended by the
+                // discovery walk, so it cannot be in the in-memory
+                // index; probe the filesystem for those few patterns
+                // even on the fast path so they stay discoverable.
+                Some(index) if !needs_fs => match_pattern_in_index(root, expanded, index),
+                _ => discover_pattern_matches(root, expanded),
+            };
+            paths
                 .into_iter()
-                .flat_map(|expanded| {
-                    let needs_fs = pattern_needs_filesystem(&expanded);
-                    let paths = match candidate_index {
-                        // A pattern under a non-allowlisted hidden directory
-                        // (e.g. `.config/prisma.ts`) is never descended by the
-                        // discovery walk, so it cannot be in the in-memory
-                        // index; probe the filesystem for those few patterns
-                        // even on the fast path so they stay discoverable.
-                        Some(index) if !needs_fs => match_pattern_in_index(root, &expanded, index),
-                        _ => discover_pattern_matches(root, &expanded),
-                    };
-                    paths
-                        .into_iter()
-                        .filter(move |path| {
-                            !*resolved || !phase_3a_read_file(path, needs_fs, candidate_index)
-                        })
-                        .map(move |path| (path, *plugin))
+                .filter(move |path| {
+                    !resolved || !phase_3a_read_file(path, needs_fs, candidate_index)
                 })
-                .collect::<Vec<_>>()
+                .map(move |path| (path, plugin))
         })
         .collect();
 
@@ -553,16 +584,6 @@ pub fn discover_config_files<'a>(
         }
     }
     config_files
-}
-
-/// True when every brace alternative of `pattern` names a file with a source
-/// extension. Phase 3a reads only discovered source files, so a resolved plugin
-/// still needs the filesystem fallback for a pattern such as
-/// `.eslintrc.{js,json}`.
-fn pattern_names_only_source_files(pattern: &str) -> bool {
-    expand_brace_pattern(pattern)
-        .iter()
-        .all(|expanded| has_source_extension(Path::new(expanded)))
 }
 
 fn has_source_extension(path: &Path) -> bool {
