@@ -30,6 +30,8 @@ pub fn plugin_resolve_input<'a>(
         framework_static_dir_mappings: &plugin_result.framework_static_dir_mappings,
         root,
         extra_conditions,
+        has_discovered_symlinks: true,
+        record_cache_probes: true,
     }
 }
 
@@ -176,6 +178,9 @@ pub fn plugin_config_hash(
         files: _,
         workspaces: _,
         extra_conditions: _,
+        // Execution-cost and probe-recording flags do not alter resolved targets.
+        has_discovered_symlinks: _,
+        record_cache_probes: _,
         // Each path below is hashed root-relative, so the root stays out.
         root: _,
         active_plugins,

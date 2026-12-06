@@ -333,25 +333,17 @@ fn discover_analysis_workspaces(
     Ok((workspaces, workspaces_ms))
 }
 
-/// Owned products of the shared pipeline prelude: progress reporter, project
-/// state (owns discovered files and workspaces), root package.json, and the
-/// discovery/workspace timings.
+/// Owned products of the shared pipeline prelude.
 struct AnalysisSetup {
     progress: progress::AnalysisProgress,
     project: project::ProjectState,
     root_pkg: Option<PackageJson>,
-    /// The source walk collects these non-source files for plugin config lookup.
-    /// Production mode uses filesystem lookup and leaves this list empty.
     config_candidates: Vec<std::path::PathBuf>,
+    has_symlinks: bool,
     discover_ms: f64,
     workspaces_ms: f64,
 }
 
-/// Reusable discovery prelude for a resolved project.
-///
-/// This carries the file registry plus the workspace and config-candidate state
-/// that plugin detection needs, so engine sessions can run several analyses
-/// over one stable discovery boundary without re-walking the project.
 #[derive(Debug, Clone)]
 #[doc(hidden)]
 pub struct AnalysisDiscovery {
@@ -359,6 +351,7 @@ pub struct AnalysisDiscovery {
     workspaces: Vec<fallow_config::WorkspaceInfo>,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
+    has_symlinks: bool,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -379,24 +372,29 @@ impl AnalysisDiscovery {
             workspaces,
             root_pkg,
             config_candidates,
+            has_symlinks: true,
             discover_ms,
             workspaces_ms,
         }
     }
 
-    /// Discovered source files, indexed by stable `FileId` for this session.
+    #[must_use]
+    pub const fn with_has_symlinks(mut self, has_symlinks: bool) -> Self {
+        self.has_symlinks = has_symlinks;
+        self
+    }
+
+    /// Discovered source files, indexed by stable `FileId`.
     #[must_use]
     fn files(&self) -> &[discover::DiscoveredFile] {
         &self.files
     }
-
-    /// Discovered workspace packages for this session.
+    /// Discovered workspace packages.
     #[must_use]
     pub fn workspaces(&self) -> &[fallow_config::WorkspaceInfo] {
         &self.workspaces
     }
-
-    /// Consume this discovery prelude and return its source file registry.
+    /// Consume this prelude and return its source file registry.
     #[must_use]
     pub fn into_files(self) -> Vec<discover::DiscoveredFile> {
         self.files
@@ -414,6 +412,7 @@ pub(crate) struct AnalysisSession<'a> {
     project: project::ProjectState,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
+    has_symlinks: bool,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -426,10 +425,10 @@ impl<'a> AnalysisSession<'a> {
             project,
             root_pkg,
             config_candidates,
+            has_symlinks,
             discover_ms,
             workspaces_ms,
         } = run_analysis_setup(config)?;
-
         Ok(Self {
             config,
             pipeline_start,
@@ -437,6 +436,7 @@ impl<'a> AnalysisSession<'a> {
             project,
             root_pkg,
             config_candidates,
+            has_symlinks,
             discover_ms,
             workspaces_ms,
         })
@@ -496,6 +496,7 @@ impl<'a> AnalysisSession<'a> {
             config: self.config,
             progress: &self.progress,
             files: self.files(),
+            has_discovered_symlinks: self.has_symlinks,
             workspaces: self.workspaces(),
             root_pkg: self.root_pkg.as_ref(),
             workspace_pkgs,
@@ -624,17 +625,18 @@ fn run_analysis_setup(config: &ResolvedConfig) -> Result<AnalysisSetup, FallowEr
 
     let t = Instant::now();
     progress.set_stage("discovering files...");
-    let (discovered_files, config_candidates) =
-        discover::discover_files_and_config_candidates(config, &discovery_hidden_dir_scopes);
+    let sources = discover::discover_files_config_candidates_and_diagnostics(
+        config,
+        &discovery_hidden_dir_scopes,
+    );
     let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
-
-    let project = project::ProjectState::new(discovered_files, workspaces_vec);
-
+    let project = project::ProjectState::new(sources.files, workspaces_vec);
     Ok(AnalysisSetup {
         progress,
         project,
         root_pkg,
-        config_candidates,
+        config_candidates: sources.config_candidates,
+        has_symlinks: sources.has_symlinks,
         discover_ms,
         workspaces_ms,
     })
@@ -886,6 +888,7 @@ impl<'a> DeadCodeBackendPrelude<'a> {
             config: self.config,
             progress: &self.progress,
             files: self.discovery.files(),
+            has_discovered_symlinks: self.discovery.has_symlinks,
             workspaces: &self.discovery.workspaces,
             root_pkg: self.discovery.root_pkg.as_ref(),
             workspace_pkgs: &self.workspace_pkgs,
@@ -944,6 +947,7 @@ struct AnalysisCoreSharedInput<'a> {
     config: &'a ResolvedConfig,
     progress: &'a progress::AnalysisProgress,
     files: &'a [discover::DiscoveredFile],
+    has_discovered_symlinks: bool,
     workspaces: &'a [fallow_config::WorkspaceInfo],
     root_pkg: Option<&'a PackageJson>,
     workspace_pkgs: &'a [LoadedWorkspacePackage],
@@ -1058,13 +1062,7 @@ fn resolve_analysis_imports_timed(
 ) -> TimedResolvedModules {
     let t = Instant::now();
     input.progress.set_stage("resolving imports...");
-    let project = resolve_analysis_imports(
-        modules,
-        input.files,
-        input.workspaces,
-        input.plugin_result,
-        input.config,
-    );
+    let project = resolve_analysis_imports(input, modules);
     TimedResolvedModules {
         project,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
@@ -1457,29 +1455,28 @@ fn update_parse_cache_if_enabled(
 }
 
 fn resolve_analysis_imports(
+    input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],
-    files: &[discover::DiscoveredFile],
-    workspaces: &[fallow_config::WorkspaceInfo],
-    plugin_result: &plugins::AggregatedPluginResult,
-    config: &ResolvedConfig,
 ) -> resolve::ResolvedProject {
     let mut project = resolve::resolve_all_imports(&resolve::ResolveAllImportsInput {
         modules,
-        files,
-        workspaces,
+        files: input.files,
+        workspaces: input.workspaces,
+        has_discovered_symlinks: input.has_discovered_symlinks,
+        record_cache_probes: !input.config.no_cache,
         ..graph_cache_key::plugin_resolve_input(
-            plugin_result,
-            &config.root,
-            &config.resolve.conditions,
+            input.plugin_result,
+            &input.config.root,
+            &input.config.resolve.conditions,
         )
     });
     external_style_usage::augment_external_style_package_usage(
         &mut project.modules,
-        config,
-        workspaces,
-        plugin_result,
+        input.config,
+        input.workspaces,
+        input.plugin_result,
     );
-    record_unreadable_auto_import_reads(&project, files, plugin_result, config);
+    record_unreadable_auto_import_reads(&project, input.files, input.plugin_result, input.config);
     project
 }
 

@@ -321,6 +321,7 @@ fn core_discovery(discovery: &AnalysisDiscovery) -> fallow_core::AnalysisDiscove
         discovery.discover_ms(),
         discovery.workspaces_ms(),
     )
+    .with_has_symlinks(discovery.has_symlinks())
 }
 
 pub fn discover_dead_code_entry_points(
