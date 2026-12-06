@@ -56,6 +56,9 @@ vi.mock("vscode", () => ({
   QuickPickItemKind: {
     Separator: -1,
   },
+  ProgressLocation: {
+    Notification: 15,
+  },
   window: {
     get activeTextEditor() {
       return mockActiveTextEditor;
@@ -65,6 +68,7 @@ vi.mock("vscode", () => ({
     showErrorMessage: vi.fn(async () => undefined),
     showQuickPick: vi.fn(),
     showTextDocument: vi.fn(),
+    withProgress: vi.fn(async (_options: unknown, task: () => Promise<unknown>) => await task()),
   },
   workspace: {
     workspaceFolders: undefined,
@@ -1524,6 +1528,51 @@ describe("applyFixes", () => {
       setWorkspaceRoot(null);
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("shows a progress notification while the fix runs", async () => {
+    await withFixWorkspace(async (logPath) => {
+      vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("Yes" as never);
+      const spawnsAround: number[] = [];
+      vi.mocked(mockWindow.withProgress).mockImplementationOnce(async (_options, task) => {
+        spawnsAround.push(await spawnCount(logPath));
+        const value = await task({ report: () => undefined }, {} as never);
+        spawnsAround.push(await spawnCount(logPath));
+        return value;
+      });
+
+      await applyFixes(workspaceContext, async () => {});
+
+      expect(mockWindow.withProgress).toHaveBeenCalledOnce();
+      expect(vi.mocked(mockWindow.withProgress).mock.calls[0]?.[0]).toEqual({
+        location: 15,
+        title: "Fallow: Applying fixes...",
+        cancellable: false,
+      });
+      expect(spawnsAround).toEqual([0, 1]);
+    });
+  });
+
+  it("shows a preview progress notification during a dry run", async () => {
+    await withFixWorkspace(async () => {
+      await runFix(workspaceContext, true);
+
+      expect(vi.mocked(mockWindow.withProgress).mock.calls[0]?.[0]).toEqual({
+        location: 15,
+        title: "Fallow: Previewing fixes...",
+        cancellable: false,
+      });
+    });
+  });
+
+  it("shows no progress when the user declines", async () => {
+    await withFixWorkspace(async () => {
+      vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("No" as never);
+
+      await applyFixes(workspaceContext, async () => {});
+
+      expect(mockWindow.withProgress).not.toHaveBeenCalled();
+    });
   });
 
   it("saves, applies the fix, and refreshes after the user confirms", async () => {

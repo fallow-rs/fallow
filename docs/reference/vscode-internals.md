@@ -142,9 +142,16 @@ Do not duplicate the full setting list in durable prose.
   from the same keys. The hover also says that the Problems panel lists each
   location, so its count can be higher than the total.
 - A click on the item runs `fallow.showStatusMenu`. Each menu row runs an
-  existing command (`fallow.analyze`, `fallow.toggleAllDiagnostics`,
-  `fallow.audit`, `fallow.selectWorkspace`, the license commands and
-  `fallow.openSettings`). Do not rename these command ids.
+  existing command (`fallow.analyze`, `fallow.fix`,
+  `fallow.toggleAllDiagnostics`, `fallow.audit`, `fallow.selectWorkspace`,
+  the license commands, `fallow.showOutput` and `fallow.openSettings`). Do
+  not rename these command ids. The menu offers each action of the hover
+  (`HOVER_ACTIONS`), so a user who clicks finds the same actions as a user
+  who hovers.
+- A `fallow fix` run, apply or preview, shows a progress notification while
+  the CLI runs, the same as a manual analysis. After an apply run, the window
+  status area shows progress while the language server restarts. Then the
+  analysis shows its own notification.
 - A failed audit (`fail` or a failed run) gives the error background. A
   `warn` verdict or a blocked license (`hard_fail`) gives the warning
   background. The error background wins when both apply.
