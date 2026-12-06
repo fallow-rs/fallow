@@ -3,18 +3,20 @@
 //! Mintlify sites are driven by a `docs.json` (or legacy `mint.json`)
 //! configuration file, MDX content, and `.css` stylesheets inside the content
 //! directory that the `mint` / `mintlify` CLI includes on every page without
-//! imports. This plugin keeps the config file and `{md,mdx,css}` files under
-//! its directory alive, and credits the Mintlify CLI dependency as tooling.
+//! imports. This plugin keeps the config file and the `{md,mdx}` and `.css`
+//! files under its directory alive, and credits the Mintlify CLI dependency
+//! as tooling. A `*.module.css` file is a CSS Module, not a global stylesheet,
+//! so it stays under normal analysis.
 
 use std::path::Path;
 
-use super::{Plugin, PluginResult};
+use super::{PathRule, Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["mint", "mintlify"];
 const CONFIG_PATTERNS: &[&str] = &["docs.json", "mint.json"];
 const ALWAYS_USED: &[&str] = &["docs.json", "mint.json"];
 const TOOLING_DEPENDENCIES: &[&str] = &["mint", "mintlify"];
-const CONTENT_EXTENSIONS: &str = "{md,mdx,css}";
+const CONTENT_EXTENSIONS: &str = "{md,mdx}";
 
 /// Built-in plugin for Mintlify documentation sites.
 pub struct MintlifyPlugin;
@@ -59,11 +61,15 @@ impl Plugin for MintlifyPlugin {
         let relative_dir = relative_dir.to_string_lossy().replace('\\', "/");
         let relative_dir = relative_dir.trim_matches('/');
 
-        let pattern = fallow_config::glob_validation::literal_dir_glob(
-            relative_dir,
-            &format!("**/*.{CONTENT_EXTENSIONS}"),
+        let docs_glob =
+            |suffix: &str| fallow_config::glob_validation::literal_dir_glob(relative_dir, suffix);
+        result.push_entry_pattern(docs_glob(&format!("**/*.{CONTENT_EXTENSIONS}")));
+        // A CSS Module is not a global stylesheet: a component imports it and
+        // reads its classes, so it stays under normal export analysis.
+        result.entry_patterns.push(
+            PathRule::new(docs_glob("**/*.css"))
+                .with_excluded_globs([docs_glob("**/*.module.css")]),
         );
-        result.push_entry_pattern(pattern);
 
         result
     }
@@ -126,8 +132,16 @@ mod tests {
 
         assert_eq!(
             entry_patterns(&result),
-            vec!["apps/docs/**/*.{md,mdx,css}".to_string()],
-            "content pattern should be scoped to the docs.json directory"
+            vec![
+                "apps/docs/**/*.{md,mdx}".to_string(),
+                "apps/docs/**/*.css".to_string()
+            ],
+            "content patterns should be scoped to the docs.json directory"
+        );
+        assert_eq!(
+            result.entry_patterns[1].exclude_globs,
+            vec!["apps/docs/**/*.module.css".to_string()],
+            "a CSS Module in the docs root must stay under normal analysis"
         );
     }
 
@@ -141,7 +155,11 @@ mod tests {
 
         assert_eq!(
             entry_patterns(&result),
-            vec!["**/*.{md,mdx,css}".to_string()]
+            vec!["**/*.{md,mdx}".to_string(), "**/*.css".to_string()]
+        );
+        assert_eq!(
+            result.entry_patterns[1].exclude_globs,
+            vec!["**/*.module.css".to_string()]
         );
     }
 
@@ -153,8 +171,10 @@ mod tests {
 
         let result = plugin.resolve_config(&config_path, "{}", root);
 
+        let patterns = entry_patterns(&result);
         assert!(
-            !entry_patterns(&result).contains(&"**/*.{md,mdx,css}".to_string()),
+            !patterns.contains(&"**/*.{md,mdx}".to_string())
+                && !patterns.contains(&"**/*.css".to_string()),
             "a nested docs root must not credit MDX or CSS across the whole project"
         );
     }
@@ -179,7 +199,7 @@ mod tests {
 
         assert_eq!(
             entry_patterns(&result),
-            vec!["**/*.{md,mdx,css}".to_string()]
+            vec!["**/*.{md,mdx}".to_string(), "**/*.css".to_string()]
         );
     }
 
@@ -191,12 +211,19 @@ mod tests {
         let result = MintlifyPlugin.resolve_config(&config_path, "{}", root);
 
         let patterns = entry_patterns(&result);
-        let entry = fallow_config::compile_path_glob(&patterns[0])
-            .unwrap()
-            .compile_matcher();
-        assert!(entry.is_match("docs[v2]/intro.mdx"));
-        assert!(entry.is_match("docs[v2]/custom.css"));
-        assert!(!entry.is_match("docsv/intro.mdx"));
-        assert!(!entry.is_match("docsv/custom.css"));
+        let matcher = |glob: &str| {
+            fallow_config::compile_path_glob(glob)
+                .unwrap()
+                .compile_matcher()
+        };
+        let content = matcher(&patterns[0]);
+        assert!(content.is_match("docs[v2]/intro.mdx"));
+        assert!(!content.is_match("docsv/intro.mdx"));
+        let styles = matcher(&patterns[1]);
+        assert!(styles.is_match("docs[v2]/custom.css"));
+        assert!(!styles.is_match("docsv/custom.css"));
+        let css_modules = matcher(&result.entry_patterns[1].exclude_globs[0]);
+        assert!(css_modules.is_match("docs[v2]/card.module.css"));
+        assert!(!css_modules.is_match("docs[v2]/custom.css"));
     }
 }

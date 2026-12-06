@@ -51,3 +51,26 @@ fn mintlify_docs_root_is_credited_and_cli_dependency_is_tooling() {
         );
     }
 }
+
+#[test]
+fn mintlify_docs_root_keeps_css_module_classes_checked() {
+    let root = fixture_path("mintlify-docs-project");
+    let results = fallow_core::analyze(&create_config(root)).expect("analysis should succeed");
+    let unused_exports: Vec<(String, String)> = results
+        .unused_exports
+        .iter()
+        .map(|finding| {
+            (
+                finding.export.path.to_string_lossy().replace('\\', "/"),
+                finding.export.export_name.clone(),
+            )
+        })
+        .collect();
+
+    assert!(
+        unused_exports.iter().any(|(path, name)| {
+            path.ends_with("apps/docs/snippets/badge.module.css") && name == "unusedBadge"
+        }),
+        "a CSS Module under the docs root is not a global stylesheet, so its unread class must stay reported: {unused_exports:?}"
+    );
+}
