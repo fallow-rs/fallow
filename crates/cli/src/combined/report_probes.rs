@@ -1,5 +1,6 @@
-//! Repository facts that the report of a combined run reads, computed on a
-//! helper thread while the analyses run.
+//! Repository facts that the report of a combined run or of
+//! `fallow dead-code` reads, computed on a helper thread while the analyses
+//! run.
 //!
 //! Each fact costs one or more `git` processes. The report needs them after
 //! the analyses, on the thread that renders the report, so in series they
@@ -24,7 +25,7 @@ struct Probes {
 static ACTIVE: Mutex<Option<Arc<Probes>>> = Mutex::new(None);
 
 /// What the run will read. Only these facts start a `git` process.
-pub(super) struct ProbeRequest<'a> {
+pub struct ProbeRequest<'a> {
     pub root: &'a Path,
     /// The JSON report builds next steps: the workspace ref, the git check
     /// and the project identity of the impact store.
@@ -33,9 +34,9 @@ pub(super) struct ProbeRequest<'a> {
     pub head: bool,
 }
 
-/// The probes of a running combined run. Dropping the scope ends them, so a
+/// The probes of a running combined or `fallow dead-code` run. Dropping the scope ends them, so a
 /// later run in the same process computes its own facts.
-pub(super) struct ProbeScope(Option<Arc<Probes>>);
+pub struct ProbeScope(Option<Arc<Probes>>);
 
 impl Drop for ProbeScope {
     fn drop(&mut self) {
@@ -51,7 +52,7 @@ impl Drop for ProbeScope {
 }
 
 /// Start the probes of `request` on a helper thread.
-pub(super) fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
+pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
     if !request.next_steps && !request.head {
         return ProbeScope(None);
     }
