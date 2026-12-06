@@ -412,6 +412,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
     fn compiled_scope_matches_files_even_when_excluded_and_caches_exclude_set() {
         let include = vec![TsconfigPattern {
             base: PathBuf::from("/repo/pkg"),
