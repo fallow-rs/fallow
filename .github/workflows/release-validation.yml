@@ -162,11 +162,10 @@ jobs:
         with:
           node-version: '26'
 
-      # The corpus resolves TypeScript from the workspace root. Do not install
-      # the sidecar dependencies: a second TypeScript copy below the sidecar
-      # changes the contract paths of the reviewed records.
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      # The corpus does not use the root or sidecar dependencies. Its `prepare`
+      # phase installs the pinned set of
+      # `benchmarks/type-aware-corpus-dependencies` with pnpm in a directory
+      # outside the checkout.
 
       # Thin LTO gives the same analysis output as the release profile and
       # builds faster.

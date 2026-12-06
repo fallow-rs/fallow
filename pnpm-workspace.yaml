@@ -2,8 +2,9 @@
 # project with its own `pnpm-workspace.yaml` and `pnpm-lock.yaml`.
 
 # Keep the flat `node_modules` layout of the earlier npm install. Tools under
-# `tools/` and the type-aware corpus resolve packages from the root
-# `node_modules` through Node ancestor lookup.
+# `tools/` resolve packages from the root `node_modules` through Node ancestor
+# lookup. The type-aware corpus uses its own pinned set, see
+# `benchmarks/type-aware-corpus-dependencies`.
 nodeLinker: hoisted
 
 # Install only package versions that are at least 7 days old (10080 minutes).

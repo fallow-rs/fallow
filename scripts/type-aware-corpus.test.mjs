@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,8 +15,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
-  assertArtifactDirectoryInWorkspace,
+  corpusHome,
   fixtureDependencyEnvironment,
+  stageCorpusHome,
 } from "./type-aware-corpus/dependencies.mjs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -416,10 +418,15 @@ test("manifest contains the complete pinned accuracy and control corpus", () => 
   assert.throws(() => validateManifest(invalid), /fastify\.candidate_expectation must be zero/);
 });
 
-test("workspace root pins the type definitions that corpus fixtures resolve", () => {
-  const rootPackage = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8"));
+test("the pinned corpus set holds the type definitions that corpus fixtures resolve", () => {
+  const setPackage = JSON.parse(
+    readFileSync(
+      resolve(REPO_ROOT, "benchmarks/type-aware-corpus-dependencies/package.json"),
+      "utf8",
+    ),
+  );
   for (const name of ["@types/jest", "@types/node", "@types/trusted-types"]) {
-    assert.match(rootPackage.devDependencies?.[name] ?? "", /^\d+\.\d+\.\d+$/, name);
+    assert.match(setPackage.devDependencies?.[name] ?? "", /^\d+\.\d+\.\d+$/, name);
   }
 });
 
@@ -1012,72 +1019,182 @@ test("prepared fixtures reject direct and nested dependency directories", () => 
   }
 });
 
-test("fixture dependency provenance records approved ancestor node_modules", () => {
-  const workspace = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-workspace-"));
+test("fixture dependency provenance records the pinned install of the corpus home", () => {
+  const home = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-home-"));
   try {
-    const fixture = resolve(workspace, "target/corpus/fixture");
-    mkdirSync(resolve(workspace, "node_modules"), { recursive: true });
+    const fixture = resolve(home, "fixtures/fixture");
+    mkdirSync(resolve(home, "node_modules"), { recursive: true });
     mkdirSync(fixture, { recursive: true });
 
-    assert.deepEqual(fixtureDependencyEnvironment(fixture, "fixture", workspace), {
-      dependency_installation: "ancestor-workspace",
-      dependency_root: workspace,
+    assert.deepEqual(fixtureDependencyEnvironment(fixture, "fixture", home), {
+      dependency_installation: "pinned-corpus-set",
+      dependency_root: realpathSync(home),
     });
     assert.throws(
-      () => fixtureDependencyEnvironment(fixture, "fixture", resolve(workspace, "other")),
-      /outside the approved dependency root/,
+      () => fixtureDependencyEnvironment(fixture, "fixture", resolve(home, "other")),
+      /outside the corpus home/,
     );
-    mkdirSync(resolve(workspace, "target/node_modules"));
+    mkdirSync(resolve(home, "fixtures/node_modules"));
     assert.throws(
-      () => fixtureDependencyEnvironment(fixture, "fixture", workspace),
+      () => fixtureDependencyEnvironment(fixture, "fixture", home),
       /resolves dependencies from an unapproved ancestor/,
     );
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("fixture dependency provenance rejects a missing fixture or dependency install", () => {
-  const workspace = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-workspace-"));
+  const home = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-home-"));
   try {
-    const fixture = resolve(workspace, "target/corpus/fixture");
+    const fixture = resolve(home, "fixtures/fixture");
     assert.throws(
-      () => fixtureDependencyEnvironment(fixture, "fixture", workspace),
+      () => fixtureDependencyEnvironment(fixture, "fixture", home),
       /fixture is missing: .*run prepare or supplemental first/,
     );
     mkdirSync(fixture, { recursive: true });
     assert.throws(
-      () => fixtureDependencyEnvironment(fixture, "fixture", workspace),
-      /no installed dependencies.*pnpm install/,
+      () => fixtureDependencyEnvironment(fixture, "fixture", home),
+      /no installed dependencies.*run prepare/,
     );
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("fixture dependency provenance follows a symlinked artifact directory", () => {
-  const workspace = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-workspace-"));
-  const external = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-external-"));
-  try {
-    mkdirSync(resolve(workspace, "node_modules"), { recursive: true });
-    mkdirSync(resolve(external, "corpus/fixture"), { recursive: true });
-    symlinkSync(external, resolve(workspace, "target"), "junction");
-    const fixture = resolve(workspace, "target/corpus/fixture");
+test("the pinned corpus dependency set is exact and in typescript lockstep with the sidecar", () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const set = resolve(repoRoot, "benchmarks/type-aware-corpus-dependencies");
+  const corpusManifest = JSON.parse(readFileSync(resolve(set, "package.json"), "utf8"));
+  const sidecarManifest = JSON.parse(
+    readFileSync(resolve(repoRoot, "tools/type-aware-sidecar/package.json"), "utf8"),
+  );
+  assert.equal(corpusManifest.devDependencies.typescript, sidecarManifest.dependencies.typescript);
+  for (const [name, version] of Object.entries(corpusManifest.devDependencies)) {
+    assert.match(version, /^\d+\.\d+\.\d+$/u, `${name} must be an exact version`);
+  }
+  const settings = readFileSync(resolve(set, "pnpm-workspace.yaml"), "utf8");
+  assert.match(settings, /^nodeLinker: hoisted$/mu, "the record paths need the flat layout");
+  const lockfile = readFileSync(resolve(set, "pnpm-lock.yaml"), "utf8");
+  for (const [name, version] of Object.entries(corpusManifest.devDependencies)) {
+    assert.match(lockfile, new RegExp(`specifier: ${version}\\n\\s+version: ${version}\\n`, "u"));
+    assert.ok(lockfile.includes(`'${name}':`) || lockfile.includes(`${name}:`), name);
+  }
+});
 
-    assert.throws(
-      () => fixtureDependencyEnvironment(fixture, "fixture", workspace),
-      /fixture path .*target.*corpus.*fixture resolves to .*outside the approved dependency root.*symlinked target directory/,
-    );
-    assert.throws(
-      () => assertArtifactDirectoryInWorkspace(resolve(workspace, "target/not-created"), workspace),
-      /artifact directory .*resolves to .*outside the approved dependency root/,
-    );
-    assert.doesNotThrow(() =>
-      assertArtifactDirectoryInWorkspace(resolve(workspace, "real/not-created"), workspace),
-    );
+test("the corpus home of an artifact directory in the repository is outside it", () => {
+  const repoRoot = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
+  const home = corpusHome(resolve(repoRoot, "target/type-aware-corpus"));
+  assert.equal(home.startsWith(`${repoRoot}/`), false);
+  assert.equal(home, corpusHome(resolve(repoRoot, "target/type-aware-corpus")));
+  assert.notEqual(home, corpusHome(resolve(repoRoot, "target/other-corpus")));
+  // A build cache can link `target` to a new directory between two phases.
+  const scratch = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-link-"));
+  try {
+    mkdirSync(resolve(scratch, "first"));
+    mkdirSync(resolve(scratch, "second"));
+    const link = resolve(scratch, "target");
+    symlinkSync(resolve(scratch, "first"), link, "junction");
+    const before = corpusHome(resolve(link, "corpus"));
+    rmSync(link);
+    symlinkSync(resolve(scratch, "second"), link, "junction");
+    assert.equal(corpusHome(resolve(link, "corpus")), before);
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(external, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  assert.throws(
+    () => stageCorpusHome({ home: resolve(repoRoot, "scripts/home"), install: () => {} }),
+    /must be outside the repository/,
+  );
+});
+
+test(
+  "the corpus home refuses a base directory that other users can write",
+  { skip: process.platform === "win32" },
+  () => {
+    const scratch = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-shared-"));
+    try {
+      const base = resolve(scratch, "fallow-type-aware-corpus");
+      mkdirSync(base);
+      chmodSync(base, 0o777);
+      assert.throws(
+        () => stageCorpusHome({ home: resolve(base, "home"), install: () => {} }),
+        /is writable by other users/,
+      );
+      chmodSync(base, 0o700);
+      rmSync(base, { recursive: true });
+      symlinkSync(scratch, base);
+      assert.throws(
+        () => stageCorpusHome({ home: resolve(base, "home"), install: () => {} }),
+        /is not a real directory/,
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
+
+test("the corpus home installs the pinned set once and copies the sidecar runtime", () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-stage-"));
+  try {
+    const set = resolve(scratch, "set");
+    mkdirSync(set);
+    writeFileSync(resolve(set, "package.json"), '{"devDependencies":{"typescript":"7.0.2"}}\n');
+    writeFileSync(resolve(set, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    writeFileSync(resolve(set, "pnpm-workspace.yaml"), "nodeLinker: hoisted\n");
+    const sidecarDir = resolve(scratch, "sidecar-source");
+    mkdirSync(resolve(sidecarDir, "src"), { recursive: true });
+    mkdirSync(resolve(sidecarDir, "node_modules/typescript"), { recursive: true });
+    writeFileSync(resolve(sidecarDir, "entry.mjs"), "import './src/main.mjs';\n");
+    writeFileSync(resolve(sidecarDir, "package.json"), '{"version":"1.2.3"}\n');
+    writeFileSync(resolve(sidecarDir, "src/main.mjs"), "export {};\n");
+    const home = resolve(scratch, "home");
+    const installs = [];
+    const install = (directory) => {
+      installs.push(directory);
+      mkdirSync(resolve(directory, "node_modules"), { recursive: true });
+    };
+
+    const sidecarBin = resolve(sidecarDir, "entry.mjs");
+    const staged = stageCorpusHome({ home, sidecarBin, setDirectory: set, install });
+    const stagedDir = dirname(staged);
+    assert.match(stagedDir, /\/sidecar-[0-9a-f]{16}$/u);
+    assert.equal(readFileSync(resolve(stagedDir, "package.json"), "utf8"), '{"version":"1.2.3"}\n');
+    assert.equal(readFileSync(resolve(stagedDir, "src/main.mjs"), "utf8"), "export {};\n");
+    assert.throws(() => readFileSync(resolve(stagedDir, "node_modules/typescript")), /ENOENT/);
+    assert.equal(
+      readFileSync(resolve(home, "pnpm-workspace.yaml"), "utf8"),
+      "nodeLinker: hoisted\n",
+    );
+
+    // A second command reuses the copy of the same content and keeps its
+    // files, so a running command does not lose them.
+    const marker = resolve(stagedDir, "src/in-use.mjs");
+    writeFileSync(marker, "export {};\n");
+    assert.equal(stageCorpusHome({ home, sidecarBin, setDirectory: set, install }), staged);
+    assert.equal(readFileSync(marker, "utf8"), "export {};\n");
+    // A sidecar path inside the home is used as it is.
+    assert.equal(stageCorpusHome({ home, sidecarBin: staged, setDirectory: set, install }), staged);
+    assert.equal(readFileSync(staged, "utf8"), "import './src/main.mjs';\n");
+    // A changed sidecar gets its own copy.
+    writeFileSync(resolve(sidecarDir, "src/main.mjs"), "export const changed = true;\n");
+    const changed = stageCorpusHome({ home, sidecarBin, setDirectory: set, install });
+    assert.notEqual(changed, staged);
+    assert.equal(readFileSync(marker, "utf8"), "export {};\n");
+
+    assert.equal(stageCorpusHome({ home, setDirectory: set, install }), null);
+    assert.deepEqual(installs, [home]);
+
+    writeFileSync(resolve(set, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n");
+    stageCorpusHome({ home, setDirectory: set, install });
+    assert.deepEqual(installs, [home, home]);
+
+    // An install of another platform has another stamp and is not reused.
+    writeFileSync(resolve(home, ".dependency-set.sha256"), "install of another platform");
+    stageCorpusHome({ home, setDirectory: set, install });
+    assert.deepEqual(installs, [home, home, home]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 
