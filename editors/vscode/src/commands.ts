@@ -1196,7 +1196,16 @@ export const runFix = async (
   }
 
   try {
-    const result = await execFixCli(context, root, dryRun);
+    // A fix run can take as long as an analysis. Without the notification,
+    // the user sees nothing between the confirmation and the summary.
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: dryRun ? "Fallow: Previewing fixes..." : "Fallow: Applying fixes...",
+        cancellable: false,
+      },
+      () => execFixCli(context, root, dryRun),
+    );
 
     if (dryRun) {
       await showDryRunPreview(root, result);

@@ -1,0 +1,4 @@
+### Fixed
+
+- **The VS Code extension now shows a progress notification while auto-fix runs.** Before, the extension showed nothing between the confirmation and the summary of the fixes, so a long run looked like a misclick. The notification says "Applying fixes" for an apply run and "Previewing fixes" for a dry run. Thanks [@VariableVince](https://github.com/VariableVince) for the report in [#5942](https://github.com/fallow-rs/fallow/issues/5942). (Closes [#5942](https://github.com/fallow-rs/fallow/issues/5942))
+- **The menu of the Fallow status bar item now offers Auto-fix and Show output.** Before, these two actions were only in the hover, so a user who clicked the item did not find them. The menu now has every action of the hover. Thanks [@VariableVince](https://github.com/VariableVince) for the report in [#5944](https://github.com/fallow-rs/fallow/issues/5944). (Closes [#5944](https://github.com/fallow-rs/fallow/issues/5944))

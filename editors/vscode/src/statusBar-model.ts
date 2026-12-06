@@ -526,6 +526,11 @@ const licenseMenuEntry = (license: LicenseIndicator): StatusMenuEntry | null => 
 export const buildStatusMenuEntries = (model: StatusModel): StatusMenuEntry[] => {
   const entries: StatusMenuEntry[] = [
     { label: "$(play) Run analysis", command: "fallow.analyze" },
+    {
+      label: "$(wrench) Auto-fix",
+      description: "asks before it changes files",
+      command: "fallow.fix",
+    },
     model.findings.mutedAll
       ? {
           label: "$(eye) Show findings in the editor",
@@ -554,6 +559,9 @@ export const buildStatusMenuEntries = (model: StatusModel): StatusMenuEntry[] =>
   if (license) {
     entries.push(license);
   }
-  entries.push({ label: "$(gear) Open settings", command: "fallow.openSettings" });
+  entries.push(
+    { label: "$(output) Show output", command: "fallow.showOutput" },
+    { label: "$(gear) Open settings", command: "fallow.openSettings" },
+  );
   return entries;
 };

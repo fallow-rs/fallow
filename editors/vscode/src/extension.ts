@@ -949,8 +949,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     vscode.commands.registerCommand("fallow.fix", () =>
       applyFixes(context, async () => {
         // Restart LSP to force fresh analysis. The fix modified files on disk
-        // bypassing VS Code's editor, so did_save never fires for those files
-        await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+        // bypassing VS Code's editor, so did_save never fires for those files.
+        // The window progress covers the gap between the fix summary and the
+        // analysis notification.
+        await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Window, title: "Fallow: restarting" },
+          () => restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete),
+        );
         cliAnalysisRan = await triggerCliAnalysis({ force: true });
       }),
     ),

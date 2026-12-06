@@ -325,14 +325,19 @@ describe("buildStatusMenuEntries", () => {
   const commands = (model: StatusModel): string[] =>
     buildStatusMenuEntries(model).map((entry) => entry.command);
 
-  it("offers analysis, hide findings, audit and settings on a single-package repo", () => {
+  it("offers analysis, auto-fix, hide findings, audit, output and settings", () => {
     expect(commands(resultModel())).toEqual([
       "fallow.analyze",
+      "fallow.fix",
       "fallow.toggleAllDiagnostics",
       "fallow.audit",
+      "fallow.showOutput",
       "fallow.openSettings",
     ]);
-    expect(buildStatusMenuEntries(resultModel())[1]?.label).toBe(
+    const toggle = buildStatusMenuEntries(resultModel()).find(
+      (entry) => entry.command === "fallow.toggleAllDiagnostics",
+    );
+    expect(toggle?.label).toBe(
       "$(eye-closed) Hide findings in the editor",
     );
   });
@@ -341,10 +346,25 @@ describe("buildStatusMenuEntries", () => {
     const entries = buildStatusMenuEntries(
       resultModel({ findings: { mutedAll: true, mutedCategoryCount: 0 } }),
     );
-    expect(entries[1]).toEqual({
+    expect(entries.find((entry) => entry.command === "fallow.toggleAllDiagnostics")).toEqual({
       label: "$(eye) Show findings in the editor",
       command: "fallow.toggleAllDiagnostics",
     });
+  });
+
+  it("offers every action of the hover", () => {
+    const models = [
+      resultModel(),
+      resultModel({ workspace: { pickerAvailable: true, active: "web" } }),
+      resultModel({ audit: { kind: "result", audit: audit("fail", 1) } }),
+    ];
+    for (const model of models) {
+      const linked = [...renderStatusTooltip(model).matchAll(/\(command:([\w.]+)\)/g)].map(
+        (match) => match[1],
+      );
+      expect(linked).toContain("fallow.fix");
+      expect(commands(model)).toEqual(expect.arrayContaining(linked));
+    }
   });
 
   it("adds the workspace switch on a multi-package repo", () => {
