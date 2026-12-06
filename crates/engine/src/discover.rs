@@ -189,6 +189,7 @@ pub struct AnalysisDiscovery {
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<PathBuf>,
     source_diagnostics: Vec<WorkspaceDiagnostic>,
+    has_symlinks: bool,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -207,6 +208,7 @@ impl AnalysisDiscovery {
             root_pkg,
             config_candidates: sources.config_candidates,
             source_diagnostics: sources.diagnostics,
+            has_symlinks: sources.has_symlinks,
             discover_ms,
             workspaces_ms,
         }
@@ -237,6 +239,10 @@ impl AnalysisDiscovery {
     /// registry's source-discovery set (issue #2366).
     pub(crate) fn source_diagnostics(&self) -> &[WorkspaceDiagnostic] {
         &self.source_diagnostics
+    }
+
+    pub(crate) const fn has_symlinks(&self) -> bool {
+        self.has_symlinks
     }
 
     pub(crate) fn discover_ms(&self) -> f64 {

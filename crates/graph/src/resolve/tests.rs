@@ -2899,28 +2899,28 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         framework_static_dir_mappings: &[],
         root,
         extra_conditions: &[],
+        has_discovered_symlinks: true,
+        record_cache_probes: true,
     };
     let canonical_ws_roots = vec![dunce::canonicalize(&member).unwrap()];
     let package_manifests =
         PackageManifests::new(super::build_package_manifests(&input, &canonical_ws_roots));
-
     let resolver = specifier::create_resolver(root, &[], &[]);
     let style_resolver = specifier::create_resolver(root, &[], &["style".to_string()]);
     let extensions = react_native::build_extensions(&[]);
-    let mut raw_path_to_id = FxHashMap::default();
-    raw_path_to_id.insert(root_exact.as_path(), FileId(1));
-    raw_path_to_id.insert(root_deep.as_path(), FileId(2));
-    raw_path_to_id.insert(member_exact.as_path(), FileId(3));
-    raw_path_to_id.insert(member_override.as_path(), FileId(4));
-    raw_path_to_id.insert(importer_relative_collision.as_path(), FileId(5));
-    let canonical_targets = [
+    let targets = [
         &root_exact,
         &root_deep,
         &member_exact,
         &member_override,
         &importer_relative_collision,
-    ]
-    .map(|path| dunce::canonicalize(path).unwrap());
+    ];
+    let raw_path_to_id: FxHashMap<&Path, FileId> = targets
+        .iter()
+        .enumerate()
+        .map(|(index, path)| (path.as_path(), FileId(index as u32 + 1)))
+        .collect();
+    let canonical_targets = targets.map(|path| dunce::canonicalize(path).unwrap());
     let path_to_id: FxHashMap<&Path, FileId> = canonical_targets
         .iter()
         .enumerate()
