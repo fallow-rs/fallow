@@ -210,6 +210,7 @@ fn apply_size_cap_with_current(
             SweepMode::Apply => remove_cache_entry_under_lock(
                 repo_root,
                 &entry.path,
+                candidate.last_used,
                 SweepDisposition::ReclaimedOverCapacity,
             ),
             SweepMode::DryRun => {
