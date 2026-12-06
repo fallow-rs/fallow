@@ -107,7 +107,7 @@ fallow keeps these properties from release to release:
 - `fallow audit` fails only on findings that a change introduces. Existing findings do not fail the check.
 - It is fast on large codebases. fallow finds the unused code in the next.js monorepo (20,558 files) in 2.95s. Measured on fallow 2.100.0. [BENCHMARKS.md](BENCHMARKS.md) has the method and all results, and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow) tracks performance on each change.
 - fallow reads npm, yarn, and pnpm workspaces, and `--workspace <name>` scopes a run to one package.
-- Over 100 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) find entry points and framework conventions, so the first run needs no config.
+- Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) find entry points and framework conventions, so the first run needs no config.
 - Each command has a typed JSON output, documented exit codes, and a published [output schema](docs/output-schema.json).
 - Analysis runs on your machine or CI runner. Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 - The project has a public issue tracker, a public [roadmap](ROADMAP.md), and a [security policy](SECURITY.md).
