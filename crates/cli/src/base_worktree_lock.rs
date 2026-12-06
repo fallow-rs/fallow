@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{SweepDisposition, open_or_create_owned_sidecar, reusable_worktree_lock_path};
+use super::{
+    RacePoint, SweepDisposition, open_or_create_owned_sidecar, race_point,
+    reusable_worktree_lock_path,
+};
 
 /// Kernel-level advisory lock around the reusable-cache `reuse_or_create`
 /// critical section, backed by `std::fs::File::try_lock` (stable since Rust
@@ -23,7 +26,8 @@ pub struct ReusableWorktreeLock {
 }
 
 /// Open attempts of [`ReusableWorktreeLock::try_acquire`]. A retry is needed
-/// only when a sweep unlinked the lock file between the open and the flock.
+/// only when another process created or unlinked the lock file between the
+/// probe and the open, or a sweep unlinked it between the open and the flock.
 const LOCK_OPEN_ATTEMPTS: usize = 3;
 
 impl ReusableWorktreeLock {
@@ -33,7 +37,21 @@ impl ReusableWorktreeLock {
     pub fn try_acquire(reusable_path: &Path, context: &'static str) -> Option<Self> {
         let lock_path = reusable_worktree_lock_path(reusable_path);
         for _ in 0..LOCK_OPEN_ATTEMPTS {
-            let file = open_or_create_owned_sidecar(&lock_path).ok()?;
+            let file = match open_or_create_owned_sidecar(&lock_path) {
+                Ok(file) => file,
+                // Another process created the file after the probe, or a
+                // sweep unlinked it: probe the path again.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => return None,
+            };
+            race_point(RacePoint::LockOpened, &lock_path);
             match file.try_lock() {
                 Ok(()) if lock_file_is_current(&file, &lock_path) => {
                     return Some(Self {
@@ -53,7 +71,7 @@ impl ReusableWorktreeLock {
         tracing::debug!(
             path = %lock_path.display(),
             context,
-            "reusable audit worktree lock file kept changing during acquisition",
+            "reusable audit worktree lock file was created, removed or replaced during each attempt",
         );
         None
     }
