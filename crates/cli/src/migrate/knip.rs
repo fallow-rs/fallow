@@ -425,6 +425,51 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
+    /// `unused-catalog-entries` is a project-level rule: fallow ignores a
+    /// per-file override of it. A file-scoped `catalog` in `ignoreIssues`
+    /// therefore gets a warning, not an override that does nothing.
+    /// `unresolved-catalog-references` is reported per `package.json` file,
+    /// so a file override of it stays.
+    #[test]
+    fn migrate_knip_ignore_issues_catalog_warns_instead_of_override() {
+        let knip: serde_json::Value = serde_json::from_str(
+            r#"{"ignoreIssues": {"pnpm-workspace.yaml": ["catalog"], "apps/*/package.json": ["catalogReferences"]}}"#,
+        )
+        .unwrap();
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        let overrides = config
+            .get("overrides")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            overrides,
+            [serde_json::json!({
+                "files": ["apps/*/package.json"],
+                "rules": {"unresolved-catalog-references": "off"}
+            })],
+            "{overrides:?}"
+        );
+        let catalog = warnings
+            .iter()
+            .find(|w| w.field.ends_with(".catalog"))
+            .unwrap_or_else(|| panic!("no warning for `catalog`: {warnings:?}"));
+        assert!(
+            catalog.message.contains("reported per project"),
+            "{catalog:?}"
+        );
+        assert!(
+            catalog
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("unused-catalog-entries")),
+            "{catalog:?}"
+        );
+    }
+
     /// Every plugin key and root field of the current knip schema is in a
     /// migration table, so none of them gets the "unknown knip config key"
     /// warning. `tsrs` resolves to the built-in `typescript` plugin.
