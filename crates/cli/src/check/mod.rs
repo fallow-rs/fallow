@@ -214,12 +214,16 @@ pub struct TraceOptions {
 
 impl TraceOptions {
     pub const fn any_active(&self) -> bool {
+        self.exits_before_report() || self.performance
+    }
+
+    /// True when a trace or impact view exits before rendering the check report.
+    pub const fn exits_before_report(&self) -> bool {
         self.trace_export.is_some()
             || self.trace_file.is_some()
             || self.trace_dependency.is_some()
             || self.impact_closure.is_some()
             || self.symbol_impact.is_some()
-            || self.performance
     }
 }
 
@@ -1667,11 +1671,12 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     let _probes =
         crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
             root: opts.root,
-            // A trace view ends the run before the report.
+            // A trace view ends the run before the report; --performance still prints it.
             next_steps: matches!(opts.output, OutputFormat::Json)
                 && crate::report::suggestions::suggestions_enabled()
-                && !opts.trace_opts.any_active(),
+                && !opts.trace_opts.exits_before_report(),
             head: false,
+            snapshot_impact: true,
         });
     let result = match execute_check(opts) {
         Ok(r) => r,

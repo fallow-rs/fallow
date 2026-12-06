@@ -1,5 +1,6 @@
 //! CLI-owned runtime state for root output serialization.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 static TELEMETRY_ANALYSIS_RUN_ID: Mutex<Option<String>> = Mutex::new(None);
@@ -12,11 +13,35 @@ static LOADED_BASELINE: Mutex<Option<LoadedBaselineRecheck>> = Mutex::new(None);
 /// the config loader records the patterns, like the loaded baseline.
 static WORKSPACE_PATTERNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Whether workspace discovery for this run found at least one workspace package,
+/// keyed by the raw and canonicalized project root.
+static HAS_WORKSPACES: Mutex<Option<(PathBuf, PathBuf, bool)>> = Mutex::new(None);
+
 /// Record the `workspaces.patterns` of the config that this run loaded.
 pub fn set_workspace_patterns(patterns: &[String]) {
     if let Ok(mut current) = WORKSPACE_PATTERNS.lock() {
         patterns.clone_into(&mut current);
     }
+}
+
+/// Record whether workspace discovery found any workspace packages for `root`.
+pub fn set_has_workspaces(root: &Path, has_workspaces: bool) {
+    let raw = root.to_path_buf();
+    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| raw.clone());
+    if let Ok(mut current) = HAS_WORKSPACES.lock() {
+        *current = Some((raw, canonical, has_workspaces));
+    }
+}
+
+/// Whether workspace discovery found any workspace packages for `root`, when known.
+#[must_use]
+pub fn has_workspaces_for(root: &Path) -> Option<bool> {
+    HAS_WORKSPACES.lock().ok().and_then(|value| {
+        value
+            .as_ref()
+            .filter(|(raw, canonical, _)| raw == root || canonical == root)
+            .map(|(_, _, has)| *has)
+    })
 }
 
 /// The `workspaces.patterns` of the config that this run loaded.
@@ -67,6 +92,9 @@ pub fn reset_run_state() {
     }
     if let Ok(mut current) = WORKSPACE_PATTERNS.lock() {
         current.clear();
+    }
+    if let Ok(mut current) = HAS_WORKSPACES.lock() {
+        *current = None;
     }
     crate::baseline_growth::reset();
 }

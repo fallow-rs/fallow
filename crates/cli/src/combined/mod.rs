@@ -334,6 +334,7 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
         head: opts.run_check
             && opts.run_health
             && impact::is_whole_project_run(opts, duplicates_off),
+        snapshot_impact: false,
     }
 }
 
