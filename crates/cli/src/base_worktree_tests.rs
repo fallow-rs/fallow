@@ -474,3 +474,66 @@ fn owner_common_dir_stops_at_nearest_broken_git_marker() {
     std::fs::write(inner.join(".git"), "not a gitdir line\n").unwrap();
     assert!(!scan::owner_belongs_to_common_dir(&inner, &outer_common));
 }
+
+#[test]
+fn concurrent_open_or_create_owned_sidecar_succeeds_for_all_callers() {
+    const THREADS: usize = 16;
+    const ROUNDS: usize = 32;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for round in 0..ROUNDS {
+        let sidecar = tmp.path().join(format!("sidecar-{round}.lock"));
+        let barrier = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                let barrier = &barrier;
+                let sidecar = &sidecar;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let _file = open_or_create_owned_sidecar(sidecar)
+                        .expect("concurrent sidecar open_or_create should succeed");
+                });
+            }
+        });
+    }
+}
+
+#[test]
+fn concurrent_base_worktree_creates_on_same_commit_all_succeed() {
+    const THREADS: usize = 16;
+    const ROUNDS: usize = 16;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let main_repo = tmp.path().join("main-repo");
+    let linked_wt = tmp.path().join("linked-wt");
+    init_fixture_repo(&main_repo);
+    add_linked_worktree(&main_repo, &linked_wt, "feature");
+    let base_sha = git_rev_parse(&main_repo, "HEAD").expect("HEAD sha");
+
+    for _ in 0..ROUNDS {
+        let barrier = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for worker in 0..THREADS {
+                let barrier = &barrier;
+                let checkout = if worker % 2 == 0 {
+                    &main_repo
+                } else {
+                    &linked_wt
+                };
+                let sha = if worker % 4 == 0 {
+                    None
+                } else {
+                    Some(base_sha.as_str())
+                };
+                scope.spawn(move || {
+                    barrier.wait();
+                    let wt = BaseWorktree::create(checkout, "HEAD", sha, &[])
+                        .expect("concurrent BaseWorktree::create should succeed");
+                    assert!(wt.path().join("src/index.ts").is_file());
+                });
+            }
+        });
+    }
+
+    let _ = remove_reusable_audit_caches(&main_repo, false);
+}

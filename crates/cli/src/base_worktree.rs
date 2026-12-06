@@ -401,26 +401,57 @@ fn read_trusted_sidecar(sidecar: &Path, max_bytes: u64) -> Option<String> {
 }
 
 fn open_or_create_owned_sidecar(path: &Path) -> std::io::Result<std::fs::File> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if sidecar_metadata_is_trusted(&metadata) => {
-            std::fs::OpenOptions::new().write(true).open(path)
-        }
-        Ok(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "refusing to open an untrusted audit cache sidecar",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let mut options = std::fs::OpenOptions::new();
-            options.create_new(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
+    let mut last_error = None;
+    for _ in 0..3 {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if sidecar_metadata_is_trusted(&metadata) => {
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+                    options.custom_flags(flags.bits().cast_signed());
+                }
+                match options.open(path) {
+                    Ok(file) => return Ok(file),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        last_error = Some(error);
+                    }
+                    Err(error) => return Err(error),
+                }
             }
-            options.open(path)
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "refusing to open an untrusted audit cache sidecar",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut options = std::fs::OpenOptions::new();
+                options.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    options.mode(0o600);
+                }
+                match options.open(path) {
+                    Ok(file) => return Ok(file),
+                    Err(create_err) if create_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        last_error = Some(create_err);
+                    }
+                    Err(create_err) => return Err(create_err),
+                }
+            }
+            Err(error) => return Err(error),
         }
-        Err(error) => Err(error),
     }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "concurrent audit cache sidecar creation did not converge",
+        )
+    }))
 }
 
 #[cfg(unix)]

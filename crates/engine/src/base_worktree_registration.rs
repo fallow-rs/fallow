@@ -12,6 +12,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::{EngineError, EngineResult};
+
 /// Last segment of the gitdir that the stub of a deregistered snapshot names.
 const UNREGISTERED_GITDIR_NAME: &str = "fallow-audit-unregistered";
 
@@ -22,6 +24,10 @@ const LEGACY_UNREGISTERED_GITDIR_STUB: &str = "gitdir: fallow-audit-unregistered
 
 /// Prefix of every admin entry and snapshot directory that Fallow creates.
 const FALLOW_BASE_WORKTREE_PREFIX: &str = "fallow-audit-base-";
+
+/// Advisory lock file inside `<git-common-dir>` that serializes Fallow
+/// mutations of `<git-common-dir>/worktrees`.
+const REPO_WORKTREE_ADMIN_LOCK_NAME: &str = "fallow-worktrees.lock";
 
 /// Gitfile contents written into `<snapshot>/.git` after Fallow deregisters
 /// a base snapshot.
@@ -137,14 +143,16 @@ pub fn deregister_base_worktree(repo_root: &Path, path: &Path) -> std::io::Resul
         return Ok(());
     }
     let gitfile = path.join(".git");
-    let metadata = fs::symlink_metadata(&gitfile)?;
-    if !is_regular_file(&metadata) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "refusing to deregister through a non-file audit worktree .git entry",
-        ));
+    let contents = read_regular_gitfile(&gitfile)?;
+    if is_unregistered_gitdir_stub(path, &contents) {
+        if contents == unregistered_gitdir_stub(path) {
+            return Ok(());
+        }
+        return write_unregistered_gitdir_stub(&gitfile);
     }
-    let contents = fs::read_to_string(&gitfile)?;
+
+    let _lock = lock_repo_worktree_admin(repo_root)?;
+    let contents = read_regular_gitfile(&gitfile)?;
     if is_unregistered_gitdir_stub(path, &contents) {
         if contents == unregistered_gitdir_stub(path) {
             return Ok(());
@@ -163,6 +171,112 @@ pub fn deregister_base_worktree(repo_root: &Path, path: &Path) -> std::io::Resul
         Err(err) => return Err(err),
     }
     write_unregistered_gitdir_stub(&gitfile)
+}
+
+fn read_regular_gitfile(gitfile: &Path) -> std::io::Result<String> {
+    let metadata = fs::symlink_metadata(gitfile)?;
+    if !is_regular_file(&metadata) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "refusing to deregister through a non-file audit worktree .git entry",
+        ));
+    }
+    fs::read_to_string(gitfile)
+}
+
+/// Exclusive advisory lock over `<git-common-dir>/worktrees` mutations.
+///
+/// Git's `git worktree add` scans every entry under `<common_dir>/worktrees`
+/// without holding a repository lock, so concurrent registrations or removals
+/// on one repository can observe an entry whose `commondir` is not written yet
+/// or is mid-deletion. Holding this lock across registration, deregistration,
+/// and forced worktree removal keeps `.git/worktrees` consistent while leaving
+/// blob materialization outside the lock.
+pub struct RepoWorktreeAdminLock(fs::File);
+
+impl Drop for RepoWorktreeAdminLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Acquire the repository-scoped advisory lock in `<git-common-dir>/fallow-worktrees.lock`.
+pub fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<RepoWorktreeAdminLock> {
+    let common_dir = crate::changed_files::resolve_git_common_dir(repo_root)
+        .map_err(|error| std::io::Error::other(error.describe()))?;
+    let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(&lock_path)?;
+    if !is_regular_file(&file.metadata()?) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "refusing to lock a non-file repository worktree lock entry",
+        ));
+    }
+    file.lock()?;
+    Ok(RepoWorktreeAdminLock(file))
+}
+
+/// Register a detached `--no-checkout` worktree while holding the repository worktree lock.
+pub fn register_no_checkout_worktree(
+    repo_root: &Path,
+    destination: &Path,
+    base_ref: &str,
+) -> EngineResult<()> {
+    let _lock = lock_repo_worktree_admin(repo_root).map_err(|error| {
+        EngineError::new(format!(
+            "could not create a temporary worktree for base ref `{base_ref}`: {error}"
+        ))
+    })?;
+    let mut command = crate::git_env::git_command(repo_root);
+    command.args([
+        "worktree",
+        "add",
+        "--detach",
+        "--quiet",
+        "--no-checkout",
+        "--",
+    ]);
+    command.arg(destination).arg(base_ref);
+    let output = command.output().map_err(|error| {
+        EngineError::new(format!(
+            "could not create a temporary worktree for base ref `{base_ref}`: {error}"
+        ))
+    })?;
+    if !output.status.success() {
+        return Err(EngineError::new(format!(
+            "could not create a temporary worktree for base ref `{base_ref}`: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
+/// Remove a registered worktree while holding the repository worktree lock.
+pub fn remove_registered_worktree(repo_root: &Path, destination: &Path) {
+    let _lock = match lock_repo_worktree_admin(repo_root) {
+        Ok(lock) => lock,
+        Err(error) => {
+            tracing::warn!(
+                path = %destination.display(),
+                error = %error,
+                "skipping git worktree remove because repository worktree lock failed",
+            );
+            return;
+        }
+    };
+    let _ = crate::git_env::git_command(repo_root)
+        .args(["worktree", "remove", "--force"])
+        .arg(destination)
+        .output();
 }
 
 /// Write the [`unregistered_gitdir_stub`] of the snapshot that owns `gitfile`
@@ -548,5 +662,146 @@ mod tests {
             enclosing_unregistered_snapshot(&worktree.path().join("ignored")).as_deref(),
             Some(worktree.path())
         );
+    }
+
+    #[test]
+    fn concurrent_base_worktrees_on_one_repository_do_not_race_git_admin_dir() {
+        const THREADS: usize = 16;
+        const ROUNDS: usize = 24;
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let linked = temp.path().join("linked");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                linked.to_str().expect("UTF-8"),
+            ],
+        );
+        let snap_root_a = temp.path().join("tmpdir-a");
+        let snap_root_b = temp.path().join("tmpdir-b");
+        fs::create_dir_all(&snap_root_a).expect("create snap_root_a");
+        fs::create_dir_all(&snap_root_b).expect("create snap_root_b");
+        let before = registered_worktrees(&repo);
+
+        for round in 0..ROUNDS {
+            let barrier = std::sync::Barrier::new(THREADS);
+            std::thread::scope(|scope| {
+                for worker in 0..THREADS {
+                    let barrier = &barrier;
+                    let checkout = if worker % 2 == 0 { &repo } else { &linked };
+                    let snap_parent = if worker % 2 == 0 {
+                        &snap_root_a
+                    } else {
+                        &snap_root_b
+                    };
+                    let destination = snap_parent.join(format!(
+                        "{FALLOW_BASE_WORKTREE_PREFIX}race-{round}-{worker}"
+                    ));
+                    scope.spawn(move || {
+                        barrier.wait();
+                        create_detached_base_worktree(checkout, &destination, "HEAD")
+                            .expect("concurrent base worktree creation should succeed");
+                        assert!(destination.join("tracked.txt").is_file());
+                        deregister_base_worktree(checkout, &destination)
+                            .expect("concurrent base worktree deregistration should succeed");
+                        let _ = fs::remove_dir_all(&destination);
+                    });
+                }
+            });
+        }
+
+        assert_eq!(registered_worktrees(&repo), before);
+    }
+
+    #[test]
+    fn worktree_registration_refuses_to_mutate_when_admin_lock_fails() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let existing = temp.path().join("fallow-audit-base-existing");
+        create_detached_base_worktree(&repo, &existing, "HEAD")
+            .expect("initial base worktree should register");
+        let before_block = registered_worktrees(&repo);
+        assert_eq!(before_block.len(), 2);
+
+        let common_dir = crate::changed_files::resolve_git_common_dir(&repo).expect("common dir");
+        let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::remove_file(&lock_path).expect("remove lock file");
+        fs::create_dir_all(&lock_path).expect("replace lock file with directory");
+
+        let blocked_new = temp.path().join("fallow-audit-base-blocked");
+        assert!(
+            create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err(),
+            "registration must fail closed when the repository worktree lock cannot open",
+        );
+        assert!(!blocked_new.exists());
+        assert_eq!(registered_worktrees(&repo), before_block);
+
+        assert!(
+            deregister_base_worktree(&repo, &existing).is_err(),
+            "deregistration must fail closed without touching .git/worktrees or the gitfile",
+        );
+        assert_eq!(registered_worktrees(&repo), before_block);
+        assert!(!is_unregistered_gitdir_stub(
+            &existing,
+            &fs::read_to_string(existing.join(".git")).expect("read gitfile"),
+        ));
+
+        crate::base_worktree_orphans::remove_audit_worktree(&repo, &existing);
+        assert_eq!(
+            registered_worktrees(&repo),
+            before_block,
+            "orphan removal must skip unlocked git worktree remove when the lock fails",
+        );
+
+        fs::remove_dir_all(&lock_path).expect("remove blocker directory");
+        #[cfg(unix)]
+        {
+            let target = temp.path().join("outside-lock-target");
+            fs::write(&target, "untouched\n").expect("write target");
+            std::os::unix::fs::symlink(&target, &lock_path).expect("create lock symlink");
+            assert!(create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err());
+            assert!(deregister_base_worktree(&repo, &existing).is_err());
+            assert_eq!(registered_worktrees(&repo), before_block);
+            assert_eq!(
+                fs::read_to_string(&target).expect("read target"),
+                "untouched\n"
+            );
+            fs::remove_file(&lock_path).expect("remove lock symlink");
+
+            let status = Command::new("mkfifo")
+                .arg(&lock_path)
+                .status()
+                .expect("run mkfifo");
+            assert!(status.success(), "mkfifo must create the test pipe");
+            let fallback_fifo = lock_path.clone();
+            let fallback_reader = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(fallback_fifo)
+                    .expect("open fallback FIFO reader")
+            });
+            let started = std::time::Instant::now();
+            assert!(create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err());
+            assert!(deregister_base_worktree(&repo, &existing).is_err());
+            assert!(
+                started.elapsed() < std::time::Duration::from_millis(500),
+                "FIFO lock open must fail without waiting for a reader",
+            );
+            assert_eq!(registered_worktrees(&repo), before_block);
+            drop(fallback_reader.join().expect("fallback reader"));
+            fs::remove_file(&lock_path).expect("remove lock fifo");
+        }
+
+        deregister_base_worktree(&repo, &existing).expect("deregistration succeeds once unblocked");
+        assert_eq!(registered_worktrees(&repo).len(), 1);
+        let _ = fs::remove_dir_all(&existing);
     }
 }
