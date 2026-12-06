@@ -256,11 +256,20 @@ const vitestCapabilities = (freshModulesPerRun) => ({
   worker_check: freshModulesPerRun,
 });
 
-/** The cache key part of the copy of `entry`: a hash of its text. */
-const copyKey = (entry) => createHash("sha256").update(readFileSync(entry.target)).digest("hex");
-
 const overlayPlugin = (overlay, loaded, cacheOptions, probeOnly = new Set()) => {
   const servedIds = new Set();
+  // The cache key part of the copy of each entry: a hash of its text. Vitest
+  // 4 calls the key hook of each project that has this plugin, and a copy
+  // does not change in its run directory, so each copy is hashed once.
+  const copyKeys = new Map();
+  const copyKey = (entry) => {
+    let key = copyKeys.get(entry.target);
+    if (key === undefined) {
+      key = createHash("sha256").update(readFileSync(entry.target)).digest("hex");
+      copyKeys.set(entry.target, key);
+    }
+    return key;
+  };
   const serve = (entry) => {
     loaded.add(entry.source);
     return {
