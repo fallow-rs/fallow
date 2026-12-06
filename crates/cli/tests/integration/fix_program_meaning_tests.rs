@@ -713,4 +713,30 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
     let mixed_setup = mixed_barrel.find("import './setup';").unwrap();
     let mixed_consumer = mixed_barrel.find("import './consumer';").unwrap();
     assert!(mixed_setup < mixed_consumer, "{mixed_barrel}");
+
+    let removed_import_dir = tempfile::tempdir().unwrap();
+    write_files(
+        removed_import_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            ("src/index.ts", "import { run } from './barrel';\nrun();\n"),
+            (
+                "src/barrel.ts",
+                "/*\nimport './setup';\n*/\nimport { init } from './setup';\nexport { init };\nexport { unused } from './setup';\nexport function run() {}\n",
+            ),
+            (
+                "src/setup.ts",
+                "export const init = 1;\nexport const unused = 2;\n",
+            ),
+        ],
+    );
+    fix_yes(removed_import_dir.path());
+    let removed_barrel =
+        std::fs::read_to_string(removed_import_dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!removed_barrel.contains("init"), "{removed_barrel}");
+    assert!(!removed_barrel.contains("unused"), "{removed_barrel}");
+    assert!(
+        removed_barrel.contains("\nimport './setup';\nexport function run()"),
+        "{removed_barrel}"
+    );
 }

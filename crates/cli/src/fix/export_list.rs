@@ -103,44 +103,63 @@ impl ExportListIndex {
     }
 
     /// Delete each bare import of a rewrite whose module the file already
-    /// loads earlier in source order: through an earlier unremoved line, the
-    /// rewritten lines of an earlier partial export list, or an earlier bare
-    /// import of the same module. A later import does not count because
-    /// dropping an earlier load moves the module's first evaluation past any
-    /// imports in between. Also delete it when `declaration_only` says that
-    /// the removed names come from a declaration file, which has no module to
-    /// load. `rewrites` is keyed by the first line of each statement.
+    /// loads earlier in source order: through an earlier top-level runtime
+    /// `import` or `export ... from` statement that survives `import_removals`
+    /// and `rewrites`, or through an earlier bare import of the same module. A
+    /// later import does not count because dropping an earlier load moves the
+    /// module's first evaluation past any imports in between. Also delete it
+    /// when `declaration_only` says that the removed names come from a
+    /// declaration file, which has no module to load. `rewrites` is keyed by
+    /// the first line of each statement.
     pub(super) fn drop_redundant_module_loads(
         &self,
+        path: &std::path::Path,
         lines: &[&str],
+        import_removals: &[super::list_imports::ImportRemoval],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
-        let rewritten_ranges: Vec<(usize, usize)> = rewrites
-            .keys()
-            .filter_map(|start| self.statement_range(*start))
-            .collect();
-        let mut kept_lines: Vec<(usize, std::borrow::Cow<'_, str>)> = lines
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| {
-                !rewritten_ranges
-                    .iter()
-                    .any(|(s, e)| (*s..=*e).contains(idx))
-            })
-            .map(|(idx, line)| (idx, std::borrow::Cow::Borrowed(*line)))
-            .collect();
+        let mut candidate_lines: Vec<&str> = lines.to_vec();
         for (start, outcome) in &*rewrites {
+            let Some((s, e)) = self.statement_range(*start) else {
+                continue;
+            };
+            let end = e.min(candidate_lines.len().saturating_sub(1));
+            for slot in &mut candidate_lines[s..=end] {
+                *slot = "";
+            }
             if outcome.module_load.is_none()
                 && let ListRewrite::Replace(replaced) = &outcome.rewrite
             {
-                kept_lines.extend(
-                    replaced
-                        .iter()
-                        .map(|line| (*start, std::borrow::Cow::Owned(line.clone()))),
-                );
+                for (offset, line) in replaced.iter().enumerate() {
+                    if s + offset <= end {
+                        candidate_lines[s + offset] = line.as_str();
+                    }
+                }
             }
         }
+        for removal in import_removals {
+            let s = removal.start_line;
+            let end = removal
+                .end_line
+                .min(candidate_lines.len().saturating_sub(1));
+            if s > end {
+                continue;
+            }
+            for slot in &mut candidate_lines[s..=end] {
+                *slot = "";
+            }
+            if let Some(replaced) = &removal.replacement {
+                for (offset, line) in replaced.iter().enumerate() {
+                    if s + offset <= end {
+                        candidate_lines[s + offset] = line.as_str();
+                    }
+                }
+            }
+        }
+        let candidate_source = candidate_lines.join("\n");
+        let ast_loads =
+            fallow_engine::import_bindings::runtime_module_loads(path, &candidate_source);
         let mut starts: Vec<usize> = rewrites.keys().copied().collect();
         starts.sort_unstable();
         let mut loaded: Vec<String> = Vec::new();
@@ -153,9 +172,9 @@ impl ExportListIndex {
             };
             let already = loaded.contains(&source)
                 || declaration_only(&outcome.removed)
-                || kept_lines
+                || ast_loads
                     .iter()
-                    .any(|(idx, line)| *idx < start && loads_module(line, &source));
+                    .any(|(idx, loaded_src)| *idx < start && loaded_src == &source);
             if already && let Some(without) = outcome.without_module_load.take() {
                 outcome.rewrite = without;
                 outcome.module_load = None;
@@ -169,116 +188,6 @@ impl ExportListIndex {
         let parsed = self.by_start_line.get(&start)?.as_ref()?;
         Some((parsed.statement.start_line, parsed.statement.end_line))
     }
-}
-
-/// Whether one source line is a static statement that loads `module` when
-/// the file loads: `import ... from 'm'`, `import 'm'`, `export * from 'm'`
-/// or a value `export { ... } from 'm'`, all on that line. A type-only
-/// statement, a statement whose braces hold only `type` specifiers, a
-/// dynamic `import()` and a `require` call do not count. A line that does
-/// not count keeps the bare import, which is the safe side.
-fn loads_module(line: &str, module: &str) -> bool {
-    let mut c = Cursor { text: line, pos: 0 };
-    if !c.skip_trivia() {
-        return false;
-    }
-    if c.eat_keyword("import") {
-        return import_loads_module(&mut c, module);
-    }
-    if let Some(list) = parse_list(line, c.pos) {
-        return !list.type_only
-            && (list.specifiers.is_empty() || list.specifiers.iter().any(|spec| !spec.type_only))
-            && list.source_name.as_deref() == Some(module);
-    }
-    c.eat_keyword("export") && export_star_loads_module(&mut c, module)
-}
-
-fn import_loads_module(c: &mut Cursor<'_>, module: &str) -> bool {
-    if !c.skip_trivia() {
-        return false;
-    }
-    if matches!(c.peek(), Some('"' | '\'')) {
-        return c.read_string().as_deref() == Some(module) && c.skip_trivia();
-    }
-    if c.peek() == Some('(') || c.eat_keyword("type") {
-        return false;
-    }
-    let mut has_value_binding = false;
-    if !matches!(c.peek(), Some('*' | '{')) {
-        if c.read_identifier().is_none() || !c.skip_trivia() {
-            return false;
-        }
-        has_value_binding = true;
-        if c.eat(',') {
-            if !c.skip_trivia() || !matches!(c.peek(), Some('*' | '{')) {
-                return false;
-            }
-        } else {
-            return c.eat_keyword("from")
-                && c.skip_trivia()
-                && c.read_string().as_deref() == Some(module)
-                && c.skip_trivia();
-        }
-    }
-    if c.eat('*') {
-        if !c.skip_trivia()
-            || !c.eat_keyword("as")
-            || !c.skip_trivia()
-            || c.read_identifier().is_none()
-            || !c.skip_trivia()
-        {
-            return false;
-        }
-        has_value_binding = true;
-    } else if c.eat('{') {
-        let mut specs = Vec::new();
-        loop {
-            if !c.skip_trivia() {
-                return false;
-            }
-            if c.eat('}') {
-                break;
-            }
-            let Some(spec) = c.parse_specifier() else {
-                return false;
-            };
-            specs.push(spec);
-        }
-        if !c.skip_trivia() {
-            return false;
-        }
-        if specs.is_empty() || specs.iter().any(|spec| !spec.type_only) {
-            has_value_binding = true;
-        }
-    }
-    has_value_binding
-        && c.eat_keyword("from")
-        && c.skip_trivia()
-        && c.read_string().as_deref() == Some(module)
-        && c.skip_trivia()
-}
-
-fn export_star_loads_module(c: &mut Cursor<'_>, module: &str) -> bool {
-    if !c.skip_trivia() || c.eat_keyword("type") || !c.eat('*') || !c.skip_trivia() {
-        return false;
-    }
-    if c.eat_keyword("as") {
-        if !c.skip_trivia() {
-            return false;
-        }
-        let alias_ok = if matches!(c.peek(), Some('"' | '\'')) {
-            c.read_string().is_some()
-        } else {
-            c.read_identifier().is_some()
-        };
-        if !alias_ok || !c.skip_trivia() {
-            return false;
-        }
-    }
-    c.eat_keyword("from")
-        && c.skip_trivia()
-        && c.read_string().as_deref() == Some(module)
-        && c.skip_trivia()
 }
 
 /// Parse the list statement that starts on line `start`.
@@ -354,11 +263,14 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
             None if trivia_after => ListRewrite::DeleteStatement,
             None => return None,
         };
+        let dedup_source = load
+            .filter(|_| !parsed.list.has_attributes)
+            .and_then(|_| parsed.list.source_name.clone());
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
             rewrite,
-            module_load: load.and_then(|_| parsed.list.source_name.clone()),
+            module_load: dedup_source,
             without_module_load: trivia_after.then_some(ListRewrite::DeleteStatement),
         });
     }
@@ -384,11 +296,14 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         let mut with_import = Vec::with_capacity(1 + kept_lines.len());
         with_import.push(format!("{indent}import {};", &text[src_start..src_end]));
         with_import.extend(kept_lines.iter().cloned());
+        let dedup_source = (!parsed.list.has_attributes)
+            .then(|| parsed.list.source_name.clone())
+            .flatten();
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
             rewrite: ListRewrite::Replace(with_import),
-            module_load: parsed.list.source_name.clone(),
+            module_load: dedup_source,
             without_module_load: Some(ListRewrite::Replace(kept_lines)),
         });
     }
@@ -594,6 +509,9 @@ struct ParsedList {
     has_source: bool,
     /// True for `export type { ... }`, which loads no module.
     type_only: bool,
+    /// True when the statement has `with { ... }` or `assert { ... }`
+    /// import attributes.
+    has_attributes: bool,
     /// Byte range of the module specifier and its import attributes, such
     /// as `'./data.json' with { type: 'json' }`.
     source: Option<(usize, usize)>,
@@ -629,6 +547,7 @@ fn parse_list(text: &str, start: usize) -> Option<ParsedList> {
         return None;
     }
     let has_source = c.eat_keyword("from");
+    let mut has_attributes = false;
     let mut source = None;
     let mut source_name = None;
     if has_source {
@@ -643,6 +562,7 @@ fn parse_list(text: &str, start: usize) -> Option<ParsedList> {
                 return None;
             }
             c.skip_balanced_braces()?;
+            has_attributes = true;
         } else {
             c.pos = after_source;
         }
@@ -662,6 +582,7 @@ fn parse_list(text: &str, start: usize) -> Option<ParsedList> {
         closed,
         has_source,
         type_only,
+        has_attributes,
         source,
         source_name,
     })
@@ -972,7 +893,13 @@ mod tests {
                 ends.insert(idx, statement.end_line);
             }
         }
-        index.drop_redundant_module_loads(&lines, &mut rewrites, |names| names == ["Types"]);
+        index.drop_redundant_module_loads(
+            std::path::Path::new("barrel.ts"),
+            &lines,
+            &[],
+            &mut rewrites,
+            |names| names == ["Types"],
+        );
         let mut out: Vec<String> = Vec::new();
         let mut idx = 0;
         while idx < lines.len() {
@@ -995,6 +922,12 @@ mod tests {
         assert_eq!(
             rewrite_file(source, &["Widget"]),
             "import { setup } from './widget';\n"
+        );
+        let multiline =
+            "import {\n  setup,\n} from './widget';\nexport { Widget } from './widget';\n";
+        assert_eq!(
+            rewrite_file(multiline, &["Widget"]),
+            "import {\n  setup,\n} from './widget';\n"
         );
     }
 
@@ -1033,6 +966,12 @@ mod tests {
             rewrite_file(declaration_only, &["Types"]),
             "export { type Kept } from './types';\n"
         );
+
+        let with_attrs = "export { data, type Schema } from './data.json' with { type: 'json' };\n";
+        assert_eq!(
+            rewrite_file(with_attrs, &["data"]),
+            "import './data.json' with { type: 'json' };\nexport { type Schema } from './data.json' with { type: 'json' };\n"
+        );
     }
 
     #[test]
@@ -1055,7 +994,9 @@ mod tests {
             "export async function open() {\n  await import('./widget');\n}",
             "const lazy = () => require('./widget');",
             "// import './widget';",
+            "/*\nimport './widget';\n*/",
             "const sample = \"import './widget'\";",
+            "const multiline = `\nimport './widget';\n`;",
             "import './other'; // './widget'",
             "export const note = \"from './widget'\";",
         ] {

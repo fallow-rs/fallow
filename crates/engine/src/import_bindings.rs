@@ -86,6 +86,112 @@ pub fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> 
     .flatten()
 }
 
+/// The `(start_line, module_specifier)` of each top-level statement in `source`
+/// that loads its module at run time without import attributes.
+///
+/// Returns an empty list when any script block of `source` fails to parse, so
+/// callers conservatively retain bare-import fallbacks rather than dropping a
+/// module load from unparsed text.
+#[must_use]
+pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
+    let Some(blocks) = crate::source_edits::script_blocks(path, source) else {
+        return Vec::new();
+    };
+    let line_starts: Vec<u32> = std::iter::once(0)
+        .chain(
+            source
+                .match_indices('\n')
+                .filter_map(|(idx, _)| u32::try_from(idx + 1).ok()),
+        )
+        .collect();
+    let line_of = |offset: u32| {
+        line_starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1)
+    };
+    let mut loads = Vec::new();
+    for block in blocks {
+        let block_loads = fallow_extract::parse_bounded(&block.text, || {
+            let allocator = oxc_allocator::Allocator::default();
+            let parsed =
+                oxc_parser::Parser::new(&allocator, &block.text, block.source_type).parse();
+            if parsed.fatal_error || parsed.diagnostics.has_errors() {
+                return None;
+            }
+            Some(collect_runtime_loads(
+                &parsed.program,
+                block.offset,
+                &line_of,
+            ))
+        })
+        .flatten();
+        let Some(block_loads) = block_loads else {
+            return Vec::new();
+        };
+        loads.extend(block_loads);
+    }
+    loads
+}
+
+fn collect_runtime_loads(
+    program: &Program<'_>,
+    offset: u32,
+    line_of: &impl Fn(u32) -> usize,
+) -> Vec<(usize, String)> {
+    let text = |lit: &oxc_ast::ast::StringLiteral<'_>| {
+        lit.value
+            .as_str()
+            .map_or_else(|| lit.value.display().to_string(), str::to_owned)
+    };
+    let mut loads = Vec::new();
+    for statement in &program.body {
+        match statement {
+            Statement::ImportDeclaration(import)
+                if import.import_kind.is_value() && import.with_clause.is_none() =>
+            {
+                let has_runtime_load = match &import.specifiers {
+                    None => true,
+                    Some(specs) => {
+                        specs.is_empty()
+                            || specs.iter().any(|spec| match spec {
+                                ImportDeclarationSpecifier::ImportSpecifier(named) => {
+                                    named.import_kind.is_value()
+                                }
+                                ImportDeclarationSpecifier::ImportDefaultSpecifier(_)
+                                | ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => true,
+                            })
+                    }
+                };
+                if has_runtime_load {
+                    loads.push((line_of(import.span.start + offset), text(&import.source)));
+                }
+            }
+            Statement::ExportFromDeclaration(export)
+                if export.export_kind.is_value() && export.with_clause.is_none() =>
+            {
+                if export.specifiers.is_empty()
+                    || export
+                        .specifiers
+                        .iter()
+                        .any(|spec| spec.export_kind.is_value())
+                {
+                    loads.push((line_of(export.span.start + offset), text(&export.source)));
+                }
+            }
+            Statement::ExportAllDeclaration(export_all)
+                if export_all.export_kind.is_value() && export_all.with_clause.is_none() =>
+            {
+                loads.push((
+                    line_of(export_all.span.start + offset),
+                    text(&export_all.source),
+                ));
+            }
+            _ => {}
+        }
+    }
+    loads
+}
+
 fn collect(program: &Program<'_>) -> FileImportBindings {
     let declarations: Vec<ImportDeclarationBindings> = program
         .body
