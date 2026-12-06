@@ -63,14 +63,19 @@ const metadata = (confirmed, promoted) => ({
     ...(promoted ? [decision("unused", "confirmed-no-static-references")] : []),
   ],
 });
-const run = (binary, args, cwd) =>
-  spawnSync(binary, args, { cwd, encoding: "utf8", timeout: 30_000 });
+const run = (binary, args, cwd, env = process.env) =>
+  spawnSync(binary, args, { cwd, encoding: "utf8", env, timeout: 30_000 });
 const requireSuccess = (result) =>
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 
 const sandbox = (t) => {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), "fallow-corpus-discovery-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The script makes its corpus homes in the temporary directory. A separate
+  // one keeps them out of the shared directory and outside the sandbox.
+  const homeBase = realpathSync(mkdtempSync(resolve(tmpdir(), "fallow-corpus-home-")));
+  t.after(() => rmSync(homeBase, { recursive: true, force: true }));
+  const env = { ...process.env, TMPDIR: homeBase, TMP: homeBase, TEMP: homeBase };
   for (const path of [
     "scripts/type-aware-corpus.mjs",
     "scripts/type-aware-corpus",
@@ -133,15 +138,14 @@ const sandbox = (t) => {
   // The script installs the pinned set only when the install stamp differs.
   // A staged home with the stamp of the copied set keeps the test offline.
   const stageHome = (out) => {
-    const home = corpusHome(out);
-    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const home = corpusHome(out, homeBase);
     stageCorpusHome({
       home,
       setDirectory: resolve(root, "benchmarks/type-aware-corpus-dependencies"),
       install: (directory) => mkdirSync(resolve(directory, "node_modules")),
     });
   };
-  return { root, binary, sidecar, manifestPath, stageHome };
+  return { root, binary, sidecar, manifestPath, stageHome, homeBase, env };
 };
 
 const discover = (context, project, name, confirmed, promoted) => {
@@ -150,7 +154,7 @@ const discover = (context, project, name, confirmed, promoted) => {
   context.stageHome(out);
   const shared = ["--manifest", manifestPath, "--out-dir", out, "--project", project];
   const script = resolve(root, "scripts/type-aware-corpus.mjs");
-  requireSuccess(run(process.execPath, [script, "prepare", ...shared], root));
+  requireSuccess(run(process.execPath, [script, "prepare", ...shared], root, context.env));
   writeFileSync(
     resolve(root, "payload.json"),
     JSON.stringify({
@@ -165,6 +169,7 @@ const discover = (context, project, name, confirmed, promoted) => {
     process.execPath,
     [script, "discover", ...shared, "--fallow-bin", binary, "--sidecar-bin", sidecar],
     root,
+    context.env,
   );
   return { result, artifact: resolve(out, "discovery.json") };
 };
@@ -178,7 +183,9 @@ test(
     context.stageHome(out);
     const script = resolve(context.root, "scripts/type-aware-corpus.mjs");
     const shared = ["--manifest", context.manifestPath, "--out-dir", out, "--project", "svelte"];
-    requireSuccess(run(process.execPath, [script, "prepare", ...shared], context.root));
+    requireSuccess(
+      run(process.execPath, [script, "prepare", ...shared], context.root, context.env),
+    );
 
     const prepared = JSON.parse(readFileSync(resolve(out, "fixtures.json"))).projects[0];
     assert.equal(prepared.dependency_environment.dependency_installation, "pinned-corpus-set");
@@ -186,13 +193,13 @@ test(
       prepared.dependency_environment.dependency_root,
       "benchmarks/type-aware-corpus-dependencies",
     );
-    const fixture = resolve(corpusHome(out), "fixtures/svelte");
+    const fixture = resolve(corpusHome(out, context.homeBase), "fixtures/svelte");
     assert.equal(existsSync(resolve(fixture, "src/service.ts")), true);
     const ancestorsWithModules = [];
     for (let dir = dirname(fixture); dir !== dirname(dir); dir = dirname(dir)) {
       if (existsSync(resolve(dir, "node_modules"))) ancestorsWithModules.push(dir);
     }
-    assert.deepEqual(ancestorsWithModules, [corpusHome(out)]);
+    assert.deepEqual(ancestorsWithModules, [corpusHome(out, context.homeBase)]);
   },
 );
 
@@ -260,6 +267,7 @@ const measure = (context, project, name) => {
       "1",
     ],
     root,
+    context.env,
   );
 };
 

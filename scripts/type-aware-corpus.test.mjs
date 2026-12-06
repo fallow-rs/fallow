@@ -971,7 +971,8 @@ test(
           : false,
   },
   async () => {
-    const root = mkdtempSync(resolve(tmpdir(), "fallow-type-aware-sentinel-"));
+    const root = realpathSync(mkdtempSync(resolve(tmpdir(), "fallow-type-aware-sentinel-")));
+    const previousTmpdir = process.env.TMPDIR;
     try {
       const sidecar = resolve(root, "sentinel-sidecar.mjs");
       writeFileSync(
@@ -979,6 +980,16 @@ test(
         '#!/usr/bin/env node\nprocess.stderr.write("sentinel sidecar executed\\n");\nprocess.exit(42);\n',
       );
       chmodSync(sidecar, 0o755);
+      // `main` stages the corpus home in the temporary directory. A staged
+      // home with a matching install stamp keeps the test offline and inside
+      // its own folder.
+      const homeBase = resolve(root, "tmp");
+      mkdirSync(homeBase, { mode: 0o700 });
+      process.env.TMPDIR = homeBase;
+      stageCorpusHome({
+        home: corpusHome(resolve(root, "artifacts"), homeBase),
+        install: (directory) => mkdirSync(resolve(directory, "node_modules")),
+      });
       await assert.rejects(
         () => main(["focused", "--sidecar-bin", sidecar, "--out-dir", resolve(root, "artifacts")]),
         /candidate-bearing semantic edge-case suite failed/,
@@ -991,6 +1002,8 @@ test(
         /sentinel sidecar executed/,
       );
     } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmpdir;
       rmSync(root, { recursive: true, force: true });
     }
   },
