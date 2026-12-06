@@ -611,6 +611,9 @@ impl ModuleInfoExtractor {
     /// follow, such as a child process. The analysis maps the name to the
     /// package that declares the binary and credits that package.
     pub(super) fn record_bin_path_references(&mut self, text: &str) {
+        if text.len() < NODE_MODULES_BIN.len() {
+            return;
+        }
         for name in bin_names_in_text(text) {
             if !self.bin_path_references.iter().any(|known| known == name) {
                 self.bin_path_references.push(name.to_string());

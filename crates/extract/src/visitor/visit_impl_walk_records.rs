@@ -29,14 +29,16 @@ impl<'a> ModuleInfoExtractor {
         self.record_framework_callback_param_sources(expr);
         self.react_record_hook_call(expr);
 
-        if let Some(test_name) = playwright_test_callee_name(&expr.callee) {
+        if !expr.arguments.is_empty()
+            && let Some(test_name) = playwright_test_callee_name(&expr.callee)
+        {
             let fixture_uses = collect_playwright_fixture_member_uses(&expr.arguments);
-            for access in &fixture_uses {
+            for access in fixture_uses {
                 self.semantic_facts.push(SemanticFact::PlaywrightFixtureUse(
                     PlaywrightFixtureUseFact {
-                        test_name: test_name.clone(),
-                        fixture_name: access.fixture_name.clone(),
-                        member: access.member.clone(),
+                        test_name: test_name.to_string(),
+                        fixture_name: access.fixture_name,
+                        member: access.member,
                     },
                 ));
             }
@@ -120,7 +122,9 @@ impl<'a> ModuleInfoExtractor {
             self.has_load_data_whole_use = true;
         }
 
-        if let Some(name) = assignment_target_security_context_name(&expr.left) {
+        if !self.skip_security
+            && let Some(name) = assignment_target_security_context_name(&expr.left)
+        {
             self.capture_math_random_context_sink(name.as_str(), &expr.right, expr.span);
             self.capture_hardcoded_secret_literal_sink(name.as_str(), &expr.right, expr.span);
         }

@@ -345,7 +345,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             }
 
             self.record_map_binding_from_declaration(
-                this_key.clone(),
+                &this_key,
                 prop.type_annotation.as_deref(),
                 prop.value.as_ref(),
             );

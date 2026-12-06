@@ -357,3 +357,45 @@ fn the_security_capture_changes_no_other_fact() {
         assert_eq!(format!("{on:?}"), format!("{off:?}"), "{path}");
     }
 }
+
+#[test]
+fn catch_param_shadowing_stays_active_when_security_is_off() {
+    let source = r"
+class Item {
+    dead() {}
+}
+export async function run() {
+    const target = './lazy';
+    function getItems(): Item[] {
+        return [];
+    }
+    try {
+        throw new Error('x');
+    } catch (target) {
+        await import(target);
+    }
+    try {
+        throw new Error('y');
+    } catch (getItems) {
+        for (const x of getItems()) {
+            x.dead();
+        }
+    }
+}
+";
+    let mut on = walk_with_security("catch_shadow.ts", source, true);
+    let mut off = walk_with_security("catch_shadow.ts", source, false);
+    assert!(
+        off.dynamic_imports.is_empty(),
+        "catch parameter must shadow const dynamic import target when security is off"
+    );
+    assert!(
+        !off.member_accesses
+            .iter()
+            .any(|access| access.object == "Item" && access.member == "dead"),
+        "catch parameter must shadow local array-returning function when security is off"
+    );
+    crate::module_parse::clear_security_facts(&mut on);
+    crate::module_parse::clear_security_facts(&mut off);
+    assert_eq!(format!("{on:?}"), format!("{off:?}"));
+}

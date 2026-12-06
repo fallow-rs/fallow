@@ -120,25 +120,34 @@ impl ModuleInfoExtractor {
     }
 
     fn clear_spy_api_declaration(&mut self, declaration: &Declaration<'_>) {
-        let names: Vec<String> = match declaration {
-            Declaration::VariableDeclaration(var) => var
-                .declarations
-                .iter()
-                .flat_map(|declarator| declarator.id.get_binding_identifiers())
-                .map(|id| id.name.to_string())
-                .collect(),
+        if self.spy_api_locals.is_empty() {
+            return;
+        }
+        match declaration {
+            Declaration::VariableDeclaration(var) => {
+                for declarator in &var.declarations {
+                    for id in declarator.id.get_binding_identifiers() {
+                        self.spy_api_locals.remove(id.name.as_str());
+                    }
+                }
+            }
             Declaration::FunctionDeclaration(function) => {
-                function.id.iter().map(|id| id.name.to_string()).collect()
+                if let Some(id) = &function.id {
+                    self.spy_api_locals.remove(id.name.as_str());
+                }
             }
             Declaration::ClassDeclaration(class) => {
-                class.id.iter().map(|id| id.name.to_string()).collect()
+                if let Some(id) = &class.id {
+                    self.spy_api_locals.remove(id.name.as_str());
+                }
             }
-            Declaration::TSEnumDeclaration(enumd) => vec![enumd.id.name.to_string()],
-            Declaration::TSImportEqualsDeclaration(decl) => vec![decl.id.name.to_string()],
-            _ => Vec::new(),
-        };
-        for name in names {
-            self.set_spy_api_local(&name, None);
+            Declaration::TSEnumDeclaration(enumd) => {
+                self.spy_api_locals.remove(enumd.id.name.as_str());
+            }
+            Declaration::TSImportEqualsDeclaration(decl) => {
+                self.spy_api_locals.remove(decl.id.name.as_str());
+            }
+            _ => {}
         }
     }
 

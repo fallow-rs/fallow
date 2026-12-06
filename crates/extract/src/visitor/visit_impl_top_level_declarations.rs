@@ -580,6 +580,9 @@ impl ModuleInfoExtractor {
         &mut self,
         declarator: &VariableDeclarator<'_>,
     ) {
+        if self.skip_security {
+            return;
+        }
         for id in declarator.id.get_binding_identifiers() {
             self.record_sanitizer_binding(id.name.as_str(), None);
             self.record_literal_allowlist_binding(id.name.as_str(), false);
@@ -598,13 +601,17 @@ impl ModuleInfoExtractor {
         self.record_native_html_element_alias_candidate(decl, declarator, init);
         self.record_local_structural_function_from_variable_declarator(declarator, init);
         self.record_factory_return_candidate(declarator, init);
+        self.record_initialized_declarator_bindings(decl, declarator, init);
+        if self.skip_security {
+            return;
+        }
         self.record_source_returning_helper_from_variable_declarator(decl, declarator, init);
         self.record_sanitizer_helper_from_variable_declarator(decl, declarator, init);
-        self.record_initialized_declarator_bindings(decl, declarator, init);
         if let BindingPattern::ObjectPattern(pattern) = &declarator.id {
             self.record_sink_pattern_bindings(pattern, init);
-        }
-        if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+            self.record_tainted_destructure_bindings(pattern, init);
+            self.record_chained_tainted_destructure_bindings(pattern, init);
+        } else if let BindingPattern::BindingIdentifier(id) = &declarator.id {
             self.capture_math_random_context_sink(id.name.as_str(), init, declarator.span);
             self.capture_hardcoded_secret_literal_sink(id.name.as_str(), init, declarator.span);
             let risky_pattern = if decl.kind == VariableDeclarationKind::Const {
@@ -613,11 +620,6 @@ impl ModuleInfoExtractor {
                 None
             };
             self.record_risky_regex_binding(id.name.as_str(), risky_pattern);
-        }
-
-        if let BindingPattern::ObjectPattern(obj_pat) = &declarator.id {
-            self.record_tainted_destructure_bindings(obj_pat, init);
-            self.record_chained_tainted_destructure_bindings(obj_pat, init);
         }
     }
 
