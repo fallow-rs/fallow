@@ -373,13 +373,14 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_mldsa65_signature_follows_the_version_policy() {
+    fn a_missing_mldsa65_signature_is_refused_for_any_known_version() {
         let dir = tempfile::tempdir().unwrap();
         let (signer, key) = test_key();
         let path = signed_provider(dir.path(), &signer);
         std::fs::remove_file(mldsa_sig(&path)).unwrap();
-        assert!(verified_provider(&path, &key, "3.53.0").is_ok());
-        let error = verified_provider(&path, &key, VERSION).unwrap_err();
-        assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+        for version in ["3.53.0", VERSION] {
+            let error = verified_provider(&path, &key, version).unwrap_err();
+            assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+        }
     }
 }

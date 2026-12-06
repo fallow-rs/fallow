@@ -169,10 +169,10 @@ fn a_bundle_with_a_bad_signature_is_not_unpacked() {
 }
 
 #[test]
-fn a_bundle_without_an_mldsa65_signature_follows_the_version_policy() {
+fn a_bundle_without_an_mldsa65_signature_is_refused_for_any_known_version() {
     let store = tempfile::tempdir().expect("store");
     let keys = keys();
-    for (version, accepted) in [("3.53.0", true), ("3.54.0", false)] {
+    for version in ["3.53.0", "3.54.0"] {
         let bytes = bundle(&manifest_json(
             version,
             "linux",
@@ -188,13 +188,9 @@ fn a_bundle_without_an_mldsa65_signature_follows_the_version_policy() {
             version,
             ..request(&bytes, &signed, &keys, store.path())
         });
-        if accepted {
-            result.expect("3.53.0 has no ML-DSA-65 signatures");
-        } else {
-            let error = result.expect_err("3.54.0 needs an ML-DSA-65 signature");
-            assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
-            assert!(!store.path().join(version).exists());
-        }
+        let error = result.expect_err("a bundle with a known version needs an ML-DSA-65 signature");
+        assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+        assert!(!store.path().join(version).exists());
     }
 }
 

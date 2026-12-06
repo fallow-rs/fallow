@@ -111,16 +111,24 @@ test("rejects a changed binary with a valid ML-DSA-65 signature of the original"
   assert.equal(verifyBinary(fixture.artifact, keys.options).code, "sig-invalid");
 });
 
-test("a missing ML-DSA-65 signature follows the package version", (t) => {
-  for (const version of ["3.53.0", "v3.53.0", "3.40.0"]) {
-    assert.equal(isMldsaRequired(version), false, version);
+test("a missing ML-DSA-65 signature is refused whenever the package version is known", (t) => {
+  for (const version of [undefined, null]) {
+    assert.equal(isMldsaRequired(version), false, String(version));
   }
-  for (const version of ["3.53.1", "3.54.0", "latest", "", "3.53.0-rc.1", "3.53.0+build"]) {
+  for (const version of [
+    "3.53.0",
+    "v3.53.0",
+    "3.40.0",
+    "3.53.1",
+    "3.54.0",
+    "latest",
+    "",
+    "3.53.0-rc.1",
+    "3.53.0+build",
+  ]) {
     assert.equal(isMldsaRequired(version), true, version);
   }
 
-  // The verifier accepts only its own version, so the outcome of a missing
-  // signature depends on the version of this package.
   const binary = Buffer.from("signed trusted binary");
   const keys = realKeys();
   const fixture = makeFixture(t, {
@@ -128,12 +136,7 @@ test("a missing ML-DSA-65 signature follows the package version", (t) => {
     signature: keys.sign(binary).signature,
     mldsaSignature: null,
   });
-  const result = verifyBinary(fixture.artifact, keys.options);
-  if (isMldsaRequired(ownManifest.version)) {
-    assert.equal(result.code, "sig-missing");
-  } else {
-    assert.deepEqual(result, { ok: true });
-  }
+  assert.equal(verifyBinary(fixture.artifact, keys.options).code, "sig-missing");
 });
 
 test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with the bundled verifier", (t) => {

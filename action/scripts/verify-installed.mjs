@@ -17,10 +17,29 @@ const SIGNAL_EXIT_CODES = new Map([
 
 const cleanMessage = (value) => String(value).replace(/[\r\n]+/g, " ");
 
+const LAST_PRE_MLDSA_VERSION = [3, 53, 0];
+
+const isExplicitPreMldsaVersion = (value) => {
+  if (typeof value !== "string") return false;
+  const match = value.trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+  if (!match) return false;
+  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let i = 0; i < parsed.length; i += 1) {
+    if (parsed[i] !== LAST_PRE_MLDSA_VERSION[i]) {
+      return parsed[i] < LAST_PRE_MLDSA_VERSION[i];
+    }
+  }
+  return true;
+};
+
 const runVerification = async () => {
   const require = createRequire(import.meta.url);
   const { verifyInstalled, SKIP_ENV } = require(process.env.ACTION_VERIFY_SCRIPT);
-  const result = await verifyInstalled({ resolveFrom: process.env.FALLOW_VERIFY_RESOLVE_FROM });
+  const allowMissingMldsa = isExplicitPreMldsaVersion(process.env.FALLOW_ACTION_VERSION);
+  const result = await verifyInstalled({
+    resolveFrom: process.env.FALLOW_VERIFY_RESOLVE_FROM,
+    allowMissingMldsa,
+  });
 
   if (result.skipped) {
     console.log(

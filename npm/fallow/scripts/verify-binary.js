@@ -10,7 +10,9 @@
 // at editors/vscode/src/download.ts holds.
 //
 // ML-DSA-65 policy: a present .mldsa65.sig must verify. A missing one is
-// refused when the package version is above MLDSA_REQUIRED_AFTER_VERSION.
+// refused whenever the package version is known, unless the caller explicitly
+// passes `allowMissingMldsa: true`. Only the GitHub Action passes it, for an
+// exact pin of 3.53.0 or older in its `version` input or in package.json.
 // node:crypto checks the signature when the runtime supports ML-DSA-65. On
 // an older runtime (the Node.js 22 line), the bundled pure JavaScript
 // verifier in vendor/ml-dsa65.bundle.js checks it. So every supported Node.js
@@ -139,10 +141,6 @@ const MLDSA65_SPKI_HEADER = Buffer.from([
 ]);
 const MLDSA65_SIGNATURE_BYTES = 3309;
 
-// Last release without ML-DSA-65 signatures. A package of a later version
-// must ship a .mldsa65.sig next to each binary.
-const MLDSA_REQUIRED_AFTER_VERSION = "3.53.0";
-
 const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
 
 // The capability probe result, computed once per process.
@@ -267,35 +265,21 @@ function _verifyWithKey(binaryPath, rawPubKey, preloadedBytes) {
 }
 
 // True when a package of `version` must ship ML-DSA-65 signatures. An unknown
-// version returns false. Only a plain major.minor.patch version at or below
-// MLDSA_REQUIRED_AFTER_VERSION returns false: a pre-release, a build suffix
-// or a malformed version returns true, so a crafted label cannot skip the check.
+// version returns false; every known version requires an ML-DSA-65 signature.
 function isMldsaRequired(version) {
-  if (version === undefined || version === null) {
-    return false;
-  }
-  const parse = (value) => {
-    const match = String(value)
-      .trim()
-      .match(/^v?(\d+)\.(\d+)\.(\d+)$/);
-    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-  };
-  const parsed = parse(version);
-  const threshold = parse(MLDSA_REQUIRED_AFTER_VERSION);
-  if (!parsed || !threshold) {
-    return true;
-  }
-  for (let i = 0; i < parsed.length; i += 1) {
-    if (parsed[i] !== threshold[i]) {
-      return parsed[i] > threshold[i];
-    }
-  }
-  return false;
+  return version !== undefined && version !== null;
 }
 
 // Check the .mldsa65.sig sibling of a binary. Returns { ok: true, mldsa65 }
 // where `mldsa65` is "verified" or "not-present", or a failure.
-function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, useNodeCrypto) {
+function _verifyMldsaWithKey(
+  binaryPath,
+  binaryBytes,
+  rawMldsaKey,
+  version,
+  useNodeCrypto,
+  allowMissingMldsa,
+) {
   const sigPath = `${binaryPath}.mldsa65.sig`;
   let signature;
   try {
@@ -308,7 +292,7 @@ function _verifyMldsaWithKey(binaryPath, binaryBytes, rawMldsaKey, version, useN
         message: `cannot read signature at ${sigPath}: ${err.message}`,
       };
     }
-    if (isMldsaRequired(version)) {
+    if (!allowMissingMldsa && isMldsaRequired(version)) {
       return {
         ok: false,
         code: "sig-missing",
@@ -369,14 +353,23 @@ function _verifyWithKeys(binaryPath, keys, version, options) {
     options && typeof options.mldsaSupported === "boolean"
       ? options.mldsaSupported
       : isMldsaSupported();
-  return _verifyMldsaWithKey(binaryPath, binaryBytes, keys.mldsa65, version, useNodeCrypto);
+  const allowMissingMldsa = Boolean(options && options.allowMissingMldsa);
+  return _verifyMldsaWithKey(
+    binaryPath,
+    binaryBytes,
+    keys.mldsa65,
+    version,
+    useNodeCrypto,
+    allowMissingMldsa,
+  );
 }
 
-function verifyBinaryAt(binaryPath, version) {
+function verifyBinaryAt(binaryPath, version, options) {
   return _verifyWithKeys(
     binaryPath,
     { ed25519: EMBEDDED_PUBLIC_KEY, mldsa65: EMBEDDED_MLDSA65_PUBLIC_KEY },
     version,
+    options,
   );
 }
 
@@ -696,9 +689,35 @@ function isPreSigningVersion(version) {
 // escape hatch (FALLOW_SKIP_BINARY_VERIFY) is owned by the caller's trailer and
 // SECURITY.md, deliberately not surfaced here so a tampering victim is never
 // nudged to bypass and the env is not normalized in CI logs.
+// The first release with ML-DSA-65 signatures. Only the error text uses it:
+// the signature policy is in isMldsaRequired.
+const MLDSA_EPOCH = [3, 54, 0];
+
+function describeMldsaMissing(message, version) {
+  const match =
+    typeof version === "string" ? version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/) : null;
+  const parts = match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+  const index = parts ? parts.findIndex((part, position) => part !== MLDSA_EPOCH[position]) : -1;
+  if (parts && index !== -1 && parts[index] < MLDSA_EPOCH[index]) {
+    return (
+      `${message}. fallow ${version} predates ML-DSA-65 signatures (they ship in 3.54.0 and ` +
+      `later). Upgrade fallow to 3.54.0 or later. In the GitHub Action, you can also pin the exact ` +
+      `version ${version} in the \`version\` input or in the \`fallow\` dependency of package.json.`
+    );
+  }
+  return (
+    `${message}. fallow ${version} should carry an ML-DSA-65 signature but it is missing; the ` +
+    `platform package may be tampered with or incomplete. Reinstall with \`npm install fallow@latest\` ` +
+    `and report it if it persists on a clean install.`
+  );
+}
+
 function describeSigMissing(result, version) {
   if (result.code !== "sig-missing") {
     return result;
+  }
+  if (result.message.startsWith("ML-DSA-65")) {
+    return { ...result, message: describeMldsaMissing(result.message, version) };
   }
   const message = isPreSigningVersion(version)
     ? `${result.message}. fallow ${version} predates signed binaries (signatures ship in 2.77.0 ` +
@@ -715,9 +734,20 @@ function describeSigMissing(result, version) {
 // sync (returns string) or async (returns Promise<string>), and the loop body
 // awaits the value regardless. Keeps the outer functions a flat for-loop so
 // cyclomatic + cognitive complexity stays low.
-async function verifyOneBinary(target, dir, pkg, manifestPath, verifyFn, digestProvider, version) {
+async function verifyOneBinary(
+  target,
+  dir,
+  pkg,
+  manifestPath,
+  verifyFn,
+  digestProvider,
+  version,
+  verifyOptions,
+) {
   const binaryPath = path.join(dir, target.binary);
-  const sigResult = verifyFn(binaryPath, version);
+  const sigResult = verifyOptions
+    ? verifyFn(binaryPath, version, verifyOptions)
+    : verifyFn(binaryPath, version);
   if (!sigResult.ok) {
     return { ...describeSigMissing(sigResult, version), binary: binaryPath, package: pkg };
   }
@@ -807,6 +837,7 @@ async function verifyInstalled(options) {
   // provider so the per-binary loop body does not need to thread it.
   const boundProvider = async (args) => digestProvider({ ...args, version });
 
+  const verifyOptions = opts.allowMissingMldsa ? { allowMissingMldsa: true } : undefined;
   let mldsa65;
   for (const target of binaryTargetsForPlatform(platformId)) {
     const result = await verifyOneBinary(
@@ -817,6 +848,7 @@ async function verifyInstalled(options) {
       verify,
       boundProvider,
       version,
+      verifyOptions,
     );
     if (!result.ok) return result;
     mldsa65 = combineMldsaOutcome(mldsa65, result.mldsa65);
@@ -926,7 +958,6 @@ module.exports = {
   isMldsaSupported,
   EMBEDDED_MLDSA65_PUBLIC_KEY,
   MLDSA65_SPKI_HEADER,
-  MLDSA_REQUIRED_AFTER_VERSION,
   verifyDigestAt,
   verifyInstalled,
   verifyInstalledSync,

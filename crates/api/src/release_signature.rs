@@ -47,11 +47,6 @@ pub const MLDSA65_PUBLIC_KEY_BYTES: usize = 1952;
 /// Length of a detached ML-DSA-65 signature.
 pub const MLDSA65_SIGNATURE_BYTES: usize = 3309;
 
-/// Last release that has no ML-DSA-65 signatures. An artifact of a later
-/// release must carry one. `scripts/signing-key-parity.mjs` checks that every
-/// verifier uses the same value.
-pub const MLDSA_REQUIRED_AFTER_VERSION: &str = "3.53.0";
-
 /// Raw ML-DSA-65 public key of the release signatures, as hex. It must equal
 /// `MLDSA65_PUBLIC_KEY_HEX` in `npm/fallow/scripts/verify-binary.js`;
 /// `scripts/signing-key-parity.mjs` checks this.
@@ -201,39 +196,11 @@ pub fn verify_mldsa65_detached(
 
 /// True when an artifact of `version` must carry an ML-DSA-65 signature.
 ///
-/// An unknown version (`None`) does not require one. Only a plain
-/// `major.minor.patch` version at or below [`MLDSA_REQUIRED_AFTER_VERSION`]
-/// is exempt. A pre-release, a build suffix, or a malformed version requires
-/// one, so a crafted version label cannot skip the check.
+/// An unknown version (`None`) does not require one; every known version
+/// requires one.
 #[must_use]
-pub fn mldsa_required(version: Option<&str>) -> bool {
-    let Some(version) = version else {
-        return false;
-    };
-    let Some(threshold) = parse_version(MLDSA_REQUIRED_AFTER_VERSION) else {
-        return true;
-    };
-    parse_version(version).is_none_or(|parsed| parsed > threshold)
-}
-
-/// Parse a plain `major.minor.patch` release version, with an optional `v`
-/// prefix. A pre-release or build suffix does not parse.
-fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
-    let version = version.trim();
-    let version = version.strip_prefix('v').unwrap_or(version);
-    let mut parts = version.split('.');
-    let mut next = || -> Option<u64> {
-        let part = parts.next()?;
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        part.parse().ok()
-    };
-    let parsed = (next()?, next()?, next()?);
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(parsed)
+pub const fn mldsa_required(version: Option<&str>) -> bool {
+    version.is_some()
 }
 
 /// Check both detached signatures of a release artifact.
@@ -255,9 +222,7 @@ pub fn verify_release_signatures(
     verify_detached(data, signatures.ed25519, &keys.ed25519)?;
     match signatures.mldsa65 {
         Some(signature) => verify_mldsa65_detached(data, signature, &keys.mldsa65),
-        None if mldsa_required(version) => Err(format!(
-            "the ML-DSA-65 signature is missing; every release after {MLDSA_REQUIRED_AFTER_VERSION} has one"
-        )),
+        None if mldsa_required(version) => Err("the ML-DSA-65 signature is missing".to_owned()),
         None => Ok(()),
     }
 }

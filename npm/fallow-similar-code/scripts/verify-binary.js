@@ -85,9 +85,6 @@ const MLDSA65_SPKI_HEADER = Buffer.from([
   0x12, 0x03, 0x82, 0x07, 0xa1, 0x00,
 ]);
 const MLDSA65_SIGNATURE_BYTES = 3309;
-// Last release without ML-DSA-65 signatures. A package of a later version
-// must ship a .mldsa65.sig next to the binary.
-const MLDSA_REQUIRED_AFTER_VERSION = "3.53.0";
 
 const failure = (code, message) => ({ ok: false, code, message });
 
@@ -225,25 +222,9 @@ const isMldsaSupported = () => {
   }
 };
 
-// Parse a plain major.minor.patch version. A pre-release or build suffix
-// does not parse.
-const parseVersion = (value) => {
-  const match = String(value)
-    .trim()
-    .match(/^v?(\d+)\.(\d+)\.(\d+)$/);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-};
-
-// True when a package of `version` must ship an ML-DSA-65 signature. A
-// pre-release, a build suffix or a malformed version requires one, so a
-// crafted label cannot skip the check.
-const isMldsaRequired = (version) => {
-  const parsed = parseVersion(version);
-  const threshold = parseVersion(MLDSA_REQUIRED_AFTER_VERSION);
-  if (!parsed || !threshold) return true;
-  const index = parsed.findIndex((part, position) => part !== threshold[position]);
-  return index !== -1 && parsed[index] > threshold[index];
-};
+// True when a package of `version` must ship an ML-DSA-65 signature. An
+// unknown version returns false; every known version requires one.
+const isMldsaRequired = (version) => version !== undefined && version !== null;
 
 const readMldsaSignature = (binaryPath, readFile) => {
   try {
@@ -355,7 +336,6 @@ const verifyBinary = (
 
 module.exports = {
   MLDSA65_PUBLIC_KEY,
-  MLDSA_REQUIRED_AFTER_VERSION,
   isMldsaRequired,
   PUBLIC_KEY,
   SPKI_HEADER,

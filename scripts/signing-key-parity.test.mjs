@@ -173,17 +173,12 @@ test("signing-key-parity.mjs --release-env fails when the release key is absent"
 
 const mldsaKey = Buffer.from(Array.from({ length: 1952 }, (_, index) => (index * 7) % 256));
 const hexChunks = (value) => value.toString("hex").match(/.{1,64}/gu);
-const jsMldsa = (value = mldsaKey, version = "3.53.0") => `const MLDSA65_PUBLIC_KEY_HEX = [
+const jsMldsa = (value = mldsaKey) => `const MLDSA65_PUBLIC_KEY_HEX = [
 ${hexChunks(value)
   .map((chunk) => `  "${chunk}",`)
   .join("\n")}
-].join("");
-const MLDSA_REQUIRED_AFTER_VERSION = "${version}";`;
-const rustMldsa = (
-  value = mldsaKey,
-  version = "3.53.0",
-) => `pub const MLDSA_REQUIRED_AFTER_VERSION: &str = "${version}";
-const MLDSA65_PUBLIC_KEY_HEX: &str = concat!(
+].join("");`;
+const rustMldsa = (value = mldsaKey) => `const MLDSA65_PUBLIC_KEY_HEX: &str = concat!(
 ${hexChunks(value)
   .map((chunk) => `    "${chunk}",`)
   .join("\n")}
@@ -206,10 +201,9 @@ const mldsaSurfaces = (overrides = {}) => ({
   ...overrides,
 });
 
-test("current repository ML-DSA-65 keys and thresholds agree", () => {
-  const { key: committed, version } = checkRepositoryMldsaKeyParity();
+test("current repository ML-DSA-65 keys agree", () => {
+  const { key: committed } = checkRepositoryMldsaKeyParity();
   assert.equal(committed.length, 1952);
-  assert.equal(version, "3.53.0");
   const spki = createPublicKey({
     key: Buffer.concat([MLDSA65_SPKI_HEADER, committed]),
     format: "der",
@@ -253,29 +247,6 @@ test("each ML-DSA-65 key copy fails with its named surface", () => {
   assert.throws(
     () => assertMldsaKeyParity(mldsaSurfaces({ securityPolicy: mldsaPolicy(changed) })),
     /SECURITY\.md: ML-DSA-65 fingerprint differs from the embedded public key/u,
-  );
-});
-
-test("each MLDSA_REQUIRED_AFTER_VERSION copy must agree", () => {
-  for (const [surface, field, source] of [
-    ["npm verifier", "npmVerifierSource", jsMldsa(mldsaKey, "3.54.0")],
-    ["similar-code companion verifier", "companionVerifierSource", jsMldsa(mldsaKey, "3.54.0")],
-    ["Rust release signature check", "rustProviderSource", rustMldsa(mldsaKey, "3.54.0")],
-    ["Zed extension", "zedSource", rustMldsa(mldsaKey, "3.54.0")],
-  ]) {
-    assert.throws(
-      () => assertMldsaKeyParity(mldsaSurfaces({ [field]: source })),
-      new RegExp(`${surface}: MLDSA_REQUIRED_AFTER_VERSION differs from VS Code`, "u"),
-    );
-  }
-  assert.throws(
-    () =>
-      assertMldsaKeyParity(
-        mldsaSurfaces({
-          vscodeSource: jsMldsa().replace(/MLDSA_REQUIRED_AFTER_VERSION[^\n]*/u, ""),
-        }),
-      ),
-    /VS Code extension: missing MLDSA_REQUIRED_AFTER_VERSION/u,
   );
 });
 

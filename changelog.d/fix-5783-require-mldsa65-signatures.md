@@ -1,0 +1,4 @@
+### Security
+
+- **Release verifiers now require an ML-DSA-65 signature for every known version.** Before, a verifier accepted an artifact without a `.mldsa65.sig` file when the artifact declared a version of `3.53.0` or older. An attacker who can forge Ed25519 signatures could use that version label to skip the ML-DSA-65 check. Now the Rust, Zed, VS Code, and npm verifiers refuse a missing ML-DSA-65 signature whenever they know the version. The GitHub Action still installs an older release without the signature, but only for an exact pin of `3.53.0` or older in its `version` input or in the project `package.json`. For such a release outside that pin, the error tells you to upgrade to `3.54.0` or later.
+  (Closes [#5783](https://github.com/fallow-rs/fallow/issues/5783), thanks [@brixtonpham](https://github.com/brixtonpham))

@@ -421,7 +421,7 @@ fi
 installed_fallow_version="$(node -p 'require(process.argv[1]).version' "${global_fallow_root}/package.json" 2>/dev/null | tr -d '\r\n' || true)"
 [ -n "$installed_fallow_version" ] || installed_fallow_version="unknown"
 
-if ACTION_VERIFY_SCRIPT="$verify_script" FALLOW_VERIFY_RESOLVE_FROM="$global_fallow_root" node "$verify_runner"; then
+if ACTION_VERIFY_SCRIPT="$verify_script" FALLOW_VERIFY_RESOLVE_FROM="$global_fallow_root" FALLOW_ACTION_VERSION="$install_spec" node "$verify_runner"; then
   :
 else
   verify_status=$?

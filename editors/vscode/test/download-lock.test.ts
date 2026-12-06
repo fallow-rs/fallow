@@ -109,6 +109,10 @@ vi.mock("node:crypto", () => ({
   verify: () => true,
 }));
 
+vi.mock("@noble/post-quantum/ml-dsa.js", () => ({
+  ml_dsa65: { verify: () => true },
+}));
+
 const httpsGet = vi.fn();
 
 vi.mock("node:https", () => ({
@@ -154,8 +158,10 @@ const binDir = path.join("/storage", "bin");
 const lockPath = path.join(binDir, ".install.lock");
 const lspPath = path.join(binDir, "fallow-lsp");
 const lspSigPath = `${lspPath}.sig`;
+const lspMldsaSigPath = `${lspPath}.mldsa65.sig`;
 const cliPath = path.join(binDir, "fallow");
 const cliSigPath = `${cliPath}.sig`;
+const cliMldsaSigPath = `${cliPath}.mldsa65.sig`;
 const versionPath = path.join(binDir, ".fallow-version");
 
 const fakeContext = { globalStorageUri: { fsPath: "/storage" } } as never;
@@ -286,6 +292,7 @@ describe("downloadCliBinary double-check skip", () => {
     // Simulate a sibling window that already installed a valid, current CLI.
     files[cliPath] = Buffer.from("installed");
     files[cliSigPath] = Buffer.alloc(64, 1);
+    files[cliMldsaSigPath] = Buffer.alloc(64, 1);
     files[versionPath] = "2.26.0";
 
     const result = await downloadCliBinary(fakeContext);
@@ -299,8 +306,10 @@ describe("downloadCliBinary double-check skip", () => {
   it("reuses both sibling-installed binaries without downloading or toasting", async () => {
     files[lspPath] = Buffer.from("installed-lsp");
     files[lspSigPath] = Buffer.alloc(64, 1);
+    files[lspMldsaSigPath] = Buffer.alloc(64, 1);
     files[cliPath] = Buffer.from("installed-cli");
     files[cliSigPath] = Buffer.alloc(64, 1);
+    files[cliMldsaSigPath] = Buffer.alloc(64, 1);
     files[versionPath] = "2.26.0";
 
     const result = await downloadBinary(fakeContext);

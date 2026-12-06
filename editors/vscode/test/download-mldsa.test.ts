@@ -14,7 +14,11 @@ vi.mock("vscode", () => ({
   workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
 }));
 
-import { mldsaRequired, verifyBinarySignatureWithKeys } from "../src/download.js";
+import {
+  mldsaRequired,
+  untrustedBinaryReason,
+  verifyBinarySignatureWithKeys,
+} from "../src/download.js";
 
 const BINARY = Buffer.from("fallow test binary");
 
@@ -48,16 +52,27 @@ const writeSignatures = (ed25519: Buffer | null, mldsa65: Buffer | null): void =
 };
 
 describe("mldsaRequired", () => {
-  it("requires an ML-DSA-65 signature only after 3.53.0", () => {
+  it("requires an ML-DSA-65 signature whenever the version is known", () => {
     expect(mldsaRequired(null)).toBe(false);
-    for (const version of ["3.53.0", "v3.53.0", "3.52.9", "2.26.0"]) {
-      expect(mldsaRequired(version), version).toBe(false);
-    }
-    for (const version of ["3.53.1", "3.54.0", "v3.54.0", "3.54.0-rc.1", "4.0.0", "3.53.0-rc.1", "3.52.0-x", "3.53.0+build"]) {
+    for (const version of [
+      "3.53.0",
+      "v3.53.0",
+      "3.52.9",
+      "2.26.0",
+      "3.53.1",
+      "3.54.0",
+      "v3.54.0",
+      "3.54.0-rc.1",
+      "4.0.0",
+      "3.53.0-rc.1",
+      "3.52.0-x",
+      "3.53.0+build",
+      "",
+      "3.54",
+      "latest",
+      "3.54.0.1",
+    ]) {
       expect(mldsaRequired(version), version).toBe(true);
-    }
-    for (const malformed of ["", "3.54", "latest", "3.54.0.1"]) {
-      expect(mldsaRequired(malformed), malformed).toBe(true);
     }
   });
 });
@@ -102,18 +117,18 @@ describe("verifyBinarySignatureWithKeys", () => {
     expect(verifyBinarySignatureWithKeys(binaryPath, null, signer.keys)).toBe(false);
   });
 
-  it("refuses a missing ML-DSA-65 signature above 3.53.0", () => {
+  it("refuses a missing ML-DSA-65 signature for any known version", () => {
     const signer = testKeys(1);
     writeSignatures(signer.signEd25519(BINARY), null);
-    expect(verifyBinarySignatureWithKeys(binaryPath, "3.54.0", signer.keys)).toBe(false);
+    for (const version of ["3.53.0", "2.26.0", "3.54.0"]) {
+      expect(verifyBinarySignatureWithKeys(binaryPath, version, signer.keys)).toBe(false);
+    }
   });
 
-  it("accepts Ed25519 alone at or below 3.53.0 and for an unknown version", () => {
+  it("accepts Ed25519 alone when the version is unknown", () => {
     const signer = testKeys(1);
     writeSignatures(signer.signEd25519(BINARY), null);
-    for (const version of [null, "3.53.0", "2.26.0"]) {
-      expect(verifyBinarySignatureWithKeys(binaryPath, version, signer.keys)).toBe(true);
-    }
+    expect(verifyBinarySignatureWithKeys(binaryPath, null, signer.keys)).toBe(true);
   });
 });
 
@@ -144,5 +159,15 @@ describe("cross-implementation vector", () => {
     mldsa[0] ^= 1;
     writeSignatures(null, mldsa);
     expect(verifyBinarySignatureWithKeys(binaryPath, "3.54.0", keys)).toBe(false);
+  });
+});
+
+describe("untrustedBinaryReason", () => {
+  it("names the missing signature file of an installed binary", () => {
+    expect(untrustedBinaryReason(binaryPath)).toBe("has no Ed25519 signature");
+    writeSignatures(Buffer.from("ed25519"), null);
+    expect(untrustedBinaryReason(binaryPath)).toBe("has no ML-DSA-65 signature");
+    writeSignatures(null, Buffer.from("mldsa65"));
+    expect(untrustedBinaryReason(binaryPath)).toBe("failed release signature verification");
   });
 });

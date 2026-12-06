@@ -12,7 +12,6 @@ const {
   verifyInstalledSync,
   EMBEDDED_MLDSA65_PUBLIC_KEY,
   MLDSA65_SPKI_HEADER,
-  MLDSA_REQUIRED_AFTER_VERSION,
 } = require("./verify-binary");
 const { ensureVerified, _resetWarningState } = require("./lazy-verify");
 
@@ -57,12 +56,15 @@ test("the embedded ML-DSA-65 key is a valid SPKI key of 1952 raw bytes", () => {
   assert.equal(isMldsaSupported(), true);
 });
 
-test("isMldsaRequired applies only above the last release without ML-DSA-65", () => {
-  assert.equal(MLDSA_REQUIRED_AFTER_VERSION, "3.53.0");
-  for (const version of [undefined, null, "3.53.0", "v3.53.0", "3.52.9", "2.77.0"]) {
+test("isMldsaRequired applies whenever the version is known", () => {
+  for (const version of [undefined, null]) {
     assert.equal(isMldsaRequired(version), false, String(version));
   }
   for (const version of [
+    "3.53.0",
+    "v3.53.0",
+    "3.52.9",
+    "2.77.0",
     "3.53.1",
     "3.54.0",
     "3.54.0-rc.1",
@@ -138,24 +140,31 @@ test("a bad Ed25519 signature fails even with a valid ML-DSA-65 signature", (t) 
   assert.match(result.message, /Ed25519/);
 });
 
-test("a missing ML-DSA-65 signature is refused above 3.53.0", (t) => {
+test("a missing ML-DSA-65 signature is refused for any known version unless allowMissingMldsa is set", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
-  const result = _verifyWithKeys(binaryPath, signer.keys, "3.54.0");
-  assert.equal(result.ok, false);
-  assert.equal(result.code, "sig-missing");
-  assert.match(result.message, /ML-DSA-65 signature not found/);
-});
-
-test("a missing ML-DSA-65 signature is accepted at or below 3.53.0 and for an unknown version", (t) => {
-  const signer = makeSigner();
-  const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
-  for (const version of [undefined, "3.53.0", "2.77.0"]) {
-    assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, version), {
+  for (const version of ["3.53.0", "2.77.0", "3.54.0"]) {
+    const result = _verifyWithKeys(binaryPath, signer.keys, version);
+    assert.equal(result.ok, false, version);
+    assert.equal(result.code, "sig-missing", version);
+    assert.match(result.message, /ML-DSA-65 signature not found/);
+  }
+  assert.deepEqual(
+    _verifyWithKeys(binaryPath, signer.keys, "3.53.0", { allowMissingMldsa: true }),
+    {
       ok: true,
       mldsa65: "not-present",
-    });
-  }
+    },
+  );
+});
+
+test("a missing ML-DSA-65 signature is accepted for an unknown version", (t) => {
+  const signer = makeSigner();
+  const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
+  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, undefined), {
+    ok: true,
+    mldsa65: "not-present",
+  });
 });
 
 test("a runtime without ML-DSA-65 support in node:crypto checks ML-DSA-65 with the bundled verifier", (t) => {
@@ -195,7 +204,7 @@ test("the bundled verifier refuses a forged or foreign ML-DSA-65 signature", (t)
   );
 });
 
-test("a runtime without ML-DSA-65 support still refuses a missing signature above 3.53.0", (t) => {
+test("a runtime without ML-DSA-65 support still refuses a missing signature of a known version", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
   assert.equal(
@@ -218,15 +227,12 @@ test("verifyInstalledSync passes the package version to the signature check", (t
         _verifyWithKeys(binaryPath, signer.keys, packageVersion),
       digestProvider: () => digest,
     });
-  assert.deepEqual(run("3.53.0"), {
-    ok: true,
-    package: "<override>",
-    version: "3.53.0",
-    mldsa65: "not-present",
-  });
-  const refused = run("3.54.0");
-  assert.equal(refused.code, "sig-missing");
-  assert.match(refused.message, /should be signed but its signature is missing/);
+  const older = run("3.53.0");
+  assert.equal(older.code, "sig-missing");
+  assert.match(older.message, /predates ML-DSA-65 signatures/);
+  const newer = run("3.54.0");
+  assert.equal(newer.code, "sig-missing");
+  assert.match(newer.message, /should carry an ML-DSA-65 signature but it is missing/);
 });
 
 const lazyFixture = (t, signer) => {

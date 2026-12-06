@@ -180,6 +180,34 @@ test("describeSigMissing flags possible tampering for a signed-era version", () 
   assert.doesNotMatch(result.message, new RegExp(SKIP_ENV));
 });
 
+test("describeSigMissing explains a missing ML-DSA-65 signature of a release before 3.54.0", () => {
+  const base = {
+    ok: false,
+    code: "sig-missing",
+    message: "ML-DSA-65 signature not found at /x/fallow.mldsa65.sig",
+  };
+  const result = describeSigMissing(base, "3.53.0");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "sig-missing");
+  assert.match(result.message, /predates ML-DSA-65 signatures/);
+  assert.match(result.message, /3\.54\.0/);
+  assert.match(result.message, /exact version/);
+  assert.doesNotMatch(result.message, /tampered/);
+  assert.doesNotMatch(result.message, new RegExp(SKIP_ENV));
+});
+
+test("describeSigMissing flags a missing ML-DSA-65 signature of a release since 3.54.0 as possible tampering", () => {
+  const base = {
+    ok: false,
+    code: "sig-missing",
+    message: "ML-DSA-65 signature not found at /x/fallow.mldsa65.sig",
+  };
+  for (const version of ["3.54.0", "3.53.0-rc.1", "3.53.0+build"]) {
+    const result = describeSigMissing(base, version);
+    assert.match(result.message, /tampered with or incomplete/, version);
+  }
+});
+
 test("describeSigMissing passes non-sig-missing results through untouched", () => {
   const base = { ok: false, code: "digest-mismatch", message: "digest mismatch" };
   const result = describeSigMissing(base, "2.76.0");
