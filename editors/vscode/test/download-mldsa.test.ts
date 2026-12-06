@@ -14,7 +14,11 @@ vi.mock("vscode", () => ({
   workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
 }));
 
-import { mldsaRequired, verifyBinarySignatureWithKeys } from "../src/download.js";
+import {
+  mldsaRequired,
+  untrustedBinaryReason,
+  verifyBinarySignatureWithKeys,
+} from "../src/download.js";
 
 const BINARY = Buffer.from("fallow test binary");
 
@@ -155,5 +159,15 @@ describe("cross-implementation vector", () => {
     mldsa[0] ^= 1;
     writeSignatures(null, mldsa);
     expect(verifyBinarySignatureWithKeys(binaryPath, "3.54.0", keys)).toBe(false);
+  });
+});
+
+describe("untrustedBinaryReason", () => {
+  it("names the missing signature file of an installed binary", () => {
+    expect(untrustedBinaryReason(binaryPath)).toBe("has no Ed25519 signature");
+    writeSignatures(Buffer.from("ed25519"), null);
+    expect(untrustedBinaryReason(binaryPath)).toBe("has no ML-DSA-65 signature");
+    writeSignatures(null, Buffer.from("mldsa65"));
+    expect(untrustedBinaryReason(binaryPath)).toBe("failed release signature verification");
   });
 });

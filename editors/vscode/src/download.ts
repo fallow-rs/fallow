@@ -694,6 +694,17 @@ const readInstalledTarget = (binaryPath: string): string | null => {
   return platformTargetFor(os.platform(), os.arch(), "gnu");
 };
 
+/** Why an installed binary did not pass `verifyBinarySignature`. */
+export const untrustedBinaryReason = (binaryPath: string): string => {
+  if (!fs.existsSync(getSignaturePath(binaryPath))) {
+    return "has no Ed25519 signature";
+  }
+  if (!fs.existsSync(getMldsaSignaturePath(binaryPath))) {
+    return "has no ML-DSA-65 signature";
+  }
+  return "failed release signature verification";
+};
+
 const ensureManagedBinaryTrusted = (
   binaryPath: string,
   label: string,
@@ -707,9 +718,7 @@ const ensureManagedBinaryTrusted = (
 
   // A `.sha256` marker is not trusted: the GitHub release digest it holds
   // proves nothing against someone who can upload release assets.
-  const reason = fs.existsSync(getSignaturePath(binaryPath))
-    ? "failed release signature verification"
-    : "has no Ed25519 signature";
+  const reason = untrustedBinaryReason(binaryPath);
   outputChannel?.appendLine(`Fallow: installed ${label} binary ${reason}. Re-downloading.`);
   // While a sibling window installs, the binary and its signature can briefly
   // disagree. Leave the files to that install instead of deleting its result.
@@ -1012,7 +1021,7 @@ const downloadAsset = async (
   const mldsaAsset = release.assets.find(
     (candidate) => candidate.name === `${assetName}${MLDSA65_SIGNATURE_SUFFIX}`,
   );
-  if (!mldsaAsset && mldsaRequired(releaseVersion)) {
+  if (!mldsaAsset) {
     throw new Error(
       `${assetName} has no ML-DSA-65 signature in release ${release.tag_name}.${UNTRUSTED_BINARY_HINT}`,
     );
@@ -1032,12 +1041,10 @@ const downloadAsset = async (
   const tempMldsaSignature = getMldsaSignaturePath(tempBinary);
   const tempTarget = getTargetPath(tempBinary);
   const backupBase = uniqueTempPath(dir, binaryName);
-  // A sidecar with a `null` temp path is removed: a release without an
-  // ML-DSA-65 signature must not keep the one of the previous binary.
-  const sidecars: Array<{ temp: string | null; final: string; backup: string }> = [
+  const sidecars: Array<{ temp: string; final: string; backup: string }> = [
     { temp: tempSignature, final: signaturePath, backup: getSignaturePath(backupBase) },
     {
-      temp: mldsaAsset ? tempMldsaSignature : null,
+      temp: tempMldsaSignature,
       final: getMldsaSignaturePath(destPath),
       backup: getMldsaSignaturePath(backupBase),
     },
@@ -1052,9 +1059,7 @@ const downloadAsset = async (
     await httpsDownload(asset.browser_download_url, tempBinary, signal);
 
     await httpsDownload(signatureAsset.browser_download_url, tempSignature, signal);
-    if (mldsaAsset) {
-      await httpsDownload(mldsaAsset.browser_download_url, tempMldsaSignature, signal);
-    }
+    await httpsDownload(mldsaAsset.browser_download_url, tempMldsaSignature, signal);
 
     // verifyBinarySignature reads the `.sig` and `.mldsa65.sig` siblings of
     // tempBinary, which are tempSignature and tempMldsaSignature.
@@ -1075,11 +1080,6 @@ const downloadAsset = async (
     fs.writeFileSync(tempTarget, target, "utf-8");
     for (const sidecar of sidecars) {
       backUpSidecar(sidecar.final, sidecar.backup);
-      if (sidecar.temp === null) {
-        replaced.push({ ...sidecar, published: Buffer.alloc(0) });
-        removeFiles([sidecar.final]);
-        continue;
-      }
       const published = readBytes(sidecar.temp);
       replaced.push({ ...sidecar, published });
       publishSidecar(sidecar.temp, sidecar.final);

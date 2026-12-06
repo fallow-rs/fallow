@@ -49,8 +49,9 @@ Do not duplicate the full setting list in durable prose.
   `<binary>.mldsa65.sig` file exists, its ML-DSA-65 signature must also
   verify. The extension bundles `@noble/post-quantum` for that check, because
   the Node.js of VS Code may lack ML-DSA. Any release with a known version
-  without an ML-DSA-65 signature asset is refused. For an installed binary, the
-  version marker selects that rule.
+  without an ML-DSA-65 signature asset is refused. An installed binary also
+  needs a `.mldsa65.sig` file when its version marker exists. Without a version
+  marker, the Ed25519 signature alone is enough.
 - A version mismatch is not a trust failure. A managed binary that passed
   signature verification but reports another version stays on disk
   until a download of the matching version replaces it atomically; only a
