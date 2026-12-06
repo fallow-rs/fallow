@@ -12,6 +12,7 @@ fn mintlify_docs_root_is_credited_and_cli_dependency_is_tooling() {
     for docs_page in [
         "apps/docs/introduction.mdx",
         "apps/docs/guides/quickstart.mdx",
+        "apps/docs/custom.css",
     ] {
         assert!(
             !unused_files.iter().any(|path| path == docs_page),
@@ -43,10 +44,10 @@ fn mintlify_docs_root_is_credited_and_cli_dependency_is_tooling() {
         "mint CLI should be credited as Mintlify tooling, unused deps: {unused_dependencies:?}"
     );
 
-    assert!(
-        unused_files
-            .iter()
-            .any(|path| path == "apps/web/src/orphan.mdx"),
-        "MDX outside the docs root must stay governed by normal analysis, unused files: {unused_files:?}"
-    );
+    for orphan in ["apps/web/src/orphan.mdx", "apps/web/src/orphan.css"] {
+        assert!(
+            unused_files.iter().any(|path| path == orphan),
+            "{orphan} outside the docs root must stay governed by normal analysis, unused files: {unused_files:?}"
+        );
+    }
 }

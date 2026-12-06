@@ -1,10 +1,10 @@
 //! Mintlify documentation plugin.
 //!
 //! Mintlify sites are driven by a `docs.json` (or legacy `mint.json`)
-//! configuration file and MDX content rendered by the `mint` / `mintlify`
-//! CLI at runtime, not by application imports. This plugin keeps the config
-//! file and the docs `{md,mdx}` content under its directory alive, and credits
-//! the Mintlify CLI dependency as tooling.
+//! configuration file, MDX content, and `.css` stylesheets inside the content
+//! directory that the `mint` / `mintlify` CLI includes on every page without
+//! imports. This plugin keeps the config file and `{md,mdx,css}` files under
+//! its directory alive, and credits the Mintlify CLI dependency as tooling.
 
 use std::path::Path;
 
@@ -14,7 +14,7 @@ const ENABLERS: &[&str] = &["mint", "mintlify"];
 const CONFIG_PATTERNS: &[&str] = &["docs.json", "mint.json"];
 const ALWAYS_USED: &[&str] = &["docs.json", "mint.json"];
 const TOOLING_DEPENDENCIES: &[&str] = &["mint", "mintlify"];
-const CONTENT_EXTENSIONS: &str = "{md,mdx}";
+const CONTENT_EXTENSIONS: &str = "{md,mdx,css}";
 
 /// Built-in plugin for Mintlify documentation sites.
 pub struct MintlifyPlugin;
@@ -126,7 +126,7 @@ mod tests {
 
         assert_eq!(
             entry_patterns(&result),
-            vec!["apps/docs/**/*.{md,mdx}".to_string()],
+            vec!["apps/docs/**/*.{md,mdx,css}".to_string()],
             "content pattern should be scoped to the docs.json directory"
         );
     }
@@ -139,7 +139,10 @@ mod tests {
 
         let result = plugin.resolve_config(&config_path, "{}", root);
 
-        assert_eq!(entry_patterns(&result), vec!["**/*.{md,mdx}".to_string()]);
+        assert_eq!(
+            entry_patterns(&result),
+            vec!["**/*.{md,mdx,css}".to_string()]
+        );
     }
 
     #[test]
@@ -151,8 +154,8 @@ mod tests {
         let result = plugin.resolve_config(&config_path, "{}", root);
 
         assert!(
-            !entry_patterns(&result).contains(&"**/*.{md,mdx}".to_string()),
-            "a nested docs root must not credit MDX across the whole project"
+            !entry_patterns(&result).contains(&"**/*.{md,mdx,css}".to_string()),
+            "a nested docs root must not credit MDX or CSS across the whole project"
         );
     }
 
@@ -174,7 +177,10 @@ mod tests {
         let root = Path::new("/repo");
         let result = plugin.resolve_config(&root.join("docs.json"), "{ not valid json", root);
 
-        assert_eq!(entry_patterns(&result), vec!["**/*.{md,mdx}".to_string()]);
+        assert_eq!(
+            entry_patterns(&result),
+            vec!["**/*.{md,mdx,css}".to_string()]
+        );
     }
 
     #[test]
@@ -189,6 +195,8 @@ mod tests {
             .unwrap()
             .compile_matcher();
         assert!(entry.is_match("docs[v2]/intro.mdx"));
+        assert!(entry.is_match("docs[v2]/custom.css"));
         assert!(!entry.is_match("docsv/intro.mdx"));
+        assert!(!entry.is_match("docsv/custom.css"));
     }
 }
