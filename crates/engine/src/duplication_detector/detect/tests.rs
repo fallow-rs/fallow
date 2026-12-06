@@ -8,14 +8,7 @@ use crate::duplicates::normalize::HashedToken;
 use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
 
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
-    hashes
-        .iter()
-        .enumerate()
-        .map(|(i, &hash)| HashedToken {
-            hash,
-            original_index: i,
-        })
-        .collect()
+    hashes.iter().map(|&hash| HashedToken { hash }).collect()
 }
 
 fn compute_stats(
@@ -67,10 +60,7 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
     };
     FileData {
         path: PathBuf::from(path),
-        hashed_tokens: vec![HashedToken {
-            hash: 1,
-            original_index: 0,
-        }],
+        hashed_tokens: vec![HashedToken { hash: 1 }],
         file_tokens: FileTokens {
             tokens: vec![SourceToken {
                 kind,
