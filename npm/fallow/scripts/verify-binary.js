@@ -11,8 +11,8 @@
 //
 // ML-DSA-65 policy: a present .mldsa65.sig must verify. A missing one is
 // refused whenever the package version is known, unless the caller explicitly
-// passes `allowMissingMldsa: true` (used only by the GitHub Action for an
-// explicit `version` input of 3.53.0 or older).
+// passes `allowMissingMldsa: true`. Only the GitHub Action passes it, for an
+// exact pin of 3.53.0 or older in its `version` input or in package.json.
 // node:crypto checks the signature when the runtime supports ML-DSA-65. On
 // an older runtime (the Node.js 22 line), the bundled pure JavaScript
 // verifier in vendor/ml-dsa65.bundle.js checks it. So every supported Node.js
@@ -689,9 +689,35 @@ function isPreSigningVersion(version) {
 // escape hatch (FALLOW_SKIP_BINARY_VERIFY) is owned by the caller's trailer and
 // SECURITY.md, deliberately not surfaced here so a tampering victim is never
 // nudged to bypass and the env is not normalized in CI logs.
+// The first release with ML-DSA-65 signatures. Only the error text uses it:
+// the signature policy is in isMldsaRequired.
+const MLDSA_EPOCH = [3, 54, 0];
+
+function describeMldsaMissing(message, version) {
+  const match =
+    typeof version === "string" ? version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/) : null;
+  const parts = match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+  const index = parts ? parts.findIndex((part, position) => part !== MLDSA_EPOCH[position]) : -1;
+  if (parts && index !== -1 && parts[index] < MLDSA_EPOCH[index]) {
+    return (
+      `${message}. fallow ${version} predates ML-DSA-65 signatures (they ship in 3.54.0 and ` +
+      `later). Upgrade fallow to 3.54.0 or later. In the GitHub Action, you can also pin the exact ` +
+      `version ${version} in the \`version\` input or in the \`fallow\` dependency of package.json.`
+    );
+  }
+  return (
+    `${message}. fallow ${version} should carry an ML-DSA-65 signature but it is missing; the ` +
+    `platform package may be tampered with or incomplete. Reinstall with \`npm install fallow@latest\` ` +
+    `and report it if it persists on a clean install.`
+  );
+}
+
 function describeSigMissing(result, version) {
   if (result.code !== "sig-missing") {
     return result;
+  }
+  if (result.message.startsWith("ML-DSA-65")) {
+    return { ...result, message: describeMldsaMissing(result.message, version) };
   }
   const message = isPreSigningVersion(version)
     ? `${result.message}. fallow ${version} predates signed binaries (signatures ship in 2.77.0 ` +

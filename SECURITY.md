@@ -104,8 +104,9 @@ Each release artifact after 3.53.0 also carries a post-quantum signature in `<fi
 Every verifier applies the same policy:
 
 - When `<file>.mldsa65.sig` exists, it must verify. The Ed25519 signature must also verify. Any failure refuses the artifact.
-- When `<file>.mldsa65.sig` is missing, every verifier refuses the artifact whenever it knows the version; the Zed extension refuses a missing `<file>.mldsa65.sig` without exception because it always installs the latest release.
-- The GitHub Action accepts a missing `<file>.mldsa65.sig` only when the workflow explicitly sets the `version` input to a plain `major.minor.patch` version of 3.53.0 or older.
+- When `<file>.mldsa65.sig` is missing, a verifier refuses the artifact when it knows the version. The verifier does not trust a version label in the artifact to skip the check.
+- The Zed extension always installs the latest release, so it refuses a missing `<file>.mldsa65.sig` without exception.
+- The GitHub Action accepts a missing `<file>.mldsa65.sig` only for an exact pin of 3.53.0 or older. The pin comes from the workflow: the `version` input, or the `fallow` dependency in the project `package.json` or its catalog. A range never qualifies.
 - The npm wrappers and the GitHub Action use `node:crypto` when the Node.js runtime supports ML-DSA-65. On an older runtime, such as the Node.js 22 line, they use a bundled pure JavaScript ML-DSA implementation. So they check ML-DSA-65 on every supported Node.js version.
 - The VS Code extension bundles the same pure JavaScript ML-DSA implementation, so it checks ML-DSA-65 on every VS Code version.
 

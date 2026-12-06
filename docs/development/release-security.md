@@ -292,7 +292,8 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   must verify together with the Ed25519 signature. A missing one is refused
   whenever the verifier knows the artifact version (and unconditionally in the
   Zed extension). Only the GitHub Action accepts a missing `.mldsa65.sig`, and
-  only for an explicit `version` input of 3.53.0 or older. No verifier skips a
+  only for an exact pin of 3.53.0 or older in its `version` input or in the
+  project `package.json`. The workflow owner sets that pin, not the artifact. No verifier skips a
   present ML-DSA-65 signature because of the runtime. The VS Code
   extension bundles `@noble/post-quantum`. The npm wrappers and the Action
   use `node:crypto` when it supports ML-DSA-65, and otherwise the committed

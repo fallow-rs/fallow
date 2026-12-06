@@ -204,7 +204,7 @@ test("the bundled verifier refuses a forged or foreign ML-DSA-65 signature", (t)
   );
 });
 
-test("a runtime without ML-DSA-65 support still refuses a missing signature above 3.53.0", (t) => {
+test("a runtime without ML-DSA-65 support still refuses a missing signature of a known version", (t) => {
   const signer = makeSigner();
   const { binaryPath } = makeFixture(t, { ed25519: signer.signEd25519(BINARY) });
   assert.equal(
@@ -227,11 +227,12 @@ test("verifyInstalledSync passes the package version to the signature check", (t
         _verifyWithKeys(binaryPath, signer.keys, packageVersion),
       digestProvider: () => digest,
     });
-  for (const version of ["3.53.0", "3.54.0"]) {
-    const refused = run(version);
-    assert.equal(refused.code, "sig-missing", version);
-    assert.match(refused.message, /should be signed but its signature is missing/);
-  }
+  const older = run("3.53.0");
+  assert.equal(older.code, "sig-missing");
+  assert.match(older.message, /predates ML-DSA-65 signatures/);
+  const newer = run("3.54.0");
+  assert.equal(newer.code, "sig-missing");
+  assert.match(newer.message, /should carry an ML-DSA-65 signature but it is missing/);
 });
 
 const lazyFixture = (t, signer) => {

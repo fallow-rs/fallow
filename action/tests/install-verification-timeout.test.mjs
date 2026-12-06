@@ -258,6 +258,35 @@ module.exports = { SKIP_ENV, verifyInstalled };
   }
 });
 
+test("install.sh allows a missing ML-DSA-65 signature for an exact pin of 3.53.0 or older in package.json", async (context) => {
+  const harness = await createHarness(`
+const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
+const verifyInstalled = async (opts) => {
+  console.log("ALLOW_MISSING_MLDSA=" + String(Boolean(opts && opts.allowMissingMldsa)));
+  return { ok: true, package: "fallow-test-binary", version: "${MOCK_VERSION}", mldsa65: "verified" };
+};
+module.exports = { SKIP_ENV, verifyInstalled };
+`);
+  context.after(() => rm(harness.root, { force: true, recursive: true }));
+
+  const cases = [
+    ["3.53.0", true],
+    ["3.40.2", true],
+    ["^3.53.0", false],
+    ["3.54.0", false],
+  ];
+  for (const [spec, allowed] of cases) {
+    await writeFile(
+      join(harness.projectRoot, "package.json"),
+      `${JSON.stringify({ devDependencies: { fallow: spec } })}\n`,
+    );
+    const result = await runInstall(harness, undefined, { FALLOW_VERSION: "" });
+    assertWatchdogDidNotFire(result);
+    assert.equal(result.code, 0, `${spec}: ${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, new RegExp(`ALLOW_MISSING_MLDSA=${allowed}`), spec);
+  }
+});
+
 test("install.sh keeps the skipped verification path at status zero", async (context) => {
   const harness = await createHarness(`
 const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
