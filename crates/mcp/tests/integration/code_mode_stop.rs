@@ -34,8 +34,10 @@ const LONG_BUILTIN_SNIPPETS: &[&str] = &[
     "return new Array(2 ** 32 - 1).reverse().length;",
     "return Array.prototype.join.call({ length: 2 ** 31 }, '').length;",
     "return String.raw({ raw: { length: 2 ** 53 - 1 } }).length;",
-    "return 'a'.repeat(400000).indexOf('a'.repeat(200000) + 'b');",
-    "return 'a'.repeat(400000).split('a'.repeat(200000) + 'b').length;",
+    // The string search is quadratic for this pattern. With these sizes one
+    // call runs for more than 30 seconds, far above `SNIPPET_TIMEOUT_MS`.
+    "return 'a'.repeat(4000000).indexOf('a'.repeat(2000000) + 'b');",
+    "return 'a'.repeat(4000000).split('a'.repeat(2000000) + 'b').length;",
 ];
 
 /// Snippets that ask a builtin for a large allocation.
