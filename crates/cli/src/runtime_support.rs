@@ -297,6 +297,7 @@ pub fn on_run_resolved(
         }
         fallow_config::stash_workspace_diagnostics(root, diagnostics);
         crate::output_runtime::set_workspace_patterns(&runnable.config().workspace_patterns);
+        crate::output_runtime::set_has_workspaces(root, !runnable.workspaces().is_empty());
     }
     crate::report::notices::print_run_notices(run.notices(), output, quiet);
     warn_unknown_security_categories(&run.config().security);

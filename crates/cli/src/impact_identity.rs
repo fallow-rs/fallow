@@ -60,8 +60,37 @@ pub(super) fn project_identity(root: &Path) -> ProjectIdentity {
     identity
 }
 
-/// Resolve the project identity of `root` into the memo, so a later read on
-/// the report thread starts no git process.
-pub fn warm_project_identity(root: &Path) {
-    let _ = project_identity(root);
+/// Populate the project-identity memo from an already-executed
+/// `resolve_git_common_dir_and_toplevel` result so background report probes
+/// share one git subprocess. Inserts under both `root` and `alias` when they
+/// differ (for example canonical vs relative spelling).
+pub fn warm_project_identity_from_git(
+    root: &Path,
+    alias: &Path,
+    combined: Result<(PathBuf, PathBuf), ChangedFilesError>,
+) {
+    let cache = IDENTITY_CACHE.get_or_init(|| std::sync::Mutex::new(FxHashMap::default()));
+    if cache
+        .lock()
+        .is_ok_and(|map| map.contains_key(root) && (alias == root || map.contains_key(alias)))
+    {
+        return;
+    }
+    let (common, toplevel) = identity_paths_from(
+        root,
+        combined,
+        || fallow_engine::changed_files::resolve_git_common_dir(root).ok(),
+        || fallow_engine::changed_files::resolve_git_toplevel(root).ok(),
+    );
+    let identity = (
+        hash_path_identity(&common),
+        hash_path_identity(&toplevel),
+        repo_basename(&common),
+    );
+    if let Ok(mut map) = cache.lock() {
+        if alias != root {
+            map.insert(alias.to_path_buf(), identity.clone());
+        }
+        map.insert(root.to_path_buf(), identity);
+    }
 }
