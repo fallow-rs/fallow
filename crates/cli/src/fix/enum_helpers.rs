@@ -3,7 +3,9 @@
 //! itself is unused) and `enum_members.rs` (when every member of the enum is
 //! unused, even if the enum has importers).
 
-use fallow_engine::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
+use fallow_engine::source_edits::{
+    EnumSpans, ExportStatement, ExportStatementKind, SourceEditIndex,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct EnumDeclarationRange {
@@ -48,14 +50,16 @@ pub(super) fn enum_statement_range(
         return None;
     }
     let name = statement.names.first()?;
-    let (start_line, end_line) = index.line_range(statement.start, statement.end);
-    let line = u32::try_from(start_line + 1).ok()?;
     if !index
-        .enum_on_line(name, line)
-        .is_some_and(|enumeration| enumeration.has_pure_initializers())
+        .enums_named(name)
+        .find(|enumeration| {
+            statement.start < enumeration.body_start && enumeration.body_end <= statement.end
+        })
+        .is_some_and(EnumSpans::has_pure_initializers)
     {
         return None;
     }
+    let (start_line, end_line) = index.line_range(statement.start, statement.end);
     let range = EnumDeclarationRange {
         start_line,
         end_line,

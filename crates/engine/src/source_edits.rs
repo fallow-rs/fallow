@@ -256,12 +256,9 @@ fn is_pure_enum_initializer(
         Expression::TSTypeAssertion(inner) => {
             is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
         }
-        Expression::Identifier(ident) => {
-            matches!(ident.name.as_str(), "undefined" | "NaN" | "Infinity")
-                || pure_members
-                    .iter()
-                    .any(|known| known == ident.name.as_str())
-        }
+        Expression::Identifier(ident) => pure_members
+            .iter()
+            .any(|known| known == ident.name.as_str()),
         Expression::StaticMemberExpression(member) if !member.optional => {
             matches!(&member.object, Expression::Identifier(obj) if obj.name == enum_name)
                 && pure_members
@@ -357,6 +354,7 @@ fn member_values(
     let enum_name = declaration.id.name.as_str();
     let mut previous: Option<Option<i64>> = None;
     let mut previous_pure = true;
+    let mut seen_impure = false;
     let mut pure_members: Vec<String> = Vec::new();
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
@@ -374,15 +372,17 @@ fn member_values(
         } else if name.is_none() {
             false
         } else {
+            let trusted: &[String] = if seen_impure { &[] } else { &pure_members };
             match &member.initializer {
-                Some(initializer) => {
-                    is_pure_enum_initializer(initializer, enum_name, &pure_members)
-                }
+                Some(initializer) => is_pure_enum_initializer(initializer, enum_name, trusted),
                 None => previous_pure,
             }
         };
+        if !pure {
+            seen_impure = true;
+        }
         if let Some(name) = name {
-            if pure {
+            if pure && !seen_impure {
                 if !pure_members.contains(&name) {
                     pure_members.push(name);
                 }
@@ -1693,13 +1693,23 @@ mod tests {
 
     #[test]
     fn refuses_a_removal_that_drops_a_side_effecting_initializer() {
-        for (source, line) in [
-            ("enum E {\n  A = install(),\n  B = 2,\n}\n", 2),
-            ("enum E { A = install() }\n", 1),
-            ("enum E {\n  A = `${tag}`,\n}\n", 2),
+        for (source, member, line) in [
+            ("enum E {\n  A = install(),\n  B = 2,\n}\n", "A", 2),
+            ("enum E { A = install() }\n", "A", 1),
+            ("enum E {\n  A = `${tag}`,\n}\n", "A", 2),
+            (
+                "const Infinity = { valueOf() { return 1; } };\nenum E {\n  A = +(Infinity as unknown as number),\n}\n",
+                "A",
+                3,
+            ),
+            (
+                "enum E {\n  Touch = init(),\n  Later = 1,\n  Read = E.Later,\n}\n",
+                "Read",
+                4,
+            ),
         ] {
             assert_eq!(
-                remove(source, "E", &["A"], line),
+                remove(source, "E", &[member], line),
                 Err(EditRefusal::SideEffect),
                 "{source}"
             );

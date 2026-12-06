@@ -731,4 +731,84 @@ fn fix_removes_unused_enum_with_pure_constant_expressions() {
     fix_yes(dir.path());
     let flags = std::fs::read_to_string(dir.path().join("src/flags.ts")).unwrap();
     assert!(!flags.contains("Flags"), "{flags}");
+
+    let split_dir = tempfile::tempdir().unwrap();
+    write_files(
+        split_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/flags.ts",
+                "export\nenum Flags {\n  Read = 1 << 0,\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
+        ],
+    );
+    fix_yes(split_dir.path());
+    let split_flags = std::fs::read_to_string(split_dir.path().join("src/flags.ts")).unwrap();
+    assert!(!split_flags.contains("Flags"), "{split_flags}");
+}
+
+#[test]
+fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
+    let shadowed_dir = tempfile::tempdir().unwrap();
+    write_files(
+        shadowed_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/shadowed.ts",
+                "const Infinity: unknown = { valueOf() { return 1; } };\nexport enum StartupMarker {\n  Installed = +(Infinity as number),\n}\nexport function boot() { return Infinity; }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './shadowed';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(shadowed_dir.path());
+    let shadowed = std::fs::read_to_string(shadowed_dir.path().join("src/shadowed.ts")).unwrap();
+    assert!(shadowed.contains("enum StartupMarker"), "{shadowed}");
+    assert!(
+        !shadowed.contains("export enum StartupMarker"),
+        "{shadowed}"
+    );
+
+    let same_line_dir = tempfile::tempdir().unwrap();
+    write_files(
+        same_line_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/one.ts",
+                "function init(): number { return 1; }\nexport enum OneLine { Used = 1, Plain = 2, Setup = init() }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { OneLine } from './one';\nconsole.log(OneLine.Used);\n",
+            ),
+        ],
+    );
+    let output = run_fallow_in_root(
+        "fix",
+        same_line_dir.path(),
+        &["--yes", "--format", "json", "--quiet"],
+    );
+    let report = parse_json(&output);
+    let one = std::fs::read_to_string(same_line_dir.path().join("src/one.ts")).unwrap();
+    assert!(one.contains("Used = 1"), "{one}");
+    assert!(!one.contains("Plain"), "{one}");
+    assert!(one.contains("Setup = init()"), "{one}");
+    let fixes = report["fixes"].as_array().unwrap();
+    let plain_reported = fixes.iter().any(|fix| {
+        fix["type"] == "remove_enum_member"
+            && fix["parent"] == "OneLine"
+            && fix["name"] == "Plain"
+            && fix["applied"] == true
+    });
+    let setup_reported = fixes.iter().any(|fix| {
+        fix["type"] == "remove_enum_member" && fix["parent"] == "OneLine" && fix["name"] == "Setup"
+    });
+    assert!(plain_reported, "{report}");
+    assert!(!setup_reported, "{report}");
 }

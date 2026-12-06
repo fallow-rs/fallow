@@ -211,7 +211,11 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_>) -> KeptEnumFixes<'a> {
                 continue;
             };
             if plan.sources_mut().queue(path, group) == QueueOutcome::Queued {
-                kept.extend(enum_fixes.iter().map(|fix| (parent, Some(fix.line_idx))));
+                kept.extend(
+                    enum_fixes
+                        .iter()
+                        .map(|fix| (parent, Some((fix.line_idx, fix.member_name.as_str())))),
+                );
             }
         }
     }
@@ -219,8 +223,8 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_>) -> KeptEnumFixes<'a> {
 }
 
 /// The fixes whose queued edits went in: `(parent, None)` for the fold of an
-/// enum, `(parent, Some(line))` for one member fix.
-type KeptEnumFixes<'a> = rustc_hash::FxHashSet<(&'a str, Option<usize>)>;
+/// enum, `(parent, Some((line, member)))` for one member fix.
+type KeptEnumFixes<'a> = rustc_hash::FxHashSet<(&'a str, Option<(usize, &'a str)>)>;
 
 /// The member fixes of `parent`, grouped by the enum declaration that covers
 /// the line of each fix. Two enums can share a name, for example in two
@@ -327,9 +331,10 @@ fn record_enum_member_dry_run(input: EnumMemberDryRunInput<'_, '_>) {
     let folded = |parent: &str| input.folded.iter().any(|fold| fold.parent_name == parent);
     for fix in input.member_fixes {
         if folded(&fix.parent_name)
-            || !input
-                .kept
-                .contains(&(fix.parent_name.as_str(), Some(fix.line_idx)))
+            || !input.kept.contains(&(
+                fix.parent_name.as_str(),
+                Some((fix.line_idx, fix.member_name.as_str())),
+            ))
         {
             continue;
         }
@@ -388,9 +393,10 @@ fn record_applied_enum_member_fixes(input: &mut AppliedEnumMemberRecordInput<'_>
     let folded = |parent: &str| input.folded.iter().any(|fold| fold.parent_name == parent);
     for fix in input.member_fixes {
         if folded(&fix.parent_name)
-            || !input
-                .kept
-                .contains(&(fix.parent_name.as_str(), Some(fix.line_idx)))
+            || !input.kept.contains(&(
+                fix.parent_name.as_str(),
+                Some((fix.line_idx, fix.member_name.as_str())),
+            ))
         {
             continue;
         }
