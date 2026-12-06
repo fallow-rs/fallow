@@ -71,7 +71,7 @@ impl ReusableWorktreeLock {
         tracing::debug!(
             path = %lock_path.display(),
             context,
-            "reusable audit worktree lock file kept changing during acquisition",
+            "reusable audit worktree lock file was created, removed or replaced during each attempt",
         );
         None
     }

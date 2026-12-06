@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// A race window of the reusable audit cache protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RacePoint {
+pub(super) enum RacePoint {
     /// A sidecar open probed the path and has not opened or created it yet.
     SidecarProbed,
     /// A lock acquirer opened the lock file and has not taken the flock yet.
@@ -27,7 +27,7 @@ thread_local! {
 /// Run the hook of the current test thread. The hook is taken out while it
 /// runs, so the cache code that it calls does not fire it again.
 #[cfg(test)]
-pub fn race_point(point: RacePoint, path: &Path) {
+pub(super) fn race_point(point: RacePoint, path: &Path) {
     let Some(mut hook) = HOOK.with(|slot| slot.borrow_mut().take()) else {
         return;
     };
@@ -42,11 +42,11 @@ pub fn race_point(point: RacePoint, path: &Path) {
 
 #[cfg(not(test))]
 #[inline]
-pub const fn race_point(_point: RacePoint, _path: &Path) {}
+pub(super) const fn race_point(_point: RacePoint, _path: &Path) {}
 
 /// Removes the hook of the current test thread when dropped.
 #[cfg(test)]
-pub struct HookGuard;
+pub(super) struct HookGuard;
 
 #[cfg(test)]
 impl Drop for HookGuard {
@@ -57,7 +57,7 @@ impl Drop for HookGuard {
 
 /// Install `hook` for the current test thread until the guard drops.
 #[cfg(test)]
-pub fn install_race_hook(hook: impl FnMut(RacePoint, &Path) + 'static) -> HookGuard {
+pub(super) fn install_race_hook(hook: impl FnMut(RacePoint, &Path) + 'static) -> HookGuard {
     HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     HookGuard
 }
