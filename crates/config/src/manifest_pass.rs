@@ -12,10 +12,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use std::time::SystemTime;
 
 use rustc_hash::FxHashMap;
+
+use crate::PackageJson;
 
 /// The identity and the last change of a file, or `None` when the file has
 /// no metadata. On Unix the stamp also holds the inode and the status change
@@ -36,11 +38,28 @@ struct FileStamp {
 /// The read results by the scope base and the path of the manifest.
 type Entries = FxHashMap<(Option<PathBuf>, PathBuf), (Stamp, Result<String, String>)>;
 
+/// Parsed directory manifest and Deno import map cached for one analysis pass.
+#[derive(Debug, Clone)]
+pub struct CachedDirProbe {
+    pub package_json: Result<Option<PackageJson>, String>,
+    pub deno_import_map: Option<(PathBuf, Vec<(String, String)>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DirProbeStamp {
+    pkg: Stamp,
+    deno_json: Stamp,
+    deno_jsonc: Stamp,
+}
+
+type DirProbeEntries = FxHashMap<PathBuf, (DirProbeStamp, Arc<CachedDirProbe>)>;
+
 /// The number of live [`ManifestReadPass`] guards. A read outside a pass
 /// checks only this counter, so it takes no lock.
 static ACTIVE_PASSES: AtomicUsize = AtomicUsize::new(0);
 
 static PASS_SOURCES: LazyLock<RwLock<Entries>> = LazyLock::new(RwLock::default);
+static PASS_DIR_PROBES: LazyLock<RwLock<DirProbeEntries>> = LazyLock::new(RwLock::default);
 
 /// Keeps the manifest read results until the guard drops. When the last
 /// live guard drops, the kept results go away.
@@ -58,8 +77,46 @@ impl Drop for ManifestReadPass {
     fn drop(&mut self) {
         if ACTIVE_PASSES.fetch_sub(1, Ordering::SeqCst) == 1 {
             *PASS_SOURCES.write().unwrap_or_else(PoisonError::into_inner) = Entries::default();
+            *PASS_DIR_PROBES
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = DirProbeEntries::default();
         }
     }
+}
+
+fn dir_probe_stamp(dir: &Path) -> DirProbeStamp {
+    DirProbeStamp {
+        pkg: stamp(&dir.join("package.json")),
+        deno_json: stamp(&dir.join("deno.json")),
+        deno_jsonc: stamp(&dir.join("deno.jsonc")),
+    }
+}
+
+/// Reuse a parsed directory manifest probe across stages while a
+/// [`ManifestReadPass`] is active and the manifest file stamps stay unchanged.
+pub fn probe_dir_kept(dir: &Path, load: impl FnOnce() -> CachedDirProbe) -> Arc<CachedDirProbe> {
+    if ACTIVE_PASSES.load(Ordering::SeqCst) == 0 || is_below_node_modules(dir) {
+        return Arc::new(load());
+    }
+    let current = dir_probe_stamp(dir);
+    if let Some((kept_stamp, kept)) = PASS_DIR_PROBES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(dir)
+        && *kept_stamp == current
+    {
+        return Arc::clone(kept);
+    }
+    let arc = Arc::new(load());
+    if arc.package_json.is_ok() {
+        let mut entries = PASS_DIR_PROBES
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if ACTIVE_PASSES.load(Ordering::SeqCst) > 0 {
+            entries.insert(dir.to_path_buf(), (current, Arc::clone(&arc)));
+        }
+    }
+    arc
 }
 
 fn stamp(path: &Path) -> Stamp {
@@ -124,13 +181,18 @@ pub fn read_kept(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::Mutex;
 
     use super::*;
+
+    /// Serialize tests that observe process-global `ACTIVE_PASSES` transitions.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Inside a pass, a second read of an unchanged manifest takes the kept
     /// result. A change of the file, or the end of the pass, reads it again.
     #[test]
     fn a_pass_keeps_a_read_until_the_file_or_the_pass_changes() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("package.json");
         std::fs::write(&path, r#"{"name":"a"}"#).expect("write manifest");
@@ -170,6 +232,7 @@ mod tests {
     /// are not kept, so each read inside the pass reads again.
     #[test]
     fn a_pass_does_not_keep_installed_manifests_or_errors() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("temp dir");
         let installed = dir.path().join("node_modules/lib");
         std::fs::create_dir_all(&installed).expect("create installed package");
@@ -192,5 +255,79 @@ mod tests {
             });
         }
         assert_eq!(reads.get(), 4);
+    }
+
+    #[test]
+    fn dir_probe_cache_reuses_until_manifest_or_deno_changes_or_pass_ends() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pkg_path = dir.path().join("package.json");
+        std::fs::write(&pkg_path, r#"{"name":"a"}"#).expect("write package.json");
+        let loads = Cell::new(0);
+        let load = || {
+            loads.set(loads.get() + 1);
+            CachedDirProbe {
+                package_json: Ok(Some(PackageJson::default())),
+                deno_import_map: None,
+            }
+        };
+
+        let outer = begin_manifest_read_pass();
+        let inner = begin_manifest_read_pass();
+        let _ = probe_dir_kept(dir.path(), load);
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 1);
+
+        // Dropping an inner guard keeps the outer pass cache alive.
+        drop(inner);
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 1);
+
+        // Editing package.json invalidates the cached probe.
+        std::fs::write(&pkg_path, r#"{"name":"bb"}"#).expect("edit package.json");
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 2);
+
+        // Creating deno.jsonc, then higher-priority deno.json, invalidates each time.
+        std::fs::write(dir.path().join("deno.jsonc"), "{}").expect("write deno.jsonc");
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 3);
+        std::fs::write(dir.path().join("deno.json"), "{}").expect("write deno.json");
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 4);
+
+        drop(outer);
+        let _ = probe_dir_kept(dir.path(), load);
+        assert_eq!(loads.get(), 5);
+    }
+
+    #[test]
+    fn dir_probe_cache_skips_node_modules_and_errors() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let installed = dir.path().join("node_modules/pkg");
+        std::fs::create_dir_all(&installed).expect("create installed dir");
+        std::fs::write(installed.join("package.json"), "{}").expect("write installed pkg");
+        std::fs::write(dir.path().join("package.json"), "{}").expect("write root pkg");
+        let loads = Cell::new(0);
+
+        let _pass = begin_manifest_read_pass();
+        for _ in 0..2 {
+            let _ = probe_dir_kept(&installed, || {
+                loads.set(loads.get() + 1);
+                CachedDirProbe {
+                    package_json: Ok(Some(PackageJson::default())),
+                    deno_import_map: None,
+                }
+            });
+            let _ = probe_dir_kept(dir.path(), || {
+                loads.set(loads.get() + 1);
+                CachedDirProbe {
+                    package_json: Err("bad json".to_string()),
+                    deno_import_map: None,
+                }
+            });
+        }
+        assert_eq!(loads.get(), 4);
     }
 }

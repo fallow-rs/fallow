@@ -72,7 +72,7 @@ impl DenoJson {
     ) -> Result<Option<(PathBuf, Self)>, (PathBuf, String)> {
         for name in DENO_JSON_NAMES {
             let path = dir.join(name);
-            if path.symlink_metadata().is_ok() && !skip_dangling_link(&path) {
+            if path_exists_and_not_dangling(&path) {
                 let deno = Self::load(scope, &path).map_err(|error| (path.clone(), error))?;
                 return Ok(Some((path, deno)));
             }
@@ -171,21 +171,44 @@ pub(super) fn load_member_package_manifest_in(
     manifest_from_probe(scope, dir, DenoJson::load_from_dir_in(scope, dir))
 }
 
-/// True when `path` is a link that does not resolve. The caller then
-/// treats the manifest as absent, and this function logs a warning that
-/// names the path only.
-fn skip_dangling_link(path: &Path) -> bool {
-    let dangling = path
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.file_type().is_symlink())
-        && std::fs::metadata(path).is_err();
-    if dangling {
+/// True when `path` exists on disk and is not a dangling symlink.
+/// Logs a warning when `path` is a symlink that does not resolve.
+fn path_exists_and_not_dangling(path: &Path) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if meta.file_type().is_symlink() && std::fs::metadata(path).is_err() {
         tracing::warn!(
             "skipping {}: it is a link that does not resolve",
             path.display()
         );
+        return false;
     }
-    dangling
+    true
+}
+
+/// Project a pre-loaded Deno probe plus `package.json` into a [`PackageJson`]
+/// view without computing dependency lists when the caller only needs the
+/// manifest itself.
+fn package_json_from_probe(
+    scope: Option<&Path>,
+    dir: &Path,
+    deno: Result<Option<(PathBuf, DenoJson)>, (PathBuf, String)>,
+) -> Result<Option<PackageJson>, String> {
+    let pkg_path = dir.join("package.json");
+    if path_exists_and_not_dangling(&pkg_path) {
+        let pkg = match scope {
+            Some(scope) => PackageJson::load_in_scope(scope, &pkg_path)?,
+            None => PackageJson::load(&pkg_path)?,
+        };
+        deno.map_err(|(_path, error)| error)?;
+        return Ok(Some(pkg));
+    }
+
+    match deno.map_err(|(_path, error)| error)? {
+        Some((_path, deno)) => Ok(Some(deno.to_package_json())),
+        None => Ok(None),
+    }
 }
 
 /// Project a pre-loaded Deno probe plus `package.json` into the
@@ -196,11 +219,12 @@ fn manifest_from_probe(
     dir: &Path,
     deno: Result<Option<(PathBuf, DenoJson)>, (PathBuf, String)>,
 ) -> Result<Option<(String, PackageJson, Vec<String>)>, String> {
-    let pkg_path = dir.join("package.json");
-    if pkg_path.symlink_metadata().is_ok() && !skip_dangling_link(&pkg_path) {
+    let from_pkg = dir.join("package.json");
+    let has_pkg = path_exists_and_not_dangling(&from_pkg);
+    if has_pkg {
         let pkg = match scope {
-            Some(scope) => PackageJson::load_in_scope(scope, &pkg_path)?,
-            None => PackageJson::load(&pkg_path)?,
+            Some(scope) => PackageJson::load_in_scope(scope, &from_pkg)?,
+            None => PackageJson::load(&from_pkg)?,
         };
         deno.map_err(|(_path, error)| error)?;
         let deps = pkg.all_dependency_names();
@@ -216,6 +240,21 @@ fn manifest_from_probe(
         }
         None => Ok(None),
     }
+}
+
+fn load_cached_dir_probe(dir: &Path) -> std::sync::Arc<crate::manifest_pass::CachedDirProbe> {
+    crate::manifest_pass::probe_dir_kept(dir, || {
+        let deno = DenoJson::load_from_dir(dir);
+        let deno_import_map = match &deno {
+            Ok(Some((path, config))) => Some((path.clone(), config.import_map_entries())),
+            _ => None,
+        };
+        let package_json = package_json_from_probe(None, dir, deno);
+        crate::manifest_pass::CachedDirProbe {
+            package_json,
+            deno_import_map,
+        }
+    })
 }
 
 /// A directory's package-manifest outcome plus its Deno import map, produced
@@ -238,15 +277,19 @@ pub struct DirManifestProbe {
 /// and parsing `deno.json` / `deno.jsonc` once instead of once per consumer.
 #[must_use]
 pub fn probe_dir_manifest(dir: &Path) -> DirManifestProbe {
-    let deno = DenoJson::load_from_dir(dir);
-    let deno_import_map = match &deno {
-        Ok(Some((path, config))) => Some((path.clone(), config.import_map_entries())),
-        _ => None,
+    let cached = load_cached_dir_probe(dir);
+    let manifest = match &cached.package_json {
+        Ok(Some(pkg)) => {
+            let deps = pkg.all_dependency_names();
+            let name = pkg.name.clone().unwrap_or_else(|| dir_name_fallback(dir));
+            Ok(Some((name, pkg.clone(), deps)))
+        }
+        Ok(None) => Ok(None),
+        Err(err) => Err(err.clone()),
     };
-    let manifest = manifest_from_probe(None, dir, deno);
     DirManifestProbe {
         manifest,
-        deno_import_map,
+        deno_import_map: cached.deno_import_map.clone(),
     }
 }
 
@@ -254,10 +297,11 @@ pub fn probe_dir_manifest(dir: &Path) -> DirManifestProbe {
 /// `package.json` and falling back to `deno.json` / `deno.jsonc`.
 #[must_use]
 pub fn load_dir_package_json(dir: &Path) -> Option<PackageJson> {
-    load_member_package_manifest(dir)
+    load_cached_dir_probe(dir)
+        .package_json
+        .as_ref()
         .ok()
-        .flatten()
-        .map(|(_name, pkg, _deps)| pkg)
+        .and_then(Option::clone)
 }
 
 /// Load sorted Deno import-map entries and their declaring config path.
