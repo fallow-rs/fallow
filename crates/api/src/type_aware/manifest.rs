@@ -17,8 +17,8 @@ pub(super) struct BackendSpec {
 impl BackendSpec {
     /// Whether a resolved backend version is in one of the supported ranges.
     /// Only `major.minor.patch` counts, so a tsrs build tag such as
-    /// `-ts7.1.0-beta` or `-beta.tsrs3`, or a TypeScript prerelease, stays in
-    /// range.
+    /// `-ts7.1.0-beta`, `-beta.tsrs3` or `-rc.1`, or a TypeScript prerelease,
+    /// stays in range.
     pub(super) fn supports(&self, version: &str) -> bool {
         let Some(core) = version_core(version) else {
             return false;
@@ -204,6 +204,25 @@ mod tests {
             assert!(tsrs.supports(version), "{version}");
         }
         for version in ["1.0.0", "6.99.99", "7.0.9", "8.0.0-beta.tsrs1"] {
+            assert!(!tsrs.supports(version), "{version}");
+        }
+    }
+
+    /// From 7.1.0-rc.1, tsrs takes the TypeScript major and minor and keeps
+    /// its own patch number (oxc-project/tsrs#1258, #5896).
+    #[test]
+    fn tsrs_accepts_major_minor_aligned_versions() {
+        let tsrs = backend_for("tsrs").expect("tsrs backend");
+        for version in [
+            "7.1.0-rc.1",
+            "7.1.0-rc.2",
+            "7.1.1",
+            "7.1.2+ts7.1.3",
+            "7.2.0-beta.1",
+        ] {
+            assert!(tsrs.supports(version), "{version}");
+        }
+        for version in ["7.0.0-rc.1", "8.0.0-rc.1", "8.0.0+ts8.0.0"] {
             assert!(!tsrs.supports(version), "{version}");
         }
     }

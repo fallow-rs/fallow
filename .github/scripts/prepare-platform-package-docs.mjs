@@ -69,7 +69,7 @@ export const packageGroup = (name) => {
 const GROUPS = {
   cli: {
     what: (label) =>
-      `the ${label} binaries of the [\`fallow\`](https://www.npmjs.com/package/fallow) CLI`,
+      `the ${label} binaries of the [\`fallow\`](https://npmx.dev/package/fallow) CLI`,
     parent: "fallow",
     install: "npm install --save-dev fallow",
     verification:
@@ -77,7 +77,7 @@ const GROUPS = {
   },
   "similar-code": {
     what: (label) =>
-      `the ${label} binary of [\`fallow-similar-code\`](https://www.npmjs.com/package/fallow-similar-code), the local embedding sidecar for fallow similar-code analysis`,
+      `the ${label} binary of [\`fallow-similar-code\`](https://npmx.dev/package/fallow-similar-code), the local embedding sidecar for fallow similar-code analysis`,
     parent: "fallow-similar-code",
     install: "npm install --save-dev fallow fallow-similar-code",
     verification:
@@ -85,7 +85,7 @@ const GROUPS = {
   },
   napi: {
     what: (label) =>
-      `the ${label} native addon of [\`@fallow-cli/fallow-node\`](https://www.npmjs.com/package/@fallow-cli/fallow-node), the Node.js bindings for fallow`,
+      `the ${label} native addon of [\`@fallow-cli/fallow-node\`](https://npmx.dev/package/@fallow-cli/fallow-node), the Node.js bindings for fallow`,
     parent: "@fallow-cli/fallow-node",
     install: "npm install @fallow-cli/fallow-node",
     verification: null,

@@ -43,6 +43,9 @@ pub use limits::resolve_cache_max_age_with_source;
 mod lock;
 #[path = "base_worktree_overlays.rs"]
 mod overlays;
+#[path = "base_worktree_race_points.rs"]
+mod race_points;
+use race_points::{RacePoint, race_point};
 #[path = "base_worktree_sha_sidecar.rs"]
 mod sha_sidecar;
 #[path = "base_worktree_size_cap.rs"]
@@ -403,7 +406,9 @@ fn read_trusted_sidecar(sidecar: &Path, max_bytes: u64) -> Option<String> {
 fn open_or_create_owned_sidecar(path: &Path) -> std::io::Result<std::fs::File> {
     let mut last_error = None;
     for _ in 0..3 {
-        match std::fs::symlink_metadata(path) {
+        let probe = std::fs::symlink_metadata(path);
+        race_point(RacePoint::SidecarProbed, path);
+        match probe {
             Ok(metadata) if sidecar_metadata_is_trusted(&metadata) => {
                 let mut options = std::fs::OpenOptions::new();
                 options.write(true);
@@ -1215,6 +1220,7 @@ fn reclaim_foreign_cache_entry(
     if !path.exists() {
         return reclaim_orphan_cache_entry(repo_root, path);
     }
+    let owner_read_last_use = last_used_mtime(path);
     let mut owner_missing = false;
     if let Some(owner) = read_last_used_owner(path) {
         match probe_owner_liveness(&owner) {
@@ -1230,6 +1236,7 @@ fn reclaim_foreign_cache_entry(
             return remove_cache_entry_under_lock(
                 repo_root,
                 path,
+                owner_read_last_use,
                 SweepDisposition::ReclaimedOwnerMissing,
             );
         }
@@ -1362,18 +1369,34 @@ fn remove_entry_past_max_age(
     if age < max_age {
         return SweepDisposition::KeptFresh;
     }
-    remove_cache_entry_under_lock(repo_root, path, SweepDisposition::ReclaimedAged)
+    remove_cache_entry_under_lock(
+        repo_root,
+        path,
+        Some(mtime),
+        SweepDisposition::ReclaimedAged,
+    )
 }
 
 /// Lock, remove, and map the outcome, reporting `removed` on success.
+///
+/// `decided_last_use` is the `.last-used` mtime that the removal decision
+/// read. An audit can use the entry between that read and the lock, and it
+/// stamps `.last-used` while it holds the lock. When the mtime changed, the
+/// entry stays as `fresh`, so the sweep never removes a cache that was just
+/// used.
 fn remove_cache_entry_under_lock(
     repo_root: &Path,
     path: &Path,
+    decided_last_use: Option<SystemTime>,
     removed: SweepDisposition,
 ) -> SweepDisposition {
+    race_point(RacePoint::RemovalDecided, path);
     let Some(lock) = ReusableWorktreeLock::try_acquire(path, GC_LOCK_CONTEXT) else {
         return SweepDisposition::SkippedLocked;
     };
+    if last_used_mtime(path) != decided_last_use {
+        return SweepDisposition::KeptFresh;
+    }
     match remove_cache_entry_for_sweep(repo_root, path) {
         Ok(CacheRemovalOutcome::Removed) => {
             remove_held_lock_file(&lock);
@@ -1941,6 +1964,10 @@ impl Drop for BaseWorktree {
 #[cfg(test)]
 #[path = "base_worktree_cleanup_tests.rs"]
 mod cleanup_tests;
+
+#[cfg(test)]
+#[path = "base_worktree_race_tests.rs"]
+mod race_tests;
 
 #[cfg(test)]
 #[path = "base_worktree_tests.rs"]

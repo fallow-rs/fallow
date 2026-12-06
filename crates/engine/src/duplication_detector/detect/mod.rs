@@ -288,11 +288,18 @@ fn build_detection_inputs(
 ) -> (Vec<FileData>, CorpusTotals, Option<Vec<bool>>) {
     let files: Vec<FileData> = file_data
         .into_iter()
-        .map(|(path, hashed_tokens, file_tokens)| FileData {
-            atomic_invocation_spans: file_tokens.atomic_invocation_spans.clone(),
-            path,
-            hashed_tokens,
-            file_tokens,
+        .map(|(path, hashed_tokens, file_tokens)| {
+            debug_assert_eq!(
+                hashed_tokens.len(),
+                file_tokens.tokens.len(),
+                "one hash per token: the readers take the token at the index of its hash"
+            );
+            FileData {
+                atomic_invocation_spans: file_tokens.atomic_invocation_spans.clone(),
+                path,
+                hashed_tokens,
+                file_tokens,
+            }
         })
         .collect();
 
@@ -405,10 +412,10 @@ fn summarize_boundaries(files: &[FileData]) -> BoundarySummary {
 }
 
 fn file_has_boundary(file: &FileData) -> bool {
-    file.hashed_tokens.iter().any(|token| {
+    (0..file.hashed_tokens.len()).any(|index| {
         file.file_tokens
             .tokens
-            .get(token.original_index)
+            .get(index)
             .is_some_and(|source| matches!(source.kind, TokenKindRef::Boundary(_)))
     })
 }

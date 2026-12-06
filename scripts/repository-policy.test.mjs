@@ -19,7 +19,7 @@ import { releasedSkillNames } from "./released-skills.mjs";
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
 /** The published release this branch evolves from. */
-const RELEASED_TAG = "v3.53.0";
+const RELEASED_TAG = "v3.54.0";
 
 const markdownFilesUnder = (root) =>
   readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -395,6 +395,16 @@ test("similar-code sidecar docs follow the canonical protocol versions", () => {
     readme,
     new RegExp(`"embedding_semantics_version": ${manifest.embedding_semantics_version}\\b`, "u"),
   );
+});
+
+// The sidecar is its own Cargo workspace, so the release profile of the root
+// manifest does not apply to it. Without symbol stripping, the Linux provider
+// exceeds the release size ceiling of the conformance job.
+test("similar-code sidecar strips symbols in its release build", () => {
+  const manifest = readFileSync("tools/similar-code-sidecar/Cargo.toml", "utf8");
+  const releaseProfile = manifest.match(/^\[profile\.release\]\n((?:(?!^\[).*\n?)*)/mu)?.[1];
+  assert.ok(releaseProfile, "the sidecar manifest has a [profile.release] section");
+  assert.match(releaseProfile, /^strip = "symbols"$/mu);
 });
 
 test("similar-code sidecar links Accelerate only on macOS", () => {

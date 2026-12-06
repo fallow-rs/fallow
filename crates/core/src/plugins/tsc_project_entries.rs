@@ -39,10 +39,10 @@ use fallow_config::{MergedTsconfig, TsconfigFileSet};
 use super::config_parser::{lexical_normalize, path_to_config_string};
 use super::{PathRule, PluginResult};
 
-/// The binaries of the TypeScript compiler: `tsc` and the native preview
-/// `tsgo`. A script that runs one of them names its project with `-p` or
-/// `-b`.
-pub const COMPILER_BINARIES: &[&str] = &["tsc", "tsgo"];
+/// The binaries of the TypeScript compiler: `tsc`, the native preview
+/// `tsgo`, and the native port `tsrs`. A script that runs one of them names
+/// its project with `-p` or `-b`.
+pub const COMPILER_BINARIES: &[&str] = &["tsc", "tsgo", "tsrs"];
 
 /// The extensions that the compiler selects for a pattern without an
 /// extension, such as `**/*`.

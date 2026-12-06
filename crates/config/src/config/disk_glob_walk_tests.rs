@@ -164,22 +164,25 @@ fn the_first_match_comes_before_the_walk_reads_the_full_tree() {
         std::fs::create_dir_all(root.join(format!("z/{}/{index}", index % 40))).unwrap();
     }
 
-    let start = Instant::now();
+    disk_walk::take_folders_read();
     let first = expand_disk_glob(&root, "**/m.json")
         .unwrap()
         .find_map(Result::ok);
-    let first_elapsed = start.elapsed();
-    let start = Instant::now();
+    let first_folders = disk_walk::take_folders_read();
     let all = expand_disk_glob(&root, "**/m.json")
         .unwrap()
         .filter_map(Result::ok)
         .count();
-    let all_elapsed = start.elapsed();
+    let all_folders = disk_walk::take_folders_read();
 
     assert_eq!(first, Some(root.join("a/m.json")));
     assert_eq!(all, 1);
+    assert_eq!(
+        first_folders, 2,
+        "first match read {first_folders} folders, full walk read {all_folders}"
+    );
     assert!(
-        first_elapsed * 10 < all_elapsed,
-        "first match {first_elapsed:?}, full walk {all_elapsed:?}"
+        all_folders > FOLDERS,
+        "full walk read {all_folders} folders"
     );
 }

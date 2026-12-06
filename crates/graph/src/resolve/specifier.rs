@@ -8,6 +8,10 @@ use fallow_config::{MergedTsconfig, TsconfigPaths};
 use oxc_resolver::{Resolution, ResolveError, ResolveOptions};
 use serde_json::Value;
 
+use super::css_style_subpath::{
+    is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file,
+    resolve_failed_css_style_subpath, try_css_relative_subpath_fallback,
+};
 use super::extension_alias::{build_extension_aliases, extension_alias_matches};
 use super::fallbacks::{
     installed_workspace_package_target, lookup_internal_file_id, matches_plugin_path_alias,
@@ -860,51 +864,6 @@ fn is_js_ts_extension(path: &Path) -> bool {
         })
 }
 
-fn is_plain_css_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext == "css")
-}
-
-fn is_bare_style_subpath(specifier: &str) -> bool {
-    is_bare_specifier(specifier)
-        && specifier.contains('/')
-        && Path::new(specifier)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("css")
-                    || ext.eq_ignore_ascii_case("scss")
-                    || ext.eq_ignore_ascii_case("sass")
-                    || ext.eq_ignore_ascii_case("less")
-            })
-}
-
-fn is_bare_style_package_reference(specifier: &str) -> bool {
-    if !is_bare_specifier(specifier) {
-        return false;
-    }
-
-    is_bare_style_subpath(specifier) || extract_package_name(specifier) == specifier
-}
-
-fn try_css_relative_subpath_fallback(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-    from_style: bool,
-) -> Option<ResolveResult> {
-    if !is_plain_css_file(from_file) || !is_bare_style_subpath(specifier) {
-        return None;
-    }
-
-    let relative = format!("./{specifier}");
-    match resolve_specifier(ctx, from_file, &relative, from_style) {
-        ResolveResult::Unresolvable(_) => None,
-        result => Some(result),
-    }
-}
-
 fn is_node_modules_path(path: &Path) -> bool {
     path.components().any(|component| match component {
         std::path::Component::Normal(segment) => segment == "node_modules",
@@ -1599,7 +1558,12 @@ fn resolve_failed_regular_specifier(
         return result;
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
-        return ResolveResult::Unresolvable(specifier.to_string());
+        return resolve_failed_css_style_subpath(
+            ctx,
+            from_file,
+            specifier,
+            matches_tsconfig_path_alias,
+        );
     }
     if is_bare && let Some(base) = strip_bare_query(specifier) {
         return resolve_failed_bare_query_specifier(
@@ -1754,8 +1718,7 @@ mod tests {
     use super::super::package_credit::package_usage_name_for_resolved_package;
     use super::super::tsconfig_scope::glob_values_match;
     use super::{
-        SpecifierNormalization, is_bare_style_package_reference, is_bare_style_subpath,
-        is_js_ts_extension, is_node_modules_path, is_plain_css_file,
+        SpecifierNormalization, is_js_ts_extension, is_node_modules_path,
         is_safe_static_dir_relative_path, is_style_file, matches_nearest_tsconfig_path_alias,
         normalize_resolve_specifier, package_usage_name_for_external_bare_specifier,
         path_alias_pattern_matches, resolve_tsconfig_reference_path, serves_static_dir_mounts,
@@ -2158,43 +2121,6 @@ mod tests {
         assert!(!is_js_ts_extension(Path::new("file.scss")));
     }
 
-    #[test]
-    fn is_plain_css_file_matches_only_css_extension() {
-        assert!(is_plain_css_file(Path::new("main.css")));
-        assert!(!is_plain_css_file(Path::new("main.scss")));
-        assert!(!is_plain_css_file(Path::new("main.ts")));
-    }
-
-    // ---- is_bare_style_subpath / is_bare_style_package_reference ----
-
-    #[test]
-    fn is_bare_style_subpath_matches_package_with_css_subpath() {
-        assert!(is_bare_style_subpath(
-            "bootstrap/dist/css/bootstrap.min.css"
-        ));
-        assert!(is_bare_style_subpath("@fontsource/roboto/400.css"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_rejects_bare_package_root() {
-        assert!(!is_bare_style_subpath("bootstrap"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_rejects_relative_path() {
-        assert!(!is_bare_style_subpath("./local.css"));
-    }
-
-    #[test]
-    fn is_bare_style_package_reference_accepts_bare_root() {
-        assert!(is_bare_style_package_reference("bootstrap"));
-    }
-
-    #[test]
-    fn is_bare_style_package_reference_rejects_relative_specifier() {
-        assert!(!is_bare_style_package_reference("./styles.css"));
-    }
-
     // ---- should_preserve_node_modules_style_file (lines 1018-1039) ----
 
     #[test]
@@ -2460,23 +2386,6 @@ mod tests {
             panic!("npm:react should be Resolvable");
         };
         assert_eq!(s, "react");
-    }
-
-    // ---- is_bare_style_subpath edge cases: scss extension ----
-
-    #[test]
-    fn is_bare_style_subpath_scss_extension_matches() {
-        assert!(is_bare_style_subpath("bootstrap/scss/bootstrap.scss"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_sass_extension_matches() {
-        assert!(is_bare_style_subpath("bulma/sass/helpers/index.sass"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_less_extension_matches() {
-        assert!(is_bare_style_subpath("antd/lib/style/index.less"));
     }
 
     // ---- with_exact_extension: path without extension ----

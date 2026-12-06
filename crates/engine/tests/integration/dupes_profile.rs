@@ -18,14 +18,7 @@ use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
 use oxc_span::Span;
 
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
-    hashes
-        .iter()
-        .enumerate()
-        .map(|(i, &hash)| HashedToken {
-            hash,
-            original_index: i,
-        })
-        .collect()
+    hashes.iter().map(|&hash| HashedToken { hash }).collect()
 }
 
 #[expect(

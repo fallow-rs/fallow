@@ -20,8 +20,22 @@ use super::{MigrationWarning, string_or_array};
 type JsonMap = Map<String, Value>;
 
 /// Knip issue types that fallow reports per project, so a file glob in
-/// `overrides` cannot scope them.
-const PROJECT_LEVEL_ISSUE_TYPES: &[&str] = &["dependencies", "devDependencies", "unlisted"];
+/// `overrides` cannot scope them, with the suggestion for each.
+const PROJECT_LEVEL_ISSUE_TYPES: &[(&str, &str)] = &[
+    (
+        "dependencies",
+        "add the package names to ignoreDependencies",
+    ),
+    (
+        "devDependencies",
+        "add the package names to ignoreDependencies",
+    ),
+    ("unlisted", "add the package names to ignoreDependencies"),
+    (
+        "catalog",
+        "set rules.unused-catalog-entries to \"off\", or remove the unused catalog entries",
+    ),
+];
 
 /// The suffix that marks a knip pattern or name as production-only: an
 /// `entry` or `project` pattern, or an `ignoreDependencies` or
@@ -296,16 +310,17 @@ pub(super) fn migrate_ignore_issues(
                         Value::String("off".to_string()),
                     );
                 }
-                kind if PROJECT_LEVEL_ISSUE_TYPES.contains(&kind) => {
+                kind if let Some((_, suggestion)) = PROJECT_LEVEL_ISSUE_TYPES
+                    .iter()
+                    .find(|(name, _)| *name == kind) =>
+                {
                     warnings.push(MigrationWarning {
                         source: "knip",
                         field: format!("{field}.{kind}"),
                         message: format!(
                             "issue type `{kind}` is reported per project in fallow; a file glob cannot scope it"
                         ),
-                        suggestion: Some(
-                            "add the package names to ignoreDependencies".to_string(),
-                        ),
+                        suggestion: Some((*suggestion).to_string()),
                     });
                 }
                 kind => match KNIP_RULE_MAP.iter().find(|(name, _)| *name == kind) {
