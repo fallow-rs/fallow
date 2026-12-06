@@ -241,11 +241,12 @@ pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_>) {
             .collect();
         let from_declarations = declaration_only_names(input.re_exports, file_plan.path);
         let mut rewrites = rewrite_list_statements(&file_plan.lists, &mut file_plan.fixes);
-        let import_removals = plan_file_import_removals(&file_plan, &rewrites, &mut unread_by_file);
+        let mut import_removals =
+            plan_file_import_removals(&file_plan, &rewrites, &mut unread_by_file);
         file_plan.lists.drop_redundant_module_loads(
             file_plan.path,
             &lines,
-            &import_removals,
+            &mut import_removals,
             &mut rewrites,
             &from_declarations,
         );

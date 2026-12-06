@@ -45,6 +45,13 @@ pub struct ImportDeclarationBindings {
     pub start: u32,
     /// The byte offset after the end of the declaration.
     pub end: u32,
+    /// The module specifier without quotes.
+    pub source: String,
+    /// The byte span `(start, end)` of the quoted module specifier literal.
+    pub source_span: (u32, u32),
+    /// True when the declaration loads the module at run time without import
+    /// attributes (`import { a } from './m'`, not `import type` or `import { type a }`).
+    pub has_unattributed_value_specifier: bool,
     /// The bindings, in source order.
     pub bindings: Vec<ImportBinding>,
 }
@@ -120,6 +127,7 @@ pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
             }
             Some(collect_runtime_loads(
                 &parsed.program,
+                block.source_type,
                 block.offset,
                 &line_of,
             ))
@@ -133,15 +141,31 @@ pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
     loads
 }
 
+fn string_literal_value(lit: &oxc_ast::ast::StringLiteral<'_>) -> String {
+    lit.value
+        .as_str()
+        .map_or_else(|| lit.value.display().to_string(), str::to_owned)
+}
+
+fn has_value_specifier(specs: &[ImportDeclarationSpecifier<'_>]) -> bool {
+    specs.iter().any(|spec| match spec {
+        ImportDeclarationSpecifier::ImportSpecifier(named) => named.import_kind.is_value(),
+        ImportDeclarationSpecifier::ImportDefaultSpecifier(_)
+        | ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => true,
+    })
+}
+
 fn collect_runtime_loads(
     program: &Program<'_>,
+    source_type: SourceType,
     offset: u32,
     line_of: &impl Fn(u32) -> usize,
 ) -> Vec<(usize, String)> {
-    let text = |lit: &oxc_ast::ast::StringLiteral<'_>| {
-        lit.value
-            .as_str()
-            .map_or_else(|| lit.value.display().to_string(), str::to_owned)
+    let is_ts = source_type.is_typescript();
+    let value_counts = if is_ts {
+        collect_value_reference_counts(program)
+    } else {
+        FxHashMap::default()
     };
     let mut loads = Vec::new();
     for statement in &program.body {
@@ -149,33 +173,49 @@ fn collect_runtime_loads(
             Statement::ImportDeclaration(import)
                 if import.import_kind.is_value() && import.with_clause.is_none() =>
             {
-                let has_runtime_load = match &import.specifiers {
+                let guaranteed_runtime = match &import.specifiers {
                     None => true,
-                    Some(specs) => {
-                        specs.is_empty()
-                            || specs.iter().any(|spec| match spec {
-                                ImportDeclarationSpecifier::ImportSpecifier(named) => {
-                                    named.import_kind.is_value()
-                                }
-                                ImportDeclarationSpecifier::ImportDefaultSpecifier(_)
-                                | ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => true,
-                            })
-                    }
+                    Some(specs) if specs.is_empty() => true,
+                    Some(specs) if !is_ts => has_value_specifier(specs),
+                    Some(specs) => specs.iter().any(|spec| {
+                        let local = match spec {
+                            ImportDeclarationSpecifier::ImportSpecifier(named)
+                                if named.import_kind.is_value() =>
+                            {
+                                Some(named.local.name.as_str())
+                            }
+                            ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => {
+                                Some(def.local.name.as_str())
+                            }
+                            ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) => {
+                                Some(ns.local.name.as_str())
+                            }
+                            ImportDeclarationSpecifier::ImportSpecifier(_) => None,
+                        };
+                        local.is_some_and(|name| value_counts.get(name).copied().unwrap_or(0) > 0)
+                    }),
                 };
-                if has_runtime_load {
-                    loads.push((line_of(import.span.start + offset), text(&import.source)));
+                if guaranteed_runtime {
+                    loads.push((
+                        line_of(import.span.start + offset),
+                        string_literal_value(&import.source),
+                    ));
                 }
             }
             Statement::ExportFromDeclaration(export)
                 if export.export_kind.is_value() && export.with_clause.is_none() =>
             {
-                if export.specifiers.is_empty()
-                    || export
-                        .specifiers
-                        .iter()
-                        .any(|spec| spec.export_kind.is_value())
-                {
-                    loads.push((line_of(export.span.start + offset), text(&export.source)));
+                let guaranteed_runtime = export.specifiers.is_empty()
+                    || (!is_ts
+                        && export
+                            .specifiers
+                            .iter()
+                            .any(|spec| spec.export_kind.is_value()));
+                if guaranteed_runtime {
+                    loads.push((
+                        line_of(export.span.start + offset),
+                        string_literal_value(&export.source),
+                    ));
                 }
             }
             Statement::ExportAllDeclaration(export_all)
@@ -183,13 +223,48 @@ fn collect_runtime_loads(
             {
                 loads.push((
                     line_of(export_all.span.start + offset),
-                    text(&export_all.source),
+                    string_literal_value(&export_all.source),
                 ));
             }
             _ => {}
         }
     }
     loads
+}
+
+fn collect_value_reference_counts(program: &Program<'_>) -> FxHashMap<String, usize> {
+    let mut counts = FxHashMap::default();
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        if !import.import_kind.is_value() {
+            continue;
+        }
+        let Some(specs) = &import.specifiers else {
+            continue;
+        };
+        for spec in specs {
+            let local = match spec {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if named.import_kind.is_value() =>
+                {
+                    named.local.name.as_str()
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => def.local.name.as_str(),
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) => ns.local.name.as_str(),
+                ImportDeclarationSpecifier::ImportSpecifier(_) => continue,
+            };
+            counts.entry(local.to_owned()).or_insert(0);
+        }
+    }
+    if !counts.is_empty() {
+        let mut visitor = ValueReferenceCounter {
+            counts: &mut counts,
+        };
+        visitor.visit_program(program);
+    }
+    counts
 }
 
 fn collect(program: &Program<'_>) -> FileImportBindings {
@@ -200,9 +275,8 @@ fn collect(program: &Program<'_>) -> FileImportBindings {
             let Statement::ImportDeclaration(import) = statement else {
                 return None;
             };
-            let bindings: Vec<ImportBinding> = import
-                .specifiers
-                .as_ref()?
+            let specs = import.specifiers.as_ref()?;
+            let bindings: Vec<ImportBinding> = specs
                 .iter()
                 .map(|specifier| {
                     let (local, span, kind) = match specifier {
@@ -227,6 +301,11 @@ fn collect(program: &Program<'_>) -> FileImportBindings {
             (!bindings.is_empty()).then_some(ImportDeclarationBindings {
                 start: import.span.start,
                 end: import.span.end,
+                source: string_literal_value(&import.source),
+                source_span: (import.source.span.start, import.source.span.end),
+                has_unattributed_value_specifier: import.import_kind.is_value()
+                    && import.with_clause.is_none()
+                    && has_value_specifier(specs),
                 bindings,
             })
         })
@@ -256,6 +335,78 @@ impl<'a> Visit<'a> for ReferenceCounter<'_> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some(count) = self.counts.get_mut(it.name.as_str()) {
             *count += 1;
+        }
+    }
+}
+
+struct ValueReferenceCounter<'c> {
+    counts: &'c mut FxHashMap<String, usize>,
+}
+
+impl<'a> Visit<'a> for ValueReferenceCounter<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if let Some(count) = self.counts.get_mut(it.name.as_str()) {
+            *count += 1;
+        }
+    }
+
+    fn visit_ts_type(&mut self, _it: &oxc_ast::ast::TSType<'a>) {}
+
+    fn visit_ts_interface_declaration(&mut self, _it: &oxc_ast::ast::TSInterfaceDeclaration<'a>) {}
+
+    fn visit_ts_type_alias_declaration(&mut self, _it: &oxc_ast::ast::TSTypeAliasDeclaration<'a>) {}
+
+    fn visit_ts_class_implements(&mut self, _it: &oxc_ast::ast::TSClassImplements<'a>) {}
+
+    fn visit_export_named_declaration(&mut self, _it: &oxc_ast::ast::ExportNamedDeclaration<'a>) {}
+
+    fn visit_ts_global_declaration(&mut self, _it: &oxc_ast::ast::TSGlobalDeclaration<'a>) {}
+
+    fn visit_ts_import_equals_declaration(
+        &mut self,
+        it: &oxc_ast::ast::TSImportEqualsDeclaration<'a>,
+    ) {
+        if !it.import_kind.is_type() {
+            oxc_ast_visit::walk::walk_ts_import_equals_declaration(self, it);
+        }
+    }
+
+    fn visit_variable_declaration(&mut self, it: &oxc_ast::ast::VariableDeclaration<'a>) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_variable_declaration(self, it);
+        }
+    }
+
+    fn visit_function(&mut self, it: &oxc_ast::ast::Function<'a>, flags: oxc_semantic::ScopeFlags) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_function(self, it, flags);
+        }
+    }
+
+    fn visit_class(&mut self, it: &oxc_ast::ast::Class<'a>) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_class(self, it);
+        }
+    }
+
+    fn visit_ts_enum_declaration(&mut self, it: &oxc_ast::ast::TSEnumDeclaration<'a>) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_ts_enum_declaration(self, it);
+        }
+    }
+
+    fn visit_ts_namespace_declaration(&mut self, it: &oxc_ast::ast::TSNamespaceDeclaration<'a>) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_ts_namespace_declaration(self, it);
+        }
+    }
+
+    fn visit_ts_external_module_declaration(
+        &mut self,
+        it: &oxc_ast::ast::TSExternalModuleDeclaration<'a>,
+    ) {
+        if !it.declare {
+            oxc_ast_visit::walk::walk_ts_external_module_declaration(self, it);
         }
     }
 }

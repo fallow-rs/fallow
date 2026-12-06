@@ -713,7 +713,10 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
     let mixed_setup = mixed_barrel.find("import './setup';").unwrap();
     let mixed_consumer = mixed_barrel.find("import './consumer';").unwrap();
     assert!(mixed_setup < mixed_consumer, "{mixed_barrel}");
+}
 
+#[test]
+fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
     let removed_import_dir = tempfile::tempdir().unwrap();
     write_files(
         removed_import_dir.path(),
@@ -722,12 +725,13 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
             ("src/index.ts", "import { run } from './barrel';\nrun();\n"),
             (
                 "src/barrel.ts",
-                "/*\nimport './setup';\n*/\nimport { init } from './setup';\nexport { init };\nexport { unused } from './setup';\nexport function run() {}\n",
+                "/*\nimport './setup';\n*/\nimport { init } from './setup';\nimport './consumer';\nexport { init };\nexport { unused } from './setup';\nexport function run() {}\n",
             ),
             (
                 "src/setup.ts",
                 "export const init = 1;\nexport const unused = 2;\n",
             ),
+            ("src/consumer.ts", "export {};\n"),
         ],
     );
     fix_yes(removed_import_dir.path());
@@ -735,8 +739,35 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
         std::fs::read_to_string(removed_import_dir.path().join("src/barrel.ts")).unwrap();
     assert!(!removed_barrel.contains("init"), "{removed_barrel}");
     assert!(!removed_barrel.contains("unused"), "{removed_barrel}");
-    assert!(
-        removed_barrel.contains("\nimport './setup';\nexport function run()"),
-        "{removed_barrel}"
+    let setup_idx = removed_barrel.find("\nimport './setup';\n").unwrap();
+    let consumer_idx = removed_barrel.find("\nimport './consumer';\n").unwrap();
+    assert!(setup_idx < consumer_idx, "{removed_barrel}");
+
+    let type_elided_dir = tempfile::tempdir().unwrap();
+    write_files(
+        type_elided_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import { run } from './barrel';\nrun({ ok: true });\n",
+            ),
+            (
+                "src/barrel.ts",
+                "import {\n  SetupShape,\n} from './setup';\nexport { unused } from './setup';\nimport './consumer';\nexport function run(_v: SetupShape) {}\n",
+            ),
+            (
+                "src/setup.ts",
+                "export interface SetupShape { ok: boolean }\nexport const unused = 1;\n",
+            ),
+            ("src/consumer.ts", "export {};\n"),
+        ],
     );
+    fix_yes(type_elided_dir.path());
+    let elided_barrel =
+        std::fs::read_to_string(type_elided_dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!elided_barrel.contains("unused"), "{elided_barrel}");
+    let elided_setup = elided_barrel.find("\nimport './setup';\n").unwrap();
+    let elided_consumer = elided_barrel.find("\nimport './consumer';\n").unwrap();
+    assert!(elided_setup < elided_consumer, "{elided_barrel}");
 }

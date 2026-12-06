@@ -40,6 +40,10 @@ pub(super) struct ListRewriteOutcome {
     /// The module specifier when `rewrite` carries a bare import fallback
     /// that keeps the module load of a removed value re-export.
     module_load: Option<String>,
+    /// True when the re-export carries `with` or `assert` import attributes,
+    /// so its bare import fallback does not deduplicate against unattributed
+    /// module loads.
+    has_attributes: bool,
     /// The rewrite to use instead when an earlier statement already loads
     /// `module_load` or the removed names come from a declaration file.
     without_module_load: Option<ListRewrite>,
@@ -115,7 +119,7 @@ impl ExportListIndex {
         &self,
         path: &std::path::Path,
         lines: &[&str],
-        import_removals: &[super::list_imports::ImportRemoval],
+        import_removals: &mut [super::list_imports::ImportRemoval],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
@@ -138,7 +142,7 @@ impl ExportListIndex {
                 }
             }
         }
-        for removal in import_removals {
+        for removal in &*import_removals {
             let s = removal.start_line;
             let end = removal
                 .end_line
@@ -170,15 +174,40 @@ impl ExportListIndex {
             let Some(source) = outcome.module_load.clone() else {
                 continue;
             };
-            let already = loaded.contains(&source)
-                || declaration_only(&outcome.removed)
-                || ast_loads
-                    .iter()
-                    .any(|(idx, loaded_src)| *idx < start && loaded_src == &source);
-            if already && let Some(without) = outcome.without_module_load.take() {
+            let already = declaration_only(&outcome.removed)
+                || (!outcome.has_attributes
+                    && (loaded.contains(&source)
+                        || ast_loads
+                            .iter()
+                            .any(|(idx, loaded_src)| *idx < start && loaded_src == &source)));
+            if already {
+                if let Some(without) = outcome.without_module_load.take() {
+                    outcome.rewrite = without;
+                    outcome.module_load = None;
+                } else if !outcome.has_attributes {
+                    loaded.push(source);
+                }
+                continue;
+            }
+            if !outcome.has_attributes
+                && let Some(earlier) = import_removals.iter_mut().find(|removal| {
+                    removal.start_line < start
+                        && removal.replacement.is_none()
+                        && removal
+                            .removed_module_load
+                            .as_ref()
+                            .is_some_and(|(removed_src, _)| removed_src == &source)
+                })
+                && let Some(without) = outcome.without_module_load.take()
+                && let Some((_, bare)) = earlier.removed_module_load.take()
+            {
+                earlier.replacement = Some(vec![bare]);
                 outcome.rewrite = without;
                 outcome.module_load = None;
-            } else {
+                loaded.push(source);
+                continue;
+            }
+            if !outcome.has_attributes {
                 loaded.push(source);
             }
         }
@@ -263,14 +292,12 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
             None if trivia_after => ListRewrite::DeleteStatement,
             None => return None,
         };
-        let dedup_source = load
-            .filter(|_| !parsed.list.has_attributes)
-            .and_then(|_| parsed.list.source_name.clone());
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
             rewrite,
-            module_load: dedup_source,
+            module_load: load.and_then(|_| parsed.list.source_name.clone()),
+            has_attributes: parsed.list.has_attributes,
             without_module_load: trivia_after.then_some(ListRewrite::DeleteStatement),
         });
     }
@@ -296,14 +323,12 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         let mut with_import = Vec::with_capacity(1 + kept_lines.len());
         with_import.push(format!("{indent}import {};", &text[src_start..src_end]));
         with_import.extend(kept_lines.iter().cloned());
-        let dedup_source = (!parsed.list.has_attributes)
-            .then(|| parsed.list.source_name.clone())
-            .flatten();
         return Some(ListRewriteOutcome {
             removed,
             removed_locals,
             rewrite: ListRewrite::Replace(with_import),
-            module_load: dedup_source,
+            module_load: parsed.list.source_name.clone(),
+            has_attributes: parsed.list.has_attributes,
             without_module_load: Some(ListRewrite::Replace(kept_lines)),
         });
     }
@@ -312,6 +337,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         removed_locals,
         rewrite: ListRewrite::Replace(kept_lines),
         module_load: None,
+        has_attributes: parsed.list.has_attributes,
         without_module_load: None,
     })
 }
@@ -879,7 +905,7 @@ mod tests {
 
     /// The full fix of one file: every list statement rewrite for `names`,
     /// with the drop of redundant module loads.
-    fn rewrite_file(source: &str, names: &[&str]) -> String {
+    fn rewrite_file_at(path: &str, source: &str, names: &[&str]) -> String {
         let lines = lines(source);
         let mut index = ExportListIndex::default();
         let mut rewrites: FxHashMap<usize, ListRewriteOutcome> = FxHashMap::default();
@@ -894,9 +920,9 @@ mod tests {
             }
         }
         index.drop_redundant_module_loads(
-            std::path::Path::new("barrel.ts"),
+            std::path::Path::new(path),
             &lines,
-            &[],
+            &mut [],
             &mut rewrites,
             |names| names == ["Types"],
         );
@@ -916,18 +942,26 @@ mod tests {
         out.join("\n")
     }
 
+    fn rewrite_file(source: &str, names: &[&str]) -> String {
+        rewrite_file_at("barrel.ts", source, names)
+    }
+
     #[test]
     fn deletes_a_re_export_whose_module_another_import_loads() {
-        let source = "import { setup } from './widget';\nexport { Widget } from './widget';\n";
+        let js_source = "import { setup } from './widget';\nexport { Widget } from './widget';\n";
         assert_eq!(
-            rewrite_file(source, &["Widget"]),
+            rewrite_file_at("barrel.js", js_source, &["Widget"]),
             "import { setup } from './widget';\n"
         );
-        let multiline =
-            "import {\n  setup,\n} from './widget';\nexport { Widget } from './widget';\n";
+        let ts_value = "import {\n  setup,\n} from './widget';\nsetup();\nexport { Widget } from './widget';\n";
         assert_eq!(
-            rewrite_file(multiline, &["Widget"]),
-            "import {\n  setup,\n} from './widget';\n"
+            rewrite_file(ts_value, &["Widget"]),
+            "import {\n  setup,\n} from './widget';\nsetup();\n"
+        );
+        let ts_type_elided = "import {\n  SetupShape,\n} from './setup';\nexport { unused } from './setup';\nimport './consumer';\nexport function run(_v: SetupShape) {}\n";
+        assert_eq!(
+            rewrite_file(ts_type_elided, &["unused"]),
+            "import {\n  SetupShape,\n} from './setup';\nimport './setup';\nimport './consumer';\nexport function run(_v: SetupShape) {}\n"
         );
     }
 
@@ -954,11 +988,10 @@ mod tests {
             "import './setup';\nexport { type Kept } from './setup';\nimport './consumer';\n"
         );
 
-        let already_loaded =
-            "import { init } from './setup';\nexport { unused, type Kept } from './setup';\n";
+        let already_loaded = "import { init } from './setup';\ninit();\nexport { unused, type Kept } from './setup';\n";
         assert_eq!(
             rewrite_file(already_loaded, &["unused"]),
-            "import { init } from './setup';\nexport { type Kept } from './setup';\n"
+            "import { init } from './setup';\ninit();\nexport { type Kept } from './setup';\n"
         );
 
         let declaration_only = "export { Types, type Kept } from './types';\n";
