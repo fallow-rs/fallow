@@ -11,8 +11,6 @@
 //! often check common names (`type`, `code`, `id`), so a project-wide credit
 //! by name would hide unused members in unrelated classes.
 
-use fallow_types::extract::SemanticFact;
-
 use super::*;
 
 /// Credit class members whose name a reachable probe module, or one of its
@@ -20,9 +18,13 @@ use super::*;
 pub(super) fn propagate_member_name_probe_accesses(
     graph: &ModuleGraph,
     resolved_modules: &[ResolvedModule],
+    indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    let probes_by_file = collect_reachable_probes(graph, resolved_modules);
+    if indexes.facts.member_name_probes.is_empty() {
+        return;
+    }
+    let probes_by_file = collect_reachable_probes(graph, indexes);
     if probes_by_file.is_empty() {
         return;
     }
@@ -52,24 +54,19 @@ pub(super) fn propagate_member_name_probe_accesses(
 /// module is dead code and gives no credit.
 fn collect_reachable_probes<'a>(
     graph: &ModuleGraph,
-    resolved_modules: &'a [ResolvedModule],
+    indexes: &MemberPassIndexes<'a>,
 ) -> FxHashMap<FileId, FxHashSet<&'a str>> {
     let mut probes_by_file: FxHashMap<FileId, FxHashSet<&'a str>> = FxHashMap::default();
-    for module in resolved_modules {
+    for &(module, probe) in &indexes.facts.member_name_probes {
         let reachable = graph
             .modules()
             .get(module.file_id.0 as usize)
             .is_some_and(crate::graph::ModuleNode::is_reachable);
-        if !reachable {
-            continue;
-        }
-        for fact in module.semantic_facts.iter() {
-            if let SemanticFact::MemberNameProbe(probe) = fact {
-                probes_by_file
-                    .entry(module.file_id)
-                    .or_default()
-                    .insert(probe.name.as_str());
-            }
+        if reachable {
+            probes_by_file
+                .entry(module.file_id)
+                .or_default()
+                .insert(probe.name.as_str());
         }
     }
     probes_by_file

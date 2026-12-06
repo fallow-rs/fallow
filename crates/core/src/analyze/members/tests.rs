@@ -666,7 +666,7 @@ fn typed_instance_export_binding_fact_builds_target_map() {
     }];
 
     let indexes = MemberPassIndexes::build(&resolved_modules);
-    let instance_targets = build_instance_export_targets(&graph, &resolved_modules, &indexes);
+    let instance_targets = build_instance_export_targets(&graph, &indexes);
 
     assert_eq!(
         instance_targets.get(&ExportKey::new(FileId(0), "service")),
@@ -745,7 +745,7 @@ fn typed_factory_call_fact_credits_class_member() {
 
     let mut accessed_members = FxHashMap::default();
     let indexes = MemberPassIndexes::build(&resolved_modules);
-    propagate_factory_call_accesses(&graph, &resolved_modules, &indexes, &mut accessed_members);
+    propagate_factory_call_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = accessed_members
         .get(&ExportKey::new(FileId(1), "MyClass"))
@@ -828,7 +828,7 @@ fn typed_fluent_chain_fact_credits_class_member() {
 
     let mut accessed_members = FxHashMap::default();
     let indexes = MemberPassIndexes::build(&resolved_modules);
-    propagate_fluent_chain_accesses(&graph, &resolved_modules, &indexes, &mut accessed_members);
+    propagate_fluent_chain_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = &accessed_members[&ExportKey::new(FileId(1), "EventBuilder")];
     // No step after `setSubject`, which does not return `this`.
@@ -909,7 +909,7 @@ fn typed_fluent_chain_new_fact_credits_class_member() {
 
     let mut accessed_members = FxHashMap::default();
     let indexes = MemberPassIndexes::build(&resolved_modules);
-    propagate_fluent_chain_new_accesses(&graph, &resolved_modules, &indexes, &mut accessed_members);
+    propagate_fluent_chain_new_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = accessed_members
         .get(&ExportKey::new(FileId(1), "OptionBuilder"))
@@ -3154,7 +3154,7 @@ fn ambiguous_star_re_exports_suppress_only_participating_member_exports() {
         ],
     );
 
-    assert!(walk_re_export_origins(&graph, FileId(0), "Widget").is_empty());
+    assert!(walk_re_export_origins(&graph, FileId(0), "Widget").is_none());
 
     let (_, class_members) = find_unused_members(
         &graph,

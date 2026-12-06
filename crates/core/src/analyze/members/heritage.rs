@@ -305,6 +305,9 @@ pub(super) fn propagate_angular_template_member_accesses(
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
     self_accessed_members: &mut FxHashMap<FileId, FxHashSet<String>>,
 ) {
+    if !indexes.facts.has_angular_template_members {
+        return;
+    }
     let angular_tpl_refs = build_angular_template_refs(resolved_modules);
     let mut angular_ref_context = AngularTemplateRefContext {
         refs: &angular_tpl_refs,

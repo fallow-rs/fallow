@@ -12,13 +12,9 @@ use crate::resolve::ResolvedModule;
 use crate::results::UnusedMember;
 use crate::suppress::{IssueKind, SuppressionContext};
 use fallow_types::extract::{
-    FactoryCallMemberAccessFact, FactoryFnMemberAccessFact, FactoryFnWholeObjectFact,
-    FactoryReturnObjectPropertyAccessFact, FluentChainMemberAccessFact,
-    FluentChainNewMemberAccessFact, InstanceExportBindingFact,
     PlaywrightConditionalFixtureDefinitionFact, PlaywrightFixtureAliasFact,
     PlaywrightFixtureDefinitionFact, PlaywrightFixtureTypeFact, PlaywrightFixtureUseFact,
-    PlaywrightTestBindingFact, SemanticFactView, TypedPropertyMemberAccessFact,
-    ordinary_whole_object_uses,
+    PlaywrightTestBindingFact, SemanticFactView, ordinary_whole_object_uses,
 };
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -28,6 +24,7 @@ mod cloudflare_runtime;
 mod entry_surface;
 mod export_aliases;
 mod external_override;
+mod fact_index;
 mod factory;
 mod fluent_chain;
 mod heritage;
@@ -417,19 +414,17 @@ fn walk_re_export_origins(
     graph: &ModuleGraph,
     start_file: FileId,
     start_name: &str,
-) -> Vec<ExportKey> {
+) -> Option<ExportKey> {
     use crate::graph::{EffectiveExportResolution, ExportNamespace};
 
-    let namespace = match graph.resolve_export(start_file, start_name, ExportNamespace::Value) {
-        EffectiveExportResolution::Unique(_) => ExportNamespace::Value,
-        EffectiveExportResolution::Missing => ExportNamespace::Type,
-        EffectiveExportResolution::Ambiguous => return Vec::new(),
+    let origin = match graph.resolve_export(start_file, start_name, ExportNamespace::Value) {
+        EffectiveExportResolution::Unique(binding) => graph.export_binding_origin(binding),
+        EffectiveExportResolution::Missing => {
+            graph.resolve_export_origin(start_file, start_name, ExportNamespace::Type)
+        }
+        EffectiveExportResolution::Ambiguous => return None,
     };
-    graph
-        .resolve_export_origin(start_file, start_name, namespace)
-        .map(|origin| ExportKey::new(origin.file_id(), origin.export().name.to_string()))
-        .into_iter()
-        .collect()
+    origin.map(|origin| ExportKey::new(origin.file_id(), origin.export().name.to_string()))
 }
 
 /// Copy access sets from barrel `ExportKey`s to every defining-site
@@ -438,21 +433,18 @@ fn propagate_accesses_through_re_exports(
     graph: &ModuleGraph,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    let snapshot: Vec<(ExportKey, Vec<String>)> = accessed_members
-        .iter()
-        .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
-        .collect();
-    for (key, members) in snapshot {
-        let origins = walk_re_export_origins(graph, key.file_id, &key.export_name);
-        for origin in origins {
-            if origin == key {
-                continue;
-            }
-            accessed_members
-                .entry(origin)
-                .or_default()
-                .extend(members.iter().cloned());
+    let mut additions: Vec<(ExportKey, Vec<String>)> = Vec::new();
+    for (key, members) in accessed_members.iter() {
+        let Some(origin) = walk_re_export_origins(graph, key.file_id, &key.export_name) else {
+            continue;
+        };
+        if origin == *key {
+            continue;
         }
+        additions.push((origin, members.iter().cloned().collect()));
+    }
+    for (origin, members) in additions {
+        accessed_members.entry(origin).or_default().extend(members);
     }
 }
 
@@ -461,16 +453,16 @@ fn propagate_whole_object_through_re_exports(
     graph: &ModuleGraph,
     whole_object_used_exports: &mut FxHashSet<ExportKey>,
 ) {
-    let snapshot: Vec<ExportKey> = whole_object_used_exports.iter().cloned().collect();
-    for key in snapshot {
-        let origins = walk_re_export_origins(graph, key.file_id, &key.export_name);
-        for origin in origins {
-            if origin == key {
-                continue;
-            }
-            whole_object_used_exports.insert(origin);
+    let mut additions: Vec<ExportKey> = Vec::new();
+    for key in whole_object_used_exports.iter() {
+        let Some(origin) = walk_re_export_origins(graph, key.file_id, &key.export_name) else {
+            continue;
+        };
+        if origin != *key {
+            additions.push(origin);
         }
     }
+    whole_object_used_exports.extend(additions);
 }
 
 fn push_export_key(keys: &mut Vec<ExportKey>, key: ExportKey) {
@@ -482,7 +474,7 @@ fn push_export_key(keys: &mut Vec<ExportKey>, key: ExportKey) {
 pub(super) fn export_key_with_origins(graph: &ModuleGraph, key: &ExportKey) -> Vec<ExportKey> {
     let mut keys = Vec::new();
     push_export_key(&mut keys, key.clone());
-    for origin in walk_re_export_origins(graph, key.file_id, key.export_name.as_str()) {
+    if let Some(origin) = walk_re_export_origins(graph, key.file_id, key.export_name.as_str()) {
         push_export_key(&mut keys, origin);
     }
     keys
@@ -549,52 +541,6 @@ fn playwright_fixture_aliases(resolved: &ResolvedModule) -> Vec<PlaywrightFixtur
 fn playwright_fixture_types(resolved: &ResolvedModule) -> Vec<PlaywrightFixtureTypeFact> {
     let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
     view.playwright_fixture_types()
-}
-
-fn instance_export_bindings(resolved: &ResolvedModule) -> Vec<InstanceExportBindingFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.instance_export_bindings()
-}
-
-fn exported_object_instance_properties(
-    module: &ResolvedModule,
-) -> impl Iterator<Item = &fallow_types::extract::ExportedObjectInstancePropertyFact> {
-    SemanticFactView::new(&module.semantic_facts, &module.member_accesses)
-        .exported_object_instance_properties()
-}
-
-fn factory_call_member_accesses(resolved: &ResolvedModule) -> Vec<FactoryCallMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.factory_call_member_accesses()
-}
-
-fn factory_fn_whole_objects(resolved: &ResolvedModule) -> Vec<FactoryFnWholeObjectFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.factory_fn_whole_objects()
-}
-
-fn factory_return_object_property_accesses(
-    resolved: &ResolvedModule,
-) -> Vec<FactoryReturnObjectPropertyAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.factory_return_object_property_accesses()
-}
-
-fn typed_property_member_accesses(resolved: &ResolvedModule) -> Vec<TypedPropertyMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.typed_property_member_accesses()
-}
-
-fn fluent_chain_member_accesses(resolved: &ResolvedModule) -> Vec<FluentChainMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.fluent_chain_member_accesses()
-}
-
-fn fluent_chain_new_member_accesses(
-    resolved: &ResolvedModule,
-) -> Vec<FluentChainNewMemberAccessFact> {
-    let view = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    view.fluent_chain_new_member_accesses()
 }
 
 /// Whether an export named `name` in `module` is a class carrying members, the
@@ -703,6 +649,7 @@ struct MemberPassIndexes<'a> {
     /// Named types with a property map in a global declaration file, keyed
     /// by type name. See [`is_global_declaration_file`].
     global_typed_property_modules: FxHashMap<&'a str, Vec<&'a ResolvedModule>>,
+    facts: fact_index::MemberFactIndex<'a>,
     empty: FxHashMap<&'a str, Vec<ExportKey>>,
 }
 
@@ -731,16 +678,17 @@ fn is_global_declaration_file(module: &ResolvedModule) -> bool {
 }
 
 impl<'a> MemberPassIndexes<'a> {
-    /// Build both maps eagerly in one loop over `resolved_modules`. Eager (not
-    /// lazy) because every pass iterates all modules anyway, and eager building
-    /// keeps the borrow lifetimes simple.
+    /// Build the lookup maps and fact index eagerly in one loop over
+    /// `resolved_modules`, keeping borrow lifetimes simple across all passes.
     fn build(resolved_modules: &'a [ResolvedModule]) -> Self {
-        let mut module_by_id: FxHashMap<FileId, &'a ResolvedModule> = FxHashMap::default();
+        let mut module_by_id: FxHashMap<FileId, &'a ResolvedModule> =
+            FxHashMap::with_capacity_and_hasher(resolved_modules.len(), rustc_hash::FxBuildHasher);
         let mut local_keys_by_file: FxHashMap<FileId, FxHashMap<&'a str, Vec<ExportKey>>> =
-            FxHashMap::default();
+            FxHashMap::with_capacity_and_hasher(resolved_modules.len(), rustc_hash::FxBuildHasher);
         let mut exported_object_classes_by_property = FxHashMap::default();
         let mut global_typed_property_modules: FxHashMap<&'a str, Vec<&'a ResolvedModule>> =
             FxHashMap::default();
+        let mut facts = fact_index::MemberFactIndex::default();
         for module in resolved_modules {
             module_by_id.insert(module.file_id, module);
             if is_global_declaration_file(module) {
@@ -758,7 +706,7 @@ impl<'a> MemberPassIndexes<'a> {
                 }
             }
             local_keys_by_file.insert(module.file_id, build_local_to_export_keys(module));
-            for property in exported_object_instance_properties(module) {
+            facts.push_module(module, |property| {
                 exported_object_classes_by_property
                     .entry((
                         module.file_id,
@@ -767,13 +715,14 @@ impl<'a> MemberPassIndexes<'a> {
                     ))
                     .or_insert_with(Vec::new)
                     .push(property.class_local_name.as_str());
-            }
+            });
         }
         Self {
             module_by_id,
             local_keys_by_file,
             exported_object_classes_by_property,
             global_typed_property_modules,
+            facts,
             empty: FxHashMap::default(),
         }
     }
@@ -1315,13 +1264,13 @@ fn propagate_common_member_accesses(
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
     whole_object_used_exports: &mut FxHashSet<ExportKey>,
 ) {
-    propagate_computed_enum_key_accesses(
+    propagate_computed_enum_key_accesses(input.graph, indexes, accessed_members);
+    propagate_member_name_probe_accesses(
         input.graph,
         input.resolved_modules,
         indexes,
         accessed_members,
     );
-    propagate_member_name_probe_accesses(input.graph, input.resolved_modules, accessed_members);
     propagate_playwright_fixture_accesses(
         input.graph,
         input.resolved_modules,
@@ -1329,18 +1278,8 @@ fn propagate_common_member_accesses(
         indexes,
         accessed_members,
     );
-    propagate_factory_call_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-    );
-    propagate_factory_fn_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-    );
+    propagate_factory_call_accesses(input.graph, indexes, accessed_members);
+    propagate_factory_fn_accesses(input.graph, indexes, accessed_members);
     propagate_factory_return_object_accesses(
         input.graph,
         input.resolved_modules,
@@ -1357,24 +1296,13 @@ fn propagate_common_member_accesses(
     );
     propagate_typed_property_accesses(
         input.graph,
-        input.resolved_modules,
         indexes,
         class_heritage_by_file,
         interface_to_implementers,
         accessed_members,
     );
-    propagate_fluent_chain_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-    );
-    propagate_fluent_chain_new_accesses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        accessed_members,
-    );
+    propagate_fluent_chain_accesses(input.graph, indexes, accessed_members);
+    propagate_fluent_chain_new_accesses(input.graph, indexes, accessed_members);
     propagate_accesses_through_typed_instance_bindings(
         input.graph,
         input.resolved_modules,
@@ -1387,19 +1315,13 @@ fn propagate_common_member_accesses(
     // credited on a union alias (`type Table = RectTable | RoundTable`) also
     // reaches each class of the union. The typed instance pass credits such
     // an alias for an inherited `this.find()` (issue #4183).
-    propagate_type_alias_surface_accesses(input.resolved_modules, indexes, accessed_members);
+    propagate_type_alias_surface_accesses(indexes, accessed_members);
     // Before the re-export propagation below, so a class suppressed through an
     // opaque destructure is suppressed at every name it is re-exported under.
-    propagate_factory_fn_whole_object_uses(
-        input.graph,
-        input.resolved_modules,
-        indexes,
-        whole_object_used_exports,
-    );
+    propagate_factory_fn_whole_object_uses(input.graph, indexes, whole_object_used_exports);
     propagate_accesses_through_re_exports(input.graph, accessed_members);
     propagate_whole_object_through_re_exports(input.graph, whole_object_used_exports);
-    let instance_targets =
-        build_instance_export_targets(input.graph, input.resolved_modules, indexes);
+    let instance_targets = build_instance_export_targets(input.graph, indexes);
     propagate_accesses_through_instance_exports(
         &instance_targets,
         accessed_members,
@@ -1409,70 +1331,67 @@ fn propagate_common_member_accesses(
 
 fn propagate_computed_enum_key_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
+    if indexes.facts.computed_enum_key_uses.is_empty()
+        || indexes.facts.string_enum_member_values.is_empty()
+    {
+        return;
+    }
     let mut local_values: FxHashMap<(FileId, String, String), FxHashSet<String>> =
         FxHashMap::default();
     let mut exported_values: FxHashMap<(ExportKey, String), FxHashSet<String>> =
         FxHashMap::default();
 
-    for module in resolved_modules {
+    for &(module, fact) in &indexes.facts.string_enum_member_values {
         let local_keys = indexes.local_keys(module.file_id);
-        let view = SemanticFactView::new(&module.semantic_facts, &module.member_accesses);
-        for fact in view.string_enum_member_values() {
-            local_values
-                .entry((
-                    module.file_id,
-                    fact.enum_name.clone(),
-                    fact.member_name.clone(),
-                ))
-                .or_default()
-                .insert(fact.value.clone());
-            if let Some(keys) = local_keys.get(fact.enum_name.as_str()) {
-                for key in keys {
-                    exported_values
-                        .entry((key.clone(), fact.member_name.clone()))
-                        .or_default()
-                        .insert(fact.value.clone());
-                }
+        local_values
+            .entry((
+                module.file_id,
+                fact.enum_name.clone(),
+                fact.member_name.clone(),
+            ))
+            .or_default()
+            .insert(fact.value.clone());
+        if let Some(keys) = local_keys.get(fact.enum_name.as_str()) {
+            for key in keys {
+                exported_values
+                    .entry((key.clone(), fact.member_name.clone()))
+                    .or_default()
+                    .insert(fact.value.clone());
             }
         }
     }
 
     let mut used_property_names = FxHashSet::default();
-    for module in resolved_modules {
+    for &(module, fact) in &indexes.facts.computed_enum_key_uses {
         let local_keys = indexes.local_keys(module.file_id);
-        let view = SemanticFactView::new(&module.semantic_facts, &module.member_accesses);
-        for fact in view.computed_enum_key_uses() {
-            let mut values = local_values
-                .get(&(
-                    module.file_id,
-                    fact.key_object.clone(),
-                    fact.key_member.clone(),
-                ))
-                .cloned()
-                .unwrap_or_default();
+        let mut values = local_values
+            .get(&(
+                module.file_id,
+                fact.key_object.clone(),
+                fact.key_member.clone(),
+            ))
+            .cloned()
+            .unwrap_or_default();
 
-            if !module
-                .unused_import_bindings
-                .contains(fact.key_object.as_str())
-                && let Some(keys) = local_keys.get(fact.key_object.as_str())
-            {
-                for key in keys {
-                    for origin in export_key_with_origins(graph, key) {
-                        if let Some(found) = exported_values.get(&(origin, fact.key_member.clone()))
-                        {
-                            values.extend(found.iter().cloned());
-                        }
+        if !module
+            .unused_import_bindings
+            .contains(fact.key_object.as_str())
+            && let Some(keys) = local_keys.get(fact.key_object.as_str())
+        {
+            for key in keys {
+                for origin in export_key_with_origins(graph, key) {
+                    if let Some(found) = exported_values.get(&(origin, fact.key_member.clone())) {
+                        values.extend(found.iter().cloned());
                     }
                 }
             }
+        }
 
-            if values.len() == 1 {
-                used_property_names.extend(values);
-            }
+        if values.len() == 1 {
+            used_property_names.extend(values);
         }
     }
 
@@ -1498,27 +1417,26 @@ fn propagate_computed_enum_key_accesses(
 }
 
 fn propagate_type_alias_surface_accesses(
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
+    if indexes.facts.type_alias_surface_targets.is_empty() {
+        return;
+    }
     let mut targets_by_alias: FxHashMap<ExportKey, Vec<ExportKey>> = FxHashMap::default();
-    for module in resolved_modules {
+    for &(module, fact) in &indexes.facts.type_alias_surface_targets {
         let local_keys = indexes.local_keys(module.file_id);
-        let view = SemanticFactView::new(&module.semantic_facts, &module.member_accesses);
-        for fact in view.type_alias_surface_targets() {
-            let (Some(alias_keys), Some(target_keys)) = (
-                local_keys.get(fact.alias_name.as_str()),
-                local_keys.get(fact.target_name.as_str()),
-            ) else {
-                continue;
-            };
-            for alias in alias_keys {
-                targets_by_alias
-                    .entry(alias.clone())
-                    .or_default()
-                    .extend(target_keys.iter().cloned());
-            }
+        let (Some(alias_keys), Some(target_keys)) = (
+            local_keys.get(fact.alias_name.as_str()),
+            local_keys.get(fact.target_name.as_str()),
+        ) else {
+            continue;
+        };
+        for alias in alias_keys {
+            targets_by_alias
+                .entry(alias.clone())
+                .or_default()
+                .extend(target_keys.iter().cloned());
         }
     }
 
@@ -1842,48 +1760,36 @@ fn collect_direct_member_accesses(
     let mut whole_object_used_exports: FxHashSet<ExportKey> = FxHashSet::default();
 
     for resolved in resolved_modules {
+        if resolved.member_accesses.is_empty() && resolved.whole_object_uses.is_empty() {
+            continue;
+        }
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let mut namespace_roots = NamespaceRootTargets::new(graph, resolved, local_to_export_keys);
-        for access in SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses)
-            .ordinary_member_accesses()
-        {
-            if access.object == "this" {
-                self_accessed_members
-                    .entry(resolved.file_id)
-                    .or_default()
-                    .insert(access.member.clone());
-                continue;
-            }
-            if let Some(export_keys) = local_to_export_keys.get(access.object.as_str()) {
-                for export_key in export_keys {
+        if !resolved.member_accesses.is_empty() {
+            let mut namespace_roots =
+                NamespaceRootTargets::new(graph, resolved, local_to_export_keys);
+            for access in resolved.member_accesses.iter() {
+                if access.object == "this" {
+                    self_accessed_members
+                        .entry(resolved.file_id)
+                        .or_default()
+                        .insert(access.member.clone());
+                    continue;
+                }
+                if let Some(export_keys) = local_to_export_keys.get(access.object.as_str()) {
+                    for export_key in export_keys {
+                        accessed_members
+                            .entry(export_key.clone())
+                            .or_default()
+                            .insert(access.member.clone());
+                    }
+                    continue;
+                }
+                for export_key in namespace_roots.export_keys(&access.object) {
                     accessed_members
-                        .entry(export_key.clone())
+                        .entry(export_key)
                         .or_default()
                         .insert(access.member.clone());
                 }
-                continue;
-            }
-            for export_key in namespace_roots.export_keys(&access.object) {
-                accessed_members
-                    .entry(export_key)
-                    .or_default()
-                    .insert(access.member.clone());
-            }
-        }
-
-        credit_namespace_member_uses(graph, resolved, local_to_export_keys, &mut accessed_members);
-
-        for access in SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses)
-            .qualified_class_member_accesses()
-        {
-            for target_file_id in namespace_import_targets(resolved, &access.namespace_local) {
-                accessed_members
-                    .entry(ExportKey::new(
-                        target_file_id,
-                        access.class_export_name.clone(),
-                    ))
-                    .or_default()
-                    .insert(access.member.clone());
             }
         }
 
@@ -1913,7 +1819,21 @@ fn collect_direct_member_accesses(
         }
     }
 
-    credit_holder_prototype_reads(graph, resolved_modules, indexes, &mut accessed_members);
+    credit_namespace_member_uses(graph, indexes, &mut accessed_members);
+
+    for &(resolved, access) in &indexes.facts.qualified_class_member_accesses {
+        for target_file_id in namespace_import_targets(resolved, &access.namespace_local) {
+            accessed_members
+                .entry(ExportKey::new(
+                    target_file_id,
+                    access.class_export_name.clone(),
+                ))
+                .or_default()
+                .insert(access.member.clone());
+        }
+    }
+
+    credit_holder_prototype_reads(graph, indexes, &mut accessed_members);
 
     MemberAccessCollections {
         accessed_members,
