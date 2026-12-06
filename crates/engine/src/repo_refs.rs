@@ -22,11 +22,7 @@ use crate::base_worktree_context::{
     base_has_slot_parent, context_markers, remove_overlay_entry,
 };
 pub use crate::base_worktree_orphans::*;
-pub use crate::base_worktree_registration::{
-    confine_git_to_host, deregister_base_worktree, enclosing_unregistered_snapshot,
-    is_unregistered_gitdir_stub, parse_worktree_gitdir, trusted_base_worktree_admin_dir,
-    unregistered_gitdir_stub, write_unregistered_gitdir_stub,
-};
+pub use crate::base_worktree_registration::*;
 use crate::base_worktree_registration::{
     register_no_checkout_worktree, remove_registered_worktree,
 };

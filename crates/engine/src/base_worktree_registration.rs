@@ -192,7 +192,11 @@ fn read_regular_gitfile(gitfile: &Path) -> std::io::Result<String> {
 /// or is mid-deletion. Holding this lock across registration, deregistration,
 /// and forced worktree removal keeps `.git/worktrees` consistent while leaving
 /// blob materialization outside the lock.
-pub struct RepoWorktreeAdminLock(fs::File);
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal lock guard; sibling engine modules share it"
+)]
+pub(crate) struct RepoWorktreeAdminLock(fs::File);
 
 impl Drop for RepoWorktreeAdminLock {
     fn drop(&mut self) {
@@ -201,7 +205,11 @@ impl Drop for RepoWorktreeAdminLock {
 }
 
 /// Acquire the repository-scoped advisory lock in `<git-common-dir>/fallow-worktrees.lock`.
-pub fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<RepoWorktreeAdminLock> {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal helper; sibling engine modules share it"
+)]
+pub(crate) fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<RepoWorktreeAdminLock> {
     let common_dir = crate::changed_files::resolve_git_common_dir(repo_root)
         .map_err(|error| std::io::Error::other(error.describe()))?;
     let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
@@ -226,7 +234,11 @@ pub fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<RepoWorktre
 }
 
 /// Register a detached `--no-checkout` worktree while holding the repository worktree lock.
-pub fn register_no_checkout_worktree(
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal helper; repo_refs shares it"
+)]
+pub(crate) fn register_no_checkout_worktree(
     repo_root: &Path,
     destination: &Path,
     base_ref: &str,
@@ -261,7 +273,11 @@ pub fn register_no_checkout_worktree(
 }
 
 /// Remove a registered worktree while holding the repository worktree lock.
-pub fn remove_registered_worktree(repo_root: &Path, destination: &Path) {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "repo_refs glob re-exports this module, so `pub` would leak this crate-internal helper; repo_refs shares it"
+)]
+pub(crate) fn remove_registered_worktree(repo_root: &Path, destination: &Path) {
     let _lock = match lock_repo_worktree_admin(repo_root) {
         Ok(lock) => lock,
         Err(error) => {
