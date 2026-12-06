@@ -79,7 +79,7 @@ pub(super) fn installed_package_dir(
 
 /// True when a `node_modules` directory in an ancestor of `from_file` holds
 /// the package, which is the lookup that Node and the resolver do.
-pub(super) fn is_package_installed(from_file: &Path, package_name: &str) -> bool {
+fn is_package_installed(from_file: &Path, package_name: &str) -> bool {
     installed_package_dir(from_file, package_name).is_some()
 }
 

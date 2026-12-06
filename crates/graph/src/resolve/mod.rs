@@ -18,6 +18,7 @@
 mod auto_imports;
 mod base_url_directory;
 mod canonical_index;
+mod css_style_subpath;
 mod dynamic_imports;
 mod extension_alias;
 pub(crate) mod fallbacks;

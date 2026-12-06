@@ -29,7 +29,8 @@ mod tsconfig_output;
 #[path = "fallbacks_workspace_package_asset.rs"]
 mod workspace_package_asset;
 
-pub(super) use package_map::{PackageMapTarget, package_map_target};
+pub(super) use package_map::{PackageMapTarget, missing_package_export_paths, package_map_target};
+use package_map::{export_key, workspace_export_conditions};
 pub(super) use path_aliases::{
     alias_match_remainder, applicable_path_aliases, matches_plugin_path_alias,
     missing_path_alias_targets, try_path_alias_fallback,
@@ -1021,68 +1022,6 @@ fn try_manifest_workspace_resolution(
     }
 
     ManifestWorkspaceResolution::Continue
-}
-
-fn workspace_export_conditions(
-    condition_names: &[String],
-    style_context: bool,
-) -> std::borrow::Cow<'_, [String]> {
-    if !style_context {
-        return std::borrow::Cow::Borrowed(condition_names);
-    }
-    let mut names = Vec::with_capacity(condition_names.len() + 2);
-    names.push("sass".to_string());
-    names.push("style".to_string());
-    names.extend_from_slice(condition_names);
-    std::borrow::Cow::Owned(names)
-}
-
-/// The `exports` key that a package subpath matches: `.` for the package
-/// root, else `./<subpath>`.
-fn export_key(subpath: &str) -> String {
-    if subpath.is_empty() {
-        ".".to_string()
-    } else {
-        format!("./{subpath}")
-    }
-}
-
-/// Return the paths that the `exports` map of a project package names for a
-/// bare `specifier` and that do not exist on disk.
-///
-/// Generated code (`./src/generated/enums.ts`) does not exist before the
-/// generator runs, so such an import does not resolve. The unresolved-import
-/// check uses these paths to find out if the repository ignores the target.
-/// The result is `None` when the specifier does not name a project package,
-/// when the package has no `exports` map, when no `exports` key matches the
-/// subpath, or when no target inside the package root is missing.
-pub(super) fn missing_package_export_paths(
-    ctx: &ResolveContext<'_>,
-    specifier: &str,
-    style_context: bool,
-) -> Option<Vec<PathBuf>> {
-    if !is_bare_specifier(specifier) {
-        return None;
-    }
-    let pkg_name = extract_package_name(specifier);
-    let manifest = find_package_manifest(ctx.package_manifests, &pkg_name)?;
-    let exports = manifest.package_json.exports.as_ref()?;
-    let subpath = specifier
-        .strip_prefix(pkg_name.as_str())
-        .and_then(|s| s.strip_prefix('/'))
-        .unwrap_or("");
-    let conditions = workspace_export_conditions(ctx.condition_names, style_context);
-    let PackageMapTarget::Targets(targets) =
-        package_map_target(exports, &export_key(subpath), &conditions)
-    else {
-        return None;
-    };
-    let paths: Vec<PathBuf> = targets
-        .iter()
-        .filter_map(|target| package_map_target_path(manifest, target))
-        .filter(|path| !path.traced_exists())
-        .collect();
-    (!paths.is_empty()).then_some(paths)
 }
 
 /// Resolve the stripped subpath as a relative import from inside the package
