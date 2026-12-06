@@ -94,17 +94,28 @@ pub fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> 
     parse_program(source, source_type, collect)
 }
 
-/// The `(start_line, module_specifier)` of each top-level statement in `source`
-/// that is guaranteed to load its module at run time without import attributes.
+/// One top-level static module request of a file: an `import` or an
+/// `export ... from` statement that is not `import type` or `export type`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleRequest {
+    /// The 0-based line of the start of the statement.
+    pub line: usize,
+    /// The module specifier, such as `./setup`.
+    pub specifier: String,
+    /// True when every build keeps the statement, so the module loads at run
+    /// time. False for a statement with import attributes, and for a
+    /// TypeScript statement that import elision can remove: an import with
+    /// bindings, `import {} from` and `export {} from`.
+    pub loads_module: bool,
+}
+
+/// The top-level static module requests of `source`, in source order.
 ///
-/// In TypeScript sources, only bare side-effect `import '...'` and value
-/// `export * from '...'` statements are counted, because `import {} from`,
-/// `export {} from`, binding imports, and named re-exports may be erased by
-/// TypeScript import elision or `const enum` inlining. Returns an empty list
-/// when any script block of `source` fails to parse, so callers conservatively
-/// retain bare-import fallbacks rather than dropping a load from unparsed text.
+/// A module request that `loads_module` marks as false can still load its
+/// module, so a caller must treat it as a possible load of that module. The
+/// list is empty when a script block of `source` does not parse.
 #[must_use]
-pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
+pub fn module_requests(path: &Path, source: &str) -> Vec<ModuleRequest> {
     let Some(blocks) = crate::source_edits::script_blocks(path, source) else {
         return Vec::new();
     };
@@ -120,16 +131,22 @@ pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
             .partition_point(|start| *start <= offset)
             .saturating_sub(1)
     };
-    let mut loads = Vec::new();
+    let mut requests = Vec::new();
     for block in blocks {
-        let Some(block_loads) = parse_program(&block.text, block.source_type, |program| {
-            collect_runtime_loads(program, block.source_type, block.offset, &line_of)
+        let Some(block_requests) = parse_program(&block.text, block.source_type, |program| {
+            collect_module_requests(program, block.source_type.is_typescript())
         }) else {
             return Vec::new();
         };
-        loads.extend(block_loads);
+        requests.extend(block_requests.into_iter().map(|(start, specifier, loads)| {
+            ModuleRequest {
+                line: line_of(start + block.offset),
+                specifier,
+                loads_module: loads,
+            }
+        }));
     }
-    loads
+    requests
 }
 
 fn string_literal_value(lit: &oxc_ast::ast::StringLiteral<'_>) -> String {
@@ -146,58 +163,52 @@ fn has_value_specifier(specs: &[ImportDeclarationSpecifier<'_>]) -> bool {
     })
 }
 
-fn collect_runtime_loads(
-    program: &Program<'_>,
-    source_type: SourceType,
-    offset: u32,
-    line_of: &impl Fn(u32) -> usize,
-) -> Vec<(usize, String)> {
-    let is_ts = source_type.is_typescript();
-    let mut loads = Vec::new();
+/// The `(span start, specifier, loads_module)` of each module request.
+///
+/// TypeScript import elision removes an import whose bindings the code reads
+/// only as types or as `const enum` members, and an empty `{}` list. A named
+/// re-export with a value specifier counts as a load: a build removes it only
+/// when each name is a type without the `type` modifier.
+fn collect_module_requests(program: &Program<'_>, is_ts: bool) -> Vec<(u32, String, bool)> {
+    let mut requests = Vec::new();
     for statement in &program.body {
         match statement {
-            Statement::ImportDeclaration(import)
-                if import.import_kind.is_value() && import.with_clause.is_none() =>
-            {
-                let guaranteed_runtime = match &import.specifiers {
-                    None => true,
-                    Some(specs) if !is_ts => specs.is_empty() || has_value_specifier(specs),
-                    Some(_) => false,
-                };
-                if guaranteed_runtime {
-                    loads.push((
-                        line_of(import.span.start + offset),
-                        string_literal_value(&import.source),
-                    ));
-                }
+            Statement::ImportDeclaration(import) if import.import_kind.is_value() => {
+                let loads = import.with_clause.is_none()
+                    && match &import.specifiers {
+                        None => true,
+                        Some(specs) => !is_ts && (specs.is_empty() || has_value_specifier(specs)),
+                    };
+                requests.push((
+                    import.span.start,
+                    string_literal_value(&import.source),
+                    loads,
+                ));
             }
-            Statement::ExportFromDeclaration(export)
-                if !is_ts && export.export_kind.is_value() && export.with_clause.is_none() =>
-            {
-                if export.specifiers.is_empty()
-                    || export
-                        .specifiers
-                        .iter()
-                        .any(|spec| spec.export_kind.is_value())
-                {
-                    loads.push((
-                        line_of(export.span.start + offset),
-                        string_literal_value(&export.source),
-                    ));
-                }
+            Statement::ExportFromDeclaration(export) if export.export_kind.is_value() => {
+                let has_value = export
+                    .specifiers
+                    .iter()
+                    .any(|spec| spec.export_kind.is_value());
+                let loads = export.with_clause.is_none()
+                    && (has_value || (!is_ts && export.specifiers.is_empty()));
+                requests.push((
+                    export.span.start,
+                    string_literal_value(&export.source),
+                    loads,
+                ));
             }
-            Statement::ExportAllDeclaration(export_all)
-                if export_all.export_kind.is_value() && export_all.with_clause.is_none() =>
-            {
-                loads.push((
-                    line_of(export_all.span.start + offset),
+            Statement::ExportAllDeclaration(export_all) if export_all.export_kind.is_value() => {
+                requests.push((
+                    export_all.span.start,
                     string_literal_value(&export_all.source),
+                    export_all.with_clause.is_none(),
                 ));
             }
             _ => {}
         }
     }
-    loads
+    requests
 }
 
 fn collect(program: &Program<'_>) -> FileImportBindings {
@@ -324,5 +335,41 @@ mod tests {
             None
         );
         assert_eq!(import_bindings(Path::new("a.ts"), "import { from;"), None);
+    }
+
+    fn requests(path: &str, source: &str) -> Vec<(usize, String, bool)> {
+        module_requests(Path::new(path), source)
+            .into_iter()
+            .map(|request| (request.line, request.specifier, request.loads_module))
+            .collect()
+    }
+
+    #[test]
+    fn module_requests_mark_typescript_elision_as_no_load() {
+        let source = "import './a';\nimport { b } from './b';\nimport {} from './c';\nimport type { D } from './d';\nexport { e } from './e';\nexport { type F } from './f';\nexport {} from './g';\nexport * from './h';\nimport i from './i.json' with { type: 'json' };\nexport type { J } from './j';\n";
+        let expected = |b_loads: bool, c_loads: bool, g_loads: bool| {
+            vec![
+                (0, "./a".to_owned(), true),
+                (1, "./b".to_owned(), b_loads),
+                (2, "./c".to_owned(), c_loads),
+                (4, "./e".to_owned(), true),
+                (5, "./f".to_owned(), false),
+                (6, "./g".to_owned(), g_loads),
+                (7, "./h".to_owned(), true),
+                (8, "./i.json".to_owned(), false),
+            ]
+        };
+        assert_eq!(requests("a.ts", source), expected(false, false, false));
+        let js = source.replace("import type { D } from './d';\n", "\n");
+        let js = js.replace("export type { J } from './j';\n", "");
+        let js = js.replace("export { type F } from './f';", "export {} from './f';");
+        let mut js_expected = expected(true, true, true);
+        js_expected[4].2 = true;
+        assert_eq!(requests("a.js", &js), js_expected);
+    }
+
+    #[test]
+    fn module_requests_are_empty_for_a_parse_error() {
+        assert!(requests("a.ts", "import './a';\nimport { from;").is_empty());
     }
 }

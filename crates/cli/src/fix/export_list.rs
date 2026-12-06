@@ -10,6 +10,7 @@
 /// stops at this bound, so an unclosed brace cannot make it read a full file.
 const MAX_STATEMENT_LINES: usize = 2000;
 
+use fallow_engine::import_bindings::{ModuleRequest, module_requests};
 use rustc_hash::FxHashMap;
 
 /// The line range of one export list statement (both ends inclusive).
@@ -106,15 +107,20 @@ impl ExportListIndex {
         rewrite_parsed(parsed, names)
     }
 
-    /// Delete each bare import of a rewrite whose module the file already
-    /// loads earlier in source order: through an earlier top-level runtime
-    /// `import` or `export ... from` statement that survives `import_removals`
-    /// and `rewrites`, or through an earlier bare import of the same module. A
-    /// later import does not count because dropping an earlier load moves the
-    /// module's first evaluation past any imports in between. Also delete it
-    /// when `declaration_only` says that the removed names come from a
-    /// declaration file, which has no module to load. `rewrites` is keyed by
-    /// the first line of each statement.
+    /// Delete each bare import of a rewrite when the module still loads at
+    /// the same point of the module evaluation order without it:
+    ///
+    /// - an earlier statement loads the module, or an earlier rewrite keeps
+    ///   a bare import of it;
+    /// - the next module request after the statement loads the module. A
+    ///   request of another module in between would then evaluate first, so
+    ///   that case keeps the bare import.
+    ///
+    /// The check reads the file as it is after `rewrites` and
+    /// `import_removals`. Also delete the bare import when `declaration_only`
+    /// says that the removed names come from a declaration file, which has
+    /// no module to load. `rewrites` is keyed by the first line of each
+    /// statement.
     pub(super) fn drop_redundant_module_loads(
         &self,
         path: &std::path::Path,
@@ -123,47 +129,7 @@ impl ExportListIndex {
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
-        let mut candidate_lines: Vec<&str> = lines.to_vec();
-        for (start, outcome) in &*rewrites {
-            let Some((s, e)) = self.statement_range(*start) else {
-                continue;
-            };
-            let end = e.min(candidate_lines.len().saturating_sub(1));
-            for slot in &mut candidate_lines[s..=end] {
-                *slot = "";
-            }
-            if outcome.module_load.is_none()
-                && let ListRewrite::Replace(replaced) = &outcome.rewrite
-            {
-                for (offset, line) in replaced.iter().enumerate() {
-                    if s + offset <= end {
-                        candidate_lines[s + offset] = line.as_str();
-                    }
-                }
-            }
-        }
-        for removal in import_removals {
-            let s = removal.start_line;
-            let end = removal
-                .end_line
-                .min(candidate_lines.len().saturating_sub(1));
-            if s > end {
-                continue;
-            }
-            for slot in &mut candidate_lines[s..=end] {
-                *slot = "";
-            }
-            if let Some(replaced) = &removal.replacement {
-                for (offset, line) in replaced.iter().enumerate() {
-                    if s + offset <= end {
-                        candidate_lines[s + offset] = line.as_str();
-                    }
-                }
-            }
-        }
-        let candidate_source = candidate_lines.join("\n");
-        let ast_loads =
-            fallow_engine::import_bindings::runtime_module_loads(path, &candidate_source);
+        let requests = self.requests_after_fix(path, lines, import_removals, rewrites);
         let mut starts: Vec<usize> = rewrites.keys().copied().collect();
         starts.sort_unstable();
         let mut loaded: Vec<String> = Vec::new();
@@ -174,31 +140,107 @@ impl ExportListIndex {
             let Some(source) = outcome.module_load.clone() else {
                 continue;
             };
-            let already = declaration_only(&outcome.removed)
+            let end = self.statement_range(start).map_or(start, |(_, end)| end);
+            let redundant = declaration_only(&outcome.removed)
                 || (!outcome.has_attributes
                     && (loaded.contains(&source)
-                        || ast_loads
-                            .iter()
-                            .any(|(idx, loaded_src)| *idx < start && loaded_src == &source)));
-            if already {
-                if let Some(without) = outcome.without_module_load.take() {
-                    outcome.rewrite = without;
-                    outcome.module_load = None;
-                } else if !outcome.has_attributes {
-                    loaded.push(source);
-                }
-                continue;
-            }
-            if !outcome.has_attributes {
+                        || loads_before(&requests, start, &source)
+                        || next_request_loads(&requests, end, &source)));
+            if redundant && let Some(without) = outcome.without_module_load.take() {
+                outcome.rewrite = without;
+                outcome.module_load = None;
+            } else if !outcome.has_attributes {
                 loaded.push(source);
             }
         }
+    }
+
+    /// The module requests of the file after `rewrites` and
+    /// `import_removals`, sorted by line. A rewrite that can keep a bare
+    /// import adds a request that does not count as a load, because the bare
+    /// import can still be dropped.
+    fn requests_after_fix(
+        &self,
+        path: &std::path::Path,
+        lines: &[&str],
+        import_removals: &[super::list_imports::ImportRemoval],
+        rewrites: &FxHashMap<usize, ListRewriteOutcome>,
+    ) -> Vec<ModuleRequest> {
+        let mut after: Vec<&str> = lines.to_vec();
+        let mut pending: Vec<ModuleRequest> = Vec::new();
+        for (start, outcome) in rewrites {
+            let Some((first, last)) = self.statement_range(*start) else {
+                continue;
+            };
+            let replacement = match (&outcome.module_load, &outcome.rewrite) {
+                (Some(source), _) => {
+                    pending.push(ModuleRequest {
+                        line: first,
+                        specifier: source.clone(),
+                        loads_module: false,
+                    });
+                    None
+                }
+                (None, ListRewrite::Replace(replaced)) => Some(replaced.as_slice()),
+                (None, ListRewrite::DeleteStatement) => None,
+            };
+            overlay(&mut after, first, last, replacement);
+        }
+        for removal in import_removals {
+            overlay(
+                &mut after,
+                removal.start_line,
+                removal.end_line,
+                removal.replacement.as_deref(),
+            );
+        }
+        let mut requests = module_requests(path, &after.join("\n"));
+        requests.extend(pending);
+        requests.sort_by_key(|request| request.line);
+        requests
     }
 
     fn statement_range(&self, start: usize) -> Option<(usize, usize)> {
         let parsed = self.by_start_line.get(&start)?.as_ref()?;
         Some((parsed.statement.start_line, parsed.statement.end_line))
     }
+}
+
+/// Replace lines `first..=last` with `replacement`, or blank them for
+/// `None`. Extra replacement lines are left out, so each other line keeps its
+/// index.
+fn overlay<'a>(
+    lines: &mut [&'a str],
+    first: usize,
+    last: usize,
+    replacement: Option<&'a [String]>,
+) {
+    let Some(slots) = lines.get_mut(first..=last.min(lines.len().saturating_sub(1))) else {
+        return;
+    };
+    for (idx, slot) in slots.iter_mut().enumerate() {
+        *slot = replacement
+            .and_then(|replaced| replaced.get(idx))
+            .map_or("", String::as_str);
+    }
+}
+
+/// Whether a request before line `start` loads `module`.
+fn loads_before(requests: &[ModuleRequest], start: usize, module: &str) -> bool {
+    requests
+        .iter()
+        .take_while(|request| request.line < start)
+        .any(|request| request.loads_module && request.specifier == module)
+}
+
+/// Whether the first request after line `end` that loads `module` comes
+/// before each request of another module.
+fn next_request_loads(requests: &[ModuleRequest], end: usize, module: &str) -> bool {
+    requests
+        .iter()
+        .filter(|request| request.line > end)
+        .find(|request| request.specifier != module || request.loads_module)
+        .is_some_and(|request| request.specifier == module)
 }
 
 /// Parse the list statement that starts on line `start`.
@@ -966,6 +1008,51 @@ mod tests {
         assert_eq!(
             rewrite_file(source, &["unused"]),
             "import './setup';\nimport './consumer';\nimport './setup';\n"
+        );
+    }
+
+    #[test]
+    fn deletes_a_re_export_when_the_next_request_loads_the_same_module() {
+        let source = "export {\n\ta,\n\tb\n} from './mod';\nexport { c } from './mod';\nexport { used } from './mod';\n";
+        assert_eq!(
+            rewrite_file(source, &["a", "b", "c"]),
+            "export { used } from './mod';\n"
+        );
+        let comment_between =
+            "export { unused } from './setup';\n// note\nimport './setup';\nimport './consumer';\n";
+        assert_eq!(
+            rewrite_file(comment_between, &["unused"]),
+            "// note\nimport './setup';\nimport './consumer';\n"
+        );
+    }
+
+    #[test]
+    fn keeps_bare_import_when_a_request_of_another_module_comes_first() {
+        for between in [
+            "import { helper } from './consumer';\n",
+            "import type { Shape } from './types';\nimport './consumer';\n",
+            "export { other } from './consumer';\n",
+            "import data from './data.json' with { type: 'json' };\n",
+        ] {
+            let source = format!(
+                "export {{ unused }} from './setup';\n{between}export {{ used }} from './setup';\n"
+            );
+            let rewritten = rewrite_file(&source, &["unused"]);
+            assert!(rewritten.starts_with("import './setup';\n"), "{rewritten}");
+        }
+        let type_only_between = "export { unused } from './setup';\nimport type { Shape } from './types';\nexport { used } from './setup';\n";
+        assert_eq!(
+            rewrite_file(type_only_between, &["unused"]),
+            "import type { Shape } from './types';\nexport { used } from './setup';\n"
+        );
+    }
+
+    #[test]
+    fn keeps_bare_import_before_a_kept_bare_import_of_another_module() {
+        let source = "export { a } from './setup';\nexport { b } from './consumer';\nimport './consumer';\nexport { used } from './setup';\n";
+        assert_eq!(
+            rewrite_file(source, &["a", "b"]),
+            "import './setup';\nimport './consumer';\nexport { used } from './setup';\n"
         );
     }
 
