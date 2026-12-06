@@ -639,31 +639,68 @@ pub(super) struct DenoImportMapEntry {
     pub declaring_dir: PathBuf,
 }
 
-/// Thread-safe lazy canonical path index, built on first access.
-pub(super) struct CanonicalFallback<'a> {
-    files: &'a [fallow_types::discover::DiscoveredFile],
-    map: std::sync::OnceLock<FxHashMap<std::path::PathBuf, FileId>>,
+/// Thread-safe canonical path index, either precomputed from exact discovered
+/// symlink targets or lazily built on first access.
+pub(super) enum CanonicalFallback<'a> {
+    Lazy {
+        files: &'a [fallow_types::discover::DiscoveredFile],
+        map: std::sync::OnceLock<FxHashMap<std::path::PathBuf, FileId>>,
+    },
+    Precomputed(FxHashMap<std::path::PathBuf, FileId>),
 }
 
 impl<'a> CanonicalFallback<'a> {
     pub const fn new(files: &'a [fallow_types::discover::DiscoveredFile]) -> Self {
-        Self {
+        Self::Lazy {
             files,
             map: std::sync::OnceLock::new(),
         }
     }
 
-    /// Look up a canonical path, lazily building the index on first call.
+    /// Build a compact lookup table directly from the `(link_path, canonical_target)`
+    /// pairs recorded during discovery, avoiding a full-repository canonicalize walk.
+    pub fn from_symlink_targets(
+        targets: &[(std::path::PathBuf, std::path::PathBuf)],
+        raw_path_to_id: &FxHashMap<&Path, FileId>,
+    ) -> Option<Self> {
+        let mut pairs: Vec<(FileId, &Path)> = targets
+            .iter()
+            .filter_map(|(link, target)| {
+                raw_path_to_id
+                    .get(link.as_path())
+                    .map(|&id| (id, target.as_path()))
+            })
+            .collect();
+        if pairs.is_empty() {
+            return None;
+        }
+        // Match `canonical_file_index` tie-breaking: later `FileId` wins when
+        // multiple discovered symlinks share one canonical target.
+        pairs.sort_unstable_by_key(|(id, _)| id.0);
+        let mut map = FxHashMap::with_capacity_and_hasher(pairs.len(), FxBuildHasher);
+        for (id, target) in pairs {
+            map.insert(target.to_path_buf(), id);
+        }
+        Some(Self::Precomputed(map))
+    }
+
+    /// Look up a canonical path, lazily building the full index on first call
+    /// when symlink targets were not precomputed.
     pub fn get(&self, canonical: &Path) -> Option<FileId> {
-        let map = self.map.get_or_init(|| {
-            super::work::note_canonicalize(self.files.len() as u64);
-            tracing::debug!(
-                "intra-project symlinks detected, building canonical path index ({} files)",
-                self.files.len()
-            );
-            super::canonical_index::canonical_file_index(self.files)
-        });
-        map.get(canonical).copied()
+        match self {
+            Self::Precomputed(map) => map.get(canonical).copied(),
+            Self::Lazy { files, map } => {
+                let index = map.get_or_init(|| {
+                    super::work::note_canonicalize(files.len() as u64);
+                    tracing::debug!(
+                        "intra-project symlinks detected, building canonical path index ({} files)",
+                        files.len()
+                    );
+                    super::canonical_index::canonical_file_index(files)
+                });
+                index.get(canonical).copied()
+            }
+        }
     }
 }
 
@@ -677,6 +714,38 @@ mod tests {
         let files: Vec<DiscoveredFile> = vec![];
         let fallback = CanonicalFallback::new(&files);
         assert!(fallback.get(Path::new("/nonexistent")).is_none());
+    }
+
+    #[test]
+    fn from_symlink_targets_breaks_ties_by_latest_file_id_and_skips_dropped_links() {
+        let link_a = PathBuf::from("/repo/src/a.ts");
+        let link_b = PathBuf::from("/repo/src/b.ts");
+        let dropped = PathBuf::from("/repo/src/big.ts");
+        let shared_target = PathBuf::from("/repo/real/shared.ts");
+        let dropped_target = PathBuf::from("/repo/real/big.ts");
+
+        let mut raw_path_to_id: FxHashMap<&Path, FileId> = FxHashMap::default();
+        raw_path_to_id.insert(link_a.as_path(), FileId(3));
+        raw_path_to_id.insert(link_b.as_path(), FileId(7));
+
+        // Reverse order in targets must still pick FileId(7), matching `canonical_file_index`.
+        let fallback = CanonicalFallback::from_symlink_targets(
+            &[
+                (link_b.clone(), shared_target.clone()),
+                (link_a.clone(), shared_target.clone()),
+                (dropped.clone(), dropped_target.clone()),
+            ],
+            &raw_path_to_id,
+        )
+        .expect("non-empty fallback");
+        assert_eq!(fallback.get(&shared_target), Some(FileId(7)));
+        assert_eq!(fallback.get(&dropped_target), None);
+
+        // When every recorded symlink was dropped by size/minification filters, return None.
+        assert!(
+            CanonicalFallback::from_symlink_targets(&[(dropped, dropped_target)], &raw_path_to_id)
+                .is_none()
+        );
     }
 
     #[test]

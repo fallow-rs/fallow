@@ -122,10 +122,10 @@ pub struct ResolveAllImportsInput<'a> {
     pub root: &'a Path,
     /// Extra resolver conditions supplied by configuration.
     pub extra_conditions: &'a [String],
-    /// Whether any discovered source file is a symlink. When `false` on Unix
-    /// and `root` is canonical, every discovered path is already canonical and
-    /// the lazy `CanonicalFallback` index is skipped.
-    pub has_discovered_symlinks: bool,
+    /// Symlink canonicalization state recorded during source discovery. On Unix
+    /// with a canonical `root`, `Known(targets)` avoids the full-repository
+    /// `CanonicalFallback` walk by indexing only discovered symlink targets.
+    pub discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
     /// Whether to record missed resolution probes and read `node_modules`
     /// package manifests for the persisted graph cache.
     pub record_cache_probes: bool,
@@ -245,12 +245,12 @@ pub fn resolve_all_imports_with_session(
 
     let file_paths: Vec<&Path> = input.files.iter().map(|f| f.path.as_path()).collect();
 
-    let canonical_fallback = if root_is_canonical && (input.has_discovered_symlinks || !cfg!(unix))
-    {
-        Some(types::CanonicalFallback::new(input.files))
-    } else {
-        None
-    };
+    let canonical_fallback = build_canonical_fallback(
+        root_is_canonical,
+        input.discovered_symlinks,
+        input.files,
+        &raw_path_to_id,
+    );
 
     let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
@@ -388,10 +388,16 @@ fn build_package_manifests(
             deno_import_map: root_import_map.clone(),
         });
     }
-    for (ws, canonical_root) in input.workspaces.iter().zip(canonical_ws_roots.iter()) {
-        let ws_probe = fallow_config::probe_dir_manifest(&ws.root);
-        if let Ok(Some((_name, package_json, _deps))) = ws_probe.manifest {
-            package_manifests.push(PackageManifestInfo {
+    let ws_manifests: Vec<PackageManifestInfo> = input
+        .workspaces
+        .par_iter()
+        .zip(canonical_ws_roots.par_iter())
+        .filter_map(|(ws, canonical_root)| {
+            let ws_probe = fallow_config::probe_dir_manifest(&ws.root);
+            let Ok(Some((_name, package_json, _deps))) = ws_probe.manifest else {
+                return None;
+            };
+            Some(PackageManifestInfo {
                 root: ws.root.clone(),
                 canonical_root: canonical_root.clone(),
                 name: package_json.name.clone().or_else(|| Some(ws.name.clone())),
@@ -401,9 +407,10 @@ fn build_package_manifests(
                     &ws.root,
                     ws_probe.deno_import_map,
                 ),
-            });
-        }
-    }
+            })
+        })
+        .collect();
+    package_manifests.extend(ws_manifests);
     package_manifests
 }
 
@@ -440,6 +447,27 @@ fn merge_deno_import_maps(
     let mut entries: Vec<_> = entries.into_values().collect();
     entries.sort_by(|a, b| a.key.cmp(&b.key));
     entries
+}
+
+/// Build the canonical path fallback for `resolve_all_imports_with_session`.
+///
+/// On Unix with a canonical project root, known symlink targets populate a
+/// compact lookup table directly without canonicalizing the whole repository.
+fn build_canonical_fallback<'a>(
+    root_is_canonical: bool,
+    discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
+    files: &'a [DiscoveredFile],
+    raw_path_to_id: &FxHashMap<&Path, FileId>,
+) -> Option<types::CanonicalFallback<'a>> {
+    if !root_is_canonical {
+        return None;
+    }
+    if cfg!(unix)
+        && let fallow_types::discover::DiscoveredSymlinks::Known(targets) = discovered_symlinks
+    {
+        return types::CanonicalFallback::from_symlink_targets(targets, raw_path_to_id);
+    }
+    Some(types::CanonicalFallback::new(files))
 }
 
 /// Build the path-to-`FileId` index, keyed by canonical paths when the root is

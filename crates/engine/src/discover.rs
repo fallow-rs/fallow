@@ -189,7 +189,7 @@ pub struct AnalysisDiscovery {
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<PathBuf>,
     source_diagnostics: Vec<WorkspaceDiagnostic>,
-    has_symlinks: bool,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -208,7 +208,7 @@ impl AnalysisDiscovery {
             root_pkg,
             config_candidates: sources.config_candidates,
             source_diagnostics: sources.diagnostics,
-            has_symlinks: sources.has_symlinks,
+            symlinks: sources.symlinks,
             discover_ms,
             workspaces_ms,
         }
@@ -241,8 +241,8 @@ impl AnalysisDiscovery {
         &self.source_diagnostics
     }
 
-    pub(crate) const fn has_symlinks(&self) -> bool {
-        self.has_symlinks
+    pub(crate) const fn symlinks(&self) -> &fallow_types::discover::DiscoveredSymlinks {
+        &self.symlinks
     }
 
     pub(crate) fn discover_ms(&self) -> f64 {

@@ -6,6 +6,7 @@ use fallow_config::{
     DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite, ResolvedConfig,
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, sort_permuted,
 };
+use fallow_types::discover::DiscoveredSymlinks;
 use fallow_types::discover::{DiscoveredFile, FileId};
 use fallow_types::path_util::display_relative;
 use fallow_types::workspace::glob_first_literal_segment;
@@ -943,6 +944,8 @@ impl HiddenDirScope {
 /// non-source files admitted by the config-candidate type group flow to it
 /// instead. The two channels are disjoint and the source channel is byte-for-byte
 /// identical to the config-capture-disabled walk.
+type WalkCollector = Mutex<(Vec<(PathBuf, u64)>, DiscoveredSymlinks)>;
+
 struct FileVisitor<'a> {
     root: &'a Path,
     canonical_root: Option<&'a Path>,
@@ -955,11 +958,11 @@ struct FileVisitor<'a> {
     /// exception opened from one the walk always opens.
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    shared: &'a Mutex<(Vec<(std::path::PathBuf, u64)>, bool)>,
+    shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
     local: Vec<(std::path::PathBuf, u64)>,
-    local_has_symlink: bool,
+    local_symlinks: DiscoveredSymlinks,
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
     match_buf: Vec<usize>,
@@ -1041,22 +1044,26 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         {
             return ignore::WalkState::Continue;
         }
-        let symlink_size = if entry.file_type().is_some_and(|ft| ft.is_symlink()) {
-            let Some(size) = contained_symlink_file_size(entry.path(), self.canonical_root) else {
+        let symlink_info = if entry.file_type().is_some_and(|ft| ft.is_symlink()) {
+            let Some(info) =
+                super::walk_types::contained_symlink_file_size(entry.path(), self.canonical_root)
+            else {
                 tracing::debug!(
                     path = %entry.path().display(),
                     "skipping source symlink with a broken, non-file, or outside-root target"
                 );
                 return ignore::WalkState::Continue;
             };
-            Some(size)
+            Some(info)
         } else {
             None
         };
         if has_source_extension(entry.path()) {
-            self.local_has_symlink |= symlink_size.is_some() || entry.file_type().is_none();
-            let size_bytes =
-                symlink_size.unwrap_or_else(|| entry.metadata().map_or(0, |m| m.len()));
+            let size_bytes = super::walk_types::record_source_entry_size(
+                &entry,
+                symlink_info,
+                &mut self.local_symlinks,
+            );
             self.local.push((entry.into_path(), size_bytes));
         } else if self.config_shared.is_some() {
             // A non-source file admitted by the config-candidate type group. No
@@ -1065,16 +1072,6 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         }
         ignore::WalkState::Continue
     }
-}
-
-fn contained_symlink_file_size(path: &Path, canonical_root: Option<&Path>) -> Option<u64> {
-    let root = canonical_root?;
-    let target = path.canonicalize().ok()?;
-    if !target.starts_with(root) {
-        return None;
-    }
-    let metadata = target.metadata().ok()?;
-    metadata.is_file().then_some(metadata.len())
 }
 
 impl Drop for FileVisitor<'_> {
@@ -1086,7 +1083,7 @@ impl Drop for FileVisitor<'_> {
         if !self.local.is_empty() {
             let mut guard = self.shared.lock().expect("walk collector lock poisoned");
             guard.0.append(&mut self.local);
-            guard.1 |= self.local_has_symlink;
+            guard.1.merge(std::mem::take(&mut self.local_symlinks));
         }
         if let Some(config_shared) = self.config_shared
             && !self.config_local.is_empty()
@@ -1113,7 +1110,7 @@ struct FileVisitorBuilder<'a> {
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    shared: &'a Mutex<(Vec<(std::path::PathBuf, u64)>, bool)>,
+    shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
 }
@@ -1131,7 +1128,7 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             config_shared: self.config_shared,
             excluded_shared: self.excluded_shared,
             local: Vec::new(),
-            local_has_symlink: false,
+            local_symlinks: DiscoveredSymlinks::empty_known(),
             config_local: Vec::new(),
             excluded_local: ExclusionTally::default(),
             match_buf: Vec::new(),
@@ -1334,8 +1331,8 @@ pub struct DiscoveredSources {
     pub config_candidates: Vec<PathBuf>,
     /// Skipped-large-file, skipped-minified-file, and skipped-source-dotdir diagnostics.
     pub diagnostics: Vec<WorkspaceDiagnostic>,
-    /// Whether any discovered source file is a symlink.
-    pub has_symlinks: bool,
+    /// Symlink canonicalization state recorded during source discovery.
+    pub symlinks: DiscoveredSymlinks,
 }
 
 /// [`discover_files_and_config_candidates`] plus the source-discovery
@@ -1363,7 +1360,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let production_excludes = super::production_excludes::build_production_excludes(config);
     let canonical_root = config.root.canonicalize().ok();
 
-    let collected: Mutex<(Vec<(std::path::PathBuf, u64)>, bool)> = Mutex::new((Vec::new(), false));
+    let collected = Mutex::new((Vec::new(), DiscoveredSymlinks::empty_known()));
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
     let mut visitor_builder = FileVisitorBuilder {
@@ -1380,9 +1377,10 @@ pub fn discover_files_config_candidates_and_diagnostics(
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
 
-    let (mut raw, has_symlinks) = collected
+    let (mut raw, mut symlinks) = collected
         .into_inner()
         .expect("walk collector lock poisoned");
+    symlinks.sort();
     // ADR-004 (path-sorted FileIds): the parallel walk visits files in
     // nondeterministic order, so we sort by absolute path BEFORE the
     // `.enumerate()` FileId assignment below. This is the stable-cross-run
@@ -1457,7 +1455,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         files,
         config_candidates,
         diagnostics,
-        has_symlinks,
+        symlinks,
     }
 }
 

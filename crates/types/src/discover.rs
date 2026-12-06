@@ -28,6 +28,59 @@ pub struct DiscoveredFile {
     pub size_bytes: u64,
 }
 
+/// Symlink canonicalization state recorded during source discovery.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DiscoveredSymlinks {
+    /// Exact symlink targets were not recorded (default for direct callers
+    /// or filesystems that omit directory entry types).
+    #[default]
+    Unknown,
+    /// Every discovered source symlink has its `(link_path, canonical_target)`
+    /// pair recorded; an empty list means no discovered source file was a symlink.
+    Known(Vec<(PathBuf, PathBuf)>),
+}
+
+impl DiscoveredSymlinks {
+    /// Start an empty exact symlink tracker for a fresh filesystem walk.
+    #[must_use]
+    pub const fn empty_known() -> Self {
+        Self::Known(Vec::new())
+    }
+
+    /// Record one discovered source symlink and its canonical target.
+    pub fn record(&mut self, link_path: PathBuf, canonical_target: PathBuf) {
+        if let Self::Known(targets) = self {
+            targets.push((link_path, canonical_target));
+        }
+    }
+
+    /// Fall back to `Unknown` when entry file types are unavailable.
+    pub fn mark_unknown(&mut self) {
+        *self = Self::Unknown;
+    }
+
+    /// Merge another worker's symlink state into this one.
+    pub fn merge(&mut self, other: Self) {
+        match (self, other) {
+            (Self::Known(dst), Self::Known(mut src)) => dst.append(&mut src),
+            (dst, _) => *dst = Self::Unknown,
+        }
+    }
+
+    /// Sort recorded symlink pairs deterministically by link path.
+    pub fn sort(&mut self) {
+        if let Self::Known(targets) = self {
+            targets.sort_unstable();
+        }
+    }
+
+    /// Whether any source file may be a symlink.
+    #[must_use]
+    pub const fn has_symlinks(&self) -> bool {
+        !matches!(self, Self::Known(targets) if targets.is_empty())
+    }
+}
+
 /// Compact file identifier.
 ///
 /// A newtype wrapper around `u32` used as a stable index into file arrays.
@@ -274,5 +327,46 @@ mod tests {
             EntryPointSource::DynamicallyLoaded.to_string(),
             "dynamically loaded"
         );
+    }
+
+    #[test]
+    fn discovered_symlinks_tracks_known_targets_and_unknown_transitions() {
+        let mut a = DiscoveredSymlinks::empty_known();
+        assert!(!a.has_symlinks());
+        a.record(PathBuf::from("b.ts"), PathBuf::from("real_b.ts"));
+        a.record(PathBuf::from("a.ts"), PathBuf::from("real_a.ts"));
+        assert!(a.has_symlinks());
+        a.sort();
+        assert_eq!(
+            a,
+            DiscoveredSymlinks::Known(vec![
+                (PathBuf::from("a.ts"), PathBuf::from("real_a.ts")),
+                (PathBuf::from("b.ts"), PathBuf::from("real_b.ts")),
+            ])
+        );
+
+        // Merging Known + Known combines targets.
+        let mut b = DiscoveredSymlinks::empty_known();
+        b.record(PathBuf::from("c.ts"), PathBuf::from("real_c.ts"));
+        a.merge(b);
+        assert!(matches!(&a, DiscoveredSymlinks::Known(v) if v.len() == 3));
+
+        // Merging Known + Unknown or Unknown + Known collapses to Unknown.
+        a.merge(DiscoveredSymlinks::Unknown);
+        assert_eq!(a, DiscoveredSymlinks::Unknown);
+        assert!(a.has_symlinks());
+
+        let mut u = DiscoveredSymlinks::Unknown;
+        u.record(PathBuf::from("ignored.ts"), PathBuf::from("real.ts"));
+        u.merge(DiscoveredSymlinks::empty_known());
+        assert_eq!(u, DiscoveredSymlinks::Unknown);
+
+        let mut u2 = DiscoveredSymlinks::Unknown;
+        u2.merge(DiscoveredSymlinks::Unknown);
+        assert_eq!(u2, DiscoveredSymlinks::Unknown);
+
+        let mut marked = DiscoveredSymlinks::empty_known();
+        marked.mark_unknown();
+        assert_eq!(marked, DiscoveredSymlinks::Unknown);
     }
 }
