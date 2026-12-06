@@ -61,6 +61,22 @@ pub struct FileImportBindings {
     pub reference_counts: FxHashMap<String, usize>,
 }
 
+fn parse_program<T: Send>(
+    source: &str,
+    source_type: SourceType,
+    f: impl FnOnce(&Program<'_>) -> T + Send,
+) -> Option<T> {
+    fallow_extract::parse_bounded(source, || {
+        let allocator = oxc_allocator::Allocator::default();
+        let parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
+        if parsed.fatal_error || parsed.diagnostics.has_errors() {
+            return None;
+        }
+        Some(f(&parsed.program))
+    })
+    .flatten()
+}
+
 /// The import bindings of the JavaScript or TypeScript file at `path`.
 ///
 /// Returns `None` for a Vue, Svelte, Astro or other file type, and when the
@@ -75,15 +91,113 @@ pub fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> 
         return None;
     }
     let source_type = SourceType::from_path(path).ok()?;
-    fallow_extract::parse_bounded(source, || {
-        let allocator = oxc_allocator::Allocator::default();
-        let parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
-        if parsed.fatal_error || parsed.diagnostics.has_errors() {
-            return None;
-        }
-        Some(collect(&parsed.program))
+    parse_program(source, source_type, collect)
+}
+
+/// The `(start_line, module_specifier)` of each top-level statement in `source`
+/// that is guaranteed to load its module at run time without import attributes.
+///
+/// In TypeScript sources, only bare side-effect `import '...'` and value
+/// `export * from '...'` statements are counted, because `import {} from`,
+/// `export {} from`, binding imports, and named re-exports may be erased by
+/// TypeScript import elision or `const enum` inlining. Returns an empty list
+/// when any script block of `source` fails to parse, so callers conservatively
+/// retain bare-import fallbacks rather than dropping a load from unparsed text.
+#[must_use]
+pub fn runtime_module_loads(path: &Path, source: &str) -> Vec<(usize, String)> {
+    let Some(blocks) = crate::source_edits::script_blocks(path, source) else {
+        return Vec::new();
+    };
+    let line_starts: Vec<u32> = std::iter::once(0)
+        .chain(
+            source
+                .match_indices('\n')
+                .filter_map(|(idx, _)| u32::try_from(idx + 1).ok()),
+        )
+        .collect();
+    let line_of = |offset: u32| {
+        line_starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1)
+    };
+    let mut loads = Vec::new();
+    for block in blocks {
+        let Some(block_loads) = parse_program(&block.text, block.source_type, |program| {
+            collect_runtime_loads(program, block.source_type, block.offset, &line_of)
+        }) else {
+            return Vec::new();
+        };
+        loads.extend(block_loads);
+    }
+    loads
+}
+
+fn string_literal_value(lit: &oxc_ast::ast::StringLiteral<'_>) -> String {
+    lit.value
+        .as_str()
+        .map_or_else(|| lit.value.display().to_string(), str::to_owned)
+}
+
+fn has_value_specifier(specs: &[ImportDeclarationSpecifier<'_>]) -> bool {
+    specs.iter().any(|spec| match spec {
+        ImportDeclarationSpecifier::ImportSpecifier(named) => named.import_kind.is_value(),
+        ImportDeclarationSpecifier::ImportDefaultSpecifier(_)
+        | ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => true,
     })
-    .flatten()
+}
+
+fn collect_runtime_loads(
+    program: &Program<'_>,
+    source_type: SourceType,
+    offset: u32,
+    line_of: &impl Fn(u32) -> usize,
+) -> Vec<(usize, String)> {
+    let is_ts = source_type.is_typescript();
+    let mut loads = Vec::new();
+    for statement in &program.body {
+        match statement {
+            Statement::ImportDeclaration(import)
+                if import.import_kind.is_value() && import.with_clause.is_none() =>
+            {
+                let guaranteed_runtime = match &import.specifiers {
+                    None => true,
+                    Some(specs) if !is_ts => specs.is_empty() || has_value_specifier(specs),
+                    Some(_) => false,
+                };
+                if guaranteed_runtime {
+                    loads.push((
+                        line_of(import.span.start + offset),
+                        string_literal_value(&import.source),
+                    ));
+                }
+            }
+            Statement::ExportFromDeclaration(export)
+                if !is_ts && export.export_kind.is_value() && export.with_clause.is_none() =>
+            {
+                if export.specifiers.is_empty()
+                    || export
+                        .specifiers
+                        .iter()
+                        .any(|spec| spec.export_kind.is_value())
+                {
+                    loads.push((
+                        line_of(export.span.start + offset),
+                        string_literal_value(&export.source),
+                    ));
+                }
+            }
+            Statement::ExportAllDeclaration(export_all)
+                if export_all.export_kind.is_value() && export_all.with_clause.is_none() =>
+            {
+                loads.push((
+                    line_of(export_all.span.start + offset),
+                    string_literal_value(&export_all.source),
+                ));
+            }
+            _ => {}
+        }
+    }
+    loads
 }
 
 fn collect(program: &Program<'_>) -> FileImportBindings {
