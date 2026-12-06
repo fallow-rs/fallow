@@ -11,10 +11,10 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    BinaryOperator, ClassBody, ComputedMemberExpression, Declaration, ExportDefaultDeclarationKind,
-    Expression, IdentifierReference, Program, Statement, StaticMemberExpression, TSEnumBody,
-    TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration, TSGlobalDeclaration,
-    TSNamespaceDeclaration, UnaryOperator,
+    BinaryOperator, CallExpression, ClassBody, ComputedMemberExpression, Declaration,
+    ExportDefaultDeclarationKind, Expression, IdentifierReference, Program, Statement,
+    StaticMemberExpression, TSEnumBody, TSEnumDeclaration, TSEnumMemberName,
+    TSExternalModuleDeclaration, TSGlobalDeclaration, TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, SourceType};
@@ -397,6 +397,14 @@ impl EnumMemberDepCollector<'_> {
             self.deps.push(candidate.to_owned());
         }
     }
+
+    fn record_member_key(&mut self, key: &str) {
+        if key.parse::<f64>().is_err() && self.declared.contains(key) {
+            self.record(key);
+        } else {
+            self.opaque = true;
+        }
+    }
 }
 
 impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
@@ -407,12 +415,29 @@ impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
         self.record(it.name.as_str());
     }
 
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let enum_method_receiver = match unwrap_transparent(&it.callee) {
+            Expression::StaticMemberExpression(member) => Some(unwrap_transparent(&member.object)),
+            Expression::ComputedMemberExpression(member) => {
+                Some(unwrap_transparent(&member.object))
+            }
+            _ => None,
+        };
+        if matches!(
+            enum_method_receiver,
+            Some(Expression::Identifier(obj)) if obj.name == self.enum_name
+        ) {
+            self.opaque = true;
+        }
+        oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if matches!(
             unwrap_transparent(&it.object),
             Expression::Identifier(obj) if obj.name == self.enum_name
         ) {
-            self.record(it.property.name.as_str());
+            self.record_member_key(it.property.name.as_str());
             return;
         }
         oxc_ast_visit::walk::walk_static_member_expression(self, it);
@@ -426,7 +451,7 @@ impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
             match unwrap_transparent(&it.expression) {
                 Expression::StringLiteral(prop) if prop.value.as_str().is_some() => {
                     if let Some(key) = prop.value.as_str() {
-                        self.record(key);
+                        self.record_member_key(key);
                     }
                     return;
                 }
@@ -435,7 +460,7 @@ impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
                         && let Some(cooked) = &quasi.value.cooked
                         && let Some(key) = cooked.as_str()
                     {
-                        self.record(key);
+                        self.record_member_key(key);
                         return;
                     }
                     self.opaque = true;
@@ -1893,6 +1918,30 @@ mod tests {
             remove(pure_exprs, "E", &["C"], 4).unwrap(),
             "enum E {\n  A = 1 << 0,\n  B = A | 2,\n}\n"
         );
+    }
+
+    #[test]
+    fn removable_members_treats_reverse_lookup_and_method_calls_as_opaque() {
+        for expr in [
+            "register((E as any)[2])",
+            "register((E as any)[\"2\"])",
+            "register((E as any)[`2`])",
+            "register(E.hasOwnProperty(\"Seed\"))",
+        ] {
+            let source = format!("enum E {{\n  Seed = 2,\n  Init = {expr},\n  Used = 3,\n}}\n");
+            let parsed = index("store.ts", &source);
+            assert!(
+                parsed.enums[0]
+                    .removable_members(&["Seed", "Init"])
+                    .is_empty(),
+                "{source}"
+            );
+            assert_eq!(
+                remove(&source, "E", &["Seed"], 2),
+                Err(EditRefusal::SideEffect),
+                "{source}"
+            );
+        }
     }
 
     #[test]
