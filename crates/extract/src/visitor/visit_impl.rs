@@ -85,7 +85,7 @@ mod type_flow;
 mod visit_module_require;
 #[path = "visit_impl_node_runtime.rs"]
 mod visit_node_runtime;
-pub(in crate::visitor) use visit_node_runtime::ViteBindingKind;
+pub(in crate::visitor) use visit_node_runtime::{NodeRuntimeBindingCache, ViteBindingKind};
 #[path = "visit_impl_object_bindings.rs"]
 mod visit_object_bindings;
 #[path = "visit_impl_object_helpers.rs"]

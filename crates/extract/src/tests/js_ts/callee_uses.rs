@@ -192,3 +192,28 @@ fn skips_dynamic_new_callee() {
 fn call_form_entry_is_not_marked_new() {
     assert_eq!(forms("Date();"), vec![("Date".to_owned(), false, 0)]);
 }
+
+#[test]
+fn captures_long_two_segment_member_callee_past_stack_buffer() {
+    let long_obj = "a".repeat(80);
+    let long_prop = "b".repeat(80);
+    let expected = format!("{long_obj}.{long_prop}");
+    let source = format!("{expected}();{expected}();");
+    let info = parse_source(&source);
+    let entry = info
+        .callee_uses
+        .iter()
+        .find(|u| u.callee_path == expected)
+        .expect("long static member callee must be captured");
+    assert_eq!(entry.span_starts.len(), 2);
+    assert!(!entry.is_new);
+}
+
+#[test]
+fn captures_parenthesized_call_and_member_callees() {
+    let source = "(foo)();(a).b();";
+    assert_eq!(
+        forms(source),
+        vec![("foo".to_owned(), false, 0), ("a.b".to_owned(), false, 8)]
+    );
+}

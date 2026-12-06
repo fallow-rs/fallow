@@ -1178,11 +1178,16 @@ pub(crate) struct ModuleInfoExtractor {
     /// `CallTarget::Import` points into `imports`.
     function_contracts: fallow_types::extract::FunctionContractFacts,
     opaque_loads: semantic_calls::OpaqueLoadState,
-    /// Index into `callee_uses` of the entry for each callee path and form.
-    /// The second key element is the `is_new` form. Working state only: not
-    /// persisted and not merged across SFC script blocks, so each block has
-    /// its own entries.
-    callee_use_index: FxHashMap<(String, bool), usize>,
+    /// Indices into `callee_uses` for call and `new` forms respectively,
+    /// keyed by path string so lookups borrow `&str` without allocating.
+    /// Working state only: not persisted and not merged across SFC script
+    /// blocks, so each block has its own entries.
+    callee_call_index: FxHashMap<String, usize>,
+    callee_new_index: FxHashMap<String, usize>,
+    /// Incremental presence flags for Node runtime imports and requires,
+    /// synced as `imports` and `require_calls` grow so call-expression hooks
+    /// skip linear scans on files without matching bindings.
+    node_runtime_cache: visit_impl::NodeRuntimeBindingCache,
     /// `"use client"` / `"use server"` directive strings written as expression
     /// statements in `program.body` (misplaced, NOT in the leading
     /// prologue), so the RSC bundler silently ignores them. Captured by

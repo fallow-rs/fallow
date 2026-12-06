@@ -126,3 +126,65 @@ pub(super) fn imported_call_reference_spans(
     }
     spans
 }
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct BindingReferenceFlags {
+    pub(super) found: bool,
+    pub(super) has_references: bool,
+    pub(super) has_type_references: bool,
+    pub(super) has_value_references: bool,
+}
+
+/// Aggregate references for every wanted import or require binding name in one
+/// pass over `scoping.symbol_ids()`, including namespace and ambient-module
+/// scopes. Duplicate spellings fail closed: any live binding keeps the shared
+/// edge classified instead of declaring it unused.
+pub(super) fn collect_binding_reference_usage<'a>(
+    scoping: &oxc_semantic::Scoping,
+    imports: &'a [ImportInfo],
+    require_namespace_bindings: &'a [String],
+) -> rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> {
+    let mut usage: rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> =
+        rustc_hash::FxHashMap::default();
+    for import in imports {
+        if !import.local_name.is_empty() {
+            usage.entry(import.local_name.as_str()).or_default();
+        }
+    }
+    for local_name in require_namespace_bindings {
+        if !local_name.is_empty() {
+            usage.entry(local_name.as_str()).or_default();
+        }
+    }
+    if usage.is_empty() {
+        return usage;
+    }
+    for symbol_id in scoping.symbol_ids() {
+        let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
+            continue;
+        };
+        flags.found = true;
+        for reference in scoping.get_resolved_references(symbol_id) {
+            flags.has_references = true;
+            flags.has_type_references |= reference.is_type();
+            flags.has_value_references |= reference.is_value();
+        }
+    }
+    let unresolved = scoping.root_unresolved_references();
+    if !unresolved.is_empty() {
+        for (name, flags) in &mut usage {
+            if !flags.found {
+                continue;
+            }
+            if let Some(reference_ids) = unresolved.get(*name) {
+                for reference_id in reference_ids {
+                    let reference = scoping.get_reference(*reference_id);
+                    flags.has_references = true;
+                    flags.has_type_references |= reference.is_type();
+                    flags.has_value_references |= reference.is_value();
+                }
+            }
+        }
+    }
+    usage
+}

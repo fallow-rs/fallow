@@ -69,6 +69,9 @@ impl ModuleInfoExtractor {
     }
 
     fn finalize_import_load_kinds(&mut self) {
+        if self.import_load_kind_marks.is_empty() {
+            return;
+        }
         let mut marks = std::mem::take(&mut self.import_load_kind_marks);
         marks.sort_unstable_by_key(|(span, kind)| (span.start, *kind));
         marks.dedup_by_key(|(span, _)| span.start);
