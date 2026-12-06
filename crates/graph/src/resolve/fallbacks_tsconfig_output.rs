@@ -2,14 +2,15 @@
 //! `outDir` of the tsconfig files of the package that owns the path, or with
 //! a sibling source file of the same stem.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use fallow_config::TsconfigOutputResolution;
 use fallow_types::discover::FileId;
 
 use super::{
-    PackageManifestInfo, ResolveContext, ResolveResult, SOURCE_EXTS, lookup_internal_file_id,
-    nearest_package_manifest, normalize_path_lexically, resolve_package_map_target,
+    OUTPUT_DIRS, PackageManifestInfo, ResolveContext, ResolveResult, SOURCE_EXTS,
+    lookup_internal_file_id, nearest_package_manifest, normalize_path_lexically,
+    output_source_stem, pnpm_workspace_direct_path, resolve_package_map_target,
     safe_relative_package_source_path, try_pnpm_workspace_fallback, try_source_fallback,
     try_source_subpath,
 };
@@ -46,13 +47,18 @@ fn try_relative_tsconfig_output_fallback(
 
 /// Map a canonical resolved path outside the file set to a source file: the
 /// generic output-directory mapping first, then the pnpm workspace store, then
-/// the tsconfig output mapping of the owning workspace package.
+/// the tsconfig or Svelte-package output mapping of the owning workspace
+/// package.
 pub(in crate::resolve) fn try_canonical_source_fallbacks(
     ctx: &ResolveContext<'_>,
     canonical: &Path,
 ) -> Option<FileId> {
     try_source_fallback(canonical, ctx.path_to_id)
         .or_else(|| try_pnpm_workspace_fallback(canonical, ctx.path_to_id, ctx.workspace_roots))
+        .or_else(|| {
+            let direct = pnpm_workspace_direct_path(canonical, ctx.workspace_roots)?;
+            try_workspace_output_source(ctx, &direct)
+        })
         .or_else(|| try_workspace_output_source(ctx, canonical))
 }
 
@@ -67,6 +73,152 @@ fn try_workspace_output_source(ctx: &ResolveContext<'_>, canonical: &Path) -> Op
         return None;
     }
     try_tsconfig_output_source(ctx, canonical)
+        .or_else(|| try_svelte_package_output_source(ctx, canonical))
+}
+
+/// Map a build output path of a `svelte-package` library to its source file
+/// inside the package's lib directory (`kit.files.lib` from `svelte.config.*`
+/// via the package's `$lib` alias, or `src/lib` by default).
+pub(in crate::resolve) fn try_svelte_package_output_source(
+    ctx: &ResolveContext<'_>,
+    output_path: &Path,
+) -> Option<FileId> {
+    let manifest = nearest_package_manifest(ctx.package_manifests, output_path)?;
+    try_svelte_package_output_source_for_manifest(ctx, manifest, output_path)
+}
+
+/// Map a build output path owned by `manifest` to its source file under the
+/// package's Svelte lib directory (`kit.files.lib`, or `src/lib` by default).
+pub(in crate::resolve) fn try_svelte_package_output_source_for_manifest(
+    ctx: &ResolveContext<'_>,
+    manifest: &PackageManifestInfo,
+    output_path: &Path,
+) -> Option<FileId> {
+    let rel_lib_dir = svelte_package_lib_dir(ctx, manifest)?;
+    let relative = [manifest.root.as_path(), manifest.canonical_root.as_path()]
+        .into_iter()
+        .find_map(|root| output_path.strip_prefix(root).ok())?;
+
+    // `svelte-package` copies the lib folder into one output folder at the
+    // package root, so only the first component is the output folder. A
+    // deeper folder named `build` or `out` is part of the lib layout.
+    let mut components = relative.components();
+    let is_output_dir = matches!(
+        components.next(),
+        Some(Component::Normal(name)) if name.to_str().is_some_and(|name| OUTPUT_DIRS.contains(&name))
+    );
+    if !is_output_dir {
+        return None;
+    }
+    let suffix = components.as_path();
+    let file_name = suffix.file_name()?.to_str()?;
+    let stem = output_source_stem(file_name);
+    // `svelte-package` copies a component verbatim and emits
+    // `Button.svelte.d.ts` for it, so both names point at `Button.svelte`.
+    let component_name = file_name
+        .strip_suffix(".d.ts")
+        .filter(|name| name.ends_with(".svelte"))
+        .or_else(|| file_name.ends_with(".svelte").then_some(file_name));
+
+    for base in [&manifest.root, &manifest.canonical_root] {
+        let lib_root = base.join(&rel_lib_dir);
+        let source_dir = match suffix.parent() {
+            Some(parent) => lib_root.join(parent),
+            None => lib_root,
+        };
+
+        if let Some(component_name) = component_name
+            && let Some(file_id) = lookup_internal_file_id(ctx, &source_dir.join(component_name))
+        {
+            return Some(file_id);
+        }
+
+        for ext in SOURCE_EXTS {
+            let candidate = source_dir.join(format!("{stem}.{ext}"));
+            if let Some(file_id) = lookup_internal_file_id(ctx, &candidate) {
+                return Some(file_id);
+            }
+        }
+
+        // Preserve verbatim emitted assets copied from the lib folder, such as
+        // `.svelte` components and hand-written `.d.ts` files.
+        if let Some(file_id) = lookup_internal_file_id(ctx, &source_dir.join(file_name)) {
+            return Some(file_id);
+        }
+
+        for ext in SOURCE_EXTS {
+            let candidate = source_dir.join(stem).join(format!("index.{ext}"));
+            if let Some(file_id) = lookup_internal_file_id(ctx, &candidate) {
+                return Some(file_id);
+            }
+        }
+    }
+
+    None
+}
+
+/// Package-relative Svelte lib folder for `manifest`: `kit.files.lib` from the
+/// package's `$lib` alias when configured, or `src/lib` by default for a
+/// `svelte-package` library. Returns `None` for a package that is not a
+/// `svelte-package` library, also when it is a `SvelteKit` app with a `$lib`
+/// alias: the build output of an app is not a copy of its lib folder.
+fn svelte_package_lib_dir(
+    ctx: &ResolveContext<'_>,
+    manifest: &PackageManifestInfo,
+) -> Option<PathBuf> {
+    if !manifest.package_json.is_svelte_package() {
+        return None;
+    }
+    Some(svelte_lib_dir_from_aliases(ctx, manifest).unwrap_or_else(|| PathBuf::from("src/lib")))
+}
+
+fn svelte_lib_dir_from_aliases(
+    ctx: &ResolveContext<'_>,
+    manifest: &PackageManifestInfo,
+) -> Option<PathBuf> {
+    for prefix in ["$lib/", "$lib"] {
+        if let Some(alias) = ctx.scoped_path_aliases.iter().find(|alias| {
+            alias.prefix == prefix && scope_matches_manifest(ctx, &alias.scope, manifest)
+        }) {
+            let relative = Path::new(&alias.replacement)
+                .strip_prefix(&alias.scope)
+                .ok()
+                .and_then(Path::to_str)
+                .and_then(safe_relative_package_source_path)?;
+            return Some(relative.to_path_buf());
+        }
+    }
+
+    let is_root_manifest = [manifest.root.as_path(), manifest.canonical_root.as_path()]
+        .contains(&ctx.root)
+        || ctx
+            .canonicalize_cache
+            .get(ctx.root)
+            .is_some_and(|canonical_root| canonical_root == manifest.canonical_root);
+    if is_root_manifest {
+        for prefix in ["$lib/", "$lib"] {
+            if let Some((_, replacement)) = ctx.path_aliases.iter().find(|(p, _)| p == prefix) {
+                let relative = safe_relative_package_source_path(replacement)?;
+                return Some(relative.to_path_buf());
+            }
+        }
+    }
+
+    None
+}
+
+fn scope_matches_manifest(
+    ctx: &ResolveContext<'_>,
+    scope: &str,
+    manifest: &PackageManifestInfo,
+) -> bool {
+    let scope_root = ctx.root.join(scope);
+    scope_root == manifest.root
+        || scope_root == manifest.canonical_root
+        || ctx
+            .canonicalize_cache
+            .get(&scope_root)
+            .is_some_and(|canonical| canonical == manifest.canonical_root)
 }
 
 /// Map a build output path of a project package to its source file with the
@@ -123,6 +275,7 @@ fn try_output_subpath_source(
         let package_json = &manifest.package_json;
         return [
             &package_json.main,
+            &package_json.svelte,
             &package_json.types,
             &package_json.typings,
         ]
@@ -235,6 +388,359 @@ mod tests {
             |ctx, manifest, _| {
                 assert_eq!(
                     resolve_package_map_target(ctx, manifest, "./index.js", None),
+                    None
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_dist_target_maps_to_src_lib_by_default() {
+        let root = PathBuf::from("/project/packages/ui");
+        let index_src = root.join("src/lib/index.ts");
+        let button_svelte = root.join("src/lib/components/Button.svelte");
+        let package_json = fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            exports: Some(serde_json::json!({
+                ".": {
+                    "types": "./dist/index.d.ts",
+                    "svelte": "./dist/index.js"
+                },
+                "./Button.svelte": {
+                    "svelte": "./dist/components/Button.svelte"
+                }
+            })),
+            ..Default::default()
+        };
+
+        with_package_map_ctx(
+            root.clone(),
+            Some("@acme/ui"),
+            package_json,
+            &[(index_src, FileId(11)), (button_svelte, FileId(12))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/index.d.ts", None),
+                    Some(FileId(11))
+                );
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/index.js", None),
+                    Some(FileId(11))
+                );
+                assert_eq!(
+                    resolve_package_map_target(
+                        ctx,
+                        manifest,
+                        "./dist/components/Button.svelte",
+                        None,
+                    ),
+                    Some(FileId(12))
+                );
+                assert_eq!(
+                    super::try_canonical_source_fallbacks(ctx, &root.join("dist/index.js")),
+                    Some(FileId(11))
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn non_svelte_package_dist_target_does_not_map_to_src_lib() {
+        let root = PathBuf::from("/project/packages/plain");
+        let lib_index = root.join("src/lib/index.ts");
+        let package_json = fallow_config::PackageJson {
+            name: Some("@acme/plain".to_string()),
+            exports: Some(serde_json::json!({
+                ".": {
+                    "import": "./dist/index.js"
+                }
+            })),
+            ..Default::default()
+        };
+
+        with_package_map_ctx(
+            root.clone(),
+            Some("@acme/plain"),
+            package_json,
+            &[(lib_index, FileId(21))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/index.js", None),
+                    None
+                );
+                assert_eq!(
+                    super::try_canonical_source_fallbacks(ctx, &root.join("dist/index.js")),
+                    None
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_prefers_src_over_src_lib_when_both_exist() {
+        let root = PathBuf::from("/project/packages/ui");
+        let src_index = root.join("src/index.ts");
+        let lib_index = root.join("src/lib/index.ts");
+        let package_json = fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            exports: Some(serde_json::json!({
+                ".": {
+                    "types": "./dist/index.d.ts",
+                    "svelte": "./dist/index.js"
+                }
+            })),
+            ..Default::default()
+        };
+
+        with_package_map_ctx(
+            root,
+            Some("@acme/ui"),
+            package_json,
+            &[(src_index, FileId(31)), (lib_index, FileId(32))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/index.js", None),
+                    Some(FileId(31))
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_top_level_svelte_field_and_svelte_only_exports_resolve() {
+        let root = PathBuf::from("/project/packages/ui");
+        let index_src = root.join("src/lib/index.ts");
+        let button_src = root.join("src/lib/Button.svelte");
+
+        let top_level_pkg = fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            svelte: Some("./dist/index.js".to_string()),
+            ..Default::default()
+        };
+        with_package_map_ctx(
+            root.clone(),
+            Some("@acme/ui"),
+            top_level_pkg,
+            &[(index_src.clone(), FileId(41))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    super::try_package_source_or_output(ctx, manifest, ""),
+                    Some(FileId(41))
+                );
+            },
+        );
+
+        let exports_only_svelte = fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            exports: Some(serde_json::json!({
+                ".": { "svelte": "./dist/index.js" },
+                "./Button.svelte": { "svelte": "./dist/Button.svelte" }
+            })),
+            ..Default::default()
+        };
+        with_package_map_ctx(
+            root,
+            Some("@acme/ui"),
+            exports_only_svelte,
+            &[(index_src, FileId(41)), (button_src, FileId(42))],
+            |ctx, _, _| {
+                assert!(matches!(
+                    super::super::try_workspace_package_fallback(ctx, "@acme/ui", false),
+                    Some(super::ResolveResult::InternalPackageModule {
+                        file_id: FileId(41),
+                        ..
+                    })
+                ));
+                assert!(matches!(
+                    super::super::try_workspace_package_fallback(
+                        ctx,
+                        "@acme/ui/Button.svelte",
+                        false,
+                    ),
+                    Some(super::ResolveResult::InternalPackageModule {
+                        file_id: FileId(42),
+                        ..
+                    })
+                ));
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_uses_scoped_dollar_lib_alias_and_pnpm_store_path() {
+        let project_root = PathBuf::from("/project");
+        let ws_root = project_root.join("packages/ui");
+        let custom_index = ws_root.join("src/components/index.ts");
+        let package_json = fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            exports: Some(serde_json::json!({
+                ".": {
+                    "types": "./dist/index.d.ts",
+                    "svelte": "./dist/index.js"
+                }
+            })),
+            ..Default::default()
+        };
+
+        let manifest = super::PackageManifestInfo {
+            root: ws_root.clone(),
+            canonical_root: ws_root.clone(),
+            name: Some("@acme/ui".to_string()),
+            package_json,
+            deno_import_map: Vec::new(),
+        };
+        let manifests = super::super::PackageManifests::new(vec![manifest]);
+        let mut path_to_id = rustc_hash::FxHashMap::default();
+        path_to_id.insert(custom_index.as_path(), FileId(51));
+        let mut workspace_roots = rustc_hash::FxHashMap::default();
+        workspace_roots.insert("@acme/ui", ws_root.as_path());
+        let scoped_aliases = vec![crate::resolve::ScopedPathAlias {
+            scope: "packages/ui".to_string(),
+            prefix: "$lib/".to_string(),
+            replacement: "packages/ui/src/components".to_string(),
+        }];
+        let condition_names = crate::resolve::react_native::build_condition_names(&[], &[]);
+        let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());
+        let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
+        let tsconfig_warned = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
+        let tsconfig_cache = crate::resolve::types::TsconfigCache::default();
+        let canonicalize_cache = crate::resolve::types::CanonicalizeCache::default();
+        let ctx = super::ResolveContext {
+            resolver: &resolver,
+            script_resolver: &script_resolver,
+            style_resolver: &resolver,
+            extensions: &[],
+            path_to_id: &path_to_id,
+            raw_path_to_id: &path_to_id,
+            workspace_roots: &workspace_roots,
+            package_manifests: &manifests,
+            has_deno_import_maps: false,
+            condition_names: &condition_names,
+            path_aliases: &[],
+            scoped_path_aliases: &scoped_aliases,
+            scss_include_paths: &[],
+            static_dir_mappings: &[],
+            framework_static_dir_mappings: &[],
+            root: &project_root,
+            canonical_fallback: None,
+            tsconfig_warned: &tsconfig_warned,
+            tsconfig_cache: &tsconfig_cache,
+            canonicalize_cache: &canonicalize_cache,
+        };
+
+        assert_eq!(
+            resolve_package_map_target(&ctx, &manifests[0], "./dist/index.js", None),
+            Some(FileId(51))
+        );
+        let pnpm_path = project_root
+            .join("node_modules/.pnpm/@acme+ui@1.0.0/node_modules/@acme/ui/dist/index.js");
+        assert_eq!(
+            super::try_canonical_source_fallbacks(&ctx, &pnpm_path),
+            Some(FileId(51))
+        );
+    }
+
+    fn svelte_ui_package(exports: serde_json::Value) -> fallow_config::PackageJson {
+        fallow_config::PackageJson {
+            name: Some("@acme/ui".to_string()),
+            exports: Some(exports),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_keeps_lib_subfolder_named_like_an_output_dir() {
+        let root = PathBuf::from("/project/packages/ui");
+        let nested = root.join("src/lib/build/Card.ts");
+        let top = root.join("src/lib/Card.ts");
+        let deep = root.join("src/lib/utils/out/x.ts");
+        let package_json = svelte_ui_package(serde_json::json!({
+            ".": { "svelte": "./dist/index.js" }
+        }));
+
+        with_package_map_ctx(
+            root,
+            Some("@acme/ui"),
+            package_json,
+            &[(nested, FileId(61)), (top, FileId(62)), (deep, FileId(63))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/build/Card.js", None),
+                    Some(FileId(61))
+                );
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/utils/out/x.js", None),
+                    Some(FileId(63))
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn svelte_package_component_target_prefers_the_component_over_a_same_stem_module() {
+        let root = PathBuf::from("/project/packages/ui");
+        let module = root.join("src/lib/Button.ts");
+        let component = root.join("src/lib/Button.svelte");
+        let package_json = svelte_ui_package(serde_json::json!({
+            ".": { "svelte": "./dist/index.js" },
+            "./Button.svelte": {
+                "types": "./dist/Button.svelte.d.ts",
+                "svelte": "./dist/Button.svelte"
+            }
+        }));
+
+        with_package_map_ctx(
+            root,
+            Some("@acme/ui"),
+            package_json,
+            &[(module, FileId(71)), (component, FileId(72))],
+            |ctx, manifest, _| {
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/Button.svelte", None),
+                    Some(FileId(72))
+                );
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/Button.svelte.d.ts", None),
+                    Some(FileId(72))
+                );
+                assert_eq!(
+                    resolve_package_map_target(ctx, manifest, "./dist/Button.js", None),
+                    Some(FileId(71))
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn sveltekit_app_build_output_does_not_map_to_src_lib() {
+        let root = PathBuf::from("/project/app");
+        let handler = root.join("src/lib/handler.ts");
+        let package_json = fallow_config::PackageJson {
+            name: Some("app".to_string()),
+            ..Default::default()
+        };
+        let aliases = [
+            ("$lib/".to_string(), "src/lib".to_string()),
+            ("$lib".to_string(), "src/lib".to_string()),
+        ];
+
+        super::super::tests::with_package_map_ctx_aliases(
+            root.clone(),
+            Some("app"),
+            package_json,
+            &[(handler, FileId(81))],
+            &aliases,
+            |ctx, _, _| {
+                assert_eq!(
+                    super::try_canonical_source_fallbacks(ctx, &root.join("build/handler.js")),
                     None
                 );
             },

@@ -7,6 +7,10 @@ use serde::{
 
 use super::pnpm_catalog::PnpmCatalogData;
 
+#[path = "package_json_exports.rs"]
+mod exports;
+use exports::extract_exports_subdirectories;
+
 /// Type alias for standard `HashMap` used in serde-deserialized structs.
 /// `rustc-hash` v2 does not have a `serde` feature, so fields deserialized
 /// from JSON must use `std::collections::HashMap`.
@@ -296,6 +300,10 @@ pub struct PackageJson {
     /// packages (Parcel convention).
     #[serde(default)]
     pub source: Option<String>,
+    /// The `svelte` field: Svelte library entry point (commonly pointing into
+    /// `dist/` for `svelte-package` libraries).
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub svelte: Option<String>,
     /// The `files` field: publish allowlist patterns. Non-array values become
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]
@@ -858,32 +866,6 @@ fn is_plain_dir_name(name: &str) -> bool {
 /// True when a `/` or `\\` separated path has a `..` segment.
 fn has_dot_dot_segment(path: &str) -> bool {
     path.split(['/', '\\']).any(|segment| segment == "..")
-}
-
-fn extract_exports_subdirectories(exports: &serde_json::Value) -> Vec<String> {
-    let Some(map) = exports.as_object() else {
-        return Vec::new();
-    };
-
-    let skip_dirs = ["dist", "build", "out", "esm", "cjs", "lib", "node_modules"];
-    let mut dirs = rustc_hash::FxHashSet::default();
-
-    for key in map.keys().filter(|key| !has_dot_dot_segment(key)) {
-        // A subpath key starts with `./`. The first segment must be one plain
-        // directory name: no `\`, no `:`, and not empty.
-        let Some(stripped) = key.strip_prefix("./") else {
-            continue;
-        };
-        if let Some(first_segment) = stripped.split('/').next()
-            && is_plain_dir_name(first_segment)
-            && first_segment != "package.json"
-            && !skip_dirs.contains(&first_segment)
-        {
-            dirs.insert(first_segment.to_owned());
-        }
-    }
-
-    dirs.into_iter().collect()
 }
 
 /// Recursively extract file paths from package.json exports field.
