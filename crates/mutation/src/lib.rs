@@ -38,9 +38,7 @@ pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
 pub use operator::Operator;
 pub use outline::MEMBER_CALL;
-pub use reach::{
-    Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_function, probe_key,
-};
+pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
 
 /// The language of a source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -559,7 +557,7 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
 
     struct Finder {
         found: Option<String>,
-        probe_names: [String; 3],
+        probe_names: [String; 2],
     }
     impl<'a> Visit<'a> for Finder {
         fn visit_binding_identifier(&mut self, it: &oxc_ast::ast::BindingIdentifier<'a>) {
@@ -576,11 +574,7 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
     }
 
     let probe_names = probe.map_or_else(Default::default, |key| {
-        [
-            reach::probe_function(key),
-            reach::probe_slots(key),
-            reach::MOVED_PROBE_FUNCTION.to_owned(),
-        ]
+        [PROBE_FUNCTION.to_owned(), reach::probe_slots(key)]
     });
     let mut finder = Finder {
         found: None,

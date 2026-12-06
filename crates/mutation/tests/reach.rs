@@ -6,8 +6,7 @@ mod common;
 
 use common::{assert_valid, run_node};
 use fallow_mutation::{
-    MutationOptions, Operator, Outline, SourceKind, instrument_with_probes, outline,
-    probe_function, probe_key,
+    MutationOptions, Operator, Outline, SourceKind, instrument_with_probes, outline, probe_key,
 };
 
 const PATH: &str = "src/fixture.ts";
@@ -123,18 +122,15 @@ fn each_outer_function_gets_one_probe_and_the_module_one() {
     assert_eq!(outline.bodies.len(), 3);
     for ordinal in ["m", "0", "1", "2"] {
         let call = if ordinal == "m" {
-            format!("__fallow_m_r(\"{}\");", probe(ordinal))
+            format!("m.r(\"{}\")", probe(ordinal))
         } else {
-            format!("{}({ordinal})", probe_function(&probe_key(PATH)))
+            format!("__fallow_m_r({ordinal}, \"{}\")", probe_key(PATH))
         };
         assert_eq!(code.matches(&call).count(), 1, "{ordinal}\n{code}");
     }
     // The directive stays the first statement of the body.
     assert!(
-        code.contains(&format!(
-            "{{ \"use strict\";typeof {}",
-            probe_function(&probe_key(PATH))
-        )),
+        code.contains("{ \"use strict\";typeof __fallow_m_r"),
         "{code}"
     );
 }
@@ -228,6 +224,29 @@ fn a_body_that_another_module_evaluates_keeps_its_probe() {
 }
 
 #[test]
+fn two_classic_scripts_in_one_scope_keep_the_probes_of_each() {
+    let script = |path: &str, name: &str| {
+        let (result, _) = instrument_with_probes(
+            &format!("function {name}(x) {{ return x + 1; }}\n"),
+            path,
+            SourceKind::Js,
+            &no_mutants(),
+        )
+        .expect("instrument");
+        result.code
+    };
+    let a = script("src/a.js", "a");
+    let b = script("src/b.js", "b");
+    let Some(lines) = entered(&format!("{a}\n{b}\nconsole.log(a(1) + b(1));")) else {
+        return;
+    };
+    for path in ["src/a.js", "src/b.js"] {
+        let id = format!("probe r{}.0", probe_key(path));
+        assert!(lines.contains(&id), "{id}: {lines:?}");
+    }
+}
+
+#[test]
 fn arrow_source_keeps_the_returned_call_visible() {
     let source = r"const getCount = value => ({ count: value });
 const handler = value => getCount(value);
@@ -258,7 +277,7 @@ fn probes_and_mutants_share_one_text() {
         let (plain, _) = probed(source, SourceKind::Js, &no_mutants());
         assert!(code.contains("__fallow_m_a("), "{source}");
         for text in [&code, &plain] {
-            let calls = text.matches("typeof __fallow_m_r_").count();
+            let calls = text.matches("typeof __fallow_m_r ").count();
             assert!(calls >= 1, "{text}");
         }
     }
@@ -306,11 +325,7 @@ fn a_mutant_keeps_its_id_with_probes() {
 #[test]
 fn a_source_with_the_probe_name_is_refused() {
     let key = probe_key(PATH);
-    for name in [
-        format!("__fallow_m_r_{key}"),
-        format!("__fallow_m_s_{key}"),
-        "__fallow_m_r".to_owned(),
-    ] {
+    for name in ["__fallow_m_r".to_owned(), format!("__fallow_m_s_{key}")] {
         let error = instrument_with_probes(
             &format!("const {name} = 1;\n"),
             PATH,
@@ -385,7 +400,7 @@ fn check_corpus_file(path: &std::path::Path, kind: SourceKind) -> Option<bool> {
         assert_eq!(plain, Ok(false), "{}", path.display());
         return Some(false);
     }
-    let probes = result.code.matches("typeof __fallow_m_r_").count();
+    let probes = result.code.matches("typeof __fallow_m_r ").count();
     assert_eq!(probes, outline.bodies.len(), "{}", path.display());
     Some(true)
 }
