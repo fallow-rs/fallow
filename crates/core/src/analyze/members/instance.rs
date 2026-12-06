@@ -2,33 +2,30 @@ use super::*;
 
 pub(super) fn build_instance_export_targets(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
 ) -> FxHashMap<ExportKey, Vec<ExportKey>> {
     let mut targets_by_instance: FxHashMap<ExportKey, Vec<ExportKey>> = FxHashMap::default();
 
-    for resolved in resolved_modules {
+    for &(resolved, access) in &indexes.facts.instance_export_bindings {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        for access in instance_export_bindings(resolved) {
-            let Some(target_keys) = local_to_export_keys.get(access.target_name.as_str()) else {
-                continue;
-            };
+        let Some(target_keys) = local_to_export_keys.get(access.target_name.as_str()) else {
+            continue;
+        };
 
-            let instance_key = ExportKey::new(resolved.file_id, access.export_name.clone());
-            let instance_targets = targets_by_instance.entry(instance_key).or_default();
-            for target_key in target_keys {
-                for key in export_key_with_origins(graph, target_key) {
-                    // `export const sm = Cls.getInstance()` holds an instance
-                    // only when the static method returns one.
-                    if access
-                        .factory_method
-                        .as_deref()
-                        .is_some_and(|method| !export_has_instance_factory(indexes, &key, method))
-                    {
-                        continue;
-                    }
-                    push_export_key(instance_targets, key);
+        let instance_key = ExportKey::new(resolved.file_id, access.export_name.clone());
+        let instance_targets = targets_by_instance.entry(instance_key).or_default();
+        for target_key in target_keys {
+            for key in export_key_with_origins(graph, target_key) {
+                // `export const sm = Cls.getInstance()` holds an instance
+                // only when the static method returns one.
+                if access
+                    .factory_method
+                    .as_deref()
+                    .is_some_and(|method| !export_has_instance_factory(indexes, &key, method))
+                {
+                    continue;
                 }
+                push_export_key(instance_targets, key);
             }
         }
     }
@@ -45,29 +42,25 @@ pub(super) fn propagate_accesses_through_instance_exports(
         return;
     }
 
-    let accessed_snapshot: Vec<(ExportKey, Vec<String>)> = accessed_members
-        .iter()
-        .map(|(key, members)| (key.clone(), members.iter().cloned().collect()))
-        .collect();
-    for (instance_key, members) in accessed_snapshot {
-        let Some(target_keys) = instance_targets.get(&instance_key) else {
-            continue;
-        };
-        for target_key in target_keys {
-            accessed_members
-                .entry(target_key.clone())
-                .or_default()
-                .extend(members.iter().cloned());
+    let mut accessed_additions: Vec<(ExportKey, Vec<String>)> = Vec::new();
+    let mut whole_additions: Vec<ExportKey> = Vec::new();
+    for (instance_key, target_keys) in instance_targets {
+        if let Some(members) = accessed_members.get(instance_key) {
+            for target_key in target_keys {
+                accessed_additions.push((target_key.clone(), members.iter().cloned().collect()));
+            }
+        }
+        if whole_object_used_exports.contains(instance_key) {
+            whole_additions.extend(target_keys.iter().cloned());
         }
     }
-
-    let whole_snapshot: Vec<ExportKey> = whole_object_used_exports.iter().cloned().collect();
-    for instance_key in whole_snapshot {
-        let Some(target_keys) = instance_targets.get(&instance_key) else {
-            continue;
-        };
-        whole_object_used_exports.extend(target_keys.iter().cloned());
+    for (target_key, members) in accessed_additions {
+        accessed_members
+            .entry(target_key)
+            .or_default()
+            .extend(members);
     }
+    whole_object_used_exports.extend(whole_additions);
 }
 
 pub(super) type TypedInstanceTargets = FxHashMap<ExportKey, FxHashMap<String, Vec<ExportKey>>>;
@@ -401,18 +394,13 @@ fn resolve_typed_instance_chain_targets(
     local_to_export_keys: &FxHashMap<&str, Vec<ExportKey>>,
     object_name: &str,
 ) -> Vec<ExportKey> {
-    let mut segments = object_name.split('.');
-    let Some(root_local) = segments.next() else {
+    let Some((root_local, rest)) = object_name.split_once('.') else {
         return Vec::new();
     };
-    let path_segments: Vec<&str> = segments.collect();
-    if path_segments.is_empty() {
+    let Some(root_keys) = local_to_export_keys.get(root_local) else {
         return Vec::new();
-    }
-    let root_keys = match local_to_export_keys.get(root_local) {
-        Some(keys) => keys.as_slice(),
-        None => return Vec::new(),
     };
+    let path_segments: Vec<&str> = rest.split('.').collect();
 
     let mut targets = Vec::new();
     for root_key in root_keys {
@@ -473,106 +461,101 @@ pub(super) fn propagate_accesses_through_typed_instance_bindings(
     if typed_instance_targets.is_empty() {
         return;
     }
+    let mut chain_cache: FxHashMap<&str, Vec<ExportKey>> = FxHashMap::default();
     for resolved in resolved_modules {
+        if resolved.member_accesses.is_empty() && resolved.whole_object_uses.is_empty() {
+            continue;
+        }
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        propagate_typed_member_accesses(
-            graph,
-            resolved,
-            &typed_instance_targets,
-            local_to_export_keys,
-            indexes,
-            accessed_members,
-        );
-        propagate_typed_whole_object_uses(
-            graph,
-            resolved,
-            &typed_instance_targets,
-            local_to_export_keys,
-            indexes,
-            whole_object_used_exports,
-        );
+        chain_cache.clear();
+        for access in resolved
+            .member_accesses
+            .iter()
+            .filter(|access| !access.object.starts_with("this."))
+        {
+            if !access.object.contains('.') {
+                continue;
+            }
+            let targets = chain_cache
+                .entry(access.object.as_str())
+                .or_insert_with(|| {
+                    resolve_typed_instance_chain_targets(
+                        graph,
+                        &typed_instance_targets,
+                        local_to_export_keys,
+                        &access.object,
+                    )
+                });
+            for target_key in targets.iter() {
+                accessed_members
+                    .entry(target_key.clone())
+                    .or_default()
+                    .insert(access.member.clone());
+            }
+        }
+        for object_name in ordinary_whole_object_uses(&resolved.whole_object_uses)
+            .filter(|object| !object.starts_with("this.") && object.contains('.'))
+        {
+            let targets = chain_cache.entry(object_name).or_insert_with(|| {
+                resolve_typed_instance_chain_targets(
+                    graph,
+                    &typed_instance_targets,
+                    local_to_export_keys,
+                    object_name,
+                )
+            });
+            for target_key in targets.iter() {
+                whole_object_used_exports.insert(target_key.clone());
+            }
+        }
     }
-}
 
-/// Credit each ordinary member access in one module onto the typed-instance
-/// chain's target export keys.
-fn propagate_typed_member_accesses(
-    graph: &ModuleGraph,
-    resolved: &ResolvedModule,
-    typed_instance_targets: &FxHashMap<ExportKey, FxHashMap<String, Vec<ExportKey>>>,
-    local_to_export_keys: &FxHashMap<&str, Vec<ExportKey>>,
-    indexes: &MemberPassIndexes<'_>,
-    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
-) {
-    let facts = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    for access in facts
-        .ordinary_member_accesses()
-        .filter(|access| !access.object.starts_with("this."))
-    {
-        for target_key in resolve_typed_instance_chain_targets(
-            graph,
-            typed_instance_targets,
-            local_to_export_keys,
-            &access.object,
-        ) {
+    let mut class_this_cache: FxHashMap<(FileId, &str, &str), Vec<ExportKey>> =
+        FxHashMap::default();
+    for &(resolved, access) in &indexes.facts.class_this_member_accesses {
+        let targets = class_this_cache
+            .entry((
+                resolved.file_id,
+                access.class_local_name.as_str(),
+                access.object.as_str(),
+            ))
+            .or_insert_with(|| {
+                resolve_class_this_chain_targets(
+                    graph,
+                    &typed_instance_targets,
+                    indexes,
+                    resolved.file_id,
+                    &access.class_local_name,
+                    &access.object,
+                )
+            });
+        for target_key in targets.iter() {
             accessed_members
-                .entry(target_key)
+                .entry(target_key.clone())
                 .or_default()
                 .insert(access.member.clone());
         }
     }
 
-    for access in facts.class_this_member_accesses() {
-        for target_key in resolve_class_this_chain_targets(
-            graph,
-            typed_instance_targets,
-            indexes,
-            resolved.file_id,
-            &access.class_local_name,
-            &access.object,
-        ) {
-            accessed_members
-                .entry(target_key)
-                .or_default()
-                .insert(access.member.clone());
-        }
-    }
-}
-
-/// Mark each ordinary whole-object use in one module as whole-object-used on the
-/// typed-instance chain's target export keys.
-fn propagate_typed_whole_object_uses(
-    graph: &ModuleGraph,
-    resolved: &ResolvedModule,
-    typed_instance_targets: &FxHashMap<ExportKey, FxHashMap<String, Vec<ExportKey>>>,
-    local_to_export_keys: &FxHashMap<&str, Vec<ExportKey>>,
-    indexes: &MemberPassIndexes<'_>,
-    whole_object_used_exports: &mut FxHashSet<ExportKey>,
-) {
-    let facts = SemanticFactView::new(&resolved.semantic_facts, &resolved.member_accesses);
-    for object_name in ordinary_whole_object_uses(&resolved.whole_object_uses)
-        .filter(|object| !object.starts_with("this."))
-    {
-        for target_key in resolve_typed_instance_chain_targets(
-            graph,
-            typed_instance_targets,
-            local_to_export_keys,
-            object_name,
-        ) {
-            whole_object_used_exports.insert(target_key);
-        }
-    }
-
-    for use_fact in facts.class_this_whole_object_uses() {
-        for target_key in resolve_class_this_chain_targets(
-            graph,
-            typed_instance_targets,
-            indexes,
-            resolved.file_id,
-            &use_fact.class_local_name,
-            &use_fact.object,
-        ) {
-            whole_object_used_exports.insert(target_key);
+    for &(resolved, use_fact) in &indexes.facts.class_this_whole_object_uses {
+        let targets = class_this_cache
+            .entry((
+                resolved.file_id,
+                use_fact.class_local_name.as_str(),
+                use_fact.object.as_str(),
+            ))
+            .or_insert_with(|| {
+                resolve_class_this_chain_targets(
+                    graph,
+                    &typed_instance_targets,
+                    indexes,
+                    resolved.file_id,
+                    &use_fact.class_local_name,
+                    &use_fact.object,
+                )
+            });
+        for target_key in targets.iter() {
+            whole_object_used_exports.insert(target_key.clone());
         }
     }
 }

@@ -20,28 +20,26 @@ fn typed_property_declaring_sites<'a>(
     };
     let mut sites = Vec::new();
     for seed in seed_keys {
-        for origin in walk_re_export_origins(graph, seed.file_id, seed.export_name.as_str()) {
-            let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
-                continue;
-            };
-            // The origin export may be a same-file RENAME (`interface Foo
-            // {...}; export { Foo as Bar }`): `origin.export_name` lives in
-            // export-name space while `type_member_types.type_name` carries
-            // the DECLARED local name, so resolve the export's local name
-            // first (falling back to the export name when they coincide).
-            let declared_name = origin_module
-                .exports
-                .iter()
-                .find(|export| export.name.matches_str(origin.export_name.as_str()))
-                .and_then(|export| export.local_name.as_deref())
-                .unwrap_or(origin.export_name.as_str());
-            if module_declares_typed_properties(
-                origin_module,
-                class_heritage_by_file,
-                declared_name,
-            ) {
-                sites.push((*origin_module, declared_name.to_string()));
-            }
+        let Some(origin) = walk_re_export_origins(graph, seed.file_id, seed.export_name.as_str())
+        else {
+            continue;
+        };
+        let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
+            continue;
+        };
+        // The origin export may be a same-file RENAME (`interface Foo
+        // {...}; export { Foo as Bar }`): `origin.export_name` lives in
+        // export-name space while `type_member_types.type_name` carries
+        // the DECLARED local name, so resolve the export's local name
+        // first (falling back to the export name when they coincide).
+        let declared_name = origin_module
+            .exports
+            .iter()
+            .find(|export| export.name.matches_str(origin.export_name.as_str()))
+            .and_then(|export| export.local_name.as_deref())
+            .unwrap_or(origin.export_name.as_str());
+        if module_declares_typed_properties(origin_module, class_heritage_by_file, declared_name) {
+            sites.push((*origin_module, declared_name.to_string()));
         }
     }
     sites
@@ -151,27 +149,40 @@ fn typed_property_type(
 /// See issues #1785 and #1863.
 pub(super) fn propagate_typed_property_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
     interface_to_implementers: &FxHashMap<ExportKey, Vec<ExportKey>>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
+    if indexes.facts.typed_property_accesses.is_empty() {
+        return;
+    }
     // Phase 1: walk every fact's property path to its terminal
     // (declaring module, terminal type local name, member) triples.
+    // Memoize by (file, type_name, property_path) because one file often reads
+    // several members from the same typed property chain.
+    type TerminalPathCache<'a> = FxHashMap<(FileId, &'a str, &'a str), Vec<(FileId, String)>>;
     let mut terminals: FxHashSet<(FileId, String, String)> = FxHashSet::default();
-    for resolved in resolved_modules {
-        for fact in typed_property_member_accesses(resolved) {
-            for (file, name) in typed_property_terminals(
-                graph,
-                indexes,
-                class_heritage_by_file,
-                resolved,
-                &fact.type_name,
-                &fact.property_path,
-            ) {
-                terminals.insert((file, name, fact.member.clone()));
-            }
+    let mut path_cache: TerminalPathCache<'_> = FxHashMap::default();
+    for &(resolved, fact) in &indexes.facts.typed_property_accesses {
+        let resolved_terminals = path_cache
+            .entry((
+                resolved.file_id,
+                fact.type_name.as_str(),
+                fact.property_path.as_str(),
+            ))
+            .or_insert_with(|| {
+                typed_property_terminals(
+                    graph,
+                    indexes,
+                    class_heritage_by_file,
+                    resolved,
+                    &fact.type_name,
+                    &fact.property_path,
+                )
+            });
+        for (file, name) in resolved_terminals.iter() {
+            terminals.insert((*file, name.clone(), fact.member.clone()));
         }
     }
 
