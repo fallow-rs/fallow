@@ -1334,12 +1334,12 @@ fn collect_object_pattern_bindings(
 
 /// The root name of a test callee (`test` in `test.describe.only`). The walk
 /// gives `None` past `MAX_RECORDED_CHAIN_LINKS` links, so one call stays bounded.
-pub(super) fn playwright_test_callee_name(expr: &Expression<'_>) -> Option<String> {
+pub(super) fn playwright_test_callee_name<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
     let mut current = expr;
     for _ in 0..=MAX_RECORDED_CHAIN_LINKS {
         crate::cost::walk_step();
         match current {
-            Expression::Identifier(ident) => return Some(ident.name.to_string()),
+            Expression::Identifier(ident) => return Some(ident.name.as_str()),
             Expression::StaticMemberExpression(member) => current = &member.object,
             Expression::CallExpression(call) => current = &call.callee,
             _ => return None,

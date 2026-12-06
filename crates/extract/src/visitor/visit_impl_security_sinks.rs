@@ -1396,12 +1396,16 @@ impl ModuleInfoExtractor {
     /// frame: the `require` aliases and the code-exec aliases.
     pub(super) fn push_scoped_alias_frames(&mut self) {
         self.scoped_require_aliases.push(FxHashSet::default());
-        self.sink_aliases.scoped_bindings.push(FxHashMap::default());
+        if !self.skip_security {
+            self.sink_aliases.scoped_bindings.push(FxHashMap::default());
+        }
     }
 
     pub(super) fn pop_scoped_alias_frames(&mut self) {
         self.scoped_require_aliases.pop();
-        self.sink_aliases.scoped_bindings.pop();
+        if !self.skip_security {
+            self.sink_aliases.scoped_bindings.pop();
+        }
     }
 
     /// Open the scope of a `catch` clause that binds `names`.
@@ -1469,6 +1473,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sink_alias_bindings(&mut self, name: &str, init: &Expression<'_>) {
+        if self.skip_security {
+            return;
+        }
         let binding = self.sink_binding_of_value(name, init);
         if let Some(bindings) = self.declaration_sink_bindings(name) {
             set_sink_binding(bindings, name, binding);
@@ -1483,6 +1490,9 @@ impl ModuleInfoExtractor {
         pattern: &ObjectPattern<'_>,
         init: &Expression<'_>,
     ) {
+        if self.skip_security {
+            return;
+        }
         let module = self.node_binding_module_of_require(init).or_else(|| {
             let Expression::Identifier(ident) = unwrap_static_expr(init) else {
                 return None;
@@ -1512,6 +1522,9 @@ impl ModuleInfoExtractor {
     /// Record a named ES import of a Node.js built-in module
     /// (`import { runInContext as run } from "node:vm"`).
     pub(super) fn record_import_sink_binding(&mut self, source: &str, imported: &str, local: &str) {
+        if self.skip_security {
+            return;
+        }
         if let Some(module) = node_binding_module(source) {
             self.sink_aliases.bindings.insert(
                 local.to_string(),
@@ -1535,6 +1548,9 @@ impl ModuleInfoExtractor {
         local: &str,
         is_type_only: bool,
     ) {
+        if self.skip_security {
+            return;
+        }
         self.record_dompurify_import_binding(source, local, is_type_only);
         if is_type_only {
             return;
@@ -1555,7 +1571,7 @@ impl ModuleInfoExtractor {
     /// frame that declares the name, or at module scope for an undeclared
     /// name.
     pub(super) fn record_sink_assignment_binding(&mut self, name: &str, value: &Expression<'_>) {
-        if self.namespace_depth > 0 {
+        if self.skip_security || self.namespace_depth > 0 {
             return;
         }
         let binding = self.sink_binding_of_value(name, value);

@@ -420,6 +420,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sanitizer_binding(&mut self, name: &str, scope: Option<SanitizerScope>) {
+        if self.skip_security {
+            return;
+        }
         if self.is_module_scope() {
             self.module_sanitizer_bindings
                 .insert(name.to_string(), scope);
@@ -431,6 +434,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_literal_allowlist_binding(&mut self, name: &str, trusted: bool) {
+        if self.skip_security {
+            return;
+        }
         if self.is_module_scope() {
             self.module_literal_allowlist_bindings
                 .insert(name.to_string(), trusted);
@@ -461,6 +467,9 @@ impl ModuleInfoExtractor {
     ) {
         // A string `const` in any scope can also name a dynamic import.
         self.record_const_specifier(decl, declarator, init);
+        if self.skip_security {
+            return;
+        }
         if !self.is_module_scope() {
             self.record_local_const_value(decl, declarator, init);
             return;
@@ -509,6 +518,9 @@ impl ModuleInfoExtractor {
         member_name: &str,
         value: String,
     ) {
+        if self.skip_security {
+            return;
+        }
         self.module_static_sink_literals
             .entry(static_enum_member_key(enum_name, ""))
             .or_insert(StaticSinkValue::Known(SinkLiteralValue::Null));
@@ -672,6 +684,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_risky_regex_binding(&mut self, name: &str, pattern: Option<String>) {
+        if self.skip_security {
+            return;
+        }
         if self.is_module_scope() {
             self.module_risky_regex_bindings
                 .insert(name.to_string(), pattern);
@@ -698,6 +713,9 @@ impl ModuleInfoExtractor {
         name: &str,
         binding: Option<SecurityPathSinkBinding>,
     ) {
+        if self.skip_security {
+            return;
+        }
         if self.is_module_scope() {
             self.module_path_sink_bindings
                 .insert(name.to_string(), binding);
@@ -720,6 +738,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_path_relative_binding(&mut self, name: &str, target: Option<String>) {
+        if self.skip_security {
+            return;
+        }
         if self.is_module_scope() {
             self.module_path_relative_bindings
                 .insert(name.to_string(), target);
@@ -847,28 +868,35 @@ impl ModuleInfoExtractor {
                 map_value_scope.insert(id.name.to_string(), value);
             }
         }
-        let sanitizer_scope = scope
-            .iter()
-            .map(|name| (name.clone(), None))
-            .collect::<FxHashMap<_, _>>();
-        let allowlist_scope = scope
-            .iter()
-            .map(|name| (name.clone(), false))
-            .collect::<FxHashMap<_, _>>();
-        let risky_regex_scope = scope
-            .iter()
-            .map(|name| (name.clone(), None))
-            .collect::<FxHashMap<_, _>>();
-        let path_sink_scope = scope
-            .iter()
-            .map(|name| (name.clone(), None))
-            .collect::<FxHashMap<_, _>>();
-        let path_relative_scope = scope
-            .iter()
-            .map(|name| (name.clone(), None))
-            .collect::<FxHashMap<_, _>>();
+        if !self.skip_security {
+            let sanitizer_scope = scope
+                .iter()
+                .map(|name| (name.clone(), None))
+                .collect::<FxHashMap<_, _>>();
+            let allowlist_scope = scope
+                .iter()
+                .map(|name| (name.clone(), false))
+                .collect::<FxHashMap<_, _>>();
+            let risky_regex_scope = scope
+                .iter()
+                .map(|name| (name.clone(), None))
+                .collect::<FxHashMap<_, _>>();
+            let path_sink_scope = scope
+                .iter()
+                .map(|name| (name.clone(), None))
+                .collect::<FxHashMap<_, _>>();
+            let path_relative_scope = scope
+                .iter()
+                .map(|name| (name.clone(), None))
+                .collect::<FxHashMap<_, _>>();
+            self.constant_bindings.push_frame();
+            self.sanitizer_binding_stack.push(sanitizer_scope);
+            self.literal_allowlist_binding_stack.push(allowlist_scope);
+            self.risky_regex_binding_stack.push(risky_regex_scope);
+            self.path_sink_binding_stack.push(path_sink_scope);
+            self.path_relative_binding_stack.push(path_relative_scope);
+        }
         self.nested_declaration_stack.push(scope);
-        self.constant_bindings.push_frame();
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames();
         self.scoped_non_instance_bindings.push(non_instance_scope);
@@ -879,19 +907,15 @@ impl ModuleInfoExtractor {
         if let Some(map_scope) = self.scoped_map_binding_value_types.last_mut() {
             map_scope.extend(map_value_scope);
         }
-        self.sanitizer_binding_stack.push(sanitizer_scope);
-        let literal_key_scope = self.parameter_literal_key_scope(params);
-        self.literal_keys.stack.push(literal_key_scope);
-        self.literal_allowlist_binding_stack.push(allowlist_scope);
-        self.risky_regex_binding_stack.push(risky_regex_scope);
-        self.path_sink_binding_stack.push(path_sink_scope);
-        self.path_relative_binding_stack.push(path_relative_scope);
+        if !self.literal_keys_inactive() {
+            let literal_key_scope = self.parameter_literal_key_scope(params);
+            self.literal_keys.stack.push(literal_key_scope);
+        }
     }
 
     /// Open the nested scope frames of a block. Outside a namespace only.
     pub(super) fn push_nested_scope_frames(&mut self) {
         self.nested_declaration_stack.push(FxHashSet::default());
-        self.constant_bindings.push_frame();
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames();
         self.scoped_non_instance_bindings.push(FxHashSet::default());
@@ -899,30 +923,39 @@ impl ModuleInfoExtractor {
             .push(FxHashSet::default());
         self.scoped_array_binding_element_types
             .push(FxHashMap::default());
-        self.sanitizer_binding_stack.push(FxHashMap::default());
-        self.literal_keys.stack.push(FxHashMap::default());
-        self.literal_allowlist_binding_stack
-            .push(FxHashMap::default());
-        self.risky_regex_binding_stack.push(FxHashMap::default());
-        self.path_sink_binding_stack.push(FxHashMap::default());
-        self.path_relative_binding_stack.push(FxHashMap::default());
+        if !self.literal_keys_inactive() {
+            self.literal_keys.stack.push(FxHashMap::default());
+        }
+        if !self.skip_security {
+            self.constant_bindings.push_frame();
+            self.sanitizer_binding_stack.push(FxHashMap::default());
+            self.literal_allowlist_binding_stack
+                .push(FxHashMap::default());
+            self.risky_regex_binding_stack.push(FxHashMap::default());
+            self.path_sink_binding_stack.push(FxHashMap::default());
+            self.path_relative_binding_stack.push(FxHashMap::default());
+        }
     }
 
     /// Close the frames that [`Self::push_nested_scope_frames`] opened.
     pub(super) fn pop_nested_scope_frames(&mut self) {
         self.nested_declaration_stack.pop();
-        self.constant_bindings.pop_frame();
         self.const_specifiers.pop_frame();
         self.pop_scoped_alias_frames();
         self.scoped_non_instance_bindings.pop();
         self.scoped_namespace_binding_names.pop();
         self.scoped_array_binding_element_types.pop();
-        self.sanitizer_binding_stack.pop();
-        self.literal_keys.stack.pop();
-        self.literal_allowlist_binding_stack.pop();
-        self.risky_regex_binding_stack.pop();
-        self.path_sink_binding_stack.pop();
-        self.path_relative_binding_stack.pop();
+        if !self.literal_keys_inactive() {
+            self.literal_keys.stack.pop();
+        }
+        if !self.skip_security {
+            self.constant_bindings.pop_frame();
+            self.sanitizer_binding_stack.pop();
+            self.literal_allowlist_binding_stack.pop();
+            self.risky_regex_binding_stack.pop();
+            self.path_sink_binding_stack.pop();
+            self.path_relative_binding_stack.pop();
+        }
     }
 
     /// Record the declaration in a loop head (`for (const s of list)`). A
@@ -957,19 +990,7 @@ impl ModuleInfoExtractor {
 
     pub(super) fn pop_function_declaration_scope(&mut self) {
         if self.namespace_depth == 0 {
-            self.nested_declaration_stack.pop();
-            self.constant_bindings.pop_frame();
-            self.const_specifiers.pop_frame();
-            self.pop_scoped_alias_frames();
-            self.scoped_non_instance_bindings.pop();
-            self.scoped_namespace_binding_names.pop();
-            self.scoped_array_binding_element_types.pop();
-            self.sanitizer_binding_stack.pop();
-            self.literal_keys.stack.pop();
-            self.literal_allowlist_binding_stack.pop();
-            self.risky_regex_binding_stack.pop();
-            self.path_sink_binding_stack.pop();
-            self.path_relative_binding_stack.pop();
+            self.pop_nested_scope_frames();
         }
     }
 

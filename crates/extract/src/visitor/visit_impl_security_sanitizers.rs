@@ -274,6 +274,9 @@ impl ModuleInfoExtractor {
     /// Record the local name of each value import of `href` from React
     /// Router.
     pub(super) fn record_react_router_href_bindings(&mut self, program: &Program<'_>) {
+        if self.skip_security {
+            return;
+        }
         for statement in &program.body {
             let Statement::ImportDeclaration(decl) = statement else {
                 continue;
@@ -296,6 +299,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sanitizer_function_declaration(&mut self, function: &Function<'_>) {
+        if self.skip_security {
+            return;
+        }
         let (Some(id), Some(body)) = (function.id.as_ref(), function.body.as_deref()) else {
             return;
         };
@@ -313,7 +319,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if !self.is_module_scope() {
+        if self.skip_security || !self.is_module_scope() {
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -369,7 +375,11 @@ impl ModuleInfoExtractor {
         local: &str,
         is_type_only: bool,
     ) {
-        if !is_type_only && self.is_module_scope() && is_dompurify_source(source) {
+        if !self.skip_security
+            && !is_type_only
+            && self.is_module_scope()
+            && is_dompurify_source(source)
+        {
             self.dompurify_bindings.insert(local.to_string());
         }
     }
@@ -379,7 +389,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         source: &str,
     ) {
-        if !self.is_module_scope() || !is_dompurify_source(source) {
+        if self.skip_security || !self.is_module_scope() || !is_dompurify_source(source) {
             return;
         }
         if let BindingPattern::BindingIdentifier(id) = &declarator.id {
@@ -541,6 +551,9 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_fail_closed_guard_after_statement(&mut self, stmt: &Statement<'_>) {
+        if self.skip_security {
+            return;
+        }
         let Statement::IfStatement(if_stmt) = stmt else {
             return;
         };

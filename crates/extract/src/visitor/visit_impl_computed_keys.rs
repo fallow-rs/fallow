@@ -212,12 +212,20 @@ impl ModuleInfoExtractor {
         self.literal_keys.trusted = trusted;
     }
 
+    /// Whether the current walk can resolve any trusted literal key binding.
+    pub(in crate::visitor) fn literal_keys_inactive(&self) -> bool {
+        self.literal_keys.trusted.is_empty() && self.literal_keys.module.is_empty()
+    }
+
     /// The frame of string-literal key bindings for the parameters of a
     /// function. Each parameter hides an outer binding of the same name.
     pub(in crate::visitor) fn parameter_literal_key_scope(
         &self,
         params: &FormalParameters<'_>,
     ) -> FxHashMap<String, Option<Vec<String>>> {
+        if self.literal_keys_inactive() {
+            return FxHashMap::default();
+        }
         let mut scope = FxHashMap::default();
         for param in &params.items {
             for id in param.pattern.get_binding_identifiers() {
@@ -242,6 +250,9 @@ impl ModuleInfoExtractor {
         &mut self,
         declarator: &VariableDeclarator<'_>,
     ) {
+        if self.literal_keys_inactive() {
+            return;
+        }
         let keys = match &declarator.id {
             BindingPattern::BindingIdentifier(id)
                 if self.literal_keys.trusted.contains(&id.span.start) =>
@@ -297,6 +308,9 @@ impl ModuleInfoExtractor {
         name: &str,
         params: Option<&FxHashMap<String, Option<Vec<String>>>>,
     ) -> Option<Vec<String>> {
+        if self.literal_keys_inactive() {
+            return None;
+        }
         for bindings in params
             .into_iter()
             .chain(self.literal_keys.stack.iter().rev())

@@ -320,6 +320,9 @@ impl<'a> ModuleInfoExtractor {
     /// Record sanitizer / allowlist / regex / path bindings cleared by an
     /// assignment to an identifier or member-object target.
     pub(super) fn record_assignment_target_bindings(&mut self, left: &AssignmentTarget<'a>) {
+        if self.skip_security {
+            return;
+        }
         if let Some(name) = assignment_target_identifier_name(left) {
             self.record_sanitizer_binding(name, None);
             self.record_literal_allowlist_binding(name, false);

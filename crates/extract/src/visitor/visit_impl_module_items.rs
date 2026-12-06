@@ -790,7 +790,7 @@ impl<'a> ModuleInfoExtractor {
         self.record_variable_declarator_metadata(declarator);
         if let BindingPattern::BindingIdentifier(id) = &declarator.id {
             self.record_map_binding_from_declaration(
-                id.name.to_string(),
+                id.name.as_str(),
                 declarator.type_annotation.as_deref(),
                 declarator.init.as_ref(),
             );

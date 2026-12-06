@@ -445,6 +445,9 @@ impl ModuleInfoExtractor {
         &mut self,
         call: &CallExpression<'_>,
     ) {
+        if self.skip_security {
+            return;
+        }
         if let Expression::StaticMemberExpression(member) = &call.callee
             && let Expression::Identifier(object) = &member.object
             && !matches!(member.property.name.as_str(), "has" | "includes")
@@ -711,7 +714,7 @@ impl ModuleInfoExtractor {
     /// with `new Map<K, V>()`. The annotation wins over the initializer.
     pub(super) fn record_map_binding_from_declaration(
         &mut self,
-        binding: String,
+        binding: &str,
         type_annotation: Option<&TSTypeAnnotation<'_>>,
         init: Option<&Expression<'_>>,
     ) {
@@ -737,9 +740,9 @@ impl ModuleInfoExtractor {
                 let origin = raw
                     .as_deref()
                     .and_then(|raw| self.resolve_class_type_param_origin(raw, origin));
-                self.record_binding_iteration_proof(&binding, &value, origin, true);
+                self.record_binding_iteration_proof(binding, &value, origin, true);
             }
-            self.record_map_binding_value_type(binding, value);
+            self.record_map_binding_value_type(binding.to_string(), value);
         }
     }
 
@@ -833,7 +836,7 @@ impl ModuleInfoExtractor {
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
-        if !self.is_module_scope() {
+        if self.skip_security || !self.is_module_scope() {
             return;
         }
         let BindingPattern::BindingIdentifier(id) = &declarator.id else {
@@ -873,7 +876,6 @@ impl ModuleInfoExtractor {
             }
 
             self.record_static_sink_literal_binding(decl, declarator, init);
-            self.record_sink_alias_bindings(id.name.as_str(), init);
             let sources = self.node_module_register_sources_from_expression(init);
             if !sources.is_empty() {
                 self.record_node_module_register_url_binding(id.name.to_string(), sources);
@@ -883,29 +885,35 @@ impl ModuleInfoExtractor {
             self.record_di_string_key_const(id.name.as_str(), decl, init);
             self.record_event_dispatch_binding(id.name.as_str(), init);
             self.record_child_process_fork_target_binding(id.name.as_str(), init);
-            self.record_tainted_source_binding(id.name.as_str(), init);
-            self.record_tainted_helper_call_binding(id.name.as_str(), init);
-            // #1146 chain step AFTER the direct captures: a same-declarator
-            // direct source read seeds hop 1 first, so the dedup min-merge in
-            // `push_tainted_binding` keeps the direct depth.
-            self.record_chained_tainted_binding(id.name.as_str(), init);
-            // Only a `const` keeps its literal path prefix: a reassignment of a
-            // `let` can replace the whole target.
-            let sanitizer_scope = self.sanitizer_scope_for_expr(init).or_else(|| {
-                (decl.kind == VariableDeclarationKind::Const
-                    && has_literal_same_origin_path_prefix(init, self))
-                .then_some(SanitizerScope::SameOriginPath)
-            });
-            self.record_sanitizer_binding(id.name.as_str(), sanitizer_scope);
-            let allowlist = decl.kind == VariableDeclarationKind::Const
-                && is_literal_string_allowlist_expr(init);
-            self.record_literal_allowlist_binding(id.name.as_str(), allowlist);
-            self.record_path_sink_binding(id.name.as_str(), self.path_sink_binding_for_expr(init));
-            self.record_path_relative_binding(
-                id.name.as_str(),
-                self.path_relative_target_for_expr(init),
-            );
-        } else {
+            if !self.skip_security {
+                self.record_sink_alias_bindings(id.name.as_str(), init);
+                self.record_tainted_source_binding(id.name.as_str(), init);
+                self.record_tainted_helper_call_binding(id.name.as_str(), init);
+                // #1146 chain step AFTER the direct captures: a same-declarator
+                // direct source read seeds hop 1 first, so the dedup min-merge in
+                // `push_tainted_binding` keeps the direct depth.
+                self.record_chained_tainted_binding(id.name.as_str(), init);
+                // Only a `const` keeps its literal path prefix: a reassignment of a
+                // `let` can replace the whole target.
+                let sanitizer_scope = self.sanitizer_scope_for_expr(init).or_else(|| {
+                    (decl.kind == VariableDeclarationKind::Const
+                        && has_literal_same_origin_path_prefix(init, self))
+                    .then_some(SanitizerScope::SameOriginPath)
+                });
+                self.record_sanitizer_binding(id.name.as_str(), sanitizer_scope);
+                let allowlist = decl.kind == VariableDeclarationKind::Const
+                    && is_literal_string_allowlist_expr(init);
+                self.record_literal_allowlist_binding(id.name.as_str(), allowlist);
+                self.record_path_sink_binding(
+                    id.name.as_str(),
+                    self.path_sink_binding_for_expr(init),
+                );
+                self.record_path_relative_binding(
+                    id.name.as_str(),
+                    self.path_relative_target_for_expr(init),
+                );
+            }
+        } else if !self.skip_security {
             for id in declarator.id.get_binding_identifiers() {
                 self.record_sanitizer_binding(id.name.as_str(), None);
                 self.record_literal_allowlist_binding(id.name.as_str(), false);

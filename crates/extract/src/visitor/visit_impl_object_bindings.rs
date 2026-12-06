@@ -1540,7 +1540,7 @@ impl ModuleInfoExtractor {
         }
         self.invalidate_direct_binding_path(binding_path, false);
         if matches!(value, Expression::NewExpression(_)) {
-            self.record_map_binding_from_declaration(binding_path.to_string(), None, Some(value));
+            self.record_map_binding_from_declaration(binding_path, None, Some(value));
         }
 
         match value {
