@@ -183,10 +183,27 @@ const createRuntime = () => {
     return wrapped;
   };
 
-  // `a` and `c` run inside user code. They read no property of `id`, and a
-  // failure inside them must never change the result of a test. The only
-  // error that `a` throws is the loop timeout.
+  // `a`, `c` and `r` run inside user code. They read no property of `id`,
+  // and a failure inside them must never change the result of a test. The
+  // only error that `a` throws is the loop timeout.
+  // Adds `id` to the hits of the current test, or to the static hits
+  // outside each test.
+  const hit = (id) => {
+    if (state.running > 0) state.hits.add(id);
+    else {
+      state.staticHits.add(id);
+      if (state.lateStaticProbe !== null && id.startsWith("r")) state.lateStaticProbe(id);
+    }
+  };
+  // `g` is the epoch of the reach probes. The prelude calls `r` with a
+  // probe id at most once for each epoch, so each change of the place
+  // where `hit` puts an id starts a new epoch: a test that starts or ends,
+  // a taken set of hits, a new file, a new active mutant.
+  const nextEpoch = () => {
+    runtime.g = (runtime.g + 1) | 0;
+  };
   const runtime = {
+    g: 1,
     a: (id) => {
       const current = state.context === null ? state.active : currentActive();
       if (current === null) return false;
@@ -201,13 +218,19 @@ const createRuntime = () => {
     },
     c: (id) => {
       try {
-        if (state.running > 0) state.hits.add(id);
-        else {
-          state.staticHits.add(id);
-          if (state.lateStaticProbe !== null && id.startsWith("r")) state.lateStaticProbe(id);
-        }
+        hit(id);
       } catch {
         // A hit that cannot be recorded is lost. The test result stays.
+      }
+    },
+    // A reach probe. Only a run with no active mutant reads the probes, so
+    // a mutant run does not record them.
+    r: (id) => {
+      if (state.active !== null) return;
+      try {
+        hit(id);
+      } catch {
+        // A probe that cannot be recorded is lost. The test result stays.
       }
     },
     // The prelude calls `w` when a module defines an exported function. Out
@@ -219,6 +242,7 @@ const createRuntime = () => {
   const control = {
     setActive: (id) => {
       state.active = typeof id === "string" ? id : null;
+      nextEpoch();
     },
     setLoopBudget: (ms) => {
       state.loopBudget = Number.isFinite(ms) && ms > 0 ? ms : null;
@@ -240,6 +264,7 @@ const createRuntime = () => {
       state.evaluations = 0;
       state.testStarted = readClock() ?? 0;
       state.running = Math.max(state.running, 1);
+      nextEpoch();
     },
     finishCall: () => {
       state.loopBudget = null;
@@ -267,6 +292,7 @@ const createRuntime = () => {
       state.loopSpent = 0;
       state.seen = false;
       state.files += 1;
+      nextEpoch();
     },
     // The count of test files that this runtime state saw. Each recorded
     // dry run starts a fresh worker for each file, so a count above 1 shows
@@ -280,6 +306,7 @@ const createRuntime = () => {
         state.evaluations = 0;
       }
       state.running += 1;
+      nextEpoch();
     },
     // Takes the reach probe ids that fired outside each test since the last
     // finished test, for example in the last `afterAll` hook of a file. A
@@ -288,6 +315,7 @@ const createRuntime = () => {
     takeStaticProbes: () => {
       const probes = [...state.staticHits].filter((id) => id.startsWith("r"));
       for (const id of probes) state.staticHits.delete(id);
+      nextEpoch();
       return probes;
     },
     // `seen` stays true after the first test of the file with a mutant hit.
@@ -308,6 +336,7 @@ const createRuntime = () => {
       }
       state.hits = new Set();
       state.staticHits = new Set();
+      nextEpoch();
       return result;
     },
   };

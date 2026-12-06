@@ -38,7 +38,9 @@ pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
 pub use operator::Operator;
 pub use outline::MEMBER_CALL;
-pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
+pub use reach::{
+    Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_function, probe_key,
+};
 
 /// The language of a source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -426,10 +428,10 @@ fn instrument_text(
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
     let mut insertions = header_insertions(&parsed.program, source, input.prelude, record);
-    if let Some((_, key)) = probed
+    if let Some(((_, outline), key)) = &probed
         && input.prelude
     {
-        add_probe_prelude(&mut insertions, key);
+        add_probe_prelude(&mut insertions, key, outline.bodies.len());
     }
     let line_starts = line_starts(source);
 
@@ -531,7 +533,7 @@ fn parse_input<'a>(
         let messages = parsed.diagnostics.iter().map(ToString::to_string).collect();
         return Err(MutationError::Parse { messages });
     }
-    if let Some(name) = reserved_binding(&parsed.program, input.probe.is_some()) {
+    if let Some(name) = reserved_binding(&parsed.program, input.probe) {
         return Err(MutationError::ReservedName { name });
     }
     Ok(parsed)
@@ -540,7 +542,7 @@ fn parse_input<'a>(
 /// Adds the probe prelude function and the module probe to the end of the
 /// prelude insertion, before its line break, so the first source line keeps
 /// its columns.
-fn add_probe_prelude(insertions: &mut [emit::Insertion], key: &str) {
+fn add_probe_prelude(insertions: &mut [emit::Insertion], key: &str, bodies: usize) {
     let Some(last) = insertions.last_mut() else {
         return;
     };
@@ -548,17 +550,16 @@ fn add_probe_prelude(insertions: &mut [emit::Insertion], key: &str) {
         .text
         .strip_suffix('\n')
         .map_or(last.text.len(), str::len);
-    let probe_prelude = format!("{}{}", reach::PROBE_PRELUDE, reach::module_statement(key));
-    last.text.insert_str(at, &probe_prelude);
+    last.text.insert_str(at, &reach::probe_prelude(key, bodies));
 }
 
 /// The first binding in `program` with the name of a prelude function.
-fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probes: bool) -> Option<String> {
+fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) -> Option<String> {
     use oxc_ast_visit::Visit;
 
     struct Finder {
         found: Option<String>,
-        probes: bool,
+        probe_names: [String; 2],
     }
     impl<'a> Visit<'a> for Finder {
         fn visit_binding_identifier(&mut self, it: &oxc_ast::ast::BindingIdentifier<'a>) {
@@ -567,16 +568,19 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probes: bool) -> Option
                 && (name == ACTIVE_FUNCTION
                     || name == HIT_FUNCTION
                     || name == RECORD_FUNCTION
-                    || (self.probes && name == PROBE_FUNCTION))
+                    || self.probe_names.iter().any(|probe| probe == name))
             {
                 self.found = Some(name.to_owned());
             }
         }
     }
 
+    let probe_names = probe.map_or_else(Default::default, |key| {
+        [reach::probe_function(key), reach::probe_slots(key)]
+    });
     let mut finder = Finder {
         found: None,
-        probes,
+        probe_names,
     };
     finder.visit_program(program);
     finder.found

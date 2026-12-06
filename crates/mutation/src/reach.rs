@@ -1,10 +1,9 @@
 //! Entry probes and the outline of a source file.
 //!
 //! A dry run that selects test files by reach records which functions each
-//! test file enters. The instrumented text then calls the prelude function
-//! [`PROBE_FUNCTION`] at the start of the module and at the start of the body
-//! of each outer function, with a probe id. The runtime records a probe id
-//! like a mutant hit.
+//! test file enters. The instrumented text then tells the runtime at the
+//! start of the module and at the start of the body of each outer function,
+//! with a probe id. The runtime records a probe id like a mutant hit.
 //!
 //! An outer function is a function that no other function contains: a
 //! declaration, an expression, an arrow, a method, a getter, a setter or a
@@ -30,19 +29,54 @@ use xxhash_rust::xxh3::xxh3_64;
 
 pub use crate::outline::{Outline, OutlineBody};
 
-/// The prelude function that records the entry of a function body or a
-/// module.
+/// The name prefix of the prelude function that records the entry of a
+/// function body. The full name ends with the [`probe_key`] of the path (see
+/// [`probe_function`]).
 ///
-/// The instrumented output calls `__fallow_m_r(id)` with a probe id: `r`,
-/// the [`probe_key`] of the path, a dot, and the ordinal of the outer
-/// function in source order, or `m` for the module. Mutant ids are hex
-/// digits, so a probe id never equals one.
-pub const PROBE_FUNCTION: &str = "__fallow_m_r";
+/// A body calls the function with the ordinal of its outer function in source
+/// order. The function gives the runtime the probe id `r`, the key, a dot
+/// and the ordinal (see [`function_probe`]). Mutant ids are hex digits, so a
+/// probe id never equals one.
+pub const PROBE_FUNCTION: &str = "__fallow_m_r_";
 
-/// The prelude part of the entry probes. It follows the other prelude
-/// functions, and the module probe follows it.
-pub const PROBE_PRELUDE: &str =
-    " function __fallow_m_r(id) { const m = globalThis.__fallowMutation; if (m) m.c(id); }";
+/// The name prefix of the slot array of the prelude function.
+const PROBE_SLOTS: &str = "__fallow_m_s_";
+
+/// The prelude function of the text with the probe key `key`.
+///
+/// The name holds the key, so the prelude functions of two classic scripts
+/// with different keys never replace each other.
+pub fn probe_function(key: &str) -> String {
+    format!("{PROBE_FUNCTION}{key}")
+}
+
+/// The slot array of the text with the probe key `key`.
+pub fn probe_slots(key: &str) -> String {
+    format!("{PROBE_SLOTS}{key}")
+}
+
+/// The prelude part of the entry probes for a text with `bodies` outer
+/// function bodies, and the module probe. It follows the other prelude
+/// functions.
+///
+/// A hot function can enter its body millions of times in one test, and code
+/// that runs cold pays for each call into the runtime. The runtime needs
+/// each probe id only once for each set of hits that it reports. It counts
+/// those sets in `g`, its epoch. The slot of a body keeps the epoch of its
+/// last report, so the function calls the runtime once for each body and
+/// epoch.
+///
+/// The slot array is a `var` that the function creates on its first call. A
+/// function declaration and a `var` exist from the start of the module, so a
+/// module cycle can call a probe before the prelude line runs.
+pub fn probe_prelude(key: &str, bodies: usize) -> String {
+    let function = probe_function(key);
+    let slots = probe_slots(key);
+    let module = module_probe(key);
+    format!(
+        " var {slots}; function {function}(i) {{ const m = globalThis.__fallowMutation; if (m === undefined) return; const s = {slots} || ({slots} = new Int32Array({bodies})); if (s[i] !== m.g) {{ s[i] = m.g; if (typeof m.r === \"function\") m.r(\"r{key}.\" + i); }} }} {{ const m = globalThis.__fallowMutation; if (m !== undefined && typeof m.r === \"function\") m.r(\"{module}\"); }}"
+    )
+}
 
 /// The probe key of a root-relative path: 16 lowercase hex digits.
 pub fn probe_key(path: &str) -> String {
@@ -161,8 +195,12 @@ pub struct Probe {
     pub opener: Option<usize>,
 }
 
-fn guarded_call(id: &str) -> String {
-    format!("typeof {PROBE_FUNCTION} === \"function\" && {PROBE_FUNCTION}(\"{id}\")")
+/// The call of the probe of the body `ordinal`. A function that code moves
+/// out of its module (for example by `toString` and `eval`) has no prelude
+/// function, so the call checks for it first.
+fn guarded_call(key: &str, ordinal: usize) -> String {
+    let function = probe_function(key);
+    format!("typeof {function} === \"function\" && {function}({ordinal})")
 }
 
 /// The probes of the outer function bodies of `program`, sorted by offset,
@@ -171,7 +209,7 @@ pub fn probes(program: &Program<'_>, source: &str, key: &str) -> (Vec<Probe>, Ou
     let bodies = collect(program);
     let mut probes = Vec::with_capacity(bodies.len() + 1);
     for (ordinal, body) in bodies.iter().enumerate() {
-        let call = guarded_call(&function_probe(key, ordinal));
+        let call = guarded_call(key, ordinal);
         match body.site {
             ProbeSite::Statement {
                 offset,
@@ -223,9 +261,4 @@ pub fn probes(program: &Program<'_>, source: &str, key: &str) -> (Vec<Probe>, Ou
         })
         .collect();
     (sorted, crate::outline::outline(program, source, &bodies))
-}
-
-/// The module probe statement, which follows the prelude.
-pub fn module_statement(key: &str) -> String {
-    format!(" {PROBE_FUNCTION}(\"{}\");", module_probe(key))
 }
