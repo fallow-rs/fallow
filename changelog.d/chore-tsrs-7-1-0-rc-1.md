@@ -1,0 +1,3 @@
+### Changed
+
+- **The experimental `tsrs` backend now tests and recommends `tsrs@7.1.0-rc.1`.** tsrs now takes the TypeScript major and minor version and keeps its own patch number. The install hint and sidecar development pin move from `7.1.0-beta.tsrs7` to `7.1.0-rc.1`. Fallow already accepted the new version format, so the supported ranges do not change. The type-aware wire protocol is now version 14. Run `fallow type-aware setup` again to update a standalone companion, or install the matching `fallow-type-aware` package from npm. Thanks [@VariableVince](https://github.com/VariableVince) for the report in [#5896](https://github.com/fallow-rs/fallow/issues/5896). (Closes [#5910](https://github.com/fallow-rs/fallow/issues/5910))

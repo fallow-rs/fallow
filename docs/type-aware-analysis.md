@@ -197,15 +197,18 @@ backend.
 `tsrs` is an optional peer dependency of `fallow-type-aware`. A project can
 reuse the tsrs that it already installs when the version is in the supported
 ranges (`>=0.18.0 <1.0.0 || >=7.1.0 <8.0.0`). tsrs `0.25.0-ts7.1.0-beta` was
-the last release with `0.x` numbers. From `7.1.0-beta.tsrs2`, tsrs uses the
-version of the TypeScript release that it ports. Both schemes port the same
-TypeScript 7.1, so the backend accepts both. The second range does not
-accept a TypeScript 8 port. The peer range is `*` because npm excludes the
+the last release with `0.x` numbers. From `7.1.0-beta.tsrs2` to
+`7.1.0-beta.tsrs9`, tsrs used the TypeScript version that it ports, with a
+`tsrsN` tag. From `7.1.0-rc.1`, tsrs takes the TypeScript major and minor and
+keeps its own patch number, for example `7.1.0-rc.1`, `7.1.0`, `7.1.1` and
+`7.2.0-beta.1`. All these schemes port TypeScript 7, so the backend accepts
+them. Build metadata such as `+ts7.1.2` does not count. The second range does
+not accept a TypeScript 8 port. The peer range is `*` because npm excludes the
 prerelease versions that tsrs publishes from every bounded range. To install
 the tested version where the companion can resolve it:
 
 ```bash
-npm install --save-dev tsrs@7.1.0-beta.tsrs7
+npm install --save-dev tsrs@7.1.0-rc.1
 FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow type-aware status
 ```
 
