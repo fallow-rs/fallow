@@ -1,11 +1,47 @@
 //! File-name globs that select the files of the source discovery walk.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use fallow_types::discover::DiscoveredSymlinks;
 use rustc_hash::FxHashSet;
 
 use super::walk::SOURCE_EXTENSIONS;
+
+/// Resolve a symlinked walk entry inside `canonical_root`, returning its
+/// canonical target path and regular-file byte length.
+pub(super) fn contained_symlink_file_size(
+    path: &Path,
+    canonical_root: Option<&Path>,
+) -> Option<(PathBuf, u64)> {
+    let root = canonical_root?;
+    let target = path.canonicalize().ok()?;
+    if !target.starts_with(root) {
+        return None;
+    }
+    let metadata = target.metadata().ok()?;
+    metadata.is_file().then_some((target, metadata.len()))
+}
+
+/// Record symlink metadata for a discovered source entry and return its byte size.
+pub(super) fn record_source_entry_size(
+    entry: &ignore::DirEntry,
+    symlink_info: Option<(PathBuf, u64)>,
+    symlinks: &mut DiscoveredSymlinks,
+) -> u64 {
+    match symlink_info {
+        Some((target, size)) => {
+            symlinks.record(entry.path().to_path_buf(), target);
+            size
+        }
+        None => {
+            if entry.file_type().is_none() {
+                symlinks.mark_unknown();
+            }
+            entry.metadata().map_or(0, |m| m.len())
+        }
+    }
+}
 
 /// The set of config-file basenames (last path component of every built-in
 /// plugin `config_patterns()` entry, brace forms preserved) that the walk should
@@ -179,11 +215,18 @@ mod tests {
             None,
         );
         let plain = crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
-        assert!(!plain.has_symlinks);
+        assert!(!plain.symlinks.has_symlinks());
 
         std::os::unix::fs::symlink(src.join("real.ts"), src.join("alias.ts")).expect("symlink");
         let with_link =
             crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
-        assert!(with_link.has_symlinks);
+        assert!(with_link.symlinks.has_symlinks());
+        assert_eq!(
+            with_link.symlinks,
+            fallow_types::discover::DiscoveredSymlinks::Known(vec![(
+                src.join("alias.ts"),
+                src.join("real.ts"),
+            )])
+        );
     }
 }

@@ -344,7 +344,8 @@ mod tests {
             });
         }
         let modules = vec![entry_mod, ModuleInfo::empty(FileId(1))];
-        let run = |has_discovered_symlinks: bool, record_cache_probes: bool| {
+        let run = |discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
+                   record_cache_probes: bool| {
             resolve_all_imports(&ResolveAllImportsInput {
                 modules: &modules,
                 files: &files,
@@ -359,18 +360,20 @@ mod tests {
                 framework_static_dir_mappings: &[],
                 root: &root,
                 extra_conditions: &[],
-                has_discovered_symlinks,
+                discovered_symlinks,
                 record_cache_probes,
             })
         };
-        let fast = run(false, false);
+        let empty = fallow_types::discover::DiscoveredSymlinks::empty_known();
+        let fast = run(&empty, false);
         assert!(fast.missed_probes.is_empty());
         assert!(matches!(
             fast.modules[0].resolved_imports[0].target,
             ResolveResult::InternalModule(FileId(1))
         ));
 
-        let with_fallback = run(true, true);
+        let unknown = fallow_types::discover::DiscoveredSymlinks::Unknown;
+        let with_fallback = run(&unknown, true);
         assert!(!with_fallback.missed_probes.is_empty());
         assert_eq!(
             with_fallback.work.canonicalize_calls,
@@ -379,6 +382,87 @@ mod tests {
         assert_eq!(
             fast.modules[0].resolved_imports.len(),
             with_fallback.modules[0].resolved_imports.len()
+        );
+    }
+
+    #[test]
+    fn resolve_all_imports_uses_precomputed_symlink_targets_without_full_walk() {
+        use crate::resolve::{ResolveAllImportsInput, ResolveResult, resolve_all_imports};
+        use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        std::fs::create_dir_all(root.join("src")).expect("mkdir");
+        let entry = root.join("src/entry.ts");
+        let other = root.join("src/other.ts");
+        let target = root.join("src/outside_target.ts");
+        let link = root.join("src/linked.ts");
+        std::fs::write(&entry, "import './linked';").expect("write entry");
+        std::fs::write(&other, "export const x = 1;").expect("write other");
+        std::fs::write(&target, "export const z = 1;").expect("write target");
+        symlink(&target, &link).expect("symlink");
+
+        let files = discovered(&[entry, other, link.clone()]);
+        let mut entry_mod = ModuleInfo::empty(FileId(0));
+        entry_mod.imports.push(ImportInfo {
+            source: "./linked".to_string(),
+            imported_name: ImportedName::SideEffect,
+            local_name: String::new(),
+            is_type_only: false,
+            is_type_only_star: false,
+            from_style: false,
+            span: oxc_span::Span::default(),
+            source_span: oxc_span::Span::default(),
+            statement_span: oxc_span::Span::default(),
+        });
+        let modules = vec![
+            entry_mod,
+            ModuleInfo::empty(FileId(1)),
+            ModuleInfo::empty(FileId(2)),
+        ];
+        let known_links = fallow_types::discover::DiscoveredSymlinks::Known(vec![(link, target)]);
+        let precomputed = resolve_all_imports(&ResolveAllImportsInput {
+            modules: &modules,
+            files: &files,
+            workspaces: &[],
+            active_plugins: &[],
+            path_aliases: &[],
+            scoped_path_aliases: &[],
+            auto_imports: &[],
+            jsx_import_sources: &[],
+            scss_include_paths: &[],
+            static_dir_mappings: &[],
+            framework_static_dir_mappings: &[],
+            root: &root,
+            extra_conditions: &[],
+            discovered_symlinks: &known_links,
+            record_cache_probes: false,
+        });
+        assert!(matches!(
+            precomputed.modules[0].resolved_imports[0].target,
+            ResolveResult::InternalModule(FileId(2))
+        ));
+        let unknown = fallow_types::discover::DiscoveredSymlinks::Unknown;
+        let lazy = resolve_all_imports(&ResolveAllImportsInput {
+            modules: &modules,
+            files: &files,
+            workspaces: &[],
+            active_plugins: &[],
+            path_aliases: &[],
+            scoped_path_aliases: &[],
+            auto_imports: &[],
+            jsx_import_sources: &[],
+            scss_include_paths: &[],
+            static_dir_mappings: &[],
+            framework_static_dir_mappings: &[],
+            root: &root,
+            extra_conditions: &[],
+            discovered_symlinks: &unknown,
+            record_cache_probes: false,
+        });
+        assert!(
+            precomputed.work.canonicalize_calls < lazy.work.canonicalize_calls,
+            "precomputed symlink map must not canonicalize every discovered file"
         );
     }
 }

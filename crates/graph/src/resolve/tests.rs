@@ -2899,7 +2899,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         framework_static_dir_mappings: &[],
         root,
         extra_conditions: &[],
-        has_discovered_symlinks: true,
+        discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks::Unknown,
         record_cache_probes: true,
     };
     let canonical_ws_roots = vec![dunce::canonicalize(&member).unwrap()];

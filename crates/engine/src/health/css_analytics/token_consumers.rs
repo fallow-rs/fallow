@@ -362,7 +362,7 @@ fn resolve_css_in_js_import_targets(
         framework_static_dir_mappings: &static_dir_mappings,
         root: &config.root,
         extra_conditions: &config.resolve.conditions,
-        has_discovered_symlinks: true,
+        discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks::Unknown,
         record_cache_probes: false,
     };
     let mut targets = ResolvedCssInJsImportTargets::default();

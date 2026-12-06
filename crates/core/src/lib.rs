@@ -339,7 +339,7 @@ struct AnalysisSetup {
     project: project::ProjectState,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
-    has_symlinks: bool,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -351,7 +351,7 @@ pub struct AnalysisDiscovery {
     workspaces: Vec<fallow_config::WorkspaceInfo>,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
-    has_symlinks: bool,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -372,15 +372,15 @@ impl AnalysisDiscovery {
             workspaces,
             root_pkg,
             config_candidates,
-            has_symlinks: true,
+            symlinks: fallow_types::discover::DiscoveredSymlinks::Unknown,
             discover_ms,
             workspaces_ms,
         }
     }
 
     #[must_use]
-    pub const fn with_has_symlinks(mut self, has_symlinks: bool) -> Self {
-        self.has_symlinks = has_symlinks;
+    pub fn with_symlinks(mut self, symlinks: fallow_types::discover::DiscoveredSymlinks) -> Self {
+        self.symlinks = symlinks;
         self
     }
 
@@ -412,7 +412,7 @@ pub(crate) struct AnalysisSession<'a> {
     project: project::ProjectState,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
-    has_symlinks: bool,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
     discover_ms: f64,
     workspaces_ms: f64,
 }
@@ -425,7 +425,7 @@ impl<'a> AnalysisSession<'a> {
             project,
             root_pkg,
             config_candidates,
-            has_symlinks,
+            symlinks,
             discover_ms,
             workspaces_ms,
         } = run_analysis_setup(config)?;
@@ -436,7 +436,7 @@ impl<'a> AnalysisSession<'a> {
             project,
             root_pkg,
             config_candidates,
-            has_symlinks,
+            symlinks,
             discover_ms,
             workspaces_ms,
         })
@@ -496,7 +496,7 @@ impl<'a> AnalysisSession<'a> {
             config: self.config,
             progress: &self.progress,
             files: self.files(),
-            has_discovered_symlinks: self.has_symlinks,
+            discovered_symlinks: &self.symlinks,
             workspaces: self.workspaces(),
             root_pkg: self.root_pkg.as_ref(),
             workspace_pkgs,
@@ -636,7 +636,7 @@ fn run_analysis_setup(config: &ResolvedConfig) -> Result<AnalysisSetup, FallowEr
         project,
         root_pkg,
         config_candidates: sources.config_candidates,
-        has_symlinks: sources.has_symlinks,
+        symlinks: sources.symlinks,
         discover_ms,
         workspaces_ms,
     })
@@ -877,7 +877,7 @@ impl<'a> DeadCodeBackendPrelude<'a> {
             config: self.config,
             progress: &self.progress,
             files: self.discovery.files(),
-            has_discovered_symlinks: self.discovery.has_symlinks,
+            discovered_symlinks: &self.discovery.symlinks,
             workspaces: &self.discovery.workspaces,
             root_pkg: self.discovery.root_pkg.as_ref(),
             workspace_pkgs: &self.workspace_pkgs,
@@ -936,7 +936,7 @@ struct AnalysisCoreSharedInput<'a> {
     config: &'a ResolvedConfig,
     progress: &'a progress::AnalysisProgress,
     files: &'a [discover::DiscoveredFile],
-    has_discovered_symlinks: bool,
+    discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
     workspaces: &'a [fallow_config::WorkspaceInfo],
     root_pkg: Option<&'a PackageJson>,
     workspace_pkgs: &'a [LoadedWorkspacePackage],
@@ -1451,7 +1451,7 @@ fn resolve_analysis_imports(
         modules,
         files: input.files,
         workspaces: input.workspaces,
-        has_discovered_symlinks: input.has_discovered_symlinks,
+        discovered_symlinks: input.discovered_symlinks,
         record_cache_probes: !input.config.no_cache,
         ..graph_cache_key::plugin_resolve_input(
             input.plugin_result,
