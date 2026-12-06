@@ -4,11 +4,12 @@ use super::knip::migrate_knip;
 use super::knip_fields::error_rules_with_warn_default;
 
 /// The fallow rules that a knip issue type maps to and that default to `warn`.
-const WARN_DEFAULT_RULES: [&str; 4] = [
+const WARN_DEFAULT_RULES: [&str; 5] = [
     "unused-dev-dependencies",
     "unused-namespace-members",
     "unlisted-binaries",
     "duplicate-export-aliases",
+    "unused-catalog-entries",
 ];
 
 fn migrated_rules(knip: &str) -> Map<String, Value> {

@@ -601,14 +601,14 @@ mod tests {
 
     #[test]
     fn rules_unknown_unmappable_generates_warning() {
-        let rules_val = json!({"catalog": "warn"});
+        let rules_val = json!({"subpaths": "warn"});
         let mut config = empty_config();
         let mut warnings = Vec::new();
         migrate_rules(&rules_val, &mut config, &mut warnings);
 
         assert!(!config.contains_key("rules"));
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "rules.catalog");
+        assert_eq!(warnings[0].field, "rules.subpaths");
         assert!(warnings[0].message.contains("no fallow equivalent"));
     }
 
@@ -732,13 +732,13 @@ mod tests {
         let mut config = empty_config();
         let mut warnings = Vec::new();
         migrate_include(
-            &["files".to_string(), "catalog".to_string()],
+            &["files".to_string(), "subpaths".to_string()],
             &mut config,
             &mut warnings,
         );
 
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "include.catalog");
+        assert_eq!(warnings[0].field, "include.subpaths");
     }
 
     #[test]

@@ -125,6 +125,10 @@ mod tests {
             configs("tsgo --project ./tsconfig.test.json"),
             vec!["tsconfig.test.json"]
         );
+        assert_eq!(
+            configs("tsrs -p types/tsconfig.check.json"),
+            vec!["types/tsconfig.check.json"]
+        );
     }
 
     #[test]
