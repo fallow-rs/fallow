@@ -239,6 +239,9 @@ fn fixes_by_enum<'f>(
         let Some(enumeration) = index.enum_on_line(parent, line) else {
             continue;
         };
+        if !enumeration.has_pure_member(&fix.member_name) {
+            continue;
+        }
         match groups
             .iter_mut()
             .find(|(body_start, _)| *body_start == enumeration.body_start)

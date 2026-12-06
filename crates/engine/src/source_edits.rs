@@ -11,8 +11,8 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    ClassBody, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
-    TSEnumBody, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
+    BinaryOperator, ClassBody, Declaration, ExportDefaultDeclarationKind, Expression, Program,
+    Statement, TSEnumBody, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
     TSGlobalDeclaration, TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
@@ -39,6 +39,9 @@ pub enum EditRefusal {
     /// The removal of an enum member changes the value of a kept member, and
     /// the index does not know the old value, so it cannot keep it.
     UnknownValue,
+    /// The removal of an enum member drops an initializer that can run code
+    /// outside the enum.
+    SideEffect,
 }
 
 /// The form of one export statement.
@@ -171,15 +174,141 @@ pub struct EnumSpans {
     values: Vec<MemberValue>,
 }
 
+impl EnumSpans {
+    /// True when every member of the enum is accounted for and none of its
+    /// initializers can run code outside the enum.
+    #[must_use]
+    pub fn has_pure_initializers(&self) -> bool {
+        self.complete && self.values.iter().all(|value| value.pure)
+    }
+
+    /// True when `self` has at least one member named `name` and every member
+    /// of that name has a side-effect-free initializer.
+    #[must_use]
+    pub fn has_pure_member(&self, name: &str) -> bool {
+        let mut matched = false;
+        for ((member, _), value) in self.members.iter().zip(&self.values) {
+            if member == name {
+                if !value.pure {
+                    return false;
+                }
+                matched = true;
+            }
+        }
+        matched
+    }
+}
+
 /// The value of one enum member, as far as the syntax tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MemberValue {
     /// True when the member has an initializer.
     initialized: bool,
+    /// True when evaluating the member cannot run code outside the enum.
+    pure: bool,
     /// The integer value of the member, or `None` when the syntax does not
     /// give it: a computed or string initializer, a member that counts on
     /// from such a member, or a member of a `declare enum`.
     number: Option<i64>,
+}
+
+fn enum_member_name(id: &TSEnumMemberName<'_>) -> Option<String> {
+    match id {
+        TSEnumMemberName::Identifier(ident) => Some(ident.name.to_string()),
+        TSEnumMemberName::String(name) | TSEnumMemberName::ComputedString(name) => Some(
+            name.value
+                .as_str()
+                .map_or_else(|| name.value.display().to_string(), str::to_owned),
+        ),
+        TSEnumMemberName::ComputedTemplateString(_) => None,
+    }
+}
+
+/// True when `initializer` is built only from primitive literals, earlier
+/// pure members of `enum_name`, TypeScript type assertions, and arithmetic or
+/// bitwise operators that cannot invoke user code or throw.
+fn is_pure_enum_initializer(
+    initializer: &Expression<'_>,
+    enum_name: &str,
+    pure_members: &[String],
+) -> bool {
+    match initializer {
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template
+            .expressions
+            .iter()
+            .all(|expr| is_pure_enum_initializer(expr, enum_name, pure_members)),
+        Expression::ParenthesizedExpression(inner) => {
+            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
+        }
+        Expression::TSAsExpression(inner) => {
+            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
+        }
+        Expression::TSSatisfiesExpression(inner) => {
+            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
+        }
+        Expression::TSNonNullExpression(inner) => {
+            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
+        }
+        Expression::TSTypeAssertion(inner) => {
+            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
+        }
+        Expression::Identifier(ident) => {
+            matches!(ident.name.as_str(), "undefined" | "NaN" | "Infinity")
+                || pure_members
+                    .iter()
+                    .any(|known| known == ident.name.as_str())
+        }
+        Expression::StaticMemberExpression(member) if !member.optional => {
+            matches!(&member.object, Expression::Identifier(obj) if obj.name == enum_name)
+                && pure_members
+                    .iter()
+                    .any(|known| known == member.property.name.as_str())
+        }
+        Expression::ComputedMemberExpression(member) if !member.optional => {
+            matches!(
+                (&member.object, &member.expression),
+                (Expression::Identifier(obj), Expression::StringLiteral(prop))
+                    if obj.name == enum_name
+                        && prop
+                            .value
+                            .as_str()
+                            .is_some_and(|key| pure_members.iter().any(|known| known == key))
+            )
+        }
+        Expression::UnaryExpression(unary) => {
+            matches!(
+                unary.operator,
+                UnaryOperator::UnaryNegation
+                    | UnaryOperator::UnaryPlus
+                    | UnaryOperator::BitwiseNot
+                    | UnaryOperator::LogicalNot
+                    | UnaryOperator::Void
+            ) && is_pure_enum_initializer(&unary.argument, enum_name, pure_members)
+        }
+        Expression::BinaryExpression(binary) => {
+            matches!(
+                binary.operator,
+                BinaryOperator::Addition
+                    | BinaryOperator::Subtraction
+                    | BinaryOperator::Multiplication
+                    | BinaryOperator::Division
+                    | BinaryOperator::Remainder
+                    | BinaryOperator::Exponential
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight
+                    | BinaryOperator::ShiftRightZeroFill
+                    | BinaryOperator::BitwiseOR
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseXOR
+            ) && is_pure_enum_initializer(&binary.left, enum_name, pure_members)
+                && is_pure_enum_initializer(&binary.right, enum_name, pure_members)
+        }
+        _ => false,
+    }
 }
 
 /// The largest integer that a JavaScript number holds exactly.
@@ -223,10 +352,15 @@ fn member_values(
     declaration: &TSEnumDeclaration<'_>,
     in_ambient_context: bool,
 ) -> Vec<MemberValue> {
-    let ambient = (declaration.declare || in_ambient_context) && !declaration.r#const;
+    let ambient_decl = declaration.declare || in_ambient_context;
+    let ambient = ambient_decl && !declaration.r#const;
+    let enum_name = declaration.id.name.as_str();
     let mut previous: Option<Option<i64>> = None;
+    let mut previous_pure = true;
+    let mut pure_members: Vec<String> = Vec::new();
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
+        let name = enum_member_name(&member.id);
         let number = match &member.initializer {
             Some(initializer) => literal_integer(initializer),
             None if ambient => None,
@@ -235,9 +369,32 @@ fn member_values(
                 Some(before) => before.and_then(|value| value.checked_add(1)),
             },
         };
+        let pure = if ambient_decl {
+            true
+        } else if name.is_none() {
+            false
+        } else {
+            match &member.initializer {
+                Some(initializer) => {
+                    is_pure_enum_initializer(initializer, enum_name, &pure_members)
+                }
+                None => previous_pure,
+            }
+        };
+        if let Some(name) = name {
+            if pure {
+                if !pure_members.contains(&name) {
+                    pure_members.push(name);
+                }
+            } else {
+                pure_members.retain(|known| known != &name);
+            }
+        }
         previous = Some(number);
+        previous_pure = pure;
         values.push(MemberValue {
             initialized: member.initializer.is_some(),
+            pure,
             number,
         });
     }
@@ -374,9 +531,10 @@ impl SourceEditIndex {
     ///
     /// [`EditRefusal::NameNotFound`] when no complete enum of the name has
     /// each member, [`EditRefusal::Ambiguous`] when `line` does not select
-    /// one enum, or when two edits overlap, and [`EditRefusal::UnknownValue`]
+    /// one enum, or when two edits overlap, [`EditRefusal::UnknownValue`]
     /// when a kept member needs an initializer and its old value is not a
-    /// known integer.
+    /// known integer, and [`EditRefusal::SideEffect`] when a removed member
+    /// has an initializer that can run code outside the enum.
     pub fn remove_enum_members(
         &self,
         name: &str,
@@ -389,6 +547,14 @@ impl SourceEditIndex {
             .iter()
             .map(|(member, _)| members.contains(&member.as_str()))
             .collect();
+        let pins = self.value_pins(enumeration, &removed)?;
+        if removed
+            .iter()
+            .zip(&enumeration.values)
+            .any(|(&gone, value)| gone && !value.pure)
+        {
+            return Err(EditRefusal::SideEffect);
+        }
         let mut edits = Vec::new();
         let mut packed = Vec::new();
         for (position, (_, span)) in enumeration.members.iter().enumerate() {
@@ -414,7 +580,7 @@ impl SourceEditIndex {
             }
             edits.push(edit);
         }
-        edits.extend(self.value_pins(enumeration, &removed)?);
+        edits.extend(pins);
         edits.sort_by_key(|edit| edit.start);
         if edits.windows(2).any(|pair| pair[1].start < pair[0].end) {
             return Err(EditRefusal::Ambiguous);
@@ -754,13 +920,8 @@ impl<'a> Visit<'a> for MemberCollector {
         let mut values = Vec::with_capacity(it.body.members.len());
         let mut members = Vec::with_capacity(it.body.members.len());
         for (position, member) in it.body.members.iter().enumerate() {
-            let name = match &member.id {
-                TSEnumMemberName::Identifier(id) => id.name.to_string(),
-                TSEnumMemberName::String(name) | TSEnumMemberName::ComputedString(name) => name
-                    .value
-                    .as_str()
-                    .map_or_else(|| name.value.display().to_string(), str::to_owned),
-                TSEnumMemberName::ComputedTemplateString(_) => continue,
+            let Some(name) = enum_member_name(&member.id) else {
+                continue;
             };
             values.push(all_values[position]);
             members.push((
@@ -1528,6 +1689,26 @@ mod tests {
                 Err(EditRefusal::NameNotFound)
             );
         }
+    }
+
+    #[test]
+    fn refuses_a_removal_that_drops_a_side_effecting_initializer() {
+        for (source, line) in [
+            ("enum E {\n  A = install(),\n  B = 2,\n}\n", 2),
+            ("enum E { A = install() }\n", 1),
+            ("enum E {\n  A = `${tag}`,\n}\n", 2),
+        ] {
+            assert_eq!(
+                remove(source, "E", &["A"], line),
+                Err(EditRefusal::SideEffect),
+                "{source}"
+            );
+        }
+        let pure_exprs = "enum E {\n  A = 1 << 0,\n  B = A | 2,\n  C = E.A | B,\n}\n";
+        assert_eq!(
+            remove(pure_exprs, "E", &["C"], 4).unwrap(),
+            "enum E {\n  A = 1 << 0,\n  B = A | 2,\n}\n"
+        );
     }
 
     #[test]

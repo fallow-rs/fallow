@@ -32,10 +32,11 @@ fn has_identifier_outside_range(lines: &[&str], name: &str, range: EnumDeclarati
 }
 
 /// The lines of the exported enum `statement` when it is safe to remove the
-/// whole statement: no other text shares its lines, and the enum name does
-/// not appear outside the statement in the same file. Importers in other
-/// files are not consulted; callers must guarantee the enum is dead at the
-/// project level before invoking this.
+/// whole statement: no other text shares its lines, every member initializer
+/// is side-effect-free, and the enum name does not appear outside the
+/// statement in the same file. Importers in other files are not consulted;
+/// callers must guarantee the enum is dead at the project level before
+/// invoking this.
 pub(super) fn enum_statement_range(
     index: &SourceEditIndex,
     lines: &[&str],
@@ -48,6 +49,13 @@ pub(super) fn enum_statement_range(
     }
     let name = statement.names.first()?;
     let (start_line, end_line) = index.line_range(statement.start, statement.end);
+    let line = u32::try_from(start_line + 1).ok()?;
+    if !index
+        .enum_on_line(name, line)
+        .is_some_and(|enumeration| enumeration.has_pure_initializers())
+    {
+        return None;
+    }
     let range = EnumDeclarationRange {
         start_line,
         end_line,

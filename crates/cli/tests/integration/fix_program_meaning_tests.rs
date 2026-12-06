@@ -660,3 +660,75 @@ fn issue_4659_fix_keeps_the_export_of_a_destructured_name_in_use() {
     let store = std::fs::read_to_string(dir.path().join("src/store.ts")).unwrap();
     assert!(store.contains("export const { a, b }"), "{store}");
 }
+
+#[test]
+fn fix_strips_only_export_when_unused_enum_has_side_effecting_initializer() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/startup.ts",
+                "function installAdapter(): number {\n  return 1;\n}\nexport enum StartupMarker {\n  Installed = installAdapter(),\n}\nexport function boot() {}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './startup';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(dir.path());
+    let startup = std::fs::read_to_string(dir.path().join("src/startup.ts")).unwrap();
+    assert!(!startup.contains("export enum StartupMarker"), "{startup}");
+    assert!(startup.contains("enum StartupMarker"), "{startup}");
+    assert!(
+        startup.contains("Installed = installAdapter()"),
+        "{startup}"
+    );
+}
+
+#[test]
+fn fix_keeps_unused_enum_member_with_side_effecting_initializer() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/registry.ts",
+                "function installAdapter(): number {\n  return 99;\n}\nexport enum Registry {\n  Used = 1,\n  UnusedPure = 2,\n  SideEffect = installAdapter(),\n}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Registry } from './registry';\nconsole.log(Registry.Used);\n",
+            ),
+        ],
+    );
+    fix_yes(dir.path());
+    let registry = std::fs::read_to_string(dir.path().join("src/registry.ts")).unwrap();
+    assert!(!registry.contains("UnusedPure"), "{registry}");
+    assert!(
+        registry.contains("SideEffect = installAdapter()"),
+        "{registry}"
+    );
+}
+
+#[test]
+fn fix_removes_unused_enum_with_pure_constant_expressions() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/flags.ts",
+                "export enum Flags {\n  Read = 1 << 0,\n  Write = 1 << 1,\n  ReadWrite = Read | Write,\n  All = Flags.Read | Flags.Write,\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
+        ],
+    );
+    fix_yes(dir.path());
+    let flags = std::fs::read_to_string(dir.path().join("src/flags.ts")).unwrap();
+    assert!(!flags.contains("Flags"), "{flags}");
+}
