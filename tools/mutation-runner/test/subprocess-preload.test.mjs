@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -19,9 +27,16 @@ const OPTIONS_MODULE = new URL("../src/runtime/subprocess-options.mjs", import.m
 const createWorkspace = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fallow-subprocess-preload-")));
   const files = {
-    "src.js": 'console.log("ORIGINAL");\n',
+    "package.json": "{}\n",
+    "src.js": '// planned js\nconsole.log("ORIGINAL");\n',
     "target.js": 'console.log("MUTANT");\n',
-    "src.mjs": 'console.log("ORIGINAL");\n',
+    "src.cjs": '// planned cjs\nconsole.log("ORIGINAL");\n',
+    "target.cjs": 'console.log("MUTANT");\n',
+    "unplanned.js": '// unplanned js\nconsole.log("ORIGINAL");\n',
+    // A CommonJS file that loads a planned file with `require`.
+    "requires-src.js": 'require("./src.js");\n',
+    "unplanned.cjs": '// unplanned cjs\nconsole.log("ORIGINAL");\n',
+    "src.mjs": '// planned mjs\nconsole.log("ORIGINAL");\n',
     "target.mjs": 'console.log("MUTANT");\n',
     // A loader in the style of a TypeScript loader: `module.register` starts
     // the internal thread of the async hooks.
@@ -50,6 +65,11 @@ const createWorkspace = () => {
     overlay,
     JSON.stringify({
       [join(dir, "src.js")]: { source: "src.js", path: "src.js", target: join(dir, "target.js") },
+      [join(dir, "src.cjs")]: {
+        source: "src.cjs",
+        path: "src.cjs",
+        target: join(dir, "target.cjs"),
+      },
       [join(dir, "src.mjs")]: {
         source: "src.mjs",
         path: "src.mjs",
@@ -66,6 +86,7 @@ const runChild = (dir, nodeOptions, args, file = "src.js") => {
     encoding: "utf8",
     env: { ...process.env, NODE_OPTIONS: nodeOptions },
   });
+  assert.equal(child.status, 0, `${file}: ${child.stderr}`);
   return { stdout: child.stdout.trim(), stderr: child.stderr };
 };
 
@@ -90,12 +111,32 @@ describe("subprocess preload flag", () => {
     assert.equal(child.stdout, "MUTANT", child.stderr);
   });
 
-  // On Node 22, a CommonJS file under async loader hooks gets no source in a
-  // synchronous load hook, so this test uses an ES module.
-  test("a child whose command starts async loader hooks gets the served copy", () => {
+  test("a child whose command starts async loader hooks gets the served copy or original file", () => {
     const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, "");
-    const child = runChild(workspace.dir, flag, ["--import", "./async-loader.mjs"], "src.mjs");
-    assert.equal(child.stdout, "MUTANT", child.stderr);
+    for (const file of ["src.mjs", "src.js", "src.cjs", "requires-src.js"]) {
+      const child = runChild(workspace.dir, flag, ["--import", "./async-loader.mjs"], file);
+      assert.equal(child.stdout, "MUTANT", `${file}: ${child.stderr}`);
+    }
+    for (const file of ["unplanned.js", "unplanned.cjs"]) {
+      const child = runChild(workspace.dir, flag, ["--import", "./async-loader.mjs"], file);
+      assert.equal(child.stdout, "ORIGINAL", `${file}: ${child.stderr}`);
+    }
+    assert.equal(existsSync(`${workspace.overlay}.errors`), false);
+  });
+
+  test("a child with async loader hooks in NODE_OPTIONS loads CommonJS files through --import", () => {
+    process.env.NODE_OPTIONS = "--import=./async-loader.mjs";
+    setSubprocessPreload(PRELOAD, { overlay: workspace.overlay });
+    assert.match(process.env.NODE_OPTIONS, /^--import=\.\/async-loader\.mjs --import=file:/u);
+    for (const file of ["src.js", "src.cjs", "requires-src.js"]) {
+      const child = runChild(workspace.dir, process.env.NODE_OPTIONS, [], file);
+      assert.equal(child.stdout, "MUTANT", `${file}: ${child.stderr}`);
+    }
+    for (const file of ["unplanned.js", "unplanned.cjs"]) {
+      const child = runChild(workspace.dir, process.env.NODE_OPTIONS, [], file);
+      assert.equal(child.stdout, "ORIGINAL", `${file}: ${child.stderr}`);
+    }
+    assert.equal(existsSync(`${workspace.overlay}.errors`), false);
   });
 
   test("a load hook of a project loader in NODE_OPTIONS runs inside the overlay hook", () => {
