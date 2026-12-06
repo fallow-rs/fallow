@@ -272,11 +272,9 @@ pub trait DupesOnSharedParse: Sync {
     /// The store that the parse gives the duplication tokens to.
     fn tokens(&self) -> &fallow_engine::duplicates::SharedParseTokens;
     /// Run the duplication pass. The dead-code pass calls this at most once,
-    /// after its parse and before its module graph.
+    /// after its parse, on a helper thread beside its module graph and its
+    /// detectors.
     fn run(&self);
-    /// The time that [`Self::run`] took, or zero before it ran. The elapsed
-    /// time of the dead-code pass leaves it out.
-    fn elapsed(&self) -> std::time::Duration;
 }
 
 pub struct CheckOptions<'a> {
@@ -621,7 +619,7 @@ fn run_check_analysis(
         // session drops.
         match opts.handover.dupes_on_parse {
             Some(dupes) => {
-                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &mut || {
+                session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
                     dupes.run();
                 })
             }
@@ -656,13 +654,14 @@ fn run_check_analysis(
     result
 }
 
-/// Free a large value on a helper thread.
+/// Free a large value, such as a session or the parsed modules, on a helper
+/// thread.
 ///
-/// The session holds every parsed module. Freeing them took about five
-/// percent of a CLI run, on the thread that renders the report next. A short
-/// CLI run exits before the helper finishes, and the exit frees the memory.
-/// When no thread can start, the value drops here.
-fn drop_in_background<T: Send + 'static>(value: T) {
+/// Freeing every parsed module took about five percent of a CLI run, on the
+/// thread that renders the report next. A short CLI run exits before the
+/// helper finishes, and the exit frees the memory. When no thread can start,
+/// the value drops here.
+pub fn drop_in_background<T: Send + 'static>(value: T) {
     // On a spawn error the closure, and the value in it, drops here.
     let spawned = std::thread::Builder::new()
         .name("fallow-drop".to_owned())
@@ -1168,11 +1167,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     if let Some(trace) = finding_id_trace.as_mut() {
         trace.start_stage(&mut data.results);
     }
-    let elapsed = start.elapsed().saturating_sub(
-        opts.handover
-            .dupes_on_parse
-            .map_or(std::time::Duration::ZERO, |dupes| dupes.elapsed()),
-    );
+    let elapsed = start.elapsed();
     let analysis_identity = type_aware
         .as_ref()
         .and_then(|outcome| outcome.meta.identity.clone())
@@ -1669,6 +1664,15 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     ) {
         return code;
     }
+    let _probes =
+        crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
+            root: opts.root,
+            // A trace view ends the run before the report.
+            next_steps: matches!(opts.output, OutputFormat::Json)
+                && crate::report::suggestions::suggestions_enabled()
+                && !opts.trace_opts.any_active(),
+            head: false,
+        });
     let result = match execute_check(opts) {
         Ok(r) => r,
         Err(code) => return code,

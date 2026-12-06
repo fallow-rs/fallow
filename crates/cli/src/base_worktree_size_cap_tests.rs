@@ -404,3 +404,40 @@ fn the_audit_sweep_applies_the_cap_to_the_entries_of_the_repository() {
     assert!(!entry.exists());
     assert!(!reusable_worktree_size_path(&entry).exists());
 }
+
+/// An audit uses an over-capacity entry after the cap picked it and before
+/// the cap takes its lock. The entry stays, and its report keeps the reason
+/// of the age pass.
+#[test]
+fn size_cap_keeps_an_entry_used_after_the_pick_with_its_age_pass_reason() {
+    use super::super::race_points::{RacePoint, install_race_hook};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let current = cache_entry(tmp.path(), "current", Some(6 * MB), 0);
+    let used = cache_entry(tmp.path(), "used", Some(6 * MB), 3);
+    let mut used_entry = kept(&used, SweepPass::Owned);
+    used_entry.disposition = SweepDisposition::KeptAgeGcDisabled;
+    let mut report = report_of(vec![kept(&current, SweepPass::Owned), used_entry]);
+    let stamped = used.clone();
+    let _guard = install_race_hook(move |point, path| {
+        if point == RacePoint::RemovalDecided && path == stamped {
+            super::super::touch_last_used(&stamped);
+        }
+    });
+
+    apply_size_cap_with_current(
+        &repo,
+        &current,
+        &mut report,
+        Some(10 * MB),
+        SweepMode::Apply,
+    );
+
+    assert!(used.is_dir(), "the entry the audit just used must stay");
+    assert_eq!(
+        disposition_of(&report, &used),
+        SweepDisposition::KeptAgeGcDisabled
+    );
+    assert_eq!(report.removed, 0);
+}

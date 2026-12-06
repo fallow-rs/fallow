@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use fallow_config::DetectionMode;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
@@ -78,7 +79,7 @@ impl CloneFingerprintSet {
     #[must_use]
     pub fn from_groups(groups: &[CloneGroup]) -> Self {
         let entries: Vec<_> = groups
-            .iter()
+            .par_iter()
             .map(|group| (group, hash_instances(&group.instances)))
             .collect();
         Self::from_hashed_entries(&entries)
@@ -89,7 +90,7 @@ impl CloneFingerprintSet {
     #[must_use]
     pub fn from_group_refs(groups: &[&CloneGroup]) -> Self {
         let entries: Vec<_> = groups
-            .iter()
+            .par_iter()
             .map(|group| (*group, hash_instances(&group.instances)))
             .collect();
         Self::from_hashed_entries(&entries)
@@ -236,6 +237,18 @@ impl CloneFingerprintSet {
 #[must_use]
 pub fn clone_fingerprint(instances: &[CloneInstance]) -> String {
     fingerprint_for_hash(hash_instances(instances))
+}
+
+/// The [`clone_fingerprint`] of each group, in the order of `groups`.
+///
+/// Each fingerprint tokenizes the fragments of its group again, so the groups
+/// hash on all cores.
+#[must_use]
+pub fn clone_fingerprints(groups: &[CloneGroup]) -> Vec<String> {
+    groups
+        .par_iter()
+        .map(|group| clone_fingerprint(&group.instances))
+        .collect()
 }
 
 /// The digest leaves out `\r`. It orders the groups of one full-hash
@@ -689,6 +702,58 @@ mod tests {
         format!(
             "export function scale(items: number[]): number[] {{\n  const out = items.map((item) => item * {constant});\n  return out;\n"
         )
+    }
+
+    /// Groups with unique code, plus pairs with the same code in other files,
+    /// so the set holds both short handles and full-hash `-rN` handles.
+    fn many_groups(root: &Path) -> Vec<CloneGroup> {
+        let mut groups: Vec<CloneGroup> = (0..1500)
+            .map(|index| {
+                let fragment = format!("const value{index} = compute({index}, {index} + 1);");
+                group(&[&fragment, &fragment], 2)
+            })
+            .collect();
+        for _ in 0..20 {
+            groups.extend(relocated_collision_groups(root));
+        }
+        groups
+    }
+
+    fn fingerprints_on(threads: usize, groups: &[CloneGroup]) -> Vec<String> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("test pool should start");
+        pool.install(|| {
+            let fingerprints = CloneFingerprintSet::from_groups(groups);
+            groups
+                .iter()
+                .map(|group| fingerprints.fingerprint_for_group(group))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn fingerprints_do_not_depend_on_the_thread_count() {
+        let groups = many_groups(Path::new("/project"));
+        let serial = fingerprints_on(1, &groups);
+        assert_eq!(fingerprints_on(8, &groups), serial);
+        let refs: Vec<&CloneGroup> = groups.iter().collect();
+        let from_refs = CloneFingerprintSet::from_group_refs(&refs);
+        let from_refs: Vec<String> = groups
+            .iter()
+            .map(|group| from_refs.fingerprint_for_group(group))
+            .collect();
+        assert_eq!(from_refs, serial);
+        let one_by_one: Vec<String> = groups
+            .iter()
+            .map(|group| clone_fingerprint(&group.instances))
+            .collect();
+        assert_eq!(clone_fingerprints(&groups), one_by_one);
+        assert!(
+            serial.iter().any(|fingerprint| fingerprint.contains("-r")),
+            "the groups must hold a full-hash collision"
+        );
     }
 
     #[test]

@@ -1520,6 +1520,16 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   it is not. Without that check, a process that opened the old inode before
   the unlink could hold a flock on it while another process locks the new
   file. Windows keeps the `.lock` sidecar and reports `lock-only`.
+  `try_acquire` also probes the path again when the open fails with
+  `AlreadyExists` or `NotFound`, because another process can create or
+  unlink the file between the probe and the open.
+- A sweep removal (age limit, dead owner, size cap) passes the `.last-used`
+  mtime that its decision read to `remove_cache_entry_under_lock`. Under the
+  lock, a different mtime means that an audit used the entry after the
+  decision, and the entry stays as `fresh`.
+- `crates/cli/src/base_worktree_race_tests.rs` runs each race above in a
+  fixed order. A hook at a `RacePoint` (`base_worktree_race_points.rs`)
+  acts as the second process. The points compile to nothing outside tests.
 - Owner liveness for foreign entries is a NotFound-only probe on
   `std::fs::metadata`: only a definitive NotFound classifies the recorded
   owner root as dead. Every other probe error (EACCES, EIO, ENOTDIR) keeps

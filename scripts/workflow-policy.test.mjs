@@ -2524,6 +2524,33 @@ const workflowJobs = (workflow) => {
 const matrixEntry = (job, target) =>
   matrixEntries(job).find((entry) => new RegExp(`target: ${target}\\n`, "u").test(entry));
 
+// A crate can declare a build dependency for `cfg(unix)` only, and Cargo
+// resolves build dependencies for the host. The SBOM tree must therefore run
+// on a host of the same family as the build of its target, or the check of the
+// SBOM sees crates that the build never compiles.
+const hostFamily = (os) => (os.startsWith("windows") ? "windows" : "unix");
+
+test("each release SBOM runs on a host of the same family as the build of its target", () => {
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const sbom = indentedBlock(workflow, "sbom", 2);
+  const build = indentedBlock(workflow, "build", 2);
+  assert.match(sbom, /runs-on: \$\{\{ matrix\.os \}\}/u);
+  const legs = matrixEntries(sbom);
+  assert.ok(legs.length > 0, "the SBOM job has matrix legs");
+  for (const leg of legs) {
+    const target = leg.match(/target: (\S+)/u)?.[1];
+    const sbomOs = leg.match(/os: (\S+)/u)?.[1];
+    assert.ok(target && sbomOs, `the SBOM leg names its target and os: ${leg}`);
+    const buildOs = matrixEntry(build, target)?.match(/os: (\S+)/u)?.[1];
+    assert.ok(buildOs, `the build job has a leg for ${target}`);
+    assert.equal(
+      hostFamily(sbomOs),
+      hostFamily(buildOs),
+      `the SBOM of ${target} runs on ${sbomOs}, but the build runs on ${buildOs}`,
+    );
+  }
+});
+
 test("release builds every Rust binary with the PGO config and nothing else", () => {
   const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
   const runs = cargoRunLines(build);

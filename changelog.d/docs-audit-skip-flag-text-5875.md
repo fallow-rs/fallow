@@ -1,3 +1,0 @@
-### Changed
-
-- **The output schema now gives the complete rule for each `summary.*_skipped` flag of `fallow audit`.** Before, each text said "Omitted when the sub-analysis ran". When `changed_files_count` is 0, no analysis runs and the flags are also absent, so that text was wrong. Now each text says that the flag is absent when it is false, and that a skip sets it also on an empty change set. The `duplication_skipped` text now names `duplicates.enabled = false`, and each text names the `AuditOptions` of the programmatic API. A new API test checks the JSON of an empty change set. The JSON output does not change. (Refs [#5766](https://github.com/fallow-rs/fallow/issues/5766)) Thanks [@GGGODLIN](https://github.com/GGGODLIN)

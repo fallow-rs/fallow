@@ -1999,9 +1999,11 @@ duplication analysis uses that parse (issue #5793):
   not fix, and the duplication parse does not. The program is the same,
   because the parser reports this case as a recoverable error.
 - `AnalysisSession::analyze_dead_code_sharing_parse` runs the duplication
-  analysis after the parse and before the module graph. Its memory is then
-  free before the graph needs memory. A session with a kept or a warm parse
-  gives no tokens, and the duplication analysis tokenizes each file itself.
+  analysis after the parse, on a helper thread beside the module graph and
+  the detectors. Its serial steps, such as the suffix array, then do not add
+  to the wall time. The cost is memory: the duplication tokens stay in memory
+  during the graph build. A session with a kept or a warm parse gives no
+  tokens, and the duplication analysis tokenizes each file itself.
 - The duplication analysis takes the tokens of a file in this order: a token
   cache hit, the store, its own parse. The token cache records the time before
   the shared parse as the read time, so a file that changes during the run is

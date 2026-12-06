@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-02",
+  "reviewed_on": "2026-12-05",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -17,7 +17,8 @@
       "callback-inference"
     ],
     "tac_c4399132fb54506ebf8d": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_b0978104a1568709a4db": [
       "callback-inference"
@@ -26,6 +27,9 @@
       "callback-inference"
     ],
     "tac_cb573da83a058bd610e6": [
+      "callback-inference"
+    ],
+    "tac_ed9172eea61047d43104": [
       "callback-inference"
     ]
   },
@@ -77,9 +81,9 @@
     },
     {
       "project_id": "vite",
-      "candidate_count": 16,
-      "candidate_set_sha256": "5a881668dde3105010c6af81570f65ef5f9594e1d649d23b80a839ae92d55c2e",
-      "evidence_sha256": "abd0a189837f7e0d0e60689b744adfae968bb2f93f42b205b5596cf5a6b4c5e5",
+      "candidate_count": 17,
+      "candidate_set_sha256": "b0c83b5e124dcde4ab48fda940e93547bb8f439dd2c3fb65915322ef1effbad2",
+      "evidence_sha256": "7d49ec33aa76506158fdbe471c42a2ad00b401f9dfce6dd052b8e788c5329db6",
       "reviewer": "independent-source-review-vite",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"

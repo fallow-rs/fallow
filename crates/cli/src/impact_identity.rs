@@ -59,3 +59,9 @@ pub(super) fn project_identity(root: &Path) -> ProjectIdentity {
     }
     identity
 }
+
+/// Resolve the project identity of `root` into the memo, so a later read on
+/// the report thread starts no git process.
+pub fn warm_project_identity(root: &Path) {
+    let _ = project_identity(root);
+}

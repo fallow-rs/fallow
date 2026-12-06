@@ -5,19 +5,15 @@ pub(super) fn build_boundary_prefixes(files: &[FileData]) -> Vec<Option<Vec<u32>
     files
         .iter()
         .map(|file| {
-            if !file
-                .hashed_tokens
-                .iter()
-                .any(|token| hashed_token_is_boundary(file, token.original_index))
-            {
+            if !(0..file.hashed_tokens.len()).any(|index| hashed_token_is_boundary(file, index)) {
                 return None;
             }
 
             let mut prefix = Vec::with_capacity(file.hashed_tokens.len() + 1);
             let mut count = 0_u32;
             prefix.push(count);
-            for token in &file.hashed_tokens {
-                if hashed_token_is_boundary(file, token.original_index) {
+            for index in 0..file.hashed_tokens.len() {
+                if hashed_token_is_boundary(file, index) {
                     count += 1;
                 }
                 prefix.push(count);
@@ -39,8 +35,8 @@ pub(super) fn build_boundary_prefixes(files: &[FileData]) -> Vec<Option<Vec<u32>
 pub(super) fn isolate_boundaries(text: &mut [i64], files: &[FileData], file_offsets: &[usize]) {
     let mut sentinel = text.iter().copied().min().unwrap_or(0).min(0) - 1;
     for (file, &start) in files.iter().zip(file_offsets) {
-        for (offset, token) in file.hashed_tokens.iter().enumerate() {
-            if hashed_token_is_boundary(file, token.original_index) {
+        for offset in 0..file.hashed_tokens.len() {
+            if hashed_token_is_boundary(file, offset) {
                 text[start + offset] = sentinel;
                 sentinel -= 1;
             }
@@ -48,10 +44,11 @@ pub(super) fn isolate_boundaries(text: &mut [i64], files: &[FileData], file_offs
     }
 }
 
-fn hashed_token_is_boundary(file: &FileData, original_index: usize) -> bool {
+/// Whether the token of the hashed token at `index` is a section boundary.
+fn hashed_token_is_boundary(file: &FileData, index: usize) -> bool {
     file.file_tokens
         .tokens
-        .get(original_index)
+        .get(index)
         .is_some_and(|source| matches!(source.kind, TokenKindRef::Boundary(_)))
 }
 

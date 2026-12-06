@@ -262,6 +262,12 @@ mod tests {
     use super::{MAX_REQUESTED_ENTRY_POINTS, type_coupling_wire_entry_points};
     use std::path::PathBuf;
 
+    /// A root that is absolute on every platform. Windows reads `/project`
+    /// as relative, because it has no drive letter.
+    fn project_root() -> PathBuf {
+        std::env::temp_dir().join("project")
+    }
+
     fn entry_points(root: &std::path::Path, count: usize) -> Vec<PathBuf> {
         (0..count)
             .map(|index| root.join(format!("src/m{index}.ts")))
@@ -270,7 +276,7 @@ mod tests {
 
     #[test]
     fn wire_entry_points_are_project_relative_at_the_limit() {
-        let root = PathBuf::from("/project");
+        let root = project_root();
         let wire = type_coupling_wire_entry_points(
             &root,
             &entry_points(&root, MAX_REQUESTED_ENTRY_POINTS),
@@ -283,7 +289,7 @@ mod tests {
 
     #[test]
     fn wire_entry_points_above_the_limit_fail_with_the_limit() {
-        let root = PathBuf::from("/project");
+        let root = project_root();
         let error = type_coupling_wire_entry_points(
             &root,
             &entry_points(&root, MAX_REQUESTED_ENTRY_POINTS + 1),

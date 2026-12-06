@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow security --gate new` reports a server-only candidate that a change adds through a re-export.** The trace hop of a module that re-exports the next hop named line 1 of the module. For example, `export { getConfig } from './config.server'` gave an `intermediate` hop at line 1. When a change appended the re-export to an existing module, line 1 was unchanged, so the gate passed. The hop now names the `export ... from` line, as it names the import line of a static import. (Closes [#5779](https://github.com/fallow-rs/fallow/issues/5779). Thanks [@cr101](https://github.com/cr101))

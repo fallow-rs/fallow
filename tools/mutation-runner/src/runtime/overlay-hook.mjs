@@ -11,9 +11,38 @@ const SCRIPT_FORMATS = new Set(["module", "commonjs", "module-typescript", "comm
 const JAVASCRIPT_FORMATS = new Set(["module", "commonjs"]);
 // Node type stripping does not accept JSX, so a `.tsx` file is not here.
 const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".mts", ".cts"]);
+const COMMONJS_LOAD_FORMATS = new Set([undefined, null, "commonjs"]);
 const COMMONJS_PARAMETERS = ["exports", "require", "module", "__filename", "__dirname"];
 const HASHBANG = /^#!.*/;
+const IS_NODE_22 = process.versions.node.startsWith("22.");
+const NULL_LOAD_SOURCE = /for the "source" from the "load" hook but got (?:null|undefined)\.?$/u;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+const isNullCommonJsSource = (error, url, format) =>
+  IS_NODE_22 &&
+  error instanceof Error &&
+  error.code === "ERR_INVALID_RETURN_PROPERTY_VALUE" &&
+  url.startsWith("file:") &&
+  COMMONJS_LOAD_FORMATS.has(format) &&
+  NULL_LOAD_SOURCE.test(error.message);
+
+/**
+ * Calls `nextLoad`, supplying the file bytes when Node 22 rejects the nullish
+ * source that the default async loader returns for a CommonJS file.
+ *
+ * Node 22.18 to 22.22 then run the file in the CommonJS wrapper of the ESM
+ * loader. Its `require` has no `require.cache`, and it does not load JSON or a
+ * file that a loader such as tsx compiles. Node 22.23 and later return the
+ * source, so this fallback does not run there.
+ */
+const loadNext = (url, context, nextLoad) => {
+  try {
+    return nextLoad(url, context);
+  } catch (error) {
+    if (!isNullCommonJsSource(error, url, context.format)) throw error;
+    return { format: "commonjs", source: readFileSync(fileURLToPath(url)), shortCircuit: true };
+  }
+};
 
 /**
  * Calls `stripTypeScriptTypes` without its ExperimentalWarning. The warning
@@ -111,7 +140,7 @@ export const registerOverlayHook = (overlay, onLoad, onIncomplete) => {
   };
   registerHooks({
     load(url, context, nextLoad) {
-      const result = nextLoad(url, context);
+      const result = loadNext(url, context, nextLoad);
       const entry = overlayEntry(url, result);
       if (entry === undefined) return result;
       const served = serveTarget(entry, result.format);

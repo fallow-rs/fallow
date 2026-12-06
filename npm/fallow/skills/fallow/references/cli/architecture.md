@@ -18,7 +18,7 @@ Without a selection flag, the command reports every architecture issue type.
 {
   "kind": "architecture",
   "schema_version": 2,
-  "version": "3.53.0",
+  "version": "3.54.0",
   "elapsed_ms": 38,
   "total_issues": 1,
   "circular_dependencies": [

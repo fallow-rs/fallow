@@ -1,3 +1,0 @@
-### Fixed
-
-- **Plugins now read a config that a local variable holds as a wrapper call or as a conditional.** A config such as `const config = withSentryConfig(nextConfig, {}); export default config` or `const config = isDev ? nextConfig : withSentryConfig(nextConfig, {})` resolved to no config object, or to the options object of the wrapper. So the plugin lost the config values, for example the Next.js `pageExtensions`. Now the init of the variable resolves with the same rules as a wrapper argument. A chain of variables also resolves, and a loop such as `const a = b; const b = a` stops after a fixed number of lookups. Thanks [@jafern14](https://github.com/jafern14) for the report. (Closes [#5853](https://github.com/fallow-rs/fallow/issues/5853))

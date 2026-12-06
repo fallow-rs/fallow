@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-02T19:24:20.907Z",
+      "generated_at": "2026-12-05T18:03:02.828Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 3.52.0",
-        "sha256": "879abe499c2da7b69bbef5aaa13c310f49f98a71107d5aa814e7cc948d79f68e"
+        "version": "fallow 3.53.0",
+        "sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0"
       },
       "sidecar": {
-        "sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230"
+        "sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f"
       },
       "runtime": {
         "platform": "darwin",
@@ -22,80 +22,80 @@
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "vue-core": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "astro": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "typescript": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "next.js": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "preact": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "query": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "vite": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "fastify": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         },
         "zod": {
           "dependency_installation": "ancestor-workspace",
           "path_base": "fallow-workspace-root",
           "dependency_root": ".",
           "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "c481c89f00abc0839ea8dd3b89d69dc7d441bab8ba64aa1300a636431a86cf13",
-          "type_declaration_tree_sha256": "adf3c9e363c7b5526867a0bea24acc6c0a0deda7edf9fe0db9d565915cbdd02d"
+          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
+          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
         }
       },
       "fixtures": [
@@ -162,14 +162,14 @@
       ]
     },
     "evidence_producer": {
-      "protocol_version": 12,
-      "sidecar_sha256": "63e440b3fe5c2091ce57341004b87edf3c05fe8e933282d3fe965506257ba230",
-      "request_set_sha256": "de562614a1e6fd5e4b680a9ed06b65ad4b9b5c35ce11a3a936e4b306c3e3a3fe",
-      "response_set_sha256": "4f5848bd0c56d639851cb654abbce31c72bbe8b0d31402287f22c5b63c730492"
+      "protocol_version": 13,
+      "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f",
+      "request_set_sha256": "11f02850fa5583c86660e462edc7d2b22a18a46dc573538953f80d0d8207a22f",
+      "response_set_sha256": "fedceb06f5de95f992a78edd8c45db1367967234f151283618d98af2d4cf9a06"
     },
     "adjudication": {
-      "decisions_sha256": "102170737d6d5858459c9c65b02ded47275ec326714d061b154653d651bf5306",
-      "reviewed_on": "2026-12-02",
+      "decisions_sha256": "ea8dd03864924c6c93f578745ab49ba34f9aaf0455a7ffcf4b51cb4307e929bc",
+      "reviewed_on": "2026-12-05",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -222,9 +222,9 @@
           },
           {
             "project_id": "vite",
-            "candidate_count": 16,
-            "candidate_set_sha256": "5a881668dde3105010c6af81570f65ef5f9594e1d649d23b80a839ae92d55c2e",
-            "evidence_sha256": "abd0a189837f7e0d0e60689b744adfae968bb2f93f42b205b5596cf5a6b4c5e5",
+            "candidate_count": 17,
+            "candidate_set_sha256": "b0c83b5e124dcde4ab48fda940e93547bb8f439dd2c3fb65915322ef1effbad2",
+            "evidence_sha256": "7d49ec33aa76506158fdbe471c42a2ad00b401f9dfce6dd052b8e788c5329db6",
             "reviewer": "independent-source-review-vite",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -270,13 +270,13 @@
     "accuracy": {
       "candidate_count": 429,
       "confirmed_used_count": 169,
-      "contract_preserved_count": 72,
-      "retained_count": 188,
+      "contract_preserved_count": 73,
+      "retained_count": 187,
       "truth_counts": {
         "used": 169,
-        "preserved": 72,
+        "preserved": 73,
         "unused": 2,
-        "indeterminate": 186
+        "indeterminate": 185
       },
       "confirmation_precision": 1,
       "correct_confirmed_count": 169,
@@ -285,8 +285,8 @@
       "checked_confirmation_yield": 0.403341,
       "blocking_diagnostics_count": 10,
       "blocking_diagnostics_share": 0.02331,
-      "no_type_evidence_count": 188,
-      "no_type_evidence_share": 0.438228,
+      "no_type_evidence_count": 187,
+      "no_type_evidence_share": 0.435897,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -327,13 +327,13 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.561772,
-      "adjudicated_truth_count": 243,
-      "adjudicated_truth_coverage": 0.566434,
+      "safe_resolution_yield": 0.564103,
+      "adjudicated_truth_count": 244,
+      "adjudicated_truth_coverage": 0.568765,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
-      "abstained_count": 154,
-      "abstention": 0.358974,
+      "abstained_count": 153,
+      "abstention": 0.356643,
       "unresolved_count": 34,
       "unresolved": 0.079254
     },
@@ -372,30 +372,31 @@
       ],
       "confirmed_feature_buckets": [
         "callback-inference",
-        "exact-cross-file-symbol-use"
+        "exact-cross-file-symbol-use",
+        "generics"
       ]
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 675.444,
-        "p95": 9251.239
+        "median": 415.699,
+        "p95": 2774.104
       },
       "refined_wall_ms": {
-        "median": 1184.315,
-        "p95": 19048.999
+        "median": 921.283,
+        "p95": 6119.153
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 790,
-        "p95": 7578
+        "median": 905,
+        "p95": 6039
       },
       "marginal_wall_overhead_ms": {
-        "median": 437.387,
-        "p95": 11640.761
+        "median": 435.464,
+        "p95": 3393.919
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 598211.2,
-        "refined_p95": 1548960.8
+        "baseline_p95": 600596,
+        "refined_p95": 1834598.4
       },
       "program_counts": [
         1,
@@ -508,31 +509,31 @@
         112,
         81,
         61,
-        355,
-        332,
-        235,
-        355,
-        332,
-        235,
-        355,
-        332,
-        235,
-        355,
-        332,
-        235
+        370,
+        347,
+        243,
+        370,
+        347,
+        243,
+        370,
+        347,
+        243,
+        370,
+        347,
+        243
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 49,
-          "p95": 1301.2
+          "median": 40.5,
+          "p95": 324.3
         },
         "project_setup": {
-          "median": 92.5,
-          "p95": 4154.5
+          "median": 70.5,
+          "p95": 1599.15
         },
         "symbol_scan": {
-          "median": 266,
-          "p95": 7468.55
+          "median": 183,
+          "p95": 1938.45
         }
       },
       "reason_counts": {
@@ -947,6 +948,21 @@
       },
       "uses": [
         {
+          "path": "packages/vite/src/node/plugins/asset.ts",
+          "line": 224,
+          "col": 57
+        },
+        {
+          "path": "packages/vite/src/node/plugins/css.ts",
+          "line": 397,
+          "col": 61
+        },
+        {
+          "path": "packages/vite/src/node/plugins/esbuildBannerFooterCompatPlugin.ts",
+          "line": 29,
+          "col": 27
+        },
+        {
           "path": "packages/vite/src/node/plugins/oxc.ts",
           "line": 272,
           "col": 20
@@ -955,6 +971,11 @@
           "path": "packages/vite/src/node/plugins/resolve.ts",
           "line": 245,
           "col": 18
+        },
+        {
+          "path": "packages/vite/src/node/plugins/worker.ts",
+          "line": 543,
+          "col": 28
         },
         {
           "path": "packages/vite/src/node/server/pluginContainer.ts",
@@ -1191,6 +1212,21 @@
       },
       "uses": [
         {
+          "path": "packages/vite/src/node/plugins/asset.ts",
+          "line": 224,
+          "col": 57
+        },
+        {
+          "path": "packages/vite/src/node/plugins/css.ts",
+          "line": 397,
+          "col": 61
+        },
+        {
+          "path": "packages/vite/src/node/plugins/esbuildBannerFooterCompatPlugin.ts",
+          "line": 29,
+          "col": 27
+        },
+        {
           "path": "packages/vite/src/node/plugins/oxc.ts",
           "line": 272,
           "col": 20
@@ -1199,6 +1235,11 @@
           "path": "packages/vite/src/node/plugins/resolve.ts",
           "line": 245,
           "col": 18
+        },
+        {
+          "path": "packages/vite/src/node/plugins/worker.ts",
+          "line": 543,
+          "col": 28
         },
         {
           "path": "packages/vite/src/node/server/pluginContainer.ts",
@@ -2120,6 +2161,21 @@
       },
       "uses": [
         {
+          "path": "packages/vite/src/node/plugins/asset.ts",
+          "line": 224,
+          "col": 57
+        },
+        {
+          "path": "packages/vite/src/node/plugins/css.ts",
+          "line": 397,
+          "col": 61
+        },
+        {
+          "path": "packages/vite/src/node/plugins/esbuildBannerFooterCompatPlugin.ts",
+          "line": 29,
+          "col": 27
+        },
+        {
           "path": "packages/vite/src/node/plugins/oxc.ts",
           "line": 272,
           "col": 20
@@ -2128,6 +2184,11 @@
           "path": "packages/vite/src/node/plugins/resolve.ts",
           "line": 245,
           "col": 18
+        },
+        {
+          "path": "packages/vite/src/node/plugins/worker.ts",
+          "line": 543,
+          "col": 28
         },
         {
           "path": "packages/vite/src/node/server/pluginContainer.ts",
@@ -3538,7 +3599,8 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "callback-inference",
+        "generics"
       ]
     },
     {
@@ -4422,7 +4484,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference"
       ]
     },
     {
@@ -4689,6 +4751,21 @@
       },
       "uses": [
         {
+          "path": "packages/vite/src/node/plugins/asset.ts",
+          "line": 224,
+          "col": 57
+        },
+        {
+          "path": "packages/vite/src/node/plugins/css.ts",
+          "line": 397,
+          "col": 61
+        },
+        {
+          "path": "packages/vite/src/node/plugins/esbuildBannerFooterCompatPlugin.ts",
+          "line": 29,
+          "col": 27
+        },
+        {
           "path": "packages/vite/src/node/plugins/oxc.ts",
           "line": 272,
           "col": 20
@@ -4697,6 +4774,11 @@
           "path": "packages/vite/src/node/plugins/resolve.ts",
           "line": 245,
           "col": 18
+        },
+        {
+          "path": "packages/vite/src/node/plugins/worker.ts",
+          "line": 543,
+          "col": 28
         },
         {
           "path": "packages/vite/src/node/server/pluginContainer.ts",
@@ -5030,6 +5112,25 @@
           "line": 1355,
           "col": 8,
           "excerpt": "trailers: NodeJS.Dict<string>;"
+        }
+      }
+    },
+    {
+      "key": "tac_411dec8ac4c99c53e7a5",
+      "project_id": "vite",
+      "declaration": {
+        "path": "packages/vite/src/node/server/pluginContainer.ts",
+        "line": 1156,
+        "col": 2
+      },
+      "contract": {
+        "relation": "interface-implementation",
+        "optional": false,
+        "declaration": {
+          "path": "node_modules/rolldown/dist/shared/define-config-8qWQAt7e.d.mts",
+          "line": 2530,
+          "col": 2,
+          "excerpt": "getCombinedSourcemap(): SourceMap;"
         }
       }
     },

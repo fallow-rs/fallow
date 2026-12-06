@@ -49,7 +49,8 @@ struct CachedTokenFile {
     ctime_ns: u64,
     file_size: u64,
     normalization_hash: u64,
-    hashed_tokens: Vec<CachedHashedToken>,
+    /// The hash of each token, in token order.
+    token_hashes: Vec<u64>,
     token_kinds: Vec<PackedKind>,
     token_spans: Vec<CachedSpan>,
     /// The texts of the identifiers and literals, see [`TokenStream`].
@@ -76,9 +77,8 @@ impl CachedTokenFile {
         SourceFingerprint::with_ctime(self.mtime_ns, self.ctime_ns, self.file_size)
     }
 
-    /// True when the token parts make a token stream and each token index
-    /// points at a token. The detectors index the token list with these
-    /// indexes.
+    /// True when the token parts make a token stream with one hash per
+    /// token. The detectors read the token of a hash at the same index.
     fn is_well_formed(&self) -> bool {
         let tokens = self.token_spans.len();
         TokenStream::parts_agree(
@@ -86,10 +86,7 @@ impl CachedTokenFile {
             tokens,
             &self.token_text,
             &self.token_text_ends,
-        ) && self
-            .hashed_tokens
-            .iter()
-            .all(|token| usize::try_from(token.original_index).is_ok_and(|index| index < tokens))
+        ) && self.token_hashes.len() == tokens
     }
 }
 
@@ -100,12 +97,6 @@ impl CacheStore {
     fn is_well_formed(&self) -> bool {
         self.entries.values().all(CachedTokenFile::is_well_formed)
     }
-}
-
-#[derive(Debug, Clone, Encode, Decode)]
-struct CachedHashedToken {
-    hash: u64,
-    original_index: u64,
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
@@ -374,13 +365,7 @@ impl CachedTokenFile {
             ctime_ns: fingerprint.ctime_ns,
             file_size: fingerprint.file_size,
             normalization_hash,
-            hashed_tokens: hashed_tokens
-                .iter()
-                .map(|token| CachedHashedToken {
-                    hash: token.hash,
-                    original_index: token.original_index as u64,
-                })
-                .collect(),
+            token_hashes: hashed_tokens.iter().map(|token| token.hash).collect(),
             token_kinds,
             token_spans: token_spans
                 .into_iter()
@@ -447,12 +432,9 @@ impl CachedTokenFile {
             line_count: usize::try_from(self.line_count).unwrap_or(usize::MAX),
         };
         let hashed_tokens = self
-            .hashed_tokens
+            .token_hashes
             .iter()
-            .map(|token| HashedToken {
-                hash: token.hash,
-                original_index: usize::try_from(token.original_index).unwrap_or(usize::MAX),
-            })
+            .map(|&hash| HashedToken { hash })
             .collect();
         let suppressions = self
             .suppressions
@@ -561,10 +543,7 @@ mod tests {
 
     fn entry(source: &str) -> TokenCacheEntry {
         TokenCacheEntry {
-            hashed_tokens: vec![HashedToken {
-                hash: 42,
-                original_index: 0,
-            }],
+            hashed_tokens: vec![HashedToken { hash: 42 }],
             file_tokens: FileTokens {
                 tokens: vec![SourceToken {
                     kind: TokenKind::Identifier("value".to_string()),
@@ -697,19 +676,29 @@ mod tests {
     }
 
     #[test]
-    fn token_cache_drops_a_store_whose_token_index_is_out_of_range() {
+    fn token_cache_drops_a_store_without_one_hash_per_token() {
         let dir = tempfile::tempdir().expect("temp dir");
         let file = dir.path().join("src.ts");
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
-        let mut cache = TokenCache::load(dir.path(), dir.path());
-        let mut bad = entry("const value = 1;\n");
-        bad.hashed_tokens[0].original_index = 7;
-        insert_entry(&mut cache, &file, &metadata, mode(), &bad);
-        cache.save().expect("save cache");
+        let more = {
+            let mut entry = entry("const value = 1;\n");
+            entry.hashed_tokens.push(HashedToken { hash: 7 });
+            entry
+        };
+        let fewer = {
+            let mut entry = entry("const value = 1;\n");
+            entry.hashed_tokens.clear();
+            entry
+        };
+        for bad in [more, fewer] {
+            let mut cache = TokenCache::load(dir.path(), dir.path());
+            insert_entry(&mut cache, &file, &metadata, mode(), &bad);
+            cache.save().expect("save cache");
 
-        let loaded = TokenCache::load(dir.path(), dir.path());
-        assert!(loaded.get(&file, &metadata, mode()).is_none());
+            let loaded = TokenCache::load(dir.path(), dir.path());
+            assert!(loaded.get(&file, &metadata, mode()).is_none());
+        }
     }
 
     #[test]

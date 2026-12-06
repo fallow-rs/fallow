@@ -924,10 +924,13 @@ mod tests {
     fn resolve_config_nested_page_extensions_scope_patterns_and_keep_defaults() {
         let source = r#"export default { pageExtensions: ["page.tsx"] };"#;
         let plugin = NextJsPlugin;
+        // Windows reads `/project` as relative, because it has no drive
+        // letter. The temp dir is absolute on every platform.
+        let root = std::env::temp_dir().join("project");
         let result = plugin.resolve_config(
-            Path::new("/project/apps/web/next.config.ts"),
+            &root.join("apps").join("web").join("next.config.ts"),
             source,
-            Path::new("/project"),
+            &root,
         );
         assert!(!result.replace_entry_patterns);
         assert!(!result.replace_used_export_rules);

@@ -17,6 +17,7 @@ use crate::report;
 mod impact;
 mod orientation;
 mod output;
+pub mod report_probes;
 mod shared_parse;
 
 pub use orientation::print_entry_point_summary;
@@ -255,6 +256,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         return code;
     }
     let start = Instant::now();
+    let _probes = report_probes::begin(&report_probe_request(opts));
     let mut check_result: Option<CheckResult> = None;
     let mut dupes_result: Option<DupesResult> = None;
     let mut health_result: Option<HealthResult> = None;
@@ -318,6 +320,21 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         health_result.as_ref(),
         total_elapsed,
     )
+}
+
+/// The repository facts that the report of this run reads.
+fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::ProbeRequest<'a> {
+    let duplicates_off = crate::cli_production::run_plan(opts.run)
+        .duplication
+        .off_by(ConfigKey::DuplicatesEnabled);
+    report_probes::ProbeRequest {
+        root: opts.root,
+        next_steps: matches!(opts.output, OutputFormat::Json)
+            && crate::report::suggestions::suggestions_enabled(),
+        head: opts.run_check
+            && opts.run_health
+            && impact::is_whole_project_run(opts, duplicates_off),
+    }
 }
 
 /// Refuse `--format badge` before the analysis when the run includes the
@@ -516,11 +533,11 @@ fn run_combined_check_and_dupes(
 /// The order of the dead-code pass and the duplication pass of a combined run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckDupesSchedule {
-    /// The duplication pass runs inside the dead-code pass, after its parse
-    /// and before its module graph. The two passes use one file walk, and the
-    /// parse gives the duplication tokens, so the duplication pass does not
-    /// read or parse a JavaScript or TypeScript file again. The memory of the
-    /// duplication pass is free again before the graph needs memory.
+    /// The duplication pass runs inside the dead-code pass, after its parse,
+    /// on a helper thread beside the module graph and the detectors. The two
+    /// passes use one file walk, and the parse gives the duplication tokens,
+    /// so the duplication pass does not read or parse a JavaScript or
+    /// TypeScript file again.
     DupesOnCheckParse,
     /// The two passes run at the same time, each with its own file walk.
     Concurrent,
@@ -547,15 +564,10 @@ fn print_combined_deferred_performance(
         && let Some(ref mut timings) = check.timings
     {
         timings.duplication_ms = dupes_result.map(|dupes| dupes.elapsed.as_secs_f64() * 1000.0);
-        let duplication_concurrent = check_dupes_schedule(opts) == CheckDupesSchedule::Concurrent;
         // Combined mode does not clock its report output, so no process spans.
-        report::print_performance(
-            timings,
-            None,
-            duplication_concurrent,
-            opts.output,
-            opts.json_style,
-        );
+        // In both schedules, the duplication pass runs beside dead-code stages.
+        // Only when no helper thread can start does it run after them.
+        report::print_performance(timings, None, true, opts.output, opts.json_style);
     }
 }
 

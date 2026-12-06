@@ -231,9 +231,30 @@ fn link_target(path: &Path) -> (PathBuf, bool) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The number of folders that [`read_entries`] read on this thread.
+    static FOLDERS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one folder that [`read_entries`] reads. Tests read the count to check
+/// that the walk yields its first match before reading the rest of the tree.
+fn count_folder_read() {
+    #[cfg(test)]
+    FOLDERS_READ.set(FOLDERS_READ.get() + 1);
+}
+
+/// The number of folders that [`read_entries`] read on this thread since the
+/// last call. The count starts again at zero.
+#[cfg(test)]
+pub(super) fn take_folders_read() -> usize {
+    FOLDERS_READ.replace(0)
+}
+
 /// The entries of `folder`, sorted by name. Only a link costs a lookup of
 /// its real path. An unreadable folder has no entries.
 fn read_entries(folder: &Folder) -> Vec<Entry> {
+    count_folder_read();
     let Ok(entries) = std::fs::read_dir(&folder.path) else {
         return Vec::new();
     };

@@ -276,7 +276,10 @@ pub fn execute_health_with_shared_parse_and_config(
     let workspace_diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
     let workspaces = shared.workspaces;
     let seams = health_seams();
-    let (analysis, saved_baseline_mode) = execute_health_inner_with_baseline(
+    // The health pass holds the last other reference to the parsed modules.
+    // This reference makes the helper thread, not the report thread, free them.
+    let modules = std::sync::Arc::clone(&shared.modules);
+    let result = execute_health_inner_with_baseline(
         opts,
         HealthPipelineInputs {
             config,
@@ -296,8 +299,9 @@ pub fn execute_health_with_shared_parse_and_config(
         },
         scope_inputs,
         &seams,
-    )
-    .map_err(|e| health_err_to_exit(e, opts.output))?;
+    );
+    crate::check::drop_in_background(modules);
+    let (analysis, saved_baseline_mode) = result.map_err(|e| health_err_to_exit(e, opts.output))?;
     record_health_telemetry(&analysis.report, analysis.coverage_gaps_has_findings);
     Ok(HealthResult {
         analysis,

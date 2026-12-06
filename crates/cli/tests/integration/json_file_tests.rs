@@ -242,8 +242,12 @@ fn a_file_that_cannot_be_created_exits_2() {
     let file = blocker.join("report.json");
     let result = run_fallow("dead-code", FIXTURE, &["--json-file", arg(&file)]);
     assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+    // Unix refuses the path in the path check. Windows accepts it there and
+    // fails when it creates the directory. Both stop before the analysis.
     assert!(
-        result.stderr.contains("--json-file") && result.stderr.contains("cannot be resolved"),
+        result.stderr.contains("--json-file")
+            && (result.stderr.contains("cannot be resolved")
+                || result.stderr.contains("failed to create the directory")),
         "{}",
         result.stderr
     );

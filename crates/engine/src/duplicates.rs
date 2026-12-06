@@ -52,7 +52,7 @@ pub type RefactoringSuggestion = fallow_types::duplicates::RefactoringSuggestion
 
 pub use detector::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
-    dominant_identifier,
+    clone_fingerprints, dominant_identifier,
 };
 pub(crate) use detector::{group_refactoring_suggestion, is_unparsed_collision_key};
 

@@ -834,8 +834,8 @@ pub(super) fn build_clone_sibling_evidence(
     let mut by_path: rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>> =
         rustc_hash::FxHashMap::default();
 
-    for group in &report.clone_groups {
-        let fingerprint = duplicates::clone_fingerprint(&group.instances);
+    let fingerprints = duplicates::clone_fingerprints(&report.clone_groups);
+    for (group, fingerprint) in report.clone_groups.iter().zip(fingerprints) {
         for (idx, instance) in group.instances.iter().enumerate() {
             let siblings = by_path.entry(instance.file.clone()).or_default();
             for (sibling_idx, sibling) in group.instances.iter().enumerate() {

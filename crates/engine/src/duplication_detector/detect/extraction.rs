@@ -417,10 +417,8 @@ mod tests {
             path: PathBuf::from("file.ts"),
             hashed_tokens: tokens
                 .iter()
-                .enumerate()
-                .map(|(index, &token)| HashedToken {
+                .map(|&token| HashedToken {
                     hash: u64::from(token),
-                    original_index: index,
                 })
                 .collect(),
             file_tokens: FileTokens {
