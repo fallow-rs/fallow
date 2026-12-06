@@ -21,6 +21,7 @@ use crate::resolve::ResolvedModule;
 pub(super) struct MemberFactIndex<'a> {
     pub(super) has_angular_template_members: bool,
     pub(super) has_playwright_fixture_uses: bool,
+    pub(super) has_playwright_fixture_definitions: bool,
     pub(super) factory_call_accesses: Vec<(&'a ResolvedModule, &'a FactoryCallMemberAccessFact)>,
     pub(super) factory_fn_accesses: Vec<(&'a ResolvedModule, &'a FactoryFnMemberAccessFact)>,
     pub(super) factory_fn_whole_objects: Vec<(&'a ResolvedModule, &'a FactoryFnWholeObjectFact)>,
@@ -73,6 +74,13 @@ impl<'a> MemberFactIndex<'a> {
                 }
                 SemanticFact::PlaywrightFixtureUse(_) => {
                     self.has_playwright_fixture_uses = true;
+                }
+                SemanticFact::PlaywrightFixtureDefinition(_)
+                | SemanticFact::PlaywrightConditionalFixtureDefinition(_)
+                | SemanticFact::PlaywrightFixtureAlias(_)
+                | SemanticFact::PlaywrightTestBinding(_)
+                | SemanticFact::PlaywrightFixtureType(_) => {
+                    self.has_playwright_fixture_definitions = true;
                 }
                 SemanticFact::FactoryCallMemberAccess(access) => {
                     self.factory_call_accesses.push((module, access));
@@ -153,7 +161,8 @@ mod tests {
 
     use fallow_types::discover::FileId;
     use fallow_types::extract::{
-        AngularTemplateMemberAccessFact, FactoryCallMemberAccessFact, PlaywrightFixtureUseFact,
+        AngularTemplateMemberAccessFact, FactoryCallMemberAccessFact,
+        PlaywrightFixtureDefinitionFact, PlaywrightFixtureUseFact,
     };
 
     use super::*;
@@ -198,12 +207,28 @@ mod tests {
 
         assert!(index.has_angular_template_members);
         assert!(index.has_playwright_fixture_uses);
+        assert!(!index.has_playwright_fixture_definitions);
         assert_eq!(index.factory_call_accesses.len(), 1);
         assert_eq!(index.factory_call_accesses[0].0.file_id, FileId(7));
         assert_eq!(index.factory_call_accesses[0].1.member, "send");
         assert_eq!(exported_props, vec![("registry", "client", "Client")]);
         assert!(index.typed_property_accesses.is_empty());
         assert!(index.fluent_chain_accesses.is_empty());
+
+        let def_module = ResolvedModule {
+            file_id: FileId(8),
+            path: PathBuf::from("src/fixtures.ts"),
+            semantic_facts: Arc::from([SemanticFact::PlaywrightFixtureDefinition(
+                PlaywrightFixtureDefinitionFact {
+                    test_name: "test".to_string(),
+                    fixture_name: "app".to_string(),
+                    type_name: "AppPage".to_string(),
+                },
+            )]),
+            ..Default::default()
+        };
+        index.push_module(&def_module, |_| {});
+        assert!(index.has_playwright_fixture_definitions);
     }
 
     #[test]
@@ -220,6 +245,7 @@ mod tests {
 
         assert!(!index.has_angular_template_members);
         assert!(!index.has_playwright_fixture_uses);
+        assert!(!index.has_playwright_fixture_definitions);
         assert_eq!(exported_count, 0);
         assert!(index.factory_call_accesses.is_empty());
     }

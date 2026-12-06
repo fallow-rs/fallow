@@ -15,6 +15,9 @@ pub(super) fn propagate_factory_call_accesses(
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
+    if !indexes.has_instance_returning_static || indexes.facts.factory_call_accesses.is_empty() {
+        return;
+    }
     for &(resolved, access) in &indexes.facts.factory_call_accesses {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
         let Some(seed_keys) = local_to_export_keys.get(access.callee_object.as_str()) else {
@@ -103,7 +106,7 @@ pub(super) fn propagate_factory_fn_accesses(
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if indexes.facts.factory_fn_accesses.is_empty() {
+    if !indexes.has_exported_factory_returns || indexes.facts.factory_fn_accesses.is_empty() {
         return;
     }
     // A file reads many members of one factory call, and many files call the
@@ -155,47 +158,67 @@ pub(super) fn propagate_factory_return_object_accesses(
     class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if indexes.facts.callback_factory_property_accesses.is_empty()
-        && indexes.facts.factory_return_object_accesses.is_empty()
-        && indexes
+    let has_callback_work = !indexes.facts.callback_factory_property_accesses.is_empty();
+    let has_shape_work = indexes.has_exported_factory_return_object_shapes
+        && !indexes.facts.factory_return_object_accesses.is_empty();
+    let has_proven_work = !indexes.facts.factory_return_object_sources.is_empty()
+        && !indexes
             .facts
             .proven_factory_return_object_accesses
-            .is_empty()
-    {
+            .is_empty();
+    if !has_callback_work && !has_shape_work && !has_proven_work {
         return;
     }
-    let sources: FactoryPropertySources<'_> = indexes
-        .facts
-        .factory_return_object_sources
-        .iter()
-        .map(|&(module, fact)| {
-            (
+    let sources: FactoryPropertySources<'_> = if has_callback_work || has_proven_work {
+        indexes
+            .facts
+            .factory_return_object_sources
+            .iter()
+            .map(|&(module, fact)| {
                 (
-                    module.file_id,
-                    fact.factory_export_name.as_str(),
-                    fact.property_path.as_str(),
-                ),
-                &fact.source,
-            )
-        })
-        .collect();
-    callback::propagate_callback_factory_accesses(
-        graph,
-        resolved_modules,
-        indexes,
-        &sources,
-        accessed_members,
-    );
+                    (
+                        module.file_id,
+                        fact.factory_export_name.as_str(),
+                        fact.property_path.as_str(),
+                    ),
+                    &fact.source,
+                )
+            })
+            .collect()
+    } else {
+        FxHashMap::default()
+    };
+    if has_callback_work {
+        callback::propagate_callback_factory_accesses(
+            graph,
+            resolved_modules,
+            indexes,
+            &sources,
+            accessed_members,
+        );
+    }
+    if !has_shape_work && !has_proven_work {
+        return;
+    }
     let mut classes_by_path = FxHashMap::default();
-    let accesses = indexes
-        .facts
-        .factory_return_object_accesses
+    let shape_accesses = if has_shape_work {
+        indexes.facts.factory_return_object_accesses.as_slice()
+    } else {
+        &[]
+    };
+    let proven_accesses = if has_proven_work {
+        indexes
+            .facts
+            .proven_factory_return_object_accesses
+            .as_slice()
+    } else {
+        &[]
+    };
+    let accesses = shape_accesses
         .iter()
         .map(|&(resolved, access)| (resolved, access, false))
         .chain(
-            indexes
-                .facts
-                .proven_factory_return_object_accesses
+            proven_accesses
                 .iter()
                 .map(|&(resolved, access)| (resolved, access, true)),
         );
@@ -662,6 +685,9 @@ pub(super) fn propagate_factory_fn_whole_object_uses(
     indexes: &MemberPassIndexes<'_>,
     whole_object_used_exports: &mut FxHashSet<ExportKey>,
 ) {
+    if !indexes.has_exported_factory_returns || indexes.facts.factory_fn_whole_objects.is_empty() {
+        return;
+    }
     for &(resolved, fact) in &indexes.facts.factory_fn_whole_objects {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
         let Some(seed_keys) = local_to_export_keys.get(fact.callee_name.as_str()) else {

@@ -588,7 +588,9 @@ pub(super) fn propagate_playwright_fixture_accesses(
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if !indexes.facts.has_playwright_fixture_uses {
+    if !indexes.facts.has_playwright_fixture_uses
+        || !indexes.facts.has_playwright_fixture_definitions
+    {
         return;
     }
     let targets_by_test =
