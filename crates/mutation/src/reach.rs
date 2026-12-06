@@ -42,6 +42,12 @@ pub const PROBE_FUNCTION: &str = "__fallow_m_r_";
 /// The name prefix of the slot array of the prelude function.
 const PROBE_SLOTS: &str = "__fallow_m_s_";
 
+/// The prelude function that records a full probe id. A body that runs out
+/// of its own module (for example through `eval` of its source in another
+/// module) has no prelude function of its key there, so it calls this one.
+/// Each probed text declares it with the same content.
+pub const MOVED_PROBE_FUNCTION: &str = "__fallow_m_r";
+
 /// The prelude function of the text with the probe key `key`.
 ///
 /// The name holds the key, so the prelude functions of two classic scripts
@@ -68,13 +74,14 @@ pub fn probe_slots(key: &str) -> String {
 ///
 /// The slot array is a `var` that the function creates on its first call. A
 /// function declaration and a `var` exist from the start of the module, so a
-/// module cycle can call a probe before the prelude line runs.
+/// module cycle can call a probe before the prelude line runs. The prelude
+/// also declares [`MOVED_PROBE_FUNCTION`].
 pub fn probe_prelude(key: &str, bodies: usize) -> String {
     let function = probe_function(key);
     let slots = probe_slots(key);
     let module = module_probe(key);
     format!(
-        " var {slots}; function {function}(i) {{ const m = globalThis.__fallowMutation; if (m === undefined) return; const s = {slots} || ({slots} = new Int32Array({bodies})); if (s[i] !== m.g) {{ s[i] = m.g; if (typeof m.r === \"function\") m.r(\"r{key}.\" + i); }} }} {{ const m = globalThis.__fallowMutation; if (m !== undefined && typeof m.r === \"function\") m.r(\"{module}\"); }}"
+        " var {slots}; function {function}(i) {{ const m = globalThis.__fallowMutation; if (!m) return; const s = {slots} || ({slots} = new Int32Array({bodies})); if (s[i] !== m.g) {{ s[i] = m.g; if (typeof m.r === \"function\") m.r(\"r{key}.\" + i); }} }} function {MOVED_PROBE_FUNCTION}(id) {{ const m = globalThis.__fallowMutation; if (m && typeof m.r === \"function\") m.r(id); }} {MOVED_PROBE_FUNCTION}(\"{module}\");"
     )
 }
 
@@ -196,11 +203,15 @@ pub struct Probe {
 }
 
 /// The call of the probe of the body `ordinal`. A function that code moves
-/// out of its module (for example by `toString` and `eval`) has no prelude
-/// function, so the call checks for it first.
+/// out of its module (for example by `toString` and `eval`) can run where
+/// the prelude function of its key does not exist. It then gives its full
+/// probe id to [`MOVED_PROBE_FUNCTION`] when that exists.
 fn guarded_call(key: &str, ordinal: usize) -> String {
     let function = probe_function(key);
-    format!("typeof {function} === \"function\" && {function}({ordinal})")
+    let id = function_probe(key, ordinal);
+    format!(
+        "typeof {function} === \"function\" ? {function}({ordinal}) : typeof {MOVED_PROBE_FUNCTION} === \"function\" && {MOVED_PROBE_FUNCTION}(\"{id}\")"
+    )
 }
 
 /// The probes of the outer function bodies of `program`, sorted by offset,

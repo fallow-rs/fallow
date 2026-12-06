@@ -123,7 +123,7 @@ fn each_outer_function_gets_one_probe_and_the_module_one() {
     assert_eq!(outline.bodies.len(), 3);
     for ordinal in ["m", "0", "1", "2"] {
         let call = if ordinal == "m" {
-            format!("m.r(\"{}\")", probe(ordinal))
+            format!("__fallow_m_r(\"{}\");", probe(ordinal))
         } else {
             format!("{}({ordinal})", probe_function(&probe_key(PATH)))
         };
@@ -185,6 +185,46 @@ fn a_hot_function_reaches_the_runtime_once_per_epoch() {
         [format!("{} 2", probe("0")), format!("{} 1", probe("m"))],
         "{code}"
     );
+}
+
+#[test]
+fn a_null_runtime_does_not_change_the_program() {
+    let source = "function f(a) { return a + 1; }\nconsole.log(f(1));\n";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let Some((out, status)) = run_node(&format!("globalThis.__fallowMutation = null;\n{code}"))
+    else {
+        return;
+    };
+    assert_eq!((out.trim(), status), ("2", Some(0)), "{code}");
+}
+
+#[test]
+fn a_body_that_another_module_evaluates_keeps_its_probe() {
+    let a_path = "src/a.js";
+    let (a, _) = instrument_with_probes(
+        "function add(x) { return x + 1; }\nglobalThis.addSource = String(add);\n",
+        a_path,
+        SourceKind::Js,
+        &no_mutants(),
+    )
+    .expect("instrument");
+    let (b, _) = instrument_with_probes(
+        "function run(v) { return eval(\"(\" + globalThis.addSource + \")\")(v); }\nglobalThis.run = run;\n",
+        "src/b.js",
+        SourceKind::Js,
+        &no_mutants(),
+    )
+    .expect("instrument");
+    let wrap = |code: &str| format!("(() => {{\n{code}\n}})();");
+    let Some(lines) = entered(&format!(
+        "{}\n{}\nconsole.log(globalThis.run(1));",
+        wrap(&a.code),
+        wrap(&b.code)
+    )) else {
+        return;
+    };
+    let moved = format!("probe r{}.0", probe_key(a_path));
+    assert!(lines.contains(&moved), "{lines:?}");
 }
 
 #[test]
@@ -266,7 +306,11 @@ fn a_mutant_keeps_its_id_with_probes() {
 #[test]
 fn a_source_with_the_probe_name_is_refused() {
     let key = probe_key(PATH);
-    for name in [format!("__fallow_m_r_{key}"), format!("__fallow_m_s_{key}")] {
+    for name in [
+        format!("__fallow_m_r_{key}"),
+        format!("__fallow_m_s_{key}"),
+        "__fallow_m_r".to_owned(),
+    ] {
         let error = instrument_with_probes(
             &format!("const {name} = 1;\n"),
             PATH,

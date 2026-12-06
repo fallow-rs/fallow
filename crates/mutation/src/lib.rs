@@ -559,7 +559,7 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
 
     struct Finder {
         found: Option<String>,
-        probe_names: [String; 2],
+        probe_names: [String; 3],
     }
     impl<'a> Visit<'a> for Finder {
         fn visit_binding_identifier(&mut self, it: &oxc_ast::ast::BindingIdentifier<'a>) {
@@ -576,7 +576,11 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
     }
 
     let probe_names = probe.map_or_else(Default::default, |key| {
-        [reach::probe_function(key), reach::probe_slots(key)]
+        [
+            reach::probe_function(key),
+            reach::probe_slots(key),
+            reach::MOVED_PROBE_FUNCTION.to_owned(),
+        ]
     });
     let mut finder = Finder {
         found: None,
