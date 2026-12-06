@@ -27,11 +27,6 @@ pub(super) struct ImportRemoval {
     /// The new lines of the declaration, or `None` to delete each line.
     /// The result never has more lines than the declaration.
     pub(super) replacement: Option<Vec<String>>,
-    /// `(module_specifier, bare_import_line)` when a full value import
-    /// without attributes is deleted and can be converted into a bare
-    /// `import` in place if a later removed re-export still needs that module
-    /// loaded at its original evaluation position.
-    pub(super) removed_module_load: Option<(String, String)>,
 }
 
 /// Plan the import removals of one file.
@@ -110,27 +105,11 @@ fn plan_declaration(
         .map(|(binding, _)| binding.local.clone())
         .collect();
     if removable.iter().all(|remove| *remove) {
-        let removed_module_load = declaration.has_unattributed_value_specifier.then(|| {
-            let indent = &content[block_start..start];
-            let trailing = &content[end..block_end];
-            let semicolon = if content[start..end].ends_with(';') {
-                ";"
-            } else {
-                ""
-            };
-            let (src_start, src_end) = declaration.source_span;
-            let raw_source = &content[src_start as usize..src_end as usize];
-            (
-                declaration.source.clone(),
-                format!("{indent}import {raw_source}{semicolon}{trailing}"),
-            )
-        });
         return Some(ImportRemoval {
             start_line,
             end_line,
             names,
             replacement: None,
-            removed_module_load,
         });
     }
     let text = &content[block_start..block_end];
@@ -147,7 +126,6 @@ fn plan_declaration(
         end_line,
         names,
         replacement: Some(new_text.split(line_ending).map(str::to_owned).collect()),
-        removed_module_load: None,
     })
 }
 

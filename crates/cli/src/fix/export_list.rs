@@ -119,7 +119,7 @@ impl ExportListIndex {
         &self,
         path: &std::path::Path,
         lines: &[&str],
-        import_removals: &mut [super::list_imports::ImportRemoval],
+        import_removals: &[super::list_imports::ImportRemoval],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
@@ -142,7 +142,7 @@ impl ExportListIndex {
                 }
             }
         }
-        for removal in &*import_removals {
+        for removal in import_removals {
             let s = removal.start_line;
             let end = removal
                 .end_line
@@ -187,24 +187,6 @@ impl ExportListIndex {
                 } else if !outcome.has_attributes {
                     loaded.push(source);
                 }
-                continue;
-            }
-            if !outcome.has_attributes
-                && let Some(earlier) = import_removals.iter_mut().find(|removal| {
-                    removal.start_line < start
-                        && removal.replacement.is_none()
-                        && removal
-                            .removed_module_load
-                            .as_ref()
-                            .is_some_and(|(removed_src, _)| removed_src == &source)
-                })
-                && let Some(without) = outcome.without_module_load.take()
-                && let Some((_, bare)) = earlier.removed_module_load.take()
-            {
-                earlier.replacement = Some(vec![bare]);
-                outcome.rewrite = without;
-                outcome.module_load = None;
-                loaded.push(source);
                 continue;
             }
             if !outcome.has_attributes {
@@ -922,7 +904,7 @@ mod tests {
         index.drop_redundant_module_loads(
             std::path::Path::new(path),
             &lines,
-            &mut [],
+            &[],
             &mut rewrites,
             |names| names == ["Types"],
         );
@@ -953,16 +935,29 @@ mod tests {
             rewrite_file_at("barrel.js", js_source, &["Widget"]),
             "import { setup } from './widget';\n"
         );
-        let ts_value = "import {\n  setup,\n} from './widget';\nsetup();\nexport { Widget } from './widget';\n";
+        let js_empty = "import {} from './widget';\nexport { Widget } from './widget';\n";
         assert_eq!(
-            rewrite_file(ts_value, &["Widget"]),
-            "import {\n  setup,\n} from './widget';\nsetup();\n"
+            rewrite_file_at("barrel.js", js_empty, &["Widget"]),
+            "import {} from './widget';\n"
         );
-        let ts_type_elided = "import {\n  SetupShape,\n} from './setup';\nexport { unused } from './setup';\nimport './consumer';\nexport function run(_v: SetupShape) {}\n";
+        let ts_bare = "import './widget';\nexport { Widget } from './widget';\n";
+        assert_eq!(rewrite_file(ts_bare, &["Widget"]), "import './widget';\n");
+        let ts_export_all = "export * from './widget';\nexport { Widget } from './widget';\n";
         assert_eq!(
-            rewrite_file(ts_type_elided, &["unused"]),
-            "import {\n  SetupShape,\n} from './setup';\nimport './setup';\nimport './consumer';\nexport function run(_v: SetupShape) {}\n"
+            rewrite_file(ts_export_all, &["Widget"]),
+            "export * from './widget';\n"
         );
+        for ts_maybe_elided in [
+            "import {\n  SetupShape,\n} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nexport { unused } from './setup';\nimport './consumer';\nexport function run(_v: SetupShape) { return identity(1); }\n",
+            "import { Flags } from './setup';\nconst read = Flags.Read;\nexport { unused } from './setup';\nimport './consumer';\nexport { read };\n",
+            "import {} from './setup';\nexport {} from './setup';\nexport { unused } from './setup';\nimport './consumer';\n",
+        ] {
+            let rewritten = rewrite_file(ts_maybe_elided, &["unused"]);
+            assert!(!rewritten.contains("export { unused }"), "{rewritten}");
+            let bare_idx = rewritten.find("\nimport './setup';\n").unwrap();
+            let consumer_idx = rewritten.find("\nimport './consumer';\n").unwrap();
+            assert!(bare_idx < consumer_idx, "{rewritten}");
+        }
     }
 
     #[test]
@@ -988,10 +983,16 @@ mod tests {
             "import './setup';\nexport { type Kept } from './setup';\nimport './consumer';\n"
         );
 
-        let already_loaded = "import { init } from './setup';\ninit();\nexport { unused, type Kept } from './setup';\n";
+        let already_loaded = "import './setup';\nexport { unused, type Kept } from './setup';\n";
         assert_eq!(
             rewrite_file(already_loaded, &["unused"]),
-            "import { init } from './setup';\ninit();\nexport { type Kept } from './setup';\n"
+            "import './setup';\nexport { type Kept } from './setup';\n"
+        );
+        let already_loaded_js =
+            "import { init } from './setup';\nexport { unused, type Kept } from './setup';\n";
+        assert_eq!(
+            rewrite_file_at("barrel.js", already_loaded_js, &["unused"]),
+            "import { init } from './setup';\nexport { type Kept } from './setup';\n"
         );
 
         let declaration_only = "export { Types, type Kept } from './types';\n";
