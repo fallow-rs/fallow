@@ -52,6 +52,16 @@ fn collect_string_literals(ty: &TSType<'_>, values: &mut Vec<String>) -> bool {
     }
 }
 
+/// Whether a type is a string literal or a union of only string literals.
+fn is_string_literal_union(ty: &TSType<'_>) -> bool {
+    match ty {
+        TSType::TSLiteralType(literal) => matches!(literal.literal, TSLiteral::StringLiteral(_)),
+        TSType::TSUnionType(union) => union.types.iter().all(is_string_literal_union),
+        TSType::TSParenthesizedType(paren) => is_string_literal_union(&paren.type_annotation),
+        _ => false,
+    }
+}
+
 /// The key values of one declarator with a plain identifier pattern and a
 /// string-literal union annotation.
 /// A `const` with a string literal value and no annotation is no key binding,
@@ -63,6 +73,14 @@ fn declarator_literal_keys(declarator: &VariableDeclarator<'_>) -> Option<Vec<St
     string_literal_union(&declarator.type_annotation.as_deref()?.type_annotation)
 }
 
+fn has_declarator_literal_keys(declarator: &VariableDeclarator<'_>) -> bool {
+    matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+        && declarator
+            .type_annotation
+            .as_deref()
+            .is_some_and(|ann| is_string_literal_union(&ann.type_annotation))
+}
+
 fn parameter_literal_keys(param: &FormalParameter<'_>) -> Option<Vec<String>> {
     let BindingPattern::BindingIdentifier(_) = &param.pattern else {
         return None;
@@ -70,41 +88,51 @@ fn parameter_literal_keys(param: &FormalParameter<'_>) -> Option<Vec<String>> {
     string_literal_union(&param.type_annotation.as_deref()?.type_annotation)
 }
 
+fn has_parameter_literal_keys(param: &FormalParameter<'_>) -> bool {
+    matches!(param.pattern, BindingPattern::BindingIdentifier(_))
+        && param
+            .type_annotation
+            .as_deref()
+            .is_some_and(|ann| is_string_literal_union(&ann.type_annotation))
+}
+
 /// Finds the key bindings that no other binding of the same name can hide.
+///
+/// Tracks declaration counts only for enclosing functions that declare at least
+/// one string-literal union parameter, avoiding per-function hash map work in
+/// the common case where no parameter has a literal-key annotation.
 #[derive(Default)]
 struct TrustedLiteralKeyCollector<'a> {
-    file_declarations: FxHashMap<&'a str, u32>,
-    /// Declaration counts of each enclosing function, innermost last.
-    function_declarations: Vec<FxHashMap<&'a str, u32>>,
-    /// Candidate parameters of each enclosing function, innermost last.
-    function_parameters: Vec<Vec<(&'a str, u32)>>,
-    variables: Vec<(&'a str, u32)>,
+    /// Enclosing functions with candidate parameters: `(name, span_start, count)`.
+    active_param_frames: Vec<Vec<(&'a str, u32, u32)>>,
+    /// Candidate variable declarators: `(name, span_start, file_count)`.
+    variables: Vec<(&'a str, u32, u32)>,
     trusted: FxHashSet<u32>,
 }
 
 impl<'a> TrustedLiteralKeyCollector<'a> {
-    fn enter_function(&mut self, params: &FormalParameters<'a>) {
-        let candidates = params
-            .items
-            .iter()
-            .filter_map(|param| match &param.pattern {
-                BindingPattern::BindingIdentifier(id)
-                    if parameter_literal_keys(param).is_some() =>
-                {
-                    Some((id.name.as_str(), id.span.start))
-                }
-                _ => None,
-            })
-            .collect();
-        self.function_declarations.push(FxHashMap::default());
-        self.function_parameters.push(candidates);
+    fn enter_function(&mut self, params: &FormalParameters<'a>) -> bool {
+        let mut candidates = Vec::new();
+        for param in &params.items {
+            if let BindingPattern::BindingIdentifier(id) = &param.pattern
+                && has_parameter_literal_keys(param)
+            {
+                candidates.push((id.name.as_str(), id.span.start, 0));
+            }
+        }
+        if candidates.is_empty() {
+            return false;
+        }
+        self.active_param_frames.push(candidates);
+        true
     }
 
     fn exit_function(&mut self) {
-        let counts = self.function_declarations.pop().unwrap_or_default();
-        for (name, start) in self.function_parameters.pop().unwrap_or_default() {
-            if counts.get(name) == Some(&1) {
-                self.trusted.insert(start);
+        if let Some(candidates) = self.active_param_frames.pop() {
+            for (_, start, count) in candidates {
+                if count == 1 {
+                    self.trusted.insert(start);
+                }
             }
         }
     }
@@ -112,34 +140,61 @@ impl<'a> TrustedLiteralKeyCollector<'a> {
 
 impl<'a> Visit<'a> for TrustedLiteralKeyCollector<'a> {
     fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
+        if self.active_param_frames.is_empty() {
+            return;
+        }
         let name = id.name.as_str();
-        *self.file_declarations.entry(name).or_default() += 1;
-        for counts in &mut self.function_declarations {
-            *counts.entry(name).or_default() += 1;
+        for frame in &mut self.active_param_frames {
+            for (candidate_name, _, count) in frame.iter_mut() {
+                if *candidate_name == name {
+                    *count += 1;
+                }
+            }
         }
     }
 
     fn visit_function(&mut self, func: &Function<'a>, flags: ScopeFlags) {
-        self.enter_function(&func.params);
+        let tracked = self.enter_function(&func.params);
         walk::walk_function(self, func, flags);
-        self.exit_function();
+        if tracked {
+            self.exit_function();
+        }
     }
 
     fn visit_arrow_function_expression(&mut self, expr: &ArrowFunctionExpression<'a>) {
-        self.enter_function(&expr.params);
+        let tracked = self.enter_function(&expr.params);
         walk::walk_arrow_function_expression(self, expr);
-        self.exit_function();
+        if tracked {
+            self.exit_function();
+        }
     }
 
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
         for declarator in &decl.declarations {
             if let BindingPattern::BindingIdentifier(id) = &declarator.id
-                && declarator_literal_keys(declarator).is_some()
+                && has_declarator_literal_keys(declarator)
             {
-                self.variables.push((id.name.as_str(), id.span.start));
+                self.variables.push((id.name.as_str(), id.span.start, 0));
             }
         }
         walk::walk_variable_declaration(self, decl);
+    }
+}
+
+/// Counts file-wide declarations for candidate variable bindings only when at
+/// least one literal-union variable annotation exists in the program.
+struct VariableBindingCounter<'a, 'b> {
+    variables: &'b mut [(&'a str, u32, u32)],
+}
+
+impl<'a> Visit<'a> for VariableBindingCounter<'a, '_> {
+    fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
+        let name = id.name.as_str();
+        for (candidate_name, _, count) in self.variables.iter_mut() {
+            if *candidate_name == name {
+                *count += 1;
+            }
+        }
     }
 }
 
@@ -201,12 +256,26 @@ impl ModuleInfoExtractor {
     /// Collect the key bindings of a program that no other binding can hide,
     /// by the start offset of their binding identifier.
     pub(in crate::visitor) fn record_trusted_literal_keys(&mut self, program: &Program<'_>) {
+        let source_bytes = program.source_text.as_bytes();
+        if !program.source_type.is_typescript()
+            || memchr::memchr(b'[', source_bytes).is_none()
+            || memchr::memchr(b':', source_bytes).is_none()
+        {
+            self.literal_keys.trusted.clear();
+            return;
+        }
         let mut collector = TrustedLiteralKeyCollector::default();
         collector.visit_program(program);
         let mut trusted = collector.trusted;
-        for (name, start) in collector.variables {
-            if collector.file_declarations.get(name) == Some(&1) {
-                trusted.insert(start);
+        if !collector.variables.is_empty() {
+            VariableBindingCounter {
+                variables: &mut collector.variables,
+            }
+            .visit_program(program);
+            for (_, start, count) in collector.variables {
+                if count == 1 {
+                    trusted.insert(start);
+                }
             }
         }
         self.literal_keys.trusted = trusted;
@@ -367,7 +436,7 @@ mod tests {
     use oxc_parser::Parser;
     use oxc_span::SourceType;
 
-    use super::string_literal_union;
+    use super::{is_string_literal_union, string_literal_union};
 
     fn alias_values(source: &str) -> Option<Vec<String>> {
         let allocator = Allocator::default();
@@ -376,7 +445,9 @@ mod tests {
             panic!("expected a type alias");
         };
         let ty: &TSType<'_> = &alias.type_annotation;
-        string_literal_union(ty)
+        let values = string_literal_union(ty);
+        assert_eq!(is_string_literal_union(ty), values.is_some());
+        values
     }
 
     #[test]

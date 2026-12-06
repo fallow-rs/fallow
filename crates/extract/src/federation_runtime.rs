@@ -17,6 +17,9 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::LazyLock;
+
+use memchr::memmem;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -43,6 +46,10 @@ const RUNTIME_PACKAGES: &[&str] = &[
 /// is an import prefix of its own, so each literal one is read.
 const REMOTE_NAME_KEYS: &[&str] = &["name", "alias"];
 
+/// Common prefix shared by every package in [`RUNTIME_PACKAGES`].
+static FEDERATION_PREFIX_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"@module-federation/"));
+
 /// Read the Federation runtime calls of a JavaScript, TypeScript, Vue or
 /// Svelte file.
 ///
@@ -50,9 +57,10 @@ const REMOTE_NAME_KEYS: &[&str] = &["name", "alias"];
 /// runtime package, which is the case for almost every file.
 #[must_use]
 pub(crate) fn extract_federation_runtime_facts(path: &Path, source: &str) -> Vec<SemanticFact> {
-    if !RUNTIME_PACKAGES
-        .iter()
-        .any(|package| source.contains(package))
+    if FEDERATION_PREFIX_FINDER.find(source.as_bytes()).is_none()
+        || !RUNTIME_PACKAGES
+            .iter()
+            .any(|package| source.contains(package))
     {
         return Vec::new();
     }

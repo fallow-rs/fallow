@@ -37,6 +37,9 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::LazyLock;
+
+use memchr::memmem;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
@@ -48,6 +51,9 @@ use crate::js_text::JsText;
 
 /// The package whose resources this pass reads.
 const ALCHEMY_PACKAGE: &str = "alchemy";
+
+static ALCHEMY_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(ALCHEMY_PACKAGE.as_bytes()));
 
 /// The file stem of a default stack file.
 const STACK_FILE_STEM: &str = "alchemy.run";
@@ -84,7 +90,7 @@ impl AlchemyMains {
 /// package, which is the case for almost every file.
 #[must_use]
 pub(crate) fn extract_alchemy_mains(path: &Path, source: &str) -> AlchemyMains {
-    if !source.contains(ALCHEMY_PACKAGE) {
+    if ALCHEMY_FINDER.find(source.as_bytes()).is_none() {
         return AlchemyMains::default();
     }
     let Ok(source_type) = SourceType::from_path(path) else {

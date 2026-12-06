@@ -22,14 +22,66 @@ mod visit_vite_config;
 
 pub(in crate::visitor) use visit_vite_config::ViteBindingKind;
 
+/// Incremental cache of whether the current module imports or requires
+/// Node runtime APIs (pino, `node:module`, `child_process`, or command runners).
+#[derive(Default)]
+pub(in crate::visitor) struct NodeRuntimeBindingCache {
+    imports_scanned: usize,
+    requires_scanned: usize,
+    has_command_api: bool,
+    has_pino_factory: bool,
+    has_node_module_register: bool,
+}
+
 /// The CommonJS globals that name a path of the current module.
 const MODULE_PATH_GLOBALS: &[&str] = &["__filename", "__dirname"];
 
 impl ModuleInfoExtractor {
+    /// Update cached Node runtime import flags for any newly appended
+    /// `imports` or `require_calls` entries.
+    fn sync_node_runtime_binding_cache(&mut self) {
+        if self.node_runtime_cache.imports_scanned == self.imports.len()
+            && self.node_runtime_cache.requires_scanned == self.require_calls.len()
+        {
+            return;
+        }
+        if self.node_runtime_cache.imports_scanned > self.imports.len()
+            || self.node_runtime_cache.requires_scanned > self.require_calls.len()
+        {
+            self.node_runtime_cache = NodeRuntimeBindingCache::default();
+        }
+        for import in &self.imports[self.node_runtime_cache.imports_scanned..] {
+            let source = import.source.as_str();
+            if source == super::PINO_PACKAGE && !import.is_type_only {
+                self.node_runtime_cache.has_pino_factory = true;
+            }
+            if matches!(source, "node:module" | "module") {
+                self.node_runtime_cache.has_node_module_register = true;
+            }
+            if !import.is_type_only
+                && (is_child_process_source(source) || matches!(source, "execa" | "zx" | "bun"))
+            {
+                self.node_runtime_cache.has_command_api = true;
+            }
+        }
+        for require in &self.require_calls[self.node_runtime_cache.requires_scanned..] {
+            let source = require.source.as_str();
+            if source == super::PINO_PACKAGE {
+                self.node_runtime_cache.has_pino_factory = true;
+            }
+            if is_child_process_source(source) || matches!(source, "execa" | "zx" | "bun") {
+                self.node_runtime_cache.has_command_api = true;
+            }
+        }
+        self.node_runtime_cache.imports_scanned = self.imports.len();
+        self.node_runtime_cache.requires_scanned = self.require_calls.len();
+    }
+
     /// Record the facts of a Node runtime call: pino transports, `register`
     /// loaders, `child_process.fork` targets, process commands and paths
     /// below the module directory.
     pub(super) fn record_node_runtime_call(&mut self, expr: &CallExpression<'_>) {
+        self.sync_node_runtime_binding_cache();
         self.try_record_pino_transport_targets(expr);
         self.try_record_node_module_register(expr);
         self.try_record_child_process_fork(expr);
@@ -60,6 +112,9 @@ impl ModuleInfoExtractor {
     }
 
     fn try_record_pino_transport_targets(&mut self, expr: &CallExpression<'_>) {
+        if !self.node_runtime_cache.has_pino_factory || expr.arguments.is_empty() {
+            return;
+        }
         let Some(local_name) = pino_factory_callee_name(&expr.callee) else {
             return;
         };
@@ -109,6 +164,9 @@ impl ModuleInfoExtractor {
 
     /// Record `register('loader', ...)` from `node:module` as a dynamic import.
     fn try_record_node_module_register(&mut self, expr: &CallExpression<'_>) {
+        if !self.node_runtime_cache.has_node_module_register || expr.arguments.is_empty() {
+            return;
+        }
         let register_match = match &expr.callee {
             Expression::Identifier(ident) => {
                 self.is_node_module_register(ident.name.as_str(), false)

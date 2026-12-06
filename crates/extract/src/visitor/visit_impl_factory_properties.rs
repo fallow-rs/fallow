@@ -1,6 +1,9 @@
 //! Source-time property receivers of strict object-returning factories.
 
+use std::sync::LazyLock;
+
 use fallow_types::extract::{FactoryPropertySource, FactoryReturnObjectPropertySourceFact};
+use memchr::memmem;
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 
@@ -15,6 +18,9 @@ use super::visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 use crate::function_body::BodyRef;
 use crate::js_text::JsText;
 
+static NEW_KEYWORD_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"new"));
+
 /// Whether the module can produce a captured callback proof: a `new` expression
 /// and a synchronous callback whose single return is a bare identifier, in a
 /// position that a callback wrapper reads (call argument, variable initializer
@@ -22,6 +28,13 @@ use crate::js_text::JsText;
 /// whole module, so it stays closed for ordinary functions that return a local.
 pub(super) fn program_has_captured_callback(program: &Program<'_>) -> bool {
     use oxc_ast_visit::{Visit, walk};
+
+    if NEW_KEYWORD_FINDER
+        .find(program.source_text.as_bytes())
+        .is_none()
+    {
+        return false;
+    }
 
     #[derive(Default)]
     struct CapturedCallback {
@@ -34,7 +47,9 @@ pub(super) fn program_has_captured_callback(program: &Program<'_>) -> bool {
         }
 
         fn check(&mut self, expression: &Expression<'_>) {
-            self.callback |= returns_captured_identifier(expression);
+            if !self.callback {
+                self.callback = returns_captured_identifier(expression);
+            }
         }
     }
     impl<'a> Visit<'a> for CapturedCallback {
@@ -46,28 +61,45 @@ pub(super) fn program_has_captured_callback(program: &Program<'_>) -> bool {
 
         fn visit_new_expression(&mut self, expression: &NewExpression<'a>) {
             self.new_expression = true;
-            walk::walk_new_expression(self, expression);
+            if !self.done() {
+                walk::walk_new_expression(self, expression);
+            }
         }
 
         fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-            for argument in &call.arguments {
-                if let Some(expression) = argument.as_expression() {
-                    self.check(expression);
+            if !self.callback {
+                for argument in &call.arguments {
+                    if let Some(expression) = argument.as_expression() {
+                        self.check(expression);
+                        if self.callback {
+                            break;
+                        }
+                    }
                 }
             }
-            walk::walk_call_expression(self, call);
+            if !self.done() {
+                walk::walk_call_expression(self, call);
+            }
         }
 
         fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-            if let Some(init) = &declarator.init {
+            if !self.callback
+                && let Some(init) = &declarator.init
+            {
                 self.check(init);
             }
-            walk::walk_variable_declarator(self, declarator);
+            if !self.done() {
+                walk::walk_variable_declarator(self, declarator);
+            }
         }
 
         fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-            self.check(&property.value);
-            walk::walk_object_property(self, property);
+            if !self.callback {
+                self.check(&property.value);
+            }
+            if !self.done() {
+                walk::walk_object_property(self, property);
+            }
         }
     }
 

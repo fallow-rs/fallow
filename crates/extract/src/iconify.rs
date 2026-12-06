@@ -14,10 +14,21 @@
 //! only ever exempt a declared dependency from "unused"; it never produces a
 //! finding.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use memchr::memmem;
 use regex::Regex;
+
+static ICON_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"icon"));
+static NAME_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"name"));
+static HTML_COMMENT_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"<!--"));
+static NUXT_ICON_PREFIX_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"i-"));
 
 /// Matches an icon prop (`icon` or `name`) whose value starts with an Iconify
 /// collection prefix followed by a colon and an icon name.
@@ -76,7 +87,19 @@ pub fn extract_iconify_prefixes(path: &Path, source: &str) -> Vec<String> {
         return Vec::new();
     }
 
-    let scanned = HTML_COMMENT.replace_all(source, "");
+    let bytes = source.as_bytes();
+    if memchr::memchr(b':', bytes).is_none()
+        || memchr::memchr(b'=', bytes).is_none()
+        || (ICON_FINDER.find(bytes).is_none() && NAME_FINDER.find(bytes).is_none())
+    {
+        return Vec::new();
+    }
+
+    let scanned = if HTML_COMMENT_FINDER.find(bytes).is_some() {
+        HTML_COMMENT.replace_all(source, "")
+    } else {
+        Cow::Borrowed(source)
+    };
     let mut prefixes: Vec<String> = ICON_PROP
         .captures_iter(&scanned)
         .map(|caps| caps[1].to_string())
@@ -92,6 +115,11 @@ pub fn extract_iconify_prefixes(path: &Path, source: &str) -> Vec<String> {
 #[must_use]
 pub fn extract_iconify_icon_names(path: &Path, source: &str) -> Vec<String> {
     if !is_vue_path(path) {
+        return Vec::new();
+    }
+
+    let bytes = source.as_bytes();
+    if NUXT_ICON_PREFIX_FINDER.find(bytes).is_none() || ICON_FINDER.find(bytes).is_none() {
         return Vec::new();
     }
 

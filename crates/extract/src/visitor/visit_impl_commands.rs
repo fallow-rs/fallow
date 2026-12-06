@@ -114,7 +114,7 @@ impl ModuleInfoExtractor {
     /// The process API that the module-scope binding `name` names: an import
     /// or a `require()` of a process module that no nested scope shadows.
     fn bound_command_api(&self, name: &str) -> Option<CommandApi> {
-        if self.nested_scope_shadows(name) {
+        if !self.node_runtime_cache.has_command_api || self.nested_scope_shadows(name) {
             return None;
         }
         let imported = self.imports.iter().find_map(|import| {
@@ -148,10 +148,10 @@ impl ModuleInfoExtractor {
 
     /// Record the literal command of a process-spawning call.
     pub(super) fn try_record_command_call(&mut self, expr: &CallExpression<'_>) {
-        let Some(api) = self.command_api_of(&expr.callee) else {
+        let Some(first) = expr.arguments.first().and_then(Argument::as_expression) else {
             return;
         };
-        let Some(first) = expr.arguments.first().and_then(Argument::as_expression) else {
+        let Some(api) = self.command_api_of(&expr.callee) else {
             return;
         };
         let invocation = match api {
@@ -178,6 +178,7 @@ impl ModuleInfoExtractor {
         &mut self,
         expr: &TaggedTemplateExpression<'_>,
     ) {
+        self.sync_node_runtime_binding_cache();
         let tag_api = match &expr.tag {
             // `$({ cwd })`cmd`` configures the tag before the template runs.
             Expression::CallExpression(call) => self.command_api_of(&call.callee),

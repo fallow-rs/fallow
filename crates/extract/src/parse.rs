@@ -1,7 +1,10 @@
 #[path = "parse_shared_state.rs"]
 mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
-use semantic_attachment::{imported_call_reference_spans, module_binding_reference_spans};
+use semantic_attachment::{
+    BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
+    module_binding_reference_spans,
+};
 #[path = "parse_mock_api.rs"]
 mod mock_api;
 use mock_api::compute_mock_api_reference_spans;
@@ -1641,6 +1644,9 @@ fn compute_semantic_usage_with_candidates(
     let scoping = semantic.scoping();
     let root_scope = scoping.root_scope_id();
 
+    let binding_usage =
+        collect_binding_reference_usage(scoping, imports, require_namespace_bindings);
+
     let mut unused = Vec::new();
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
@@ -1648,27 +1654,28 @@ fn compute_semantic_usage_with_candidates(
         if import.local_name.is_empty() {
             continue;
         }
-        if let Some((has_references, has_type_references, has_value_references)) =
-            binding_reference_usage(scoping, &import.local_name)
+        if let Some(flags) = binding_usage
+            .get(import.local_name.as_str())
+            .filter(|flags| flags.found)
         {
-            if !has_references {
+            if !flags.has_references {
                 if !template_used.contains(&import.local_name) {
                     unused.push(import.local_name.clone());
                 }
                 continue;
             }
 
-            if has_type_references {
+            if flags.has_type_references {
                 type_referenced_bindings.insert(import.local_name.clone());
             }
-            if has_value_references {
+            if flags.has_value_references {
                 value_referenced_bindings.insert(import.local_name.clone());
             }
         }
     }
 
     let import_equals = classify_import_equals_bindings(
-        scoping,
+        &binding_usage,
         require_namespace_bindings,
         template_used,
         &mut type_referenced_bindings,
@@ -1744,42 +1751,6 @@ struct ImportEqualsClassification {
     unreferenced: Vec<String>,
 }
 
-/// Aggregate references for every binding with `local_name`, including
-/// namespace and ambient-module scopes. Module graph binding lists are
-/// name-keyed, so duplicate spellings fail closed: any live binding keeps the
-/// shared edge classified instead of declaring it unused.
-fn binding_reference_usage(
-    scoping: &oxc_semantic::Scoping,
-    local_name: &str,
-) -> Option<(bool, bool, bool)> {
-    let mut found_binding = false;
-    let mut has_references = false;
-    let mut has_type_references = false;
-    let mut has_value_references = false;
-    for symbol_id in scoping
-        .symbol_ids()
-        .filter(|symbol_id| scoping.symbol_name(*symbol_id) == local_name)
-    {
-        found_binding = true;
-        for reference in scoping.get_resolved_references(symbol_id) {
-            has_references = true;
-            has_type_references |= reference.is_type();
-            has_value_references |= reference.is_value();
-        }
-    }
-    if found_binding
-        && let Some(reference_ids) = scoping.root_unresolved_references().get(local_name)
-    {
-        for reference_id in reference_ids {
-            let reference = scoping.get_reference(*reference_id);
-            has_references = true;
-            has_type_references |= reference.is_type();
-            has_value_references |= reference.is_value();
-        }
-    }
-    found_binding.then_some((has_references, has_type_references, has_value_references))
-}
-
 /// Classify non-destructured `require()` bindings for type and value usage and
 /// report which names nothing in the file references.
 ///
@@ -1796,7 +1767,7 @@ fn binding_reference_usage(
 /// matching the `template_used` skip the `imports` loop applies.
 ///
 fn classify_import_equals_bindings(
-    scoping: &oxc_semantic::Scoping,
+    binding_usage: &rustc_hash::FxHashMap<&str, BindingReferenceFlags>,
     import_equals_bindings: &[String],
     template_used: &rustc_hash::FxHashSet<String>,
     type_referenced_bindings: &mut rustc_hash::FxHashSet<String>,
@@ -1811,21 +1782,22 @@ fn classify_import_equals_bindings(
         if local_name.is_empty() {
             continue;
         }
-        let Some((has_references, has_type_references, has_value_references)) =
-            binding_reference_usage(scoping, local_name)
+        let Some(flags) = binding_usage
+            .get(local_name.as_str())
+            .filter(|flags| flags.found)
         else {
             continue;
         };
-        if !has_references {
+        if !flags.has_references {
             if !template_used.contains(local_name) {
                 classification.unreferenced.push(local_name.clone());
             }
             continue;
         }
-        if has_type_references {
+        if flags.has_type_references {
             type_referenced_bindings.insert(local_name.clone());
         }
-        if has_value_references {
+        if flags.has_value_references {
             value_referenced_bindings.insert(local_name.clone());
         }
     }
@@ -1849,6 +1821,9 @@ fn declaration_merge_facts(
     let scoping = semantic.scoping();
     let mut groups = Vec::new();
     for symbol_id in scoping.symbol_ids() {
+        if scoping.symbol_redeclarations(symbol_id).is_empty() {
+            continue;
+        }
         let declarations: Vec<_> = scoping
             .symbol_declarations(symbol_id)
             .filter_map(|node_id| merge_declaration(semantic.nodes().kind(node_id)))

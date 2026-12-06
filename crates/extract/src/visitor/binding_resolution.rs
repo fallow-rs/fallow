@@ -22,23 +22,25 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn resolve_bound_object_name(&self, object: &str) -> Option<BindingTarget> {
-        if self.class_binding_root_is_shadowed(object) {
+        if self.binding_target_names.is_empty() || self.class_binding_root_is_shadowed(object) {
             return None;
         }
         if let Some(target_name) = self.binding_target_names.get(object) {
             return Some(target_name.clone());
         }
 
-        self.binding_target_names
-            .iter()
-            .filter_map(|(binding, target_name)| {
-                let suffix = object.strip_prefix(binding.as_str())?.strip_prefix('.')?;
-                target_name
-                    .class_with_suffix(suffix)
-                    .map(|object_name| (binding.len(), BindingTarget::Class(object_name)))
-            })
-            .max_by_key(|(len, _)| *len)
-            .map(|(_, object_name)| object_name)
+        let bytes = object.as_bytes();
+        let mut prefix_end = bytes.len();
+        while let Some(dot) = memchr::memrchr(b'.', &bytes[..prefix_end]) {
+            let prefix = &object[..dot];
+            if let Some(target_name) = self.binding_target_names.get(prefix)
+                && let Some(object_name) = target_name.class_with_suffix(&object[dot + 1..])
+            {
+                return Some(BindingTarget::Class(object_name));
+            }
+            prefix_end = dot;
+        }
+        None
     }
 
     /// String-only accesses lose receiver identity when scopes shadow a local.
