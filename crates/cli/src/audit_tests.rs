@@ -362,12 +362,13 @@ fn audit_orphan_sweep_keeps_live_pid_worktree() {
 /// keeps parallel tests from colliding, so the SHA value can be shared.
 const TEST_BASE_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// Materialize an UNREGISTERED reusable cache directory at the path
-/// `reuse_or_create` computes for `repo`/[`TEST_BASE_SHA`], mirroring the
-/// post-#1815 on-disk layout (a directory, an invalid `.git` stub, and a
-/// `.sha` sidecar). Returns the cache path.
-fn create_unregistered_reusable_cache(repo: &Path) -> PathBuf {
-    let path = reusable_audit_worktree_path(repo);
+fn ensured_reusable_cache_path(repo: &Path) -> PathBuf {
+    fallow_engine::audit_snapshot_dir::ensure_audit_snapshot_dir()
+        .expect("snapshot dir should be created");
+    reusable_audit_worktree_path(repo)
+}
+
+fn write_unregistered_cache_fixture(path: PathBuf) -> PathBuf {
     fs::create_dir_all(&path).expect("reusable cache dir should be created");
     fs::write(path.join(".git"), "gitdir: fallow-audit-unregistered\n")
         .expect("stub .git should be written");
@@ -377,6 +378,14 @@ fn create_unregistered_reusable_cache(repo: &Path) -> PathBuf {
     )
     .expect(".sha sidecar should be written");
     path
+}
+
+/// Materialize an UNREGISTERED reusable cache directory at the path
+/// `reuse_or_create` computes for `repo`/[`TEST_BASE_SHA`], mirroring the
+/// post-#1815 on-disk layout (a directory, an invalid `.git` stub, and a
+/// `.sha` sidecar). Returns the cache path.
+fn create_unregistered_reusable_cache(repo: &Path) -> PathBuf {
+    write_unregistered_cache_fixture(ensured_reusable_cache_path(repo))
 }
 
 /// Materialize an unregistered reusable cache for `repo` under `scan_root`
@@ -389,16 +398,7 @@ fn create_unregistered_foreign_cache(repo: &Path, scan_root: &Path) -> PathBuf {
         .file_name()
         .expect("cache path should have a file name")
         .to_os_string();
-    let path = scan_root.join(name);
-    fs::create_dir_all(&path).expect("reusable cache dir should be created");
-    fs::write(path.join(".git"), "gitdir: fallow-audit-unregistered\n")
-        .expect("stub .git should be written");
-    fs::write(
-        reusable_worktree_sha_path(&path),
-        format!("{TEST_BASE_SHA}\n"),
-    )
-    .expect(".sha sidecar should be written");
-    path
+    write_unregistered_cache_fixture(scan_root.join(name))
 }
 
 /// Register a worktree with the parent repo at `path` checked out at HEAD.
@@ -503,7 +503,7 @@ fn repo_root_removal_finds_cache_for_a_deleted_nested_root() {
     let repo = init_throwaway_repo(tmp.path(), "repo-remove-deleted-nested-root");
     let nested_root = repo.join("packages/deleted");
     fs::create_dir_all(&nested_root).expect("nested root should be created");
-    let cache_path = reusable_audit_worktree_path(&nested_root);
+    let cache_path = ensured_reusable_cache_path(&nested_root);
     fs::create_dir_all(&cache_path).expect("nested cache should be created");
     fs::write(reusable_worktree_sha_path(&cache_path), TEST_BASE_SHA)
         .expect("nested cache sidecar should be created");
@@ -700,7 +700,7 @@ fn reusable_cache_gc_grace_when_sidecar_absent() {
     let repo = init_throwaway_repo(tmp.path(), "repo-gc-grace");
     // Bare directory with no `.last-used` sidecar, modelling a pre-upgrade
     // warm cache the sweep sees for the first time.
-    let worktree_path = reusable_audit_worktree_path(&repo);
+    let worktree_path = ensured_reusable_cache_path(&repo);
     fs::create_dir_all(&worktree_path).expect("cache dir should be created");
     let sidecar = reusable_worktree_last_used_path(&worktree_path);
     assert!(
@@ -1102,7 +1102,7 @@ fn sweep_report_dry_run_previews_aged_entry_without_mutation() {
 fn sweep_report_dry_run_lists_legacy_registered_without_deregistering() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-report-legacy-dryrun");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     register_reusable_worktree(&repo, &cache_path);
 
     let report = sweep_reusable_caches_with_report(
@@ -1144,7 +1144,7 @@ fn sweep_report_dry_run_lists_legacy_registered_without_deregistering() {
 fn sweep_report_apply_keeps_deregistered_current_path_and_removes_released_sha() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-report-legacy-apply");
-    let current_path = reusable_audit_worktree_path(&repo);
+    let current_path = ensured_reusable_cache_path(&repo);
     let released_path = legacy_reusable_audit_worktree_path(&repo, TEST_BASE_SHA)
         .expect("legacy SHA path should resolve");
     register_reusable_worktree(&repo, &current_path);
@@ -1755,7 +1755,7 @@ fn retained_reusable_lock_makes_remove_skip_then_succeed() {
 fn dry_run_removal_does_not_create_lock_sidecars() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-dry-run-no-lock");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     fs::create_dir_all(&cache_path).expect("cache directory should be created");
     fs::write(
         reusable_worktree_sha_path(&cache_path),
@@ -1813,7 +1813,7 @@ fn removal_surfaces_filesystem_errors() {
     }
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-remove-eacces");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     fs::create_dir_all(&cache_path).expect("cache directory should be created");
     fs::write(cache_path.join("child"), "blocked\n").expect("inner file should be written");
     // r-x only: the directory can be read and traversed, but its entries cannot
@@ -1840,7 +1840,7 @@ fn removal_surfaces_filesystem_errors() {
 fn cache_removal_does_not_follow_untrusted_gitdir_outside_repo_admin() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-remove-untrusted-gitdir");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     fs::create_dir_all(&cache_path).expect("cache directory should be created");
 
     let victim = tmp.path().join("fallow-audit-base-victim");
@@ -1880,7 +1880,7 @@ fn reusable_cache_rejects_world_readable_preseed() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-reject-public-preseed");
     let base_sha = git_rev_parse(&repo, "HEAD").expect("HEAD should resolve");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     fs::create_dir_all(&cache_path).expect("preseeded cache directory should be created");
     fs::set_permissions(&cache_path, fs::Permissions::from_mode(0o755))
         .expect("preseeded cache mode should be set");
@@ -2063,7 +2063,7 @@ fn base_snapshot_discovery_honors_gitignore_via_stub_git() {
 fn deregister_base_worktree_targets_only_its_own_admin_entry() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-unregister-targeted");
-    let fallow_path = reusable_audit_worktree_path(&repo);
+    let fallow_path = ensured_reusable_cache_path(&repo);
     register_reusable_worktree(&repo, &fallow_path);
     let user_path = tmp.path().join("user-feature-worktree");
     git(
@@ -2107,7 +2107,7 @@ fn registered_current_cache_is_deregistered_and_reused_warm() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let repo = init_throwaway_repo(tmp.path(), "repo-legacy-migrate");
     let base_sha = git_rev_parse(&repo, "HEAD").expect("HEAD should resolve");
-    let cache_path = reusable_audit_worktree_path(&repo);
+    let cache_path = ensured_reusable_cache_path(&repo);
     // Materialize via the engine to simulate another version registering the
     // current root-owned path before this process acquires it.
     fallow_engine::repo_refs::create_detached_base_worktree(&repo, &cache_path, &base_sha)

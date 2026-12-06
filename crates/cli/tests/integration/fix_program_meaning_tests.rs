@@ -660,3 +660,344 @@ fn issue_4659_fix_keeps_the_export_of_a_destructured_name_in_use() {
     let store = std::fs::read_to_string(dir.path().join("src/store.ts")).unwrap();
     assert!(store.contains("export const { a, b }"), "{store}");
 }
+
+#[test]
+fn fix_strips_only_export_when_unused_enum_has_side_effecting_initializer() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/startup.ts",
+                "function installAdapter(): number {\n  return 1;\n}\nexport enum StartupMarker {\n  Installed = installAdapter(),\n}\nexport function boot() {}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './startup';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(dir.path());
+    let startup = std::fs::read_to_string(dir.path().join("src/startup.ts")).unwrap();
+    assert!(!startup.contains("export enum StartupMarker"), "{startup}");
+    assert!(startup.contains("enum StartupMarker"), "{startup}");
+    assert!(
+        startup.contains("Installed = installAdapter()"),
+        "{startup}"
+    );
+}
+
+#[test]
+fn fix_keeps_unused_enum_member_with_side_effecting_initializer() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/registry.ts",
+                "function installAdapter(): number {\n  return 99;\n}\nexport enum Registry {\n  Used = 1,\n  UnusedPure = 2,\n  SideEffect = installAdapter(),\n}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Registry } from './registry';\nconsole.log(Registry.Used);\n",
+            ),
+        ],
+    );
+    fix_yes(dir.path());
+    let registry = std::fs::read_to_string(dir.path().join("src/registry.ts")).unwrap();
+    assert!(!registry.contains("UnusedPure"), "{registry}");
+    assert!(
+        registry.contains("SideEffect = installAdapter()"),
+        "{registry}"
+    );
+}
+
+#[test]
+fn fix_removes_unused_enum_with_pure_constant_expressions() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/flags.ts",
+                "export enum Flags {\n  Read = 1 << 0,\n  Write = 1 << 1,\n  ReadWrite = Read | Write,\n  All = Flags.Read | Flags.Write,\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
+        ],
+    );
+    fix_yes(dir.path());
+    let flags = std::fs::read_to_string(dir.path().join("src/flags.ts")).unwrap();
+    assert!(!flags.contains("Flags"), "{flags}");
+
+    let split_dir = tempfile::tempdir().unwrap();
+    write_files(
+        split_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/flags.ts",
+                "export\nenum Flags {\n  Read = 1 << 0,\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
+        ],
+    );
+    fix_yes(split_dir.path());
+    let split_flags = std::fs::read_to_string(split_dir.path().join("src/flags.ts")).unwrap();
+    assert!(!split_flags.contains("Flags"), "{split_flags}");
+}
+
+#[test]
+fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
+    let shadowed_dir = tempfile::tempdir().unwrap();
+    write_files(
+        shadowed_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/shadowed.ts",
+                "const Infinity: unknown = { valueOf() { return 1; } };\nexport enum StartupMarker {\n  Installed = +(Infinity as number),\n}\nexport function boot() { return Infinity; }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './shadowed';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(shadowed_dir.path());
+    let shadowed = std::fs::read_to_string(shadowed_dir.path().join("src/shadowed.ts")).unwrap();
+    assert!(shadowed.contains("enum StartupMarker"), "{shadowed}");
+    assert!(
+        !shadowed.contains("export enum StartupMarker"),
+        "{shadowed}"
+    );
+
+    let same_line_dir = tempfile::tempdir().unwrap();
+    write_files(
+        same_line_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/one.ts",
+                "function init(): number { return 1; }\nexport enum OneLine { Used = 1, Plain = 2, Setup = init() }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { OneLine } from './one';\nconsole.log(OneLine.Used);\n",
+            ),
+        ],
+    );
+    let output = run_fallow_in_root(
+        "fix",
+        same_line_dir.path(),
+        &["--yes", "--format", "json", "--quiet"],
+    );
+    let report = parse_json(&output);
+    let one = std::fs::read_to_string(same_line_dir.path().join("src/one.ts")).unwrap();
+    assert!(one.contains("Used = 1"), "{one}");
+    assert!(!one.contains("Plain"), "{one}");
+    assert!(one.contains("Setup = init()"), "{one}");
+    let fixes = report["fixes"].as_array().unwrap();
+    let plain_reported = fixes.iter().any(|fix| {
+        fix["type"] == "remove_enum_member"
+            && fix["parent"] == "OneLine"
+            && fix["name"] == "Plain"
+            && fix["applied"] == true
+    });
+    let setup_reported = fixes.iter().any(|fix| {
+        fix["type"] == "remove_enum_member" && fix["parent"] == "OneLine" && fix["name"] == "Setup"
+    });
+    assert!(plain_reported, "{report}");
+    assert!(!setup_reported, "{report}");
+
+    let split_impure_dir = tempfile::tempdir().unwrap();
+    write_files(
+        split_impure_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/split.ts",
+                "function init(): number { return 1; }\nexport\nenum StartupMarker {\n  Installed = init(),\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './split';\nboot();\n"),
+        ],
+    );
+    fix_yes(split_impure_dir.path());
+    let split_impure =
+        std::fs::read_to_string(split_impure_dir.path().join("src/split.ts")).unwrap();
+    assert!(
+        !split_impure.contains("export\nenum StartupMarker"),
+        "{split_impure}"
+    );
+    assert!(
+        split_impure.contains("enum StartupMarker"),
+        "{split_impure}"
+    );
+    assert!(
+        split_impure.contains("Installed = init()"),
+        "{split_impure}"
+    );
+}
+
+#[test]
+fn fix_keeps_pure_enum_members_referenced_by_kept_initializers() {
+    let dep_dir = tempfile::tempdir().unwrap();
+    write_files(
+        dep_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/registry.ts",
+                "function register(v: number): number { return v; }\nconst Seed = 99;\nexport enum Registry {\n  Seed = 2,\n  Unused = 3,\n  Init = register(Seed),\n  Offset = 1 << 4,\n  Used,\n}\nexport function readSeed() { return Seed; }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Registry, readSeed } from './registry';\nconsole.log(Registry.Used, readSeed());\n",
+            ),
+        ],
+    );
+    fix_yes(dep_dir.path());
+    let registry = std::fs::read_to_string(dep_dir.path().join("src/registry.ts")).unwrap();
+    assert!(registry.contains("Seed = 2"), "{registry}");
+    assert!(!registry.contains("Unused"), "{registry}");
+    assert!(registry.contains("Init = register(Seed)"), "{registry}");
+    assert!(registry.contains("Offset = 1 << 4"), "{registry}");
+    assert!(registry.contains("Used"), "{registry}");
+
+    let comment_dir = tempfile::tempdir().unwrap();
+    write_files(
+        comment_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/comment.ts",
+                "function init(): number { return 1; }\nexport/* keep */enum StartupMarker {\n  Installed = init(),\n}\nexport function boot() {}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './comment';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(comment_dir.path());
+    let commented = std::fs::read_to_string(comment_dir.path().join("src/comment.ts")).unwrap();
+    assert!(!commented.contains("export/* keep */enum"), "{commented}");
+    assert!(
+        commented.contains("/* keep */enum StartupMarker"),
+        "{commented}"
+    );
+}
+
+#[test]
+fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            ("src/index.ts", "import { run } from './barrel';\nrun();\n"),
+            (
+                "src/barrel.ts",
+                "export { unused } from './setup';\nimport './consumer';\nimport './setup';\nexport function run() {}\n",
+            ),
+            ("src/setup.ts", "export const unused = 1;\n"),
+            ("src/consumer.ts", "export {};\n"),
+        ],
+    );
+    fix_yes(dir.path());
+    let barrel = std::fs::read_to_string(dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!barrel.contains("unused"), "{barrel}");
+    assert!(barrel.starts_with("import './setup';"), "{barrel}");
+    let first_setup = barrel.find("'./setup'").unwrap();
+    let consumer = barrel.find("'./consumer'").unwrap();
+    assert!(first_setup < consumer, "{barrel}");
+
+    let mixed_dir = tempfile::tempdir().unwrap();
+    write_files(
+        mixed_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import { run, type Kept } from './barrel';\nconst x: Kept = 1;\nrun(x);\n",
+            ),
+            (
+                "src/barrel.ts",
+                "export { unused, type Kept } from './setup';\nimport './consumer';\nexport { alsoUnused } from './setup';\nexport function run(_v: number) {}\n",
+            ),
+            (
+                "src/setup.ts",
+                "export const unused = 1;\nexport const alsoUnused = 2;\nexport type Kept = number;\n",
+            ),
+            ("src/consumer.ts", "export {};\n"),
+        ],
+    );
+    fix_yes(mixed_dir.path());
+    let mixed_barrel = std::fs::read_to_string(mixed_dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!mixed_barrel.contains("unused"), "{mixed_barrel}");
+    assert!(!mixed_barrel.contains("alsoUnused"), "{mixed_barrel}");
+    assert!(mixed_barrel.contains("type Kept"), "{mixed_barrel}");
+    let mixed_setup = mixed_barrel.find("import './setup';").unwrap();
+    let mixed_consumer = mixed_barrel.find("import './consumer';").unwrap();
+    assert!(mixed_setup < mixed_consumer, "{mixed_barrel}");
+}
+
+#[test]
+fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
+    let removed_import_dir = tempfile::tempdir().unwrap();
+    write_files(
+        removed_import_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.js",
+                "import { run } from './barrel.js';\nrun();\n",
+            ),
+            (
+                "src/barrel.js",
+                "/*\nimport './setup.js';\n*/\nimport { init } from './setup.js';\nexport { init };\nexport { unused } from './setup.js';\nexport function run() {}\n",
+            ),
+            (
+                "src/setup.js",
+                "export const init = 1;\nexport const unused = 2;\n",
+            ),
+        ],
+    );
+    fix_yes(removed_import_dir.path());
+    let removed_barrel =
+        std::fs::read_to_string(removed_import_dir.path().join("src/barrel.js")).unwrap();
+    assert_eq!(
+        removed_barrel,
+        "/*\nimport './setup.js';\n*/\nimport './setup.js';\nexport function run() {}\n"
+    );
+
+    let type_elided_dir = tempfile::tempdir().unwrap();
+    write_files(
+        type_elided_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import { run } from './barrel';\nrun({ ok: true });\n",
+            ),
+            (
+                "src/barrel.ts",
+                "import {\n  SetupShape,\n} from './setup';\nimport {\n  unread,\n} from './setup';\nimport {} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nimport './consumer';\nexport { unused } from './setup';\nexport function run(_v: SetupShape) { return identity(1); }\n",
+            ),
+            (
+                "src/setup.ts",
+                "export interface SetupShape { ok: boolean }\nexport const unread = 0;\nexport const unused = 1;\n",
+            ),
+            ("src/consumer.ts", "export {};\n"),
+        ],
+    );
+    fix_yes(type_elided_dir.path());
+    let elided_barrel =
+        std::fs::read_to_string(type_elided_dir.path().join("src/barrel.ts")).unwrap();
+    assert_eq!(
+        elided_barrel,
+        "import {\n  SetupShape,\n} from './setup';\nimport {} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nimport './consumer';\nimport './setup';\nexport function run(_v: SetupShape) { return identity(1); }\n"
+    );
+}

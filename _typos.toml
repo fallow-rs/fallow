@@ -22,6 +22,8 @@ xdescribe = "xdescribe"
 xit = "xit"
 
 [default.extend-words]
+# The evalite package, a plugin key in the migration tables
+evalite = "evalite"
 # Level-of-detail rendering tiers in the viz frontend
 LOD = "LOD"
 ba = "ba"

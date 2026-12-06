@@ -3,7 +3,9 @@
 //! itself is unused) and `enum_members.rs` (when every member of the enum is
 //! unused, even if the enum has importers).
 
-use fallow_engine::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
+use fallow_engine::source_edits::{
+    EnumSpans, ExportStatement, ExportStatementKind, SourceEditIndex,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct EnumDeclarationRange {
@@ -32,10 +34,11 @@ fn has_identifier_outside_range(lines: &[&str], name: &str, range: EnumDeclarati
 }
 
 /// The lines of the exported enum `statement` when it is safe to remove the
-/// whole statement: no other text shares its lines, and the enum name does
-/// not appear outside the statement in the same file. Importers in other
-/// files are not consulted; callers must guarantee the enum is dead at the
-/// project level before invoking this.
+/// whole statement: no other text shares its lines, every member initializer
+/// is side-effect-free, and the enum name does not appear outside the
+/// statement in the same file. Importers in other files are not consulted;
+/// callers must guarantee the enum is dead at the project level before
+/// invoking this.
 pub(super) fn enum_statement_range(
     index: &SourceEditIndex,
     lines: &[&str],
@@ -47,6 +50,16 @@ pub(super) fn enum_statement_range(
         return None;
     }
     let name = statement.names.first()?;
+    if !index
+        .enums_named(name)
+        .filter(|enumeration| {
+            statement.start < enumeration.body_start && enumeration.body_end <= statement.end
+        })
+        .min_by_key(|enumeration| enumeration.body_start)
+        .is_some_and(EnumSpans::has_pure_initializers)
+    {
+        return None;
+    }
     let (start_line, end_line) = index.line_range(statement.start, statement.end);
     let range = EnumDeclarationRange {
         start_line,

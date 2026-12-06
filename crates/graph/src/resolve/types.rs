@@ -515,6 +515,10 @@ pub(super) struct TsconfigCache {
     chains: DashMap<PathBuf, Arc<[PathBuf]>, FxBuildHasher>,
     merged: DashMap<PathBuf, Option<Arc<MergedTsconfig>>, FxBuildHasher>,
     output_maps: DashMap<PathBuf, Arc<TsconfigOutputMap>, FxBuildHasher>,
+    scopes:
+        DashMap<PathBuf, Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>>, FxBuildHasher>,
+    references: DashMap<PathBuf, Arc<[PathBuf]>, FxBuildHasher>,
+    nearest: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
 }
 
 impl TsconfigCache {
@@ -547,6 +551,46 @@ impl TsconfigCache {
         let merged = MergedTsconfig::read_with_loader(path, load).map(Arc::new);
         self.merged.insert(path.to_path_buf(), merged.clone());
         merged
+    }
+
+    /// Return the cached scope matcher for a normalized tsconfig path.
+    pub fn scope(
+        &self,
+        normalized_path: &Path,
+        build: impl FnOnce() -> Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>>,
+    ) -> Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>> {
+        if let Some(scope) = self.scopes.get(normalized_path) {
+            return scope.clone();
+        }
+        let scope = build();
+        self.scopes
+            .insert(normalized_path.to_path_buf(), scope.clone());
+        scope
+    }
+
+    /// Return the cached reference paths that exist for a tsconfig.
+    pub fn references(
+        &self,
+        tsconfig_path: &Path,
+        build: impl FnOnce() -> Vec<PathBuf>,
+    ) -> Arc<[PathBuf]> {
+        if let Some(refs) = self.references.get(tsconfig_path) {
+            return Arc::clone(&refs);
+        }
+        let refs: Arc<[PathBuf]> = build().into();
+        self.references
+            .insert(tsconfig_path.to_path_buf(), Arc::clone(&refs));
+        refs
+    }
+
+    /// Return the cached nearest `tsconfig.json` for a directory.
+    pub fn nearest(&self, dir: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+        if let Some(entry) = self.nearest.get(dir) {
+            return entry.clone();
+        }
+        let found = find();
+        self.nearest.insert(dir.to_path_buf(), found.clone());
+        found
     }
 
     /// Return the cached tsconfig chain for a source file, if one exists.
@@ -721,6 +765,78 @@ mod tests {
         cache.store_chain(from_file, Arc::clone(&chain));
 
         assert!(Arc::ptr_eq(&cache.chain(from_file).unwrap(), &chain));
+    }
+
+    #[test]
+    fn tsconfig_cache_caches_references_and_nearest_once() {
+        let cache = TsconfigCache::default();
+        let tsconfig = Path::new("/project/tsconfig.json");
+        let ref_builds = std::sync::atomic::AtomicUsize::new(0);
+        let first_refs = cache.references(tsconfig, || {
+            ref_builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            vec![PathBuf::from("/project/packages/a/tsconfig.json")]
+        });
+        let second_refs = cache.references(tsconfig, || {
+            ref_builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Vec::new()
+        });
+        assert_eq!(ref_builds.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(Arc::ptr_eq(&first_refs, &second_refs));
+
+        let dir = Path::new("/project/src");
+        let nearest_calls = std::sync::atomic::AtomicUsize::new(0);
+        assert_eq!(
+            cache.nearest(dir, || {
+                nearest_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(tsconfig.to_path_buf())
+            }),
+            Some(tsconfig.to_path_buf())
+        );
+        assert_eq!(
+            cache.nearest(dir, || {
+                nearest_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                None
+            }),
+            Some(tsconfig.to_path_buf())
+        );
+        assert_eq!(nearest_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let missing_dir = Path::new("/project/none");
+        let miss_calls = std::sync::atomic::AtomicUsize::new(0);
+        assert_eq!(
+            cache.nearest(missing_dir, || {
+                miss_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                None
+            }),
+            None
+        );
+        assert_eq!(
+            cache.nearest(missing_dir, || {
+                miss_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(tsconfig.to_path_buf())
+            }),
+            None
+        );
+        assert_eq!(miss_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let scope_misses = std::sync::atomic::AtomicUsize::new(0);
+        assert!(
+            cache
+                .scope(tsconfig, || {
+                    scope_misses.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    None
+                })
+                .is_none()
+        );
+        assert!(
+            cache
+                .scope(tsconfig, || {
+                    scope_misses.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    None
+                })
+                .is_none()
+        );
+        assert_eq!(scope_misses.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// Both caches are read concurrently by rayon workers during resolution.

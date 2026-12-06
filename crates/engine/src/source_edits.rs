@@ -11,12 +11,14 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    ClassBody, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
-    TSEnumBody, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
-    TSGlobalDeclaration, TSNamespaceDeclaration, UnaryOperator,
+    BinaryOperator, CallExpression, ClassBody, ComputedMemberExpression, Declaration,
+    ExportDefaultDeclarationKind, Expression, IdentifierReference, Program, Statement,
+    StaticMemberExpression, TSEnumBody, TSEnumDeclaration, TSEnumMemberName,
+    TSExternalModuleDeclaration, TSGlobalDeclaration, TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, SourceType};
+use rustc_hash::FxHashSet;
 
 /// One replacement of a byte range of the source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,9 @@ pub enum EditRefusal {
     /// The removal of an enum member changes the value of a kept member, and
     /// the index does not know the old value, so it cannot keep it.
     UnknownValue,
+    /// The removal of an enum member drops an initializer that can run code
+    /// outside the enum.
+    SideEffect,
 }
 
 /// The form of one export statement.
@@ -171,15 +176,175 @@ pub struct EnumSpans {
     values: Vec<MemberValue>,
 }
 
+impl EnumSpans {
+    /// True when every member of the enum is accounted for and none of its
+    /// initializers can run code outside the enum.
+    #[must_use]
+    pub fn has_pure_initializers(&self) -> bool {
+        self.complete && self.values.iter().all(|value| value.pure)
+    }
+
+    /// Subset of `requested` member names that are safe to remove together:
+    /// every returned member has a pure initializer, and no member remaining in
+    /// `self` references a returned member in its initializer.
+    #[must_use]
+    pub fn removable_members<'a>(&self, requested: &[&'a str]) -> Vec<&'a str> {
+        if !self.complete {
+            return Vec::new();
+        }
+        let mut removable: FxHashSet<&str> = requested
+            .iter()
+            .copied()
+            .filter(|&name| {
+                let mut matched = false;
+                for ((member, _), value) in self.members.iter().zip(&self.values) {
+                    if member == name {
+                        if !value.pure {
+                            return false;
+                        }
+                        matched = true;
+                    }
+                }
+                matched
+            })
+            .collect();
+        loop {
+            let mut changed = false;
+            for ((member, _), value) in self.members.iter().zip(&self.values) {
+                if removable.contains(member.as_str()) {
+                    continue;
+                }
+                if value.opaque_deps {
+                    return Vec::new();
+                }
+                for dep in &value.deps {
+                    if removable.remove(dep.as_str()) {
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        requested
+            .iter()
+            .copied()
+            .filter(|name| removable.contains(*name))
+            .collect()
+    }
+}
+
 /// The value of one enum member, as far as the syntax tells it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MemberValue {
     /// True when the member has an initializer.
     initialized: bool,
+    /// True when evaluating the member cannot run code outside the enum.
+    pure: bool,
     /// The integer value of the member, or `None` when the syntax does not
     /// give it: a computed or string initializer, a member that counts on
     /// from such a member, or a member of a `declare enum`.
     number: Option<i64>,
+    /// Names of members of the same enum referenced inside the initializer.
+    deps: Vec<String>,
+    /// True when the initializer passes or indexes the enum object in a form
+    /// whose accessed member names cannot be enumerated statically.
+    opaque_deps: bool,
+}
+
+fn enum_member_name(id: &TSEnumMemberName<'_>) -> Option<String> {
+    match id {
+        TSEnumMemberName::Identifier(ident) => Some(ident.name.to_string()),
+        TSEnumMemberName::String(name) | TSEnumMemberName::ComputedString(name) => Some(
+            name.value
+                .as_str()
+                .map_or_else(|| name.value.display().to_string(), str::to_owned),
+        ),
+        TSEnumMemberName::ComputedTemplateString(_) => None,
+    }
+}
+
+fn unwrap_transparent<'a>(mut expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    loop {
+        expr = match expr {
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSTypeAssertion(inner) => &inner.expression,
+            other => return other,
+        };
+    }
+}
+
+/// True when `initializer` is built only from primitive literals, earlier
+/// pure members of `enum_name`, TypeScript type assertions, and arithmetic or
+/// bitwise operators that cannot invoke user code or throw.
+fn is_pure_enum_initializer(
+    initializer: &Expression<'_>,
+    enum_name: &str,
+    pure_members: &[String],
+) -> bool {
+    match unwrap_transparent(initializer) {
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template
+            .expressions
+            .iter()
+            .all(|expr| is_pure_enum_initializer(expr, enum_name, pure_members)),
+        Expression::Identifier(ident) => pure_members
+            .iter()
+            .any(|known| known == ident.name.as_str()),
+        Expression::StaticMemberExpression(member) if !member.optional => {
+            matches!(unwrap_transparent(&member.object), Expression::Identifier(obj) if obj.name == enum_name)
+                && pure_members
+                    .iter()
+                    .any(|known| known == member.property.name.as_str())
+        }
+        Expression::ComputedMemberExpression(member) if !member.optional => {
+            matches!(
+                (unwrap_transparent(&member.object), unwrap_transparent(&member.expression)),
+                (Expression::Identifier(obj), Expression::StringLiteral(prop))
+                    if obj.name == enum_name
+                        && prop
+                            .value
+                            .as_str()
+                            .is_some_and(|key| pure_members.iter().any(|known| known == key))
+            )
+        }
+        Expression::UnaryExpression(unary) => {
+            matches!(
+                unary.operator,
+                UnaryOperator::UnaryNegation
+                    | UnaryOperator::UnaryPlus
+                    | UnaryOperator::BitwiseNot
+                    | UnaryOperator::LogicalNot
+                    | UnaryOperator::Void
+            ) && is_pure_enum_initializer(&unary.argument, enum_name, pure_members)
+        }
+        Expression::BinaryExpression(binary) => {
+            matches!(
+                binary.operator,
+                BinaryOperator::Addition
+                    | BinaryOperator::Subtraction
+                    | BinaryOperator::Multiplication
+                    | BinaryOperator::Division
+                    | BinaryOperator::Remainder
+                    | BinaryOperator::Exponential
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight
+                    | BinaryOperator::ShiftRightZeroFill
+                    | BinaryOperator::BitwiseOR
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseXOR
+            ) && is_pure_enum_initializer(&binary.left, enum_name, pure_members)
+                && is_pure_enum_initializer(&binary.right, enum_name, pure_members)
+        }
+        _ => false,
+    }
 }
 
 /// The largest integer that a JavaScript number holds exactly.
@@ -219,14 +384,132 @@ fn literal_integer(initializer: &Expression<'_>) -> Option<i64> {
 /// An enum is ambient when it has `declare`, when it is inside a `declare`
 /// module, namespace or global block, or when it is in a declaration file
 /// (`in_ambient_context`).
+struct EnumMemberDepCollector<'c> {
+    enum_name: &'c str,
+    declared: &'c FxHashSet<String>,
+    deps: Vec<String>,
+    opaque: bool,
+}
+
+impl EnumMemberDepCollector<'_> {
+    fn record(&mut self, candidate: &str) {
+        if self.declared.contains(candidate) && !self.deps.iter().any(|dep| dep == candidate) {
+            self.deps.push(candidate.to_owned());
+        }
+    }
+
+    fn record_member_key(&mut self, key: &str) {
+        if key.parse::<f64>().is_err() && self.declared.contains(key) {
+            self.record(key);
+        } else {
+            self.opaque = true;
+        }
+    }
+}
+
+impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if it.name == self.enum_name {
+            self.opaque = true;
+        }
+        self.record(it.name.as_str());
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let enum_method_receiver = match unwrap_transparent(&it.callee) {
+            Expression::StaticMemberExpression(member) => Some(unwrap_transparent(&member.object)),
+            Expression::ComputedMemberExpression(member) => {
+                Some(unwrap_transparent(&member.object))
+            }
+            _ => None,
+        };
+        if matches!(
+            enum_method_receiver,
+            Some(Expression::Identifier(obj)) if obj.name == self.enum_name
+        ) {
+            self.opaque = true;
+        }
+        oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if matches!(
+            unwrap_transparent(&it.object),
+            Expression::Identifier(obj) if obj.name == self.enum_name
+        ) {
+            self.record_member_key(it.property.name.as_str());
+            return;
+        }
+        oxc_ast_visit::walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if matches!(
+            unwrap_transparent(&it.object),
+            Expression::Identifier(obj) if obj.name == self.enum_name
+        ) {
+            match unwrap_transparent(&it.expression) {
+                Expression::StringLiteral(prop) if prop.value.as_str().is_some() => {
+                    if let Some(key) = prop.value.as_str() {
+                        self.record_member_key(key);
+                    }
+                    return;
+                }
+                Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
+                    if let Some(quasi) = tpl.quasis.first()
+                        && let Some(cooked) = &quasi.value.cooked
+                        && let Some(key) = cooked.as_str()
+                    {
+                        self.record_member_key(key);
+                        return;
+                    }
+                    self.opaque = true;
+                }
+                _ => {
+                    self.opaque = true;
+                }
+            }
+            self.visit_expression(&it.expression);
+            return;
+        }
+        oxc_ast_visit::walk::walk_computed_member_expression(self, it);
+    }
+}
+
 fn member_values(
     declaration: &TSEnumDeclaration<'_>,
     in_ambient_context: bool,
 ) -> Vec<MemberValue> {
-    let ambient = (declaration.declare || in_ambient_context) && !declaration.r#const;
+    let ambient_decl = declaration.declare || in_ambient_context;
+    let ambient = ambient_decl && !declaration.r#const;
+    let enum_name = declaration.id.name.as_str();
+    let declared_names: FxHashSet<String> = declaration
+        .body
+        .members
+        .iter()
+        .filter_map(|member| enum_member_name(&member.id))
+        .collect();
     let mut previous: Option<Option<i64>> = None;
+    let mut previous_pure = true;
+    let mut seen_impure = false;
+    let mut pure_members: Vec<String> = Vec::new();
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
+        let name = enum_member_name(&member.id);
+        let (deps, opaque_deps) = member
+            .initializer
+            .as_ref()
+            .map(|initializer| {
+                let mut collector = EnumMemberDepCollector {
+                    enum_name,
+                    declared: &declared_names,
+                    deps: Vec::new(),
+                    opaque: false,
+                };
+                collector.visit_expression(initializer);
+                (collector.deps, collector.opaque)
+            })
+            .unwrap_or_default();
         let number = match &member.initializer {
             Some(initializer) => literal_integer(initializer),
             None if ambient => None,
@@ -235,10 +518,35 @@ fn member_values(
                 Some(before) => before.and_then(|value| value.checked_add(1)),
             },
         };
+        let pure = if ambient_decl {
+            true
+        } else if seen_impure || name.is_none() {
+            false
+        } else {
+            match &member.initializer {
+                Some(initializer) => {
+                    is_pure_enum_initializer(initializer, enum_name, &pure_members)
+                }
+                None => previous_pure,
+            }
+        };
+        if !pure {
+            seen_impure = true;
+        }
+        if let Some(name) = name
+            && pure
+            && !pure_members.contains(&name)
+        {
+            pure_members.push(name);
+        }
         previous = Some(number);
+        previous_pure = pure;
         values.push(MemberValue {
             initialized: member.initializer.is_some(),
+            pure,
             number,
+            deps,
+            opaque_deps,
         });
     }
     values
@@ -374,9 +682,10 @@ impl SourceEditIndex {
     ///
     /// [`EditRefusal::NameNotFound`] when no complete enum of the name has
     /// each member, [`EditRefusal::Ambiguous`] when `line` does not select
-    /// one enum, or when two edits overlap, and [`EditRefusal::UnknownValue`]
+    /// one enum, or when two edits overlap, [`EditRefusal::UnknownValue`]
     /// when a kept member needs an initializer and its old value is not a
-    /// known integer.
+    /// known integer, and [`EditRefusal::SideEffect`] when a removed member
+    /// has an initializer that can run code outside the enum.
     pub fn remove_enum_members(
         &self,
         name: &str,
@@ -389,6 +698,19 @@ impl SourceEditIndex {
             .iter()
             .map(|(member, _)| members.contains(&member.as_str()))
             .collect();
+        let pins = self.value_pins(enumeration, &removed)?;
+        if removed
+            .iter()
+            .zip(&enumeration.values)
+            .any(|(&gone, value)| {
+                (gone && !value.pure)
+                    || (!gone
+                        && (value.opaque_deps
+                            || value.deps.iter().any(|dep| members.contains(&dep.as_str()))))
+            })
+        {
+            return Err(EditRefusal::SideEffect);
+        }
         let mut edits = Vec::new();
         let mut packed = Vec::new();
         for (position, (_, span)) in enumeration.members.iter().enumerate() {
@@ -414,7 +736,7 @@ impl SourceEditIndex {
             }
             edits.push(edit);
         }
-        edits.extend(self.value_pins(enumeration, &removed)?);
+        edits.extend(pins);
         edits.sort_by_key(|edit| edit.start);
         if edits.windows(2).any(|pair| pair[1].start < pair[0].end) {
             return Err(EditRefusal::Ambiguous);
@@ -753,16 +1075,11 @@ impl<'a> Visit<'a> for MemberCollector {
         let all_values = member_values(it, self.ambient_depth > 0);
         let mut values = Vec::with_capacity(it.body.members.len());
         let mut members = Vec::with_capacity(it.body.members.len());
-        for (position, member) in it.body.members.iter().enumerate() {
-            let name = match &member.id {
-                TSEnumMemberName::Identifier(id) => id.name.to_string(),
-                TSEnumMemberName::String(name) | TSEnumMemberName::ComputedString(name) => name
-                    .value
-                    .as_str()
-                    .map_or_else(|| name.value.display().to_string(), str::to_owned),
-                TSEnumMemberName::ComputedTemplateString(_) => continue,
+        for (member, value) in it.body.members.iter().zip(all_values) {
+            let Some(name) = enum_member_name(&member.id) else {
+                continue;
             };
-            values.push(all_values[position]);
+            values.push(value);
             members.push((
                 name,
                 MemberSpan {
@@ -956,10 +1273,15 @@ fn keyword_end(file: &str, start: u32, kind: ExportStatementKind) -> Option<u32>
     Some(start + removed)
 }
 
-/// `text` without its leading spaces and tabs, or `None` when it has none.
+/// `text` without its leading spaces and tabs when white space, a line break,
+/// or a comment separates the keyword from the next token.
 fn skip_blank(text: &str) -> Option<&str> {
     let rest = text.trim_start_matches([' ', '\t']);
-    (rest.len() < text.len()).then_some(rest)
+    (rest.len() < text.len()
+        || rest.starts_with(['\r', '\n'])
+        || rest.starts_with("/*")
+        || rest.starts_with("//"))
+    .then_some(rest)
 }
 
 #[cfg(test)]
@@ -1060,6 +1382,14 @@ mod tests {
             ("export async function f() {}\n", "async function f() {}\n"),
             ("export abstract class C {}\n", "abstract class C {}\n"),
             ("export enum E { A }\n", "enum E { A }\n"),
+            ("export/* keep */enum E { A }\n", "/* keep */enum E { A }\n"),
+            ("export\nenum E { A }\n", "\nenum E { A }\n"),
+            ("export\r\nenum E { A }\r\n", "\r\nenum E { A }\r\n"),
+            ("export// keep\nenum E { A }\n", "// keep\nenum E { A }\n"),
+            (
+                "export default/* keep */function named() {}\n",
+                "/* keep */function named() {}\n",
+            ),
             (
                 "export default function named() {}\n",
                 "function named() {}\n",
@@ -1526,6 +1856,97 @@ mod tests {
             assert_eq!(
                 remove(source, "E", &["A"], 2),
                 Err(EditRefusal::NameNotFound)
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_removal_that_drops_a_side_effecting_initializer() {
+        for (source, member, line) in [
+            ("enum E {\n  A = install(),\n  B = 2,\n}\n", "A", 2),
+            ("enum E { A = install() }\n", "A", 1),
+            ("enum E {\n  A = `${tag}`,\n}\n", "A", 2),
+            (
+                "const Infinity = { valueOf() { return 1; } };\nenum E {\n  A = +(Infinity as unknown as number),\n}\n",
+                "A",
+                3,
+            ),
+            (
+                "enum E {\n  Touch = init(),\n  Later = 1,\n  Read = E.Later,\n}\n",
+                "Later",
+                3,
+            ),
+            (
+                "enum E {\n  Touch = init(),\n  Later = 1,\n  Read = E.Later,\n}\n",
+                "Read",
+                4,
+            ),
+            (
+                "const Seed = 99;\nenum E {\n  Seed = 2,\n  Init = register(Seed),\n  Offset = 1 << 4,\n  Used,\n}\n",
+                "Seed",
+                3,
+            ),
+            (
+                "enum E {\n  Seed = 2,\n  Init = register((E as any).Seed),\n  Used = 3,\n}\n",
+                "Seed",
+                2,
+            ),
+            (
+                "enum E {\n  Seed = 2,\n  Init = register(((obj: any) => obj.Seed)(E)),\n  Used = 3,\n}\n",
+                "Seed",
+                2,
+            ),
+        ] {
+            assert_eq!(
+                remove(source, "E", &[member], line),
+                Err(EditRefusal::SideEffect),
+                "{source}"
+            );
+        }
+        let wrapped = index(
+            "store.ts",
+            "enum E {\n  A = 1,\n  B = A + 1,\n  Unused = 9,\n  Init = register((E as any).B),\n}\n",
+        );
+        assert_eq!(
+            wrapped.enums[0].removable_members(&["A", "B", "Unused", "Init"]),
+            vec!["Unused"]
+        );
+        let escaped = index(
+            "store.ts",
+            "enum E {\n  Seed = 2,\n  Unused = 9,\n  Init = register(((obj: any) => obj.Seed)(E)),\n}\n",
+        );
+        assert!(
+            escaped.enums[0]
+                .removable_members(&["Seed", "Unused", "Init"])
+                .is_empty()
+        );
+        let pure_exprs = "enum E {\n  A = 1 << 0,\n  B = A | 2,\n  C = E.A | B,\n}\n";
+        assert_eq!(
+            remove(pure_exprs, "E", &["C"], 4).unwrap(),
+            "enum E {\n  A = 1 << 0,\n  B = A | 2,\n}\n"
+        );
+    }
+
+    #[test]
+    fn removable_members_treats_reverse_lookup_and_method_calls_as_opaque() {
+        for expr in [
+            "register((E as any)[2])",
+            "register((E as any)[\"2\"])",
+            "register((E as any)[`2`])",
+            "register(E.hasOwnProperty(\"Seed\"))",
+        ] {
+            let source = format!("enum E {{\n  Seed = 2,\n  Init = {expr},\n  Used = 3,\n}}\n");
+            let parsed = index("store.ts", &source);
+            assert!(
+                parsed.enums[0]
+                    .removable_members(&["Seed", "Init"])
+                    .is_empty(),
+                "{source}"
+            );
+            assert_eq!(
+                remove(&source, "E", &["Seed"], 2),
+                Err(EditRefusal::SideEffect),
+                "{source}"
             );
         }
     }

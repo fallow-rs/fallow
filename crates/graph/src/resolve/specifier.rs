@@ -8,12 +8,18 @@ use fallow_config::{MergedTsconfig, TsconfigPaths};
 use oxc_resolver::{Resolution, ResolveError, ResolveOptions};
 use serde_json::Value;
 
+use super::css_style_subpath::{
+    is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file,
+    resolve_failed_css_style_subpath, try_css_relative_subpath_fallback,
+};
 use super::extension_alias::{build_extension_aliases, extension_alias_matches};
+#[cfg(test)]
+use super::fallbacks::normalize_path_lexically;
 use super::fallbacks::{
     installed_workspace_package_target, lookup_internal_file_id, matches_plugin_path_alias,
-    nearest_package_manifest, normalize_path_lexically, package_imports_workspace_target,
-    try_canonical_source_fallbacks, try_css_extension_fallback, try_package_imports_fallback,
-    try_path_alias_fallback, try_pnpm_workspace_fallback, try_relative_output_source_fallbacks,
+    nearest_package_manifest, package_imports_workspace_target, try_canonical_source_fallbacks,
+    try_css_extension_fallback, try_package_imports_fallback, try_path_alias_fallback,
+    try_pnpm_workspace_fallback, try_relative_output_source_fallbacks,
     try_relative_package_root_source_fallback, try_scss_include_path_fallback,
     try_scss_node_modules_fallback, try_scss_partial_fallback, try_source_fallback,
     try_workspace_package_fallback,
@@ -34,7 +40,11 @@ use super::path_info::{
 use super::project_root::{is_inside_project_root, try_project_package_outside_root};
 use super::react_native::{build_condition_names, build_extensions};
 use super::root_relative::try_root_relative_specifier;
-use super::tsconfig_scope::tsconfig_applies_to_file;
+pub(super) use super::tsconfig_scope::local_tsconfig_chain;
+#[cfg(test)]
+use super::tsconfig_scope::{
+    collect_local_tsconfig_chain, resolve_tsconfig_reference_path, tsconfig_applies_to_file,
+};
 use super::types::{DenoImportMapEntry, ResolveContext, ResolveResult};
 use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
 use super::workspace_alias::{
@@ -165,121 +175,6 @@ fn find_yarn_pnp_manifest_dir(root: &Path) -> Option<PathBuf> {
     fallow_types::audit_snapshot::lookup_ancestors(root)
         .find(|dir| dir.join(YARN_PNP_MANIFEST).traced_is_file())
         .map(Path::to_path_buf)
-}
-
-fn nearest_tsconfig_path(root: &Path, from_file: &Path) -> Option<PathBuf> {
-    let mut current = from_file.parent()?;
-    loop {
-        let candidate = current.join("tsconfig.json");
-        if candidate.traced_is_file() {
-            return Some(candidate);
-        }
-        if current == root {
-            return None;
-        }
-        current = current.parent()?;
-        if !current.starts_with(root) {
-            return None;
-        }
-    }
-}
-
-pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -> Arc<[PathBuf]> {
-    if let Some(chain) = ctx.tsconfig_cache.chain(from_file) {
-        return chain;
-    }
-    let chain: Arc<[PathBuf]> = local_tsconfig_chain_uncached(ctx, from_file).into();
-    ctx.tsconfig_cache
-        .store_chain(from_file, Arc::clone(&chain));
-    chain
-}
-
-/// The tsconfig files whose `paths`, `baseUrl` and `rootDirs` count for
-/// `from_file`, in lookup order.
-///
-/// A config counts only when it contains the file, as in TypeScript. The
-/// nearest config comes first when it contains the file. A solution-style
-/// nearest config (`files: []`) does not contain it, so the referenced
-/// configs that contain the file come first, and the nearest config is left
-/// out. The `paths` that it inherits through `extends` then do not hide the
-/// `paths` of the config that owns the file. When no config of the chain
-/// contains the file, the nearest config is the fallback.
-fn local_tsconfig_chain_uncached(ctx: &ResolveContext<'_>, from_file: &Path) -> Vec<PathBuf> {
-    let root = ctx.root;
-    let Some(first) = nearest_tsconfig_path(root, from_file) else {
-        return Vec::new();
-    };
-    let mut chain = Vec::new();
-    let mut seen = rustc_hash::FxHashSet::default();
-    collect_local_tsconfig_chain(ctx, from_file, &first, &mut chain, &mut seen);
-    let Some((nearest, references)) = chain.split_first() else {
-        return chain;
-    };
-    if references.is_empty() || tsconfig_applies_to_file(ctx, nearest, from_file) {
-        return chain;
-    }
-    references.to_vec()
-}
-
-fn collect_local_tsconfig_chain(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    tsconfig_path: &Path,
-    chain: &mut Vec<PathBuf>,
-    seen: &mut rustc_hash::FxHashSet<PathBuf>,
-) {
-    // `references` paths are joined verbatim. Two references can reach one
-    // config under different `..` spellings, so the cycle check compares
-    // normalized paths. The chain keeps the joined path, and each config
-    // reads its `extends` chain through the merged reader, which resolves
-    // `paths`, `baseUrl` and `rootDirs` against the config that sets them.
-    if !seen.insert(normalize_path_lexically(tsconfig_path)) {
-        return;
-    }
-    let Some(json) = read_tsconfig_json_cached(ctx, tsconfig_path) else {
-        return;
-    };
-    chain.push(tsconfig_path.to_path_buf());
-
-    let root = ctx.root;
-    let tsconfig_dir = tsconfig_path.parent().unwrap_or(root);
-    for reference in referenced_tsconfig_paths(tsconfig_dir, &json) {
-        if reference.traced_is_file() && tsconfig_applies_to_file(ctx, &reference, from_file) {
-            collect_local_tsconfig_chain(ctx, from_file, &reference, chain, seen);
-        }
-    }
-}
-
-fn referenced_tsconfig_paths(base_dir: &Path, json: &Value) -> Vec<PathBuf> {
-    json.get("references")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|reference| reference.get("path").and_then(Value::as_str))
-        .map(|path| resolve_tsconfig_reference_path(base_dir, path))
-        .collect()
-}
-
-fn resolve_tsconfig_reference_path(base_dir: &Path, reference: &str) -> PathBuf {
-    let path = base_dir.join(reference);
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext == "json" || ext == "jsonc")
-    {
-        return path;
-    }
-    if path.traced_is_dir() {
-        return path.join("tsconfig.json");
-    }
-    let mut with_json = OsString::from(path.as_os_str());
-    with_json.push(".json");
-    let with_json = PathBuf::from(with_json);
-    if with_json.traced_is_file() {
-        with_json
-    } else {
-        path.join("tsconfig.json")
-    }
 }
 
 pub(super) fn same_path(left: &Path, right: &Path) -> bool {
@@ -427,7 +322,10 @@ pub(super) fn merged_tsconfig_cached(
         .merged(path, &|config| read_tsconfig_json_cached(ctx, config))
 }
 
-fn read_tsconfig_json_cached(ctx: &ResolveContext<'_>, path: &Path) -> Option<Arc<Value>> {
+pub(super) fn read_tsconfig_json_cached(
+    ctx: &ResolveContext<'_>,
+    path: &Path,
+) -> Option<Arc<Value>> {
     ctx.tsconfig_cache.json(path, read_tsconfig_json)
 }
 
@@ -858,51 +756,6 @@ fn is_js_ts_extension(path: &Path) -> bool {
                 "ts" | "tsx" | "mts" | "cts" | "gts" | "js" | "jsx" | "mjs" | "cjs" | "gjs"
             )
         })
-}
-
-fn is_plain_css_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext == "css")
-}
-
-fn is_bare_style_subpath(specifier: &str) -> bool {
-    is_bare_specifier(specifier)
-        && specifier.contains('/')
-        && Path::new(specifier)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("css")
-                    || ext.eq_ignore_ascii_case("scss")
-                    || ext.eq_ignore_ascii_case("sass")
-                    || ext.eq_ignore_ascii_case("less")
-            })
-}
-
-fn is_bare_style_package_reference(specifier: &str) -> bool {
-    if !is_bare_specifier(specifier) {
-        return false;
-    }
-
-    is_bare_style_subpath(specifier) || extract_package_name(specifier) == specifier
-}
-
-fn try_css_relative_subpath_fallback(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-    from_style: bool,
-) -> Option<ResolveResult> {
-    if !is_plain_css_file(from_file) || !is_bare_style_subpath(specifier) {
-        return None;
-    }
-
-    let relative = format!("./{specifier}");
-    match resolve_specifier(ctx, from_file, &relative, from_style) {
-        ResolveResult::Unresolvable(_) => None,
-        result => Some(result),
-    }
 }
 
 fn is_node_modules_path(path: &Path) -> bool {
@@ -1599,7 +1452,12 @@ fn resolve_failed_regular_specifier(
         return result;
     }
     if is_plain_css_file(from_file) && is_bare_style_subpath(specifier) {
-        return ResolveResult::Unresolvable(specifier.to_string());
+        return resolve_failed_css_style_subpath(
+            ctx,
+            from_file,
+            specifier,
+            matches_tsconfig_path_alias,
+        );
     }
     if is_bare && let Some(base) = strip_bare_query(specifier) {
         return resolve_failed_bare_query_specifier(
@@ -1754,8 +1612,7 @@ mod tests {
     use super::super::package_credit::package_usage_name_for_resolved_package;
     use super::super::tsconfig_scope::glob_values_match;
     use super::{
-        SpecifierNormalization, is_bare_style_package_reference, is_bare_style_subpath,
-        is_js_ts_extension, is_node_modules_path, is_plain_css_file,
+        SpecifierNormalization, is_js_ts_extension, is_node_modules_path,
         is_safe_static_dir_relative_path, is_style_file, matches_nearest_tsconfig_path_alias,
         normalize_resolve_specifier, package_usage_name_for_external_bare_specifier,
         path_alias_pattern_matches, resolve_tsconfig_reference_path, serves_static_dir_mounts,
@@ -2158,43 +2015,6 @@ mod tests {
         assert!(!is_js_ts_extension(Path::new("file.scss")));
     }
 
-    #[test]
-    fn is_plain_css_file_matches_only_css_extension() {
-        assert!(is_plain_css_file(Path::new("main.css")));
-        assert!(!is_plain_css_file(Path::new("main.scss")));
-        assert!(!is_plain_css_file(Path::new("main.ts")));
-    }
-
-    // ---- is_bare_style_subpath / is_bare_style_package_reference ----
-
-    #[test]
-    fn is_bare_style_subpath_matches_package_with_css_subpath() {
-        assert!(is_bare_style_subpath(
-            "bootstrap/dist/css/bootstrap.min.css"
-        ));
-        assert!(is_bare_style_subpath("@fontsource/roboto/400.css"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_rejects_bare_package_root() {
-        assert!(!is_bare_style_subpath("bootstrap"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_rejects_relative_path() {
-        assert!(!is_bare_style_subpath("./local.css"));
-    }
-
-    #[test]
-    fn is_bare_style_package_reference_accepts_bare_root() {
-        assert!(is_bare_style_package_reference("bootstrap"));
-    }
-
-    #[test]
-    fn is_bare_style_package_reference_rejects_relative_specifier() {
-        assert!(!is_bare_style_package_reference("./styles.css"));
-    }
-
     // ---- should_preserve_node_modules_style_file (lines 1018-1039) ----
 
     #[test]
@@ -2460,23 +2280,6 @@ mod tests {
             panic!("npm:react should be Resolvable");
         };
         assert_eq!(s, "react");
-    }
-
-    // ---- is_bare_style_subpath edge cases: scss extension ----
-
-    #[test]
-    fn is_bare_style_subpath_scss_extension_matches() {
-        assert!(is_bare_style_subpath("bootstrap/scss/bootstrap.scss"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_sass_extension_matches() {
-        assert!(is_bare_style_subpath("bulma/sass/helpers/index.sass"));
-    }
-
-    #[test]
-    fn is_bare_style_subpath_less_extension_matches() {
-        assert!(is_bare_style_subpath("antd/lib/style/index.less"));
     }
 
     // ---- with_exact_extension: path without extension ----

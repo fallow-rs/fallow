@@ -136,3 +136,31 @@ fn tsc_project_file_with_a_named_importer_checks_its_exports() {
         results.unused_files
     );
 }
+
+/// `tsrs` is a native port of the TypeScript compiler with the same `-p`
+/// and `-b` flags. A `tsrs -p types` script type-checks the files of
+/// `types/tsconfig.json`, so these files are entry points (issue #5898).
+#[test]
+fn tsrs_project_files_become_entry_points() {
+    let root = fixture_path("tsrs-project-directory");
+    let config = create_config(root);
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|file| {
+            file.file
+                .path
+                .strip_prefix(&config.root)
+                .unwrap_or(&file.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        unused_files,
+        vec!["src/orphan.ts"],
+        "the files that a `tsrs -p` project selects must be entry points"
+    );
+}

@@ -41,45 +41,43 @@ fn factory_chain_credits(
 /// Credit member accesses produced by fluent-builder chain calls.
 pub(super) fn propagate_fluent_chain_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    for resolved in resolved_modules {
+    for &(resolved, access) in &indexes.facts.fluent_chain_accesses {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        for access in fluent_chain_member_accesses(resolved) {
-            let Some(seed_keys) = local_to_export_keys.get(access.root_object.as_str()) else {
+        let Some(seed_keys) = local_to_export_keys.get(access.root_object.as_str()) else {
+            continue;
+        };
+        for seed_key in seed_keys {
+            let Some(origin) =
+                walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
+            else {
                 continue;
             };
-            for seed_key in seed_keys {
-                for origin in
-                    walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-                {
-                    let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
-                        continue;
-                    };
-                    let credited = origin_module
-                        .exports
-                        .iter()
-                        .map(|export| {
-                            factory_chain_credits(
-                                export,
-                                &origin,
-                                access.root_method.as_str(),
-                                &access.steps,
-                            )
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    if credited == 0 {
-                        continue;
-                    }
-                    accessed_members
-                        .entry(origin)
-                        .or_default()
-                        .extend(access.steps[..credited].iter().cloned());
-                }
+            let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
+                continue;
+            };
+            let credited = origin_module
+                .exports
+                .iter()
+                .map(|export| {
+                    factory_chain_credits(
+                        export,
+                        &origin,
+                        access.root_method.as_str(),
+                        &access.steps,
+                    )
+                })
+                .max()
+                .unwrap_or(0);
+            if credited == 0 {
+                continue;
             }
+            accessed_members
+                .entry(origin)
+                .or_default()
+                .extend(access.steps[..credited].iter().cloned());
         }
     }
 }
@@ -102,45 +100,38 @@ fn new_chain_credits(
 /// Credit member accesses produced by fluent chains rooted at `new`.
 pub(super) fn propagate_fluent_chain_new_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    for resolved in resolved_modules {
+    for &(resolved, access) in &indexes.facts.fluent_chain_new_accesses {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        for access in fluent_chain_new_member_accesses(resolved) {
-            let Some(seed_keys) = local_to_export_keys.get(access.class_name.as_str()) else {
+        let Some(seed_keys) = local_to_export_keys.get(access.class_name.as_str()) else {
+            continue;
+        };
+        for seed_key in seed_keys {
+            let Some(origin) =
+                walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
+            else {
                 continue;
             };
-            for seed_key in seed_keys {
-                for origin in
-                    walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-                {
-                    let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
-                        continue;
-                    };
-                    let credited = origin_module
-                        .exports
-                        .iter()
-                        .map(|export| {
-                            new_chain_credits(
-                                export,
-                                &origin,
-                                access.first_method.as_str(),
-                                &access.steps,
-                            )
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    if credited == 0 {
-                        continue;
-                    }
-                    accessed_members
-                        .entry(origin)
-                        .or_default()
-                        .extend(access.steps[..credited].iter().cloned());
-                }
+            let Some(origin_module) = indexes.module_by_id.get(&origin.file_id) else {
+                continue;
+            };
+            let credited = origin_module
+                .exports
+                .iter()
+                .map(|export| {
+                    new_chain_credits(export, &origin, access.first_method.as_str(), &access.steps)
+                })
+                .max()
+                .unwrap_or(0);
+            if credited == 0 {
+                continue;
             }
+            accessed_members
+                .entry(origin)
+                .or_default()
+                .extend(access.steps[..credited].iter().cloned());
         }
     }
 }

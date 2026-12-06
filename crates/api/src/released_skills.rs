@@ -141,6 +141,16 @@ mod tests {
                     .as_str()
                     .is_some_and(|d| !d.is_empty())
             );
+            // The Agent Skills specification limits `compatibility` to 1 to 500 characters.
+            let compatibility = fields
+                .get("compatibility")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            assert!(
+                (1..=500).contains(&compatibility.chars().count()),
+                "{} needs a compatibility field of 1 to 500 characters",
+                skill.name
+            );
             for file in skill.files {
                 let bytes = file.bytes().expect("decompress skill file");
                 assert_eq!(bytes.len(), file.raw_len, "{}", file.path);

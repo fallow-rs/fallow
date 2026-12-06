@@ -1,6 +1,6 @@
 # @fallow-cli/fallow-similar-code-darwin-x64
 
-This package contains the macOS x64 (Intel) binary of [`fallow-similar-code`](https://www.npmjs.com/package/fallow-similar-code), the local embedding sidecar for fallow similar-code analysis. Fallow is codebase intelligence for TypeScript and JavaScript: unused code, duplication, circular dependencies, complexity and architecture checks.
+This package contains the macOS x64 (Intel) binary of [`fallow-similar-code`](https://npmx.dev/package/fallow-similar-code), the local embedding sidecar for fallow similar-code analysis. Fallow is codebase intelligence for TypeScript and JavaScript: unused code, duplication, circular dependencies, complexity and architecture checks.
 
 ## Install
 

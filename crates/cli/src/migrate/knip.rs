@@ -146,7 +146,8 @@ mod tests {
                 "unused-dev-dependencies": "error",
                 "unused-namespace-members": "error",
                 "unlisted-binaries": "error",
-                "duplicate-export-aliases": "error"
+                "duplicate-export-aliases": "error",
+                "unused-catalog-entries": "error"
             })
         );
     }
@@ -393,17 +394,114 @@ mod tests {
     #[test]
     fn migrate_knip_rules_unmappable_warns() {
         let knip: serde_json::Value =
-            serde_json::from_str(r#"{"rules": {"catalog": "warn", "files": "error"}}"#).unwrap();
+            serde_json::from_str(r#"{"rules": {"subpaths": "warn", "files": "error"}}"#).unwrap();
         let mut config = empty_config();
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
         assert_eq!(rules.get("unused-files").unwrap(), "error");
-        assert!(!rules.contains_key("catalog"));
+        assert!(!rules.contains_key("subpaths"));
 
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].field.contains("catalog"));
+        assert!(warnings[0].field.contains("subpaths"));
+    }
+
+    /// Knip reports unused pnpm catalog entries (`catalog`) and unresolved
+    /// `catalog:` references (`catalogReferences`). Fallow has a rule for
+    /// each, so the severities carry over.
+    #[test]
+    fn migrate_knip_rules_map_catalog_issue_types() {
+        let knip: serde_json::Value =
+            serde_json::from_str(r#"{"rules": {"catalog": "warn", "catalogReferences": "off"}}"#)
+                .unwrap();
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        let rules = config.get("rules").unwrap().as_object().unwrap();
+        assert_eq!(rules.get("unused-catalog-entries").unwrap(), "warn");
+        assert_eq!(rules.get("unresolved-catalog-references").unwrap(), "off");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// `unused-catalog-entries` is a project-level rule: fallow ignores a
+    /// per-file override of it. A file-scoped `catalog` in `ignoreIssues`
+    /// therefore gets a warning, not an override that does nothing.
+    /// `unresolved-catalog-references` is reported per `package.json` file,
+    /// so a file override of it stays.
+    #[test]
+    fn migrate_knip_ignore_issues_catalog_warns_instead_of_override() {
+        let knip: serde_json::Value = serde_json::from_str(
+            r#"{"ignoreIssues": {"pnpm-workspace.yaml": ["catalog"], "apps/*/package.json": ["catalogReferences"]}}"#,
+        )
+        .unwrap();
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        let overrides = config
+            .get("overrides")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            overrides,
+            [serde_json::json!({
+                "files": ["apps/*/package.json"],
+                "rules": {"unresolved-catalog-references": "off"}
+            })],
+            "{overrides:?}"
+        );
+        let catalog = warnings
+            .iter()
+            .find(|w| w.field.ends_with(".catalog"))
+            .unwrap_or_else(|| panic!("no warning for `catalog`: {warnings:?}"));
+        assert!(
+            catalog.message.contains("reported per project"),
+            "{catalog:?}"
+        );
+        assert!(
+            catalog
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("unused-catalog-entries")),
+            "{catalog:?}"
+        );
+    }
+
+    /// Every plugin key and root field of the current knip schema is in a
+    /// migration table, so none of them gets the "unknown knip config key"
+    /// warning. `tsrs` resolves to the built-in `typescript` plugin.
+    #[test]
+    fn migrate_knip_recognizes_current_knip_keys() {
+        let knip: serde_json::Value = serde_json::from_str(
+            r#"{"tsrs": true, "electron-forge": true, "mastra": true, "includeSubpathExports": true}"#,
+        )
+        .unwrap();
+        let mut config = empty_config();
+        let mut warnings = Vec::new();
+        migrate_knip(&knip, &mut config, &mut warnings);
+
+        let message = |field: &str| {
+            warnings.iter().find(|w| w.field == field).map_or_else(
+                || panic!("no warning for `{field}`: {warnings:?}"),
+                |w| w.message.clone(),
+            )
+        };
+        assert!(message("tsrs").contains("auto-detected"), "{warnings:?}");
+        assert!(
+            message("electron-forge").contains("auto-detected"),
+            "{warnings:?}"
+        );
+        assert!(
+            message("mastra").contains("no fallow plugin equivalent"),
+            "{warnings:?}"
+        );
+        assert!(
+            !message("includeSubpathExports").contains("unknown knip config key"),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -1004,7 +1102,7 @@ mod tests {
     #[test]
     fn migrate_knip_include_unmappable_warns() {
         let knip: serde_json::Value =
-            serde_json::from_str(r#"{"include": ["files", "catalog"]}"#).unwrap();
+            serde_json::from_str(r#"{"include": ["files", "subpaths"]}"#).unwrap();
         let mut config = empty_config();
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
@@ -1014,7 +1112,7 @@ mod tests {
             .filter(|w| w.field.starts_with("include."))
             .collect();
         assert_eq!(include_warnings.len(), 1);
-        assert!(include_warnings[0].field.contains("catalog"));
+        assert!(include_warnings[0].field.contains("subpaths"));
     }
 
     #[test]
@@ -1116,7 +1214,7 @@ mod tests {
         let knip: serde_json::Value = serde_json::from_str(
             r#"{"exclude": ["files", "dependencies", "devDependencies", "exports",
                 "types", "enumMembers", "classMembers", "namespaceMembers", "unlisted", "binaries",
-                "unresolved", "duplicates", "cycles"]}"#,
+                "unresolved", "duplicates", "cycles", "catalog", "catalogReferences"]}"#,
         )
         .unwrap();
         let mut config = empty_config();
@@ -1248,13 +1346,13 @@ mod tests {
     #[test]
     fn migrate_knip_documented_unmappable_keeps_existing_message() {
         let knip: serde_json::Value =
-            serde_json::from_str(r#"{"rules": {"catalog": "warn"}}"#).unwrap();
+            serde_json::from_str(r#"{"rules": {"optionalPeerDependencies": "warn"}}"#).unwrap();
         let mut config = empty_config();
         let mut warnings = Vec::new();
         migrate_knip(&knip, &mut config, &mut warnings);
 
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "rules.catalog");
+        assert_eq!(warnings[0].field, "rules.optionalPeerDependencies");
         assert!(warnings[0].message.contains("no fallow equivalent"));
         assert!(warnings[0].suggestion.is_none());
     }
@@ -1405,7 +1503,7 @@ mod tests {
             r#"{
                 "project": ["src/**"],
                 "ignoreDependencies": ["^(a|b)$"],
-                "rules": {"catalog": "warn"},
+                "rules": {"subpaths": "warn"},
                 "exclude": ["optionalPeerDependencies"],
                 "eslint": {},
                 "workspaces": {"pkg": {}}

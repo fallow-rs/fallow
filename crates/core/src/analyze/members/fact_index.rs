@@ -1,0 +1,226 @@
+//! Single-pass index of the semantic facts that member propagation reads.
+//!
+//! Member propagation runs many independent passes over the resolved modules.
+//! Indexing the relevant `SemanticFact` variants once in `MemberPassIndexes::build`
+//! lets each pass visit only the facts it consumes, with no repeated full-slice
+//! scans and no intermediate `Vec` clones.
+
+use fallow_types::extract::{
+    CallbackFactoryPropertyAccessFact, ClassThisMemberAccessFact, ClassThisWholeObjectUseFact,
+    ComputedEnumKeyUseFact, ExportedObjectInstancePropertyFact, FactoryCallMemberAccessFact,
+    FactoryFnMemberAccessFact, FactoryFnWholeObjectFact, FactoryReturnObjectPropertyAccessFact,
+    FactoryReturnObjectPropertySourceFact, FluentChainMemberAccessFact,
+    FluentChainNewMemberAccessFact, HolderValueFact, InstanceExportBindingFact,
+    MemberNameProbeFact, NamespaceMemberUseFact, QualifiedClassMemberAccessFact, SemanticFact,
+    StringEnumMemberValueFact, TypeAliasSurfaceTargetFact, TypedPropertyMemberAccessFact,
+};
+
+use crate::resolve::ResolvedModule;
+
+#[derive(Default)]
+pub(super) struct MemberFactIndex<'a> {
+    pub(super) has_angular_template_members: bool,
+    pub(super) has_playwright_fixture_uses: bool,
+    pub(super) factory_call_accesses: Vec<(&'a ResolvedModule, &'a FactoryCallMemberAccessFact)>,
+    pub(super) factory_fn_accesses: Vec<(&'a ResolvedModule, &'a FactoryFnMemberAccessFact)>,
+    pub(super) factory_fn_whole_objects: Vec<(&'a ResolvedModule, &'a FactoryFnWholeObjectFact)>,
+    pub(super) factory_return_object_accesses: Vec<(
+        &'a ResolvedModule,
+        &'a FactoryReturnObjectPropertyAccessFact,
+    )>,
+    pub(super) proven_factory_return_object_accesses: Vec<(
+        &'a ResolvedModule,
+        &'a FactoryReturnObjectPropertyAccessFact,
+    )>,
+    pub(super) factory_return_object_sources: Vec<(
+        &'a ResolvedModule,
+        &'a FactoryReturnObjectPropertySourceFact,
+    )>,
+    pub(super) callback_factory_property_accesses:
+        Vec<(&'a ResolvedModule, &'a CallbackFactoryPropertyAccessFact)>,
+    pub(super) typed_property_accesses:
+        Vec<(&'a ResolvedModule, &'a TypedPropertyMemberAccessFact)>,
+    pub(super) fluent_chain_accesses: Vec<(&'a ResolvedModule, &'a FluentChainMemberAccessFact)>,
+    pub(super) fluent_chain_new_accesses:
+        Vec<(&'a ResolvedModule, &'a FluentChainNewMemberAccessFact)>,
+    pub(super) instance_export_bindings: Vec<(&'a ResolvedModule, &'a InstanceExportBindingFact)>,
+    pub(super) class_this_member_accesses: Vec<(&'a ResolvedModule, &'a ClassThisMemberAccessFact)>,
+    pub(super) class_this_whole_object_uses:
+        Vec<(&'a ResolvedModule, &'a ClassThisWholeObjectUseFact)>,
+    pub(super) type_alias_surface_targets:
+        Vec<(&'a ResolvedModule, &'a TypeAliasSurfaceTargetFact)>,
+    pub(super) string_enum_member_values: Vec<(&'a ResolvedModule, &'a StringEnumMemberValueFact)>,
+    pub(super) computed_enum_key_uses: Vec<(&'a ResolvedModule, &'a ComputedEnumKeyUseFact)>,
+    pub(super) member_name_probes: Vec<(&'a ResolvedModule, &'a MemberNameProbeFact)>,
+    pub(super) namespace_member_uses: Vec<(&'a ResolvedModule, &'a NamespaceMemberUseFact)>,
+    pub(super) holder_values: Vec<(&'a ResolvedModule, &'a HolderValueFact)>,
+    pub(super) qualified_class_member_accesses:
+        Vec<(&'a ResolvedModule, &'a QualifiedClassMemberAccessFact)>,
+}
+
+impl<'a> MemberFactIndex<'a> {
+    /// Index every member-propagation fact of `module` in one scan and pass
+    /// each exported object-instance property fact to `on_exported_object_instance`.
+    pub(super) fn push_module(
+        &mut self,
+        module: &'a ResolvedModule,
+        mut on_exported_object_instance: impl FnMut(&'a ExportedObjectInstancePropertyFact),
+    ) {
+        for fact in module.semantic_facts.iter() {
+            match fact {
+                SemanticFact::AngularTemplateMemberAccess(_) => {
+                    self.has_angular_template_members = true;
+                }
+                SemanticFact::PlaywrightFixtureUse(_) => {
+                    self.has_playwright_fixture_uses = true;
+                }
+                SemanticFact::FactoryCallMemberAccess(access) => {
+                    self.factory_call_accesses.push((module, access));
+                }
+                SemanticFact::FactoryFnMemberAccess(access) => {
+                    self.factory_fn_accesses.push((module, access));
+                }
+                SemanticFact::FactoryFnWholeObject(whole) => {
+                    self.factory_fn_whole_objects.push((module, whole));
+                }
+                SemanticFact::FactoryReturnObjectPropertyAccess(access) => {
+                    self.factory_return_object_accesses.push((module, access));
+                }
+                SemanticFact::ProvenFactoryReturnObjectPropertyAccess(access) => {
+                    self.proven_factory_return_object_accesses
+                        .push((module, access));
+                }
+                SemanticFact::FactoryReturnObjectPropertySource(source) => {
+                    self.factory_return_object_sources
+                        .push((module, source.as_ref()));
+                }
+                SemanticFact::CallbackFactoryPropertyAccess(access) => {
+                    self.callback_factory_property_accesses
+                        .push((module, access.as_ref()));
+                }
+                SemanticFact::TypedPropertyMemberAccess(access) => {
+                    self.typed_property_accesses.push((module, access));
+                }
+                SemanticFact::FluentChainMemberAccess(access) => {
+                    self.fluent_chain_accesses.push((module, access));
+                }
+                SemanticFact::FluentChainNewMemberAccess(access) => {
+                    self.fluent_chain_new_accesses.push((module, access));
+                }
+                SemanticFact::InstanceExportBinding(binding) => {
+                    self.instance_export_bindings.push((module, binding));
+                }
+                SemanticFact::ClassThisMemberAccess(access) => {
+                    self.class_this_member_accesses.push((module, access));
+                }
+                SemanticFact::ClassThisWholeObjectUse(whole) => {
+                    self.class_this_whole_object_uses.push((module, whole));
+                }
+                SemanticFact::TypeAliasSurfaceTarget(target) => {
+                    self.type_alias_surface_targets.push((module, target));
+                }
+                SemanticFact::StringEnumMemberValue(value) => {
+                    self.string_enum_member_values.push((module, value));
+                }
+                SemanticFact::ComputedEnumKeyUse(use_fact) => {
+                    self.computed_enum_key_uses.push((module, use_fact));
+                }
+                SemanticFact::MemberNameProbe(probe) => {
+                    self.member_name_probes.push((module, probe));
+                }
+                SemanticFact::NamespaceMemberUse(ns_use) => {
+                    self.namespace_member_uses.push((module, ns_use));
+                }
+                SemanticFact::HolderValue(holder) => {
+                    self.holder_values.push((module, holder.as_ref()));
+                }
+                SemanticFact::QualifiedClassMemberAccess(access) => {
+                    self.qualified_class_member_accesses.push((module, access));
+                }
+                SemanticFact::ExportedObjectInstanceProperty(property) => {
+                    on_exported_object_instance(property);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use fallow_types::discover::FileId;
+    use fallow_types::extract::{
+        AngularTemplateMemberAccessFact, FactoryCallMemberAccessFact, PlaywrightFixtureUseFact,
+    };
+
+    use super::*;
+
+    #[test]
+    fn push_module_indexes_member_facts_in_one_pass() {
+        let module = ResolvedModule {
+            file_id: FileId(7),
+            path: PathBuf::from("src/app.ts"),
+            semantic_facts: Arc::from([
+                SemanticFact::AngularTemplateMemberAccess(AngularTemplateMemberAccessFact {
+                    member: "onClick".to_string(),
+                }),
+                SemanticFact::PlaywrightFixtureUse(PlaywrightFixtureUseFact {
+                    test_name: "test".to_string(),
+                    fixture_name: "page".to_string(),
+                    member: "goto".to_string(),
+                }),
+                SemanticFact::FactoryCallMemberAccess(FactoryCallMemberAccessFact {
+                    callee_object: "Client".to_string(),
+                    callee_method: "create".to_string(),
+                    member: "send".to_string(),
+                }),
+                SemanticFact::ExportedObjectInstanceProperty(ExportedObjectInstancePropertyFact {
+                    export_name: "registry".to_string(),
+                    property_path: "client".to_string(),
+                    class_local_name: "Client".to_string(),
+                }),
+            ]),
+            ..Default::default()
+        };
+
+        let mut index = MemberFactIndex::default();
+        let mut exported_props = Vec::new();
+        index.push_module(&module, |prop| {
+            exported_props.push((
+                prop.export_name.as_str(),
+                prop.property_path.as_str(),
+                prop.class_local_name.as_str(),
+            ));
+        });
+
+        assert!(index.has_angular_template_members);
+        assert!(index.has_playwright_fixture_uses);
+        assert_eq!(index.factory_call_accesses.len(), 1);
+        assert_eq!(index.factory_call_accesses[0].0.file_id, FileId(7));
+        assert_eq!(index.factory_call_accesses[0].1.member, "send");
+        assert_eq!(exported_props, vec![("registry", "client", "Client")]);
+        assert!(index.typed_property_accesses.is_empty());
+        assert!(index.fluent_chain_accesses.is_empty());
+    }
+
+    #[test]
+    fn push_module_leaves_flags_false_for_empty_module() {
+        let module = ResolvedModule {
+            file_id: FileId(1),
+            path: PathBuf::from("src/empty.ts"),
+            ..Default::default()
+        };
+
+        let mut index = MemberFactIndex::default();
+        let mut exported_count = 0usize;
+        index.push_module(&module, |_| exported_count += 1);
+
+        assert!(!index.has_angular_template_members);
+        assert!(!index.has_playwright_fixture_uses);
+        assert_eq!(exported_count, 0);
+        assert!(index.factory_call_accesses.is_empty());
+    }
+}

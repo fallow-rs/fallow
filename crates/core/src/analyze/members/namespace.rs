@@ -2,7 +2,7 @@
 //! namespace member uses of the semantic pass, and the report filters.
 
 use super::*;
-use fallow_types::extract::{HolderValueFact, NamespaceMemberUseFact, SemanticFact};
+use fallow_types::extract::{HolderValueFact, NamespaceMemberUseFact};
 
 /// Drop a member of a nested namespace that is reported itself: removing
 /// `Inner` removes `Inner.x` too, so one finding is enough.
@@ -58,14 +58,11 @@ const NAMESPACE_WHOLE_USE: &str = "*";
 /// escape of a whole enum.
 pub(super) fn credit_namespace_member_uses(
     graph: &ModuleGraph,
-    resolved: &ResolvedModule,
-    local_to_export_keys: &FxHashMap<&str, Vec<ExportKey>>,
+    indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    for fact in resolved.semantic_facts.iter() {
-        let fallow_types::extract::SemanticFact::NamespaceMemberUse(namespace_use) = fact else {
-            continue;
-        };
+    for &(resolved, namespace_use) in &indexes.facts.namespace_member_uses {
+        let local_to_export_keys = indexes.local_keys(resolved.file_id);
         let namespace_files: Vec<FileId> =
             namespace_import_targets(resolved, &namespace_use.object)
                 .chain(import_type_targets(resolved, &namespace_use.object))
@@ -174,22 +171,10 @@ impl<'a> HolderRead<'a> {
 /// the value binding of each key that the read can select.
 pub(super) fn credit_holder_prototype_reads(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    let holder_facts: Vec<(&ResolvedModule, &HolderValueFact)> = resolved_modules
-        .iter()
-        .flat_map(|resolved| {
-            resolved
-                .semantic_facts
-                .iter()
-                .filter_map(move |fact| match fact {
-                    SemanticFact::HolderValue(holder) => Some((resolved, holder.as_ref())),
-                    _ => None,
-                })
-        })
-        .collect();
+    let holder_facts = &indexes.facts.holder_values;
     if holder_facts.is_empty() {
         return;
     }
