@@ -7,8 +7,10 @@
 //! [`fallow_config::project_scope_base`]), is not a regular file or is too large counts
 //! as a missing file. No message names its content.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use fallow_config::PackageJson;
 use fallow_types::read_guard::{
@@ -27,8 +29,21 @@ fn scope_base(root: &Path) -> PathBuf {
 /// root first, and the readers of all workspace packages read below the same
 /// base, so each thread resolves a base once per [`fallow_config::scope_generation`].
 fn resolved_scope_base(root: &Path) -> (PathBuf, Option<PathBuf>) {
-    let base = scope_base(root);
     let generation = fallow_config::scope_generation();
+    if root.is_absolute()
+        && let Some(cached) = RESOLVED_ROOTS
+            .try_with(|cache| {
+                let cache = cache.borrow();
+                (cache.0 == generation)
+                    .then(|| cache.1.get(root).cloned())
+                    .flatten()
+            })
+            .ok()
+            .flatten()
+    {
+        return cached;
+    }
+    let base = scope_base(root);
     let known = RESOLVED_BASES
         .try_with(|cache| {
             let cache = cache.borrow();
@@ -38,20 +53,39 @@ fn resolved_scope_base(root: &Path) -> (PathBuf, Option<PathBuf>) {
         })
         .ok()
         .flatten();
-    if let Some(resolved) = known {
-        return (base, resolved);
+    let resolved = if let Some(resolved) = known {
+        resolved
+    } else {
+        let resolved = fallow_types::read_guard::resolve_root(&base).ok();
+        let _ = RESOLVED_BASES.try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.0 != generation {
+                cache.1.clear();
+                cache.0 = generation;
+            }
+            cache.1.insert(base.clone(), resolved.clone());
+        });
+        resolved
+    };
+    if root.is_absolute() {
+        let _ = RESOLVED_ROOTS.try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.0 != generation {
+                cache.1.clear();
+                cache.0 = generation;
+            }
+            cache
+                .1
+                .insert(root.to_path_buf(), (base.clone(), resolved.clone()));
+        });
     }
-    let resolved = fallow_types::read_guard::resolve_root(&base).ok();
-    let _ = RESOLVED_BASES.try_with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.0 != generation {
-            cache.1.clear();
-            cache.0 = generation;
-        }
-        cache.1.insert(base.clone(), resolved.clone());
-    });
     (base, resolved)
 }
+
+type ResolvedRootsCache = (
+    u64,
+    rustc_hash::FxHashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
+);
 
 std::thread_local! {
     /// The resolved form of each scope base that this thread read below, with
@@ -60,60 +94,73 @@ std::thread_local! {
         u64,
         rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
     )> = std::cell::RefCell::default();
+
+    /// The `(base, resolved)` pair for each absolute root on this thread, with
+    /// the [`fallow_config::scope_generation`] of the entries.
+    static RESOLVED_ROOTS: std::cell::RefCell<ResolvedRootsCache> =
+        std::cell::RefCell::default();
 }
 
 /// [`fallow_types::read_guard::read_bytes_inside`] below the scope base of
 /// `root`.
 fn read_inside_scope(root: &Path, path: &Path) -> Option<Vec<u8>> {
-    let (base, resolved) = resolved_scope_base(root);
-    if has_no_entry(&base, path) {
+    if path.is_absolute() && is_listed_absent(path) {
         return None;
     }
-    let resolved = resolved?;
-    if let FastRead::Done(read) = read_in_checked_dir(&base, path) {
-        return read;
-    }
-    read_bytes_inside_resolved(&base, &resolved, path, DEFAULT_MAX_READ_BYTES).ok()
+    let (base, resolved) = resolved_scope_base(root);
+    read_inside_scope_with_base(&base, resolved.as_deref(), path)
 }
 
-/// The result of [`read_in_checked_dir`].
-enum FastRead {
-    /// The read result, `None` for a missing or refused file.
-    Done(Option<Vec<u8>>),
-    /// The fast path does not apply, so the full guarded read must run.
-    Slow,
+fn is_plain_below(base: &Path, path: &Path) -> bool {
+    path.starts_with(base)
+        && path.components().all(|component| {
+            matches!(
+                component,
+                Component::Normal(_) | Component::RootDir | Component::Prefix(_)
+            )
+        })
 }
 
-/// The guarded read of a file that is not a symlink, in a directory that
-/// resolves inside the scope base `base`. Such a file resolves inside the
-/// base too, so one `lstat` call replaces the walk of each component of the
-/// path. The fast path does not apply to a path that is not a plain path
-/// below the base, to a symlink, or in a directory that is not known to
-/// resolve inside the base.
-fn read_in_checked_dir(base: &Path, path: &Path) -> FastRead {
-    let joined = base.join(path);
-    let plain = joined.components().all(|component| {
-        matches!(
-            component,
-            Component::Normal(_) | Component::RootDir | Component::Prefix(_)
-        )
-    });
-    if !plain || !joined.starts_with(base) {
-        return FastRead::Slow;
-    }
-    let Some(dir) = joined.parent() else {
-        return FastRead::Slow;
+/// The guarded read of `path` below the already-resolved scope `base`.
+///
+/// A non-symlink regular file in a directory known to resolve inside `base`
+/// uses one `symlink_metadata` check plus a prechecked bounded read instead of
+/// walking every path component and re-stating the file.
+fn read_inside_scope_with_base(
+    base: &Path,
+    resolved: Option<&Path>,
+    path: &Path,
+) -> Option<Vec<u8>> {
+    let joined: Cow<'_, Path> = if path.is_absolute() {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(base.join(path))
     };
-    if !dir_inside_scope_cached(base, dir) {
-        return FastRead::Slow;
+    let plain_below = is_plain_below(base, &joined);
+    if !path.is_absolute() && plain_below && is_listed_absent(&joined) {
+        return None;
     }
     match joined.symlink_metadata() {
-        Ok(meta) if !meta.file_type().is_symlink() => FastRead::Done(
-            fallow_types::read_guard::read_bytes_bounded(&joined, DEFAULT_MAX_READ_BYTES).ok(),
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => FastRead::Done(None),
-        _ => FastRead::Slow,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(meta) if !meta.file_type().is_symlink() => {
+            if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
+                return None;
+            }
+            if plain_below
+                && let Some(dir) = joined.parent()
+                && dir_inside_scope_cached(base, dir)
+            {
+                return fallow_types::read_guard::read_bytes_bounded_prechecked(
+                    &joined,
+                    DEFAULT_MAX_READ_BYTES,
+                )
+                .ok();
+            }
+        }
+        Ok(_) | Err(_) => {}
     }
+    let resolved = resolved?;
+    read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES).ok()
 }
 
 /// [`dir_inside_scope`] with a copy of its positive answers on this thread,
@@ -248,18 +295,6 @@ pub fn read_project_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
     read_inside_scope(root, path)
 }
 
-/// True when no entry, not even a dangling link, has the name `path`. The
-/// plugin readers probe many config names that do not exist. The guarded read
-/// resolves the scope base for each probe, and a missing file gives `None`
-/// both ways, so one `lstat` call answers the probe.
-fn has_no_entry(base: &Path, path: &Path) -> bool {
-    let joined = base.join(path);
-    is_listed_absent(&joined)
-        || joined
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-}
-
 /// True when the listing of the parent directory of `path` shows that no
 /// entry has its name. `false` means that the caller must probe the path.
 ///
@@ -267,8 +302,9 @@ fn has_no_entry(base: &Path, path: &Path) -> bool {
 /// in each workspace package, and most of them do not exist. One listing of
 /// the directory answers all of those probes, where each probe costs a
 /// `lstat` or `stat` call. Listings apply only while a [`ListingScope`] is
-/// open, and each thread lists a directory once per scope. So a file system
-/// change during one stage is not seen, and a change between two stages is.
+/// open, and each directory is listed once per scope and shared across worker
+/// threads. So a file system change during one stage is not seen, and a change
+/// between two stages is.
 ///
 /// A file system can ignore the case or the Unicode form of a name. So a
 /// listed name that is equal to the probed name with the ASCII case ignored,
@@ -287,23 +323,60 @@ pub fn is_listed_absent(path: &Path) -> bool {
         return false;
     };
     let generation = LISTING_EPOCH.load(Ordering::Acquire);
-    DIR_LISTINGS
+    let local_hit = DIR_LISTINGS
         .try_with(|listings| {
             let mut listings = listings.borrow_mut();
             if listings.0 != generation {
                 listings.1.clear();
                 listings.0 = generation;
             }
-            if !listings.1.contains_key(dir) {
-                let listing = DirListing::read(dir);
-                listings.1.insert(dir.to_path_buf(), listing);
-            }
-            listings
-                .1
-                .get(dir)
-                .is_some_and(|listing| listing.lacks(name))
+            listings.1.get(dir).map(|listing| listing.lacks(name))
         })
-        .unwrap_or(false)
+        .ok()
+        .flatten();
+    if let Some(absent) = local_hit {
+        return absent;
+    }
+    let shared = SHARED_DIR_LISTINGS.get_or_init(RwLock::default);
+    let from_shared = shared.read().ok().and_then(|cache| {
+        (cache.0 == generation)
+            .then(|| cache.1.get(dir).map(Arc::clone))
+            .flatten()
+    });
+    let listing = match from_shared {
+        Some(listing) => listing,
+        None => {
+            let listing = Arc::new(DirListing::read(dir));
+            if let Ok(mut cache) = shared.write()
+                && OPEN_LISTING_SCOPES.load(Ordering::Acquire) > 0
+                && LISTING_EPOCH.load(Ordering::Acquire) == generation
+            {
+                if cache.0 != generation {
+                    cache.1.clear();
+                    cache.0 = generation;
+                }
+                cache
+                    .1
+                    .entry(dir.to_path_buf())
+                    .or_insert_with(|| Arc::clone(&listing));
+            }
+            listing
+        }
+    };
+    let absent = listing.lacks(name);
+    if OPEN_LISTING_SCOPES.load(Ordering::Acquire) > 0
+        && LISTING_EPOCH.load(Ordering::Acquire) == generation
+    {
+        let _ = DIR_LISTINGS.try_with(|listings| {
+            let mut listings = listings.borrow_mut();
+            if listings.0 != generation {
+                listings.1.clear();
+                listings.0 = generation;
+            }
+            listings.1.insert(dir.to_path_buf(), listing);
+        });
+    }
+    absent
 }
 
 /// The names in one directory, with the ASCII letters in lower case.
@@ -341,7 +414,13 @@ impl DirListing {
     fn lacks(&self, name: &str) -> bool {
         match self {
             Self::Missing => true,
-            Self::Names(names) => !names.contains(name.to_ascii_lowercase().as_str()),
+            Self::Names(names) => {
+                if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                    !names.contains(name.to_ascii_lowercase().as_str())
+                } else {
+                    !names.contains(name)
+                }
+            }
             Self::Unknown => false,
         }
     }
@@ -354,6 +433,12 @@ static OPEN_LISTING_SCOPES: AtomicUsize = AtomicUsize::new(0);
 /// the epoch in which it was read.
 static LISTING_EPOCH: AtomicU64 = AtomicU64::new(0);
 
+type SharedDirListings = (u64, rustc_hash::FxHashMap<PathBuf, Arc<DirListing>>);
+
+/// Directory listings shared across worker threads for the active
+/// [`ListingScope`] epoch.
+static SHARED_DIR_LISTINGS: OnceLock<RwLock<SharedDirListings>> = OnceLock::new();
+
 /// A stage of the analysis that may answer probes from directory listings
 /// (see [`is_listed_absent`]). Each scope starts a new epoch, so no listing
 /// of an earlier stage applies. Outside of all scopes, each probe asks the
@@ -364,18 +449,24 @@ pub struct ListingScope(());
 impl ListingScope {
     /// Open a scope until the returned value drops.
     pub fn open() -> Self {
-        OPEN_LISTING_SCOPES.fetch_add(1, Ordering::AcqRel);
         LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        OPEN_LISTING_SCOPES.fetch_add(1, Ordering::AcqRel);
         Self(())
     }
 }
 
 impl Drop for ListingScope {
     fn drop(&mut self) {
-        // A new epoch keeps the listings of this scope from answering in a
-        // later scope of another stage or analysis.
+        // Close the scope before bumping the epoch so concurrent readers never
+        // cache entries under the closed epoch.
+        let prev = OPEN_LISTING_SCOPES.fetch_sub(1, Ordering::AcqRel);
         LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
-        OPEN_LISTING_SCOPES.fetch_sub(1, Ordering::AcqRel);
+        if prev == 1
+            && let Some(shared) = SHARED_DIR_LISTINGS.get()
+            && let Ok(mut cache) = shared.write()
+        {
+            cache.1.clear();
+        }
     }
 }
 
@@ -384,7 +475,7 @@ std::thread_local! {
     /// listing epoch of the entries.
     static DIR_LISTINGS: std::cell::RefCell<(
         u64,
-        rustc_hash::FxHashMap<PathBuf, DirListing>,
+        rustc_hash::FxHashMap<PathBuf, Arc<DirListing>>,
     )> = std::cell::RefCell::default();
 }
 
@@ -446,8 +537,7 @@ pub fn probed_exists(path: &Path) -> bool {
 ///
 /// A candidate that is not a symlink resolves where its directory resolves,
 /// so only the directory needs the scope check, and each directory gets it
-/// once per run. The candidates of one entry share a directory, so each
-/// thread keeps the last directory that passed.
+/// once per run.
 pub fn is_probed_project_file(root: &Path, path: &Path) -> bool {
     if is_listed_absent(path) {
         return false;
@@ -464,32 +554,8 @@ pub fn is_probed_project_file(root: &Path, path: &Path) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
-    let generation = fallow_config::scope_generation();
-    let known = LAST_INSIDE_DIR.with(|last| {
-        last.borrow()
-            .as_ref()
-            .is_some_and(|(seen, seen_root, seen_dir)| {
-                *seen == generation && seen_root == root && seen_dir == dir
-            })
-    });
-    if known {
-        return true;
-    }
-    let base = scope_base(root);
-    let inside = dir_inside_scope(&base, dir);
-    if inside {
-        LAST_INSIDE_DIR.with(|last| {
-            *last.borrow_mut() = Some((generation, root.to_path_buf(), dir.to_path_buf()));
-        });
-    }
-    inside
-}
-
-std::thread_local! {
-    /// The generation, root and directory of the last probed directory that
-    /// passed the scope check on this thread.
-    static LAST_INSIDE_DIR: std::cell::RefCell<Option<(u64, PathBuf, PathBuf)>> =
-        const { std::cell::RefCell::new(None) };
+    let (base, _) = resolved_scope_base(root);
+    dir_inside_scope_cached(&base, dir)
 }
 
 /// Whether the directory `dir` resolves inside the scope base `base`. A
@@ -520,25 +586,56 @@ fn dir_inside_scope(base: &Path, dir: &Path) -> bool {
 /// found once, so a missing candidate costs one `lstat` call. Each read gives
 /// the same result as the matching free function with the same `root`.
 pub struct ProjectReader {
+    base: PathBuf,
     scope: fallow_types::read_guard::ReadRoot,
 }
 
 impl ProjectReader {
     /// A reader for the project root `root`.
     pub fn new(root: &Path) -> Self {
-        let scope = match resolved_scope_base(root) {
-            (base, Some(resolved)) => {
-                fallow_types::read_guard::ReadRoot::with_resolved(&base, resolved)
+        let (base, resolved) = resolved_scope_base(root);
+        let scope = match resolved {
+            Some(resolved_path) => {
+                fallow_types::read_guard::ReadRoot::with_resolved(&base, resolved_path)
             }
-            (base, None) => fallow_types::read_guard::ReadRoot::new(&base),
+            None => fallow_types::read_guard::ReadRoot::new(&base),
         };
-        Self { scope }
+        Self { base, scope }
     }
 
     /// [`read_project_file`] with the root of this reader.
     pub fn read_file(&self, path: &Path) -> Option<String> {
         if path.is_absolute() && is_listed_absent(path) {
             return None;
+        }
+        let joined: Cow<'_, Path> = if path.is_absolute() {
+            Cow::Borrowed(path)
+        } else {
+            Cow::Owned(self.base.join(path))
+        };
+        let plain_below = is_plain_below(&self.base, &joined);
+        if !path.is_absolute() && plain_below && is_listed_absent(&joined) {
+            return None;
+        }
+        match joined.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Ok(meta) if !meta.file_type().is_symlink() => {
+                if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
+                    return None;
+                }
+                if plain_below
+                    && let Some(dir) = joined.parent()
+                    && dir_inside_scope_cached(&self.base, dir)
+                {
+                    let bytes = fallow_types::read_guard::read_bytes_bounded_prechecked(
+                        &joined,
+                        DEFAULT_MAX_READ_BYTES,
+                    )
+                    .ok()?;
+                    return String::from_utf8(bytes).ok();
+                }
+            }
+            Ok(_) | Err(_) => {}
         }
         self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok()
     }
@@ -556,7 +653,25 @@ impl ProjectReader {
 
     /// [`is_project_file`] with the root of this reader.
     pub fn is_file(&self, path: &Path) -> bool {
-        is_probed_file(path) && self.scope.is_inside(path)
+        if is_listed_absent(path) {
+            return false;
+        }
+        let Ok(meta) = path.symlink_metadata() else {
+            return false;
+        };
+        if !meta.file_type().is_symlink() {
+            if !meta.is_file() {
+                return false;
+            }
+            if is_plain_below(&self.base, path)
+                && let Some(dir) = path.parent()
+                && dir_inside_scope_cached(&self.base, dir)
+            {
+                return true;
+            }
+            return self.scope.is_inside(path);
+        }
+        path.is_file() && self.scope.is_inside(path)
     }
 }
 
@@ -877,5 +992,30 @@ mod tests {
         // A config inside the linked directory does not make the link
         // target the root of its sibling reads.
         assert!(aliases_from(&app.join("linked/vite.config.ts"), "./aliases").is_empty());
+    }
+
+    #[test]
+    fn project_reader_matches_free_project_reads_and_shares_listings_across_threads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("vite.config.ts"), "export default {}").expect("write");
+        let reader = ProjectReader::new(&root);
+        let _scope = ListingScope::open();
+
+        assert_eq!(
+            reader.read_file(&root.join("vite.config.ts")).as_deref(),
+            Some("export default {}")
+        );
+        assert_eq!(reader.read_file(&root.join("missing.config.ts")), None);
+        assert!(reader.is_file(&root.join("vite.config.ts")));
+        assert!(!reader.is_file(&root.join("missing.config.ts")));
+
+        let absent_on_worker = std::thread::spawn(move || {
+            is_listed_absent(&root.join("VITEST.CONFIG.TS"))
+                && !is_listed_absent(&root.join("VITE.CONFIG.TS"))
+        })
+        .join()
+        .expect("worker thread");
+        assert!(absent_on_worker);
     }
 }

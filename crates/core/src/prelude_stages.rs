@@ -91,14 +91,15 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         workspace_pkgs: &workspace_pkgs,
         config_candidates: &discovery.config_candidates,
     };
+    let _listings = crate::discover::project_read::ListingScope::open();
     let mut scripts = None;
     let mut plugins = None;
     run_beside(
         Box::new(|| scripts = Some(script_stage())),
-        Box::new(|| plugins = Some(run_plugin_stage(&plugin_input))),
+        Box::new(|| plugins = Some(run_plugin_stage_in_scope(&plugin_input))),
     );
     let (scripts, scripts_ms) = scripts.unwrap_or_else(script_stage);
-    let plugins = plugins.unwrap_or_else(|| run_plugin_stage(&plugin_input));
+    let plugins = plugins.unwrap_or_else(|| run_plugin_stage_in_scope(&plugin_input));
     let (mut plugin_result, plugins_ms) = plugins?;
     plugin_result.absorb_script_stage(scripts);
 
@@ -114,11 +115,28 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
     })
 }
 
-/// Run plugin detection, returning the plugin result and its time.
-pub fn run_plugin_stage(
+/// Run plugin detection and package.json/CI script analysis under one shared
+/// directory-listing scope.
+pub fn run_plugins_and_scripts_staged(
+    input: &PluginScriptInput<'_>,
+) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
+    let _listings = crate::discover::project_read::ListingScope::open();
+    let (mut plugin_result, plugins_ms) = run_plugin_stage_in_scope(input)?;
+    let t = Instant::now();
+    analyze_all_scripts(
+        input.config,
+        input.workspaces,
+        input.root_pkg,
+        input.workspace_pkgs,
+        &mut plugin_result,
+    );
+    let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
+    Ok((plugin_result, plugins_ms, scripts_ms))
+}
+
+fn run_plugin_stage_in_scope(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64), FallowError> {
-    let _listings = crate::discover::project_read::ListingScope::open();
     let t = Instant::now();
     input.progress.set_stage("detecting plugins...");
     let plugin_result = run_plugins(
