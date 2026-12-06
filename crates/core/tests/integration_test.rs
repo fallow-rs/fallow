@@ -71,6 +71,8 @@ mod config_required_dependencies;
 mod css_in_js_styled;
 #[path = "integration_test/css_modules.rs"]
 mod css_modules;
+#[path = "integration_test/css_package_subpath.rs"]
+mod css_package_subpath;
 #[path = "integration_test/css_url_package_credit.rs"]
 mod css_url_package_credit;
 #[path = "integration_test/cycles_allow.rs"]
