@@ -100,31 +100,45 @@ impl ExportListIndex {
         rewrite_parsed(parsed, names)
     }
 
-    /// Delete each bare import of a rewrite whose module the file still
-    /// loads: through a line outside the removed statements, or through an
-    /// earlier bare import of the same module. Also delete it when
-    /// `declaration_only` says that the removed names come from a
-    /// declaration file, which has no module to load. `rewrites` is keyed by
-    /// the first line of each statement.
+    /// Delete each bare import of a rewrite whose module the file already
+    /// loads earlier in source order: through an earlier unremoved line, the
+    /// rewritten lines of an earlier partial export list, or an earlier bare
+    /// import of the same module. A later import does not count because
+    /// dropping an earlier load moves the module's first evaluation past any
+    /// imports in between. Also delete it when `declaration_only` says that
+    /// the removed names come from a declaration file, which has no module to
+    /// load. `rewrites` is keyed by the first line of each statement.
     pub(super) fn drop_redundant_module_loads(
         &self,
         lines: &[&str],
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
-        let removed: Vec<(usize, usize)> = rewrites
-            .iter()
-            .filter(|(_, outcome)| {
-                outcome.module_load.is_some() || outcome.rewrite == ListRewrite::DeleteStatement
-            })
-            .filter_map(|(start, _)| self.statement_range(*start))
+        let rewritten_ranges: Vec<(usize, usize)> = rewrites
+            .keys()
+            .filter_map(|start| self.statement_range(*start))
             .collect();
-        let kept_lines: Vec<&str> = lines
+        let mut kept_lines: Vec<(usize, std::borrow::Cow<'_, str>)> = lines
             .iter()
             .enumerate()
-            .filter(|(idx, _)| !removed.iter().any(|(s, e)| (*s..=*e).contains(idx)))
-            .map(|(_, line)| *line)
+            .filter(|(idx, _)| {
+                !rewritten_ranges
+                    .iter()
+                    .any(|(s, e)| (*s..=*e).contains(idx))
+            })
+            .map(|(idx, line)| (idx, std::borrow::Cow::Borrowed(*line)))
             .collect();
+        for (start, outcome) in &*rewrites {
+            if outcome.module_load.is_none()
+                && let ListRewrite::Replace(replaced) = &outcome.rewrite
+            {
+                kept_lines.extend(
+                    replaced
+                        .iter()
+                        .map(|line| (*start, std::borrow::Cow::Owned(line.clone()))),
+                );
+            }
+        }
         let mut starts: Vec<usize> = rewrites.keys().copied().collect();
         starts.sort_unstable();
         let mut loaded: Vec<String> = Vec::new();
@@ -142,7 +156,9 @@ impl ExportListIndex {
                 .is_some_and(|parsed| is_trivia_only(&parsed.text[parsed.list.end..]));
             let already = loaded.contains(&source)
                 || declaration_only(&outcome.removed)
-                || kept_lines.iter().any(|line| loads_module(line, &source));
+                || kept_lines
+                    .iter()
+                    .any(|(idx, line)| *idx < start && loads_module(line, &source));
             if already && deletable {
                 outcome.rewrite = ListRewrite::DeleteStatement;
                 outcome.module_load = None;
@@ -887,6 +903,25 @@ mod tests {
         assert_eq!(
             rewrite_file(source, &["Widget"]),
             "import { setup } from './widget';\n"
+        );
+    }
+
+    #[test]
+    fn keeps_bare_import_when_only_a_later_import_loads_the_module() {
+        let source = "export { unused } from './setup';\nimport './consumer';\nimport './setup';\n";
+        assert_eq!(
+            rewrite_file(source, &["unused"]),
+            "import './setup';\nimport './consumer';\nimport './setup';\n"
+        );
+    }
+
+    #[test]
+    fn keeps_bare_import_when_earlier_re_export_rewrite_becomes_type_only() {
+        let source =
+            "export { unused, type Kept } from './setup';\nexport { alsoUnused } from './setup';\n";
+        assert_eq!(
+            rewrite_file(source, &["unused", "alsoUnused"]),
+            "export { type Kept } from './setup';\nimport './setup';\n"
         );
     }
 

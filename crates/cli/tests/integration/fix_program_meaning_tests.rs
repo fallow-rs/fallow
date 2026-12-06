@@ -660,3 +660,26 @@ fn issue_4659_fix_keeps_the_export_of_a_destructured_name_in_use() {
     let store = std::fs::read_to_string(dir.path().join("src/store.ts")).unwrap();
     assert!(store.contains("export const { a, b }"), "{store}");
 }
+
+#[test]
+fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            ("src/index.ts", "import { run } from './barrel';\nrun();\n"),
+            (
+                "src/barrel.ts",
+                "export { unused } from './setup';\nimport './consumer';\nimport './setup';\nexport function run() {}\n",
+            ),
+            ("src/setup.ts", "export const unused = 1;\n"),
+            ("src/consumer.ts", "export {};\n"),
+        ],
+    );
+    fix_yes(dir.path());
+    let barrel = std::fs::read_to_string(dir.path().join("src/barrel.ts")).unwrap();
+    let first_setup = barrel.find("'./setup'").unwrap();
+    let consumer = barrel.find("'./consumer'").unwrap();
+    assert!(first_setup < consumer, "{barrel}");
+}
