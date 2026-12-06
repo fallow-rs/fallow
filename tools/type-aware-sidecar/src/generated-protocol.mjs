@@ -1,7 +1,7 @@
 // Generated from crates/api/type-aware-protocol.json. Do not edit.
 export const TYPE_AWARE_PROTOCOL = Object.freeze({
   schema_version: 1,
-  wire_protocol_version: 13,
+  wire_protocol_version: 14,
   semantic_schema_version: 3,
   analysis_operation: "semantic-queries",
   status_operation: "status",
@@ -19,7 +19,7 @@ export const TYPE_AWARE_PROTOCOL = Object.freeze({
     {
       family: "tsrs",
       package: "tsrs",
-      version: "7.1.0-beta.tsrs7",
+      version: "7.1.0-rc.1",
       supported_ranges: [
         { minimum_version: "0.18.0", below_version: "1.0.0" },
         { minimum_version: "7.1.0", below_version: "8.0.0" },

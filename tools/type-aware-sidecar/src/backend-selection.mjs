@@ -28,8 +28,8 @@ const compareCores = (left, right) =>
 /**
  * Whether a resolved backend package version is in one of the ranges that the
  * protocol manifest supports. Only `major.minor.patch` counts, so a tsrs build
- * tag such as `-ts7.1.0-beta` or `-beta.tsrs3`, or a TypeScript prerelease,
- * stays in range.
+ * tag such as `-ts7.1.0-beta`, `-beta.tsrs3` or `-rc.1`, or a TypeScript
+ * prerelease, stays in range.
  *
  * @param {{ supported_ranges: ReadonlyArray<{ minimum_version: string, below_version: string }> }} backend
  * @param {string} version
