@@ -1322,12 +1322,9 @@ fn run_engine_owned_dead_code_pipeline(
             graph_cache_rejection,
         });
     let script_used_packages = prelude.script_used_packages();
-    trace_provenance.push_signature_backed_types(
-        &config.root,
-        std::mem::take(&mut detector.results.signature_backed_types),
-    );
+    retention.finalize_trace(&config.root, &mut trace_provenance, &mut detector.results);
     prelude.finish();
-    let file_hashes = crate::session_graph::collect_file_hashes(&modules, discovery.files());
+    let file_hashes = retention.collect_file_hashes(&modules, discovery.files());
 
     Ok(SharedDeadCodeAnalysisArtifacts {
         results: detector.results,

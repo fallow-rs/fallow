@@ -1795,6 +1795,7 @@ mod used_export_names;
 mod used_export_rule;
 mod web_server_app;
 
+pub(crate) use alias_replacement::clear_tsconfig_cache;
 #[cfg(test)]
 use compiled_path_rule::matches_segment_regex;
 pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache, RuleExcludes};

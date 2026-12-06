@@ -439,6 +439,17 @@ type SharedDirListings = (u64, rustc_hash::FxHashMap<PathBuf, Arc<DirListing>>);
 /// [`ListingScope`] epoch.
 static SHARED_DIR_LISTINGS: OnceLock<RwLock<SharedDirListings>> = OnceLock::new();
 
+/// The active [`ListingScope`] epoch, or `None` when no scope is open.
+pub fn active_listing_epoch() -> Option<u64> {
+    if OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let epoch = LISTING_EPOCH.load(Ordering::Acquire);
+    (OPEN_LISTING_SCOPES.load(Ordering::Acquire) > 0
+        && LISTING_EPOCH.load(Ordering::Acquire) == epoch)
+        .then_some(epoch)
+}
+
 /// A stage of the analysis that may answer probes from directory listings
 /// (see [`is_listed_absent`]). Each scope starts a new epoch, so no listing
 /// of an earlier stage applies. Outside of all scopes, each probe asks the
@@ -460,12 +471,15 @@ impl Drop for ListingScope {
         // Close the scope before bumping the epoch so concurrent readers never
         // cache entries under the closed epoch.
         let prev = OPEN_LISTING_SCOPES.fetch_sub(1, Ordering::AcqRel);
-        LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
-        if prev == 1
-            && let Some(shared) = SHARED_DIR_LISTINGS.get()
-            && let Ok(mut cache) = shared.write()
-        {
-            cache.1.clear();
+        let dropped_epoch = LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        if prev == 1 {
+            if let Some(shared) = SHARED_DIR_LISTINGS.get()
+                && let Ok(mut cache) = shared.write()
+                && cache.0 <= dropped_epoch
+            {
+                cache.1.clear();
+            }
+            crate::plugins::clear_tsconfig_cache(dropped_epoch);
         }
     }
 }
