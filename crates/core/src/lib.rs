@@ -656,18 +656,7 @@ struct PluginScriptInput<'a> {
 fn run_plugins_and_scripts(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
-    let (mut plugin_result, plugins_ms) = prelude_stages::run_plugin_stage(input)?;
-    let t = Instant::now();
-    analyze_all_scripts(
-        input.config,
-        input.workspaces,
-        input.root_pkg,
-        input.workspace_pkgs,
-        &mut plugin_result,
-    );
-    let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
-
-    Ok((plugin_result, plugins_ms, scripts_ms))
+    prelude_stages::run_plugins_and_scripts_staged(input)
 }
 
 /// Timings captured by the dead-code backend prelude.
@@ -1683,7 +1672,6 @@ fn analyze_all_scripts(
     workspace_pkgs: &[LoadedWorkspacePackage],
     plugin_result: &mut plugins::AggregatedPluginResult,
 ) {
-    let _listings = discover::project_read::ListingScope::open();
     let manifests: Vec<&PackageJson> = root_pkg
         .into_iter()
         .chain(workspace_pkgs.iter().map(|(_, ws_pkg)| ws_pkg))
@@ -1944,6 +1932,7 @@ fn analyze_one_workspace_scripts(
 fn discover_all_entry_points(
     input: DiscoverAllEntryPointsInput<'_>,
 ) -> (discover::CategorizedEntryPoints, EntryPointSpans) {
+    let _listings = discover::project_read::ListingScope::open();
     let mut spans = EntryPointSpans::default();
     let mut mark = Instant::now();
     let mut entry_points = discover::CategorizedEntryPoints::default();

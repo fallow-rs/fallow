@@ -403,6 +403,19 @@ pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRe
     read_resolved(path, path, max_bytes)
 }
 
+/// [`read_bytes_bounded`] for a path that the caller already verified with
+/// `symlink_metadata` to be a regular file (not a symlink, device, or FIFO).
+///
+/// The open refuses symlinks on Unix (`O_NOFOLLOW`) and checks the opened file
+/// descriptor for regular-file type and size before reading.
+///
+/// # Errors
+///
+/// Returns a [`ReadRefusal`] when a check fails or the read fails.
+pub fn read_bytes_bounded_prechecked(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
+    read_resolved_inner(path, path, max_bytes, false)
+}
+
 /// Whether `path` is a regular file with at most `max_bytes` bytes, after a
 /// link resolves. A bounded read of such a file does not refuse it for its
 /// type or size.
@@ -412,6 +425,15 @@ pub fn is_bounded_regular_file(path: &Path, max_bytes: u64) -> bool {
 }
 
 fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
+    read_resolved_inner(path, resolved, max_bytes, true)
+}
+
+fn read_resolved_inner(
+    path: &Path,
+    resolved: &Path,
+    max_bytes: u64,
+    check_metadata_before_open: bool,
+) -> Result<Vec<u8>, ReadRefusal> {
     let io = |source: std::io::Error| ReadRefusal::Io {
         path: path.to_path_buf(),
         source,
@@ -426,10 +448,16 @@ fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>
     // The check before the open skips a device or a FIFO without opening it.
     // The path can change between that check and the open, so the opened
     // file is checked again. The open does not wait for a FIFO writer.
-    if !std::fs::metadata(resolved).map_err(io)?.is_file() {
-        return Err(not_regular());
+    if check_metadata_before_open {
+        let pre = std::fs::metadata(resolved).map_err(io)?;
+        if !pre.is_file() {
+            return Err(not_regular());
+        }
+        if pre.len() > max_bytes {
+            return Err(too_large());
+        }
     }
-    let file = open_without_blocking(resolved).map_err(io)?;
+    let file = open_without_blocking(resolved, !check_metadata_before_open).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
     if !meta.is_file() {
         return Err(not_regular());
@@ -437,7 +465,12 @@ fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>
     if meta.len() > max_bytes {
         return Err(too_large());
     }
-    let mut bytes = Vec::new();
+    // Pre-allocate from the regular file length so Take::read_to_end reads in
+    // one pass instead of growing from an empty buffer.
+    let initial_cap = usize::try_from(meta.len().min(max_bytes).min(DEFAULT_MAX_READ_BYTES))
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut bytes = Vec::with_capacity(initial_cap);
     // The file can grow after the metadata call, so the read stops one byte
     // past the limit and refuses the file when it reaches that byte.
     file.take(max_bytes.saturating_add(1))
@@ -450,15 +483,22 @@ fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>
 }
 
 /// Open `path` for reading. On Unix the open does not wait for the writer of
-/// a FIFO, so a FIFO that replaces a checked file cannot hang the read.
-fn open_without_blocking(path: &Path) -> std::io::Result<std::fs::File> {
+/// a FIFO, so a FIFO that replaces a checked file cannot hang the read. When
+/// `no_follow` is true, Unix also refuses a final-component symlink.
+fn open_without_blocking(path: &Path, no_follow: bool) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+        let mut flags = rustix::fs::OFlags::NONBLOCK;
+        if no_follow {
+            flags |= rustix::fs::OFlags::NOFOLLOW;
+        }
+        options.custom_flags(flags.bits().cast_signed());
     }
+    #[cfg(not(unix))]
+    let _ = no_follow;
     options.open(path)
 }
 
@@ -507,7 +547,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        let file = open_without_blocking(&fifo).unwrap();
+        let file = open_without_blocking(&fifo, false).unwrap();
         assert!(!file.metadata().unwrap().is_file());
         assert!(matches!(
             read_to_string_bounded(&fifo, 16),
@@ -854,5 +894,41 @@ mod tests {
     fn refuses_a_device_even_without_a_root_check() {
         let err = read_to_string_bounded(Path::new("/dev/zero"), 16).unwrap_err();
         assert!(matches!(err, ReadRefusal::NotRegularFile { .. }));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn prechecked_bounded_read_reads_regular_files_and_refuses_oversized_or_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.json");
+        let payload = "x".repeat(4096);
+        std::fs::write(&file, &payload).unwrap();
+        assert_eq!(
+            read_bytes_bounded_prechecked(&file, 8192).unwrap(),
+            payload.as_bytes()
+        );
+        assert!(matches!(
+            read_bytes_bounded_prechecked(&file, 1024),
+            Err(ReadRefusal::TooLarge {
+                max_bytes: 1024,
+                ..
+            })
+        ));
+        #[cfg(unix)]
+        assert!(matches!(
+            read_bytes_bounded_prechecked(dir.path(), 8192),
+            Err(ReadRefusal::NotRegularFile { .. })
+        ));
+        #[cfg(not(unix))]
+        assert!(matches!(
+            read_bytes_bounded_prechecked(dir.path(), 8192),
+            Err(ReadRefusal::NotRegularFile { .. } | ReadRefusal::Io { .. })
+        ));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.json");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(read_bytes_bounded_prechecked(&link, 8192).is_err());
+        }
     }
 }
