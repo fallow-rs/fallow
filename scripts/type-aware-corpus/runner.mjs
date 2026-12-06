@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { projectFallowConfig } from "./config.mjs";
 
 const BACKEND_ENV = "FALLOW_TYPE_AWARE_BACKEND";
-const DEFAULT_BACKEND = "typescript-go";
+export const DEFAULT_BACKEND = "typescript-go";
 
 /** The backend family that `FALLOW_TYPE_AWARE_BACKEND` selects for this run. */
 export const selectedBackend = (env = process.env) => env[BACKEND_ENV]?.trim() || DEFAULT_BACKEND;

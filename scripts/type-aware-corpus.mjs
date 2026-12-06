@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -24,7 +23,9 @@ import {
   fallowArgs,
   normalizedEvidenceResponseDigest,
   assertBackendIsolation,
+  DEFAULT_BACKEND,
   minimalEnvironment,
+  selectedBackend,
   requestDigest,
   runExactSidecarRequest as executeExactSidecarRequest,
   writeProjectConfig,
@@ -79,9 +80,13 @@ import {
 import { failDrift, fetchFixtures, releaseCheck } from "./type-aware-corpus/release-check.mjs";
 import { recordReviews, writeReviewPackets } from "./type-aware-corpus/review.mjs";
 import {
-  assertArtifactDirectoryInWorkspace,
+  corpusHome,
   DEPENDENCY_DIRECTORY_NAMES,
+  filesBelow,
   fixtureDependencyEnvironment,
+  nearestDependencyRoot,
+  publishDependencyEnvironment,
+  stageCorpusHome,
 } from "./type-aware-corpus/dependencies.mjs";
 import { WIRE_PROTOCOL_VERSION } from "../tools/type-aware-sidecar/src/generated-protocol.mjs";
 import { cargoFallowBin } from "./cargo-target.mjs";
@@ -96,7 +101,7 @@ const DEFAULT_ADJUDICATION = resolve(REPO_ROOT, "benchmarks/type-aware-adjudicat
 const DEFAULT_OUT_DIR = resolve(REPO_ROOT, "target/type-aware-corpus");
 const TRACKED_EVIDENCE = resolve(REPO_ROOT, "benchmarks/type-aware-corpus-evidence.json");
 const DEFAULT_FALLOW_BIN = cargoFallowBin(REPO_ROOT, "release");
-const SUPPLEMENTAL_VITEST_ROOT = resolve(DEFAULT_OUT_DIR, "supplemental/vitest");
+const supplementalVitestRoot = (outDir) => resolve(corpusHome(outDir), "supplemental/vitest");
 const SUPPLEMENTAL_VITEST_REPO = "https://github.com/vitest-dev/vitest.git";
 const SUPPLEMENTAL_VITEST_COMMIT = "8fbfcb054a07410e03bd37e6682d15ef5b240ad8";
 const SUPPLEMENTAL_ARTIFACT = resolve(REPO_ROOT, "benchmarks/type-aware-supplemental-smoke.json");
@@ -293,7 +298,8 @@ const sourceFixtureRoot = (project) => {
   return root;
 };
 
-const preparedFixtureRoot = (project, outDir) => resolve(outDir, "fixtures", project.id);
+const preparedFixtureRoot = (project, outDir) =>
+  resolve(corpusHome(outDir), "fixtures", project.id);
 
 const fixtureCommit = (project) =>
   git(
@@ -324,7 +330,7 @@ const validatePreparedFixture = (project, outDir) => {
   return {
     root,
     commit: actualCommit,
-    dependencyEnvironment: fixtureDependencyEnvironment(root, project.id),
+    dependencyEnvironment: fixtureDependencyEnvironment(root, project.id, corpusHome(outDir)),
   };
 };
 
@@ -334,6 +340,9 @@ const prepareProject = (project, outDir) => {
   const commit = fixtureCommit(project);
   if (!existsSync(root)) {
     mkdirSync(dirname(root), { recursive: true });
+    // The system can clear the temporary directory of the corpus home. The
+    // prune drops the registration of such a removed worktree.
+    git(sourceRoot, ["worktree", "prune"], `${project.id} worktree prune`);
     git(
       sourceRoot,
       ["worktree", "add", "--detach", root, commit],
@@ -358,7 +367,7 @@ const prepareProject = (project, outDir) => {
 };
 
 const prepare = (projects, outDir) => {
-  assertArtifactDirectoryInWorkspace(outDir);
+  stageCorpusHome({ home: corpusHome(outDir) });
   const prepared = projects.map((project) => prepareProject(project, outDir));
   writeJson(resolve(outDir, "fixtures.json"), { schema_version: 1, projects: prepared });
   return prepared;
@@ -584,67 +593,6 @@ const ensureRuntimeInputs = (options) => {
 };
 
 const sha256File = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-
-const dependencyTypeTreeHashes = new Map();
-
-const dependencyTypeTreeHash = (root) => {
-  const cached = dependencyTypeTreeHashes.get(root);
-  if (cached) return cached;
-  const dependencyRoot = resolve(root, "node_modules");
-  const paths = filesBelow(dependencyRoot).filter(
-    (path) =>
-      basename(path) === "package.json" ||
-      path.endsWith(".d.ts") ||
-      path.endsWith(".d.mts") ||
-      path.endsWith(".d.cts"),
-  );
-  const digest = createHash("sha256");
-  for (const path of paths) {
-    digest.update(relative(dependencyRoot, path).replaceAll("\\", "/"));
-    digest.update("\0");
-    digest.update(readFileSync(path));
-    digest.update("\0");
-  }
-  const hash = digest.digest("hex");
-  dependencyTypeTreeHashes.set(root, hash);
-  return hash;
-};
-
-const publishDependencyEnvironment = (environment) => {
-  if (environment.dependency_root === null) {
-    return {
-      dependency_installation: environment.dependency_installation,
-      path_base: "fallow-workspace-root",
-      dependency_root: null,
-      lockfile: null,
-      lockfile_sha256: null,
-      type_declaration_tree_sha256: null,
-    };
-  }
-  const lockfile = resolve(environment.dependency_root, "pnpm-lock.yaml");
-  return {
-    dependency_installation: environment.dependency_installation,
-    path_base: "fallow-workspace-root",
-    dependency_root: relative(REPO_ROOT, environment.dependency_root).replaceAll("\\", "/") || ".",
-    lockfile: relative(REPO_ROOT, lockfile).replaceAll("\\", "/"),
-    lockfile_sha256: sha256File(lockfile),
-    type_declaration_tree_sha256: dependencyTypeTreeHash(environment.dependency_root),
-  };
-};
-
-const filesBelow = (root) => {
-  if (!existsSync(root)) return [];
-  const files = [];
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = resolve(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile()) files.push(path);
-    }
-  };
-  visit(root);
-  return files.toSorted();
-};
 
 const sidecarArtifactHash = (sidecarBin) => {
   const root = dirname(sidecarBin);
@@ -1142,22 +1090,16 @@ export const validateSupplementalArtifactData = (artifact, decisions, context) =
   });
 };
 
-const prepareSupplementalFixture = () => {
-  if (!existsSync(SUPPLEMENTAL_VITEST_ROOT)) {
-    mkdirSync(dirname(SUPPLEMENTAL_VITEST_ROOT), { recursive: true });
+const prepareSupplementalFixture = (vitestRoot) => {
+  if (!existsSync(vitestRoot)) {
+    mkdirSync(dirname(vitestRoot), { recursive: true });
     git(
       REPO_ROOT,
-      [
-        "clone",
-        "--filter=blob:none",
-        "--no-checkout",
-        SUPPLEMENTAL_VITEST_REPO,
-        SUPPLEMENTAL_VITEST_ROOT,
-      ],
+      ["clone", "--filter=blob:none", "--no-checkout", SUPPLEMENTAL_VITEST_REPO, vitestRoot],
       "supplemental Vitest clone",
     );
     git(
-      SUPPLEMENTAL_VITEST_ROOT,
+      vitestRoot,
       ["checkout", "--detach", SUPPLEMENTAL_VITEST_COMMIT],
       "supplemental Vitest checkout",
     );
@@ -1173,34 +1115,36 @@ const persistTrackedJson = (path, description, artifact, publicationMode, driftM
   if (JSON.stringify(tracked) !== JSON.stringify(artifact)) fail(driftMessage);
 };
 
-const validateSupplementalFixture = () => {
-  ensureFile(resolve(SUPPLEMENTAL_VITEST_ROOT, "package.json"), "supplemental Vitest fixture");
-  const commit = git(SUPPLEMENTAL_VITEST_ROOT, ["rev-parse", "HEAD"], "Vitest fixture HEAD");
+const validateSupplementalFixture = (outDir) => {
+  const vitestRoot = supplementalVitestRoot(outDir);
+  ensureFile(resolve(vitestRoot, "package.json"), "supplemental Vitest fixture");
+  const commit = git(vitestRoot, ["rev-parse", "HEAD"], "Vitest fixture HEAD");
   if (commit !== SUPPLEMENTAL_VITEST_COMMIT) {
     fail(`Vitest fixture is at ${commit}, expected ${SUPPLEMENTAL_VITEST_COMMIT}`);
   }
   const dirty = git(
-    SUPPLEMENTAL_VITEST_ROOT,
+    vitestRoot,
     ["status", "--porcelain", "--untracked-files=all"],
     "Vitest fixture status",
   );
   if (dirty !== "") fail("supplemental Vitest fixture has tracked modifications");
-  assertNoFixtureDependencyDirectories(SUPPLEMENTAL_VITEST_ROOT, "vitest");
+  assertNoFixtureDependencyDirectories(vitestRoot, "vitest");
   return {
     commit,
     dependencyEnvironment: publishDependencyEnvironment(
-      fixtureDependencyEnvironment(SUPPLEMENTAL_VITEST_ROOT, "vitest"),
+      fixtureDependencyEnvironment(vitestRoot, "vitest", corpusHome(outDir)),
     ),
   };
 };
 
 const runSupplementalMode = async (options, rawDir, iteration, mode) => {
+  const vitestRoot = supplementalVitestRoot(options.outDir);
   const refined = mode === "refined";
   const suffix = iteration === 0 ? "" : "-2";
   const rawPath = resolve(rawDir, `vitest-${mode}${suffix}.json`);
   const result = await runProcess(
     options.fallowBin,
-    fallowArgs(SUPPLEMENTAL_VITEST_ROOT, refined),
+    fallowArgs(vitestRoot, refined),
     REPO_ROOT,
     options.sidecarBin,
   );
@@ -1370,8 +1314,8 @@ const buildSupplementalArtifact = (context) => ({
 
 const supplemental = async (options, publicationMode = "write") => {
   ensureRuntimeInputs(options);
-  prepareSupplementalFixture();
-  const { commit, dependencyEnvironment } = validateSupplementalFixture();
+  prepareSupplementalFixture(supplementalVitestRoot(options.outDir));
+  const { commit, dependencyEnvironment } = validateSupplementalFixture(options.outDir);
   const runs = await collectSupplementalRuns(options);
   validateSupplementalDeterminism(runs);
   const baseline = initialSupplementalRun(runs, "baseline");
@@ -1654,6 +1598,7 @@ const refinementProofs = (manifest, options) => {
     sourceLineEvidence(astroRoot, astroCandidate),
     ...arrayOrEmpty(Object(Object(astroLedger).source_evidence).uses).slice(0, 2),
   ];
+  const vitestRoot = supplementalVitestRoot(options.outDir);
 
   const supplementalArtifact = validateSupplementalArtifactData(
     readJson(SUPPLEMENTAL_ARTIFACT, "tracked supplemental artifact"),
@@ -1663,7 +1608,7 @@ const refinementProofs = (manifest, options) => {
       sidecarSha256: sidecarArtifactHash(options.sidecarBin),
       sourceRoot: REPO_ROOT,
       dependencyEnvironment: publishDependencyEnvironment(
-        fixtureDependencyEnvironment(SUPPLEMENTAL_VITEST_ROOT, "vitest"),
+        fixtureDependencyEnvironment(vitestRoot, "vitest", corpusHome(options.outDir)),
       ),
     },
   );
@@ -1697,7 +1642,7 @@ const refinementProofs = (manifest, options) => {
     vitest: compactRefinement(
       vitestCandidate,
       supplementalArtifact.result.confirmed_used,
-      [sourceLineEvidence(SUPPLEMENTAL_VITEST_ROOT, vitestCandidate)],
+      [sourceLineEvidence(vitestRoot, vitestCandidate)],
       true,
     ),
   };
@@ -1725,35 +1670,35 @@ export const validateCapabilitiesArtifactData = (artifact, context) => {
   });
 };
 
-const capabilityDependencyEnvironments = (roots) => {
+const capabilityDependencyEnvironments = (roots, home) => {
   const environments = {};
   roots.forEach(([id, root]) => {
     const dirty = git(root, ["status", "--porcelain", "--untracked-files=all"], `${id} status`);
     if (dirty !== "") fail(`${id} capability fixture has tracked modifications`);
     assertNoFixtureDependencyDirectories(root, id);
-    environments[id] = publishDependencyEnvironment(fixtureDependencyEnvironment(root, id));
+    environments[id] = publishDependencyEnvironment(fixtureDependencyEnvironment(root, id, home));
   });
   return environments;
 };
 
 const capabilities = async (manifest, options, publicationMode = "write") => {
   ensureRuntimeInputs(options);
-  prepareSupplementalFixture();
+  const vitestRoot = supplementalVitestRoot(options.outDir);
+  prepareSupplementalFixture(vitestRoot);
   const astroProject = manifest.projects.find(({ id }) => id === "astro");
   if (!astroProject) fail("capability proof requires the Astro corpus project");
   const astroRoot = projectRoot(astroProject, options.outDir);
-  const vitestCommit = git(
-    SUPPLEMENTAL_VITEST_ROOT,
-    ["rev-parse", "HEAD"],
-    "Vitest capability fixture HEAD",
-  );
+  const vitestCommit = git(vitestRoot, ["rev-parse", "HEAD"], "Vitest capability fixture HEAD");
   if (vitestCommit !== SUPPLEMENTAL_VITEST_COMMIT) {
     fail(`Vitest capability fixture is at ${vitestCommit}, expected ${SUPPLEMENTAL_VITEST_COMMIT}`);
   }
-  const dependencyEnvironments = capabilityDependencyEnvironments([
-    ["astro", astroRoot],
-    ["vitest", SUPPLEMENTAL_VITEST_ROOT],
-  ]);
+  const dependencyEnvironments = capabilityDependencyEnvironments(
+    [
+      ["astro", astroRoot],
+      ["vitest", vitestRoot],
+    ],
+    corpusHome(options.outDir),
+  );
 
   const astroInspect = await capabilityProcess(options, "astro-inspect", astroRoot, [
     "inspect",
@@ -1767,23 +1712,18 @@ const capabilities = async (manifest, options, publicationMode = "write") => {
     "--type-aware-project",
     "packages/telemetry/tsconfig.test.json",
   ]);
-  const vitestInspect = await capabilityProcess(
-    options,
-    "vitest-inspect",
-    SUPPLEMENTAL_VITEST_ROOT,
-    [
-      "inspect",
-      "--root",
-      SUPPLEMENTAL_VITEST_ROOT,
-      "--symbol",
-      "packages/vitest/src/public/config.ts:defineConfig",
-      "--type-aware",
-      "--type-aware-project",
-      "packages/vitest/tsconfig.json",
-      "--type-aware-project",
-      "test/tsconfig.json",
-    ],
-  );
+  const vitestInspect = await capabilityProcess(options, "vitest-inspect", vitestRoot, [
+    "inspect",
+    "--root",
+    vitestRoot,
+    "--symbol",
+    "packages/vitest/src/public/config.ts:defineConfig",
+    "--type-aware",
+    "--type-aware-project",
+    "packages/vitest/tsconfig.json",
+    "--type-aware-project",
+    "test/tsconfig.json",
+  ]);
   const astroCoupling = await capabilityProcess(options, "astro-coupling", astroRoot, [
     "health",
     "--root",
@@ -1793,20 +1733,15 @@ const capabilities = async (manifest, options, publicationMode = "write") => {
     "--type-aware-project",
     "packages/astro/tsconfig.build.json",
   ]);
-  const vitestCoupling = await capabilityProcess(
-    options,
-    "vitest-coupling",
-    SUPPLEMENTAL_VITEST_ROOT,
-    [
-      "health",
-      "--root",
-      SUPPLEMENTAL_VITEST_ROOT,
-      "--type-aware",
-      "--type-coupling",
-      "--type-aware-project",
-      "packages/vitest/tsconfig.json",
-    ],
-  );
+  const vitestCoupling = await capabilityProcess(options, "vitest-coupling", vitestRoot, [
+    "health",
+    "--root",
+    vitestRoot,
+    "--type-aware",
+    "--type-coupling",
+    "--type-aware-project",
+    "packages/vitest/tsconfig.json",
+  ]);
   const refinements = refinementProofs(manifest, options);
   const astroSemantic = semanticCapabilityProof(
     astroRoot,
@@ -1814,7 +1749,7 @@ const capabilities = async (manifest, options, publicationMode = "write") => {
     astroCoupling.output,
   );
   const vitestSemantic = semanticCapabilityProof(
-    SUPPLEMENTAL_VITEST_ROOT,
+    vitestRoot,
     vitestInspect.output,
     vitestCoupling.output,
   );
@@ -1862,7 +1797,7 @@ const capabilities = async (manifest, options, publicationMode = "write") => {
   validateCapabilitiesArtifactData(artifact, {
     fallowSha256: sha256File(options.fallowBin),
     sidecarSha256: sidecarArtifactHash(options.sidecarBin),
-    roots: { astro: astroRoot, vitest: SUPPLEMENTAL_VITEST_ROOT },
+    roots: { astro: astroRoot, vitest: vitestRoot },
     commits: {
       astro: artifact.repositories[0].commit,
       vitest: SUPPLEMENTAL_VITEST_COMMIT,
@@ -1982,7 +1917,11 @@ const evidenceLedgerEntry = (
         : {
             relation: candidate.contract.relation,
             optional: candidate.contract.optional,
-            declaration: sourceLineEvidence(root, candidate.contract.declaration, REPO_ROOT),
+            declaration: sourceLineEvidence(
+              root,
+              candidate.contract.declaration,
+              nearestDependencyRoot(root),
+            ),
           },
     ...featureBuckets,
     truth: firstDefined([old.truth, "pending"]),
@@ -2268,7 +2207,13 @@ const verifyEntrySourceEvidence = (entry, projects, roots, errors) => {
     verifyEvidenceLocation(entry, location, root, errors),
   );
   if (entry.contract != null) {
-    verifyEvidenceLocation(entry, Object(entry.contract).declaration, root, errors, REPO_ROOT);
+    verifyEvidenceLocation(
+      entry,
+      Object(entry.contract).declaration,
+      root,
+      errors,
+      nearestDependencyRoot(root),
+    );
   }
 };
 
@@ -2486,7 +2431,11 @@ const summarize = (manifest, options, publicationMode = "write") => {
       sidecarSha256: discovery.provenance.sidecar.sha256,
       sourceRoot: REPO_ROOT,
       dependencyEnvironment: publishDependencyEnvironment(
-        fixtureDependencyEnvironment(SUPPLEMENTAL_VITEST_ROOT, "vitest"),
+        fixtureDependencyEnvironment(
+          supplementalVitestRoot(options.outDir),
+          "vitest",
+          corpusHome(options.outDir),
+        ),
       ),
     },
   );
@@ -2651,7 +2600,7 @@ const reviewPackets = (manifest, outDir) =>
     decisions: readJson(DEFAULT_ADJUDICATION, "adjudication decisions"),
     manifest,
     rootFor: (project) => projectRoot(project, outDir),
-    dependencyRoot: REPO_ROOT,
+    dependencyRoot: corpusHome(outDir),
     outDir,
   });
 
@@ -2724,6 +2673,16 @@ export const main = async (argv = process.argv.slice(2)) => {
   const projects = selectProjects(manifest, options.projects, fail);
   validatePartialOutput(options);
   mkdirSync(options.outDir, { recursive: true });
+  if (options.sidecarBin !== null) {
+    ensureFile(options.sidecarBin, "type-aware sidecar");
+    // The pinned set holds only the default backend. A run with an
+    // experimental backend keeps the sidecar and its own backend install.
+    const staged = stageCorpusHome({
+      home: corpusHome(options.outDir),
+      sidecarBin: selectedBackend() === DEFAULT_BACKEND ? options.sidecarBin : null,
+    });
+    if (staged !== null) options.sidecarBin = staged;
+  }
   await executeCommand(manifest, projects, options);
   console.log(
     successMessage(options, {

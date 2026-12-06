@@ -15,6 +15,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { summaryChecks, zeroControlProjectsClean } from "./type-aware-corpus/summary.mjs";
+import { corpusHome, stageCorpusHome } from "./type-aware-corpus/dependencies.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = (member) => ({
@@ -62,25 +63,33 @@ const metadata = (confirmed, promoted) => ({
     ...(promoted ? [decision("unused", "confirmed-no-static-references")] : []),
   ],
 });
-const run = (binary, args, cwd) =>
-  spawnSync(binary, args, { cwd, encoding: "utf8", timeout: 30_000 });
+const run = (binary, args, cwd, env = process.env) =>
+  spawnSync(binary, args, { cwd, encoding: "utf8", env, timeout: 30_000 });
 const requireSuccess = (result) =>
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 
 const sandbox = (t) => {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), "fallow-corpus-discovery-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The script makes its corpus homes in the temporary directory. A separate
+  // one keeps them out of the shared directory and outside the sandbox.
+  const homeBase = realpathSync(mkdtempSync(resolve(tmpdir(), "fallow-corpus-home-")));
+  t.after(() => rmSync(homeBase, { recursive: true, force: true }));
+  const env = { ...process.env, TMPDIR: homeBase, TMP: homeBase, TEMP: homeBase };
   for (const path of [
     "scripts/type-aware-corpus.mjs",
     "scripts/type-aware-corpus",
     "scripts/cargo-target.mjs",
     "tools/type-aware-sidecar/src/generated-protocol.mjs",
+    "benchmarks/type-aware-corpus-dependencies",
   ]) {
     const target = resolve(root, path);
     mkdirSync(dirname(target), { recursive: true });
     cpSync(resolve(REPO_ROOT, path), target, { recursive: true });
   }
-  mkdirSync(resolve(root, "node_modules"));
+  // A root dependency of the repository that a fixture could import.
+  mkdirSync(resolve(root, "node_modules/rolldown"), { recursive: true });
+  writeFileSync(resolve(root, "node_modules/rolldown/package.json"), "{}\n");
   writeFileSync(resolve(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
   const manifest = JSON.parse(
     readFileSync(resolve(REPO_ROOT, "benchmarks/type-aware-corpus.json")),
@@ -126,15 +135,26 @@ const sandbox = (t) => {
   );
   const sidecar = resolve(root, "sidecar.mjs");
   writeFileSync(sidecar, "process.exitCode = 99;\n");
-  return { root, binary, sidecar, manifestPath };
+  // The script installs the pinned set only when the install stamp differs.
+  // A staged home with the stamp of the copied set keeps the test offline.
+  const stageHome = (out) => {
+    const home = corpusHome(out, homeBase);
+    stageCorpusHome({
+      home,
+      setDirectory: resolve(root, "benchmarks/type-aware-corpus-dependencies"),
+      install: (directory) => mkdirSync(resolve(directory, "node_modules")),
+    });
+  };
+  return { root, binary, sidecar, manifestPath, stageHome, homeBase, env };
 };
 
 const discover = (context, project, name, confirmed, promoted) => {
   const { root, binary, sidecar, manifestPath } = context;
   const out = resolve(root, name);
+  context.stageHome(out);
   const shared = ["--manifest", manifestPath, "--out-dir", out, "--project", project];
   const script = resolve(root, "scripts/type-aware-corpus.mjs");
-  requireSuccess(run(process.execPath, [script, "prepare", ...shared], root));
+  requireSuccess(run(process.execPath, [script, "prepare", ...shared], root, context.env));
   writeFileSync(
     resolve(root, "payload.json"),
     JSON.stringify({
@@ -149,9 +169,39 @@ const discover = (context, project, name, confirmed, promoted) => {
     process.execPath,
     [script, "discover", ...shared, "--fallow-bin", binary, "--sidecar-bin", sidecar],
     root,
+    context.env,
   );
   return { result, artifact: resolve(out, "discovery.json") };
 };
+
+test(
+  "prepared fixtures do not resolve packages from the repository node_modules",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const context = sandbox(t);
+    const out = resolve(context.root, "isolated");
+    context.stageHome(out);
+    const script = resolve(context.root, "scripts/type-aware-corpus.mjs");
+    const shared = ["--manifest", context.manifestPath, "--out-dir", out, "--project", "svelte"];
+    requireSuccess(
+      run(process.execPath, [script, "prepare", ...shared], context.root, context.env),
+    );
+
+    const prepared = JSON.parse(readFileSync(resolve(out, "fixtures.json"))).projects[0];
+    assert.equal(prepared.dependency_environment.dependency_installation, "pinned-corpus-set");
+    assert.equal(
+      prepared.dependency_environment.dependency_root,
+      "benchmarks/type-aware-corpus-dependencies",
+    );
+    const fixture = resolve(corpusHome(out, context.homeBase), "fixtures/svelte");
+    assert.equal(existsSync(resolve(fixture, "src/service.ts")), true);
+    const ancestorsWithModules = [];
+    for (let dir = dirname(fixture); dir !== dirname(dir); dir = dirname(dir)) {
+      if (existsSync(resolve(dir, "node_modules"))) ancestorsWithModules.push(dir);
+    }
+    assert.deepEqual(ancestorsWithModules, [corpusHome(out, context.homeBase)]);
+  },
+);
 
 test(
   "discovery rejects promotions on zero-controls and persists accuracy-core cohorts",
@@ -194,6 +244,7 @@ test(
 
 const measure = (context, project, name) => {
   const { root, binary, sidecar, manifestPath } = context;
+  context.stageHome(resolve(root, name));
   const script = resolve(root, "scripts/type-aware-corpus.mjs");
   return run(
     process.execPath,
@@ -216,6 +267,7 @@ const measure = (context, project, name) => {
       "1",
     ],
     root,
+    context.env,
   );
 };
 

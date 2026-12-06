@@ -1,0 +1,18 @@
+# The type-aware corpus installs this pinned set in a directory outside the
+# repository. The fixtures resolve their packages and the sidecar resolves
+# TypeScript only from that install, so a change of the root dependencies
+# does not change the corpus evidence. See docs/type-aware-analysis.md.
+
+# The flat layout keeps the contract paths of the reviewed records, such as
+# `node_modules/@types/node/http.d.ts`.
+nodeLinker: hoisted
+
+strictDepBuilds: true
+
+# Transitive versions that equal the root lockfile at the time of the
+# reviewed evidence.
+overrides:
+  "@babel/code-frame": 7.29.7
+  "@babel/helper-validator-identifier": 7.29.7
+  ci-info: 4.4.0
+  graceful-fs: 4.2.11

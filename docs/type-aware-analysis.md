@@ -853,22 +853,42 @@ record the buckets that genuinely apply to each candidate in
 `adjudicated_feature_buckets`; suggestions never contribute to the GO gate.
 
 The corpus uses clean worktrees at exact public refs and does not create or
-reuse fixture-local `node_modules`. TypeScript dependency resolution is pinned
-to the Fallow workspace ancestor, recorded with hashes of its `pnpm-lock.yaml`
-and installed package manifests and type declarations. Any other ancestor
-dependency root is rejected. The real path of the artifact directory and of
-each prepared fixture must be inside the Fallow workspace. A symlinked `target`
-directory, for example from a build cache wrapper, is rejected: replace it with
-a real directory before the run. The supplemental Vitest fixture always uses
-`target/type-aware-corpus`, so `--out-dir` does not avoid this check. A
-workspace without installed dependencies also fails: run `pnpm install` first.
-Fixture programs resolve the type packages in their `types` option from the
-workspace root. The root `package.json` pins `@types/node`, `@types/jest` and
-`@types/trusted-types` as devDependencies for this reason. pnpm does not hoist
-a transitive type package, so a program without its type packages fails with
-blocking diagnostics.
-Published dependency paths explicitly use the Fallow workspace root as their
-base. Discovery records the
+reuse fixture-local `node_modules`. The fixtures resolve packages only from
+the pinned set in `benchmarks/type-aware-corpus-dependencies`. A change of the
+root dependencies therefore does not change the corpus evidence.
+
+Module resolution reads the `node_modules` of every ancestor directory. A
+fixture inside the repository would also see each root package and each
+package that the flat root install hoists. For this reason, each artifact
+directory has a corpus home outside the repository, in the temporary directory
+of the system. The name of the home comes from a hash of the absolute path of
+the artifact directory. The home holds these items:
+
+- The pinned set, installed with `pnpm install --frozen-lockfile`. The install
+  runs again only when the tracked set, the platform or the architecture
+  changes.
+- A copy of the sidecar runtime in `sidecar-<digest>/`, named by its content.
+  The copy has no `node_modules`, so the sidecar resolves TypeScript from the
+  pinned install. The read scope of the checker covers that install and no
+  other `node_modules`. A run with a non-default backend keeps the sidecar at
+  `--sidecar-bin`, because the pinned set holds only the default backend.
+- The prepared fixtures in `fixtures/` and the supplemental Vitest fixture in
+  `supplemental/vitest`.
+
+`prepare` and each command with `--sidecar-bin` create the home. Any ancestor
+dependency root other than the home is rejected. The published provenance
+names the tracked set, with hashes of its `pnpm-lock.yaml` and of the
+installed package manifests and type declarations. The `node_modules/...`
+paths of the records are relative to the install.
+
+The pinned set holds TypeScript, the type packages of the fixture `types`
+options and the packages that the reviewed evidence resolves. Its
+`typescript` version must equal the version of the sidecar. A change of the
+set can change the evidence, so change it only with a corpus regeneration.
+A program without its type packages fails with blocking diagnostics. Dependabot
+does not update the set.
+
+Discovery records the
 manifest, release binary, full sidecar runtime, TypeScript installation,
 platform, fixture commits, and dependency provenance. Partial runs must use a
 separate output directory, so they cannot overwrite canonical publication
