@@ -145,9 +145,7 @@ export const assertSigningKeyParity = ({
 
 // ML-DSA-65 (FIPS 204) release key. Each verifier holds the raw 1952-byte
 // key as hex: JavaScript as `const MLDSA65_PUBLIC_KEY_HEX = [...].join("")`,
-// Rust as `const MLDSA65_PUBLIC_KEY_HEX: &str = concat!(...)`. Each verifier
-// also holds `MLDSA_REQUIRED_AFTER_VERSION`, the last release without
-// ML-DSA-65 signatures.
+// Rust as `const MLDSA65_PUBLIC_KEY_HEX: &str = concat!(...)`.
 const MLDSA65_KEY_LENGTH = 1952;
 
 /** SPKI DER header of an ML-DSA-65 public key (RFC 9881). */
@@ -186,19 +184,6 @@ export const parseRustMldsaKey = (source, surface) => {
   return parseHexChunks(match[1], surface);
 };
 
-const parseRequiredAfterVersion = (source, surface) => {
-  const version = source.match(
-    /\bconst\s+MLDSA_REQUIRED_AFTER_VERSION\s*(?::\s*&str\s*)?=\s*"([^"]+)"\s*;/u,
-  )?.[1];
-  assert.ok(version, `${surface}: missing MLDSA_REQUIRED_AFTER_VERSION`);
-  assert.match(
-    version,
-    /^\d+\.\d+\.\d+$/u,
-    `${surface}: MLDSA_REQUIRED_AFTER_VERSION is malformed`,
-  );
-  return version;
-};
-
 export const parseDocumentedMldsaFingerprint = (securityPolicy) => {
   const fingerprint = securityPolicy.match(
     /\*\*ML-DSA-65 public key fingerprint \(SHA-256 of the raw 1952-byte key, hex\):\*\*\s*```[^\n]*\n([0-9a-f]{64})\n```/u,
@@ -233,7 +218,6 @@ export const assertMldsaKeyParity = ({
   releasePublicKey,
 }) => {
   const key = parseJsMldsaKey(vscodeSource, "VS Code extension");
-  const version = parseRequiredAfterVersion(vscodeSource, "VS Code extension");
   for (const [surface, source, parse] of [
     ["npm verifier", npmVerifierSource, parseJsMldsaKey],
     ["similar-code companion verifier", companionVerifierSource, parseJsMldsaKey],
@@ -244,11 +228,6 @@ export const assertMldsaKeyParity = ({
       parse(source, surface),
       key,
       `${surface}: ML-DSA-65 public key differs from VS Code`,
-    );
-    assert.equal(
-      parseRequiredAfterVersion(source, surface),
-      version,
-      `${surface}: MLDSA_REQUIRED_AFTER_VERSION differs from VS Code`,
     );
   }
   assert.equal(
@@ -263,7 +242,7 @@ export const assertMldsaKeyParity = ({
       "release environment: ML-DSA-65 public key differs from committed public key",
     );
   }
-  return { key, version };
+  return { key };
 };
 
 const repositorySources = (root) => ({

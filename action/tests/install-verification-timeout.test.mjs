@@ -115,9 +115,9 @@ const runInstall = (harness, verifyTimeoutMs = NORMAL_VERIFY_TIMEOUT_MS, extraEn
       detached: true,
       env: {
         ...process.env,
+        FALLOW_VERSION: MOCK_VERSION,
         ...extraEnv,
         FALLOW_ACTION_VERIFY_TIMEOUT_MS: String(verifyTimeoutMs),
-        FALLOW_VERSION: MOCK_VERSION,
         GITHUB_ACTION_PATH: harness.actionRoot,
         INPUT_ROOT: harness.projectRoot,
         INPUT_TYPE_AWARE: "false",
@@ -225,6 +225,37 @@ module.exports = { SKIP_ENV, verifyInstalled };
     /Verified Ed25519 and ML-DSA-65 signatures and SHA-256 digests on fallow binaries/,
   );
   assert.doesNotMatch(result.stdout, /::warning::/);
+});
+
+test("install.sh allows a missing ML-DSA-65 signature only for an explicit version input of 3.53.0 or older", async (context) => {
+  const harness = await createHarness(`
+const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
+const verifyInstalled = async (opts) => {
+  console.log("ALLOW_MISSING_MLDSA=" + String(Boolean(opts && opts.allowMissingMldsa)));
+  return {
+    ok: true,
+    package: "fallow-test-binary",
+    version: "${MOCK_VERSION}",
+    mldsa65: opts && opts.allowMissingMldsa ? "not-present" : "verified",
+  };
+};
+module.exports = { SKIP_ENV, verifyInstalled };
+`);
+  context.after(() => rm(harness.root, { force: true, recursive: true }));
+
+  for (const version of ["3.53.0", "3.52.9", "2.77.0"]) {
+    const allowed = await runInstall(harness, undefined, { FALLOW_VERSION: version });
+    assertWatchdogDidNotFire(allowed);
+    assert.equal(allowed.code, 0, `${version}: ${allowed.stdout}\n${allowed.stderr}`);
+    assert.match(allowed.stdout, /ALLOW_MISSING_MLDSA=true/, version);
+  }
+
+  for (const version of ["", "latest", "3.53.1", "3.54.0", "^3.53.0", "3.53.0-rc.1"]) {
+    const required = await runInstall(harness, undefined, { FALLOW_VERSION: version });
+    assertWatchdogDidNotFire(required);
+    assert.equal(required.code, 0, `${version}: ${required.stdout}\n${required.stderr}`);
+    assert.match(required.stdout, /ALLOW_MISSING_MLDSA=false/, version);
+  }
 });
 
 test("install.sh keeps the skipped verification path at status zero", async (context) => {

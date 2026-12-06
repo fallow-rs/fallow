@@ -285,16 +285,15 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 - Keep the parity check before each signing step. `scripts/signing-key-parity.mjs
   --release-env` asserts that both public key variables equal the committed
   keys. It also asserts that every verifier holds the same ML-DSA-65 key and
-  the same `MLDSA_REQUIRED_AFTER_VERSION`, and that `SECURITY.md` documents the
-  key fingerprint. `similar-code-conformance` runs outside the `release`
-  environment, so it checks the provider with the committed ML-DSA-65 key
-  that `--print-mldsa65-spki` prints.
+  that `SECURITY.md` documents the key fingerprint. `similar-code-conformance`
+  runs outside the `release` environment, so it checks the provider with the
+  committed ML-DSA-65 key that `--print-mldsa65-spki` prints.
 - Keep one verification policy in every verifier. A present `.mldsa65.sig`
   must verify together with the Ed25519 signature. A missing one is refused
-  when the artifact version is known and later than
-  `MLDSA_REQUIRED_AFTER_VERSION` (3.53.0, the last release without ML-DSA-65
-  signatures). No verifier skips a present ML-DSA-65 signature because of
-  the runtime. The VS Code
+  whenever the verifier knows the artifact version (and unconditionally in the
+  Zed extension). Only the GitHub Action accepts a missing `.mldsa65.sig`, and
+  only for an explicit `version` input of 3.53.0 or older. No verifier skips a
+  present ML-DSA-65 signature because of the runtime. The VS Code
   extension bundles `@noble/post-quantum`. The npm wrappers and the Action
   use `node:crypto` when it supports ML-DSA-65, and otherwise the committed
   bundle `npm/<package>/scripts/vendor/ml-dsa65.bundle.js`.

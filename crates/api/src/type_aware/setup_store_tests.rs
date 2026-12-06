@@ -218,7 +218,7 @@ fn bundle_signature_must_match_the_key_and_the_bytes() {
 }
 
 #[test]
-fn bundle_without_an_mldsa65_signature_follows_the_version_policy() {
+fn bundle_without_an_mldsa65_signature_is_refused_for_any_known_version() {
     let (ed25519, _, keys) = test_keys(7);
     let archive = b"bundle bytes".to_vec();
     let ed_signature = ed25519.sign(&archive).to_bytes();
@@ -226,10 +226,11 @@ fn bundle_without_an_mldsa65_signature_follows_the_version_policy() {
         ed25519: &ed_signature,
         mldsa65: None,
     };
-    assert!(verify_bundle_signature_with_keys(&archive, &ed_only, &keys, "3.53.0").is_ok());
-    let error = verify_bundle_signature_with_keys(&archive, &ed_only, &keys, "3.54.0")
-        .expect_err("a later bundle needs an ML-DSA-65 signature");
-    assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+    for version in ["3.53.0", "3.54.0"] {
+        let error = verify_bundle_signature_with_keys(&archive, &ed_only, &keys, version)
+            .expect_err("a bundle with a known version needs an ML-DSA-65 signature");
+        assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+    }
 }
 
 #[test]

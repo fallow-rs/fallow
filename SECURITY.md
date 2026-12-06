@@ -104,8 +104,8 @@ Each release artifact after 3.53.0 also carries a post-quantum signature in `<fi
 Every verifier applies the same policy:
 
 - When `<file>.mldsa65.sig` exists, it must verify. The Ed25519 signature must also verify. Any failure refuses the artifact.
-- When `<file>.mldsa65.sig` is missing, the verifier refuses an artifact whose version is known and later than 3.53.0, the last release without ML-DSA-65 signatures. It accepts the Ed25519 signature alone only for a plain `major.minor.patch` version of 3.53.0 or older, and when it cannot know the version. A pre-release or build label always requires the ML-DSA-65 signature.
-- The exception for 3.53.0 and older trusts the version label of the artifact. It is a transition rule for releases made before the ML-DSA-65 key existed.
+- When `<file>.mldsa65.sig` is missing, every verifier refuses the artifact whenever it knows the version; the Zed extension refuses a missing `<file>.mldsa65.sig` without exception because it always installs the latest release.
+- The GitHub Action accepts a missing `<file>.mldsa65.sig` only when the workflow explicitly sets the `version` input to a plain `major.minor.patch` version of 3.53.0 or older.
 - The npm wrappers and the GitHub Action use `node:crypto` when the Node.js runtime supports ML-DSA-65. On an older runtime, such as the Node.js 22 line, they use a bundled pure JavaScript ML-DSA implementation. So they check ML-DSA-65 on every supported Node.js version.
 - The VS Code extension bundles the same pure JavaScript ML-DSA implementation, so it checks ML-DSA-65 on every VS Code version.
 
@@ -196,7 +196,7 @@ If the first run after `npm install fallow` or the `fallow-rs/fallow` action abo
 Fallow has two binary-signing key pairs, Ed25519 and ML-DSA-65. Each is asymmetric and split across two surfaces:
 
 - **Private keys:** the `ED25519_BINARY_SIGNING_PRIVATE_KEY` and `MLDSA65_BINARY_SIGNING_PRIVATE_KEY` Actions secrets in the `release` environment. Only the `sign` and `type-aware-bundle-sign` jobs in `.github/workflows/release.yml` read them, to sign each artifact at release time.
-- **ML-DSA-65 public key:** the raw 1952 bytes are hardcoded as hex into every verifier, and the `MLDSA65_BINARY_SIGNING_PUBLIC_KEY` variable of the `release` environment holds the base64 SPKI DER form. `scripts/signing-key-parity.mjs` asserts that every copy, every `MLDSA_REQUIRED_AFTER_VERSION` copy and the fingerprint above agree, and the release compares the variable with the committed key before it signs.
+- **ML-DSA-65 public key:** the raw 1952 bytes are hardcoded as hex into every verifier, and the `MLDSA65_BINARY_SIGNING_PUBLIC_KEY` variable of the `release` environment holds the base64 SPKI DER form. `scripts/signing-key-parity.mjs` asserts that every copy and the fingerprint above agree, and the release compares the variable with the committed key before it signs.
 - **Public key:** the raw 32 bytes are hardcoded into every consumer that verifies a binary, `editors/vscode/src/download.ts` and `npm/fallow/scripts/verify-binary.js`, and the hex fingerprint is documented in the "Build-time trust boundary" section above. Repository policy tests assert that both consumer copies, the fingerprint, and the documented base64 form agree. Before signing, the release build also compares the public repository variable with that committed key. Treat all copies as one unit on any key change.
 
 **Key selection on upgrade.** The npm wrapper resolves its matching `@fallow-cli/*` platform package, and the VS Code extension downloads the binary for its bundled version. Each verifies with the public key embedded in that release. Existing installations retain their embedded key until they upgrade.

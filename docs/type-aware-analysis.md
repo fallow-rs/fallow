@@ -75,8 +75,8 @@ The command does these steps:
    you copied to the machine. The signatures must be next to it as
    `<file>.sig` and `<file>.mldsa65.sig`.
 4. It checks the detached Ed25519 and ML-DSA-65 signatures with the release
-   keys that the binary holds, before it reads the archive. A bundle of a
-   release after 3.53.0 without an ML-DSA-65 signature is refused. Then it checks that the bundle
+   keys that the binary holds, before it reads the archive. A bundle without an
+   ML-DSA-65 signature is refused. Then it checks that the bundle
    manifest names this Fallow version, the Node platform and the wire protocol
    of this Fallow build.
 5. It holds a lock file (`.setup.lock`) in the setup directory, so a second

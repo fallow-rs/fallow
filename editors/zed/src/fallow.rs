@@ -16,9 +16,6 @@ const MANAGED_DIR_PREFIX: &str = "fallow-";
 const SIGNATURE_SUFFIX: &str = ".sig";
 const MLDSA65_SIGNATURE_SUFFIX: &str = ".mldsa65.sig";
 const MLDSA65_PUBLIC_KEY_BYTES: usize = 1952;
-/// Last release without ML-DSA-65 signatures. A binary of a later release
-/// must carry a `.mldsa65.sig` file.
-const MLDSA_REQUIRED_AFTER_VERSION: &str = "3.53.0";
 /// Raw ML-DSA-65 public key of the release signatures, as hex.
 /// `scripts/signing-key-parity.mjs` checks that every verifier holds the same
 /// key.
@@ -200,8 +197,7 @@ impl FallowExtension {
         if let Some(path) = &self.cached_binary_path {
             let binary_path = Path::new(path);
             if fs::metadata(binary_path).is_ok_and(|metadata| metadata.is_file())
-                && verify_binary_signature(binary_path, managed_version(binary_path).as_deref())
-                    .is_ok()
+                && verify_binary_signature(binary_path).is_ok()
             {
                 return Ok(path.clone());
             }
@@ -252,13 +248,13 @@ impl FallowExtension {
         let mldsa_asset = release
             .assets
             .iter()
-            .find(|asset| asset.name == mldsa_asset_name);
-        if mldsa_asset.is_none() && mldsa_required(Some(&release.version)) {
-            return Err(format!(
-                "No fallow-lsp ML-DSA-65 signature asset found for {} in release {}",
-                mldsa_asset_name, release.version
-            ));
-        }
+            .find(|asset| asset.name == mldsa_asset_name)
+            .ok_or_else(|| {
+                format!(
+                    "No fallow-lsp ML-DSA-65 signature asset found for {} in release {}",
+                    mldsa_asset_name, release.version
+                )
+            })?;
 
         let base_dir = extension_dir()?;
         let version_dir_name = managed_dir_name(&release.version);
@@ -270,7 +266,7 @@ impl FallowExtension {
         let signature_path_string = path_to_string(signature_path.clone());
 
         if fs::metadata(&binary_path).is_ok_and(|metadata| metadata.is_file())
-            && verify_binary_signature(&binary_path, Some(&release.version)).is_ok()
+            && verify_binary_signature(&binary_path).is_ok()
         {
             self.cached_binary_path = Some(binary_path_string.clone());
             return Ok(binary_path_string);
@@ -296,18 +292,14 @@ impl FallowExtension {
             DownloadedFileType::Uncompressed,
         )
         .map_err(|error| format!("Failed to download fallow-lsp signature: {error}"))?;
-        if let Some(mldsa_asset) = mldsa_asset {
-            zed::download_file(
-                &mldsa_asset.download_url,
-                &path_to_string(mldsa_signature_path),
-                DownloadedFileType::Uncompressed,
-            )
-            .map_err(|error| {
-                format!("Failed to download fallow-lsp ML-DSA-65 signature: {error}")
-            })?;
-        }
+        zed::download_file(
+            &mldsa_asset.download_url,
+            &path_to_string(mldsa_signature_path),
+            DownloadedFileType::Uncompressed,
+        )
+        .map_err(|error| format!("Failed to download fallow-lsp ML-DSA-65 signature: {error}"))?;
 
-        verify_binary_signature(&binary_path, Some(&release.version))
+        verify_binary_signature(&binary_path)
             .map_err(|error| format!("Failed to verify downloaded fallow-lsp: {error}"))?;
 
         if platform.needs_executable_bit() {
@@ -411,17 +403,6 @@ fn sibling_path(binary_path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// The release version of a managed binary, from its `fallow-<version>`
-/// directory.
-fn managed_version(binary_path: &Path) -> Option<String> {
-    binary_path
-        .parent()?
-        .file_name()?
-        .to_str()?
-        .strip_prefix(MANAGED_DIR_PREFIX)
-        .map(str::to_owned)
-}
-
 fn mldsa65_release_key() -> Result<[u8; MLDSA65_PUBLIC_KEY_BYTES]> {
     let hex = MLDSA65_PUBLIC_KEY_HEX.as_bytes();
     if hex.len() != MLDSA65_PUBLIC_KEY_BYTES * 2 {
@@ -437,49 +418,12 @@ fn mldsa65_release_key() -> Result<[u8; MLDSA65_PUBLIC_KEY_BYTES]> {
     Ok(key)
 }
 
-/// Parse a plain `major.minor.patch` release version, with an optional `v`
-/// prefix. A pre-release or build suffix does not parse.
-fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
-    let version = version.trim();
-    let version = version.strip_prefix('v').unwrap_or(version);
-    let mut parts = version.split('.');
-    let mut next = || -> Option<u64> {
-        let part = parts.next()?;
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        part.parse().ok()
-    };
-    let parsed = (next()?, next()?, next()?);
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(parsed)
-}
-
-/// True when a binary of `version` must carry an ML-DSA-65 signature. An
-/// unknown version does not require one. Only a plain `major.minor.patch`
-/// version at or below `MLDSA_REQUIRED_AFTER_VERSION` is exempt, so a crafted
-/// pre-release or build label cannot skip the check.
-fn mldsa_required(version: Option<&str>) -> bool {
-    let Some(version) = version else {
-        return false;
-    };
-    match (
-        parse_version(version),
-        parse_version(MLDSA_REQUIRED_AFTER_VERSION),
-    ) {
-        (Some(parsed), Some(threshold)) => parsed > threshold,
-        _ => true,
-    }
-}
-
 /// Check both signatures against one read of the binary, so a file that
 /// changes between the checks cannot pass with two different contents.
-fn verify_binary_signature(binary_path: &Path, version: Option<&str>) -> Result<()> {
+fn verify_binary_signature(binary_path: &Path) -> Result<()> {
     let binary_bytes = read_binary_for_verification(binary_path)?;
     verify_binary_signature_with_key(binary_path, &binary_bytes, &BINARY_SIGNING_VERIFY_KEY)?;
-    verify_mldsa65_signature_with_key(binary_path, &binary_bytes, &mldsa65_release_key()?, version)
+    verify_mldsa65_signature_with_key(binary_path, &binary_bytes, &mldsa65_release_key()?)
 }
 
 fn read_binary_for_verification(binary_path: &Path) -> Result<Vec<u8>> {
@@ -492,26 +436,21 @@ fn read_binary_for_verification(binary_path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Check the `.mldsa65.sig` sibling of a binary: pure ML-DSA-65 (FIPS 204)
-/// with an empty context. A missing file passes only when
-/// [`mldsa_required`] is false for `version`.
+/// with an empty context.
 fn verify_mldsa65_signature_with_key(
     binary_path: &Path,
     binary_bytes: &[u8],
     key_bytes: &[u8; MLDSA65_PUBLIC_KEY_BYTES],
-    version: Option<&str>,
 ) -> Result<()> {
     let signature_path = sibling_path(binary_path, MLDSA65_SIGNATURE_SUFFIX);
     let signature_bytes = match fs::read(&signature_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if mldsa_required(version) {
-                return Err(format!(
-                    "Managed binary at {} is missing its ML-DSA-65 signature file {}",
-                    binary_path.display(),
-                    signature_path.display()
-                ));
-            }
-            return Ok(());
+            return Err(format!(
+                "Managed binary at {} is missing its ML-DSA-65 signature file {}",
+                binary_path.display(),
+                signature_path.display()
+            ));
         }
         Err(error) => {
             return Err(format!(
@@ -624,8 +563,8 @@ mod tests {
     use super::{
         MLDSA65_PUBLIC_KEY_BYTES, MLDSA65_PUBLIC_KEY_HEX, MLDSA65_SIGNATURE_SUFFIX, Platform,
         binary_signature_path, find_local_workspace_binary_path, managed_binary_path_for,
-        managed_version, mldsa_required, mldsa65_release_key, should_remove_stale_managed_entry,
-        sibling_path, verify_binary_signature_with_key, verify_mldsa65_signature_with_key,
+        mldsa65_release_key, should_remove_stale_managed_entry, sibling_path,
+        verify_binary_signature_with_key, verify_mldsa65_signature_with_key,
     };
     use ed25519_dalek::{Signer, SigningKey};
     use ml_dsa::{KeyExport as _, Keypair as _, MlDsa65};
@@ -835,15 +774,12 @@ mod tests {
     fn verifies_valid_mldsa65_signature() {
         let signature = mldsa_sign(7, b"hello from fallow");
         let (root, binary_path) = binary_with_mldsa("fallow-zed-mldsa-ok", Some(&signature));
-        for version in [None, Some("3.53.0"), Some("3.54.0")] {
-            verify_mldsa65_signature_with_key(
-                &binary_path,
-                &fs::read(&binary_path).expect("read binary"),
-                &mldsa_public(7),
-                version,
-            )
-            .expect("signature should verify");
-        }
+        verify_mldsa65_signature_with_key(
+            &binary_path,
+            &fs::read(&binary_path).expect("read binary"),
+            &mldsa_public(7),
+        )
+        .expect("signature should verify");
         fs::remove_dir_all(&root).expect("failed to clean temp dir");
     }
 
@@ -855,7 +791,6 @@ mod tests {
             &binary_path,
             &fs::read(&binary_path).expect("read binary"),
             &mldsa_public(7),
-            None,
         )
         .expect_err("another key is rejected");
         assert!(
@@ -868,7 +803,6 @@ mod tests {
                 &binary_path,
                 &fs::read(&binary_path).expect("read binary"),
                 &mldsa_public(8),
-                None
             )
             .is_err()
         );
@@ -882,7 +816,6 @@ mod tests {
             &binary_path,
             &fs::read(&binary_path).expect("read binary"),
             &mldsa_public(7),
-            None,
         )
         .expect_err("a short signature is rejected");
         assert!(error.contains("expected 3309"), "unexpected error: {error}");
@@ -890,50 +823,19 @@ mod tests {
     }
 
     #[test]
-    fn missing_mldsa65_signature_follows_the_version_policy() {
+    fn rejects_missing_mldsa65_signature_without_exception() {
         let (root, binary_path) = binary_with_mldsa("fallow-zed-mldsa-missing", None);
-        for version in [None, Some("3.53.0"), Some("3.40.0")] {
-            verify_mldsa65_signature_with_key(
-                &binary_path,
-                &fs::read(&binary_path).expect("read binary"),
-                &mldsa_public(7),
-                version,
-            )
-            .expect("an older or unknown release needs no ML-DSA-65 signature");
-        }
         let error = verify_mldsa65_signature_with_key(
             &binary_path,
             &fs::read(&binary_path).expect("read binary"),
             &mldsa_public(7),
-            Some("3.54.0"),
         )
-        .expect_err("a later release needs an ML-DSA-65 signature");
+        .expect_err("every managed binary needs an ML-DSA-65 signature");
         assert!(
             error.contains("missing its ML-DSA-65"),
             "unexpected error: {error}"
         );
         fs::remove_dir_all(&root).expect("failed to clean temp dir");
-    }
-
-    #[test]
-    fn mldsa_requirement_and_managed_version() {
-        assert!(!mldsa_required(None));
-        assert!(!mldsa_required(Some("3.53.0")));
-        assert!(!mldsa_required(Some("v3.53.0")));
-        assert!(mldsa_required(Some("3.53.0-rc.1")));
-        assert!(mldsa_required(Some("3.52.0-x")));
-        assert!(mldsa_required(Some("3.53.0+build")));
-        assert!(mldsa_required(Some("3.53.1")));
-        assert!(mldsa_required(Some("v3.54.0")));
-        assert!(mldsa_required(Some("latest")));
-        let path = PathBuf::from("/ext")
-            .join("fallow-v3.54.0")
-            .join("fallow-lsp");
-        assert_eq!(managed_version(&path).as_deref(), Some("v3.54.0"));
-        assert_eq!(
-            managed_version(&PathBuf::from("/ext/other/fallow-lsp")),
-            None
-        );
     }
 
     /// `tests/fixtures/release-signing/mldsa65-node-vector.json` holds a
@@ -975,7 +877,6 @@ mod tests {
                 &binary_path,
                 &fs::read(&binary_path).expect("read binary"),
                 key,
-                Some("3.54.0"),
             )
         };
         assert!(check(&key).is_ok());

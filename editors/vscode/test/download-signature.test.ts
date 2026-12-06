@@ -209,17 +209,20 @@ describe("release asset without a signature", () => {
 });
 
 describe("release asset and the ML-DSA-65 signature", () => {
-  it("does not install a binary of a release after 3.53.0 without an ML-DSA-65 signature", async () => {
-    releaseVersion = "3.54.0";
-    releaseSignatures = [".sig"];
+  it("does not install a binary of any known release without an ML-DSA-65 signature", async () => {
+    for (const version of ["3.53.0", "3.54.0"]) {
+      showErrorMessage.mockClear();
+      releaseVersion = version;
+      releaseSignatures = [".sig"];
 
-    expect(await downloadBinary(fakeContext)).toBeNull();
+      expect(await downloadBinary(fakeContext)).toBeNull();
 
-    expect(lspPath in mockFiles).toBe(false);
-    expect(showErrorMessage).toHaveBeenCalledTimes(1);
-    expect(String(showErrorMessage.mock.calls[0][0])).toContain(
-      "fallow-lsp-darwin-arm64 has no ML-DSA-65 signature",
-    );
+      expect(lspPath in mockFiles).toBe(false);
+      expect(showErrorMessage).toHaveBeenCalledTimes(1);
+      expect(String(showErrorMessage.mock.calls[0][0])).toContain(
+        "fallow-lsp-darwin-arm64 has no ML-DSA-65 signature",
+      );
+    }
   });
 
   it("does not install a binary whose ML-DSA-65 signature does not verify", async () => {
@@ -233,19 +236,5 @@ describe("release asset and the ML-DSA-65 signature", () => {
     expect(String(showErrorMessage.mock.calls[0][0])).toContain(
       "failed release signature verification",
     );
-  });
-
-  it("installs a binary of 3.53.0 with the Ed25519 signature alone and drops a stale ML-DSA-65 signature", async () => {
-    releaseVersion = "3.53.0";
-    releaseSignatures = [".sig"];
-    mockFiles[`${lspPath}.mldsa65.sig`] = Buffer.from("stale signature of an older binary");
-
-    const installed = await downloadBinary(fakeContext);
-    expect(showErrorMessage.mock.calls).toEqual([]);
-    expect(installed).toBe(lspPath);
-
-    expect(lspPath in mockFiles).toBe(true);
-    expect(`${lspPath}.sig` in mockFiles).toBe(true);
-    expect(`${lspPath}.mldsa65.sig` in mockFiles).toBe(false);
   });
 });

@@ -121,9 +121,6 @@ const MLDSA65_PUBLIC_KEY_HEX = [
   "050bb39b367313f0e0a3c9d2db819149e03b71d0240ee8a33e2bf2c32e3ab089",
   "4d05c50d941edcf18aef5298603326c0fa91521e08a0044948486bd5db9bf2e6",
 ].join("");
-// Last release without ML-DSA-65 signatures. A binary of a later release must
-// carry a `.mldsa65.sig` file.
-const MLDSA_REQUIRED_AFTER_VERSION = "3.53.0";
 
 /** The two public keys that check a release binary. */
 interface ReleaseKeys {
@@ -633,41 +630,11 @@ export const getBinaryVersion = async (binaryPath: string): Promise<string | nul
   }
 };
 
-// Parses a plain major.minor.patch version. A pre-release or build suffix
-// does not parse.
-const parseReleaseVersion = (version: string): [number, number, number] | null => {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
-  if (!match) {
-    return null;
-  }
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-};
-
 /**
  * True when a binary of `version` must carry an ML-DSA-65 signature. An
- * unknown version does not require one. Only a plain major.minor.patch
- * version at or below MLDSA_REQUIRED_AFTER_VERSION is exempt: a pre-release,
- * a build suffix or a malformed version requires one, so a crafted label
- * cannot skip the check.
+ * unknown version does not require one; every known version requires one.
  */
-export const mldsaRequired = (version: string | null): boolean => {
-  if (version === null) {
-    return false;
-  }
-  const parsed = parseReleaseVersion(version);
-  const threshold = parseReleaseVersion(MLDSA_REQUIRED_AFTER_VERSION);
-  if (!parsed || !threshold) {
-    return true;
-  }
-  for (let index = 0; index < parsed.length; index += 1) {
-    const left = Number(parsed[index]);
-    const right = Number(threshold[index]);
-    if (left !== right) {
-      return left > right;
-    }
-  }
-  return false;
-};
+export const mldsaRequired = (version: string | null): boolean => version !== null;
 
 /**
  * Check the detached signatures of a binary. The Ed25519 `.sig` must match.

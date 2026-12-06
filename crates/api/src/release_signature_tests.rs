@@ -112,34 +112,33 @@ fn an_mldsa65_signature_with_the_wrong_length_is_rejected() {
 }
 
 #[test]
-fn mldsa_is_required_only_after_the_last_release_without_it() {
+fn mldsa_is_required_whenever_the_version_is_known() {
     assert!(!mldsa_required(None));
-    for version in ["3.53.0", "v3.53.0", "3.52.9", "2.99.99", "0.0.0"] {
-        assert!(!mldsa_required(Some(version)), "{version}");
-    }
     for version in [
+        "3.53.0",
+        "v3.53.0",
+        "3.52.9",
+        "2.99.99",
+        "0.0.0",
         "3.53.1",
         "3.54.0",
         "v3.54.0",
         "3.54.0-rc.1",
         "4.0.0",
         "3.53.1+build",
-    ] {
-        assert!(mldsa_required(Some(version)), "{version}");
-    }
-    // A pre-release or build label never exempts an artifact, so a crafted
-    // version at or below the threshold cannot skip the check.
-    for crafted in [
         "3.53.0-rc.1",
         "3.52.0-x",
         "3.53.0+",
         "3.53.0+build",
         "3.53.0-rc_1",
+        "",
+        "3.54",
+        "three",
+        "3.54.0.1",
+        "3.54.0-",
+        "-1.0.0",
     ] {
-        assert!(mldsa_required(Some(crafted)), "{crafted}");
-    }
-    for malformed in ["", "3.54", "three", "3.54.0.1", "3.54.0-", "-1.0.0"] {
-        assert!(mldsa_required(Some(malformed)), "{malformed:?}");
+        assert!(mldsa_required(Some(version)), "{version:?}");
     }
 }
 
@@ -184,26 +183,26 @@ fn a_bad_ed25519_signature_fails_even_with_a_valid_mldsa65_signature() {
 }
 
 #[test]
-fn a_missing_mldsa65_signature_is_refused_above_the_threshold() {
+fn a_missing_mldsa65_signature_is_refused_for_any_known_version() {
     let signer = TestSigner::from_seed(7);
     let ed25519 = signer.ed25519(DATA);
     let missing = signatures(&ed25519, None);
-    let error = verify_release_signatures(DATA, &missing, &signer.keys(), Some("3.54.0"))
-        .expect_err("a later release needs an ML-DSA-65 signature");
-    assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+    for version in ["3.53.0", "3.40.0", "3.54.0"] {
+        let error = verify_release_signatures(DATA, &missing, &signer.keys(), Some(version))
+            .expect_err("any known release needs an ML-DSA-65 signature");
+        assert!(error.contains("ML-DSA-65 signature is missing"), "{error}");
+    }
 }
 
 #[test]
-fn a_missing_mldsa65_signature_is_accepted_at_or_below_the_threshold() {
+fn a_missing_mldsa65_signature_is_accepted_when_the_version_is_unknown() {
     let signer = TestSigner::from_seed(7);
     let ed25519 = signer.ed25519(DATA);
     let missing = signatures(&ed25519, None);
-    for version in [None, Some("3.53.0"), Some("3.40.0")] {
-        assert_eq!(
-            verify_release_signatures(DATA, &missing, &signer.keys(), version),
-            Ok(())
-        );
-    }
+    assert_eq!(
+        verify_release_signatures(DATA, &missing, &signer.keys(), None),
+        Ok(())
+    );
 }
 
 /// `tests/fixtures/release-signing/mldsa65-node-vector.json` holds a signature
