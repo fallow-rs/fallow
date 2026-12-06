@@ -24,8 +24,7 @@ pub(super) struct ExportListStatement {
 pub(super) enum ListRewrite {
     /// No specifier is left: delete each line of the statement.
     DeleteStatement,
-    /// Replace the statement lines with these lines. The result never has
-    /// more lines than the statement.
+    /// Replace the statement lines with these lines.
     Replace(Vec<String>),
 }
 
@@ -38,9 +37,12 @@ pub(super) struct ListRewriteOutcome {
     /// for a statement with a `from` clause, which binds no local name.
     pub(super) removed_locals: Vec<String>,
     pub(super) rewrite: ListRewrite,
-    /// The module specifier when the rewrite is a bare import that keeps the
-    /// module load of the removed re-export.
+    /// The module specifier when `rewrite` carries a bare import fallback
+    /// that keeps the module load of a removed value re-export.
     module_load: Option<String>,
+    /// The rewrite to use instead when an earlier statement already loads
+    /// `module_load` or the removed names come from a declaration file.
+    without_module_load: Option<ListRewrite>,
 }
 
 /// The export list statements of one file. Each statement is joined and
@@ -149,18 +151,13 @@ impl ExportListIndex {
             let Some(source) = outcome.module_load.clone() else {
                 continue;
             };
-            let deletable = self
-                .by_start_line
-                .get(&start)
-                .and_then(Option::as_ref)
-                .is_some_and(|parsed| is_trivia_only(&parsed.text[parsed.list.end..]));
             let already = loaded.contains(&source)
                 || declaration_only(&outcome.removed)
                 || kept_lines
                     .iter()
                     .any(|(idx, line)| *idx < start && loads_module(line, &source));
-            if already && deletable {
-                outcome.rewrite = ListRewrite::DeleteStatement;
+            if already && let Some(without) = outcome.without_module_load.take() {
+                outcome.rewrite = without;
                 outcome.module_load = None;
             } else {
                 loaded.push(source);
@@ -175,42 +172,113 @@ impl ExportListIndex {
 }
 
 /// Whether one source line is a static statement that loads `module` when
-/// the file loads: `import ... from 'm'`, `import 'm'` or a value
-/// `export ... from 'm'`, all on that line. A type-only statement, a
-/// statement whose braces hold only `type` specifiers, a dynamic `import()`
-/// and a `require` call do not count. A line that does not count keeps the
-/// bare import, which is the safe side.
+/// the file loads: `import ... from 'm'`, `import 'm'`, `export * from 'm'`
+/// or a value `export { ... } from 'm'`, all on that line. A type-only
+/// statement, a statement whose braces hold only `type` specifiers, a
+/// dynamic `import()` and a `require` call do not count. A line that does
+/// not count keeps the bare import, which is the safe side.
 fn loads_module(line: &str, module: &str) -> bool {
-    let trimmed = line.trim_start();
-    let Some(rest) = trimmed
-        .strip_prefix("import")
-        .or_else(|| trimmed.strip_prefix("export"))
-    else {
-        return false;
-    };
-    let rest = rest.trim_start();
-    if rest.starts_with('(') || rest.starts_with("type ") || rest.starts_with("type{") {
+    let mut c = Cursor { text: line, pos: 0 };
+    if !c.skip_trivia() {
         return false;
     }
-    if let (Some(open), Some(close)) = (rest.find('{'), rest.find('}'))
-        && open < close
-    {
-        let names = &rest[open + 1..close];
-        if !names.trim().is_empty()
-            && names
-                .split(',')
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .all(|name| name.starts_with("type "))
+    if c.eat_keyword("import") {
+        return import_loads_module(&mut c, module);
+    }
+    if let Some(list) = parse_list(line, c.pos) {
+        return !list.type_only
+            && (list.specifiers.is_empty() || list.specifiers.iter().any(|spec| !spec.type_only))
+            && list.source_name.as_deref() == Some(module);
+    }
+    c.eat_keyword("export") && export_star_loads_module(&mut c, module)
+}
+
+fn import_loads_module(c: &mut Cursor<'_>, module: &str) -> bool {
+    if !c.skip_trivia() {
+        return false;
+    }
+    if matches!(c.peek(), Some('"' | '\'')) {
+        return c.read_string().as_deref() == Some(module) && c.skip_trivia();
+    }
+    if c.peek() == Some('(') || c.eat_keyword("type") {
+        return false;
+    }
+    let mut has_value_binding = false;
+    if !matches!(c.peek(), Some('*' | '{')) {
+        if c.read_identifier().is_none() || !c.skip_trivia() {
+            return false;
+        }
+        has_value_binding = true;
+        if c.eat(',') {
+            if !c.skip_trivia() || !matches!(c.peek(), Some('*' | '{')) {
+                return false;
+            }
+        } else {
+            return c.eat_keyword("from")
+                && c.skip_trivia()
+                && c.read_string().as_deref() == Some(module)
+                && c.skip_trivia();
+        }
+    }
+    if c.eat('*') {
+        if !c.skip_trivia()
+            || !c.eat_keyword("as")
+            || !c.skip_trivia()
+            || c.read_identifier().is_none()
+            || !c.skip_trivia()
         {
             return false;
         }
+        has_value_binding = true;
+    } else if c.eat('{') {
+        let mut specs = Vec::new();
+        loop {
+            if !c.skip_trivia() {
+                return false;
+            }
+            if c.eat('}') {
+                break;
+            }
+            let Some(spec) = c.parse_specifier() else {
+                return false;
+            };
+            specs.push(spec);
+        }
+        if !c.skip_trivia() {
+            return false;
+        }
+        if specs.is_empty() || specs.iter().any(|spec| !spec.type_only) {
+            has_value_binding = true;
+        }
     }
-    let quoted = ['\'', '"']
-        .iter()
-        .any(|quote| rest.contains(&format!("{quote}{module}{quote}")));
-    let bare_import = trimmed.starts_with("import") && rest.starts_with(['\'', '"']);
-    quoted && (bare_import || rest.contains("from"))
+    has_value_binding
+        && c.eat_keyword("from")
+        && c.skip_trivia()
+        && c.read_string().as_deref() == Some(module)
+        && c.skip_trivia()
+}
+
+fn export_star_loads_module(c: &mut Cursor<'_>, module: &str) -> bool {
+    if !c.skip_trivia() || c.eat_keyword("type") || !c.eat('*') || !c.skip_trivia() {
+        return false;
+    }
+    if c.eat_keyword("as") {
+        if !c.skip_trivia() {
+            return false;
+        }
+        let alias_ok = if matches!(c.peek(), Some('"' | '\'')) {
+            c.read_string().is_some()
+        } else {
+            c.read_identifier().is_some()
+        };
+        if !alias_ok || !c.skip_trivia() {
+            return false;
+        }
+    }
+    c.eat_keyword("from")
+        && c.skip_trivia()
+        && c.read_string().as_deref() == Some(module)
+        && c.skip_trivia()
 }
 
 /// Parse the list statement that starts on line `start`.
@@ -280,9 +348,10 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
 
     if matched.iter().all(|m| *m) {
         let load = module_load(parsed);
+        let trivia_after = is_trivia_only(&text[parsed.list.end..]);
         let rewrite = match &load {
             Some(line) => ListRewrite::Replace(vec![line.clone()]),
-            None if is_trivia_only(&text[parsed.list.end..]) => ListRewrite::DeleteStatement,
+            None if trivia_after => ListRewrite::DeleteStatement,
             None => return None,
         };
         return Some(ListRewriteOutcome {
@@ -290,6 +359,7 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
             removed_locals,
             rewrite,
             module_load: load.and_then(|_| parsed.list.source_name.clone()),
+            without_module_load: trivia_after.then_some(ListRewrite::DeleteStatement),
         });
     }
 
@@ -301,11 +371,33 @@ fn rewrite_parsed(parsed: &ParsedStatement, names: &[&str]) -> Option<ListRewrit
         cursor = end;
     }
     new_text.push_str(&text[cursor..]);
+    let kept_lines: Vec<String> = new_text.split('\n').map(str::to_owned).collect();
+    let loses_runtime_load = !parsed.list.type_only
+        && specifiers.iter().any(|spec| !spec.type_only)
+        && specifiers
+            .iter()
+            .zip(&matched)
+            .filter(|(_, m)| !**m)
+            .all(|(spec, _)| spec.type_only);
+    if loses_runtime_load && let Some((src_start, src_end)) = parsed.list.source {
+        let indent = &text[..indent_len(text)];
+        let mut with_import = Vec::with_capacity(1 + kept_lines.len());
+        with_import.push(format!("{indent}import {};", &text[src_start..src_end]));
+        with_import.extend(kept_lines.iter().cloned());
+        return Some(ListRewriteOutcome {
+            removed,
+            removed_locals,
+            rewrite: ListRewrite::Replace(with_import),
+            module_load: parsed.list.source_name.clone(),
+            without_module_load: Some(ListRewrite::Replace(kept_lines)),
+        });
+    }
     Some(ListRewriteOutcome {
         removed,
         removed_locals,
-        rewrite: ListRewrite::Replace(new_text.split('\n').map(str::to_owned).collect()),
+        rewrite: ListRewrite::Replace(kept_lines),
         module_load: None,
+        without_module_load: None,
     })
 }
 
@@ -916,12 +1008,30 @@ mod tests {
     }
 
     #[test]
-    fn keeps_bare_import_when_earlier_re_export_rewrite_becomes_type_only() {
-        let source =
-            "export { unused, type Kept } from './setup';\nexport { alsoUnused } from './setup';\n";
+    fn keeps_bare_import_in_place_when_re_export_rewrite_becomes_type_only() {
+        let interleaved = "export { unused, type Kept } from './setup';\nimport './consumer';\nexport { alsoUnused } from './setup';\n";
         assert_eq!(
-            rewrite_file(source, &["unused", "alsoUnused"]),
-            "export { type Kept } from './setup';\nimport './setup';\n"
+            rewrite_file(interleaved, &["unused", "alsoUnused"]),
+            "import './setup';\nexport { type Kept } from './setup';\nimport './consumer';\n"
+        );
+
+        let single = "export { unused, type Kept } from './setup';\nimport './consumer';\n";
+        assert_eq!(
+            rewrite_file(single, &["unused"]),
+            "import './setup';\nexport { type Kept } from './setup';\nimport './consumer';\n"
+        );
+
+        let already_loaded =
+            "import { init } from './setup';\nexport { unused, type Kept } from './setup';\n";
+        assert_eq!(
+            rewrite_file(already_loaded, &["unused"]),
+            "import { init } from './setup';\nexport { type Kept } from './setup';\n"
+        );
+
+        let declaration_only = "export { Types, type Kept } from './types';\n";
+        assert_eq!(
+            rewrite_file(declaration_only, &["Types"]),
+            "export { type Kept } from './types';\n"
         );
     }
 
@@ -946,6 +1056,8 @@ mod tests {
             "const lazy = () => require('./widget');",
             "// import './widget';",
             "const sample = \"import './widget'\";",
+            "import './other'; // './widget'",
+            "export const note = \"from './widget'\";",
         ] {
             let source = format!("{other}\nexport {{ Widget }} from './widget';\n");
             assert_eq!(

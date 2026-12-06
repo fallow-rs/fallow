@@ -679,7 +679,38 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
     );
     fix_yes(dir.path());
     let barrel = std::fs::read_to_string(dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!barrel.contains("unused"), "{barrel}");
+    assert!(barrel.starts_with("import './setup';"), "{barrel}");
     let first_setup = barrel.find("'./setup'").unwrap();
     let consumer = barrel.find("'./consumer'").unwrap();
     assert!(first_setup < consumer, "{barrel}");
+
+    let mixed_dir = tempfile::tempdir().unwrap();
+    write_files(
+        mixed_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/index.ts",
+                "import { run, type Kept } from './barrel';\nconst x: Kept = 1;\nrun(x);\n",
+            ),
+            (
+                "src/barrel.ts",
+                "export { unused, type Kept } from './setup';\nimport './consumer';\nexport { alsoUnused } from './setup';\nexport function run(_v: number) {}\n",
+            ),
+            (
+                "src/setup.ts",
+                "export const unused = 1;\nexport const alsoUnused = 2;\nexport type Kept = number;\n",
+            ),
+            ("src/consumer.ts", "export {};\n"),
+        ],
+    );
+    fix_yes(mixed_dir.path());
+    let mixed_barrel = std::fs::read_to_string(mixed_dir.path().join("src/barrel.ts")).unwrap();
+    assert!(!mixed_barrel.contains("unused"), "{mixed_barrel}");
+    assert!(!mixed_barrel.contains("alsoUnused"), "{mixed_barrel}");
+    assert!(mixed_barrel.contains("type Kept"), "{mixed_barrel}");
+    let mixed_setup = mixed_barrel.find("import './setup';").unwrap();
+    let mixed_consumer = mixed_barrel.find("import './consumer';").unwrap();
+    assert!(mixed_setup < mixed_consumer, "{mixed_barrel}");
 }
