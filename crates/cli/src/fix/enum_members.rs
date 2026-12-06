@@ -235,7 +235,11 @@ fn fixes_by_enum<'f>(
     member_fixes: &'f [EnumMemberFix],
     parent: &str,
 ) -> Vec<Vec<&'f EnumMemberFix>> {
-    let mut groups: Vec<(u32, Vec<&EnumMemberFix>)> = Vec::new();
+    let mut groups: Vec<(
+        u32,
+        &fallow_engine::source_edits::EnumSpans,
+        Vec<&EnumMemberFix>,
+    )> = Vec::new();
     for fix in member_fixes.iter().filter(|fix| fix.parent_name == parent) {
         let Ok(line) = u32::try_from(fix.line_idx + 1) else {
             continue;
@@ -243,18 +247,23 @@ fn fixes_by_enum<'f>(
         let Some(enumeration) = index.enum_on_line(parent, line) else {
             continue;
         };
-        if !enumeration.has_pure_member(&fix.member_name) {
-            continue;
-        }
         match groups
             .iter_mut()
-            .find(|(body_start, _)| *body_start == enumeration.body_start)
+            .find(|(body_start, _, _)| *body_start == enumeration.body_start)
         {
-            Some((_, group)) => group.push(fix),
-            None => groups.push((enumeration.body_start, vec![fix])),
+            Some((_, _, group)) => group.push(fix),
+            None => groups.push((enumeration.body_start, enumeration, vec![fix])),
         }
     }
-    groups.into_iter().map(|(_, group)| group).collect()
+    groups
+        .into_iter()
+        .filter_map(|(_, enumeration, mut group)| {
+            let requested: Vec<&str> = group.iter().map(|fix| fix.member_name.as_str()).collect();
+            let removable = enumeration.removable_members(&requested);
+            group.retain(|fix| removable.contains(&fix.member_name.as_str()));
+            (!group.is_empty()).then_some(group)
+        })
+        .collect()
 }
 
 /// The byte edits that remove the members of `enum_fixes` from their enum.

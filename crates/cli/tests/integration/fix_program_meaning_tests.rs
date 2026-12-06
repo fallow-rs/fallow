@@ -840,3 +840,52 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
         "{split_impure}"
     );
 }
+
+#[test]
+fn fix_keeps_pure_enum_members_referenced_by_kept_initializers() {
+    let dep_dir = tempfile::tempdir().unwrap();
+    write_files(
+        dep_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/registry.ts",
+                "function register(v: number): number { return v; }\nconst Seed = 99;\nexport enum Registry {\n  Seed = 2,\n  Unused = 3,\n  Init = register(Seed),\n  Offset = 1 << 4,\n  Used,\n}\nexport function readSeed() { return Seed; }\n",
+            ),
+            (
+                "src/index.ts",
+                "import { Registry, readSeed } from './registry';\nconsole.log(Registry.Used, readSeed());\n",
+            ),
+        ],
+    );
+    fix_yes(dep_dir.path());
+    let registry = std::fs::read_to_string(dep_dir.path().join("src/registry.ts")).unwrap();
+    assert!(registry.contains("Seed = 2"), "{registry}");
+    assert!(!registry.contains("Unused"), "{registry}");
+    assert!(registry.contains("Init = register(Seed)"), "{registry}");
+    assert!(registry.contains("Offset = 1 << 4"), "{registry}");
+    assert!(registry.contains("Used"), "{registry}");
+
+    let comment_dir = tempfile::tempdir().unwrap();
+    write_files(
+        comment_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/comment.ts",
+                "function init(): number { return 1; }\nexport/* keep */enum StartupMarker {\n  Installed = init(),\n}\nexport function boot() {}\n",
+            ),
+            (
+                "src/index.ts",
+                "import { boot } from './comment';\nboot();\n",
+            ),
+        ],
+    );
+    fix_yes(comment_dir.path());
+    let commented = std::fs::read_to_string(comment_dir.path().join("src/comment.ts")).unwrap();
+    assert!(!commented.contains("export/* keep */enum"), "{commented}");
+    assert!(
+        commented.contains("/* keep */enum StartupMarker"),
+        "{commented}"
+    );
+}

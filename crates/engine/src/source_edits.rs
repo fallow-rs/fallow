@@ -11,12 +11,14 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    BinaryOperator, ClassBody, Declaration, ExportDefaultDeclarationKind, Expression, Program,
-    Statement, TSEnumBody, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
-    TSGlobalDeclaration, TSNamespaceDeclaration, UnaryOperator,
+    BinaryOperator, ClassBody, ComputedMemberExpression, Declaration, ExportDefaultDeclarationKind,
+    Expression, IdentifierReference, Program, Statement, StaticMemberExpression, TSEnumBody,
+    TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration, TSGlobalDeclaration,
+    TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, SourceType};
+use rustc_hash::FxHashSet;
 
 /// One replacement of a byte range of the source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,25 +184,56 @@ impl EnumSpans {
         self.complete && self.values.iter().all(|value| value.pure)
     }
 
-    /// True when `self` has at least one member named `name` and every member
-    /// of that name has a side-effect-free initializer.
+    /// Subset of `requested` member names that are safe to remove together:
+    /// every returned member has a pure initializer, and no member remaining in
+    /// `self` references a returned member in its initializer.
     #[must_use]
-    pub fn has_pure_member(&self, name: &str) -> bool {
-        let mut matched = false;
-        for ((member, _), value) in self.members.iter().zip(&self.values) {
-            if member == name {
-                if !value.pure {
-                    return false;
+    pub fn removable_members<'a>(&self, requested: &[&'a str]) -> Vec<&'a str> {
+        if !self.complete {
+            return Vec::new();
+        }
+        let mut removable: FxHashSet<&str> = requested
+            .iter()
+            .copied()
+            .filter(|&name| {
+                let mut matched = false;
+                for ((member, _), value) in self.members.iter().zip(&self.values) {
+                    if member == name {
+                        if !value.pure {
+                            return false;
+                        }
+                        matched = true;
+                    }
                 }
-                matched = true;
+                matched
+            })
+            .collect();
+        loop {
+            let mut changed = false;
+            for ((member, _), value) in self.members.iter().zip(&self.values) {
+                if removable.contains(member.as_str()) {
+                    continue;
+                }
+                for dep in &value.deps {
+                    if removable.remove(dep.as_str()) {
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
-        matched
+        requested
+            .iter()
+            .copied()
+            .filter(|name| removable.contains(*name))
+            .collect()
     }
 }
 
 /// The value of one enum member, as far as the syntax tells it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MemberValue {
     /// True when the member has an initializer.
     initialized: bool,
@@ -210,6 +243,8 @@ struct MemberValue {
     /// give it: a computed or string initializer, a member that counts on
     /// from such a member, or a member of a `declare enum`.
     number: Option<i64>,
+    /// Names of members of the same enum referenced inside the initializer.
+    deps: Vec<String>,
 }
 
 fn enum_member_name(id: &TSEnumMemberName<'_>) -> Option<String> {
@@ -345,6 +380,43 @@ fn literal_integer(initializer: &Expression<'_>) -> Option<i64> {
 /// An enum is ambient when it has `declare`, when it is inside a `declare`
 /// module, namespace or global block, or when it is in a declaration file
 /// (`in_ambient_context`).
+struct EnumMemberDepCollector<'c> {
+    enum_name: &'c str,
+    declared: &'c FxHashSet<String>,
+    deps: Vec<String>,
+}
+
+impl EnumMemberDepCollector<'_> {
+    fn record(&mut self, candidate: &str) {
+        if self.declared.contains(candidate) && !self.deps.iter().any(|dep| dep == candidate) {
+            self.deps.push(candidate.to_owned());
+        }
+    }
+}
+
+impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.record(it.name.as_str());
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if matches!(&it.object, Expression::Identifier(obj) if obj.name == self.enum_name) {
+            self.record(it.property.name.as_str());
+        }
+        oxc_ast_visit::walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if matches!(&it.object, Expression::Identifier(obj) if obj.name == self.enum_name)
+            && let Expression::StringLiteral(prop) = &it.expression
+            && let Some(key) = prop.value.as_str()
+        {
+            self.record(key);
+        }
+        oxc_ast_visit::walk::walk_computed_member_expression(self, it);
+    }
+}
+
 fn member_values(
     declaration: &TSEnumDeclaration<'_>,
     in_ambient_context: bool,
@@ -352,6 +424,12 @@ fn member_values(
     let ambient_decl = declaration.declare || in_ambient_context;
     let ambient = ambient_decl && !declaration.r#const;
     let enum_name = declaration.id.name.as_str();
+    let declared_names: FxHashSet<String> = declaration
+        .body
+        .members
+        .iter()
+        .filter_map(|member| enum_member_name(&member.id))
+        .collect();
     let mut previous: Option<Option<i64>> = None;
     let mut previous_pure = true;
     let mut seen_impure = false;
@@ -359,6 +437,19 @@ fn member_values(
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
         let name = enum_member_name(&member.id);
+        let deps = member
+            .initializer
+            .as_ref()
+            .map(|initializer| {
+                let mut collector = EnumMemberDepCollector {
+                    enum_name,
+                    declared: &declared_names,
+                    deps: Vec::new(),
+                };
+                collector.visit_expression(initializer);
+                collector.deps
+            })
+            .unwrap_or_default();
         let number = match &member.initializer {
             Some(initializer) => literal_integer(initializer),
             None if ambient => None,
@@ -394,6 +485,7 @@ fn member_values(
             initialized: member.initializer.is_some(),
             pure,
             number,
+            deps,
         });
     }
     values
@@ -549,7 +641,10 @@ impl SourceEditIndex {
         if removed
             .iter()
             .zip(&enumeration.values)
-            .any(|(&gone, value)| gone && !value.pure)
+            .any(|(&gone, value)| {
+                (gone && !value.pure)
+                    || (!gone && value.deps.iter().any(|dep| members.contains(&dep.as_str())))
+            })
         {
             return Err(EditRefusal::SideEffect);
         }
@@ -917,11 +1012,11 @@ impl<'a> Visit<'a> for MemberCollector {
         let all_values = member_values(it, self.ambient_depth > 0);
         let mut values = Vec::with_capacity(it.body.members.len());
         let mut members = Vec::with_capacity(it.body.members.len());
-        for (position, member) in it.body.members.iter().enumerate() {
+        for (member, value) in it.body.members.iter().zip(all_values) {
             let Some(name) = enum_member_name(&member.id) else {
                 continue;
             };
-            values.push(all_values[position]);
+            values.push(value);
             members.push((
                 name,
                 MemberSpan {
@@ -1115,11 +1210,15 @@ fn keyword_end(file: &str, start: u32, kind: ExportStatementKind) -> Option<u32>
     Some(start + removed)
 }
 
-/// `text` without its leading spaces and tabs when white space or a line break
-/// separates the keyword from the next token.
+/// `text` without its leading spaces and tabs when white space, a line break,
+/// or a comment separates the keyword from the next token.
 fn skip_blank(text: &str) -> Option<&str> {
     let rest = text.trim_start_matches([' ', '\t']);
-    (rest.len() < text.len() || rest.starts_with(['\r', '\n'])).then_some(rest)
+    (rest.len() < text.len()
+        || rest.starts_with(['\r', '\n'])
+        || rest.starts_with("/*")
+        || rest.starts_with("//"))
+    .then_some(rest)
 }
 
 #[cfg(test)]
@@ -1220,6 +1319,7 @@ mod tests {
             ("export async function f() {}\n", "async function f() {}\n"),
             ("export abstract class C {}\n", "abstract class C {}\n"),
             ("export enum E { A }\n", "enum E { A }\n"),
+            ("export/* keep */enum E { A }\n", "/* keep */enum E { A }\n"),
             (
                 "export default function named() {}\n",
                 "function named() {}\n",
@@ -1710,6 +1810,11 @@ mod tests {
                 "enum E {\n  Touch = init(),\n  Later = 1,\n  Read = E.Later,\n}\n",
                 "Read",
                 4,
+            ),
+            (
+                "const Seed = 99;\nenum E {\n  Seed = 2,\n  Init = register(Seed),\n  Offset = 1 << 4,\n  Used,\n}\n",
+                "Seed",
+                3,
             ),
         ] {
             assert_eq!(
