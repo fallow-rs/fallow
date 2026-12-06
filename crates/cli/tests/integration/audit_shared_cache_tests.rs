@@ -309,3 +309,69 @@ fn audit_cache_prune_reclaims_pre_upgrade_root_entries_of_sibling_worktrees() {
     assert_eq!(reported["disposition"], "removed");
     assert_eq!(reported["reason"], "aged-out");
 }
+
+#[test]
+fn concurrent_audits_across_distinct_tmpdirs_serialize_worktree_mutations() {
+    const WORKERS: usize = 8;
+    const ROUNDS: usize = 6;
+
+    let fixture = TempDir::new().unwrap();
+    let tmp_a = TempDir::new().unwrap();
+    let tmp_b = TempDir::new().unwrap();
+    let main_wt = fixture.path().join("main-wt");
+    let linked_wt = fixture.path().join("linked-wt");
+    fs::create_dir_all(main_wt.join("src")).unwrap();
+    fs::write(
+        main_wt.join("package.json"),
+        r#"{"name":"t","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(main_wt.join("src/index.ts"), "export const used = 1;\n").unwrap();
+
+    git(&main_wt, &["init", "-b", "main"]);
+    commit_all(&main_wt, "initial");
+    fs::write(
+        main_wt.join("src/index.ts"),
+        "export const used = 1;\nexport const extra = 2;\n",
+    )
+    .unwrap();
+    commit_all(&main_wt, "second");
+    git(
+        &main_wt,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature-concurrent",
+            linked_wt.to_str().unwrap(),
+        ],
+    );
+
+    for _ in 0..ROUNDS {
+        let barrier = std::sync::Barrier::new(WORKERS);
+        std::thread::scope(|scope| {
+            for worker in 0..WORKERS {
+                let barrier = &barrier;
+                let root = if worker % 2 == 0 {
+                    &main_wt
+                } else {
+                    &linked_wt
+                };
+                let tmp_dir = if (worker / 2) % 2 == 0 {
+                    tmp_a.path()
+                } else {
+                    tmp_b.path()
+                };
+                scope.spawn(move || {
+                    barrier.wait();
+                    let (code, json, stderr) =
+                        run_fallow_in_tmp(root, tmp_dir, &["audit", "--base", "HEAD~1"]);
+                    assert!(
+                        matches!(code, 0 | 1),
+                        "concurrent cross-TMPDIR audit exited {code}: {json}\n{stderr}",
+                    );
+                });
+            }
+        });
+    }
+}

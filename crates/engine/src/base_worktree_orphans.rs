@@ -17,6 +17,17 @@ pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(60);
 
 /// Remove a registered Fallow base snapshot with `git worktree remove --force`.
 pub fn remove_audit_worktree(repo_root: &Path, path: &Path) {
+    let _lock = match crate::base_worktree_registration::lock_repo_worktree_admin(repo_root) {
+        Ok(lock) => lock,
+        Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %err,
+                "skipping git worktree remove because repository worktree lock failed",
+            );
+            return;
+        }
+    };
     let mut command = git_in(repo_root);
     command.args([
         "worktree",
