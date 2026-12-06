@@ -136,12 +136,35 @@ impl TsconfigOutputMap {
         self.resolve_source(entry, source_extensions, RootDirDefault::Skip)
     }
 
+    /// Whether `entry` carries an emitted JavaScript or declaration suffix that
+    /// a `tsconfig` `outDir` or `declarationDir` mapping can resolve to source.
+    #[must_use]
+    pub fn entry_has_output_suffix(entry: &str) -> bool {
+        let path = Path::new(entry);
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        if DECLARATION_OUTPUT_SUFFIXES
+            .iter()
+            .any(|suffix| file_name.ends_with(suffix))
+        {
+            return true;
+        }
+        matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("js" | "jsx" | "mjs" | "cjs")
+        )
+    }
+
     fn resolve_source(
         &self,
         entry: &str,
         source_extensions: &[&str],
         root_dir_default: RootDirDefault,
     ) -> TsconfigOutputResolution {
+        if !Self::entry_has_output_suffix(entry) {
+            return TsconfigOutputResolution::Unconfigured;
+        }
         let Some(root) = self.root.as_deref() else {
             return TsconfigOutputResolution::Unconfigured;
         };
@@ -298,21 +321,24 @@ fn existing_source(
     (candidate.starts_with(root) && candidate.is_file()).then_some(candidate)
 }
 
+fn is_tsconfig_file_name(name: &str) -> bool {
+    name.starts_with("tsconfig")
+        && Path::new(name).extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
+        })
+}
+
 fn tsconfig_paths(root: &Path) -> Option<Vec<PathBuf>> {
     let mut configs = std::fs::read_dir(root)
         .ok()?
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("tsconfig"))
-                && path.extension().is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("json")
-                        || extension.eq_ignore_ascii_case("jsonc")
-                })
+        .filter_map(|entry| {
+            let file_name = entry.file_name();
+            if !file_name.to_str().is_some_and(is_tsconfig_file_name) {
+                return None;
+            }
+            let path = entry.path();
+            path.is_file().then_some(path)
         })
         .collect::<Vec<_>>();
     configs.sort();

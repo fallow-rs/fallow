@@ -27,14 +27,16 @@ pub(crate) use entry_points::{
     DiscoveredPaths, EntryPointDiscovery, ScriptWorkspaces, collect_workspace_packages,
     discover_dynamically_loaded_entry_points, discover_plugin_entry_point_sets_timed,
     discover_root_entry_points, discover_workspace_package_entry_points, is_below_fixture_dir,
-    resolve_entry_path_with_discovered, resolve_entry_path_with_tracking,
-    warn_skipped_entry_summary, workspace_runtime_script_seeds,
+    resolve_entry_path_with_tracking, warn_skipped_entry_summary, workspace_runtime_script_seeds,
 };
 pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_points};
 pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use orphan_declarations::find_orphan_module_declaration_files;
-pub(crate) use output_entry_source::output_entry_source_file;
+pub(crate) use output_entry_source::{
+    LazyTsconfigOutputMap, output_entry_source_file,
+    resolve_entry_path_with_discovered_and_output_map,
+};
 pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};

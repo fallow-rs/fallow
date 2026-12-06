@@ -178,16 +178,19 @@ fn tsconfig_paths(root: &Path, dir: &Path) -> Vec<PathBuf> {
     };
     let mut configs: Vec<PathBuf> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("tsconfig"))
-                && path.extension().is_some_and(|extension| {
+        .filter_map(|entry| {
+            let file_name = entry.file_name();
+            let name = file_name.to_str()?;
+            if !name.starts_with("tsconfig")
+                || !Path::new(name).extension().is_some_and(|extension| {
                     extension.eq_ignore_ascii_case("json")
                         || extension.eq_ignore_ascii_case("jsonc")
                 })
-                && path.is_file()
+            {
+                return None;
+            }
+            let path = entry.path();
+            path.is_file().then_some(path)
         })
         .collect();
     configs.sort();

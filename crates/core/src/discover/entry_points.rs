@@ -1,7 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
-use super::default_index::{PackageFiles, apply_default_fallback};
 use super::{
+    default_index::{PackageFiles, apply_default_fallback},
+    output_entry_source::LazyTsconfigOutputMap,
     project_read,
     source_probe::{
         has_non_runnable_extension, probe_directory_index_where, probe_runnable_file_where,
@@ -9,7 +10,7 @@ use super::{
     },
     walk::SOURCE_EXTENSIONS,
 };
-use fallow_config::{PackageJson, ResolvedConfig, TsconfigOutputMap, TsconfigOutputResolution};
+use fallow_config::{PackageJson, ResolvedConfig, TsconfigOutputResolution};
 use fallow_graph::resolve::{OUTPUT_DIRS, output_entry_to_source_path_where};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -215,7 +216,7 @@ pub fn resolve_entry_path_with_tracking(
     skipped_entries: Option<&mut FxHashMap<String, usize>>,
     discovered: Option<IsDiscovered<'_>>,
 ) -> Option<EntryPoint> {
-    let output_map = TsconfigOutputMap::from_project(base);
+    let output_map = LazyTsconfigOutputMap::new(base);
     resolve_entry_path_with_output_map(
         base,
         entry,
@@ -279,7 +280,7 @@ impl<'a> DiscoveredPaths<'a> {
 /// package and, when known, the discovered files of the project.
 #[derive(Clone, Copy)]
 pub(super) struct EntryTargets<'a> {
-    pub(super) output_map: &'a TsconfigOutputMap,
+    pub(super) output_map: &'a LazyTsconfigOutputMap<'a>,
     /// `None` keeps the disk check: a `lib/` file on disk stays the entry.
     pub(super) discovered: Option<IsDiscovered<'a>>,
     /// How a reference that is not build output maps to a file on disk.
@@ -318,7 +319,7 @@ fn is_plain_relative(path: &Path) -> bool {
         .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
 }
 
-fn resolve_entry_path_with_output_map(
+pub(super) fn resolve_entry_path_with_output_map(
     base: &Path,
     entry: &str,
     canonical_root: &Path,
@@ -557,7 +558,7 @@ pub(super) fn resolve_script_entry_path(
         source,
         None,
         EntryTargets {
-            output_map: &TsconfigOutputMap::from_project(base),
+            output_map: &LazyTsconfigOutputMap::new(base),
             discovered: None,
             probe,
         },
@@ -579,11 +580,9 @@ fn resolve_entry_path(
     resolve_entry_path_with_tracking(base, entry, canonical_root, source, None, None)
 }
 
-/// Resolve a package entry path against the analyzed files.
-///
-/// A `lib/` file on disk that `is_discovered` rejects counts as absent, so
-/// the entry maps to the same-stem file under `src/`.
-pub fn resolve_entry_path_with_discovered(
+/// Resolve a package entry path against analyzed files (`lib/` falls back to `src/`).
+#[cfg(test)]
+fn resolve_entry_path_with_discovered(
     base: &Path,
     entry: &str,
     canonical_root: &Path,
@@ -659,7 +658,7 @@ fn push_package_json_entries(
     ignored: IgnoredCommandEntries<'_>,
     workspaces: ScriptWorkspaces<'_>,
 ) {
-    let output_map = TsconfigOutputMap::from_project(root);
+    let output_map = LazyTsconfigOutputMap::new(root);
     for (field, entry_path) in pkg.entry_points_by_field() {
         if let Some(ep) = resolve_entry_path_with_output_map(
             root,
@@ -1068,7 +1067,7 @@ fn collect_nested_package_entries(
     let Some(pkg) = project_read::package_json(search.workspaces.project_root, pkg_dir) else {
         return;
     };
-    let output_map = TsconfigOutputMap::from_project(pkg_dir);
+    let output_map = LazyTsconfigOutputMap::new(pkg_dir);
     for (field, entry_path) in pkg.entry_points_by_field() {
         if entry_path.contains('*') {
             expand_wildcard_entries(pkg_dir, &entry_path, field, search.files, entries.runtime);
@@ -1113,7 +1112,7 @@ pub fn discover_workspace_package_entry_points(
     if let Some(pkg) = pkg {
         let canonical_ws_root =
             dunce::canonicalize(ws_root).unwrap_or_else(|_| ws_root.to_path_buf());
-        let output_map = TsconfigOutputMap::from_project(ws_root);
+        let output_map = LazyTsconfigOutputMap::new(ws_root);
         for (field, path) in pkg.entry_points_by_field() {
             if path.contains('*') {
                 expand_wildcard_entries(ws_root, &path, field, all_files, &mut discovery.entries);
