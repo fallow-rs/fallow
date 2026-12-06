@@ -786,8 +786,8 @@ impl AnalysisSession {
         retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
-        // The prelude reads only the discovery, so the parse runs beside it.
-        // The prelude runs its script stage beside plugin detection.
+        let _manifest_reads = fallow_config::begin_manifest_read_pass();
+        // The prelude reads only the discovery, so parse and script/plugin stages run beside each other.
         let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
         let (parsed, prelude) = run_beside(parse, || {
             core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
@@ -1251,6 +1251,7 @@ fn run_engine_owned_dead_code_pipeline(
         retain_files,
         cancellation,
     } = input;
+    let _manifest_reads = fallow_config::begin_manifest_read_pass();
     let stopped = |stage: &str| -> EngineResult<()> {
         if token_is_set(cancellation) {
             return Err(crate::EngineError::cancelled(stage));
@@ -1272,7 +1273,6 @@ fn run_engine_owned_dead_code_pipeline(
         graph_cache_rejection,
     } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
     stopped("the dead-code detectors")?;
-
     let mut detector = core_backend::run_dead_code_detectors(
         &prelude,
         &graph.graph,

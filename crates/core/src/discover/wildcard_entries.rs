@@ -27,6 +27,57 @@ use crate::plugins::config_parser::lexical_normalize;
 /// in the package root stay entries. A package that publishes its build output
 /// as the package root has no committed JavaScript files there, but a
 /// hand-written package exports its root files and keeps helpers in `src`.
+/// Lazy view of a workspace package's discovered files, computing the
+/// binary-searched slice below `ws_root` only when a wildcard or fallback needs it.
+pub(super) struct WorkspaceFileView<'a> {
+    ws_root: &'a Path,
+    all_files: &'a [DiscoveredFile],
+    package_files: Option<&'a super::PackageFiles<'a>>,
+    below_ws: Option<&'a [DiscoveredFile]>,
+}
+
+impl<'a> WorkspaceFileView<'a> {
+    pub(super) const fn new(
+        ws_root: &'a Path,
+        all_files: &'a [DiscoveredFile],
+        package_files: Option<&'a super::PackageFiles<'a>>,
+    ) -> Self {
+        Self {
+            ws_root,
+            all_files,
+            package_files,
+            below_ws: None,
+        }
+    }
+
+    pub(super) fn below_ws(&mut self) -> &'a [DiscoveredFile] {
+        self.below_ws.get_or_insert_with(|| {
+            self.package_files
+                .map_or(self.all_files, |files| files.below(self.ws_root))
+        })
+    }
+
+    pub(super) fn expand_wildcard(
+        &mut self,
+        pattern: &str,
+        field: PackageEntryField,
+        entries: &mut Vec<EntryPoint>,
+    ) {
+        let is_plain_relative = Path::new(pattern).components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+        let files = if is_plain_relative {
+            self.below_ws()
+        } else {
+            self.all_files
+        };
+        expand_wildcard_entries(self.ws_root, pattern, field, files, entries);
+    }
+}
+
 pub(super) fn expand_wildcard_entries(
     base: &Path,
     pattern: &str,
@@ -35,24 +86,62 @@ pub(super) fn expand_wildcard_entries(
     entries: &mut Vec<EntryPoint>,
 ) {
     let source = EntryPointSource::from(field);
+    let package_root = lexical_normalize(base);
+    let mut nested_packages = FxHashMap::default();
     if is_root_output_target(pattern) {
         let before = entries.len();
         for source_pattern in wildcard_source_patterns(pattern, false) {
-            push_wildcard_matches(base, &source_pattern, files, entries, Capture::Any, &source);
+            push_wildcard_matches(
+                base,
+                &package_root,
+                &source_pattern,
+                files,
+                entries,
+                Capture::Any,
+                &source,
+                &mut nested_packages,
+            );
         }
         let capture = if entries.len() == before {
             Capture::Any
         } else {
             Capture::SingleSegment
         };
-        push_wildcard_matches(base, pattern, files, entries, capture, &source);
+        push_wildcard_matches(
+            base,
+            &package_root,
+            pattern,
+            files,
+            entries,
+            capture,
+            &source,
+            &mut nested_packages,
+        );
         return;
     }
     let before = entries.len();
-    push_wildcard_matches(base, pattern, files, entries, Capture::Any, &source);
+    push_wildcard_matches(
+        base,
+        &package_root,
+        pattern,
+        files,
+        entries,
+        Capture::Any,
+        &source,
+        &mut nested_packages,
+    );
     let has_direct_match = entries.len() > before;
     for source_pattern in wildcard_source_patterns(pattern, has_direct_match) {
-        push_wildcard_matches(base, &source_pattern, files, entries, Capture::Any, &source);
+        push_wildcard_matches(
+            base,
+            &package_root,
+            &source_pattern,
+            files,
+            entries,
+            Capture::Any,
+            &source,
+            &mut nested_packages,
+        );
     }
 }
 
@@ -156,13 +245,19 @@ enum Capture {
 
 /// Push the discovered files that match one wildcard target, each with
 /// `source`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares normalized package root and nested-package cache across pattern expansions"
+)]
 fn push_wildcard_matches(
     base: &Path,
+    package_root: &Path,
     pattern: &str,
     files: &[DiscoveredFile],
     entries: &mut Vec<EntryPoint>,
     capture: Capture,
     source: &EntryPointSource,
+    nested_packages: &mut FxHashMap<PathBuf, bool>,
 ) {
     let target = lexical_normalize(&base.join(pattern));
     let literal_dir: PathBuf = target
@@ -171,18 +266,21 @@ fn push_wildcard_matches(
         .collect();
     let target = target.to_string_lossy().replace('\\', "/");
     let parts: Vec<&str> = target.split('*').collect();
-    let package_root = lexical_normalize(base);
-    let mut nested_packages = FxHashMap::default();
     for file in files {
         if !file.path.starts_with(&literal_dir) {
             continue;
         }
-        let path = file.path.to_string_lossy().replace('\\', "/");
+        let raw = file.path.to_string_lossy();
+        let path: std::borrow::Cow<'_, str> = if raw.contains('\\') {
+            std::borrow::Cow::Owned(raw.replace('\\', "/"))
+        } else {
+            raw
+        };
         let Some(captured) = subpath_capture(&path, &parts) else {
             continue;
         };
         if (capture == Capture::Any || !captured.contains('/'))
-            && !is_in_nested_package(&file.path, &package_root, &mut nested_packages)
+            && !is_in_nested_package(&file.path, package_root, nested_packages)
         {
             entries.push(EntryPoint {
                 path: file.path.clone(),
@@ -627,5 +725,53 @@ mod tests {
         );
 
         assert_eq!(entry_names(&entries, dir.path()), vec!["src/top.ts"]);
+    }
+
+    #[test]
+    fn workspace_wildcards_use_package_slice_for_plain_relative_and_all_files_for_parent() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let ws_root = dir.path().join("packages/a");
+        let sibling = dir.path().join("packages/shared");
+        std::fs::create_dir_all(ws_root.join("src")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(ws_root.join("src/index.ts"), "export {};").unwrap();
+        std::fs::write(sibling.join("helper.ts"), "export {};").unwrap();
+
+        let files = discovered_files_under(dir.path());
+        let package_files = super::super::PackageFiles::new(&files);
+        let pkg: PackageJson =
+            serde_json::from_str(r#"{"name":"a","exports":{"./*":"./src/*.ts"}}"#)
+                .expect("parse pkg");
+        let packages = std::sync::Arc::default();
+        let runtime_seeds = super::super::RuntimeScriptSeeds::default();
+        let discovery = super::super::discover_workspace_package_entry_points(
+            &ws_root,
+            &files,
+            Some(&package_files),
+            Some(&pkg),
+            crate::scripts::IgnoredCommandEntries::NONE,
+            super::super::ScriptWorkspaces {
+                packages: &packages,
+                project_root: dir.path(),
+                runtime_seeds: &runtime_seeds,
+                discovered: None,
+            },
+        );
+        assert_eq!(
+            entry_names(&discovery.entries, dir.path()),
+            vec!["packages/a/src/index.ts"]
+        );
+
+        let mut view = WorkspaceFileView::new(&ws_root, &files, Some(&package_files));
+        let mut parent_entries = Vec::new();
+        view.expand_wildcard(
+            "../shared/*.ts",
+            PackageEntryField::Exports,
+            &mut parent_entries,
+        );
+        assert_eq!(
+            entry_names(&parent_entries, dir.path()),
+            vec!["packages/shared/helper.ts"]
+        );
     }
 }

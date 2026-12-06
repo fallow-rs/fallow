@@ -47,7 +47,7 @@ use plugin_entries::discover_plugin_entry_point_sets;
 pub use plugin_entries::is_below_fixture_dir;
 pub use plugin_entries::{discover_plugin_entry_point_sets_timed, discover_plugin_entry_points};
 use script_package::{ScriptPackage, push_script_entries};
-use wildcard_entries::{expand_wildcard_entries, exports_package_dirs};
+use wildcard_entries::{WorkspaceFileView, expand_wildcard_entries, exports_package_dirs};
 
 const SKIPPED_ENTRY_WARNING_PREVIEW: usize = 5;
 
@@ -1108,14 +1108,14 @@ pub fn discover_workspace_package_entry_points(
     workspaces: ScriptWorkspaces<'_>,
 ) -> EntryPointDiscovery {
     let mut discovery = EntryPointDiscovery::default();
-
+    let mut ws_files = WorkspaceFileView::new(ws_root, all_files, package_files);
     if let Some(pkg) = pkg {
         let canonical_ws_root =
             dunce::canonicalize(ws_root).unwrap_or_else(|_| ws_root.to_path_buf());
         let output_map = LazyTsconfigOutputMap::new(ws_root);
         for (field, path) in pkg.entry_points_by_field() {
             if path.contains('*') {
-                expand_wildcard_entries(ws_root, &path, field, all_files, &mut discovery.entries);
+                ws_files.expand_wildcard(&path, field, &mut discovery.entries);
             } else if let Some(ep) = resolve_entry_path_with_output_map(
                 ws_root,
                 &path,
@@ -1131,7 +1131,6 @@ pub fn discover_workspace_package_entry_points(
                 discovery.entries.push(ep);
             }
         }
-
         if let Some(scripts) = &pkg.scripts {
             let package = ScriptPackage {
                 root: ws_root,
@@ -1151,13 +1150,8 @@ pub fn discover_workspace_package_entry_points(
             );
         }
     }
-
     if discovery.entries.is_empty() {
-        discovery.entries = apply_default_fallback(
-            package_files.map_or(all_files, |files| files.below(ws_root)),
-            ws_root,
-            Some(ws_root),
-        );
+        discovery.entries = apply_default_fallback(ws_files.below_ws(), ws_root, Some(ws_root));
     }
 
     discovery.entries.sort_by(|a, b| a.path.cmp(&b.path));

@@ -1651,7 +1651,7 @@ fn load_workspace_packages(
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<LoadedWorkspacePackage> {
     workspaces
-        .iter()
+        .par_iter()
         .filter_map(|ws| {
             fallow_config::load_dir_package_json(&ws.root).map(|pkg| (ws.clone(), pkg))
         })
