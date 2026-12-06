@@ -22,7 +22,7 @@ path = "src/main.rs"
 
 [dependencies]
 rmcp = { version = "3.10", features = ["transport-io", "elicitation"] }
-rquickjs = { version = "0.14", features = ["allocator"] }
+rquickjs = { version = "0.15", features = ["allocator"] }
 fallow-api.workspace = true
 fallow-output.workspace = true
 fallow-process = { workspace = true, features = ["tokio"] }
