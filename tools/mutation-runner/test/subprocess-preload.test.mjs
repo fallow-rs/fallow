@@ -33,6 +33,8 @@ const createWorkspace = () => {
     "src.cjs": '// planned cjs\nconsole.log("ORIGINAL");\n',
     "target.cjs": 'console.log("MUTANT");\n',
     "unplanned.js": '// unplanned js\nconsole.log("ORIGINAL");\n',
+    // A CommonJS file that loads a planned file with `require`.
+    "requires-src.js": 'require("./src.js");\n',
     "unplanned.cjs": '// unplanned cjs\nconsole.log("ORIGINAL");\n',
     "src.mjs": '// planned mjs\nconsole.log("ORIGINAL");\n',
     "target.mjs": 'console.log("MUTANT");\n',
@@ -111,7 +113,7 @@ describe("subprocess preload flag", () => {
 
   test("a child whose command starts async loader hooks gets the served copy or original file", () => {
     const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, "");
-    for (const file of ["src.mjs", "src.js", "src.cjs"]) {
+    for (const file of ["src.mjs", "src.js", "src.cjs", "requires-src.js"]) {
       const child = runChild(workspace.dir, flag, ["--import", "./async-loader.mjs"], file);
       assert.equal(child.stdout, "MUTANT", `${file}: ${child.stderr}`);
     }
@@ -126,7 +128,7 @@ describe("subprocess preload flag", () => {
     process.env.NODE_OPTIONS = "--import=./async-loader.mjs";
     setSubprocessPreload(PRELOAD, { overlay: workspace.overlay });
     assert.match(process.env.NODE_OPTIONS, /^--import=\.\/async-loader\.mjs --import=file:/u);
-    for (const file of ["src.js", "src.cjs"]) {
+    for (const file of ["src.js", "src.cjs", "requires-src.js"]) {
       const child = runChild(workspace.dir, process.env.NODE_OPTIONS, [], file);
       assert.equal(child.stdout, "MUTANT", `${file}: ${child.stderr}`);
     }

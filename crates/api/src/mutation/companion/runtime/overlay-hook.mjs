@@ -30,6 +30,11 @@ const isNullCommonJsSource = (error, url, format) =>
 /**
  * Calls `nextLoad`, supplying the file bytes when Node 22 rejects the nullish
  * source that the default async loader returns for a CommonJS file.
+ *
+ * Node 22.18 to 22.22 then run the file in the CommonJS wrapper of the ESM
+ * loader. Its `require` has no `require.cache`, and it does not load JSON or a
+ * file that a loader such as tsx compiles. Node 22.23 and later return the
+ * source, so this fallback does not run there.
  */
 const loadNext = (url, context, nextLoad) => {
   try {
