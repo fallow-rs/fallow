@@ -97,6 +97,10 @@ vi.mock("node:crypto", () => ({
   verify: () => true,
 }));
 
+vi.mock("@noble/post-quantum/ml-dsa.js", () => ({
+  ml_dsa65: { verify: () => true },
+}));
+
 const respond = (statusCode: number, body: Buffer) => {
   const response = new EventEmitter() as EventEmitter & {
     statusCode: number;
@@ -205,8 +209,10 @@ const outputChannel = { appendLine: (line: string) => outputLines.push(line) } a
 const installOldBinaries = () => {
   mockFiles[lspPath] = oldBytes;
   mockFiles[`${lspPath}.sig`] = signatureBytes;
+  mockFiles[`${lspPath}.mldsa65.sig`] = signatureBytes;
   mockFiles[cliPath] = oldBytes;
   mockFiles[`${cliPath}.sig`] = signatureBytes;
+  mockFiles[`${cliPath}.mldsa65.sig`] = signatureBytes;
   mockFiles[path.join(binDir, ".fallow-version")] = "2.25.0";
 };
 
@@ -224,6 +230,10 @@ const publishedRelease = () => {
       {
         name: `${name}-${target}${extension}.sig`,
         browser_download_url: `https://example.invalid/${name}.sig`,
+      },
+      {
+        name: `${name}-${target}${extension}.mldsa65.sig`,
+        browser_download_url: `https://example.invalid/${name}.mldsa65.sig`,
       },
     ]),
   });

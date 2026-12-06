@@ -64,6 +64,12 @@ vi.mock("node:crypto", () => ({
   verify: () => mockSignatureValid,
 }));
 
+vi.mock("@noble/post-quantum/ml-dsa.js", () => ({
+  ml_dsa65: {
+    verify: () => mockSignatureValid,
+  },
+}));
+
 vi.mock("vscode", () => ({
   extensions: {
     getExtension: () => ({
@@ -94,6 +100,8 @@ const lspPath = path.join(binDir, "fallow-lsp");
 const cliPath = path.join(binDir, "fallow");
 const lspSigPath = `${lspPath}.sig`;
 const cliSigPath = `${cliPath}.sig`;
+const lspMldsaSigPath = `${lspPath}.mldsa65.sig`;
+const cliMldsaSigPath = `${cliPath}.mldsa65.sig`;
 const lspDigestPath = `${lspPath}.sha256`;
 const cliDigestPath = `${cliPath}.sha256`;
 const versionPath = path.join(binDir, ".fallow-version");
@@ -289,6 +297,7 @@ describe("getInstalledBinaryPath", () => {
   it("returns path when version marker matches", async () => {
     mockFiles[lspPath] = binaryBytes;
     mockFiles[lspSigPath] = signatureBytes;
+    mockFiles[lspMldsaSigPath] = signatureBytes;
     mockFiles[versionPath] = "2.26.0";
 
     expect(await getInstalledBinaryPath(fakeContext)).toBe(lspPath);
@@ -297,8 +306,10 @@ describe("getInstalledBinaryPath", () => {
   it("returns null for a stale LSP binary but leaves it and its siblings on disk", async () => {
     mockFiles[lspPath] = binaryBytes;
     mockFiles[lspSigPath] = signatureBytes;
+    mockFiles[lspMldsaSigPath] = signatureBytes;
     mockFiles[cliPath] = binaryBytes;
     mockFiles[cliSigPath] = signatureBytes;
+    mockFiles[cliMldsaSigPath] = signatureBytes;
     mockFiles[versionPath] = "2.25.0";
 
     expect(await getInstalledBinaryPath(fakeContext)).toBeNull();
@@ -418,6 +429,7 @@ describe("getInstalledCliPath", () => {
   it("returns the CLI path when the managed install is signed and current", async () => {
     mockFiles[cliPath] = binaryBytes;
     mockFiles[cliSigPath] = signatureBytes;
+    mockFiles[cliMldsaSigPath] = signatureBytes;
     mockFiles[versionPath] = "2.26.0";
     mockExecOutput = "fallow 2.26.0\n";
 
@@ -437,6 +449,7 @@ describe("getInstalledCliPath", () => {
   it("treats a stale CLI binary as stale even when the shared marker is current", async () => {
     mockFiles[cliPath] = binaryBytes;
     mockFiles[cliSigPath] = signatureBytes;
+    mockFiles[cliMldsaSigPath] = signatureBytes;
     mockFiles[versionPath] = "2.26.0";
     mockExecOutput = "fallow 2.25.0\n";
 

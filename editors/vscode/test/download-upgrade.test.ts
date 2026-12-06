@@ -106,6 +106,13 @@ vi.mock("node:crypto", () => ({
     signature.toString() === `sig:${data.toString()}`,
 }));
 
+vi.mock("@noble/post-quantum/ml-dsa.js", () => ({
+  ml_dsa65: {
+    verify: (signature: Uint8Array, data: Uint8Array) =>
+      Buffer.from(signature).toString() === `sig:${Buffer.from(data).toString()}`,
+  },
+}));
+
 const respond = (body: Buffer) => {
   const response = new EventEmitter() as EventEmitter & {
     statusCode: number;
@@ -147,7 +154,7 @@ vi.mock("node:https", () => ({
       if (url.includes("/releases/")) {
         const release = {
           tag_name: "v2.26.0",
-          assets: [ASSET, `${ASSET}.sig`].map((name) => ({
+          assets: [ASSET, `${ASSET}.sig`, `${ASSET}.mldsa65.sig`].map((name) => ({
             name,
             browser_download_url: `https://example.invalid/${name}`,
           })),
@@ -195,6 +202,7 @@ const OLD_BINARY = "fallow@2.25.0";
 const installOldCli = (): void => {
   files[cliPath] = Buffer.from(OLD_BINARY);
   files[`${cliPath}.sig`] = Buffer.from(`sig:${OLD_BINARY}`);
+  files[`${cliPath}.mldsa65.sig`] = Buffer.from(`sig:${OLD_BINARY}`);
   files[`${cliPath}.target`] = "linux-x64-gnu";
   files[path.join(binDir, ".fallow-version")] = "2.25.0";
 };

@@ -149,10 +149,13 @@ test("a missing ML-DSA-65 signature is refused for any known version unless allo
     assert.equal(result.code, "sig-missing", version);
     assert.match(result.message, /ML-DSA-65 signature not found/);
   }
-  assert.deepEqual(_verifyWithKeys(binaryPath, signer.keys, "3.53.0", { allowMissingMldsa: true }), {
-    ok: true,
-    mldsa65: "not-present",
-  });
+  assert.deepEqual(
+    _verifyWithKeys(binaryPath, signer.keys, "3.53.0", { allowMissingMldsa: true }),
+    {
+      ok: true,
+      mldsa65: "not-present",
+    },
+  );
 });
 
 test("a missing ML-DSA-65 signature is accepted for an unknown version", (t) => {
