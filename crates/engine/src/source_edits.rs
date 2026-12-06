@@ -1383,6 +1383,13 @@ mod tests {
             ("export abstract class C {}\n", "abstract class C {}\n"),
             ("export enum E { A }\n", "enum E { A }\n"),
             ("export/* keep */enum E { A }\n", "/* keep */enum E { A }\n"),
+            ("export\nenum E { A }\n", "\nenum E { A }\n"),
+            ("export\r\nenum E { A }\r\n", "\r\nenum E { A }\r\n"),
+            ("export// keep\nenum E { A }\n", "// keep\nenum E { A }\n"),
+            (
+                "export default/* keep */function named() {}\n",
+                "/* keep */function named() {}\n",
+            ),
             (
                 "export default function named() {}\n",
                 "function named() {}\n",
