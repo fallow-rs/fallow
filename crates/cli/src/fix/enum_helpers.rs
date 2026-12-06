@@ -52,9 +52,10 @@ pub(super) fn enum_statement_range(
     let name = statement.names.first()?;
     if !index
         .enums_named(name)
-        .find(|enumeration| {
+        .filter(|enumeration| {
             statement.start < enumeration.body_start && enumeration.body_end <= statement.end
         })
+        .min_by_key(|enumeration| enumeration.body_start)
         .is_some_and(EnumSpans::has_pure_initializers)
     {
         return None;

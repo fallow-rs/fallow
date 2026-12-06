@@ -369,26 +369,24 @@ fn member_values(
         };
         let pure = if ambient_decl {
             true
-        } else if name.is_none() {
+        } else if seen_impure || name.is_none() {
             false
         } else {
-            let trusted: &[String] = if seen_impure { &[] } else { &pure_members };
             match &member.initializer {
-                Some(initializer) => is_pure_enum_initializer(initializer, enum_name, trusted),
+                Some(initializer) => {
+                    is_pure_enum_initializer(initializer, enum_name, &pure_members)
+                }
                 None => previous_pure,
             }
         };
         if !pure {
             seen_impure = true;
         }
-        if let Some(name) = name {
-            if pure && !seen_impure {
-                if !pure_members.contains(&name) {
-                    pure_members.push(name);
-                }
-            } else {
-                pure_members.retain(|known| known != &name);
-            }
+        if let Some(name) = name
+            && pure
+            && !pure_members.contains(&name)
+        {
+            pure_members.push(name);
         }
         previous = Some(number);
         previous_pure = pure;
@@ -1117,10 +1115,11 @@ fn keyword_end(file: &str, start: u32, kind: ExportStatementKind) -> Option<u32>
     Some(start + removed)
 }
 
-/// `text` without its leading spaces and tabs, or `None` when it has none.
+/// `text` without its leading spaces and tabs when white space or a line break
+/// separates the keyword from the next token.
 fn skip_blank(text: &str) -> Option<&str> {
     let rest = text.trim_start_matches([' ', '\t']);
-    (rest.len() < text.len()).then_some(rest)
+    (rest.len() < text.len() || rest.starts_with(['\r', '\n'])).then_some(rest)
 }
 
 #[cfg(test)]
@@ -1700,6 +1699,11 @@ mod tests {
             (
                 "const Infinity = { valueOf() { return 1; } };\nenum E {\n  A = +(Infinity as unknown as number),\n}\n",
                 "A",
+                3,
+            ),
+            (
+                "enum E {\n  Touch = init(),\n  Later = 1,\n  Read = E.Later,\n}\n",
+                "Later",
                 3,
             ),
             (

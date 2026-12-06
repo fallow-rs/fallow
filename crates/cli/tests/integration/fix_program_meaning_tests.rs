@@ -811,4 +811,32 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
     });
     assert!(plain_reported, "{report}");
     assert!(!setup_reported, "{report}");
+
+    let split_impure_dir = tempfile::tempdir().unwrap();
+    write_files(
+        split_impure_dir.path(),
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/split.ts",
+                "function init(): number { return 1; }\nexport\nenum StartupMarker {\n  Installed = init(),\n}\nexport function boot() {}\n",
+            ),
+            ("src/index.ts", "import { boot } from './split';\nboot();\n"),
+        ],
+    );
+    fix_yes(split_impure_dir.path());
+    let split_impure =
+        std::fs::read_to_string(split_impure_dir.path().join("src/split.ts")).unwrap();
+    assert!(
+        !split_impure.contains("export\nenum StartupMarker"),
+        "{split_impure}"
+    );
+    assert!(
+        split_impure.contains("enum StartupMarker"),
+        "{split_impure}"
+    );
+    assert!(
+        split_impure.contains("Installed = init()"),
+        "{split_impure}"
+    );
 }
