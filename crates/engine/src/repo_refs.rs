@@ -23,6 +23,9 @@ use crate::base_worktree_context::{
 };
 pub use crate::base_worktree_orphans::*;
 pub use crate::base_worktree_registration::*;
+use crate::base_worktree_registration::{
+    register_no_checkout_worktree, remove_registered_worktree,
+};
 
 const RAW_MATERIALIZATION_MARKER: &str = "fallow-raw-materialized-v1";
 
@@ -686,35 +689,6 @@ fn raw_materialization_marker_path(worktree_root: &Path) -> EngineResult<PathBuf
     }
 }
 
-fn register_no_checkout_worktree(
-    repo_root: &Path,
-    destination: &Path,
-    base_ref: &str,
-) -> EngineResult<()> {
-    let mut command = git_command(repo_root);
-    command.args([
-        "worktree",
-        "add",
-        "--detach",
-        "--quiet",
-        "--no-checkout",
-        "--",
-    ]);
-    command.arg(destination).arg(base_ref);
-    let output = command.output().map_err(|error| {
-        EngineError::new(format!(
-            "could not create a temporary worktree for base ref `{base_ref}`: {error}"
-        ))
-    })?;
-    if !output.status.success() {
-        return Err(EngineError::new(format!(
-            "could not create a temporary worktree for base ref `{base_ref}`: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(())
-}
-
 fn resolve_registered_commit(destination: &Path, base_ref: &str) -> EngineResult<String> {
     run_git(destination, &["rev-parse", "--verify", "HEAD^{commit}"]).ok_or_else(|| {
         EngineError::new(format!(
@@ -999,13 +973,6 @@ fn create_materialized_symlink(path: &Path, target: &[u8]) -> std::io::Result<()
 #[cfg(not(any(unix, windows)))]
 fn create_materialized_symlink(path: &Path, target: &[u8]) -> std::io::Result<()> {
     fs::write(path, target)
-}
-
-fn remove_registered_worktree(repo_root: &Path, destination: &Path) {
-    let _ = git_command(repo_root)
-        .args(["worktree", "remove", "--force"])
-        .arg(destination)
-        .output();
 }
 
 impl Drop for TemporaryBaseWorktree {
