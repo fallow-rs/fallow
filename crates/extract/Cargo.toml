@@ -37,6 +37,7 @@ cssparser = { workspace = true }
 rayon = { workspace = true }
 
 # File system
+memchr = { workspace = true }
 regex = { workspace = true }
 
 # Hashing
