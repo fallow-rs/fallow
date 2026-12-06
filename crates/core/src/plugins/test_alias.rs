@@ -82,12 +82,18 @@ pub(super) fn apply_test_block_aliases(
     config_path: &Path,
     root: &Path,
 ) {
+    if !source.contains("alias") {
+        return;
+    }
     for (find, replacement, is_bare) in
         config_parser::extract_config_aliases_kinded(source, config_path, &["test", "alias"])
     {
         process_test_alias(result, &find, &replacement, is_bare, config_path, root);
     }
     credit_regex_alias_packages(result, source, config_path, &["test", "alias"]);
+    if !source.contains("projects") {
+        return;
+    }
     for (find, replacement, is_bare) in config_parser::extract_config_array_nested_aliases_kinded(
         source,
         config_path,
@@ -113,6 +119,9 @@ pub(super) fn apply_workspace_array_aliases(
     config_path: &Path,
     root: &Path,
 ) {
+    if !source.contains("alias") {
+        return;
+    }
     for alias_path in [["test", "alias"], ["resolve", "alias"]] {
         for (find, replacement, is_bare) in
             config_parser::extract_default_export_array_aliases_kinded(
@@ -128,6 +137,9 @@ pub(super) fn apply_workspace_array_aliases(
 
 /// Emit a debug line when a Vitest/Vite config is not statically reachable.
 pub(super) fn debug_unreachable_config(source: &str, config_path: &Path) {
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
     if config_parser::config_default_export_unreachable(source, config_path) {
         tracing::debug!(
             config = %config_path.display(),

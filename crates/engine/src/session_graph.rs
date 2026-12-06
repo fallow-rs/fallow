@@ -43,6 +43,37 @@ impl GraphChoice {
     pub const fn traces(self) -> bool {
         matches!(self, Self::WithTrace)
     }
+
+    /// Record signature-backed types into `trace_provenance` when traces are
+    /// kept, and always drain the internal vector from `results`.
+    pub(crate) fn finalize_trace(
+        self,
+        root: &std::path::Path,
+        trace_provenance: &mut fallow_types::trace::TraceProvenance,
+        results: &mut fallow_types::results::AnalysisResults,
+    ) {
+        if self.traces() {
+            trace_provenance.push_signature_backed_types(
+                root,
+                std::mem::take(&mut results.signature_backed_types),
+            );
+        } else {
+            results.signature_backed_types.clear();
+        }
+    }
+
+    /// Collect per-file content hashes when the module graph is kept.
+    pub(crate) fn collect_file_hashes(
+        self,
+        modules: &[ModuleInfo],
+        files: &[fallow_types::discover::DiscoveredFile],
+    ) -> rustc_hash::FxHashMap<std::path::PathBuf, u64> {
+        if self.keeps_graph() {
+            collect_file_hashes(modules, files)
+        } else {
+            rustc_hash::FxHashMap::default()
+        }
+    }
 }
 
 impl AnalysisSession {
@@ -141,7 +172,11 @@ pub fn discover_entry_points_and_graph(
     stopped: &dyn Fn(&str) -> EngineResult<()>,
 ) -> EngineResult<EntryPointsAndGraph> {
     let provenance = |entry_points: &core_backend::DeadCodeEntryPoints| {
-        prelude.trace_provenance(modules, retain_traces, entry_points)
+        if retain_traces {
+            prelude.trace_provenance(modules, true, entry_points)
+        } else {
+            fallow_types::trace::TraceProvenance::default()
+        }
     };
     let mut out = if config.no_cache {
         let entry_side = || {
@@ -171,15 +206,26 @@ pub fn discover_entry_points_and_graph(
     } else {
         let entry_points = core_backend::discover_dead_code_entry_points(prelude);
         stopped("import resolution and graph construction")?;
-        // The trace provenance reads only the prelude, the modules and the entry
-        // points, so it runs beside the import resolution.
-        let (trace_provenance, (resolved, graph, graph_cache_rejection)) = run_beside(
-            || provenance(&entry_points),
-            || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
-        );
+        let (trace_provenance, (resolved, graph, graph_cache_rejection)) = if retain_traces {
+            // The trace provenance reads only the prelude, the modules and the entry
+            // points, so it runs beside the import resolution.
+            let (trace_provenance, graph_run) = run_beside(
+                || provenance(&entry_points),
+                || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+            );
+            (
+                trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
+                graph_run,
+            )
+        } else {
+            (
+                fallow_types::trace::TraceProvenance::default(),
+                resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
+            )
+        };
         EntryPointsAndGraph {
-            trace_provenance: trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
             entry_points,
+            trace_provenance,
             resolved,
             graph,
             graph_cache_rejection,
@@ -327,5 +373,108 @@ mod tests {
                 "no_cache: {no_cache}"
             );
         }
+    }
+
+    /// A run without traces skips trace provenance collection, including
+    /// config export provenance and entry scripts, in both cached and
+    /// uncached modes.
+    #[test]
+    fn non_trace_runs_skip_trace_provenance() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        std::fs::create_dir_all(root.join("src")).expect("create source directory");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "probe", "private": true, "scripts": { "start": "node src/index.ts" }, "devDependencies": { "vitest": "^3.0.0" } }"#,
+        )
+        .expect("manifest");
+        std::fs::write(root.join("vitest.config.ts"), "export default {};\n").expect("config");
+        std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
+        let session = AnalysisSession::load_default(root);
+        let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
+        let prelude =
+            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
+                .expect("prelude");
+        let config_rel = std::path::Path::new("vitest.config.ts");
+        let entry_rel = std::path::Path::new("src/index.ts");
+
+        for no_cache in [true, false] {
+            let mut config = session.config.clone();
+            config.no_cache = no_cache;
+            let without_trace =
+                discover_entry_points_and_graph(&config, &prelude, &modules, false, &|_| Ok(()))
+                    .expect("non-trace run succeeds");
+            assert!(
+                without_trace
+                    .trace_provenance
+                    .export_credits(config_rel, "default")
+                    .is_empty(),
+                "non-trace run must not build export credit provenance (no_cache: {no_cache})"
+            );
+            assert!(
+                without_trace
+                    .trace_provenance
+                    .entry_script(entry_rel)
+                    .is_none(),
+                "non-trace run must not record entry scripts (no_cache: {no_cache})"
+            );
+
+            let with_trace =
+                discover_entry_points_and_graph(&config, &prelude, &modules, true, &|_| Ok(()))
+                    .expect("trace run succeeds");
+            assert!(
+                !with_trace
+                    .trace_provenance
+                    .export_credits(config_rel, "default")
+                    .is_empty(),
+                "trace run must record export credit provenance (no_cache: {no_cache})"
+            );
+            assert_eq!(
+                with_trace.trace_provenance.entry_script(entry_rel),
+                Some("start"),
+                "trace run must record entry script (no_cache: {no_cache})"
+            );
+        }
+    }
+
+    /// Dropping the graph also skips collecting per-file hashes, while
+    /// keeping the graph (`GraphChoice::GraphOnly`) still collects them.
+    #[test]
+    fn file_hashes_are_collected_only_when_graph_is_retained() {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        std::fs::create_dir_all(root.join("src")).expect("create source directory");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "name": "probe", "private": true, "scripts": { "start": "node src/index.ts" } }"#,
+        )
+        .expect("manifest");
+        std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
+        let session = AnalysisSession::load_default(root);
+        let entry_rel = std::path::Path::new("src/index.ts");
+
+        let dropped = session
+            .analyze_dead_code_with_artifacts(false, false)
+            .expect("drop run succeeds");
+        assert!(dropped.file_hashes.is_empty());
+        assert!(dropped.trace_provenance.entry_script(entry_rel).is_none());
+        assert!(dropped.results.signature_backed_types.is_empty());
+
+        let graph_only = session
+            .analyze_dead_code_keeping_graph()
+            .expect("graph-only run succeeds");
+        assert!(
+            graph_only
+                .file_hashes
+                .keys()
+                .any(|path| path.ends_with("src/index.ts"))
+        );
+        assert!(
+            graph_only
+                .trace_provenance
+                .entry_script(entry_rel)
+                .is_none()
+        );
+        assert!(graph_only.results.signature_backed_types.is_empty());
     }
 }

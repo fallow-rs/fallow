@@ -122,9 +122,10 @@ pub struct DeadCodeAnalysisArtifacts {
     /// dependencies from being reported unused.
     pub script_used_packages: FxHashSet<String>,
     /// Which configs name which files and dependency names, for the trace
-    /// output.
+    /// output. Populated when traces are retained (`GraphChoice::WithTrace`).
     pub trace_provenance: trace::TraceProvenance,
-    /// Per-file source content hashes for cache invalidation.
+    /// Per-file source content hashes for cache invalidation. Populated when
+    /// the module graph is retained.
     pub file_hashes: FxHashMap<PathBuf, u64>,
 }
 

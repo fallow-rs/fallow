@@ -4,8 +4,9 @@
 //! so the plugins of these tools share this check.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::PluginResult;
 
@@ -104,6 +105,95 @@ struct TsconfigModuleOptions {
     base_url: Option<PathBuf>,
 }
 
+/// Cached tsconfig lookups scoped to one active `ListingScope` epoch and
+/// `fallow_config::scope_generation`.
+#[derive(Default)]
+struct TsconfigLookupCache {
+    epoch: (u64, u64),
+    references: FxHashMap<PathBuf, FxHashMap<PathBuf, Arc<[PathBuf]>>>,
+    options: FxHashMap<PathBuf, Arc<TsconfigModuleOptions>>,
+}
+
+static TSCONFIG_LOOKUP_CACHE: OnceLock<RwLock<TsconfigLookupCache>> = OnceLock::new();
+
+/// Clear cached tsconfig lookups from `dropped_epoch` or earlier when the
+/// last [`crate::discover::project_read::ListingScope`] closes.
+pub fn clear_tsconfig_cache(dropped_epoch: u64) {
+    if let Some(cache) = TSCONFIG_LOOKUP_CACHE.get()
+        && let Ok(mut guard) = cache.write()
+        && guard.epoch.0 <= dropped_epoch
+    {
+        guard.references.clear();
+        guard.options.clear();
+    }
+}
+
+fn active_cache_epoch() -> Option<(u64, u64)> {
+    let listing_epoch = crate::discover::project_read::active_listing_epoch()?;
+    Some((listing_epoch, fallow_config::scope_generation()))
+}
+
+fn cached_referenced_tsconfigs(root: &Path, tsconfig: &Path) -> Arc<[PathBuf]> {
+    let Some(epoch) = active_cache_epoch() else {
+        return Arc::from(referenced_tsconfigs(root, tsconfig));
+    };
+    let cache = TSCONFIG_LOOKUP_CACHE.get_or_init(RwLock::default);
+    if let Ok(guard) = cache.read()
+        && guard.epoch == epoch
+        && let Some(hit) = guard
+            .references
+            .get(tsconfig)
+            .and_then(|by_root| by_root.get(root))
+    {
+        return Arc::clone(hit);
+    }
+    let refs: Arc<[PathBuf]> = Arc::from(referenced_tsconfigs(root, tsconfig));
+    if let Ok(mut guard) = cache.write()
+        && active_cache_epoch() == Some(epoch)
+    {
+        if guard.epoch != epoch {
+            guard.references.clear();
+            guard.options.clear();
+            guard.epoch = epoch;
+        }
+        guard
+            .references
+            .entry(tsconfig.to_path_buf())
+            .or_default()
+            .entry(root.to_path_buf())
+            .or_insert_with(|| Arc::clone(&refs));
+    }
+    refs
+}
+
+fn cached_tsconfig_module_options(tsconfig: &Path) -> Arc<TsconfigModuleOptions> {
+    let Some(epoch) = active_cache_epoch() else {
+        return Arc::new(read_tsconfig_module_options(tsconfig));
+    };
+    let cache = TSCONFIG_LOOKUP_CACHE.get_or_init(RwLock::default);
+    if let Ok(guard) = cache.read()
+        && guard.epoch == epoch
+        && let Some(hit) = guard.options.get(tsconfig)
+    {
+        return Arc::clone(hit);
+    }
+    let options = Arc::new(read_tsconfig_module_options(tsconfig));
+    if let Ok(mut guard) = cache.write()
+        && active_cache_epoch() == Some(epoch)
+    {
+        if guard.epoch != epoch {
+            guard.references.clear();
+            guard.options.clear();
+            guard.epoch = epoch;
+        }
+        guard
+            .options
+            .entry(tsconfig.to_path_buf())
+            .or_insert_with(|| Arc::clone(&options));
+    }
+    options
+}
+
 /// True when a tsconfig maps `find` to an existing file that is not
 /// `replacement`. The resolver applies tsconfig `paths` and `baseUrl` before
 /// the alias fallback, so the import then never reaches the replacement file.
@@ -118,19 +208,27 @@ fn tsconfig_maps_elsewhere(find: &str, replacement: &Path, config_path: &Path) -
         config_path.parent().unwrap_or(config_path),
     );
     let mut seen: FxHashSet<PathBuf> = FxHashSet::default();
-    [replacement.parent(), config_path.parent()]
+    for dir in [replacement.parent(), config_path.parent()]
         .into_iter()
         .flatten()
-        .filter_map(nearest_tsconfig)
-        .flat_map(|tsconfig| {
-            let references = referenced_tsconfigs(&root, &tsconfig);
-            std::iter::once(tsconfig).chain(references)
-        })
-        .filter(|tsconfig| seen.insert(tsconfig.clone()))
-        .any(|tsconfig| {
-            let options = read_tsconfig_module_options(&tsconfig);
-            tsconfig_target(find, &options).is_some_and(|target| !same_file(&target, replacement))
-        })
+    {
+        let Some(tsconfig) = nearest_tsconfig(dir) else {
+            continue;
+        };
+        let references = cached_referenced_tsconfigs(&root, &tsconfig);
+        for candidate in std::iter::once(&tsconfig).chain(references.iter()) {
+            if !seen.insert(candidate.clone()) {
+                continue;
+            }
+            let options = cached_tsconfig_module_options(candidate);
+            if tsconfig_target(find, &options)
+                .is_some_and(|target| !same_file(&target, replacement))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The nearest `tsconfig.json` at or above `dir`.
@@ -138,7 +236,7 @@ fn nearest_tsconfig(dir: &Path) -> Option<PathBuf> {
     fallow_types::audit_snapshot::lookup_ancestors(dir)
         .take(MAX_TSCONFIG_WALK_DEPTH)
         .map(|ancestor| ancestor.join("tsconfig.json"))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| crate::discover::project_read::is_probed_file(candidate))
 }
 
 /// The tsconfig files that the `references` array of `tsconfig` names. A
@@ -233,7 +331,7 @@ fn best_paths_match<'a>(
 /// The first existing source file for a module path: the path itself, the
 /// path with a source extension, or an index file in the path directory.
 fn probe_source_file(path: &Path) -> Option<PathBuf> {
-    if path.is_file() {
+    if crate::discover::project_read::is_probed_file(path) {
         return Some(path.to_path_buf());
     }
     let with_extension = ALIAS_SOURCE_EXTENSIONS.iter().map(|ext| {
@@ -245,7 +343,9 @@ fn probe_source_file(path: &Path) -> Option<PathBuf> {
     let index = ALIAS_SOURCE_EXTENSIONS
         .iter()
         .map(|ext| path.join(format!("index.{ext}")));
-    with_extension.chain(index).find(|file| file.is_file())
+    with_extension
+        .chain(index)
+        .find(|file| crate::discover::project_read::is_probed_file(file))
 }
 
 /// True when two paths name the same file on disk.
@@ -464,5 +564,52 @@ mod tests {
             r#"{ "compilerOptions": { "paths": { "*": ["./src/*"], "src/*": ["./test/stubs/*"] } } }"#,
         );
         assert!(credits("src/clock", dir.path()).is_empty());
+    }
+
+    #[test]
+    fn listing_scope_caches_tsconfig_lookups_and_clears_on_drop() {
+        let dir = project(
+            r#"{ "compilerOptions": { "paths": { "src/*": ["./src/*"] } }, "references": [{ "path": "./tsconfig.app.json" }] }"#,
+        );
+        let tsconfig = dir.path().join("tsconfig.json");
+        let app_tsconfig = dir.path().join("tsconfig.app.json");
+        write(&app_tsconfig, "{}");
+        {
+            let _scope = crate::discover::project_read::ListingScope::open();
+            let mut verified_cache_hit = false;
+            for _ in 0..8 {
+                let epoch_before = active_cache_epoch();
+                let first_opts = cached_tsconfig_module_options(&tsconfig);
+                let second_opts = cached_tsconfig_module_options(&tsconfig);
+                let first_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+                let second_refs = cached_referenced_tsconfigs(dir.path(), &tsconfig);
+                assert!(tsconfig_target("src/clock", &second_opts).is_some());
+                assert_eq!(second_refs.as_ref(), std::slice::from_ref(&app_tsconfig));
+                if active_cache_epoch() == epoch_before {
+                    assert!(
+                        Arc::ptr_eq(&first_opts, &second_opts),
+                        "calls inside one ListingScope epoch must share parsed tsconfig options"
+                    );
+                    assert!(
+                        Arc::ptr_eq(&first_refs, &second_refs),
+                        "calls inside one ListingScope epoch must share tsconfig references"
+                    );
+                    verified_cache_hit = true;
+                    break;
+                }
+            }
+            assert!(
+                verified_cache_hit,
+                "epoch did not stabilize across bounded retries"
+            );
+        }
+        // Dropping the scope bumps the epoch and clears cached entries so edits are visible.
+        write(
+            &tsconfig,
+            r#"{ "compilerOptions": { "paths": { "lib/*": ["./src/*"] } } }"#,
+        );
+        assert!(credits("src/clock", dir.path()).is_empty());
+        assert_eq!(credits("lib/clock", dir.path()).len(), 1);
+        assert!(cached_referenced_tsconfigs(dir.path(), &tsconfig).is_empty());
     }
 }
