@@ -101,6 +101,20 @@ test("a README claims verification only where a verifier exists", () => {
   }
 });
 
+test("a README links the parent package to its npmx.dev page", () => {
+  const readmes = [
+    { name: "@fallow-cli/linux-x64-gnu", os: ["linux"], cpu: ["x64"], libc: ["glibc"] },
+    { name: "@fallow-cli/fallow-similar-code-darwin-arm64", os: ["darwin"], cpu: ["arm64"] },
+    { name: "@fallow-cli/fallow-node-darwin-x64", os: ["darwin"], cpu: ["x64"] },
+  ].map(renderReadme);
+  assert.match(readmes[0], /\(https:\/\/npmx\.dev\/package\/fallow\)/);
+  assert.match(readmes[1], /\(https:\/\/npmx\.dev\/package\/fallow-similar-code\)/);
+  assert.match(readmes[2], /\(https:\/\/npmx\.dev\/package\/@fallow-cli\/fallow-node\)/);
+  for (const readme of readmes) {
+    assert.doesNotMatch(readme, /npmjs\.com/);
+  }
+});
+
 test("write mode creates READMEs and the license copy covers every platform package and the addon root", (t) => {
   const root = fixtureRoot(t);
   const { dirs } = preparePlatformPackageDocs({ root, license: true });
