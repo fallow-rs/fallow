@@ -129,6 +129,12 @@ impl ExportListIndex {
         rewrites: &mut FxHashMap<usize, ListRewriteOutcome>,
         declaration_only: impl Fn(&[String]) -> bool,
     ) {
+        if rewrites
+            .values()
+            .all(|outcome| outcome.module_load.is_none())
+        {
+            return;
+        }
         let requests = self.requests_after_fix(path, lines, import_removals, rewrites);
         let mut starts: Vec<usize> = rewrites.keys().copied().collect();
         starts.sort_unstable();
