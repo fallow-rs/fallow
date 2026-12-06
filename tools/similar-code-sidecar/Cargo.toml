@@ -50,3 +50,9 @@ todo = "warn"
 unsafe_code = "warn"
 unsafe_op_in_unsafe_fn = "warn"
 unused_unsafe = "warn"
+
+# This crate is its own workspace, so the release profile of the root manifest
+# does not apply. Stripped, the Linux provider stays under the release size
+# ceiling in audit-allowlist.json.
+[profile.release]
+strip = "symbols"
