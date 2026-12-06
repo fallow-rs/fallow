@@ -1170,7 +1170,15 @@ pub(super) mod end_to_end {
 
         let runner = report.runner.as_ref().expect("a runner ran");
         assert_eq!(runner.name, "vitest");
-        assert_eq!(runner.version, "5.1.1");
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(package.join("package.json")).expect("read the runner manifest"),
+        )
+        .expect("parse the runner manifest");
+        assert_eq!(
+            Some(runner.version.as_str()),
+            manifest["devDependencies"]["vitest"].as_str(),
+            "the report names the Vitest version that the runner package pins"
+        );
         assert_eq!(runner.runtime.name, "node");
         let modes = runner
             .worker_modes
