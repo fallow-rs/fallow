@@ -289,13 +289,15 @@ fn add_package_public_api_entry_points(
         resolver.file_id(path, |candidate| path_to_file_id.get(candidate).copied())
     };
     let is_discovered = |path: &std::path::Path| file_id_for(path).is_some();
+    let output_map = crate::discover::LazyTsconfigOutputMap::new(package_root);
     for entry in package_json.entry_points() {
-        let Some(entry_point) = crate::discover::resolve_entry_path_with_discovered(
+        let Some(entry_point) = crate::discover::resolve_entry_path_with_discovered_and_output_map(
             package_root,
             &entry,
             canonical_project_root,
             crate::discover::EntryPointSource::PackageJsonExports,
             &is_discovered,
+            &output_map,
         ) else {
             continue;
         };

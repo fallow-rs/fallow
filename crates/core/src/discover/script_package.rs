@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use fallow_config::TsconfigOutputMap;
 use fallow_types::discover::{EntryPoint, EntryPointSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::super::output_entry_source::LazyTsconfigOutputMap;
 use super::{
     EntryProbe, EntryTargets, PackageEntryBuckets, ScriptWorkspaces, entry_has_parent_dir,
     resolve_entry_path_with_output_map, runtime_package_script_names_with_seeds,
@@ -17,7 +17,7 @@ use crate::scripts::{IgnoredCommandEntries, ScriptCatalog};
 pub(super) struct ScriptPackage<'a> {
     pub(super) root: &'a Path,
     pub(super) canonical_root: &'a Path,
-    pub(super) output_map: &'a TsconfigOutputMap,
+    pub(super) output_map: &'a LazyTsconfigOutputMap<'a>,
     pub(super) workspaces: ScriptWorkspaces<'a>,
 }
 
@@ -61,7 +61,7 @@ impl ScriptPackage<'_> {
                 EntryPointSource::package_json_script(script),
                 Some(skipped_entries),
                 EntryTargets {
-                    output_map: &TsconfigOutputMap::from_project(project_root),
+                    output_map: &LazyTsconfigOutputMap::new(project_root),
                     discovered: self.workspaces.discovered,
                     probe,
                 },

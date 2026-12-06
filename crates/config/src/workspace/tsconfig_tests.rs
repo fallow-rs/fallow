@@ -1141,3 +1141,53 @@ fn a_package_manifest_link_out_of_the_scope_is_not_read_for_extends() {
         Some(package.join("tsconfig.json"))
     );
 }
+
+#[test]
+fn entry_has_output_suffix_matches_only_emitted_js_and_declaration_paths() {
+    for output in [
+        "./dist/index.js",
+        "dist/index.jsx",
+        "dist/index.mjs",
+        "dist/index.cjs",
+        "dist/index.d.ts",
+        "dist/index.d.mts",
+        "dist/index.d.cts",
+        "./dist/.d.ts",
+        "./dist/index.js/",
+    ] {
+        assert!(
+            TsconfigOutputMap::entry_has_output_suffix(output),
+            "{output} should be treated as an output suffix"
+        );
+    }
+    for non_output in [
+        "./src/index.ts",
+        "./src/index.tsx",
+        "./src/index.mts",
+        "./src/index.cts",
+        "./dist/index.JS",
+        "./dist/.js",
+        "..",
+        "./package.json",
+        "./styles.css",
+        "./dist/index",
+        "",
+    ] {
+        assert!(
+            !TsconfigOutputMap::entry_has_output_suffix(non_output),
+            "{non_output} should not be treated as an output suffix"
+        );
+    }
+}
+
+#[test]
+fn is_tsconfig_file_name_matches_json_and_jsonc_case_insensitively() {
+    assert!(is_tsconfig_file_name("tsconfig.json"));
+    assert!(is_tsconfig_file_name("tsconfig.build.json"));
+    assert!(is_tsconfig_file_name("tsconfig.base.JSONC"));
+    assert!(!is_tsconfig_file_name("TSCONFIG.json"));
+    assert!(!is_tsconfig_file_name("tsconfig.json."));
+    assert!(!is_tsconfig_file_name("package.json"));
+    assert!(!is_tsconfig_file_name("tsconfig.ts"));
+    assert!(!is_tsconfig_file_name("tsconfig"));
+}
