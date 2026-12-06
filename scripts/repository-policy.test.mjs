@@ -397,6 +397,16 @@ test("similar-code sidecar docs follow the canonical protocol versions", () => {
   );
 });
 
+// The sidecar is its own Cargo workspace, so the release profile of the root
+// manifest does not apply to it. Without symbol stripping, the Linux provider
+// exceeds the release size ceiling of the conformance job.
+test("similar-code sidecar strips symbols in its release build", () => {
+  const manifest = readFileSync("tools/similar-code-sidecar/Cargo.toml", "utf8");
+  const releaseProfile = manifest.match(/^\[profile\.release\]\n((?:(?!^\[).*\n?)*)/mu)?.[1];
+  assert.ok(releaseProfile, "the sidecar manifest has a [profile.release] section");
+  assert.match(releaseProfile, /^strip = "symbols"$/mu);
+});
+
 test("similar-code sidecar links Accelerate only on macOS", () => {
   const manifest = readFileSync("tools/similar-code-sidecar/Cargo.toml", "utf8");
   const sections = new Map();
