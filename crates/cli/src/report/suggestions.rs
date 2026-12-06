@@ -48,9 +48,9 @@ fn suggestions_enabled_from(value: Option<&str>) -> bool {
 #[must_use]
 pub fn setup_pointer_applicable(root: &Path) -> bool {
     root.exists()
-        && fallow_engine::project_config::find_config_file(root).is_none()
+        && !crate::combined::report_probes::has_config_file(root)
         && !fallow_engine::ci_env::is_ci()
-        && !crate::impact::load(root).onboarding_declined
+        && !crate::combined::report_probes::onboarding_declined(root)
 }
 
 /// One-line human setup hint for bare `fallow` output: the prose counterpart of
@@ -119,6 +119,9 @@ pub fn impact_digest_line(digest: crate::impact::ImpactDigest) -> String {
 #[must_use]
 pub fn due_impact_digest(root: &Path) -> Option<crate::impact::ImpactDigest> {
     if !suggestions_enabled() || fallow_engine::ci_env::is_ci() {
+        return None;
+    }
+    if !crate::combined::report_probes::may_have_due_digest(root) {
         return None;
     }
     crate::impact::take_due_digest(root)
@@ -215,7 +218,7 @@ fn recheck_input_unless_diff_survives(
 /// (`fallow-plugin-*` files or `.fallow/plugins/`). A cheap readdir probe used
 /// to route the agent to `fallow plugin-check` when files are also unused.
 fn has_external_plugins(root: &Path) -> bool {
-    !fallow_config::discover_external_plugins(root, &[]).is_empty()
+    crate::combined::report_probes::has_external_plugins(root)
 }
 
 /// Next-steps for standalone `fallow health`. See [`build_check_next_steps`]

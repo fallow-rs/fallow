@@ -362,6 +362,8 @@ fn resolve_css_in_js_import_targets(
         framework_static_dir_mappings: &static_dir_mappings,
         root: &config.root,
         extra_conditions: &config.resolve.conditions,
+        has_discovered_symlinks: true,
+        record_cache_probes: false,
     };
     let mut targets = ResolvedCssInJsImportTargets::default();
     for resolved in fallow_graph::resolve::resolve_all_imports(&input).modules {

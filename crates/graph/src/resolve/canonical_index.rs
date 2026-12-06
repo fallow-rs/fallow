@@ -80,12 +80,19 @@ fn split_normal(path: &Path) -> Option<(&Path, &OsStr)> {
         return None;
     };
     let dir = components.as_path();
-    if components.any(|c| matches!(c, Component::CurDir | Component::ParentDir))
-        || dir.join(name).as_os_str() != path.as_os_str()
-    {
+    if components.any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
         return None;
     }
-    Some((dir, name))
+    let path_bytes = path.as_os_str().as_encoded_bytes();
+    let dir_bytes = dir.as_os_str().as_encoded_bytes();
+    let name_bytes = name.as_encoded_bytes();
+    let rest = path_bytes.strip_prefix(dir_bytes)?;
+    let exact = if dir_bytes == b"/" {
+        rest == name_bytes
+    } else {
+        rest.strip_prefix(b"/") == Some(name_bytes)
+    };
+    exact.then_some((dir, name))
 }
 
 fn list_dir(dir: &Path) -> Option<ListedDir> {
@@ -279,5 +286,99 @@ mod tests {
         assert!(cache.get(&temp.path().join("missing/index.ts")).is_none());
         assert!(cache.get(&temp.path().join("missing.ts")).is_none());
         assert_eq!(realpath_calls() - before, 0);
+    }
+
+    #[test]
+    fn split_normal_rejects_non_canonical_separators() {
+        assert_eq!(
+            split_normal(Path::new("/a/b.ts")),
+            Some((Path::new("/a"), OsStr::new("b.ts")))
+        );
+        assert_eq!(
+            split_normal(Path::new("/b.ts")),
+            Some((Path::new("/"), OsStr::new("b.ts")))
+        );
+        assert_eq!(split_normal(Path::new("/a//b.ts")), None);
+        assert_eq!(split_normal(Path::new("/a/b.ts/")), None);
+        assert_eq!(split_normal(Path::new("/a/../b.ts")), None);
+    }
+
+    #[test]
+    fn resolve_all_imports_skips_canonical_fallback_and_probe_recording_when_disabled() {
+        use crate::resolve::{ResolveAllImportsInput, ResolveResult, resolve_all_imports};
+        use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo};
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let entry = src.join("index.ts");
+        let helper = src.join("helper.ts");
+        let data = src.join("data.json");
+        std::fs::write(&helper, "export const x = 1;").unwrap();
+        std::fs::write(&data, "{}").unwrap();
+        std::fs::write(&entry, "").unwrap();
+        let files = vec![
+            DiscoveredFile {
+                id: FileId(0),
+                path: entry,
+                size_bytes: 0,
+            },
+            DiscoveredFile {
+                id: FileId(1),
+                path: helper,
+                size_bytes: 0,
+            },
+        ];
+        let mut entry_mod = ModuleInfo::empty(FileId(0));
+        for specifier in ["./helper", "./data.json", "./missing"] {
+            entry_mod.imports.push(ImportInfo {
+                source: specifier.to_string(),
+                imported_name: ImportedName::SideEffect,
+                local_name: String::new(),
+                is_type_only: false,
+                is_type_only_star: false,
+                from_style: false,
+                span: oxc_span::Span::default(),
+                source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
+            });
+        }
+        let modules = vec![entry_mod, ModuleInfo::empty(FileId(1))];
+        let run = |has_discovered_symlinks: bool, record_cache_probes: bool| {
+            resolve_all_imports(&ResolveAllImportsInput {
+                modules: &modules,
+                files: &files,
+                workspaces: &[],
+                active_plugins: &[],
+                path_aliases: &[],
+                scoped_path_aliases: &[],
+                auto_imports: &[],
+                jsx_import_sources: &[],
+                scss_include_paths: &[],
+                static_dir_mappings: &[],
+                framework_static_dir_mappings: &[],
+                root: &root,
+                extra_conditions: &[],
+                has_discovered_symlinks,
+                record_cache_probes,
+            })
+        };
+        let fast = run(false, false);
+        assert!(fast.missed_probes.is_empty());
+        assert!(matches!(
+            fast.modules[0].resolved_imports[0].target,
+            ResolveResult::InternalModule(FileId(1))
+        ));
+
+        let with_fallback = run(true, true);
+        assert!(!with_fallback.missed_probes.is_empty());
+        assert_eq!(
+            with_fallback.work.canonicalize_calls,
+            fast.work.canonicalize_calls + files.len() as u64
+        );
+        assert_eq!(
+            fast.modules[0].resolved_imports.len(),
+            with_fallback.modules[0].resolved_imports.len()
+        );
     }
 }

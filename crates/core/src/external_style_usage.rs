@@ -202,6 +202,8 @@ fn base_resolve_input<'a>(
         framework_static_dir_mappings: &plugin_result.static_dir_mappings,
         root: &config.root,
         extra_conditions: &config.resolve.conditions,
+        has_discovered_symlinks: true,
+        record_cache_probes: false,
     }
 }
 

@@ -160,4 +160,30 @@ mod tests {
         assert!(walk_admits_file(walk_file_types(true), tsconfig));
         assert!(!walk_admits_file(walk_file_types(false), tsconfig));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_sources_reports_whether_any_source_file_is_a_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).expect("mkdir");
+        std::fs::write(src.join("real.ts"), "export const a = 1;").expect("write");
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root,
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let plain = crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
+        assert!(!plain.has_symlinks);
+
+        std::os::unix::fs::symlink(src.join("real.ts"), src.join("alias.ts")).expect("symlink");
+        let with_link =
+            crate::discover::discover_files_config_candidates_and_diagnostics(&config, &[]);
+        assert!(with_link.has_symlinks);
+    }
 }

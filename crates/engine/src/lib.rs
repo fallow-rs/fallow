@@ -94,6 +94,7 @@ pub mod project_analysis;
 pub mod project_config;
 mod public_api;
 pub mod repo_refs;
+mod repo_refs_fast;
 pub mod requested_rule_off;
 pub mod resolved_run;
 mod result_scope;

@@ -1223,8 +1223,8 @@ pub fn default_workspace_ref_for_workspaces(
     }
     detect_remote_default_ref(root)
 }
-
 pub use crate::git_identity::{current_user_email, current_user_identities};
+pub use crate::repo_refs_fast::default_workspace_ref_with_common_dir;
 
 fn git_ref_exists(root: &Path, reference: &str) -> bool {
     run_git(root, &["rev-parse", "--verify", "--quiet", reference]).is_some()
@@ -1264,7 +1264,7 @@ fn git_merge_base(root: &Path, a: &str, b: &str) -> Option<String> {
 /// `git remote set-head origin -d`), so `origin/main` and then `origin/master`
 /// follow. Returns `None` when none of the three exists.
 #[must_use]
-fn detect_remote_default_ref(root: &Path) -> Option<String> {
+pub fn detect_remote_default_ref(root: &Path) -> Option<String> {
     if let Some(full_ref) = run_git(root, &["symbolic-ref", "refs/remotes/origin/HEAD"])
         && let Some(branch) = full_ref.strip_prefix("refs/remotes/origin/")
     {

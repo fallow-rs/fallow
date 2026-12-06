@@ -955,14 +955,13 @@ struct FileVisitor<'a> {
     /// exception opened from one the walk always opens.
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    shared: &'a Mutex<Vec<(std::path::PathBuf, u64)>>,
+    shared: &'a Mutex<(Vec<(std::path::PathBuf, u64)>, bool)>,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
     local: Vec<(std::path::PathBuf, u64)>,
+    local_has_symlink: bool,
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
-    /// Reused across every excluded candidate so attribution allocates once
-    /// per walker thread rather than once per file.
     match_buf: Vec<usize>,
 }
 
@@ -1055,6 +1054,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             None
         };
         if has_source_extension(entry.path()) {
+            self.local_has_symlink |= symlink_size.is_some() || entry.file_type().is_none();
             let size_bytes =
                 symlink_size.unwrap_or_else(|| entry.metadata().map_or(0, |m| m.len()));
             self.local.push((entry.into_path(), size_bytes));
@@ -1084,24 +1084,20 @@ impl Drop for FileVisitor<'_> {
     )]
     fn drop(&mut self) {
         if !self.local.is_empty() {
-            self.shared
-                .lock()
-                .expect("walk collector lock poisoned")
-                .append(&mut self.local);
+            let mut guard = self.shared.lock().expect("walk collector lock poisoned");
+            guard.0.append(&mut self.local);
+            guard.1 |= self.local_has_symlink;
         }
         if let Some(config_shared) = self.config_shared
             && !self.config_local.is_empty()
         {
             config_shared
                 .lock()
-                .expect("walk config collector lock poisoned")
+                .expect("config lock")
                 .append(&mut self.config_local);
         }
         if !self.excluded_local.is_empty() {
-            let mut shared = self
-                .excluded_shared
-                .lock()
-                .expect("walk exclusion collector lock poisoned");
+            let mut shared = self.excluded_shared.lock().expect("exclusion lock");
             for (index, tally) in std::mem::take(&mut self.excluded_local) {
                 shared.entry(index).or_default().merge(tally);
             }
@@ -1117,7 +1113,7 @@ struct FileVisitorBuilder<'a> {
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
     production_excludes: &'a Option<globset::GlobSet>,
-    shared: &'a Mutex<Vec<(std::path::PathBuf, u64)>>,
+    shared: &'a Mutex<(Vec<(std::path::PathBuf, u64)>, bool)>,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
 }
@@ -1135,6 +1131,7 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             config_shared: self.config_shared,
             excluded_shared: self.excluded_shared,
             local: Vec::new(),
+            local_has_symlink: false,
             config_local: Vec::new(),
             excluded_local: ExclusionTally::default(),
             match_buf: Vec::new(),
@@ -1335,9 +1332,10 @@ pub struct DiscoveredSources {
     pub files: Vec<DiscoveredFile>,
     /// Non-source config-candidate paths captured in the same traversal.
     pub config_candidates: Vec<PathBuf>,
-    /// Skipped-large-file, skipped-minified-file, and skipped-source-dotdir
-    /// diagnostics from this walk.
+    /// Skipped-large-file, skipped-minified-file, and skipped-source-dotdir diagnostics.
     pub diagnostics: Vec<WorkspaceDiagnostic>,
+    /// Whether any discovered source file is a symlink.
+    pub has_symlinks: bool,
 }
 
 /// [`discover_files_and_config_candidates`] plus the source-discovery
@@ -1365,7 +1363,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let production_excludes = super::production_excludes::build_production_excludes(config);
     let canonical_root = config.root.canonicalize().ok();
 
-    let collected: Mutex<Vec<(std::path::PathBuf, u64)>> = Mutex::new(Vec::new());
+    let collected: Mutex<(Vec<(std::path::PathBuf, u64)>, bool)> = Mutex::new((Vec::new(), false));
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
     let mut visitor_builder = FileVisitorBuilder {
@@ -1382,7 +1380,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
 
-    let mut raw = collected
+    let (mut raw, has_symlinks) = collected
         .into_inner()
         .expect("walk collector lock poisoned");
     // ADR-004 (path-sorted FileIds): the parallel walk visits files in
@@ -1459,6 +1457,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         files,
         config_candidates,
         diagnostics,
+        has_symlinks,
     }
 }
 

@@ -122,6 +122,13 @@ pub struct ResolveAllImportsInput<'a> {
     pub root: &'a Path,
     /// Extra resolver conditions supplied by configuration.
     pub extra_conditions: &'a [String],
+    /// Whether any discovered source file is a symlink. When `false` on Unix
+    /// and `root` is canonical, every discovered path is already canonical and
+    /// the lazy `CanonicalFallback` index is skipped.
+    pub has_discovered_symlinks: bool,
+    /// Whether to record missed resolution probes and read `node_modules`
+    /// package manifests for the persisted graph cache.
+    pub record_cache_probes: bool,
 }
 
 /// Reusable per-project resolver state: the resolver instances, package
@@ -219,7 +226,9 @@ pub fn resolve_all_imports_with_session(
 ) -> ResolvedProject {
     // `ResolverSession::new` reads only the root, the workspace roots and
     // their manifests, which the graph cache key covers by name.
-    let missed_probes = crate::missed_probes::MissRecorder::start(input.root);
+    let missed_probes = input
+        .record_cache_probes
+        .then(|| crate::missed_probes::MissRecorder::start(input.root));
     let root_is_canonical = session.root_is_canonical;
     let workspace_roots = build_workspace_roots(input.workspaces, &session.canonical_ws_roots);
     let canonical_paths = build_canonical_file_paths(input.files, root_is_canonical);
@@ -236,7 +245,8 @@ pub fn resolve_all_imports_with_session(
 
     let file_paths: Vec<&Path> = input.files.iter().map(|f| f.path.as_path()).collect();
 
-    let canonical_fallback = if root_is_canonical {
+    let canonical_fallback = if root_is_canonical && (input.has_discovered_symlinks || !cfg!(unix))
+    {
         Some(types::CanonicalFallback::new(input.files))
     } else {
         None
@@ -321,7 +331,7 @@ pub fn resolve_all_imports_with_session(
     );
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
-    let probes = missed_probes.finish();
+    let probes = missed_probes.map_or_else(Default::default, |recorder| recorder.finish());
 
     ResolvedProject {
         modules: resolved,

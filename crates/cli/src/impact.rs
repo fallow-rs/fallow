@@ -489,54 +489,53 @@ pub fn disable(root: &Path) -> Result<bool, StoreWriteError> {
     })
 }
 
-/// A due periodic value digest: the headline counters for "what has fallow
-/// done for you here". Returned by [`take_due_digest`] at most once per
-/// `DIGEST_INTERVAL_SECS` per project.
+/// A due periodic value digest returned by [`take_due_digest`].
 #[derive(Debug, Clone, Copy)]
 pub struct ImpactDigest {
     pub containment_count: usize,
     pub resolved_total: usize,
 }
-
-/// Minimum seconds between periodic digest surfacings (one week).
 const DIGEST_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Return the periodic value digest when it is due, stamping the store so the
-/// next one is at least `DIGEST_INTERVAL_SECS` away. Due means: tracking is
-/// enabled, there is non-zero value to report (anti-nag: a zero digest never
-/// surfaces), and the previous digest is older than the interval (or never
-/// happened). A read without the lock checks this first, so a run without a due
-/// digest writes no file. A dropped emitted step defers the digest one interval.
-pub fn take_due_digest(root: &Path) -> Option<ImpactDigest> {
-    stamp_due_digest(&mut load(root))?;
-    let stamped = store::transact(root, OnInvalid::Stop, |store| {
-        stamp_due_digest(store).map_or(Change::Keep(None), |digest| Change::Write(Some(digest)))
-    });
-    stamped.ok().flatten()
+/// Return whether a periodic value digest is currently due without writing.
+#[must_use]
+pub fn has_due_digest(store: &ImpactStore) -> bool {
+    due_digest_if_eligible(store).is_some()
 }
-
-fn stamp_due_digest(store: &mut ImpactStore) -> Option<ImpactDigest> {
-    if !resolve_enabled(store).0 {
-        return None;
-    }
+/// Return the periodic value digest when it is due, stamping the store.
+pub fn take_due_digest(root: &Path) -> Option<ImpactDigest> {
+    due_digest_if_eligible(&load(root))?;
+    store::transact(root, OnInvalid::Stop, |store| {
+        due_digest_if_eligible(store).map_or(Change::Keep(None), |(now, digest)| {
+            store.last_digest_epoch = Some(now);
+            Change::Write(Some(digest))
+        })
+    })
+    .ok()
+    .flatten()
+}
+fn due_digest_if_eligible(store: &ImpactStore) -> Option<(u64, ImpactDigest)> {
     let containment_count = store.containment_count();
-    if containment_count == 0 && store.resolved_total == 0 {
+    if !resolve_enabled(store).0 || (containment_count == 0 && store.resolved_total == 0) {
         return None;
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_secs();
-    if let Some(last) = store.last_digest_epoch
-        && now.saturating_sub(last) < DIGEST_INTERVAL_SECS
+    if store
+        .last_digest_epoch
+        .is_some_and(|last| now.saturating_sub(last) < DIGEST_INTERVAL_SECS)
     {
         return None;
     }
-    store.last_digest_epoch = Some(now);
-    Some(ImpactDigest {
-        containment_count,
-        resolved_total: store.resolved_total,
-    })
+    let resolved_total = store.resolved_total;
+    Some((
+        now,
+        ImpactDigest {
+            containment_count,
+            resolved_total,
+        },
+    ))
 }
 
 /// Persist that the local user declined the agent onboarding prompt. Writes
