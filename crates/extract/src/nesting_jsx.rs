@@ -54,7 +54,15 @@ impl Scanner<'_> {
     /// open element of the JSX expression closes. Element nesting is a count,
     /// so deep markup needs no deep call stack.
     fn scan_jsx(&mut self, mut part: JsxPart) {
-        while let Some(&byte) = self.bytes.get(self.pos) {
+        while self.pos < self.bytes.len() {
+            if part == JsxPart::Children {
+                let Some(offset) = memchr::memchr2(b'{', b'<', &self.bytes[self.pos..]) else {
+                    self.pos = self.bytes.len();
+                    return;
+                };
+                self.pos += offset;
+            }
+            let byte = self.bytes[self.pos];
             self.pos += 1;
             match (part, byte) {
                 (_, b'{') => {
@@ -77,11 +85,10 @@ impl Scanner<'_> {
                 }
                 (JsxPart::Attributes, b'>') => part = JsxPart::Children,
                 (JsxPart::Children, b'<') if self.bytes.get(self.pos) == Some(&b'/') => {
-                    while let Some(&byte) = self.bytes.get(self.pos) {
-                        self.pos += 1;
-                        if byte == b'>' {
-                            break;
-                        }
+                    if let Some(offset) = memchr::memchr(b'>', &self.bytes[self.pos..]) {
+                        self.pos += offset + 1;
+                    } else {
+                        self.pos = self.bytes.len();
                     }
                     if self.close_jsx_element() {
                         return;
@@ -99,9 +106,7 @@ impl Scanner<'_> {
 
     /// Skips a JSX attribute string. It has no escapes and can span lines.
     fn skip_jsx_string(&mut self, quote: u8) {
-        self.pos = self.bytes[self.pos..]
-            .iter()
-            .position(|&byte| byte == quote)
+        self.pos = memchr::memchr(quote, &self.bytes[self.pos..])
             .map_or(self.bytes.len(), |len| self.pos + len + 1);
     }
 
