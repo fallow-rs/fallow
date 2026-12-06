@@ -39,7 +39,10 @@ use scss_paths::{find_scss_through_path_alias, lookup_scss_path};
 pub(super) use tsconfig_output::{
     try_canonical_source_fallbacks, try_relative_output_source_fallbacks,
 };
-use tsconfig_output::{try_package_source_or_output, try_tsconfig_output_source};
+use tsconfig_output::{
+    try_package_source_or_output, try_svelte_package_output_source,
+    try_svelte_package_output_source_for_manifest, try_tsconfig_output_source,
+};
 use workspace_package_asset::{exports_target_asset, workspace_package_asset};
 
 /// Try SCSS partial resolution: `_filename` and `_index` conventions.
@@ -676,6 +679,7 @@ pub(super) fn resolve_package_map_target(
         })
         .or_else(|| try_missing_only_source_fallback(&manifest.root, &target_path, ctx.path_to_id))
         .or_else(|| try_tsconfig_output_source(ctx, &target_path))
+        .or_else(|| try_svelte_package_output_source_for_manifest(ctx, manifest, &target_path))
         .or_else(|| source_subpath.and_then(|subpath| try_source_subpath(ctx, manifest, subpath)))
 }
 
@@ -851,11 +855,10 @@ pub fn extract_package_name_from_node_modules_path(path: &Path) -> Option<String
 ///
 /// This function detects such paths, extracts the package name, checks if it
 /// matches a workspace package, and tries to find the source file in that workspace.
-pub(super) fn try_pnpm_workspace_fallback(
+pub(super) fn pnpm_workspace_direct_path(
     path: &Path,
-    path_to_id: &FxHashMap<&Path, FileId>,
     workspace_roots: &FxHashMap<&str, &Path>,
-) -> Option<FileId> {
+) -> Option<PathBuf> {
     let components: Vec<&str> = path
         .components()
         .filter_map(|c| match c {
@@ -893,8 +896,15 @@ pub(super) fn try_pnpm_workspace_fallback(
     }
 
     let relative_path: PathBuf = relative_parts.iter().collect();
+    Some(ws_root.join(&relative_path))
+}
 
-    let direct = ws_root.join(&relative_path);
+pub(super) fn try_pnpm_workspace_fallback(
+    path: &Path,
+    path_to_id: &FxHashMap<&Path, FileId>,
+    workspace_roots: &FxHashMap<&str, &Path>,
+) -> Option<FileId> {
+    let direct = pnpm_workspace_direct_path(path, workspace_roots)?;
     if let Some(&file_id) = path_to_id.get(direct.as_path()) {
         return Some(file_id);
     }
@@ -980,7 +990,21 @@ fn try_manifest_workspace_resolution(
     };
 
     if let Some(exports) = manifest.package_json.exports.as_ref() {
-        return match package_map_target(exports, &export_key(subpath), ctx.condition_names) {
+        let svelte_conditions: Vec<String>;
+        let conditions = if manifest.package_json.is_svelte_package()
+            && !ctx.condition_names.iter().any(|name| name == "svelte")
+        {
+            svelte_conditions = ctx
+                .condition_names
+                .iter()
+                .cloned()
+                .chain(std::iter::once("svelte".to_string()))
+                .collect();
+            svelte_conditions.as_slice()
+        } else {
+            ctx.condition_names
+        };
+        return match package_map_target(exports, &export_key(subpath), conditions) {
             PackageMapTarget::Targets(targets) => {
                 if let Some(file_id) =
                     resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
@@ -1111,7 +1135,9 @@ fn resolve_workspace_self_reference(
                 package_name,
             });
         }
-        if let Some(file_id) = try_source_fallback(&canonical, ctx.path_to_id) {
+        if let Some(file_id) = try_source_fallback(&canonical, ctx.path_to_id)
+            .or_else(|| try_svelte_package_output_source(ctx, &canonical))
+        {
             return Some(ResolveResult::InternalPackageModule {
                 file_id,
                 package_name,

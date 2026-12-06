@@ -10,7 +10,7 @@ use super::{Plugin, PluginResult};
 
 pub struct SvelteKitPlugin;
 
-const ENABLERS: &[&str] = &["@sveltejs/kit"];
+const ENABLERS: &[&str] = &["@sveltejs/kit", "@sveltejs/package"];
 
 const ENTRY_PATTERNS: &[&str] = &[
     "src/routes/**/+page.svelte",
@@ -53,6 +53,7 @@ const ALWAYS_USED: &[&str] = &[
 const TOOLING_DEPENDENCIES: &[&str] = &[
     "svelte",
     "@sveltejs/kit",
+    "@sveltejs/package",
     "@sveltejs/adapter-auto",
     "@sveltejs/adapter-node",
     "@sveltejs/adapter-static",
@@ -420,6 +421,35 @@ mod tests {
         assert_eq!(
             result.path_aliases,
             vec![("$utils".to_string(), "src/lib/utils".to_string())]
+        );
+    }
+
+    #[test]
+    fn enables_on_svelte_package_and_extracts_kit_files_lib() {
+        let plugin = SvelteKitPlugin;
+        assert!(plugin.enablers().contains(&"@sveltejs/package"));
+        assert!(plugin.tooling_dependencies().contains(&"@sveltejs/package"));
+
+        let source = r#"
+            export default {
+                kit: {
+                    files: {
+                        lib: "src/components"
+                    }
+                }
+            };
+        "#;
+        let result = plugin.resolve_config(
+            std::path::Path::new("/project/svelte.config.js"),
+            source,
+            std::path::Path::new("/project"),
+        );
+        assert_eq!(
+            result.path_aliases,
+            vec![
+                ("$lib/".to_string(), "src/components".to_string()),
+                ("$lib".to_string(), "src/components".to_string()),
+            ]
         );
     }
 }
