@@ -214,6 +214,9 @@ impl EnumSpans {
                 if removable.contains(member.as_str()) {
                     continue;
                 }
+                if value.opaque_deps {
+                    return Vec::new();
+                }
                 for dep in &value.deps {
                     if removable.remove(dep.as_str()) {
                         changed = true;
@@ -245,6 +248,9 @@ struct MemberValue {
     number: Option<i64>,
     /// Names of members of the same enum referenced inside the initializer.
     deps: Vec<String>,
+    /// True when the initializer passes or indexes the enum object in a form
+    /// whose accessed member names cannot be enumerated statically.
+    opaque_deps: bool,
 }
 
 fn enum_member_name(id: &TSEnumMemberName<'_>) -> Option<String> {
@@ -259,6 +265,19 @@ fn enum_member_name(id: &TSEnumMemberName<'_>) -> Option<String> {
     }
 }
 
+fn unwrap_transparent<'a>(mut expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    loop {
+        expr = match expr {
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSTypeAssertion(inner) => &inner.expression,
+            other => return other,
+        };
+    }
+}
+
 /// True when `initializer` is built only from primitive literals, earlier
 /// pure members of `enum_name`, TypeScript type assertions, and arithmetic or
 /// bitwise operators that cannot invoke user code or throw.
@@ -267,7 +286,7 @@ fn is_pure_enum_initializer(
     enum_name: &str,
     pure_members: &[String],
 ) -> bool {
-    match initializer {
+    match unwrap_transparent(initializer) {
         Expression::NumericLiteral(_)
         | Expression::StringLiteral(_)
         | Expression::BooleanLiteral(_)
@@ -276,33 +295,18 @@ fn is_pure_enum_initializer(
             .expressions
             .iter()
             .all(|expr| is_pure_enum_initializer(expr, enum_name, pure_members)),
-        Expression::ParenthesizedExpression(inner) => {
-            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
-        }
-        Expression::TSAsExpression(inner) => {
-            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
-        }
-        Expression::TSSatisfiesExpression(inner) => {
-            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
-        }
-        Expression::TSNonNullExpression(inner) => {
-            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
-        }
-        Expression::TSTypeAssertion(inner) => {
-            is_pure_enum_initializer(&inner.expression, enum_name, pure_members)
-        }
         Expression::Identifier(ident) => pure_members
             .iter()
             .any(|known| known == ident.name.as_str()),
         Expression::StaticMemberExpression(member) if !member.optional => {
-            matches!(&member.object, Expression::Identifier(obj) if obj.name == enum_name)
+            matches!(unwrap_transparent(&member.object), Expression::Identifier(obj) if obj.name == enum_name)
                 && pure_members
                     .iter()
                     .any(|known| known == member.property.name.as_str())
         }
         Expression::ComputedMemberExpression(member) if !member.optional => {
             matches!(
-                (&member.object, &member.expression),
+                (unwrap_transparent(&member.object), unwrap_transparent(&member.expression)),
                 (Expression::Identifier(obj), Expression::StringLiteral(prop))
                     if obj.name == enum_name
                         && prop
@@ -384,6 +388,7 @@ struct EnumMemberDepCollector<'c> {
     enum_name: &'c str,
     declared: &'c FxHashSet<String>,
     deps: Vec<String>,
+    opaque: bool,
 }
 
 impl EnumMemberDepCollector<'_> {
@@ -396,22 +401,51 @@ impl EnumMemberDepCollector<'_> {
 
 impl<'a> Visit<'a> for EnumMemberDepCollector<'_> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if it.name == self.enum_name {
+            self.opaque = true;
+        }
         self.record(it.name.as_str());
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-        if matches!(&it.object, Expression::Identifier(obj) if obj.name == self.enum_name) {
+        if matches!(
+            unwrap_transparent(&it.object),
+            Expression::Identifier(obj) if obj.name == self.enum_name
+        ) {
             self.record(it.property.name.as_str());
+            return;
         }
         oxc_ast_visit::walk::walk_static_member_expression(self, it);
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-        if matches!(&it.object, Expression::Identifier(obj) if obj.name == self.enum_name)
-            && let Expression::StringLiteral(prop) = &it.expression
-            && let Some(key) = prop.value.as_str()
-        {
-            self.record(key);
+        if matches!(
+            unwrap_transparent(&it.object),
+            Expression::Identifier(obj) if obj.name == self.enum_name
+        ) {
+            match unwrap_transparent(&it.expression) {
+                Expression::StringLiteral(prop) if prop.value.as_str().is_some() => {
+                    if let Some(key) = prop.value.as_str() {
+                        self.record(key);
+                    }
+                    return;
+                }
+                Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
+                    if let Some(quasi) = tpl.quasis.first()
+                        && let Some(cooked) = &quasi.value.cooked
+                        && let Some(key) = cooked.as_str()
+                    {
+                        self.record(key);
+                        return;
+                    }
+                    self.opaque = true;
+                }
+                _ => {
+                    self.opaque = true;
+                }
+            }
+            self.visit_expression(&it.expression);
+            return;
         }
         oxc_ast_visit::walk::walk_computed_member_expression(self, it);
     }
@@ -437,7 +471,7 @@ fn member_values(
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
         let name = enum_member_name(&member.id);
-        let deps = member
+        let (deps, opaque_deps) = member
             .initializer
             .as_ref()
             .map(|initializer| {
@@ -445,9 +479,10 @@ fn member_values(
                     enum_name,
                     declared: &declared_names,
                     deps: Vec::new(),
+                    opaque: false,
                 };
                 collector.visit_expression(initializer);
-                collector.deps
+                (collector.deps, collector.opaque)
             })
             .unwrap_or_default();
         let number = match &member.initializer {
@@ -486,6 +521,7 @@ fn member_values(
             pure,
             number,
             deps,
+            opaque_deps,
         });
     }
     values
@@ -643,7 +679,9 @@ impl SourceEditIndex {
             .zip(&enumeration.values)
             .any(|(&gone, value)| {
                 (gone && !value.pure)
-                    || (!gone && value.deps.iter().any(|dep| members.contains(&dep.as_str())))
+                    || (!gone
+                        && (value.opaque_deps
+                            || value.deps.iter().any(|dep| members.contains(&dep.as_str()))))
             })
         {
             return Err(EditRefusal::SideEffect);
@@ -1816,6 +1854,16 @@ mod tests {
                 "Seed",
                 3,
             ),
+            (
+                "enum E {\n  Seed = 2,\n  Init = register((E as any).Seed),\n  Used = 3,\n}\n",
+                "Seed",
+                2,
+            ),
+            (
+                "enum E {\n  Seed = 2,\n  Init = register(((obj: any) => obj.Seed)(E)),\n  Used = 3,\n}\n",
+                "Seed",
+                2,
+            ),
         ] {
             assert_eq!(
                 remove(source, "E", &[member], line),
@@ -1823,6 +1871,23 @@ mod tests {
                 "{source}"
             );
         }
+        let wrapped = index(
+            "store.ts",
+            "enum E {\n  A = 1,\n  B = A + 1,\n  Unused = 9,\n  Init = register((E as any).B),\n}\n",
+        );
+        assert_eq!(
+            wrapped.enums[0].removable_members(&["A", "B", "Unused", "Init"]),
+            vec!["Unused"]
+        );
+        let escaped = index(
+            "store.ts",
+            "enum E {\n  Seed = 2,\n  Unused = 9,\n  Init = register(((obj: any) => obj.Seed)(E)),\n}\n",
+        );
+        assert!(
+            escaped.enums[0]
+                .removable_members(&["Seed", "Unused", "Init"])
+                .is_empty()
+        );
         let pure_exprs = "enum E {\n  A = 1 << 0,\n  B = A | 2,\n  C = E.A | B,\n}\n";
         assert_eq!(
             remove(pure_exprs, "E", &["C"], 4).unwrap(),
