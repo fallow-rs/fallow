@@ -7,6 +7,10 @@ use serde::{
 
 use super::pnpm_catalog::PnpmCatalogData;
 
+#[path = "package_json_exports.rs"]
+mod exports;
+use exports::extract_exports_subdirectories;
+
 /// Type alias for standard `HashMap` used in serde-deserialized structs.
 /// `rustc-hash` v2 does not have a `serde` feature, so fields deserialized
 /// from JSON must use `std::collections::HashMap`.
@@ -296,6 +300,10 @@ pub struct PackageJson {
     /// packages (Parcel convention).
     #[serde(default)]
     pub source: Option<String>,
+    /// The `svelte` field: Svelte library entry point (commonly pointing into
+    /// `dist/` for `svelte-package` libraries).
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub svelte: Option<String>,
     /// The `files` field: publish allowlist patterns. Non-array values become
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]
@@ -555,6 +563,27 @@ impl PackageJson {
     /// Returns the JSON error when the text is not a valid manifest.
     pub fn parse(source: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(source.trim_start_matches('\u{FEFF}'))
+    }
+
+    /// Whether `name` is declared in `dependencies`, `devDependencies`,
+    /// `peerDependencies`, or `optionalDependencies`.
+    #[must_use]
+    pub fn has_dependency(&self, name: &str) -> bool {
+        self.dependencies
+            .as_ref()
+            .is_some_and(|d| d.contains_key(name))
+            || self
+                .dev_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
+            || self
+                .peer_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
+            || self
+                .optional_dependencies
+                .as_ref()
+                .is_some_and(|d| d.contains_key(name))
     }
 
     /// Get all dependency names (production + dev + peer + optional).
@@ -858,32 +887,6 @@ fn is_plain_dir_name(name: &str) -> bool {
 /// True when a `/` or `\\` separated path has a `..` segment.
 fn has_dot_dot_segment(path: &str) -> bool {
     path.split(['/', '\\']).any(|segment| segment == "..")
-}
-
-fn extract_exports_subdirectories(exports: &serde_json::Value) -> Vec<String> {
-    let Some(map) = exports.as_object() else {
-        return Vec::new();
-    };
-
-    let skip_dirs = ["dist", "build", "out", "esm", "cjs", "lib", "node_modules"];
-    let mut dirs = rustc_hash::FxHashSet::default();
-
-    for key in map.keys().filter(|key| !has_dot_dot_segment(key)) {
-        // A subpath key starts with `./`. The first segment must be one plain
-        // directory name: no `\`, no `:`, and not empty.
-        let Some(stripped) = key.strip_prefix("./") else {
-            continue;
-        };
-        if let Some(first_segment) = stripped.split('/').next()
-            && is_plain_dir_name(first_segment)
-            && first_segment != "package.json"
-            && !skip_dirs.contains(&first_segment)
-        {
-            dirs.insert(first_segment.to_owned());
-        }
-    }
-
-    dirs.into_iter().collect()
 }
 
 /// Recursively extract file paths from package.json exports field.
@@ -1957,5 +1960,22 @@ mod tests {
         for name in ["range", "caret", "path", "npm", "bad-scope", "missing"] {
             assert_eq!(pkg.workspace_alias_target(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn has_dependency_checks_all_four_dependency_maps() {
+        let pkg: PackageJson = serde_json::from_str(
+            r#"{
+                "dependencies": { "prod-pkg": "^1.0.0" },
+                "devDependencies": { "dev-pkg": "^1.0.0" },
+                "peerDependencies": { "peer-pkg": "^1.0.0" },
+                "optionalDependencies": { "opt-pkg": "^1.0.0" }
+            }"#,
+        )
+        .unwrap();
+        for declared in ["prod-pkg", "dev-pkg", "peer-pkg", "opt-pkg"] {
+            assert!(pkg.has_dependency(declared), "{declared} should match");
+        }
+        assert!(!pkg.has_dependency("missing-pkg"));
     }
 }

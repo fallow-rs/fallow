@@ -125,10 +125,8 @@ fn token_span_for_raw_instance(
     if offset + length > file.hashed_tokens.len() {
         return None;
     }
-    let first_hashed = &file.hashed_tokens[offset];
-    let last_hashed = &file.hashed_tokens[offset + length - 1];
-    let first_source = file.file_tokens.tokens.get(first_hashed.original_index)?;
-    let last_source = file.file_tokens.tokens.get(last_hashed.original_index)?;
+    let first_source = file.file_tokens.tokens.get(offset)?;
+    let last_source = file.file_tokens.tokens.get(offset + length - 1)?;
     (first_source.span.start <= last_source.span.end)
         .then_some((first_source.span.start, last_source.span.end))
 }
@@ -665,10 +663,7 @@ mod tests {
             .collect();
 
         let hashed: Vec<HashedToken> = (0..num_tokens)
-            .map(|i| HashedToken {
-                hash: i as u64,
-                original_index: i,
-            })
+            .map(|i| HashedToken { hash: i as u64 })
             .collect();
 
         FileData {

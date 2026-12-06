@@ -212,8 +212,9 @@ fn build_candidates(input: &NearDetectionInput<'_>) -> Vec<FunctionCandidate> {
         for span in spans {
             let hashes = semantic_tokens
                 .iter()
-                .filter_map(|token| {
-                    let source = file.file_tokens.tokens.get(token.original_index)?;
+                .enumerate()
+                .filter_map(|(index, token)| {
+                    let source = file.file_tokens.tokens.get(index)?;
                     (span.start <= source.span.start && source.span.end <= span.end)
                         .then_some(token.hash)
                 })

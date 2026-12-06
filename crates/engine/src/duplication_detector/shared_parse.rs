@@ -199,7 +199,7 @@ mod tests {
             entry
                 .hashed_tokens
                 .iter()
-                .map(|token| (token.hash, token.original_index))
+                .map(|token| token.hash)
                 .collect::<Vec<_>>()
         };
         assert_eq!(hashes(shared), hashes(own), "{name}: hashes");

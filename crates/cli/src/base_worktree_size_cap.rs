@@ -210,6 +210,7 @@ fn apply_size_cap_with_current(
             SweepMode::Apply => remove_cache_entry_under_lock(
                 repo_root,
                 &entry.path,
+                candidate.last_used,
                 SweepDisposition::ReclaimedOverCapacity,
             ),
             SweepMode::DryRun => {
@@ -220,7 +221,11 @@ fn apply_size_cap_with_current(
             report.removed += 1;
             total = total.saturating_sub(candidate.size);
         }
-        entry.disposition = disposition;
+        // `KeptFresh` here means that an audit used the entry after the
+        // pick. The entry stays, and the reason of the age pass is kept.
+        if disposition != SweepDisposition::KeptFresh {
+            entry.disposition = disposition;
+        }
         if entry.size_bytes.is_none() {
             entry.size_bytes = Some(candidate.size);
         }

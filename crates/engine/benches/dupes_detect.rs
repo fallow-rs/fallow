@@ -18,13 +18,7 @@ use fallow_engine::duplicates::{
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<fallow_engine::duplicates::normalize::HashedToken> {
     hashes
         .iter()
-        .enumerate()
-        .map(
-            |(i, &hash)| fallow_engine::duplicates::normalize::HashedToken {
-                hash,
-                original_index: i,
-            },
-        )
+        .map(|&hash| fallow_engine::duplicates::normalize::HashedToken { hash })
         .collect()
 }
 

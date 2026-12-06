@@ -16,14 +16,7 @@ use oxc_span::Span;
 
 /// Build a `Vec<HashedToken>` from raw hash values.
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
-    hashes
-        .iter()
-        .enumerate()
-        .map(|(i, &hash)| HashedToken {
-            hash,
-            original_index: i,
-        })
-        .collect()
+    hashes.iter().map(|&hash| HashedToken { hash }).collect()
 }
 
 /// Build a `Vec<SourceToken>` with synthetic spans that won't panic during

@@ -36,9 +36,9 @@ pub(super) fn trim_leading_semicolons(
 
 /// Whether the hashed token at `index` of `file` is a `;`.
 fn is_semicolon(file: &FileData, index: usize) -> bool {
-    file.hashed_tokens
-        .get(index)
-        .and_then(|hashed| file.file_tokens.tokens.get(hashed.original_index))
+    (index < file.hashed_tokens.len())
+        .then(|| file.file_tokens.tokens.get(index))
+        .flatten()
         .is_some_and(|token| {
             matches!(
                 token.kind,

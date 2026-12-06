@@ -102,14 +102,11 @@ fn plan_groups(names: &[Vec<Option<&str>>], length: usize, min_tokens: usize) ->
 /// The identifier name at each position of one instance, `None` for other
 /// tokens.
 fn identifier_names(file: &FileData, offset: usize, length: usize) -> Vec<Option<&str>> {
-    file.hashed_tokens[offset..offset + length]
-        .iter()
-        .map(
-            |hashed| match file.file_tokens.tokens.get(hashed.original_index)?.kind {
-                TokenKindRef::Identifier(name) => Some(name),
-                _ => None,
-            },
-        )
+    (offset..offset + length)
+        .map(|index| match file.file_tokens.tokens.get(index)?.kind {
+            TokenKindRef::Identifier(name) => Some(name),
+            _ => None,
+        })
         .collect()
 }
 

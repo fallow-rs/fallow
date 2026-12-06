@@ -221,14 +221,7 @@ mod tests {
     fn file(path: &str, hashes: &[u64]) -> TokenizedFile {
         TokenizedFile {
             path: PathBuf::from(path),
-            hashed_tokens: hashes
-                .iter()
-                .enumerate()
-                .map(|(original_index, &hash)| HashedToken {
-                    hash,
-                    original_index,
-                })
-                .collect(),
+            hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {
                 tokens: crate::duplicates::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),

@@ -1,0 +1,12 @@
+{
+  "name": "tsrs-project-directory",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "test:types": "tsrs -p types"
+  },
+  "devDependencies": {
+    "tsrs": "7.1.0-rc.1"
+  }
+}
