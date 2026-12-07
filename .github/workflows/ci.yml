@@ -609,8 +609,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-rust
-        with:
-          cache-backend: mbx
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -685,46 +683,6 @@ jobs:
 
       - name: Check for uncommitted changes
         run: git diff --exit-code
-
-  # Each push to main saves a new mbx entry of about 4 GB for Check. This job
-  # keeps only the newest one, so the old entries do not push the caches of
-  # other jobs out of the repository cache limit.
-  check-cache-prune:
-    name: Prune Check cache
-    needs: [changes, check]
-    if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.main-full != 'false'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      # The job keeps the newest entry of each runner image and its
-      # source-times entry. An API error is a warning: a missed prune only
-      # leaves an old entry until the next push.
-      - name: Delete older mbx entries of Check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if ! entries=$(gh cache list --ref refs/heads/main --key linux-x64-mbx-check- --limit 100 --json id,key,createdAt); then
-            echo "::warning::could not list the mbx entries of Check"
-            exit 0
-          fi
-          jq -r '
-            def image: capture("^linux-x64-mbx-check-(?<image>[a-z0-9]+)-v1-").image;
-            [.[] | select(.key | test("^linux-x64-mbx-check-[a-z0-9]+-v1-"))] as $all
-            | ($all
-                | map(select(.key | endswith("-source-times") | not))
-                | group_by(.key | image)
-                | map(max_by(.createdAt).key)) as $keep
-            | $all[]
-            | select((.key | rtrimstr("-source-times")) as $base | $keep | index($base) | not)
-            | "\(.id) \(.key)"
-          ' <<<"$entries" |
-            while read -r id key; do
-              echo "Deleting $key"
-              gh cache delete "$id" || echo "::warning::could not delete $key"
-            done
 
   check-lint:
     name: Lint and contracts
@@ -2051,7 +2009,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [changes, docker, check, check-cache-prune, check-lint, napi, drift, windows-rust, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, linux-keychain]
+    needs: [changes, docker, check, check-lint, napi, drift, windows-rust, windows-drift, windows-type-aware, doc, typos, js-lint, npm-package, action-current, fallow-self-analyze, vscode, vscode-package-targets, vscode-target-host, zed, test-gitlab-ci, audit, deny, cargo-fallow, zizmor, msrv, miri, skills-vendor, viz-frontend, mutation-runner-floor, similar-code-sidecar, linux-keychain]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

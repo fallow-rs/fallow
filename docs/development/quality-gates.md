@@ -633,16 +633,11 @@ saves only for a release or a manual run on `main`, not for its weekly run.
 `PGO Validate` does not cache its fixtures. `scripts/workflow-policy.test.mjs`
 checks this rule.
 
-The `Check` jobs use the `mbx` cache backend of `setup-rust`. `rust-cache`
-does not save workspace crates, so every job compiled them again. mbx saves
-them with their incremental state. In a pilot of five runs per case, the
-restore and build of a `Check` job took a median of 112 s against 367 s with
-no source change, and 181 s against 407 s after a change in `crates/graph`.
-One mbx entry is about 4 GB, and each push to `main` saves a new one. The
-`Prune Check cache` job keeps the newest entry of each runner image and
-deletes the older ones after each push to `main`. The cache key names the
-runner image, because a build script or proc macro that one image compiled
-can fail to load on another.
+The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
+2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew
+from 4.9 GB to 10.2 GB in three days. The restore time grew with the entry,
+and after two days the `Check` jobs were slower than with `rust-cache`. Do not use the mbx target cache again until it limits the
+size of its entry.
 
 ### Parallel heavy jobs
 
