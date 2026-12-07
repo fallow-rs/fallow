@@ -8,7 +8,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::FxHashSet;
 
 use super::{AuditOptions, AuditTypeAwareOptions, BaseRunInputs, runs};
-use crate::check::{CheckOptions, CheckResult, IssueFilters, TraceOptions};
+use crate::check::{
+    CheckOptions, CheckResult, IssueFilters, RunHandover, TraceOptions, WalkedFilesSlot,
+};
+use crate::combined::CombinedDupesOnParse;
+use crate::dupes::{DupesMode, DupesOptions, DupesOverrides, DupesResult};
 
 /// One dead-code pass of an audit side.
 #[derive(Clone, Copy)]
@@ -21,6 +25,72 @@ pub(super) struct CheckPass<'a> {
     pub(super) changed_files: Option<&'a FxHashSet<PathBuf>>,
     pub(super) retain_modules_for_health: bool,
     pub(super) snapshot: fallow_config::AnalysisSnapshot,
+    pub(super) handover: RunHandover<'a>,
+}
+
+/// Run the dead-code and duplication passes for one audit side.
+///
+/// When both passes share production modes and dead-code retains parsed modules,
+/// this walks files once. Dead-code then feeds Oxc parse tokens into duplication.
+pub(super) fn run_audit_check_and_dupes<'a>(
+    opts: &'a AuditOptions<'a>,
+    type_aware: AuditTypeAwareOptions<'a>,
+    pass: CheckPass<'a>,
+    concurrent_fallback: bool,
+) -> Result<(Option<CheckResult>, Option<DupesResult>), ExitCode> {
+    let modes = pass.run.production_modes();
+    let retain_modules = pass.retain_modules_for_health || opts.brief;
+    let share_parse_with_dupes =
+        opts.analyses.dead_code && opts.analyses.dupes && retain_modules && modes.all_match();
+    if share_parse_with_dupes
+        && let (Some(dead_code), Some(dupes_runnable)) = (
+            runs::sub_analysis(pass.run, PlannedAnalysis::DeadCode, true),
+            runs::sub_analysis(pass.run, PlannedAnalysis::Duplication, true),
+        )
+    {
+        let walked = dead_code.walk_files();
+        let files = walked.files().to_vec();
+        let walked_slot = WalkedFilesSlot::new(Some(walked));
+        let dupes_opts =
+            build_audit_dupes_options(opts, pass.changed_since, pass.changed_files, dupes_runnable);
+        let dupes_on_parse = CombinedDupesOnParse::new(dupes_opts);
+        dupes_on_parse.set_files(Some(files));
+        let shared_pass = CheckPass {
+            handover: RunHandover {
+                walked_files: Some(&walked_slot),
+                dupes_on_parse: Some(&dupes_on_parse),
+            },
+            ..pass
+        };
+        let check = run_audit_check(opts, type_aware, shared_pass)?;
+        let dupes = Some(dupes_on_parse.finish()?);
+        return Ok((check, dupes));
+    }
+
+    if concurrent_fallback {
+        let (check_res, dupes_res) = rayon::join(
+            || run_audit_check(opts, type_aware, pass),
+            || run_audit_dupes(opts, pass.run, pass.changed_since, pass.changed_files, None),
+        );
+        return Ok((check_res?, dupes_res?));
+    }
+
+    let check = run_audit_check(opts, type_aware, pass)?;
+    let dupes_files = if opts.analyses.dupes && modes.all_match() {
+        check
+            .as_ref()
+            .and_then(|r| r.shared_parse.as_ref().map(|sp| sp.files.clone()))
+    } else {
+        None
+    };
+    let dupes = run_audit_dupes(
+        opts,
+        pass.run,
+        pass.changed_since,
+        pass.changed_files,
+        dupes_files,
+    )?;
+    Ok((check, dupes))
 }
 
 /// Run dead code analysis for the audit pipeline.
@@ -28,7 +98,7 @@ pub(super) struct CheckPass<'a> {
 /// against an empty set, which would drop every finding. A base pass, and a
 /// head pass under `--gate new-only`, keep every unused file and unused export
 /// (see [`scope_audit_dead_code`]).
-pub(super) fn run_audit_check<'a>(
+fn run_audit_check<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
     pass: CheckPass<'a>,
@@ -120,7 +190,7 @@ pub(super) fn run_audit_check<'a>(
             output: opts.output,
         },
         retain_modules_for_health,
-        handover: crate::check::RunHandover::default(),
+        handover: pass.handover,
         defer_performance: false,
         analysis_snapshot: pass.snapshot,
         explain_skipped: opts.explain_skipped,
@@ -238,6 +308,7 @@ pub(super) fn base_own_config_unused_code(
         changed_files: Some(focus),
         retain_modules_for_health: false,
         snapshot: fallow_config::AnalysisSnapshot::Base,
+        handover: RunHandover::default(),
     };
     let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
     let rules = &check.config.rules;
@@ -252,4 +323,90 @@ pub(super) fn base_own_config_unused_code(
         &base_check.results,
         &check.config.root,
     ))
+}
+
+/// Run duplication analysis for the audit pipeline.
+///
+/// Reads the duplication settings of the duplication analysis of `run`, so
+/// that user options like `ignoreImports`, `crossLanguage`, and `skipLocal`
+/// are respected (same as combined mode).
+fn run_audit_dupes<'a>(
+    opts: &'a AuditOptions<'a>,
+    run: &'a ResolvedRun,
+    changed_since: Option<&'a str>,
+    changed_files: Option<&'a FxHashSet<PathBuf>>,
+    pre_discovered: Option<Vec<fallow_types::discover::DiscoveredFile>>,
+) -> Result<Option<DupesResult>, ExitCode> {
+    let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Duplication, opts.analyses.dupes)
+    else {
+        return Ok(None);
+    };
+    let dupes_opts = build_audit_dupes_options(opts, changed_since, changed_files, runnable);
+    let dupes_run = if let Some(files) = pre_discovered {
+        crate::dupes::execute_dupes_with_files(&dupes_opts, files)
+    } else {
+        crate::dupes::execute_dupes(&dupes_opts)
+    };
+    match dupes_run {
+        Ok(r) => Ok(Some(r)),
+        Err(code) => Err(code),
+    }
+}
+
+/// Build the `DupesOptions` for an audit run from project config + audit options.
+fn build_audit_dupes_options<'a>(
+    opts: &'a AuditOptions<'a>,
+    changed_since: Option<&'a str>,
+    changed_files: Option<&'a FxHashSet<PathBuf>>,
+    runnable: fallow_engine::resolved_run::Runnable<'a>,
+) -> DupesOptions<'a> {
+    let dupes_cfg = &runnable.config().duplicates;
+    DupesOptions {
+        root: opts.root,
+        output: opts.output,
+        json_style: opts.json_style,
+        no_cache: opts.no_cache,
+        quiet: opts.quiet,
+        overrides: DupesOverrides {
+            mode: Some(DupesMode::from(dupes_cfg.mode)),
+            near: dupes_cfg.near,
+            min_tokens: Some(dupes_cfg.min_tokens),
+            min_lines: Some(dupes_cfg.min_lines),
+            min_occurrences: Some(dupes_cfg.min_occurrences),
+            threshold: Some(dupes_cfg.threshold),
+            skip_local: dupes_cfg.skip_local,
+            ignore_symlinks: Some(dupes_cfg.ignore_symlinks),
+            cross_language: dupes_cfg.cross_language,
+            ignore_imports: Some(dupes_cfg.ignore_imports),
+        },
+        top: None,
+        baseline_path: opts.dupes_baseline,
+        baseline_flag: "--dupes-baseline",
+        save_baseline_path: None,
+        // See the dead-code sub-pass: audit answers the flag once itself.
+        fail_on_stale_baseline: false,
+        // Audit ignores `--fail-on-issues`; its own verdict gates clone groups.
+        fail_on_issues: false,
+        run: runnable,
+        trace: None,
+        changed_since,
+        diff_index: None,
+        use_shared_diff_index: true,
+        changed_files,
+        // Audit compares head and base against its own changed files.
+        change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Caller,
+        no_package_baselines: false,
+        workspace: opts.workspace,
+        changed_workspaces: opts.changed_workspaces,
+        explain: opts.explain,
+        explain_skipped: opts.explain_skipped,
+        summary: false,
+        group_by: opts.group_by,
+        performance: false,
+        include_fragments: true,
+        retain_unfiltered_report: false,
+        // Scope travels with the changed set (already intersected at the
+        // audit prelude); the sub-passes stay unscoped.
+        scope: None,
+    }
 }

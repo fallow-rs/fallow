@@ -320,3 +320,112 @@ fn strip_cache_sidecar_suffix(name: &str) -> &str {
     }
     name
 }
+
+/// True when `path` is a real directory, not a symlink or Windows reparse point.
+fn is_real_dir(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_dir() && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_dir()
+    }
+}
+
+/// Remove a temporary worktree directory in parallel across its top-level and
+/// second-level entries without following symlinks or directory junctions.
+pub(super) fn remove_dir_all_parallel(path: &Path) {
+    use rayon::prelude::*;
+
+    if !is_real_dir(path) {
+        let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        let _ = std::fs::remove_dir_all(path);
+        return;
+    };
+    let mut work: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        if is_real_dir(&entry_path)
+            && let Ok(children) = std::fs::read_dir(&entry_path)
+        {
+            for child in children.flatten() {
+                work.push(child.path());
+            }
+        } else {
+            work.push(entry_path);
+        }
+    }
+    if work.len() > 1 {
+        work.into_par_iter().for_each(|target| {
+            if is_real_dir(&target) {
+                let _ = std::fs::remove_dir_all(&target);
+            } else {
+                let _ = std::fs::remove_file(&target).or_else(|_| std::fs::remove_dir(&target));
+            }
+        });
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(all(test, unix))]
+mod parallel_remove_tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn remove_dir_all_parallel_does_not_follow_symlinks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let external = tmp.path().join("external");
+        std::fs::create_dir_all(&external).expect("create external");
+        let sentinel = external.join("keep.txt");
+        std::fs::write(&sentinel, "do not delete").expect("write sentinel");
+
+        let worktree = tmp.path().join("worktree");
+        let nested = worktree.join("packages/app");
+        std::fs::create_dir_all(&nested).expect("create nested");
+        std::fs::write(nested.join("index.ts"), "export const a = 1;").expect("write file");
+        symlink(&external, worktree.join("node_modules")).expect("top-level symlink");
+        symlink(&external, nested.join("node_modules")).expect("nested symlink");
+
+        remove_dir_all_parallel(&worktree);
+
+        assert!(!worktree.exists(), "worktree directory should be removed");
+        assert!(
+            sentinel.exists(),
+            "symlinked external directory contents must remain intact"
+        );
+    }
+
+    #[test]
+    fn remove_dir_all_parallel_does_not_traverse_symlinked_root() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let external = tmp.path().join("external");
+        std::fs::create_dir_all(&external).expect("create external");
+        let sentinel = external.join("keep.txt");
+        std::fs::write(&sentinel, "do not delete").expect("write sentinel");
+
+        let link_root = tmp.path().join("link-root");
+        symlink(&external, &link_root).expect("root symlink");
+
+        remove_dir_all_parallel(&link_root);
+
+        assert!(
+            !link_root.exists(),
+            "root symlink itself should be unlinked"
+        );
+        assert!(
+            sentinel.exists(),
+            "target of symlinked root must remain intact"
+        );
+    }
+}

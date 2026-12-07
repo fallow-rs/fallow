@@ -14,7 +14,7 @@ use crate::dupes::{DupesOptions, DupesResult};
 /// its module graph. The parse gives the duplication tokens of each
 /// JavaScript or TypeScript file, so the duplication pass does not read or
 /// parse these files again.
-pub(super) struct CombinedDupesOnParse<'a> {
+pub struct CombinedDupesOnParse<'a> {
     dupes_opts: DupesOptions<'a>,
     tokens: SharedParseTokens,
     files: Mutex<Option<Vec<DiscoveredFile>>>,
@@ -22,7 +22,7 @@ pub(super) struct CombinedDupesOnParse<'a> {
 }
 
 impl<'a> CombinedDupesOnParse<'a> {
-    pub(super) fn new(dupes_opts: DupesOptions<'a>) -> Self {
+    pub fn new(dupes_opts: DupesOptions<'a>) -> Self {
         let tokens = crate::dupes::shared_parse_tokens(&dupes_opts);
         Self {
             dupes_opts,
@@ -33,7 +33,7 @@ impl<'a> CombinedDupesOnParse<'a> {
     }
 
     /// Give the pass the file walk of the run.
-    pub(super) fn set_files(&self, files: Option<Vec<DiscoveredFile>>) {
+    pub fn set_files(&self, files: Option<Vec<DiscoveredFile>>) {
         if let Ok(mut slot) = self.files.lock() {
             *slot = files;
         }
@@ -42,7 +42,7 @@ impl<'a> CombinedDupesOnParse<'a> {
     /// The result of the pass. When the dead-code pass did not run it, for
     /// example because its session reused an earlier parse, the pass runs
     /// here on its own parse.
-    pub(super) fn finish(&self) -> Result<DupesResult, ExitCode> {
+    pub fn finish(&self) -> Result<DupesResult, ExitCode> {
         if let Some(result) = self.result.lock().ok().and_then(|mut slot| slot.take()) {
             return result;
         }
