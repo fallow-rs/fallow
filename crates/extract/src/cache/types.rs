@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 526;
+pub(super) const CACHE_VERSION: u32 = 527;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -56,7 +56,7 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 1688);
+assert_cached_type_size!(CachedModule, 1704);
 assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // The call facts blob of `CachedModule` encodes these types. A blob that an
 // older shape wrote does not decode, and the entry then parses again on each
@@ -151,6 +151,9 @@ pub struct CachedModule {
     pub bin_path_references: Box<[String]>,
     /// Package names from direct `require.resolve` calls, with call offsets.
     pub package_resolve_sites: Box<[(String, u32)]>,
+    /// Raw non-relative specifiers from direct `require.resolve` and
+    /// `import.meta.resolve` calls, with call offsets.
+    pub package_resolve_specifiers: Box<[(String, u32)]>,
     /// Static member accesses (e.g., `Status.Active`).
     pub member_accesses: Vec<crate::MemberAccess>,
     /// Typed semantic facts produced by extraction for cross-layer analysis.

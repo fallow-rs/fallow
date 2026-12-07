@@ -508,6 +508,7 @@ impl ModuleInfoExtractor {
             let references = self.package_references_from_argument(arg);
             self.push_package_path_references(references);
             self.try_record_package_resolve_site(call);
+            self.try_record_package_resolve_specifier(arg, call.span);
         }
 
         if let Expression::Identifier(callee) = &call.callee
@@ -545,6 +546,27 @@ impl ModuleInfoExtractor {
             return;
         };
         self.package_resolve_sites.push((package_name, call.span));
+    }
+
+    /// Record the raw non-relative literal specifier of a direct
+    /// `require.resolve(...)` or `import.meta.resolve(...)` call, keeping
+    /// subpaths and options arguments for package-level policy checks.
+    fn try_record_package_resolve_specifier(&mut self, arg: &Argument<'_>, span: Span) {
+        let Some(specifier) = static_string_argument(arg) else {
+            return;
+        };
+        if specifier.is_empty()
+            || specifier == "."
+            || specifier == ".."
+            || specifier.starts_with("./")
+            || specifier.starts_with("../")
+            || specifier.starts_with('/')
+            || specifier.starts_with('\\')
+        {
+            return;
+        }
+        self.package_resolve_specifiers
+            .push((specifier.into_owned(), span));
     }
 
     /// Record `require.resolve('./file')` as a reference to a project file.

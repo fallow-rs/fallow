@@ -12,7 +12,7 @@ use crate::common::{
 };
 
 /// `ARCHITECTURE_SCHEMA_VERSION` of the `architecture` envelope.
-const ARCHITECTURE_SCHEMA_VERSION: u64 = 2;
+const ARCHITECTURE_SCHEMA_VERSION: u64 = 3;
 
 const ARCHITECTURE_ARRAYS: [&str; 7] = [
     "circular_dependencies",

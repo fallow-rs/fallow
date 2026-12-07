@@ -45,6 +45,7 @@ fn make_config(
         production: false.into(),
         plugins: vec![],
         rule_packs: vec![],
+        banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],

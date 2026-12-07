@@ -1420,8 +1420,8 @@ pub const ISSUE_RESULT_META: &[IssueResultMeta] = &[
     },
     IssueResultMeta {
         code: "policy-violation",
-        sarif_description: "Usage violates a configured rule-pack policy",
-        meta_description: "A call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates a configured rule pack rule.",
+        sarif_description: "Usage violates a configured rule-pack or bannedDependencies policy",
+        meta_description: "A banned dependency, call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates top-level bannedDependencies or a configured rule pack.",
         meta_docs_path: "rules/policy-violation",
         meta_name: "Policy Violation",
         summary_label: "Policy violations",

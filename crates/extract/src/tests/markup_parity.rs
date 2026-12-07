@@ -99,6 +99,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             type_package_references,
             bin_path_references,
             package_resolve_sites,
+            package_resolve_specifiers,
             member_accesses,
             semantic_facts,
             whole_object_uses,

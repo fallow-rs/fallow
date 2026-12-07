@@ -3,10 +3,15 @@
 use std::fmt;
 use std::path::{Component, Path};
 
-use fallow_config::{ResolvedBoundaryConfig, ResolvedConfig, RulePackRule, RulePackRuleKind};
+use fallow_config::{
+    BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ResolvedBoundaryConfig,
+    ResolvedConfig, RulePackRule, RulePackRuleKind, Severity,
+    discover_workspaces_with_diagnostics_and_patterns, load_dir_package_json,
+};
 use fallow_types::guard::{
     GuardBoundary, GuardFileReport, GuardPolicyRule, GuardReport, GuardSeverities, GuardZone,
 };
+use fallow_types::suppress::BANNED_DEPENDENCIES_PACK;
 use rustc_hash::FxHashSet;
 
 /// Error returned when a guard target cannot be represented safely.
@@ -40,9 +45,27 @@ pub fn build_guard_report(
     files: &[String],
 ) -> Result<GuardReport, GuardError> {
     let scopes = compile_rule_scopes(config);
+    let banned_deps = CompiledBannedDependencies::compile(&config.banned_dependencies);
+    let ws_index = (!banned_deps.is_empty()).then(|| {
+        let workspaces = discover_workspaces_with_diagnostics_and_patterns(
+            &config.root,
+            &config.ignore_patterns,
+            &config.workspace_patterns,
+        )
+        .map(|(workspaces, _)| workspaces)
+        .unwrap_or_default();
+        let root_name = load_dir_package_json(&config.root).and_then(|pkg| pkg.name);
+        BannedDependencyWorkspaceIndex::new(&config.root, root_name, &workspaces)
+    });
     let mut reports = Vec::with_capacity(files.len());
     for file in files {
-        reports.push(build_file_report(config, &scopes, file)?);
+        reports.push(build_file_report(
+            config,
+            &scopes,
+            &banned_deps,
+            ws_index.as_ref(),
+            file,
+        )?);
     }
     Ok(GuardReport { files: reports })
 }
@@ -50,20 +73,39 @@ pub fn build_guard_report(
 fn build_file_report(
     config: &ResolvedConfig,
     scopes: &[RuleScope<'_>],
+    banned_deps: &CompiledBannedDependencies,
+    ws_index: Option<&BannedDependencyWorkspaceIndex>,
     input: &str,
 ) -> Result<GuardFileReport, GuardError> {
     let rel_path = normalize_target_path(config, input)?;
     let full_path = config.root.join(&rel_path);
+    let is_manifest = is_package_json_manifest(&full_path);
     let rules = config.resolve_rules_for_path(&full_path);
     let zone_name = config.boundaries.classify_zone(&rel_path);
     let zone = zone_name.and_then(|name| guard_zone(&config.boundaries, name));
     let boundary = guard_boundary(&config.boundaries, &rel_path, zone_name);
-    let notes = guard_notes(config, zone_name, boundary.coverage_required);
+    let mut policy_rules = guard_policy_rules(scopes, &rel_path, zone_name, rules.policy_violation);
+    let banned_rules = guard_banned_dependency_rules(
+        config,
+        banned_deps,
+        ws_index,
+        &full_path,
+        &rel_path,
+        zone_name,
+    );
+    let has_manifest_banned = is_manifest && !banned_rules.is_empty();
+    policy_rules.extend(banned_rules);
+    let notes = guard_notes(
+        config,
+        zone_name,
+        boundary.coverage_required,
+        has_manifest_banned,
+    );
 
     Ok(GuardFileReport {
         exists: full_path.exists(),
         boundary,
-        policy_rules: guard_policy_rules(scopes, &rel_path, zone_name, rules.policy_violation),
+        policy_rules,
         severities: GuardSeverities {
             boundary_violation: rules.boundary_violation.to_string(),
             policy_violation: rules.policy_violation.to_string(),
@@ -179,6 +221,7 @@ fn guard_notes(
     config: &ResolvedConfig,
     zone_name: Option<&str>,
     coverage_required: bool,
+    has_manifest_banned: bool,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     if boundaries_configured(&config.boundaries) && zone_name.is_none() {
@@ -192,13 +235,82 @@ fn guard_notes(
             );
         }
     }
-    if !boundaries_configured(&config.boundaries) && config.rule_packs.is_empty() {
-        notes.push("No boundary zones or rule packs are configured.".to_string());
+    if !boundaries_configured(&config.boundaries)
+        && config.rule_packs.is_empty()
+        && config.banned_dependencies.is_empty()
+    {
+        notes.push(
+            "No boundary zones, rule packs, or bannedDependencies are configured.".to_string(),
+        );
+    }
+    if has_manifest_banned {
+        notes.push(
+            "package.json cannot use inline suppression comments; use allowWorkspaces, exclude, or sections under bannedDependencies to exempt a manifest."
+                .to_string(),
+        );
     }
     if zone_name.is_some() {
         notes.push("Same-zone imports are always allowed.".to_string());
     }
     notes
+}
+
+fn is_package_json_manifest(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()) == Some("package.json")
+}
+
+fn guard_banned_dependency_rules(
+    config: &ResolvedConfig,
+    banned_deps: &CompiledBannedDependencies,
+    ws_index: Option<&BannedDependencyWorkspaceIndex>,
+    full_path: &Path,
+    rel_path: &str,
+    zone: Option<&str>,
+) -> Vec<GuardPolicyRule> {
+    let Some(ws_index) = ws_index else {
+        return Vec::new();
+    };
+    let is_manifest = is_package_json_manifest(full_path);
+    if is_manifest && !ws_index.is_checked_manifest(rel_path) {
+        return Vec::new();
+    }
+    let (owner_name, owner_rel_root) = ws_index.owner_of(full_path);
+    let in_scope = banned_deps.rules_in_scope(rel_path, zone, owner_name, owner_rel_root);
+    in_scope
+        .into_iter()
+        .filter_map(|index| banned_deps.rules().get(index))
+        .filter(|rule| !is_manifest || rule.pattern.applies_to_manifest())
+        .filter_map(|rule| {
+            let severity = rule.effective_severity(config, full_path);
+            if severity == Severity::Off {
+                return None;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(msg) = &rule.message {
+                parts.push(msg.clone());
+            }
+            if is_manifest && !rule.rule.sections.is_empty() {
+                let names: Vec<&str> = rule.rule.sections.iter().map(|s| s.as_str()).collect();
+                parts.push(format!("Applies to sections: {}.", names.join(", ")));
+            }
+            if !is_manifest && rule.rule.ignore_type_only {
+                parts.push("Type-only imports are ignored.".to_owned());
+            }
+            let message = (!parts.is_empty()).then(|| parts.join(" "));
+            Some(GuardPolicyRule {
+                pack: BANNED_DEPENDENCIES_PACK.to_owned(),
+                rule_id: rule.key.clone(),
+                kind: "banned-dependency".to_owned(),
+                patterns: vec![rule.key.clone()],
+                allowed_names: Vec::new(),
+                allowed_files: Vec::new(),
+                proof_kinds: Vec::new(),
+                message,
+                severity: severity.to_string(),
+                suppress_token: format!("policy-violation:{BANNED_DEPENDENCIES_PACK}/{}", rule.key),
+            })
+        })
+        .collect()
 }
 
 fn boundaries_configured(boundaries: &ResolvedBoundaryConfig) -> bool {

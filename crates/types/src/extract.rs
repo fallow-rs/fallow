@@ -60,6 +60,11 @@ pub struct ModuleInfo {
     /// binding or a static table has no site, because it is a heuristic
     /// credit. The unlisted-dependency check reports a site like an import.
     pub package_resolve_sites: Box<[(String, u32)]>,
+    /// Raw non-relative specifiers from direct `require.resolve(...)` and
+    /// `import.meta.resolve(...)` calls, each with the byte offset of its call.
+    /// Preserves subpaths and calls with a second options argument so policy
+    /// checks match package and subpath rules accurately.
+    pub package_resolve_specifiers: Box<[(String, u32)]>,
     /// Static member access expressions (e.g., `Status.Active`).
     pub member_accesses: Arc<[MemberAccess]>,
     /// Typed semantic facts produced by extraction for cross-layer analysis.
@@ -454,6 +459,10 @@ impl ModuleInfo {
     /// only the fields they care about via struct-update syntax:
     /// `ModuleInfo { exports: vec![..], ..ModuleInfo::empty(file_id) }`.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "struct initializer with one line per ModuleInfo field"
+    )]
     pub fn empty(file_id: FileId) -> Self {
         Self {
             file_id,
@@ -468,6 +477,7 @@ impl ModuleInfo {
             type_package_references: Box::default(),
             bin_path_references: Box::default(),
             package_resolve_sites: Box::default(),
+            package_resolve_specifiers: Box::default(),
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),
             whole_object_uses: Arc::default(),
@@ -1304,7 +1314,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1648);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1664);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]

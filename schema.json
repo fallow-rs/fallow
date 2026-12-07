@@ -413,6 +413,10 @@
       },
       "default": []
     },
+    "bannedDependencies": {
+      "description": "Packages banned in `package.json` manifests and source imports, re-exports, `require()`, literal `import()`, `require.resolve()`, and `import.meta.resolve()` calls, reported as `policy-violation` findings (`kind: \"banned-dependency\"`). Accepts either a list of package patterns (`[\"moment\", \"@legacy/*\"]`) or an object map from package pattern to a reason string or structured rule object (`reason`, `replacement`, `severity`, `files`, `exclude`, `zones`, `workspaces`, `allowWorkspaces`, `sections`, `ignoreTypeOnly`).\n\nEntries default to `error` severity (unless a per-file `overrides` rule sets `policy-violation`, or top-level `rules.\"policy-violation\"` is `off`; a top-level `rules.\"policy-violation\": \"warn\"` leaves the rule-level default at `error`). Patterns match raw specifiers before tsconfig `paths` resolution, covering exact packages (`moment`, `@aws-sdk/client-s3`) including subpath imports (`lodash/get` when `lodash` is banned) and `npm:` aliases, scope wildcards (`@legacy/*`), or exact subpaths (`lodash/fp`, source-only). Under `--production`, source analysis narrows to production files while manifest checking still covers configured sections (use `sections: [\"dependencies\"]` to skip `devDependencies`). When multiple in-scope patterns match, the most specific pattern wins (`deeper subpath > shallower subpath > exact package > scope wildcard`), so a specific entry with `severity: \"off\"` exempts one package or subpath under a broader ban. In `extends`, entries merge key by key across array, string, and object forms.",
+      "$ref": "#/$defs/BannedDependenciesConfig"
+    },
     "dynamicallyLoaded": {
       "description": "Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `[\"plugins/**/*.ts\", \"locales/**/*.json\"]`). A single `*` matches within one path segment; use `**` to match across directories.",
       "type": "array",
@@ -2834,6 +2838,140 @@
         }
       },
       "additionalProperties": false
+    },
+    "BannedDependenciesConfig": {
+      "anyOf": [
+        {
+          "description": "List of banned package patterns (for example `[\"moment\", \"@legacy/*\"]`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Map from package pattern to a reason string or structured rule object.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/BannedDependencyEntry"
+          }
+        }
+      ]
+    },
+    "BannedDependencyEntry": {
+      "description": "One value in the `bannedDependencies` map: either a shorthand reason string\nor a structured [`BannedDependencyRule`] object.",
+      "anyOf": [
+        {
+          "description": "Shorthand reason string (empty string bans the dependency with no\ncustom message).",
+          "type": "string"
+        },
+        {
+          "description": "Structured rule with optional reason, replacement, severity, and scopes.",
+          "$ref": "#/$defs/BannedDependencyRule"
+        }
+      ]
+    },
+    "BannedDependencyRule": {
+      "description": "Structured policy options for one banned package entry under `bannedDependencies`.",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "Human-readable reason why this dependency is banned.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replacement": {
+          "description": "Suggested replacement package or API (for example `\"date-fns\"` or\n`\"native fetch\"`). Rendered in messages and populated on\n`actions[].suggested_target`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Per-entry severity (`error`, `warn`, or `off`). Defaults to `error`\nunless a matching per-file `overrides` rule sets `policy-violation`.\nSetting `off` disables this entry (useful to override an inherited ban\nor carve out a specific package under a `@scope/*` ban).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "description": "Optional project-root-relative include globs (empty means the entire\nproject). Applies to both source files and `package.json` manifests. A\nsingle `*` matches within one path segment; use `**` across directories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "description": "Optional project-root-relative exclude globs applied after `files`.\nApplies to both source files and `package.json` manifests.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "zones": {
+          "description": "Optional boundary zones this ban applies to (requires configured\n`boundaries.zones`). Combines with `files`, `exclude`, `workspaces`, and\n`allowWorkspaces` using AND.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workspaces": {
+          "description": "Optional workspace package names or workspace path globs where this ban\napplies (empty means the root package and every workspace). Matches the\nworkspace package `name` or its project-root-relative path (use `\".\"` to\nmatch the root package).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowWorkspaces": {
+          "description": "Optional workspace package names or workspace path globs exempt from\nthis ban (takes precedence over `workspaces`). Use `\".\"` to exempt the\nroot package.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "description": "Optional `package.json` dependency sections to check (empty checks all\nfour: `dependencies`, `devDependencies`, `peerDependencies`, and\n`optionalDependencies`). Applies only to manifest checks; source imports\nare still checked unless narrowed with `exclude` or `--production`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BannedDependencySection"
+          }
+        },
+        "ignoreTypeOnly": {
+          "description": "When `true`, skip type-only imports (`import type`), type-only\nre-exports (`export type ... from`), and `import type X = require(...)`.\nDefaults to `false`.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BannedDependencySection": {
+      "description": "A `package.json` dependency section that `bannedDependencies` checks.",
+      "oneOf": [
+        {
+          "description": "Runtime `dependencies`.",
+          "type": "string",
+          "const": "dependencies"
+        },
+        {
+          "description": "Development `devDependencies`.",
+          "type": "string",
+          "const": "devDependencies"
+        },
+        {
+          "description": "Peer `peerDependencies`.",
+          "type": "string",
+          "const": "peerDependencies"
+        },
+        {
+          "description": "Optional `optionalDependencies`.",
+          "type": "string",
+          "const": "optionalDependencies"
+        }
+      ]
     },
     "ConfigOverride": {
       "description": "Per-file rule severity override.",

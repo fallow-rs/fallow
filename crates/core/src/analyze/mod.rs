@@ -543,15 +543,13 @@ fn run_boundary_call_detector(
     .collect()
 }
 
-/// Thin wrapper around [`policy::find_policy_violations`] that gates on the
-/// `policy-violation` master severity (a kill switch: per-rule severity
-/// cannot resurrect it) and on at least one configured rule pack. Extracted
-/// alongside [`run_circular_dep_detector`].
+/// Gate [`policy::find_policy_violations`] on master severity and configured
+/// `rulePacks` or `bannedDependencies`.
 fn run_policy_detector(input: DeadCodeDetectorInput<'_>) -> Vec<PolicyViolationFinding> {
     if input.config.rules.policy_violation == Severity::Off {
         return Vec::new();
     }
-    if input.config.rule_packs.is_empty() {
+    if input.config.rule_packs.is_empty() && input.config.banned_dependencies.is_empty() {
         record_unconfigured_check(
             input.config,
             WorkspaceDiagnosticKind::RulePacksNotConfigured,
@@ -563,6 +561,8 @@ fn run_policy_detector(input: DeadCodeDetectorInput<'_>) -> Vec<PolicyViolationF
         modules: input.modules,
         resolved_modules: input.resolved_modules,
         config: input.config,
+        workspaces: input.workspaces,
+        pkg: input.pkg,
         declared_deps: input.declared_deps,
         suppressions: input.suppressions,
         line_offsets_by_file: input.line_offsets_by_file,

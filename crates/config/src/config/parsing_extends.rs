@@ -75,7 +75,7 @@ pub(super) fn extends_target(
 
 /// The error of an `extends` entry of the local file `path` outside the
 /// project that does not resolve or is refused. It names the file only.
-pub(super) fn outside_extends_error(path: &Path) -> miette::Report {
+pub(in crate::config) fn outside_extends_error(path: &Path) -> miette::Report {
     miette::miette!(
         "an extends entry of {}, a config file outside the project, does not resolve or is \
          not allowed. The text of a file outside the project is not shown",

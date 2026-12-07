@@ -118,6 +118,9 @@ impl ModuleInfoExtractor {
         for (_, span) in &mut self.package_resolve_sites {
             *span = remap(*span);
         }
+        for (_, span) in &mut self.package_resolve_specifiers {
+            *span = remap(*span);
+        }
     }
 
     /// Remap type declarations, signature references, pending specifiers, and

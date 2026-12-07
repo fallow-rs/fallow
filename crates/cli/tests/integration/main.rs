@@ -56,6 +56,7 @@ mod audit_workspace_link_tests;
 mod audit_worktree_cache_tests;
 mod audit_worsened_tests;
 mod banned_call_new_tests;
+mod banned_dependencies_tests;
 mod banned_import_allow_names_tests;
 mod bare_run_resolve_tests;
 #[cfg(unix)]

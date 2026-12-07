@@ -312,7 +312,7 @@ pub struct ArchitectureParams {
     /// Only boundary violations, coverage and forbidden calls.
     pub boundaries: Option<bool>,
 
-    /// Only rule-pack policy violations.
+    /// Only policy violations (`bannedDependencies` and `rulePacks`).
     pub policy: Option<bool>,
 
     /// Saved dead-code baseline file; only new findings are reported.

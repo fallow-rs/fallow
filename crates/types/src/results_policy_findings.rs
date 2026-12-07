@@ -37,7 +37,7 @@ pub struct BoundaryCallViolation {
     pub pattern: String,
 }
 
-/// Which rule-pack rule kind produced a [`PolicyViolation`].
+/// Which policy rule kind produced a [`PolicyViolation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -52,6 +52,10 @@ pub enum PolicyRuleKind {
     BannedExport,
     /// A resolved gdp-ts proof factory call occurred outside allowed modules.
     GdpProofProducer,
+    /// A `package.json` dependency or source import, re-export, `require()`,
+    /// dynamic `import()`, or `require.resolve()` matched a top-level
+    /// `bannedDependencies` rule.
+    BannedDependency,
 }
 
 /// Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
@@ -69,26 +73,29 @@ pub enum PolicyViolationSeverity {
     Warn,
 }
 
-/// A banned call, banned import, banned effect, or banned export matched by a
-/// declarative rule pack (`rulePacks` config). Banned-call and banned-effect
+/// A policy violation matched by a declarative rule pack (`rulePacks` config)
+/// or top-level `bannedDependencies` config. Banned-call and banned-effect
 /// findings report one entry per call site (`new` sites count for banned-call
 /// only), matching `boundary_call_violations`; banned-import findings anchor
 /// at each matching import or re-export declaration; banned-export findings
-/// anchor at matching export declarations.
+/// anchor at matching export declarations; banned-dependency findings anchor at
+/// matching `package.json` entries and source imports, re-exports, `require()`
+/// calls, literal `import()` calls, and `require.resolve()` calls.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PolicyViolation {
-    /// The source file containing the banned call, import, or effectful usage.
+    /// The source file or `package.json` manifest containing the policy violation.
     #[serde(serialize_with = "serde_path::serialize")]
     pub path: PathBuf,
-    /// 1-based line number of the call site or import declaration.
+    /// 1-based line number of the call site, import declaration, or manifest entry.
     pub line: u32,
-    /// 0-based byte column offset of the call site or import declaration.
+    /// 0-based byte column offset of the call site, import declaration, or manifest entry.
     pub col: u32,
-    /// Name of the rule pack that declared the matching rule.
+    /// Name of the rule pack that declared the matching rule, or
+    /// `"banned-dependencies"` for top-level `bannedDependencies` rules.
     pub pack: String,
-    /// Id of the matching rule inside the pack. `pack` plus `rule_id` is the
-    /// finding's policy identity.
+    /// Id of the matching rule inside the pack (or the banned package pattern).
+    /// `pack` plus `rule_id` is the finding's policy identity.
     pub rule_id: String,
     /// Which rule kind matched.
     pub kind: PolicyRuleKind,
@@ -97,6 +104,7 @@ pub struct PolicyViolation {
     /// For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
     /// `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
     /// or `side-effect`.
+    /// For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
     pub matched: String,
     /// Effective severity for this finding (per-rule `severity`, else the
     /// `rules."policy-violation"` master).

@@ -227,7 +227,7 @@ export type TypeAwareAbstentionReason = ("no-project" | "ambiguous-project" | "b
 /**
  * Schema projection for the dead-code envelope's exact version.
  */
-export type CheckSchemaVersion = 11
+export type CheckSchemaVersion = 12
 /**
  * A direct property operation. Calls are not classified as writes.
  */
@@ -432,9 +432,9 @@ export type ReExportCycleKind = ("multi-node" | "self-loop")
  */
 export type BoundaryViolationReason = ("disallowed_zone" | "internal_file")
 /**
- * Which rule-pack rule kind produced a [`PolicyViolation`].
+ * Which policy rule kind produced a [`PolicyViolation`].
  */
-export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer")
+export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "banned-dependency")
 /**
  * Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
  * overrides the `rules."policy-violation"` master; `off` rules emit nothing,
@@ -1705,7 +1705,7 @@ export type DupesSchemaVersion = (4 | 10)
  * The schema emitter registers this type by name and points the
  * `ArchitectureOutput` and `ArchitectureGroupedOutput` definitions at it.
  */
-export type ArchitectureSchemaVersion = 2
+export type ArchitectureSchemaVersion = 3
 /**
  * Wire-version discriminator for [`ImpactReport`]. Independent from the global
  * `SchemaVersion` (the impact report versions on its own cadence) and from the
@@ -1873,7 +1873,7 @@ export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "exper
  * Independently-versioned wire-version newtype for the brief envelope.
  * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
  */
-export type ReviewBriefSchemaVersion = 14
+export type ReviewBriefSchemaVersion = 15
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -4501,11 +4501,12 @@ note?: (string | null)
  */
 available_in_catalogs?: (string[] | null)
 /**
- * Only present on `update-catalog-reference` actions when exactly one
- * alternative catalog declares the package: the unambiguous switch
- * target. Lets deterministic (non-LLM) agents land the edit without
- * picking from a list. Absent when `available_in_catalogs` has zero
- * or more than one entry.
+ * Suggested replacement target for deterministic edits.
+ *
+ * Present on `update-catalog-reference` actions when one alternative
+ * catalog declares the package, and on `resolve-policy-violation` actions
+ * when a `bannedDependencies` rule configures `replacement`. Absent
+ * otherwise.
  */
 suggested_target?: (string | null)
 }
@@ -6488,29 +6489,30 @@ effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
- * replacing the banned call, import, or effect, or suppressing it with a scoped
- * `policy-violation:<pack>/<rule-id>` token.
+ * replacing the banned dependency, call, import, export, or effect, or
+ * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
  */
 export interface PolicyViolationFinding {
 /**
- * The source file containing the banned call, import, or effectful usage.
+ * The source file or `package.json` manifest containing the policy violation.
  */
 path: string
 /**
- * 1-based line number of the call site or import declaration.
+ * 1-based line number of the call site, import declaration, or manifest entry.
  */
 line: number
 /**
- * 0-based byte column offset of the call site or import declaration.
+ * 0-based byte column offset of the call site, import declaration, or manifest entry.
  */
 col: number
 /**
- * Name of the rule pack that declared the matching rule.
+ * Name of the rule pack that declared the matching rule, or
+ * `"banned-dependencies"` for top-level `bannedDependencies` rules.
  */
 pack: string
 /**
- * Id of the matching rule inside the pack. `pack` plus `rule_id` is the
- * finding's policy identity.
+ * Id of the matching rule inside the pack (or the banned package pattern).
+ * `pack` plus `rule_id` is the finding's policy identity.
  */
 rule_id: string
 kind: PolicyRuleKind
@@ -6520,6 +6522,7 @@ kind: PolicyRuleKind
  * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
  * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
  * or `side-effect`.
+ * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
  */
 matched: string
 severity: PolicyViolationSeverity

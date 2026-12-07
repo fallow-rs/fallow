@@ -726,7 +726,7 @@ fn format_markdown_policy_violation(
         v.violation
             .message
             .as_deref()
-            .map(|m| format!(" ({m})"))
+            .map(|m| format!(" ({})", escape_markdown_inline(m)))
             .unwrap_or_default(),
     )]
 }

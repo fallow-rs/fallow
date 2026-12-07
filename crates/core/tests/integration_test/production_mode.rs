@@ -37,6 +37,7 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
         production: true.into(),
         plugins: vec![],
         rule_packs: vec![],
+        banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],

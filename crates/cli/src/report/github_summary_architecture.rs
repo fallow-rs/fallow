@@ -96,7 +96,7 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
         SectionSpec {
             name: "Policy violations",
             key: "policy_violations",
-            header: "Banned calls, imports, and catalogue-derived effects matched by configured rule packs.\n\n| File | Matched | Rule | Severity |\n|------|---------|------|----------|\n",
+            header: "Banned dependencies, calls, imports, exports, and catalogue-derived effects matched by `bannedDependencies` or configured rule packs.\n\n| File | Matched | Rule | Severity |\n|------|---------|------|----------|\n",
             row: |it| {
                 format!(
                     "| {} | {} | {} | {} |",

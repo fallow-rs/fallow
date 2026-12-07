@@ -331,6 +331,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         type_package_references: vec!["react".to_string()].into(),
         bin_path_references: vec!["vite".to_string()].into(),
         package_resolve_sites: vec![("react".to_string(), 0)].into(),
+        package_resolve_specifiers: vec![("react/jsx-runtime".to_string(), 0)].into(),
         member_accesses: vec![MemberAccess {
             object: "Status".to_string(),
             member: "Active".to_string(),
@@ -511,6 +512,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
     assert_eq!(module.directives.len(), 1);
     assert_eq!(module.security_sinks_skipped, 1);
     assert_eq!(module.package_resolve_sites.len(), 1);
+    assert_eq!(module.package_resolve_specifiers.len(), 1);
     assert_released!(module.dynamic_imports);
     assert_released!(module.require_calls);
     assert_released!(module.package_path_references);

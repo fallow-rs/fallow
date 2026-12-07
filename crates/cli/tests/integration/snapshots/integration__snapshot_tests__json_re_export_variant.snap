@@ -1,11 +1,10 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 566
 expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"CARGO_PKG_VERSION\")),\n\"\\\"version\\\": \\\"[VERSION]\\\"\",)"
 ---
 {
   "kind": "dead-code",
-  "schema_version": 11,
+  "schema_version": 12,
   "version": "[VERSION]",
   "elapsed_ms": 0,
   "total_issues": 1,

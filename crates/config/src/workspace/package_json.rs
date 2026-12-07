@@ -447,6 +447,13 @@ fn push_string_values(
 }
 
 impl PackageJson {
+    /// Extract the target package name from an `npm:` alias specifier (such as
+    /// `"npm:moment@^2.30.0"` or `"npm:@scope/pkg@1.0.0"`).
+    #[must_use]
+    pub fn npm_alias_name(spec: &str) -> Option<&str> {
+        npm_alias_name(spec)
+    }
+
     /// The raw value of the tool config key `key`, such as `prettier` or
     /// `nodemonConfig`. Returns `None` when the manifest has no such key, or
     /// when `key` is not in [`INLINE_TOOL_CONFIG_KEYS`].
@@ -848,6 +855,7 @@ fn workspace_alias_name(spec: &str) -> Option<&str> {
 
 /// The package name in an `npm:<name>@<range>` or `npm:<name>` dependency
 /// spec.
+#[must_use]
 fn npm_alias_name(spec: &str) -> Option<&str> {
     let rest = spec.trim().strip_prefix("npm:")?;
     let separator = if let Some(scoped) = rest.strip_prefix('@') {

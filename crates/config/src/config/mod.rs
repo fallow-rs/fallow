@@ -1,3 +1,4 @@
+mod banned_dependencies;
 mod baselines_config;
 mod boundaries;
 mod config_regex;
@@ -33,6 +34,11 @@ mod type_aware;
 mod used_class_members;
 mod workspace_settings;
 
+pub use banned_dependencies::{
+    BannedDependenciesConfig, BannedDependencyEntry, BannedDependencyPattern, BannedDependencyRule,
+    BannedDependencySection, BannedDependencyWorkspaceIndex, BannedPatternSpecificity,
+    CompiledBannedDependencies, CompiledBannedDependencyRule, validate_banned_dependency_zones,
+};
 pub use baselines_config::BaselinesConfig;
 pub use boundaries::{
     AuthoredRule, BoundaryCallsConfig, BoundaryConfig, BoundaryCoverageConfig, BoundaryPreset,
@@ -614,6 +620,12 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("default" = []))]
     pub rule_packs: Vec<String>,
+
+    /// Packages banned in `package.json` manifests and source imports, re-exports, `require()`, literal `import()`, `require.resolve()`, and `import.meta.resolve()` calls, reported as `policy-violation` findings (`kind: "banned-dependency"`). Accepts either a list of package patterns (`["moment", "@legacy/*"]`) or an object map from package pattern to a reason string or structured rule object (`reason`, `replacement`, `severity`, `files`, `exclude`, `zones`, `workspaces`, `allowWorkspaces`, `sections`, `ignoreTypeOnly`).
+    ///
+    /// Entries default to `error` severity (unless a per-file `overrides` rule sets `policy-violation`, or top-level `rules."policy-violation"` is `off`; a top-level `rules."policy-violation": "warn"` leaves the rule-level default at `error`). Patterns match raw specifiers before tsconfig `paths` resolution, covering exact packages (`moment`, `@aws-sdk/client-s3`) including subpath imports (`lodash/get` when `lodash` is banned) and `npm:` aliases, scope wildcards (`@legacy/*`), or exact subpaths (`lodash/fp`, source-only). Under `--production`, source analysis narrows to production files while manifest checking still covers configured sections (use `sections: ["dependencies"]` to skip `devDependencies`). When multiple in-scope patterns match, the most specific pattern wins (`deeper subpath > shallower subpath > exact package > scope wildcard`), so a specific entry with `severity: "off"` exempts one package or subpath under a broader ban. In `extends`, entries merge key by key across array, string, and object forms.
+    #[serde(default, skip_serializing_if = "BannedDependenciesConfig::is_empty")]
+    pub banned_dependencies: BannedDependenciesConfig,
 
     /// Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/**/*.ts", "locales/**/*.json"]`). A single `*` matches within one path segment; use `**` to match across directories.
     #[serde(default)]

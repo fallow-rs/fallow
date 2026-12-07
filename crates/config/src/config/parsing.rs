@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::FallowConfig;
 
 #[path = "parsing_extends.rs"]
-mod extends_entry;
+pub(super) mod extends_entry;
 #[cfg(test)]
 use extends_entry::MAX_EXTENDS_ENTRIES;
 use extends_entry::{
@@ -823,6 +823,7 @@ impl<'a, Fetcher: RemoteConfigFetcher> ExtendsResolver<'a, Fetcher> {
         let extends = extract_extends(&mut value, &path.display().to_string())?;
         self.local_values
             .push(super::outside_root::LocalValue::new(path, inside, &value));
+        super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
         if extends.is_empty() {
             return Ok(value);
         }
@@ -914,12 +915,13 @@ impl<'a, Fetcher: RemoteConfigFetcher> ExtendsResolver<'a, Fetcher> {
         depth: usize,
     ) -> Result<serde_json::Value, miette::Report> {
         let mut value = self.fetcher.fetch(url, url)?;
-        let extends = extract_extends(&mut value, &remote_config_display(url))?;
+        let url_display = remote_config_display(url);
+        let extends = extract_extends(&mut value, &url_display)?;
+        super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
         if extends.is_empty() {
             return Ok(value);
         }
 
-        let url_display = remote_config_display(url);
         let extends = keep_last_entries(extends, |entry| {
             if starts_with_url_prefix(entry, HTTPS_PREFIX) {
                 normalize_url_for_dedup(entry)
@@ -1489,12 +1491,10 @@ impl FallowConfig {
                 ));
             }
         }
+        health_errors.extend(config.circular_dependencies.allow_errors());
+        health_errors.extend(config.banned_dependencies.validate_entries());
         if !health_errors.is_empty() {
             return Err(invalid(health_errors));
-        }
-        let allow_errors = config.circular_dependencies.allow_errors();
-        if !allow_errors.is_empty() {
-            return Err(invalid(allow_errors));
         }
         if let Some(pattern) = &config.unused_component_props.ignore_pattern
             && let Err(e) = crate::compile_config_regex(pattern)

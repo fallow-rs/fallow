@@ -1044,7 +1044,7 @@
       "section": "issue-types",
       "row": "policy-violation",
       "column": "Description",
-      "seed": "Usage violates a configured rule-pack policy; Requires a configured rule pack (rulePacks config). `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config). `fallow dead-code` also reports this finding until the next major version."
     },
     {
       "section": "issue-types",

@@ -167,7 +167,7 @@ fallow audit \
     "styling_inherited": 0
   },
   "dead_code": {
-    "schema_version": 11,
+    "schema_version": 12,
     "total_issues": 2,
     "unused_exports": [{ "path": "src/api.ts", "export_name": "oldApi", "introduced": true, "actions": [...] }]
   },

@@ -671,6 +671,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// span. Kept as a span until the spans are final, so a component-file
     /// remap moves them.
     package_resolve_sites: Vec<(String, Span)>,
+    /// Direct `require.resolve(...)` and `import.meta.resolve(...)` calls with
+    /// non-relative literal specifiers, preserving subpaths and options calls.
+    package_resolve_specifiers: Vec<(String, Span)>,
     pub(crate) member_accesses: Vec<MemberAccess>,
     semantic_facts: Vec<SemanticFact>,
     /// Inner calls of a fluent chain that its outermost call already walked.
