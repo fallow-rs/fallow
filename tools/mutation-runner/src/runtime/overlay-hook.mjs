@@ -31,7 +31,8 @@ const isNullCommonJsSource = (error, url, format) =>
  * Node 22.18 to 22.22 then run the file in the CommonJS wrapper of the ESM
  * loader. Its `require` has no `require.cache`, and it does not load JSON or a
  * file that a loader such as tsx compiles. Node 22.23 and later return the
- * source, so this fallback does not run there.
+ * source, so this fallback does not run there. The node-test runner refuses
+ * Node before 22.23, so only a Vitest run on Node 22 gets here (#5909).
  */
 const loadNext = (url, context, nextLoad) => {
   try {
