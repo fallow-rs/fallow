@@ -261,6 +261,37 @@ fn a_probed_text_with_no_mutant_has_no_mutant_prelude() {
 }
 
 #[test]
+fn a_probed_text_with_a_leading_comment_or_hashbang_keeps_its_probes() {
+    for head in [
+        "// license\n",
+        "/** @jsxImportSource preact */\n",
+        "#!/usr/bin/env node\n",
+    ] {
+        let source = format!("{head}function f(a) {{ return a + 1; }}\nconsole.log(f(1));\n");
+        for options in [no_mutants(), MutationOptions::default()] {
+            let (code, _) = probed(&source, SourceKind::Js, &options);
+            // The runtime of `entered` comes first, so a hashbang there would
+            // not be on the first line. A line comment keeps the shape.
+            let runnable = code
+                .strip_prefix("#!")
+                .map_or_else(|| code.clone(), |rest| format!("//{rest}"));
+            let Some(lines) = entered(&runnable) else {
+                return;
+            };
+            assert_eq!(
+                lines,
+                [
+                    format!("probe {}", probe("m")),
+                    format!("probe {}", probe("0")),
+                    "2".to_owned(),
+                ],
+                "{code}"
+            );
+        }
+    }
+}
+
+#[test]
 fn arrow_source_keeps_the_returned_call_visible() {
     let source = r"const getCount = value => ({ count: value });
 const handler = value => getCount(value);
@@ -416,6 +447,15 @@ fn check_corpus_file(path: &std::path::Path, kind: SourceKind) -> Option<bool> {
     }
     let probes = result.code.matches("typeof __fallow_m_r==").count();
     assert_eq!(probes, outline.bodies.len(), "{}", path.display());
+    let prelude_line = result
+        .code
+        .lines()
+        .find(|line| line.contains("function __fallow_m_r("));
+    assert!(
+        prelude_line.is_some_and(|line| !line.trim_start().starts_with("//")),
+        "the probe prelude is outside each comment: {}",
+        path.display()
+    );
     Some(true)
 }
 

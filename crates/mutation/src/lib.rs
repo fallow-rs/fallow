@@ -538,20 +538,6 @@ fn parse_input<'a>(
     Ok(parsed)
 }
 
-/// Adds the probe prelude function and the module probe to the end of the
-/// prelude insertion, before its line break, so the first source line keeps
-/// its columns.
-fn add_probe_prelude(insertions: &mut [emit::Insertion], key: &str, bodies: usize) {
-    let Some(last) = insertions.last_mut() else {
-        return;
-    };
-    let at = last
-        .text
-        .strip_suffix('\n')
-        .map_or(last.text.len(), str::len);
-    last.text.insert_str(at, &reach::probe_prelude(key, bodies));
-}
-
 /// The first binding in `program` with the name of a prelude function.
 fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) -> Option<String> {
     use oxc_ast_visit::Visit;
@@ -619,11 +605,13 @@ fn header_insertions(
     program: &oxc_ast::ast::Program<'_>,
     source: &str,
     header: Header,
+    probe_prelude: &str,
 ) -> Vec<emit::Insertion> {
     let prelude_text = match header {
-        Header::Comment | Header::ProbesOnly => String::new(),
-        Header::Prelude { record: true } => format!("{PRELUDE}{RECORD_PRELUDE}"),
-        Header::Prelude { record: false } => PRELUDE.to_owned(),
+        Header::Comment => String::new(),
+        Header::ProbesOnly => probe_prelude.to_owned(),
+        Header::Prelude { record: true } => format!("{PRELUDE}{RECORD_PRELUDE}{probe_prelude}"),
+        Header::Prelude { record: false } => format!("{PRELUDE}{probe_prelude}"),
     };
     let offset = leading_end(program, source);
     let line_break_follows = source
@@ -685,13 +673,12 @@ fn text_header(
         (true, true) => Header::ProbesOnly,
         (true, false) => Header::Prelude { record },
     };
-    let mut insertions = header_insertions(program, input.source, header);
-    if let Some(((_, outline), key)) = probed
-        && input.prelude
-    {
-        add_probe_prelude(&mut insertions, key, outline.bodies.len());
-    }
-    insertions
+    // The probe prelude follows the other prelude functions on the prelude
+    // line, so the first source line keeps its columns.
+    let probe_prelude = probed.map_or_else(String::new, |((_, outline), key)| {
+        reach::probe_prelude(key, outline.bodies.len())
+    });
+    header_insertions(program, input.source, header, &probe_prelude)
 }
 
 /// The header of an instrumented text.
@@ -699,8 +686,7 @@ fn text_header(
 enum Header {
     /// Only the `// @ts-nocheck` comment.
     Comment,
-    /// The comment and a place for the probe prelude, with no mutant
-    /// prelude functions.
+    /// The comment and the probe prelude, with no mutant prelude functions.
     ProbesOnly,
     /// The comment and the prelude functions, with the record wrap when
     /// `record` is true.
