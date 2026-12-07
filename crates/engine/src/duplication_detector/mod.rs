@@ -24,6 +24,7 @@ mod shingle_filter;
 #[cfg(test)]
 mod stale_marker_tests;
 mod stale_markers;
+mod symlinks;
 pub mod token_stream;
 pub mod token_types;
 mod token_visitor;
@@ -50,6 +51,7 @@ pub use deepdive::{
 use detect::CloneDetector;
 use normalize::normalize_and_hash_resolved;
 pub use shared_parse::SharedParseTokens;
+use symlinks::{SymlinkMemo, mark_symlinked_instances};
 use tokenize::{tokenize_file, tokenize_file_cross_language};
 #[cfg(test)]
 pub use types::DetectionMode;
@@ -142,6 +144,7 @@ struct DuplicationTokenizeContext<'a> {
     strip_types: bool,
     skip_imports: bool,
     shared_parse: Option<&'a SharedParseTokens>,
+    symlinks: &'a SymlinkMemo<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +156,7 @@ struct TokenizeCorpusInput<'a> {
     default_skip_counts: &'a [AtomicUsize],
     cache_root: Option<&'a Path>,
     shared_parse: Option<&'a SharedParseTokens>,
+    symlinks: &'a SymlinkMemo<'a>,
 }
 
 /// Run duplication detection on the given files.
@@ -217,6 +221,7 @@ fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCo
             strip_types,
             skip_imports,
             shared_parse,
+            symlinks: input.symlinks,
         },
     );
 
@@ -259,6 +264,7 @@ fn detect_and_postprocess(
     config: &DuplicatesConfig,
     corpus: TokenizedCorpus,
     focus_files: Option<&FxHashSet<PathBuf>>,
+    symlinks: &SymlinkMemo<'_>,
 ) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
     let TokenizedCorpus {
         files: mut file_data,
@@ -354,7 +360,11 @@ fn detect_and_postprocess(
     }
     apply_min_occurrences_filter(&mut report, config.min_occurrences);
     // Families copy their groups, so mark the instances before the copy.
-    mark_symlinked_instances(&mut report, root);
+    // When `ignore_symlinks` is enabled, symlinked files were already skipped
+    // during tokenization, so every surviving instance has `is_symlink == false`.
+    if !config.ignore_symlinks {
+        mark_symlinked_instances(&mut report, symlinks);
+    }
 
     report.clone_families = families::group_into_families(&report.clone_groups, root);
     report.mirrored_directories =
@@ -362,64 +372,6 @@ fn detect_and_postprocess(
     report.stats.clone_families = report.clone_families.len();
     report.sort();
     (report, ignored)
-}
-
-/// Whether `path` is a symlink, or lies under a symlinked directory, below
-/// `root`. Components of `root` itself are not checked, so a project that is
-/// opened through a symlinked path (for example `/tmp` on macOS) is not
-/// affected.
-fn is_symlinked_path(root: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
-    let mut current = root.to_path_buf();
-    relative.components().any(|component| {
-        current.push(component);
-        std::fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.file_type().is_symlink())
-    })
-}
-
-/// Set `is_symlink` on each clone instance, as [`is_symlinked_path`] decides.
-///
-/// The instances of a report share most of their directories, so each path
-/// below the root gets one `lstat` call, not one call for each file under it.
-fn mark_symlinked_instances(report: &mut DuplicationReport, root: &Path) {
-    let mut symlinked_files: FxHashMap<PathBuf, bool> = FxHashMap::default();
-    let mut symlinked_components: FxHashMap<PathBuf, bool> = FxHashMap::default();
-    for instance in report
-        .clone_groups
-        .iter_mut()
-        .flat_map(|group| group.instances.iter_mut())
-    {
-        instance.is_symlink = *symlinked_files
-            .entry(instance.file.clone())
-            .or_insert_with(|| {
-                is_symlinked_path_cached(root, &instance.file, &mut symlinked_components)
-            });
-    }
-}
-
-/// [`is_symlinked_path`] with a memo of the symlink state of each path below
-/// the root.
-fn is_symlinked_path_cached(
-    root: &Path,
-    path: &Path,
-    symlinked_components: &mut FxHashMap<PathBuf, bool>,
-) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
-    let mut current = root.to_path_buf();
-    relative.components().any(|component| {
-        current.push(component);
-        if let Some(&is_symlink) = symlinked_components.get(&current) {
-            return is_symlink;
-        }
-        let is_symlink = std::fs::symlink_metadata(&current)
-            .is_ok_and(|metadata| metadata.file_type().is_symlink());
-        symlinked_components.insert(current.clone(), is_symlink);
-        is_symlink
-    })
 }
 
 /// Remove the groups that `ignored` names, and return them with the key that
@@ -493,6 +445,8 @@ pub fn detect_duplicates_sharing_parse(
         })
         .unwrap_or_default();
 
+    let symlinks = SymlinkMemo::new(root);
+
     let corpus = tokenize_corpus_for_duplicates(TokenizeCorpusInput {
         root,
         files,
@@ -501,9 +455,11 @@ pub fn detect_duplicates_sharing_parse(
         default_skip_counts: &default_skip_counts,
         cache_root,
         shared_parse,
+        symlinks: &symlinks,
     });
 
-    let (report, ignored_clone_groups) = detect_and_postprocess(root, config, corpus, focus_files);
+    let (report, ignored_clone_groups) =
+        detect_and_postprocess(root, config, corpus, focus_files, &symlinks);
 
     let default_ignore_skips =
         build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
@@ -572,7 +528,7 @@ fn tokenize_duplication_file(
 }
 
 fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeContext<'_>) -> bool {
-    if ctx.config.ignore_symlinks && is_symlinked_path(ctx.root, &file.path) {
+    if ctx.config.ignore_symlinks && ctx.symlinks.is_symlinked(&file.path) {
         return true;
     }
     let relative = file.path.strip_prefix(ctx.root).unwrap_or(&file.path);
@@ -1780,176 +1736,5 @@ export function shared(input: string): string {
             report.stats.clone_instances, 0,
             "stats.clone_instances must match the empty post-filter array"
         );
-    }
-
-    #[cfg(unix)]
-    mod symlinks {
-        use super::*;
-
-        const CODE: &str = r#"
-export function repeatedHelper(input: string): string {
-    const trimmed = input.trim();
-    const lowered = trimmed.toLowerCase();
-    const compact = lowered.replaceAll(" ", "-");
-    return compact;
-}
-"#;
-        const OTHER: &str = r"
-export function otherHelper(value: number): number {
-    const doubled = value * 2;
-    const shifted = doubled + 7;
-    const clamped = Math.min(shifted, 100);
-    return clamped;
-}
-";
-
-        /// `src/real.ts` with a file symlink `src/link.ts` to it, a directory
-        /// symlink `src/linked-dir` to `shared/`, and two real copies of
-        /// `OTHER` (`shared/other.ts` and `src/other-copy.ts`).
-        fn fixture() -> (tempfile::TempDir, Vec<DiscoveredFile>) {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            let src = dir.path().join("src");
-            let shared = dir.path().join("shared");
-            std::fs::create_dir_all(&src).expect("create src");
-            std::fs::create_dir_all(&shared).expect("create shared");
-            std::fs::write(src.join("real.ts"), CODE).expect("write real");
-            std::os::unix::fs::symlink("real.ts", src.join("link.ts")).expect("file symlink");
-            std::fs::write(shared.join("other.ts"), OTHER).expect("write other");
-            std::fs::write(src.join("other-copy.ts"), OTHER).expect("write copy");
-            std::os::unix::fs::symlink("../shared", src.join("linked-dir"))
-                .expect("directory symlink");
-            let paths = [
-                src.join("real.ts"),
-                src.join("link.ts"),
-                shared.join("other.ts"),
-                src.join("other-copy.ts"),
-                src.join("linked-dir").join("other.ts"),
-            ];
-            let files = paths
-                .into_iter()
-                .enumerate()
-                .map(|(index, path)| DiscoveredFile {
-                    id: FileId(u32::try_from(index).expect("small index")),
-                    path,
-                    size_bytes: 0,
-                })
-                .collect();
-            (dir, files)
-        }
-
-        fn config(ignore_symlinks: bool) -> DuplicatesConfig {
-            DuplicatesConfig {
-                min_tokens: 5,
-                min_lines: 2,
-                ignore_symlinks,
-                ..DuplicatesConfig::default()
-            }
-        }
-
-        fn instances(report: &DuplicationReport, root: &Path) -> Vec<Vec<(String, bool)>> {
-            report
-                .clone_groups
-                .iter()
-                .map(|group| {
-                    let mut instances: Vec<(String, bool)> = group
-                        .instances
-                        .iter()
-                        .map(|instance| {
-                            let relative = instance.file.strip_prefix(root).expect("under root");
-                            (
-                                relative.to_string_lossy().replace('\\', "/"),
-                                instance.is_symlink,
-                            )
-                        })
-                        .collect();
-                    instances.sort();
-                    instances
-                })
-                .collect()
-        }
-
-        #[test]
-        fn symlinked_instances_are_reported_and_marked_by_default() {
-            let (dir, files) = fixture();
-            let report = detect_duplicates(dir.path(), &files, &config(false), None, None).report;
-            let mut groups = instances(&report, dir.path());
-            groups.sort();
-            assert_eq!(
-                groups,
-                vec![
-                    vec![
-                        ("shared/other.ts".to_owned(), false),
-                        ("src/linked-dir/other.ts".to_owned(), true),
-                        ("src/other-copy.ts".to_owned(), false),
-                    ],
-                    vec![
-                        ("src/link.ts".to_owned(), true),
-                        ("src/real.ts".to_owned(), false),
-                    ],
-                ]
-            );
-            let json = serde_json::to_value(&report.clone_groups[0].instances).expect("json");
-            for instance in json.as_array().expect("array") {
-                assert_ne!(
-                    instance.get("is_symlink"),
-                    Some(&serde_json::Value::Bool(false)),
-                    "is_symlink is omitted when false"
-                );
-            }
-            let mut family_marks: Vec<(String, bool)> = report
-                .clone_families
-                .iter()
-                .flat_map(|family| family.groups.iter())
-                .flat_map(|group| group.instances.iter())
-                .filter(|instance| instance.is_symlink)
-                .map(|instance| {
-                    let relative = instance.file.strip_prefix(dir.path()).expect("under root");
-                    (relative.to_string_lossy().replace('\\', "/"), true)
-                })
-                .collect();
-            family_marks.sort();
-            assert_eq!(
-                family_marks,
-                vec![
-                    ("src/link.ts".to_owned(), true),
-                    ("src/linked-dir/other.ts".to_owned(), true),
-                ],
-                "clone families carry the same symlink marks as clone groups"
-            );
-        }
-
-        #[test]
-        fn cached_symlink_check_matches_the_direct_check() {
-            let (dir, files) = fixture();
-            let mut memo = FxHashMap::default();
-            let mut paths: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
-            paths.push(dir.path().join("src"));
-            paths.push(PathBuf::from("/outside/the/root.ts"));
-            for _ in 0..2 {
-                for path in &paths {
-                    assert_eq!(
-                        is_symlinked_path_cached(dir.path(), path, &mut memo),
-                        is_symlinked_path(dir.path(), path),
-                        "{}",
-                        path.display()
-                    );
-                }
-            }
-        }
-
-        #[test]
-        fn ignore_symlinks_drops_symlinked_instances_and_keeps_real_duplication() {
-            let (dir, files) = fixture();
-            let report = detect_duplicates(dir.path(), &files, &config(true), None, None).report;
-            assert_eq!(
-                instances(&report, dir.path()),
-                vec![vec![
-                    ("shared/other.ts".to_owned(), false),
-                    ("src/other-copy.ts".to_owned(), false),
-                ]],
-                "the file-symlink group has one instance left and disappears"
-            );
-            assert_eq!(report.stats.total_files, 3);
-        }
     }
 }
