@@ -186,12 +186,19 @@ fn plan_operators(names: Option<&[String]>) -> Result<Option<Vec<Operator>>, Str
 /// # Errors
 ///
 /// Returns a validation error body when `mutant_id` or a given `report` is
-/// empty.
+/// empty, or when `mutant_id` starts with `-`.
 pub fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec<String>, String> {
     reject_package(params.package.as_deref())?;
     let mutant_id = params.mutant_id.trim();
     if mutant_id.is_empty() {
         return Err(validation_error_body("mutant_id must not be empty"));
+    }
+    // The id is a positional argument, so a leading '-' would let the CLI
+    // parse it as a flag.
+    if mutant_id.starts_with('-') {
+        return Err(validation_error_body(format!(
+            "mutant_id must not start with '-' (got '{mutant_id}')"
+        )));
     }
     if params
         .report
@@ -495,6 +502,15 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "report": " " })).unwrap();
         let error = build_mutation_tasks_args(&empty).unwrap_err();
         assert!(error.contains("report must not be empty"), "{error}");
+    }
+
+    #[test]
+    fn inspect_rejects_a_mutant_id_that_reads_as_a_flag() {
+        let error = build_mutation_inspect_args(&inspect_params(serde_json::json!({
+            "mutant_id": " --replay",
+        })))
+        .unwrap_err();
+        assert!(error.contains("must not start with '-'"), "{error}");
     }
 
     #[test]

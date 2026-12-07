@@ -367,7 +367,7 @@ fn packages_from_lines(content: &str) -> Vec<String> {
 /// read helper: the file must resolve inside `dir`, be a regular file and
 /// fit the size limit. A missing file gives `None`. Each other refusal gives
 /// `None` and a warning that names the path only.
-pub(super) fn read_pnpm_workspace(dir: &std::path::Path) -> Option<String> {
+pub fn read_pnpm_workspace(dir: &std::path::Path) -> Option<String> {
     match fallow_types::read_guard::read_to_string_inside(
         dir,
         std::path::Path::new("pnpm-workspace.yaml"),

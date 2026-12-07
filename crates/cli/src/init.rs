@@ -224,7 +224,7 @@ fn detect_ui_framework(all_deps: &[String]) -> Option<String> {
 
 /// Read workspace patterns from `pnpm-workspace.yaml`.
 fn read_pnpm_workspace_patterns(root: &Path) -> Vec<String> {
-    std::fs::read_to_string(root.join("pnpm-workspace.yaml"))
+    fallow_config::read_pnpm_workspace(root)
         .map(|content| fallow_config::pnpm_workspace_packages(&content))
         .unwrap_or_default()
 }
