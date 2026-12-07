@@ -62,10 +62,20 @@ impl IntervalIndex {
 }
 
 /// Remove raw groups whose token spans are fully contained within a larger
-/// group's spans. Groups must arrive sorted by length descending.
+/// group's spans. Groups are ordered by length descending, then instance count
+/// descending, with a file-index/offset tie-break that stays independent of
+/// suffix rank assignment order.
 fn remove_token_subsets(mut raw_groups: Vec<RawGroup>, num_files: usize) -> Vec<RawGroup> {
     let raw_count = raw_groups.len();
-    raw_groups.sort_by_key(|b| std::cmp::Reverse(b.length));
+    raw_groups.sort_by(|a, b| {
+        b.length
+            .cmp(&a.length)
+            .then_with(|| b.instances.len().cmp(&a.instances.len()))
+            .then_with(|| {
+                let first_anchor = |rg: &RawGroup| rg.instances.iter().copied().min();
+                first_anchor(a).cmp(&first_anchor(b))
+            })
+    });
 
     let mut covered = IntervalIndex::new(num_files);
     let mut surviving = Vec::new();
@@ -306,6 +316,32 @@ fn remove_line_subsets(clone_groups: Vec<CloneGroup>) -> Vec<CloneGroup> {
     kept
 }
 
+/// Deterministic tie-break for equal-size clone groups before line-subset
+/// removal so candidate pruning cannot flip which same-line group survives.
+fn compare_clone_group_tie_break(a: &CloneGroup, b: &CloneGroup) -> std::cmp::Ordering {
+    for (ai, bi) in a.instances.iter().zip(b.instances.iter()) {
+        let ord = (
+            &ai.file,
+            ai.start_line,
+            ai.start_col,
+            ai.end_line,
+            ai.end_col,
+        )
+            .cmp(&(
+                &bi.file,
+                bi.start_line,
+                bi.start_col,
+                bi.end_line,
+                bi.end_col,
+            ))
+            .then_with(|| ai.fragment.cmp(&bi.fragment));
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.instances.len().cmp(&b.instances.len())
+}
+
 /// Convert raw groups into `CloneGroup` structs, applying `min_lines` and
 /// `skip_local` filters, deduplication, and subset removal.
 pub(super) fn build_groups(
@@ -341,6 +377,7 @@ pub(super) fn build_groups(
         b.token_count
             .cmp(&a.token_count)
             .then(b.instances.len().cmp(&a.instances.len()))
+            .then_with(|| compare_clone_group_tie_break(a, b))
     });
     let sort_us = t0.elapsed().as_micros();
 

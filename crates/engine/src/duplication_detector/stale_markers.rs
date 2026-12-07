@@ -290,11 +290,14 @@ fn check_pass_corpus(
     marker_files: &FxHashSet<PathBuf>,
     config: &DuplicatesConfig,
 ) -> Vec<TokenizedFile> {
-    if files.len() < config.min_corpus_size_for_shingle_filter {
+    // Near detection recomputes semantic hashes that can match even when exact
+    // token hashes share no shingle, so keep the full unmasked corpus.
+    if config.near || files.len() < config.min_corpus_size_for_shingle_filter {
         return files.to_vec();
     }
     // No shingle in the marker files means no marker file can hold a clone.
-    let Some(mask) = shingle_filter::focus_candidate_mask(files, marker_files, config.min_tokens)
+    let Some(mask) =
+        shingle_filter::focus_candidate_mask(files, marker_files, config.min_tokens.max(1))
     else {
         return Vec::new();
     };

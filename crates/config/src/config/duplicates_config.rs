@@ -94,7 +94,7 @@ fn is_valid_ignored_clone_key(value: &str) -> bool {
 }
 
 const fn default_min_corpus_size_for_shingle_filter() -> usize {
-    1024
+    64
 }
 
 const fn default_min_corpus_size_for_token_cache() -> usize {
@@ -226,8 +226,8 @@ pub struct DuplicatesConfig {
     #[serde(default)]
     pub normalization: NormalizationConfig,
 
-    /// Minimum number of tokenized files before focused duplication analysis
-    /// prefilters unchanged files using k-token shingles (default: `1024`).
+    /// Minimum number of tokenized files before duplication analysis
+    /// prefilters files using k-token shingles (default: `64`).
     #[serde(default = "default_min_corpus_size_for_shingle_filter")]
     pub min_corpus_size_for_shingle_filter: usize,
 
@@ -477,7 +477,7 @@ mod tests {
         assert!(!config.ignore_symlinks);
         assert!(!config.cross_language);
         assert!(config.ignore_imports);
-        assert_eq!(config.min_corpus_size_for_shingle_filter, 1024);
+        assert_eq!(config.min_corpus_size_for_shingle_filter, 64);
         assert_eq!(config.min_corpus_size_for_token_cache, 5_000);
     }
 

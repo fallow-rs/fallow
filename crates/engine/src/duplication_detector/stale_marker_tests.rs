@@ -246,3 +246,59 @@ fn stale_suppression_comment_hides_a_stale_marker() {
     assert_eq!(report.clone_groups.len(), 1);
     assert_eq!(stale(dir.path(), &report), vec!["e.ts:1"]);
 }
+
+/// When near detection is active in strict mode, a file-suppressed near clone
+/// can share no exact token shingle with its renamed partner. The check pass
+/// must keep the full unmasked corpus so the valid marker is not reported stale.
+#[test]
+fn near_check_pass_keeps_renamed_partner_under_shingle_filter() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let first = format!(
+        "{FILE_MARKER}\n\
+export function computeAlpha(alphaInput: number): number {{\n\
+    const alphaStep = alphaInput * 2;\n\
+    const alphaShift = alphaStep + 10;\n\
+    const alphaScale = alphaShift - 3;\n\
+    const alphaFinal = alphaScale / 4;\n\
+    return alphaFinal + 1;\n\
+}}\n"
+    );
+    let partner = "\
+export function computeBeta(betaInput: number): number {\n\
+    const betaStep = betaInput * 2;\n\
+    const betaShift = betaStep + 10;\n\
+    const betaScale = betaShift - 3;\n\
+    const betaFinal = betaScale / 4;\n\
+    return betaFinal + 1;\n\
+}\n";
+    let files = write_files(
+        dir.path(),
+        &[("suppressed.ts", &first), ("partner.ts", partner)],
+    );
+    let focus: FxHashSet<PathBuf> = std::iter::once(dir.path().join("suppressed.ts")).collect();
+
+    let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
+        mode: fallow_config::DetectionMode::Strict,
+        near: true,
+        min_tokens: 20,
+        min_lines: 4,
+        min_corpus_size_for_shingle_filter,
+        ..DuplicatesConfig::default()
+    };
+
+    let filtered = detect_duplicates(dir.path(), &files, &config_for(0), Some(&focus), None).report;
+    let unfiltered = detect_duplicates(
+        dir.path(),
+        &files,
+        &config_for(usize::MAX),
+        Some(&focus),
+        None,
+    )
+    .report;
+
+    assert!(
+        filtered.stale_suppressions.is_empty(),
+        "valid near-clone suppression must not become stale under shingle filtering"
+    );
+    assert_eq!(stale(dir.path(), &filtered), stale(dir.path(), &unfiltered));
+}
