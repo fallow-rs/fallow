@@ -1,5 +1,5 @@
-name: 'Fallow - Codebase Intelligence'
-description: 'Codebase intelligence for TypeScript and JavaScript in CI: gate PRs on complexity, duplication, architecture, unused code.'
+name: 'Fallow'
+description: 'Gate TypeScript and JavaScript PRs on dead code, duplication, architecture rules, complexity, styling drift, and weak tests.'
 author: 'Bart Waardenburg'
 
 branding:

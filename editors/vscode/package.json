@@ -1,7 +1,7 @@
 {
   "name": "fallow-vscode",
   "displayName": "Fallow",
-  "description": "Codebase intelligence for TypeScript and JavaScript in your editor: diagnostics for complexity, duplication, architecture drift, design-system styling, and unused code.",
+  "description": "Keep TypeScript and JavaScript codebases clean in your editor: real-time diagnostics for dead code, duplication, architecture rule violations, import cycles, complexity hotspots, and styling drift.",
   "version": "2.48.1",
   "packageManager": "pnpm@11.25.0",
   "publisher": "fallow-rs",
@@ -551,7 +551,7 @@
           "type": "integer",
           "default": 2,
           "minimum": 2,
-          "description": "Minimum number of occurrences (instances of the same clone) before a group is reported. Defaults to 2 (every duplicated pair is reported). Raise to 3 or more to focus on widespread copy-paste worth refactoring and skip context-sensitive pairs."
+          "description": "Minimum number of occurrences (instances of the same clone) before a group is reported. Defaults to 2 (every duplicated pair is reported). Raise to 3 or more to focus on widespread duplication worth refactoring and skip context-sensitive pairs."
         },
         "fallow.duplication.mode": {
           "scope": "resource",
@@ -593,7 +593,7 @@
           "scope": "resource",
           "type": "boolean",
           "default": true,
-          "description": "Exclude import declarations from duplicate-code detection. Enabled by default: token-identical sorted import blocks are a formatting artifact, not copy-paste. Set to false to count import blocks as clone candidates again."
+          "description": "Exclude import declarations from duplicate-code detection. Enabled by default: token-identical sorted import blocks are a formatting artifact, not meaningful duplication. Set to false to count import blocks as clone candidates again."
         },
         "fallow.duplication.ignoreSymlinks": {
           "scope": "resource",

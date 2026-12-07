@@ -1,8 +1,8 @@
 # fallow
 
-**Codebase intelligence for TypeScript and JavaScript.**
+**Keep TypeScript and JavaScript codebases clean without reading every line.**
 
-One binary finds unused code, circular dependencies, duplication, complexity hotspots, boundary violations, and design-system styling drift. Fallow Cloud optionally adds production coverage: which functions run in production. Default static analysis is deterministic and uses no AI. It needs no TypeScript compiler or Node.js runtime. Reports have typed output contracts and traceable explanations.
+One command catches dead code, duplication, architecture rule violations, import cycles, complexity hotspots, styling drift, and tests that miss bugs (`fallow mutation`). It runs in seconds with no TypeScript compiler and no config to start, gates pull requests on new problems only, and feeds exact findings and auto-fixes to your terminal, editor, and coding agents. Fallow Cloud optionally adds production coverage to show which functions actually run in production.
 
 [![CI](https://github.com/fallow-rs/fallow/actions/workflows/ci.yml/badge.svg)](https://github.com/fallow-rs/fallow/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/fallow.svg)](https://npmx.dev/package/fallow)
@@ -52,7 +52,7 @@ Every issue carries an `actions[]` array with an `auto_fixable` flag, so scripts
 
 ### Optional TypeScript semantic evidence
 
-Default analysis stays Rust-native and syntactic. Use `--type-aware` when a
+Default static analysis runs locally with no `tsc` pass. Use `--type-aware` when a
 cleanup or refactor needs exact checker-backed identity across aliases,
 re-exports, packages, or tests. It needs the `fallow-type-aware` companion at
 the same version as `fallow`, which brings TypeScript 7:

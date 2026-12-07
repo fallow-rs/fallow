@@ -7,7 +7,7 @@ repository.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Node.js bindings for fallow: deterministic codebase intelligence (quality, risk, duplication, architecture, dependencies, styling, cleanup) for TypeScript and JavaScript"
+description = "Node.js bindings for fallow: dead code, duplication, architecture rules, import cycles, complexity hotspots, and styling checks for TypeScript and JavaScript"
 publish = false
 
 [lints]

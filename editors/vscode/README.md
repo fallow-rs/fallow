@@ -1,6 +1,6 @@
 # Fallow for VS Code
 
-Codebase intelligence for TypeScript and JavaScript. Real-time diagnostics for unused code, duplication, circular dependencies, complexity hotspots, architecture drift, and design-system styling, with optional production coverage via Fallow Cloud. Powered by [fallow](https://fallow.tools/docs/).
+Keep TypeScript and JavaScript codebases clean in your editor. Real-time diagnostics for dead code, duplication, architecture rule violations, import cycles, complexity hotspots, and styling drift, with optional production coverage via Fallow Cloud. Powered by [fallow](https://fallow.tools/docs/).
 
 ## Features
 
@@ -91,7 +91,7 @@ Mute state is stored in the workspace, so it survives reload but does not bleed 
 | `fallow.duplication.threshold` | `0` | Maximum allowed duplication percentage before the analysis is marked as failing. `0` (the default) means no limit. |
 | `fallow.duplication.minTokens` | `50` | Minimum token count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |
-| `fallow.duplication.minOccurrences` | `2` | Minimum number of occurrences before a clone group is reported. Defaults to `2` (every duplicated pair). Raise to `3`+ to focus on widespread copy-paste and skip context-sensitive pairs. |
+| `fallow.duplication.minOccurrences` | `2` | Minimum number of occurrences before a clone group is reported. Defaults to `2` (every duplicated pair). Raise to `3`+ to focus on widespread duplication and skip context-sensitive pairs. |
 | `fallow.duplication.mode` | `"mild"` | Detection mode: `strict`, `mild`, `weak`, or `semantic`. |
 | `fallow.duplication.skipLocal` | `false` | Only report duplicate code that appears across different directories. |
 | `fallow.duplication.crossLanguage` | `false` | Compare TypeScript and JavaScript files after stripping TypeScript type annotations. |

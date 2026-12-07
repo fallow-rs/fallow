@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/configuration/overview/"
 keywords.workspace = true
 categories.workspace = true
-description = "Configuration types and workspace discovery for fallow codebase intelligence"
+description = "Configuration types and workspace discovery for fallow"
 readme = "../../README.md"
 
 [lib]

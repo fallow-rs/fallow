@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "fallow",
   "version": "3.54.0",
-  "about": "Codebase analyzer for TypeScript and JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundaries",
+  "about": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "usage": "fallow [OPTIONS] [PATH] [COMMAND]",
   "root_command": {
     "positionals": [
