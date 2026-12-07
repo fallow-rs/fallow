@@ -105,6 +105,7 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
             gate: options.gate.unwrap_or_default(),
             worsened: options.worsened.unwrap_or_default(),
             fail_on_warnings: options.fail_on_warnings.unwrap_or(false),
+            gate_test_files: options.gate_test_files.unwrap_or(false),
             base_ref: &resolved_base.git_ref,
             cache_dir: Some(&config.cache_dir),
             changed_files,

@@ -55,7 +55,7 @@ use ci_dispatch::map_ci_subcommand;
 mod audit_inputs;
 use audit_inputs::{
     ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
-    resolve_audit_inputs,
+    note_inert_health_flags, resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -1702,29 +1702,6 @@ const fn audit_renders_brief(args: &AuditDispatchArgs) -> bool {
     args.brief || args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some()
 }
 
-/// Name the health-only flags that a skipped health sub-analysis leaves without
-/// effect, so a CI job that skips health does not lose a gate in silence.
-fn note_inert_health_flags(args: &AuditDispatchArgs, analyses: audit::AuditAnalysisSelection) {
-    if analyses.health {
-        return;
-    }
-    let inert: Vec<&str> = [
-        (args.max_crap.is_some(), "--max-crap"),
-        (args.coverage.is_some(), "--coverage"),
-        (args.coverage_root.is_some(), "--coverage-root"),
-        (args.runtime_coverage.is_some(), "--runtime-coverage"),
-    ]
-    .into_iter()
-    .filter_map(|(set, flag)| set.then_some(flag))
-    .collect();
-    if !inert.is_empty() {
-        eprintln!(
-            "Note: {} did not run: this audit skips the health sub-analysis.",
-            inert.join(", ")
-        );
-    }
-}
-
 fn run_resolved_audit(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,
@@ -1784,6 +1761,7 @@ fn run_resolved_audit(
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
             fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
+            gate_test_files: inputs.audit_cfg.gate_test_files.unwrap_or(false),
             include_entry_exports: cli.include_entry_exports,
             show_cascade: cli.show_cascade,
             fail_on_parse_error: cli.fail_on_parse_error,

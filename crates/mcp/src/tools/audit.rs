@@ -381,6 +381,8 @@ pub(super) fn audit_options_from_params(
         gate,
         worsened,
         fail_on_warnings: params.fail_on_warnings,
+        // `fallow audit` has no flag for this key, so the config decides.
+        gate_test_files: None,
         max_crap: params.max_crap,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),

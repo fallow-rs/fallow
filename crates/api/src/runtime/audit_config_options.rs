@@ -22,6 +22,7 @@ pub(super) fn options_with_audit_config(
         gate,
         worsened,
         fail_on_warnings,
+        gate_test_files,
         // The run plan reads these keys.
         dead_code: _,
         health: _,
@@ -63,11 +64,48 @@ pub(super) fn options_with_audit_config(
                 .or(*fail_on_warnings)
                 .unwrap_or(false),
         ),
+        gate_test_files: Some(
+            options
+                .gate_test_files
+                .or(*gate_test_files)
+                .unwrap_or(false),
+        ),
         dead_code: Some(plan.dead_code.runs()),
         health: Some(plan.health.runs()),
         duplication: Some(plan.duplication.runs()),
         css: Some(css),
         css_deep: Some(css_deep),
         ..options.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::options_with_audit_config;
+    use crate::AuditOptions;
+
+    fn gate_test_files(option: Option<bool>, config: Option<bool>) -> Option<bool> {
+        let options = AuditOptions {
+            gate_test_files: option,
+            ..AuditOptions::default()
+        };
+        let config = fallow_config::AuditConfig {
+            gate_test_files: config,
+            ..fallow_config::AuditConfig::default()
+        };
+        options_with_audit_config(
+            &options,
+            &config,
+            &fallow_config::DuplicatesConfig::default(),
+        )
+        .gate_test_files
+    }
+
+    #[test]
+    fn gate_test_files_reads_the_config_and_the_option_wins() {
+        assert_eq!(gate_test_files(None, None), Some(false));
+        assert_eq!(gate_test_files(None, Some(true)), Some(true));
+        assert_eq!(gate_test_files(Some(false), Some(true)), Some(false));
+        assert_eq!(gate_test_files(Some(true), None), Some(true));
     }
 }

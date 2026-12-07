@@ -956,6 +956,12 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_warnings: Option<bool>,
 
+    /// Gate complexity findings in test files like findings in other files (default: `false`).
+    ///
+    /// By default, `fallow audit` reports a complexity finding in a test file (a spec, a test directory, an end-to-end suite, a mock, or a fixture) with `effective_severity: warn` and `gate_exemption: "test-file"`, and the finding never fails the verdict. Set to `true` to remove this exemption: the finding keeps its rule severity, has no `gate_exemption`, and the active gate counts it as it counts any other finding. `fallow health` always reports test-file findings at their rule severity. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_test_files: Option<bool>,
+
     /// Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.
     ///
     /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.
@@ -1024,6 +1030,7 @@ impl AuditConfig {
         self.gate.is_default()
             && self.worsened.is_default()
             && self.fail_on_warnings.is_none()
+            && self.gate_test_files.is_none()
             && self.dead_code.is_none()
             && self.health.is_none()
             && self.dupes.is_none()
