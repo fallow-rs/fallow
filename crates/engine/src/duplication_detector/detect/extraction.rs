@@ -408,7 +408,10 @@ mod tests {
                 kind: if token == BOUNDARY_TOKEN {
                     TokenKind::Boundary("section".to_string())
                 } else {
-                    TokenKind::Identifier(format!("t{token}"))
+                    TokenKind::Identifier(
+                        format!("t{token}"),
+                        crate::duplicates::tokenize::IdentifierRole::Local,
+                    )
                 },
                 span: Span::new(0, 1),
             })

@@ -1,7 +1,70 @@
 use xxhash_rust::xxh3::xxh3_64;
 
-use super::tokenize::{TokenKindRef, TokenStream};
+use super::tokenize::{IdentifierRole, TokenKindRef, TokenStream};
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
+
+/// Which identifier roles normalization replaces with a blind placeholder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum IdentifierBlinding {
+    /// Preserve every identifier name verbatim (`strict`, `mild`, `weak`).
+    #[default]
+    None,
+    /// Blind only renameable local identifiers ([`IdentifierRole::Local`]),
+    /// preserving free references (imports/globals) and member/property names.
+    LocalsOnly,
+    /// Blind every identifier regardless of role (`semantic`, `ignoreIdentifiers`).
+    All,
+}
+
+impl IdentifierBlinding {
+    /// Whether `role` is blinded under this policy.
+    #[must_use]
+    pub const fn blinds(self, role: IdentifierRole) -> bool {
+        match self {
+            Self::None => false,
+            Self::LocalsOnly => role.is_local(),
+            Self::All => true,
+        }
+    }
+
+    /// Stable byte tag for cache mode hashing.
+    #[must_use]
+    pub(super) const fn cache_tag(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::LocalsOnly => 1,
+            Self::All => 2,
+        }
+    }
+}
+
+/// Engine-level normalization parameters for hashing and consistency refinement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NormalizationPlan {
+    /// Which identifier roles to blind.
+    pub identifiers: IdentifierBlinding,
+    /// Blind string and template literal text.
+    pub ignore_string_values: bool,
+    /// Blind numeric literal text.
+    pub ignore_numeric_values: bool,
+    /// Require a one-to-one bijection across blinded identifier occurrences.
+    pub consistent_identifiers: bool,
+}
+
+impl From<ResolvedNormalization> for NormalizationPlan {
+    fn from(norm: ResolvedNormalization) -> Self {
+        Self {
+            identifiers: if norm.ignore_identifiers {
+                IdentifierBlinding::All
+            } else {
+                IdentifierBlinding::None
+            },
+            ignore_string_values: norm.ignore_string_values,
+            ignore_numeric_values: norm.ignore_numeric_values,
+            consistent_identifiers: norm.consistent_identifiers,
+        }
+    }
+}
 
 /// A token with a precomputed hash for use in the detection engine.
 ///
@@ -32,6 +95,12 @@ pub(crate) fn normalize_and_hash_resolved(
     tokens: &TokenStream,
     normalization: ResolvedNormalization,
 ) -> Vec<HashedToken> {
+    normalize_and_hash_plan(tokens, NormalizationPlan::from(normalization))
+}
+
+/// Normalize and hash with an explicit engine [`NormalizationPlan`].
+#[must_use]
+pub fn normalize_and_hash_plan(tokens: &TokenStream, plan: NormalizationPlan) -> Vec<HashedToken> {
     let mut result = Vec::with_capacity(tokens.len());
     let mut namespace = "js";
 
@@ -39,80 +108,112 @@ pub(crate) fn normalize_and_hash_resolved(
         if let TokenKindRef::Boundary(name) = token.kind {
             namespace = name;
         }
-        let hash = hash_token_resolved(token.kind, normalization, namespace);
+        let hash = hash_token_plan(token.kind, plan, namespace);
         result.push(HashedToken { hash });
     }
 
     result
 }
 
-/// Hash a single token using resolved normalization flags.
-fn hash_token_resolved(
-    kind: TokenKindRef<'_>,
-    norm: ResolvedNormalization,
-    namespace: &str,
-) -> u64 {
+/// Hash a single token using a [`NormalizationPlan`].
+fn hash_token_plan(kind: TokenKindRef<'_>, plan: NormalizationPlan, namespace: &str) -> u64 {
     match kind {
-        TokenKindRef::Keyword(kw) => hash_namespaced(namespace, &[0, kw as u8]),
-        TokenKindRef::Identifier(name) => {
-            if norm.ignore_identifiers {
+        TokenKindRef::Keyword(kw) => {
+            if let Some(name) = kw.ts_primitive_name() {
+                match plan.identifiers {
+                    IdentifierBlinding::All => hash_namespaced(namespace, &[1, 0]),
+                    IdentifierBlinding::None | IdentifierBlinding::LocalsOnly => {
+                        hash_namespaced_tagged(namespace, 1, name.as_bytes())
+                    }
+                }
+            } else {
+                hash_namespaced(namespace, &[0, kw as u8])
+            }
+        }
+        TokenKindRef::Identifier(name, role) => {
+            if plan.identifiers.blinds(role) {
                 hash_namespaced(namespace, &[1, 0])
             } else {
-                let mut buf = vec![1];
-                buf.extend_from_slice(name.as_bytes());
-                hash_namespaced(namespace, &buf)
+                hash_namespaced_tagged(namespace, 1, name.as_bytes())
             }
         }
         TokenKindRef::StringLiteral(val) => {
-            if norm.ignore_string_values {
+            if plan.ignore_string_values {
                 hash_namespaced(namespace, &[2, 0])
             } else {
-                let mut buf = vec![2];
-                buf.extend_from_slice(val.as_bytes());
-                hash_namespaced(namespace, &buf)
+                hash_namespaced_tagged(namespace, 2, val.as_bytes())
             }
         }
         TokenKindRef::NumericLiteral(val) => {
-            if norm.ignore_numeric_values {
+            if plan.ignore_numeric_values {
                 hash_namespaced(namespace, &[3, 0])
             } else {
-                let mut buf = vec![3];
-                buf.extend_from_slice(val.as_bytes());
-                hash_namespaced(namespace, &buf)
+                hash_namespaced_tagged(namespace, 3, val.as_bytes())
             }
         }
         TokenKindRef::BooleanLiteral(val) => hash_namespaced(namespace, &[4, u8::from(val)]),
         TokenKindRef::NullLiteral => hash_namespaced(namespace, &[5]),
         TokenKindRef::TemplateLiteral(text) => {
-            if norm.ignore_string_values {
+            if plan.ignore_string_values {
                 hash_namespaced(namespace, &[6, 0])
             } else {
-                let mut buf = vec![6];
-                buf.extend_from_slice(text.as_bytes());
-                hash_namespaced(namespace, &buf)
+                hash_namespaced_tagged(namespace, 6, text.as_bytes())
             }
         }
-        TokenKindRef::RegExpLiteral(val) => {
-            let mut buf = Vec::with_capacity(1 + val.len());
-            buf.push(7);
-            buf.extend_from_slice(val.as_bytes());
-            hash_namespaced(namespace, &buf)
-        }
+        TokenKindRef::RegExpLiteral(val) => hash_namespaced_tagged(namespace, 7, val.as_bytes()),
         TokenKindRef::Operator(op) => hash_namespaced(namespace, &[8, op as u8]),
         TokenKindRef::Punctuation(p) => hash_namespaced(namespace, &[9, p as u8]),
-        TokenKindRef::Boundary(name) => {
-            let mut buf = vec![10];
-            buf.extend_from_slice(name.as_bytes());
-            hash_bytes(&buf)
-        }
+        TokenKindRef::Boundary(name) => hash_tagged(10, name.as_bytes()),
     }
 }
 
 fn hash_namespaced(namespace: &str, data: &[u8]) -> u64 {
-    let mut buf = Vec::with_capacity(namespace.len() + 1 + data.len());
-    buf.extend_from_slice(namespace.as_bytes());
+    let ns = namespace.as_bytes();
+    let total = ns.len() + 1 + data.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[..ns.len()].copy_from_slice(ns);
+        buf[ns.len()] = 0;
+        buf[ns.len() + 1..total].copy_from_slice(data);
+        return hash_bytes(&buf[..total]);
+    }
+    let mut buf = Vec::with_capacity(total);
+    buf.extend_from_slice(ns);
     buf.push(0);
     buf.extend_from_slice(data);
+    hash_bytes(&buf)
+}
+
+fn hash_namespaced_tagged(namespace: &str, tag: u8, payload: &[u8]) -> u64 {
+    let ns = namespace.as_bytes();
+    let total = ns.len() + 2 + payload.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[..ns.len()].copy_from_slice(ns);
+        buf[ns.len()] = 0;
+        buf[ns.len() + 1] = tag;
+        buf[ns.len() + 2..total].copy_from_slice(payload);
+        return hash_bytes(&buf[..total]);
+    }
+    let mut buf = Vec::with_capacity(total);
+    buf.extend_from_slice(ns);
+    buf.push(0);
+    buf.push(tag);
+    buf.extend_from_slice(payload);
+    hash_bytes(&buf)
+}
+
+fn hash_tagged(tag: u8, payload: &[u8]) -> u64 {
+    let total = 1 + payload.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[0] = tag;
+        buf[1..total].copy_from_slice(payload);
+        return hash_bytes(&buf[..total]);
+    }
+    let mut buf = Vec::with_capacity(total);
+    buf.push(tag);
+    buf.extend_from_slice(payload);
     hash_bytes(&buf)
 }
 
@@ -143,8 +244,14 @@ mod tests {
     #[test]
     fn strict_mode_preserves_identifiers() {
         let tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Local,
+            )),
         ];
 
         let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
@@ -155,13 +262,125 @@ mod tests {
     #[test]
     fn semantic_mode_blinds_identifiers() {
         let tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Free,
+            )),
         ];
 
         let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
         assert_eq!(hashed.len(), 2);
         assert_eq!(hashed[0].hash, hashed[1].hash);
+    }
+
+    #[test]
+    fn unblinded_identifier_roles_and_ts_primitives_hash_identically() {
+        let tokens = vec![
+            make_token(TokenKind::Identifier(
+                "string".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "string".to_string(),
+                IdentifierRole::Free,
+            )),
+            make_token(TokenKind::Identifier(
+                "string".to_string(),
+                IdentifierRole::Member,
+            )),
+            make_token(TokenKind::Keyword(KeywordType::TsString)),
+        ];
+
+        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
+        let expected = xxh3_64(b"js\0\x01string");
+        for token in hashed {
+            assert_eq!(token.hash, expected);
+        }
+    }
+
+    #[test]
+    fn locals_only_blinds_only_local_identifiers_and_never_ts_primitives() {
+        let plan = NormalizationPlan {
+            identifiers: IdentifierBlinding::LocalsOnly,
+            ignore_string_values: false,
+            ignore_numeric_values: false,
+            consistent_identifiers: true,
+        };
+        let tokens = vec![
+            make_token(TokenKind::Identifier(
+                "alpha".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "beta".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "useState".to_string(),
+                IdentifierRole::Free,
+            )),
+            make_token(TokenKind::Identifier(
+                "useMemo".to_string(),
+                IdentifierRole::Free,
+            )),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Member,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Member,
+            )),
+            make_token(TokenKind::Keyword(KeywordType::TsString)),
+            make_token(TokenKind::Keyword(KeywordType::TsNumber)),
+        ];
+
+        let hashed = normalize_and_hash_plan(&stream(&tokens), plan);
+        assert_eq!(hashed[0].hash, hashed[1].hash, "locals blind to same hash");
+        assert_ne!(
+            hashed[2].hash, hashed[3].hash,
+            "free references stay distinct"
+        );
+        assert_ne!(hashed[4].hash, hashed[5].hash, "member names stay distinct");
+        assert_ne!(
+            hashed[6].hash, hashed[7].hash,
+            "TS primitive keywords stay distinct"
+        );
+        assert_ne!(hashed[0].hash, hashed[2].hash);
+        assert_ne!(hashed[0].hash, hashed[4].hash);
+        assert_ne!(hashed[0].hash, hashed[6].hash);
+    }
+
+    #[test]
+    fn semantic_and_ignore_identifiers_blind_ts_primitives_like_identifiers() {
+        let tokens = vec![
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Keyword(KeywordType::TsString)),
+            make_token(TokenKind::Keyword(KeywordType::TsNumber)),
+        ];
+
+        let semantic = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
+        assert_eq!(semantic[0].hash, semantic[1].hash);
+        assert_eq!(semantic[1].hash, semantic[2].hash);
+
+        let mild_ignore_ids = normalize_and_hash_resolved(
+            &stream(&tokens),
+            ResolvedNormalization {
+                ignore_identifiers: true,
+                ignore_string_values: false,
+                ignore_numeric_values: false,
+                consistent_identifiers: false,
+            },
+        );
+        assert_eq!(mild_ignore_ids[0].hash, mild_ignore_ids[1].hash);
+        assert_eq!(mild_ignore_ids[1].hash, mild_ignore_ids[2].hash);
     }
 
     #[test]
@@ -279,8 +498,14 @@ mod tests {
     #[test]
     fn mild_mode_equivalent_to_strict() {
         let id_tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Local,
+            )),
         ];
         let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Mild);
         assert_ne!(hashed[0].hash, hashed[1].hash);
@@ -303,8 +528,14 @@ mod tests {
     #[test]
     fn weak_mode_blinds_strings_only() {
         let id_tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Local,
+            )),
         ];
         let hashed = normalize_and_hash(&stream(&id_tokens), DetectionMode::Weak);
         assert_ne!(hashed[0].hash, hashed[1].hash, "Weak preserves identifiers");
@@ -321,7 +552,10 @@ mod tests {
     fn different_token_kinds_produce_distinct_hashes() {
         let tokens = vec![
             make_token(TokenKind::Keyword(KeywordType::Const)),
-            make_token(TokenKind::Identifier("x".to_string())),
+            make_token(TokenKind::Identifier(
+                "x".to_string(),
+                IdentifierRole::Local,
+            )),
             make_token(TokenKind::StringLiteral("x".to_string())),
             make_token(TokenKind::NumericLiteral("1".to_string())),
             make_token(TokenKind::BooleanLiteral(true)),
@@ -351,8 +585,14 @@ mod tests {
             consistent_identifiers: false,
         };
         let tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Local,
+            )),
         ];
 
         let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
@@ -403,8 +643,14 @@ mod tests {
             consistent_identifiers: false,
         };
         let tokens = vec![
-            make_token(TokenKind::Identifier("foo".to_string())),
-            make_token(TokenKind::Identifier("bar".to_string())),
+            make_token(TokenKind::Identifier(
+                "foo".to_string(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier(
+                "bar".to_string(),
+                IdentifierRole::Local,
+            )),
         ];
 
         let hashed = normalize_and_hash_resolved(&stream(&tokens), norm);
@@ -451,7 +697,15 @@ mod tests {
                 Just(TokenKind::Keyword(KeywordType::Const)),
                 Just(TokenKind::Keyword(KeywordType::If)),
                 Just(TokenKind::Keyword(KeywordType::Return)),
-                "[a-zA-Z_][a-zA-Z0-9_]{0,30}".prop_map(TokenKind::Identifier),
+                (
+                    "[a-zA-Z_][a-zA-Z0-9_]{0,30}",
+                    prop::sample::select(vec![
+                        IdentifierRole::Local,
+                        IdentifierRole::Free,
+                        IdentifierRole::Member,
+                    ]),
+                )
+                    .prop_map(|(name, role)| TokenKind::Identifier(name, role)),
                 "[a-zA-Z0-9 _.,!?]{0,50}".prop_map(TokenKind::StringLiteral),
                 "[0-9]{1,10}(\\.[0-9]{1,5})?".prop_map(TokenKind::NumericLiteral),
                 any::<bool>().prop_map(TokenKind::BooleanLiteral),

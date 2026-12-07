@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use bitcode::{Decode, Encode};
-use fallow_config::ResolvedNormalization;
 use fallow_types::path_guard::CacheTarget;
 use fallow_types::source_fingerprint::SourceFingerprint;
 use fallow_types::suppress::{
@@ -15,9 +14,9 @@ use rustc_hash::FxHashMap;
 use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
-use super::normalize::HashedToken;
+use super::normalize::{HashedToken, NormalizationPlan};
 use super::token_stream::{PackedKind, TokenStream};
-use super::tokenize::FileTokens;
+use super::tokenize::{FileTokens, TypeStripping};
 use crate::suppress::{IssueKind, Suppression};
 use fallow_extract::cache::DUPES_CACHE_VERSION;
 
@@ -142,15 +141,15 @@ pub(super) struct TokenCacheMode {
 impl TokenCacheMode {
     #[must_use]
     pub(super) fn new(
-        normalization: ResolvedNormalization,
-        strip_types: bool,
+        normalization: NormalizationPlan,
+        type_stripping: TypeStripping,
         skip_imports: bool,
     ) -> Self {
         let bytes = [
-            u8::from(normalization.ignore_identifiers),
+            normalization.identifiers.cache_tag(),
             u8::from(normalization.ignore_string_values),
             u8::from(normalization.ignore_numeric_values),
-            u8::from(strip_types),
+            type_stripping.cache_tag(),
             u8::from(skip_imports),
         ];
         Self {
@@ -527,16 +526,16 @@ fn cache_key(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::tokenize::{SourceToken, TokenKind, TokenKindRef};
-    use fallow_config::DetectionMode;
+    use crate::duplicates::tokenize::{IdentifierRole, SourceToken, TokenKind, TokenKindRef};
+    use fallow_config::{DetectionMode, ResolvedNormalization};
 
     fn mode() -> TokenCacheMode {
         TokenCacheMode::new(
-            ResolvedNormalization::resolve(
+            NormalizationPlan::from(ResolvedNormalization::resolve(
                 DetectionMode::Mild,
                 &fallow_config::NormalizationConfig::default(),
-            ),
-            false,
+            )),
+            TypeStripping::None,
             false,
         )
     }
@@ -546,7 +545,7 @@ mod tests {
             hashed_tokens: vec![HashedToken { hash: 42 }],
             file_tokens: FileTokens {
                 tokens: vec![SourceToken {
-                    kind: TokenKind::Identifier("value".to_string()),
+                    kind: TokenKind::Identifier("value".to_string(), IdentifierRole::Local),
                     span: Span::new(0, 5),
                 }]
                 .into(),
@@ -603,7 +602,10 @@ mod tests {
         let token = hit.file_tokens.tokens.get(0).expect("one token");
         assert_eq!(token.span.start, 0);
         assert_eq!(hit.file_tokens.function_spans, vec![Span::new(0, 5)]);
-        assert_eq!(token.kind, TokenKindRef::Identifier("value"));
+        assert_eq!(
+            token.kind,
+            TokenKindRef::Identifier("value", IdentifierRole::Local)
+        );
         assert_eq!(hit.suppressions.len(), 1);
         assert_eq!(hit.suppressions[0].line, 2);
         assert_eq!(hit.suppressions[0].comment_line, 1);
@@ -732,15 +734,52 @@ mod tests {
         cache.save().expect("save cache");
 
         let changed_mode = TokenCacheMode::new(
-            ResolvedNormalization::resolve(
+            NormalizationPlan::from(ResolvedNormalization::resolve(
                 DetectionMode::Semantic,
                 &fallow_config::NormalizationConfig::default(),
-            ),
-            false,
+            )),
+            TypeStripping::None,
             false,
         );
         let loaded = TokenCache::load(dir.path(), dir.path());
         assert!(loaded.get(&file, &metadata, changed_mode).is_none());
+    }
+
+    #[test]
+    fn token_cache_mode_distinguishes_identifier_blinding_and_type_stripping() {
+        use super::super::normalize::IdentifierBlinding;
+
+        let make = |identifiers, type_stripping| {
+            TokenCacheMode::new(
+                NormalizationPlan {
+                    identifiers,
+                    ignore_string_values: false,
+                    ignore_numeric_values: false,
+                    consistent_identifiers: false,
+                },
+                type_stripping,
+                true,
+            )
+            .hash
+        };
+        let hashes = [
+            make(IdentifierBlinding::None, TypeStripping::None),
+            make(IdentifierBlinding::LocalsOnly, TypeStripping::None),
+            make(IdentifierBlinding::All, TypeStripping::None),
+            make(
+                IdentifierBlinding::LocalsOnly,
+                TypeStripping::FunctionBodies,
+            ),
+            make(IdentifierBlinding::LocalsOnly, TypeStripping::All),
+        ];
+        for i in 0..hashes.len() {
+            for j in (i + 1)..hashes.len() {
+                assert_ne!(
+                    hashes[i], hashes[j],
+                    "cache mode {i} and {j} must not collide"
+                );
+            }
+        }
     }
 
     #[test]

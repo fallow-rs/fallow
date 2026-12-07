@@ -179,7 +179,7 @@ fn tokenize_prefix_and_postfix_update() {
 
     let first_x_idx = tokens
         .iter()
-        .position(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "x"))
+        .position(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "x"))
         .unwrap();
     assert!(
         first_increment_idx.unwrap() < first_x_idx,

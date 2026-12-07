@@ -575,14 +575,22 @@ error by suppressing a downstream detector.
   exact match breaks across a differing regex pattern or flag set (matching
   subranges outside the regex and opt-in `--near` function matches can still be
   reported).
+- Identifier tokens carry an `IdentifierRole` (`Local`, `Free`, or `Member`)
+  assigned by the dual-namespace `LocalScopeStack` in `token_roles.rs`.
+  TypeScript primitive type keywords (`string`, `number`, `boolean`, `any`,
+  `void`, `undefined`, `never`, `unknown`) tokenize as `KeywordType` variants.
+  Unblinded modes hash identifier names and primitive type keywords with tag
+  `1`, and `All` blinding hashes primitive type keywords to the blind
+  identifier hash, so existing v3 modes keep exact hash and `dup:` fingerprint
+  parity.
 - `normalization.consistentIdentifiers` keeps the token hashes blind to
   names. Both exact detectors pass their raw groups through
-  `detect/consistency.rs` before subset removal. That step keeps a group of
-  the full length for each class of instances whose names map one-to-one.
-  For each pair of classes it then finds every maximal window that maps
-  one-to-one, and merges the pairs that share a window. Each window of
-  `minTokens` or more tokens stays a clone. The `near` pass does not use the
-  check.
+  `detect/consistency.rs` before subset removal. That step groups full-length
+  instances by canonical alpha-renaming signature, using bare names for
+  `AllRoles` and `Local`-only names for `LocalsOnly`. For each pair of classes
+  it then finds every maximal window in linear time and merges pairs that share
+  a window. Each window of `minTokens` or more tokens stays a clone. The `near`
+  pass does not use the check.
 - Near groups carry a required similarity inside the engine and convert to the
   shared output type only at the detector boundary. `CloneGroup::kind()` is the
   canonical way to distinguish exact and near groups after that conversion.

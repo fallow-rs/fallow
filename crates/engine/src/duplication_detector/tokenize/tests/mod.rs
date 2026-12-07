@@ -9,6 +9,7 @@ mod jsx;
 mod nested_param_defaults;
 mod operators;
 mod proptests;
+mod roles;
 mod statements;
 mod token_ordering;
 mod token_spans;

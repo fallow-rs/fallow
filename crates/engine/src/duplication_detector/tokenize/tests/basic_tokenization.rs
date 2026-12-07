@@ -98,13 +98,13 @@ fn tokenize_ts_interface() {
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Interface)));
     assert!(has_interface, "Should contain interface keyword");
-    let has_bar = tokens
-        .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "bar"));
+    let has_bar = tokens.iter().any(
+        |t| matches!(&t.kind, TokenKind::Identifier(name, IdentifierRole::Member) if name == "bar"),
+    );
     assert!(has_bar, "Should contain property name 'bar'");
     let has_string = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "string"));
+        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::TsString)));
     assert!(has_string, "Should contain type 'string'");
     assert!(
         tokens.len() >= 10,
@@ -119,11 +119,11 @@ fn tokenize_jsx_element() {
         tokenize_tsx("const x = <div className=\"foo\"><Button onClick={handler} /></div>;");
     let has_div = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "div"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(name, _) if name == "div"));
     assert!(has_div, "Should contain JSX element name 'div'");
     let has_classname = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "className"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(name, _) if name == "className"));
     assert!(has_classname, "Should contain JSX attribute 'className'");
     let brackets = tokens
         .iter()
@@ -400,7 +400,7 @@ fn tokenize_sfc_style_src_does_not_tokenize_external_reference_as_style_body() {
 fn has_identifier(tokens: &[SourceToken], name: &str) -> bool {
     tokens
         .iter()
-        .any(|token| matches!(&token.kind, TokenKind::Identifier(value) if value == name))
+        .any(|token| matches!(&token.kind, TokenKind::Identifier(value, _) if value == name))
 }
 
 #[test]

@@ -1,6 +1,8 @@
 use oxc_span::Span;
 
-use crate::duplicates::tokenize::{OperatorType, PunctuationType, SourceToken, TokenKind};
+use crate::duplicates::tokenize::{
+    IdentifierRole, OperatorType, PunctuationType, SourceToken, TokenKind,
+};
 
 /// Tokenize authored non-JS regions such as CSS-family source and markup.
 ///
@@ -139,7 +141,7 @@ fn scan_value_token(
     {
         return Some((
             token(
-                TokenKind::Identifier(color),
+                TokenKind::Identifier(color, IdentifierRole::Member),
                 byte_offset + cursor,
                 byte_offset + next,
             ),
@@ -169,7 +171,10 @@ fn scan_value_token(
         let next = scan_identifier(source, cursor);
         return Some((
             token(
-                TokenKind::Identifier(source[cursor..next].to_ascii_lowercase()),
+                TokenKind::Identifier(
+                    source[cursor..next].to_ascii_lowercase(),
+                    IdentifierRole::Member,
+                ),
                 byte_offset + cursor,
                 byte_offset + next,
             ),

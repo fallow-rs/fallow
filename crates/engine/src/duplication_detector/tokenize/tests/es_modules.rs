@@ -74,10 +74,10 @@ fn tokenize_import_with_as_alias() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::From)));
     let has_foo = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "foo"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "foo"));
     let has_bar = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "bar"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "bar"));
     assert!(has_import, "Should have import keyword");
     assert!(has_from, "Should have from keyword");
     assert!(has_foo, "Should have original identifier 'foo'");
@@ -92,10 +92,10 @@ fn tokenize_import_default_and_named() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)));
     let has_react = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "React"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "React"));
     let has_use_state = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "useState"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "useState"));
     assert!(has_import, "Should have import keyword");
     assert!(has_react, "Should have default import 'React'");
     assert!(has_use_state, "Should have named import 'useState'");
@@ -109,7 +109,7 @@ fn tokenize_import_namespace() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)));
     let has_utils = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "utils"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "utils"));
     assert!(has_import, "Should have import keyword");
     assert!(has_utils, "Should have namespace alias 'utils'");
 }
@@ -122,10 +122,10 @@ fn tokenize_export_named_specifiers() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Export)));
     let has_foo = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "foo"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "foo"));
     let has_bar = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "bar"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "bar"));
     assert!(has_export, "Should have export keyword");
     assert!(has_foo, "Should have exported identifier 'foo'");
     assert!(has_bar, "Should have exported identifier 'bar'");

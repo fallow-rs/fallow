@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use fallow_config::DetectionMode;
 use fallow_engine::duplicates::detect::CloneDetector;
 use fallow_engine::duplicates::normalize::{HashedToken, normalize_and_hash};
-use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind, TokenStream};
+use fallow_engine::duplicates::tokenize::{
+    FileTokens, IdentifierRole, SourceToken, TokenKind, TokenStream,
+};
 use oxc_span::Span;
 
 /// Build a `Vec<HashedToken>` from raw hash values.
@@ -28,7 +30,7 @@ fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
 fn make_source_tokens(count: usize) -> Vec<SourceToken> {
     (0..count)
         .map(|i| SourceToken {
-            kind: TokenKind::Identifier(format!("t{i}")),
+            kind: TokenKind::Identifier(format!("t{i}"), IdentifierRole::Local),
             span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
         })
         .collect()

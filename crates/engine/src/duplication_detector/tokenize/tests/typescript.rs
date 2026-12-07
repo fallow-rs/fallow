@@ -14,7 +14,7 @@ fn tokenize_ts_non_null_assertion() {
     let ts_tokens = tokenize("const x = value!.toString();");
     let has_value = ts_tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "value"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "value"));
     assert!(has_value, "Should contain 'value' identifier");
 }
 
@@ -23,7 +23,7 @@ fn tokenize_ts_generic_type_parameters() {
     let tokens = tokenize("function identity<T>(x: T): T { return x; }");
     let t_count = tokens
         .iter()
-        .filter(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "T"))
+        .filter(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "T"))
         .count();
     assert!(
         t_count >= 1,
@@ -36,21 +36,42 @@ fn tokenize_ts_type_keywords() {
     let tokens = tokenize(
         "type T = string | number | boolean | any | void | null | undefined | never | unknown;",
     );
-    let idents: Vec<&String> = tokens
+    let keywords: Vec<KeywordType> = tokens
         .iter()
-        .filter_map(|t| match &t.kind {
-            TokenKind::Identifier(name) => Some(name),
+        .filter_map(|t| match t.kind {
+            TokenKind::Keyword(kw) => Some(kw),
             _ => None,
         })
         .collect();
-    assert!(idents.contains(&&"string".to_string()));
-    assert!(idents.contains(&&"number".to_string()));
-    assert!(idents.contains(&&"boolean".to_string()));
-    assert!(idents.contains(&&"any".to_string()));
-    assert!(idents.contains(&&"void".to_string()));
-    assert!(idents.contains(&&"undefined".to_string()));
-    assert!(idents.contains(&&"never".to_string()));
-    assert!(idents.contains(&&"unknown".to_string()));
+    for expected in [
+        KeywordType::TsString,
+        KeywordType::TsNumber,
+        KeywordType::TsBoolean,
+        KeywordType::TsAny,
+        KeywordType::TsVoid,
+        KeywordType::TsUndefined,
+        KeywordType::TsNever,
+        KeywordType::TsUnknown,
+    ] {
+        assert!(
+            keywords.contains(&expected),
+            "expected primitive type keyword {expected:?} in {keywords:?}"
+        );
+    }
+    let primitive_as_ident = tokens.iter().any(|t| {
+        matches!(
+            &t.kind,
+            TokenKind::Identifier(name, _)
+                if matches!(
+                    name.as_str(),
+                    "string" | "number" | "boolean" | "any" | "void" | "undefined" | "never" | "unknown"
+                )
+        )
+    });
+    assert!(
+        !primitive_as_ident,
+        "TS primitive type keywords must not be tokenized as identifiers"
+    );
     let has_null = tokens
         .iter()
         .any(|t| matches!(t.kind, TokenKind::NullLiteral));
@@ -156,7 +177,7 @@ fn kinds(tokens: &[SourceToken]) -> Vec<TokenKind> {
 fn has_ident(tokens: &[SourceToken], name: &str) -> bool {
     tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == name))
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == name))
 }
 
 /// Calls that differ only in their type arguments are different code. See
@@ -241,7 +262,7 @@ fn tokenize_ts_variable_type_annotation() {
     let b = tokenize("let value: Beta<Two>;");
     let has_colon_before_alpha = a.windows(2).any(|w| {
         matches!(w[0].kind, TokenKind::Punctuation(PunctuationType::Colon))
-            && matches!(&w[1].kind, TokenKind::Identifier(n) if n == "Alpha")
+            && matches!(&w[1].kind, TokenKind::Identifier(n, _) if n == "Alpha")
     });
     assert!(
         has_colon_before_alpha,

@@ -17,7 +17,7 @@ fn tokenize_empty_function_body() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Function)));
     let has_noop = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "noop"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "noop"));
     assert!(has_function, "Should have function keyword");
     assert!(has_noop, "Should have identifier 'noop'");
     let open_parens = tokens
@@ -66,11 +66,11 @@ fn tokenize_binary_expression_preserves_left_op_right_order() {
 
     let a_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "a"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "a"))
         .unwrap();
     let b_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "b"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "b"))
         .unwrap();
 
     assert!(assign_idx < a_idx, "assign should come before 'a'");
@@ -107,7 +107,7 @@ fn tokenize_deeply_nested_call_chain_ordering() {
     let idents: Vec<&String> = tokens
         .iter()
         .filter_map(|t| match &t.kind {
-            TokenKind::Identifier(n) => Some(n),
+            TokenKind::Identifier(n, _) => Some(n),
             _ => None,
         })
         .collect();
@@ -124,7 +124,7 @@ fn tokenize_nested_function_calls() {
     let idents: Vec<&String> = tokens
         .iter()
         .filter_map(|t| match &t.kind {
-            TokenKind::Identifier(n) => Some(n),
+            TokenKind::Identifier(n, _) => Some(n),
             _ => None,
         })
         .collect();
@@ -203,7 +203,7 @@ fn tokenize_logical_expression_order() {
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
     let a_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "a"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "a"))
         .unwrap();
     let and_idx = kinds
         .iter()
@@ -211,7 +211,7 @@ fn tokenize_logical_expression_order() {
         .unwrap();
     let b_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "b"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "b"))
         .unwrap();
     assert!(a_idx < and_idx, "'a' should come before '&&'");
     assert!(and_idx < b_idx, "'&&' should come before 'b'");
@@ -223,7 +223,7 @@ fn tokenize_conditional_expression_ordering() {
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
     let cond_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "cond"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "cond"))
         .unwrap();
     let ternary_idx = kinds
         .iter()
@@ -231,7 +231,7 @@ fn tokenize_conditional_expression_ordering() {
         .unwrap();
     let yes_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "yes"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "yes"))
         .unwrap();
     let colon_idx = kinds
         .iter()
@@ -239,7 +239,7 @@ fn tokenize_conditional_expression_ordering() {
         .unwrap();
     let no_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "no"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "no"))
         .unwrap();
     assert!(cond_idx < ternary_idx, "condition before ?");
     assert!(ternary_idx < yes_idx, "? before consequent");
@@ -253,7 +253,7 @@ fn tokenize_assignment_expression_ordering() {
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
     let x_idx = kinds
         .iter()
-        .position(|k| matches!(k, TokenKind::Identifier(n) if n == "x"))
+        .position(|k| matches!(k, TokenKind::Identifier(n, _) if n == "x"))
         .unwrap();
     let add_assign_idx = kinds
         .iter()
@@ -285,7 +285,7 @@ fn tokenize_postfix_decrement_order() {
     let tokens = tokenize("x--;");
     let x_idx = tokens
         .iter()
-        .position(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "x"))
+        .position(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "x"))
         .unwrap();
     let dec_idx = tokens
         .iter()
@@ -321,7 +321,7 @@ fn exact_token_sequence_for_simple_const_assignment() {
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
     assert_eq!(kinds.len(), 5, "const x = 42; should produce 5 tokens");
     assert!(matches!(kinds[0], TokenKind::Keyword(KeywordType::Const)));
-    assert!(matches!(kinds[1], TokenKind::Identifier(n) if n == "x"));
+    assert!(matches!(kinds[1], TokenKind::Identifier(n, _) if n == "x"));
     assert!(matches!(
         kinds[2],
         TokenKind::Operator(OperatorType::Assign)
@@ -339,7 +339,7 @@ fn exact_token_sequence_for_let_string_assignment() {
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
     assert_eq!(kinds.len(), 5);
     assert!(matches!(kinds[0], TokenKind::Keyword(KeywordType::Let)));
-    assert!(matches!(kinds[1], TokenKind::Identifier(n) if n == "name"));
+    assert!(matches!(kinds[1], TokenKind::Identifier(n, _) if n == "name"));
     assert!(matches!(
         kinds[2],
         TokenKind::Operator(OperatorType::Assign)
@@ -359,7 +359,7 @@ fn exact_token_sequence_for_return_statement() {
         kinds[0],
         TokenKind::Keyword(KeywordType::Function)
     ));
-    assert!(matches!(kinds[1], TokenKind::Identifier(n) if n == "f"));
+    assert!(matches!(kinds[1], TokenKind::Identifier(n, _) if n == "f"));
     assert!(matches!(
         kinds[2],
         TokenKind::Punctuation(PunctuationType::OpenParen)
@@ -383,8 +383,8 @@ fn token_kinds(source: &str) -> Vec<TokenKind> {
     tokenize(source).into_iter().map(|t| t.kind).collect()
 }
 
-fn ident(name: &str) -> TokenKind {
-    TokenKind::Identifier(name.to_string())
+fn ident(name: &str, role: IdentifierRole) -> TokenKind {
+    TokenKind::Identifier(name.to_string(), role)
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn concise_arrow_body_ends_like_an_expression_statement() {
         .position(|k| matches!(k, TokenKind::Operator(OperatorType::Arrow)))
         .unwrap();
     let body = &kinds[arrow + 1..];
-    assert_eq!(body[0], ident("g"));
+    assert_eq!(body[0], ident("g", IdentifierRole::Free));
     // The concise body closes with the semicolon of an expression statement,
     // then the declarator adds its own semicolon.
     let semicolons = body
@@ -408,26 +408,35 @@ fn concise_arrow_body_ends_like_an_expression_statement() {
 #[test]
 fn meta_properties_give_two_identifiers() {
     let kinds = token_kinds("const u = import.meta.url;");
-    let import = kinds.iter().position(|k| *k == ident("import")).unwrap();
-    assert_eq!(kinds[import + 1], ident("meta"));
+    let import = kinds
+        .iter()
+        .position(|k| *k == ident("import", IdentifierRole::Free))
+        .unwrap();
+    assert_eq!(kinds[import + 1], ident("meta", IdentifierRole::Member));
     assert!(matches!(
         kinds[import + 2],
         TokenKind::Punctuation(PunctuationType::Dot)
     ));
-    assert_eq!(kinds[import + 3], ident("url"));
+    assert_eq!(kinds[import + 3], ident("url", IdentifierRole::Member));
 
     let kinds = token_kinds("function F() { return new.target; }");
-    let new = kinds.iter().position(|k| *k == ident("new")).unwrap();
-    assert_eq!(kinds[new + 1], ident("target"));
+    let new = kinds
+        .iter()
+        .position(|k| *k == ident("new", IdentifierRole::Free))
+        .unwrap();
+    assert_eq!(kinds[new + 1], ident("target", IdentifierRole::Member));
 }
 
 #[test]
 fn qualified_interface_heritage_keeps_the_dot() {
     let kinds = token_kinds("interface A extends ns.Base {}");
-    let ns = kinds.iter().position(|k| *k == ident("ns")).unwrap();
+    let ns = kinds
+        .iter()
+        .position(|k| *k == ident("ns", IdentifierRole::Free))
+        .unwrap();
     assert!(matches!(
         kinds[ns + 1],
         TokenKind::Punctuation(PunctuationType::Dot)
     ));
-    assert_eq!(kinds[ns + 2], ident("Base"));
+    assert_eq!(kinds[ns + 2], ident("Base", IdentifierRole::Member));
 }

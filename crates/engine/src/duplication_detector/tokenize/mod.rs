@@ -17,7 +17,10 @@ pub(crate) use fragment::{
 pub use super::token_stream::{TokenKindRef, TokenRef, TokenStream};
 #[cfg(test)]
 pub use super::token_types::KeywordType;
-pub use super::token_types::{FileTokens, OperatorType, PunctuationType, SourceToken, TokenKind};
+pub use super::token_types::{
+    FileTokens, IdentifierRole, OperatorType, PunctuationType, SourceToken, TokenKind,
+    TypeStripping,
+};
 use super::token_visitor::TokenExtractor;
 
 /// Tokenize a source file into a sequence of normalized tokens.
@@ -56,24 +59,45 @@ pub(crate) fn tokenize_file_cross_language(
     strip_types: bool,
     skip_imports: bool,
 ) -> FileTokens {
+    tokenize_file_with_options(
+        path,
+        source,
+        TypeStripping::from_cross_language(strip_types),
+        skip_imports,
+    )
+}
+
+/// Tokenize a source file with explicit type-stripping and import-skipping options.
+#[must_use]
+pub fn tokenize_file_with_options(
+    path: &Path,
+    source: &str,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> FileTokens {
     use fallow_extract::{extract_astro_frontmatter, is_sfc_file};
 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
     fallow_extract::parse_bounded_for_file(path, source, || {
         if is_sfc_file(path) {
-            return tokenize_sfc(source, strip_types, skip_imports);
+            return tokenize_sfc(source, type_stripping, skip_imports);
         }
         if ext == "astro" {
-            return tokenize_astro(source, strip_types, skip_imports, extract_astro_frontmatter);
+            return tokenize_astro(
+                source,
+                type_stripping,
+                skip_imports,
+                extract_astro_frontmatter,
+            );
         }
         if ext == "mdx" {
-            return tokenize_mdx(source, strip_types, skip_imports);
+            return tokenize_mdx(source, type_stripping, skip_imports);
         }
         if matches!(ext, "css" | "scss" | "sass" | "less") {
             return tokenize_style_source(source);
         }
-        tokenize_js_ts(path, source, strip_types, skip_imports)
+        tokenize_js_ts(path, source, type_stripping, skip_imports)
     })
     .unwrap_or_else(|| FileTokens {
         tokens: TokenStream::default(),
@@ -86,7 +110,7 @@ pub(crate) fn tokenize_file_cross_language(
 }
 
 /// Tokenize Vue/Svelte SFC `<script>` blocks.
-fn tokenize_sfc(source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
+fn tokenize_sfc(source: &str, type_stripping: TypeStripping, skip_imports: bool) -> FileTokens {
     let scripts = fallow_extract::extract_sfc_scripts(source);
     let mut sections = Vec::new();
 
@@ -102,7 +126,7 @@ fn tokenize_sfc(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
             &script.body,
             script.byte_offset,
             source_type,
-            strip_types,
+            type_stripping,
             skip_imports,
         ));
     }
@@ -141,7 +165,7 @@ fn tokenize_sfc(source: &str, strip_types: bool, skip_imports: bool) -> FileToke
 /// Tokenize Astro frontmatter between `---` delimiters.
 fn tokenize_astro(
     source: &str,
-    strip_types: bool,
+    type_stripping: TypeStripping,
     skip_imports: bool,
     extract_fn: fn(&str) -> Option<fallow_extract::sfc::SfcScript>,
 ) -> FileTokens {
@@ -151,7 +175,7 @@ fn tokenize_astro(
             &script.body,
             script.byte_offset,
             SourceType::ts(),
-            strip_types,
+            type_stripping,
             skip_imports,
         )];
         for region in fallow_extract::extract_astro_template_regions(source) {
@@ -207,13 +231,13 @@ fn tokenize_astro(
 }
 
 /// Tokenize MDX import/export statements.
-fn tokenize_mdx(source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
+fn tokenize_mdx(source: &str, type_stripping: TypeStripping, skip_imports: bool) -> FileTokens {
     let statements = fallow_extract::extract_mdx_statements_mapped(source);
     if !statements.body.is_empty() && fallow_extract::fragment_within_limits(&statements.body) {
         let allocator = Allocator::default();
         let parser_return = Parser::new(&allocator, &statements.body, SourceType::tsx()).parse();
 
-        let mut extractor = TokenExtractor::new(&statements.body, strip_types, skip_imports);
+        let mut extractor = TokenExtractor::new(&statements.body, type_stripping, skip_imports);
         extractor.visit_program(&parser_return.program);
         extractor
             .tokens
@@ -280,7 +304,7 @@ fn tokenize_js_section(
     source: &str,
     byte_offset: usize,
     source_type: SourceType,
-    strip_types: bool,
+    type_stripping: TypeStripping,
     skip_imports: bool,
 ) -> TokenSection {
     // The scan of the whole host file does not see every fragment as the
@@ -298,7 +322,7 @@ fn tokenize_js_section(
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, source, source_type).parse();
 
-    let mut extractor = TokenExtractor::new(source, strip_types, skip_imports);
+    let mut extractor = TokenExtractor::new(source, type_stripping, skip_imports);
     extractor.visit_program(&parser_return.program);
 
     let offset = byte_offset as u32;
@@ -384,7 +408,12 @@ fn js_ts_source_type(path: &Path) -> SourceType {
 }
 
 /// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
-fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bool) -> FileTokens {
+fn tokenize_js_ts(
+    path: &Path,
+    source: &str,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> FileTokens {
     let source_type = js_ts_source_type(path);
     let stripped_glimmer_source = fallow_extract::is_glimmer_file(path)
         .then(|| fallow_extract::strip_glimmer_templates(source))
@@ -399,7 +428,7 @@ fn tokenize_js_ts(path: &Path, source: &str, strip_types: bool, skip_imports: bo
             source_type,
             program: &parser_return.program,
         },
-        strip_types,
+        type_stripping,
         skip_imports,
     )
 }
@@ -422,7 +451,7 @@ pub(crate) struct ParsedScript<'p, 'a> {
 /// more tokens wins.
 pub(crate) fn tokenize_js_ts_program(
     parsed: &ParsedScript<'_, '_>,
-    strip_types: bool,
+    type_stripping: TypeStripping,
     skip_imports: bool,
 ) -> FileTokens {
     let ParsedScript {
@@ -431,10 +460,10 @@ pub(crate) fn tokenize_js_ts_program(
         source_type,
         program,
     } = *parsed;
-    let mut extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
-    extractor.visit_program(program);
+    let mut extracted =
+        extract_program_tokens(parser_source, program, type_stripping, skip_imports);
 
-    if extractor.tokens.len() < 5 && source.len() > 100 && !source_type.is_jsx() {
+    if extracted.tokens.len() < 5 && source.len() > 100 && !source_type.is_jsx() {
         let jsx_type = if source_type.is_typescript() {
             SourceType::tsx()
         } else {
@@ -442,20 +471,47 @@ pub(crate) fn tokenize_js_ts_program(
         };
         let allocator = Allocator::default();
         let retry_return = Parser::new(&allocator, parser_source, jsx_type).parse();
-        let mut retry_extractor = TokenExtractor::new(parser_source, strip_types, skip_imports);
-        retry_extractor.visit_program(&retry_return.program);
-        if retry_extractor.tokens.len() > extractor.tokens.len() {
-            extractor = retry_extractor;
+        let retry_extracted = extract_program_tokens(
+            parser_source,
+            &retry_return.program,
+            type_stripping,
+            skip_imports,
+        );
+        if retry_extracted.tokens.len() > extracted.tokens.len() {
+            extracted = retry_extracted;
         }
     }
 
     FileTokens {
+        tokens: extracted.tokens,
+        function_spans: extracted.function_spans,
+        atomic_invocation_spans: extracted.atomic_invocation_spans,
+        literal_argument_spans: extracted.literal_argument_spans,
+        source: source.to_string(),
+        line_count: source.lines().count().max(1),
+    }
+}
+
+struct ExtractedProgramTokens {
+    tokens: TokenStream,
+    function_spans: Vec<Span>,
+    atomic_invocation_spans: Vec<Span>,
+    literal_argument_spans: Vec<Span>,
+}
+
+fn extract_program_tokens(
+    parser_source: &str,
+    program: &Program<'_>,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> ExtractedProgramTokens {
+    let mut extractor = TokenExtractor::new(parser_source, type_stripping, skip_imports);
+    extractor.visit_program(program);
+    ExtractedProgramTokens {
         tokens: extractor.tokens,
         function_spans: extractor.function_spans,
         atomic_invocation_spans: extractor.atomic_invocation_spans,
         literal_argument_spans: extractor.literal_argument_spans,
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
     }
 }
 

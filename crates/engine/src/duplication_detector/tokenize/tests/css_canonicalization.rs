@@ -18,7 +18,7 @@ fn value_tokens(tokens: &[SourceToken]) -> Vec<String> {
     tokens
         .iter()
         .filter_map(|t| match &t.kind {
-            TokenKind::NumericLiteral(v) | TokenKind::Identifier(v) => Some(v.clone()),
+            TokenKind::NumericLiteral(v) | TokenKind::Identifier(v, _) => Some(v.clone()),
             _ => None,
         })
         .collect()

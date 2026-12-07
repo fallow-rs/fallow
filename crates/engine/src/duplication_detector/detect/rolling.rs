@@ -39,7 +39,7 @@ pub(super) struct RollingDetectInput<'a> {
     pub(super) skip_local: bool,
     pub(super) totals: CorpusTotals,
     pub(super) may_have_boundaries: bool,
-    pub(super) consistent_identifiers: bool,
+    pub(super) consistency_scope: consistency::ConsistencyScope,
 }
 
 impl SeedOccurrences {
@@ -130,7 +130,7 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
         skip_local,
         totals,
         may_have_boundaries,
-        consistent_identifiers,
+        consistency_scope,
     } = input;
     let t0 = std::time::Instant::now();
     let ranked_files = ranking::rank_reduce(files);
@@ -163,10 +163,10 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
         "rolling_step3_raw_groups"
     );
 
-    let raw_groups = if consistent_identifiers {
-        consistency::refine_groups(raw_groups, files, min_tokens)
-    } else {
+    let raw_groups = if consistency_scope == consistency::ConsistencyScope::Disabled {
         raw_groups
+    } else {
+        consistency::refine_groups(raw_groups, files, min_tokens, consistency_scope)
     };
 
     let t0 = std::time::Instant::now();
@@ -818,7 +818,10 @@ mod tests {
             file_tokens: FileTokens {
                 tokens: (0..hashes.len())
                     .map(|index| SourceToken {
-                        kind: TokenKind::Identifier(format!("t{index}")),
+                        kind: TokenKind::Identifier(
+                            format!("t{index}"),
+                            crate::duplicates::tokenize::IdentifierRole::Local,
+                        ),
                         span: Span::new((index * 2) as u32, (index * 2 + 1) as u32),
                     })
                     .collect(),
@@ -848,7 +851,7 @@ mod tests {
             skip_local: false,
             totals: totals(files),
             may_have_boundaries: false,
-            consistent_identifiers: false,
+            consistency_scope: consistency::ConsistencyScope::Disabled,
         })
     }
 

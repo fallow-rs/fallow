@@ -151,7 +151,9 @@ fn keyword_tokens_cover_the_keyword_text() {
         .filter_map(|token| match &token.kind {
             TokenKind::Keyword(_) if may_have_no_text(token) => None,
             TokenKind::Keyword(keyword) => {
-                let expected = format!("{keyword:?}").to_lowercase();
+                let expected = keyword
+                    .ts_primitive_name()
+                    .map_or_else(|| format!("{keyword:?}").to_lowercase(), str::to_owned);
                 (text_of(token) != expected)
                     .then(|| format!("{expected} has text {:?}", text_of(token)))
             }

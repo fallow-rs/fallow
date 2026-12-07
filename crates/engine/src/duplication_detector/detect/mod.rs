@@ -19,6 +19,8 @@ mod utils;
 #[cfg(test)]
 mod tests;
 
+pub use consistency::ConsistencyScope;
+
 use std::path::PathBuf;
 
 use oxc_span::Span;
@@ -52,8 +54,8 @@ pub struct CloneDetector {
     min_lines: usize,
     /// Only report cross-directory duplicates.
     skip_local: bool,
-    /// Require a one-to-one identifier mapping between clone instances.
-    consistent_identifiers: bool,
+    /// Which identifier roles require a one-to-one mapping between clone instances.
+    consistency_scope: ConsistencyScope,
 }
 
 impl CloneDetector {
@@ -64,15 +66,14 @@ impl CloneDetector {
             min_tokens,
             min_lines,
             skip_local,
-            consistent_identifiers: false,
+            consistency_scope: ConsistencyScope::Disabled,
         }
     }
 
-    /// Require a one-to-one mapping between the identifier names of the
-    /// instances of each clone. See `consistency` for the split rule.
+    /// Require a one-to-one mapping over the selected identifier roles.
     #[must_use]
-    pub const fn with_consistent_identifiers(mut self, enabled: bool) -> Self {
-        self.consistent_identifiers = enabled;
+    pub const fn with_identifier_consistency(mut self, scope: ConsistencyScope) -> Self {
+        self.consistency_scope = scope;
         self
     }
 
@@ -163,7 +164,7 @@ impl CloneDetector {
                     skip_local: self.skip_local,
                     totals,
                     may_have_boundaries: boundary_summary.has_any_boundary,
-                    consistent_identifiers: self.consistent_identifiers,
+                    consistency_scope: self.consistency_scope,
                 });
             }
         }
@@ -176,10 +177,10 @@ impl CloneDetector {
 
         let (raw_groups, sa_time, lcp_time, extract_time) =
             self.extract_raw_groups(&text, &file_of, &file_offsets, files, focus_file_ids);
-        let raw_groups = if self.consistent_identifiers {
-            consistency::refine_groups(raw_groups, files, self.min_tokens)
-        } else {
+        let raw_groups = if self.consistency_scope == ConsistencyScope::Disabled {
             raw_groups
+        } else {
+            consistency::refine_groups(raw_groups, files, self.min_tokens, self.consistency_scope)
         };
         let raw_groups = trim::trim_leading_semicolons(raw_groups, files, self.min_tokens);
 

@@ -35,7 +35,10 @@ fn compute_stats(
 fn make_source_tokens(count: usize) -> Vec<SourceToken> {
     (0..count)
         .map(|i| SourceToken {
-            kind: TokenKind::Identifier(format!("t{i}")),
+            kind: TokenKind::Identifier(
+                format!("t{i}"),
+                crate::duplicates::tokenize::IdentifierRole::Local,
+            ),
             span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
         })
         .collect()
@@ -56,7 +59,10 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
     let kind = if has_boundary {
         TokenKind::Boundary("markup".to_string())
     } else {
-        TokenKind::Identifier("value".to_string())
+        TokenKind::Identifier(
+            "value".to_string(),
+            crate::duplicates::tokenize::IdentifierRole::Local,
+        )
     };
     FileData {
         path: PathBuf::from(path),

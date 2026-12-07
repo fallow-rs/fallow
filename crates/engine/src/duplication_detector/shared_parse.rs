@@ -6,7 +6,10 @@ use std::sync::Mutex;
 use rustc_hash::FxHashMap;
 
 use super::cache::TokenCacheEntry;
-use super::tokenize::{ParsedScript, standard_script_source_type, tokenize_js_ts_program};
+use super::normalize::NormalizationPlan;
+use super::tokenize::{
+    ParsedScript, TypeStripping, standard_script_source_type, tokenize_js_ts_program,
+};
 use super::{DuplicatesConfig, IgnoreSet, build_ignore_set, token_cache_entry};
 
 /// The duplication tokens of the files that the parse of another analysis
@@ -19,8 +22,8 @@ use super::{DuplicatesConfig, IgnoreSet, build_ignore_set, token_cache_entry};
 pub struct SharedParseTokens {
     root: PathBuf,
     ignores: Option<IgnoreSet>,
-    normalization: fallow_config::ResolvedNormalization,
-    strip_types: bool,
+    normalization: NormalizationPlan,
+    type_stripping: TypeStripping,
     skip_imports: bool,
     read_started_ns: u64,
     /// The tokens of each file, by the path that the parse read.
@@ -37,11 +40,11 @@ impl SharedParseTokens {
         Self {
             root: root.to_path_buf(),
             ignores: build_ignore_set(config),
-            normalization: fallow_config::ResolvedNormalization::resolve(
+            normalization: NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
                 config.mode,
                 &config.normalization,
-            ),
-            strip_types: config.cross_language,
+            )),
+            type_stripping: TypeStripping::from_cross_language(config.cross_language),
             skip_imports: config.ignore_imports,
             read_started_ns: fallow_types::source_fingerprint::now_ns(),
             entries: Mutex::new(FxHashMap::default()),
@@ -50,10 +53,12 @@ impl SharedParseTokens {
 
     /// Whether the store can serve a duplication analysis with `config`.
     pub(super) fn serves(&self, config: &DuplicatesConfig) -> bool {
-        let normalization =
-            fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
+        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ));
         normalization == self.normalization
-            && config.cross_language == self.strip_types
+            && TypeStripping::from_cross_language(config.cross_language) == self.type_stripping
             && config.ignore_imports == self.skip_imports
     }
 
@@ -93,7 +98,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                 source_type: program.source_type,
                 program: program.program,
             },
-            self.strip_types,
+            self.type_stripping,
             self.skip_imports,
         );
         let entry = token_cache_entry(program.source, file_tokens, self.normalization);
@@ -228,8 +233,9 @@ mod tests {
             let files = write_files(dir.path(), SOURCES);
             let store = SharedParseTokens::new(dir.path(), &config);
             parse_observed(&files, &store);
-            let normalization =
-                fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
+            let normalization = NormalizationPlan::from(
+                fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization),
+            );
             for (file, (name, raw)) in files.iter().zip(SOURCES) {
                 let shared = store
                     .take(&file.path)
