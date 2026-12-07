@@ -34,8 +34,9 @@ pub enum TokenKind {
     /// joined with `${}` where an expression stands. Normalization may erase
     /// the text. The expressions follow as their own tokens.
     TemplateLiteral(String),
-    /// A regular expression literal, collapsed to one token.
-    RegExpLiteral,
+    /// A regular expression literal with its canonical `/pattern/flags` text
+    /// (flags in alphabetical order).
+    RegExpLiteral(String),
     /// An operator.
     Operator(OperatorType),
     /// A punctuation / delimiter token.

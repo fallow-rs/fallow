@@ -330,10 +330,10 @@ pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
 
 /// Compare JS/TS sources for audit-safe reuse of the current analysis at base.
 ///
-/// Token kinds retain identifiers, ordinary literal values and the cooked
-/// static text of templates. Regex token kinds omit content, and template
-/// token kinds omit the raw spelling of their text, so the raw source spans
-/// of both must also match.
+/// Token kinds retain identifiers, ordinary literal values, canonical regex
+/// pattern/flags, and the cooked static text of templates. Regex token kinds
+/// normalize flag order and template token kinds omit the raw spelling of
+/// their text, so the raw source spans of both must also match.
 /// Whole-template comparison conservatively rejects formatting changes inside
 /// interpolation expressions. The boolean is forwarded as tokenizer `skip_imports`.
 #[must_use]
@@ -359,7 +359,7 @@ pub fn source_token_kinds_equivalent(
             if matches!(
                 current_token.kind,
                 detector::tokenize::TokenKindRef::TemplateLiteral(_)
-                    | detector::tokenize::TokenKindRef::RegExpLiteral
+                    | detector::tokenize::TokenKindRef::RegExpLiteral(_)
             ) {
                 return match (
                     current.get(current_token.span.start as usize..current_token.span.end as usize),

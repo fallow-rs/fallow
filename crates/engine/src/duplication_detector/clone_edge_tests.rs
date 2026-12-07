@@ -112,3 +112,105 @@ fn clone_does_not_start_on_a_variable_with_a_different_type_annotation() {
         vec![vec!["a.ts:2-11".to_string(), "b.ts:2-11".to_string()]]
     );
 }
+
+#[test]
+fn functions_differing_only_in_regex_literal_are_not_clones() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let src_dir = dir.path().join("src");
+    std::fs::create_dir_all(&src_dir).expect("create src dir");
+
+    let make_fn = |regex: &str| {
+        format!(
+            "export function validate(input: string): string {{\n\
+             \tconst trimmed = input.trim();\n\
+             \tif (!{regex}.test(trimmed)) {{\n\
+             \t\treturn \"\";\n\
+             \t}}\n\
+             \treturn trimmed.toLowerCase();\n\
+             }}\n"
+        )
+    };
+
+    let write_pair = |prefix: &str, left: &str, right: &str| -> Vec<DiscoveredFile> {
+        [
+            (0, format!("{prefix}-a.ts"), left),
+            (1, format!("{prefix}-b.ts"), right),
+        ]
+        .into_iter()
+        .map(|(id, name, content)| {
+            let path = src_dir.join(name);
+            std::fs::write(&path, content).expect("write fixture");
+            DiscoveredFile {
+                id: FileId(id),
+                path,
+                size_bytes: content.len() as u64,
+            }
+        })
+        .collect()
+    };
+
+    let diff_pattern = write_pair("pattern", &make_fn("/^[a-z]+$/"), &make_fn("/^[0-9]+$/"));
+    let diff_flags = write_pair("flags", &make_fn("/^foo/g"), &make_fn("/^foo/i"));
+    let same_reordered_flags = write_pair("same", &make_fn("/^foo/gi"), &make_fn("/^foo/ig"));
+
+    for mode in [
+        DetectionMode::Strict,
+        DetectionMode::Mild,
+        DetectionMode::Weak,
+        DetectionMode::Semantic,
+    ] {
+        let config = DuplicatesConfig {
+            mode,
+            min_tokens: 20,
+            min_lines: 4,
+            ..DuplicatesConfig::default()
+        };
+
+        let pattern_report = find_duplicates(dir.path(), &diff_pattern, &config);
+        assert!(
+            pattern_report.clone_groups.is_empty(),
+            "mode {mode:?} must not match functions with different regex patterns"
+        );
+
+        let flags_report = find_duplicates(dir.path(), &diff_flags, &config);
+        assert!(
+            flags_report.clone_groups.is_empty(),
+            "mode {mode:?} must not match functions with different regex flags"
+        );
+
+        let same_report = find_duplicates(dir.path(), &same_reordered_flags, &config);
+        assert_eq!(
+            same_report.clone_groups.len(),
+            1,
+            "mode {mode:?} must still match functions with equivalent regex pattern and flags"
+        );
+    }
+
+    // Clone fingerprints use strict token hashes, so clones containing different
+    // regex literals receive distinct `dup:` fingerprints.
+    let fp_a = find_duplicates(
+        dir.path(),
+        &write_pair("fp-a", &make_fn("/^[a-z]+$/"), &make_fn("/^[a-z]+$/")),
+        &DuplicatesConfig {
+            min_tokens: 20,
+            min_lines: 4,
+            ..DuplicatesConfig::default()
+        },
+    );
+    let fp_b = find_duplicates(
+        dir.path(),
+        &write_pair("fp-b", &make_fn("/^[0-9]+$/"), &make_fn("/^[0-9]+$/")),
+        &DuplicatesConfig {
+            min_tokens: 20,
+            min_lines: 4,
+            ..DuplicatesConfig::default()
+        },
+    );
+    assert_eq!(fp_a.clone_groups.len(), 1);
+    assert_eq!(fp_b.clone_groups.len(), 1);
+    assert_ne!(
+        clone_fingerprint(&fp_a.clone_groups[0].instances),
+        clone_fingerprint(&fp_b.clone_groups[0].instances),
+        "clone groups with different regex literals must have distinct fingerprints"
+    );
+}

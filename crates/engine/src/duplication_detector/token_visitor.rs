@@ -560,7 +560,8 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_reg_exp_literal(&mut self, lit: &RegExpLiteral<'a>) {
-        self.push(TokenKindRef::RegExpLiteral, lit.span);
+        let text = lit.regex.to_string();
+        self.push(TokenKindRef::RegExpLiteral(&text), lit.span);
     }
 
     fn visit_this_expression(&mut self, expr: &ThisExpression) {

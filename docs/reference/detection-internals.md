@@ -570,6 +570,11 @@ error by suppressing a downstream detector.
 - Template literal tokens carry their static text, cooked as for string
   literals, and string normalization (`ignoreStringValues`) controls that text
   as it controls string literals.
+- Regular expression literal tokens carry canonical `/pattern/flags` text with
+  flags in alphabetical order. They stay distinct in every detection mode, so an
+  exact match breaks across a differing regex pattern or flag set (matching
+  subranges outside the regex and opt-in `--near` function matches can still be
+  reported).
 - `normalization.consistentIdentifiers` keeps the token hashes blind to
   names. Both exact detectors pass their raw groups through
   `detect/consistency.rs` before subset removal. That step keeps a group of

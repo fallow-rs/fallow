@@ -637,6 +637,7 @@ fn tokens_equivalent_regex_literal_content_change_is_not_equivalent() {
     for (current, base) in [
         ("const re = /^foo/;", "const re = /^bar/;"),
         ("const re = /^foo/i;", "const re = /^foo/g;"),
+        ("const re = /^foo/gi;", "const re = /^foo/ig;"),
     ] {
         assert!(
             !js_ts_tokens_equivalent(Path::new("a.ts"), current, base),

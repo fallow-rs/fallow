@@ -42,7 +42,7 @@ pub(super) enum PackedKind {
     BooleanLiteral(bool),
     NullLiteral,
     TemplateLiteral(u32),
-    RegExpLiteral,
+    RegExpLiteral(u32),
     Operator(OperatorType),
     Punctuation(PunctuationType),
     Boundary(u32),
@@ -65,8 +65,8 @@ pub enum TokenKindRef<'a> {
     NullLiteral,
     /// A template literal with its static text.
     TemplateLiteral(&'a str),
-    /// A regular expression literal.
-    RegExpLiteral,
+    /// A regular expression literal with its canonical `/pattern/flags` text.
+    RegExpLiteral(&'a str),
     /// An operator.
     Operator(OperatorType),
     /// A punctuation token.
@@ -96,7 +96,7 @@ impl TokenKind {
             Self::BooleanLiteral(value) => TokenKindRef::BooleanLiteral(*value),
             Self::NullLiteral => TokenKindRef::NullLiteral,
             Self::TemplateLiteral(text) => TokenKindRef::TemplateLiteral(text),
-            Self::RegExpLiteral => TokenKindRef::RegExpLiteral,
+            Self::RegExpLiteral(text) => TokenKindRef::RegExpLiteral(text),
             Self::Operator(operator) => TokenKindRef::Operator(*operator),
             Self::Punctuation(punctuation) => TokenKindRef::Punctuation(*punctuation),
             Self::Boundary(text) => TokenKindRef::Boundary(text),
@@ -116,7 +116,7 @@ impl TokenKindRef<'_> {
             Self::BooleanLiteral(value) => TokenKind::BooleanLiteral(value),
             Self::NullLiteral => TokenKind::NullLiteral,
             Self::TemplateLiteral(text) => TokenKind::TemplateLiteral(text.to_owned()),
-            Self::RegExpLiteral => TokenKind::RegExpLiteral,
+            Self::RegExpLiteral(text) => TokenKind::RegExpLiteral(text.to_owned()),
             Self::Operator(operator) => TokenKind::Operator(operator),
             Self::Punctuation(punctuation) => TokenKind::Punctuation(punctuation),
             Self::Boundary(text) => TokenKind::Boundary(text.to_owned()),
@@ -175,7 +175,7 @@ impl TokenStream {
             TokenKindRef::TemplateLiteral(text) => {
                 PackedKind::TemplateLiteral(self.push_text(text))
             }
-            TokenKindRef::RegExpLiteral => PackedKind::RegExpLiteral,
+            TokenKindRef::RegExpLiteral(text) => PackedKind::RegExpLiteral(self.push_text(text)),
             TokenKindRef::Operator(operator) => PackedKind::Operator(operator),
             TokenKindRef::Punctuation(punctuation) => PackedKind::Punctuation(punctuation),
             TokenKindRef::Boundary(text) => PackedKind::Boundary(self.push_text(text)),
@@ -236,7 +236,7 @@ impl TokenStream {
             PackedKind::BooleanLiteral(value) => TokenKindRef::BooleanLiteral(value),
             PackedKind::NullLiteral => TokenKindRef::NullLiteral,
             PackedKind::TemplateLiteral(text) => TokenKindRef::TemplateLiteral(self.text(text)),
-            PackedKind::RegExpLiteral => TokenKindRef::RegExpLiteral,
+            PackedKind::RegExpLiteral(text) => TokenKindRef::RegExpLiteral(self.text(text)),
             PackedKind::Operator(operator) => TokenKindRef::Operator(operator),
             PackedKind::Punctuation(punctuation) => TokenKindRef::Punctuation(punctuation),
             PackedKind::Boundary(text) => TokenKindRef::Boundary(self.text(text)),
@@ -292,6 +292,7 @@ impl TokenStream {
                 | PackedKind::StringLiteral(index)
                 | PackedKind::NumericLiteral(index)
                 | PackedKind::TemplateLiteral(index)
+                | PackedKind::RegExpLiteral(index)
                 | PackedKind::Boundary(index) => (index as usize) < text_count,
                 _ => true,
             })
@@ -364,7 +365,7 @@ mod tests {
             token(TokenKind::TemplateLiteral("a${}b".to_owned()), 14),
             token(TokenKind::BooleanLiteral(true), 16),
             token(TokenKind::NullLiteral, 18),
-            token(TokenKind::RegExpLiteral, 20),
+            token(TokenKind::RegExpLiteral("/a+/gi".to_owned()), 20),
             token(TokenKind::Punctuation(PunctuationType::Semicolon), 22),
         ]
     }
@@ -418,6 +419,17 @@ mod tests {
         bad_kinds[2] = PackedKind::Identifier(u32::MAX);
         assert_eq!(
             TokenStream::from_parts(&bad_kinds, spans(), text.to_owned(), text_ends.to_vec()),
+            None
+        );
+        let mut bad_regex_kinds = kinds.clone();
+        bad_regex_kinds[9] = PackedKind::RegExpLiteral(u32::MAX);
+        assert_eq!(
+            TokenStream::from_parts(
+                &bad_regex_kinds,
+                spans(),
+                text.to_owned(),
+                text_ends.to_vec()
+            ),
             None
         );
         // "é" is two bytes, so an end inside it is not a char boundary.

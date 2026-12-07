@@ -102,8 +102,8 @@ fn tokenize_regex_literal() {
     let tokens = tokenize("const re = /foo[a-z]+/gi;");
     let has_regex = tokens
         .iter()
-        .any(|t| matches!(t.kind, TokenKind::RegExpLiteral));
-    assert!(has_regex, "Should contain regex literal token");
+        .any(|t| matches!(&t.kind, TokenKind::RegExpLiteral(s) if s == "/foo[a-z]+/gi"));
+    assert!(has_regex, "Should contain regex literal pattern and flags");
 }
 
 #[test]
@@ -206,11 +206,23 @@ fn tokenize_template_literal_with_multiple_expressions() {
 }
 
 #[test]
+fn tokenize_regex_with_flags() {
+    let tokens = tokenize("const re = /^[a-z]+$/mig;");
+    let has_regex = tokens
+        .iter()
+        .any(|t| matches!(&t.kind, TokenKind::RegExpLiteral(s) if s == "/^[a-z]+$/gim"));
+    assert!(
+        has_regex,
+        "Should canonicalize regex flags in alphabetical order"
+    );
+}
+
+#[test]
 fn tokenize_regex_in_condition() {
     let tokens = tokenize("if (/test/.test(str)) { console.log(str); }");
     let has_regex = tokens
         .iter()
-        .any(|t| matches!(t.kind, TokenKind::RegExpLiteral));
+        .any(|t| matches!(&t.kind, TokenKind::RegExpLiteral(s) if s == "/test/"));
     let has_if = tokens
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::If)));
