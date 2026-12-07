@@ -132,3 +132,38 @@ fn bang_inside_a_comment_line_does_not_start_a_marker() {
         );
     }
 }
+
+#[test]
+fn multi_line_preserved_marker_with_crlf_line_ends() {
+    let source =
+        "/*!\r\n * fallow-ignore-next-line unused-export\r\n */\r\nexport const foo = 1;\r\n";
+    for parsed in both(source) {
+        assert_eq!(
+            targets(&parsed),
+            vec![(2, 4, Some(IssueKind::UnusedExport))]
+        );
+    }
+}
+
+#[test]
+fn second_bang_after_opener_is_not_stripped() {
+    let source = "/*!! fallow-ignore-next-line unused-export */\nexport const foo = 1;\n";
+    for parsed in both(source) {
+        assert!(parsed.suppressions.is_empty());
+    }
+}
+
+#[test]
+fn preserved_threshold_override_marker() {
+    let source = "/*! fallow-override-threshold-next-line maxCognitive=40 -- legacy parser */\nfunction parse() {}\n";
+    for parsed in both(source) {
+        assert!(parsed.inline_thresholds.problems.is_empty());
+        let lines: Vec<_> = parsed
+            .inline_thresholds
+            .entries
+            .iter()
+            .map(|entry| (entry.comment_line, entry.line, entry.max_cognitive))
+            .collect();
+        assert_eq!(lines, vec![(1, 2, Some(40))]);
+    }
+}
