@@ -71,6 +71,34 @@ fn guide_scaffolds_agents_md_and_claude_import_then_stays_stable() {
 }
 
 #[test]
+fn managed_agents_block_includes_pre_edit_orientation_and_complexity_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents_path = dir.path().join("AGENTS.md");
+    std::fs::write(&agents_path, "# Project agents\n").unwrap();
+    let install = ctx(dir.path(), Mode::Install);
+    let steps = guide::install(&install, &[Harness::Codex]);
+    assert!(
+        steps.iter().all(|s| s.status == StepStatus::Written),
+        "{steps:?}"
+    );
+    let agents = std::fs::read_to_string(&agents_path).unwrap();
+    for required in [
+        "`fallow guard <files>`",
+        "`fallow trace <file>:<symbol>`",
+        "`fallow trace --path <from> <to>`",
+        "`fallow dead-code --type-aware --symbol-impact <file>:<export>`",
+        "end-of-change check",
+        "single-use helpers",
+        "`cleared_complexity.functions[].expanded_cognitive`",
+    ] {
+        assert!(
+            agents.contains(required),
+            "managed AGENTS.md block missing: {required}"
+        );
+    }
+}
+
+#[test]
 fn guide_uninstall_deletes_authored_files_but_keeps_edited_ones() {
     let dir = tempfile::tempdir().unwrap();
     let install = ctx(dir.path(), Mode::Install);

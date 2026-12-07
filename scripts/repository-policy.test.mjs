@@ -1099,3 +1099,36 @@ test("fallow skill routes feedback requests to fallow feedback", () => {
     assert.ok(rule.includes(required), `feedback rule 18 is missing: ${required}`);
   }
 });
+
+test("fallow skill includes pre-edit graph orientation and anti-split-gaming rules", () => {
+  const skill = readFileSync("npm/fallow/skills/fallow/SKILL.md", "utf8");
+  const orientationRule =
+    skill.match(
+      /^19\. \*\*Check coupling and boundaries before you edit shared modules\*\*.*$/mu,
+    )?.[0] ?? "";
+  for (const required of [
+    "`fallow guard <files>`",
+    "`fallow trace <file>:<symbol>`",
+    "`fallow trace --path <from> <to>`",
+    "`fallow dead-code --type-aware --symbol-impact <file>:<export>`",
+    "`fallow audit`",
+    "end-of-change check",
+  ]) {
+    assert.ok(
+      orientationRule.includes(required),
+      `pre-edit orientation rule 19 is missing: ${required}`,
+    );
+  }
+
+  const complexityRule =
+    skill.match(/^20\. \*\*Simplify control flow to resolve complexity findings\*\*.*$/mu)?.[0] ??
+    "";
+  for (const required of [
+    "`fallow audit`",
+    "`fallow health`",
+    "single-use helpers",
+    "`cleared_complexity.functions[].expanded_cognitive`",
+  ]) {
+    assert.ok(complexityRule.includes(required), `complexity rule 20 is missing: ${required}`);
+  }
+});
