@@ -26,6 +26,9 @@
 # INPUT_BASELINE, INPUT_SAVE_BASELINE, INPUT_ARGS, INPUT_CONFIG, PR_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO,
 # GH_TOKEN, GITHUB_WORKSPACE.
 
+# shellcheck source=workflow-command.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/workflow-command.sh"
+
 # Replay a captured stderr file into the step log as ::debug:: lines, then
 # remove the file. A discarded stderr is why a degraded change scope, a
 # truncated envelope or a failed capability probe reaches the log with no
@@ -36,7 +39,7 @@ replay_stderr_as_debug() {
   local file=$1 label=$2
   if [ -s "$file" ]; then
     while IFS= read -r line; do
-      echo "::debug::${label}: ${line}" >&2
+      echo "::debug::${label}: $(escape_command_data "$line")" >&2
     done < "$file"
   fi
   rm -f "$file"

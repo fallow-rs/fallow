@@ -144,16 +144,12 @@ render_with_fallow() {
   # Surface fallow's structured-error envelope before the shape check, so the
   # actual CLI message lands in the workflow log instead of a generic warning.
   if jq -e '.error == true' "$output" > /dev/null 2>&1; then
-    echo "::warning::fallow render failed: $(jq -r '.message // "unknown error"' "$output")"
+    echo "::warning::fallow render failed: $(escape_command_data "$(jq -r '.message // "unknown error"' "$output")")"
     return 1
   fi
   if [ "$render_status" -ne 0 ]; then
     echo "::warning::fallow render failed (exit ${render_status})"
-    if [ -s "$render_stderr" ]; then
-      while IFS= read -r line || [ -n "$line" ]; do
-        printf 'fallow: %s\n' "$line"
-      done < "$render_stderr"
-    fi
+    replay_without_commands "$render_stderr"
     return 1
   fi
   return 0
