@@ -287,6 +287,14 @@ test("without --min-checks, a pull request set passes only after it stays unchan
   assert.equal(script.reads(), 2 + COMMIT_SETTLE_MS / INTERVAL_MS + 1);
 });
 
+test("a failed run that settles below the count still fails", async () => {
+  const script = scripted([{ ok: true, checks: [check("CI", "fail")] }]);
+
+  const result = await wait(script, { minChecks: 3, settleMs: 2 * INTERVAL_MS });
+
+  assert.equal(result.status, "fail");
+});
+
 test("a pull request that conflicts with its base stops the wait with exit code 3", async () => {
   const script = scripted([{ ok: true, checks: [check("lint", "pass")] }]);
   const states = mergeableStates(["UNKNOWN", null, "CONFLICTING"]);
@@ -318,6 +326,16 @@ test("a workflow run that waits for maintainer approval stops the wait with exit
   assert.equal(code, 5);
   assert.match(lines[0], /^PR 7: 1 workflow run waits for maintainer approval/u);
   assert.match(lines[1], /APPROVAL: CI workflow \(300\) https:\/\/example\.invalid\//u);
+});
+
+test("a failed check wins over a run that waits for approval", async () => {
+  const script = scripted([
+    { ok: true, checks: [check("lint", "fail"), check("CI workflow (300)", "approval")] },
+  ]);
+
+  const result = await wait(script);
+
+  assert.equal(result.status, "fail");
 });
 
 test("complete checks win over a conflict", async () => {
@@ -1218,6 +1236,33 @@ test(
   },
 );
 
+test("required pending and missing selected checks cannot pass by omission", fakeGhOptions, () => {
+  for (const requiredCheck of [[], [checkRun("Commit messages", "QUEUED", null)]]) {
+    const result = runWithFakeGh(
+      {
+        selected: [check("CI", "pass"), check("Commit messages", "pass")],
+        rollups: [
+          { statusCheckRollup: [checkRun("CI", "COMPLETED", "SUCCESS"), ...requiredCheck] },
+          {
+            statusCheckRollup: [
+              checkRun("CI", "COMPLETED", "SUCCESS"),
+              checkRun("Commit messages", "COMPLETED", "SUCCESS"),
+            ],
+          },
+        ],
+      },
+      ["--required"],
+    );
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(
+      rollupReads(result.calls).length,
+      2,
+      "every selected required check must complete",
+    );
+  }
+});
+
 test(
   "--required falls back to all checks when the repository has no required checks",
   fakeGhOptions,
@@ -1512,6 +1557,22 @@ test("a check that fails on the pull request and on main exits with code 4", fak
   assert.equal(result.status, 4, result.stdout + result.stderr);
   assert.match(result.stdout, /each failed check also fails on main/u);
   assert.match(result.stdout, /FAIL \(also on main eeeeeeeeeeee\): Cargo Deny/u);
+});
+
+test("a cancelled check next to a shared failure keeps exit code 1", fakeGhOptions, () => {
+  const result = runWithFakeGh({
+    ...prChecks(
+      checkRun("Cargo Deny", "COMPLETED", "FAILURE"),
+      checkRun("Tests", "COMPLETED", "CANCELLED"),
+    ),
+    runs: mainChecks({
+      [mainCheckEndpoint(NEWEST_MAIN, "Cargo Deny")]: mainRun("Cargo Deny", "completed", "failure"),
+    }),
+  });
+
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /FAIL \(also on main dddddddddddd\): Cargo Deny/u);
+  assert.match(result.stdout, /^ {2}CANCEL: Tests/mu);
 });
 
 const MERGE = "a".repeat(40);

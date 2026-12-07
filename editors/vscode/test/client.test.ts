@@ -282,6 +282,11 @@ describe("createInitializationOptions", () => {
     expect(createInitializationOptions("3.9.2").typeAware).toEqual(mockTypeAwareSettings);
   });
 
+  it("forwards the remote config trust opt-in to fallow-lsp", () => {
+    mockAllowRemoteExtends = true;
+    expect(createInitializationOptions().allowRemoteExtends).toBe(true);
+  });
+
   it("forwards the production override so the LSP matches the sidebar (#1055)", () => {
     mockProductionOverride = true;
     expect(createInitializationOptions().production).toBe(true);

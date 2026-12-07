@@ -73,13 +73,21 @@ enum Decision {
     Nothing,
 }
 
+fn try_start_attempt(route: ConfirmRoute, opted_out: bool, started: &AtomicBool) -> bool {
+    if route != ConfirmRoute::Request || opted_out {
+        return false;
+    }
+    !started.swap(true, Ordering::SeqCst)
+}
+
 /// Start the consent attempt of this process after a completed tool call,
 /// when the client can show the form. Returns at once.
 pub fn offer_after_call(binary: &str, peer: Peer<RoleServer>, route: ConfirmRoute) {
-    if route != ConfirmRoute::Request
-        || fallow_types::telemetry_opt_out::telemetry_opted_out()
-        || STARTED.swap(true, Ordering::SeqCst)
-    {
+    if !try_start_attempt(
+        route,
+        fallow_types::telemetry_opt_out::telemetry_opted_out(),
+        &STARTED,
+    ) {
         return;
     }
     let binary = binary.to_owned();
@@ -168,11 +176,17 @@ fn decision_from(result: &ElicitResult) -> Decision {
     }
 }
 
+const fn telemetry_command(decision: Decision) -> Option<&'static str> {
+    match decision {
+        Decision::Share => Some("enable"),
+        Decision::KeepOff => Some("disable"),
+        Decision::Nothing => None,
+    }
+}
+
 async fn apply(binary: &str, decision: Decision) {
-    let command = match decision {
-        Decision::Share => "enable",
-        Decision::KeepOff => "disable",
-        Decision::Nothing => return,
+    let Some(command) = telemetry_command(decision) else {
+        return;
     };
     if run_telemetry(binary, &[command]).await.is_some() {
         call_telemetry::forget_state().await;
@@ -253,6 +267,34 @@ mod tests {
         assert_eq!(schema["required"], serde_json::json!([SHARE_FIELD]));
         assert_eq!(schema["properties"][SHARE_FIELD]["type"], "boolean");
         assert_eq!(schema["properties"][SHARE_FIELD]["default"], false);
+    }
+
+    #[test]
+    fn telemetry_command_maps_each_decision_to_its_cli_subcommand() {
+        assert_eq!(telemetry_command(Decision::Share), Some("enable"));
+        assert_eq!(telemetry_command(Decision::KeepOff), Some("disable"));
+        assert_eq!(telemetry_command(Decision::Nothing), None);
+    }
+
+    #[test]
+    fn consent_attempt_requires_request_route_opt_in_and_runs_once() {
+        let started = AtomicBool::new(false);
+        assert!(!try_start_attempt(
+            ConfirmRoute::Unconfirmed,
+            false,
+            &started
+        ));
+        assert!(!try_start_attempt(
+            ConfirmRoute::InputRequired,
+            false,
+            &started
+        ));
+        assert!(!try_start_attempt(ConfirmRoute::Request, true, &started));
+        assert!(!started.load(Ordering::SeqCst));
+
+        assert!(try_start_attempt(ConfirmRoute::Request, false, &started));
+        assert!(started.load(Ordering::SeqCst));
+        assert!(!try_start_attempt(ConfirmRoute::Request, false, &started));
     }
 
     #[test]

@@ -18,7 +18,8 @@ description: Diagnose and fix a Fallow false positive or false negative through 
    test evidence in `docs/development/quality-gates.md`). After 3 failed
    fixes, stop and write down the premise that they share. Question that
    premise before a fourth fix.
-6. Add a regression test that fails without the fix.
+6. Prove the fix with a test that fails without it. Commit that test only when
+   it clears the keep bar in `docs/development/quality-gates.md`.
 7. Run the fixed binary on a real consumer project with a cleared `.fallow/`
    cache and compare old versus new output. A debug build
    (`cargo build -p fallow-cli`) is enough for this comparison. A release

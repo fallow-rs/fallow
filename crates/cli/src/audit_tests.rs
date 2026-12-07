@@ -1837,6 +1837,25 @@ fn root_removal_reclaims_legacy_sha_siblings_without_touching_unrelated_root() {
     cleanup_reusable_worktree(&unrelated_repo, &unrelated);
 }
 
+#[test]
+fn reusable_worktree_lock_excludes_concurrent_acquires() {
+    let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+    let reusable = tmp.path().join("fallow-audit-base-cache-deadbeef-0000");
+    let lock_path = reusable_worktree_lock_path(&reusable);
+
+    let first = ReusableWorktreeLock::try_acquire(&reusable, "test")
+        .expect("first acquire on a fresh path should succeed");
+    assert!(
+        ReusableWorktreeLock::try_acquire(&reusable, "test").is_none(),
+        "second acquire must fail while the first is held",
+    );
+    drop(first);
+    assert!(
+        lock_path.exists(),
+        "lock file must persist after drop (only the kernel lock is released)",
+    );
+}
+
 /// A cache hit whose `.git` stub was lost out-of-band must be repaired, so
 /// gitignore parity holds on the next base pass.
 #[test]
