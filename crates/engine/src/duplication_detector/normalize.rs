@@ -92,7 +92,12 @@ fn hash_token_resolved(
                 hash_namespaced(namespace, &buf)
             }
         }
-        TokenKindRef::RegExpLiteral => hash_namespaced(namespace, &[7]),
+        TokenKindRef::RegExpLiteral(val) => {
+            let mut buf = Vec::with_capacity(1 + val.len());
+            buf.push(7);
+            buf.extend_from_slice(val.as_bytes());
+            hash_namespaced(namespace, &buf)
+        }
         TokenKindRef::Operator(op) => hash_namespaced(namespace, &[8, op as u8]),
         TokenKindRef::Punctuation(p) => hash_namespaced(namespace, &[9, p as u8]),
         TokenKindRef::Boundary(name) => {
@@ -242,6 +247,36 @@ mod tests {
     }
 
     #[test]
+    fn regexp_literal_hashes_pattern_and_flags_across_all_modes() {
+        let tokens = vec![
+            make_token(TokenKind::RegExpLiteral("/foo/g".to_string())),
+            make_token(TokenKind::RegExpLiteral("/bar/g".to_string())),
+            make_token(TokenKind::RegExpLiteral("/foo/i".to_string())),
+            make_token(TokenKind::RegExpLiteral("/foo/g".to_string())),
+        ];
+        for mode in [
+            DetectionMode::Strict,
+            DetectionMode::Mild,
+            DetectionMode::Weak,
+            DetectionMode::Semantic,
+        ] {
+            let hashed = normalize_and_hash(&stream(&tokens), mode);
+            assert_ne!(
+                hashed[0].hash, hashed[1].hash,
+                "mode {mode:?} must distinguish regex patterns"
+            );
+            assert_ne!(
+                hashed[0].hash, hashed[2].hash,
+                "mode {mode:?} must distinguish regex flags"
+            );
+            assert_eq!(
+                hashed[0].hash, hashed[3].hash,
+                "mode {mode:?} must produce stable hash for equal regexes"
+            );
+        }
+    }
+
+    #[test]
     fn mild_mode_equivalent_to_strict() {
         let id_tokens = vec![
             make_token(TokenKind::Identifier("foo".to_string())),
@@ -292,7 +327,7 @@ mod tests {
             make_token(TokenKind::BooleanLiteral(true)),
             make_token(TokenKind::NullLiteral),
             make_token(TokenKind::TemplateLiteral(String::new())),
-            make_token(TokenKind::RegExpLiteral),
+            make_token(TokenKind::RegExpLiteral("/x/".to_string())),
             make_token(TokenKind::Operator(OperatorType::Add)),
             make_token(TokenKind::Punctuation(PunctuationType::OpenParen)),
         ];
@@ -422,7 +457,7 @@ mod tests {
                 any::<bool>().prop_map(TokenKind::BooleanLiteral),
                 Just(TokenKind::NullLiteral),
                 Just(TokenKind::TemplateLiteral(String::new())),
-                Just(TokenKind::RegExpLiteral),
+                "/[a-z]{1,10}/[gim]{0,3}".prop_map(TokenKind::RegExpLiteral),
                 Just(TokenKind::Operator(OperatorType::Add)),
                 Just(TokenKind::Operator(OperatorType::Assign)),
                 Just(TokenKind::Punctuation(PunctuationType::OpenParen)),
