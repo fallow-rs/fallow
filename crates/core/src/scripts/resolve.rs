@@ -355,10 +355,17 @@ fn load_catalog_data(
     if !has_catalog_reference(manifests) {
         return None;
     }
-    if let Ok(source) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+    // Both reads refuse a link out of the root and a file that is not a
+    // regular file, so a named pipe cannot block the run.
+    if let Some(source) = fallow_config::read_pnpm_workspace(root) {
         return fallow_config::parse_pnpm_catalog_data(&source).ok();
     }
-    let source = std::fs::read_to_string(root.join("package.json")).ok()?;
+    let source = fallow_types::read_guard::read_to_string_inside(
+        root,
+        Path::new("package.json"),
+        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     let data = fallow_config::parse_package_json_catalog_data(&source);
     (!data.catalogs.is_empty()).then_some(data)
 }
@@ -781,6 +788,41 @@ mod tests {
         .unwrap();
         let pkg = workspace_package(r#"{"devDependencies": {"vite-next": "^7.0.0"}}"#);
         assert!(load_catalog_data(root.path(), &[&pkg]).is_none());
+    }
+
+    /// A catalog file that links out of the project is not read.
+    #[cfg(unix)]
+    #[test]
+    fn catalog_file_that_links_out_of_the_project_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let outside = dir.path().join("outside.yaml");
+        std::fs::write(&outside, "catalog:\n  vite-next: npm:vite@^7.0.0\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("pnpm-workspace.yaml")).unwrap();
+        let pkg = workspace_package(r#"{"devDependencies": {"vite-next": "catalog:"}}"#);
+        assert!(load_catalog_data(&root, &[&pkg]).is_none());
+    }
+
+    /// A named pipe in place of the catalog file does not block the run.
+    #[cfg(unix)]
+    #[test]
+    fn catalog_file_that_is_a_named_pipe_is_not_read() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join("pnpm-workspace.yaml");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let root_path = root.path().to_path_buf();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pkg = workspace_package(r#"{"devDependencies": {"vite-next": "catalog:"}}"#);
+            let _ = send.send(load_catalog_data(&root_path, &[&pkg]).is_none());
+        });
+        let not_read = receive.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(not_read, Ok(true));
     }
 
     #[test]
