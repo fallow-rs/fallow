@@ -1,6 +1,6 @@
 # fallow
 
-Codebase intelligence for TypeScript and JavaScript.
+Keep TypeScript and JavaScript codebases clean without reading every line. Catches dead code, duplication, architecture rule violations, import cycles, complexity hotspots, styling drift, and weak tests.
 
 This crate installs fallow for TypeScript and JavaScript. To analyze a Rust
 workspace, install [`cargo-fallow`](https://crates.io/crates/cargo-fallow) and

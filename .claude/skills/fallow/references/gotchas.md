@@ -226,7 +226,7 @@ Each detection mode normalizes different syntax. Choose the mode that fits the c
 ```bash
 # strict: exact token match only
 fallow dupes --format json --quiet --mode strict
-# Catches: copy-pasted code with zero changes
+# Catches: identical duplicated code with zero changes
 
 # mild (default): syntax normalized
 fallow dupes --format json --quiet --mode mild

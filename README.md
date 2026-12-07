@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <strong>Codebase intelligence for TypeScript and JavaScript.</strong><br>
-  Health, complexity, duplication, architecture, styling, and unused code, from one graph of your repository.<br>
-  One Rust binary. It needs no TypeScript compiler and no configuration to start.
+  <strong>Keep TypeScript and JavaScript codebases clean without reading every line.</strong><br>
+  One command catches dead code, duplication, architecture rule violations, import cycles, complexity hotspots, styling drift, and tests that miss bugs.<br>
+  Gates pull requests on new problems only, enforces boundaries before and after edits, and feeds exact fixes to coding agents.
 </p>
 
 <p align="center">
@@ -67,9 +67,7 @@ Audit scope: 73 changed files vs HEAD~15
 
 <sub>Illustrative output for a fictional project. The gate fails (exit code 1) on findings in changed files. Findings that existed before the change are excluded.</sub>
 
-fallow builds a repository graph of modules, exports, dependencies, functions, and styling tokens. Its analyses use that graph to find complexity, architecture drift, duplication, unused code, and risks in a pull request.
-
-fallow runs in four places. All four read the same config file and use the same analysis engine.
+fallow runs in four places with the same config and the same findings:
 
 | Where | Start with |
 |---|---|
@@ -78,41 +76,30 @@ fallow runs in four places. All four read the same config file and use the same 
 | [Your editor](#editors-and-integrations) | The VS Code extension or `fallow-lsp` |
 | [Coding agents](#with-coding-agents) | `npx fallow agent install` |
 
-## What fallow finds
+## What you get
 
-| Question | Analysis | Command |
+| Result | Command | Details |
 |---|---|---|
-| Is this change safe to merge? | [Changed-file gate](https://fallow.tools/docs/cli/audit/) over complexity, duplication, unused code, and styling drift, with a pass, warn, or fail result | `fallow audit` |
-| Where is the code hard to change? | [Complexity hotspots, a 0 to 100 health score, and refactoring targets](https://fallow.tools/docs/explanations/health/), with git churn and ownership | `fallow health` |
-| Does the architecture hold? | [Boundary violations](https://fallow.tools/docs/analysis/boundaries/) with `bulletproof`, `layered`, `hexagonal`, `feature-sliced`, and `deep-modules` presets, and circular dependencies | `fallow architecture`, `fallow guard` |
-| What is copied? | [Code duplication](https://fallow.tools/docs/analysis/duplication/) in JS, TS, CSS, and Vue, Svelte, and Astro components | `fallow dupes` |
-| Does the UI follow the design system? | [Styling drift](https://fallow.tools/docs/analysis/css-analysis/) in CSS and CSS-in-JS | `fallow health --css` |
-| What does nothing use? | [Unused files, exports, types, class and enum members, and dependencies](https://fallow.tools/docs/analysis/dead-code/), with an [auto-fix](https://fallow.tools/docs/analysis/auto-fix/) and a dry-run preview | `fallow dead-code`, `fallow fix` |
-| Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md): small changes in the source that no test detects (opt-in, runs the project tests) | `fallow mutation` |
-| Which code paths are risky? | Security candidates, ranked by reachability from entry points (opt-in) | `fallow security` |
-| Which functions do the same job? | Functions with the same intent and different syntax (opt-in, uses a local model that you download once) | `fallow similar-code` |
-| Where are the feature flags? | Feature-flag patterns across the codebase | `fallow flags` |
+| Gate pull requests on new issues only | `fallow audit` | Checks changed files for new dead code, duplication, complexity, and styling drift, with a pass, warn, or fail result |
+| Delete unused code safely | `fallow dead-code`, `fallow fix` | Finds unused files, exports, types, class and enum members, and dependencies, with dry-run auto-fix |
+| Stop duplication | `fallow dupes`, `fallow similar-code` | Finds duplicated blocks across JS, TS, CSS, Vue, Svelte, and Astro, plus opt-in detection of functions with the same intent |
+| Enforce architecture rules before and after edits | `fallow guard`, `fallow architecture` | Shows which boundary and policy rules apply before editing (`guard`), then checks import cycles, custom boundaries, presets (`bulletproof`, `layered`, `hexagonal`, `feature-sliced`, `deep-modules`), and rule packs (`architecture`) |
+| Keep code easy to change | `fallow health` | Flags complexity hotspots, high-churn files, refactoring targets, and a 0 to 100 health score |
+| Keep styling consistent | `fallow health --css` | Flags off-system values and styling drift in CSS and CSS-in-JS |
+| Find changes your tests miss | `fallow mutation` | Mutates source code and runs your test suite to expose untested behavior (opt-in) |
+| Audit risk, flags, and structure | `fallow security`, `fallow flags`, `fallow viz` | Ranks reachable security candidates (opt-in), lists feature flags, and opens an interactive HTML project map |
 
-`npx fallow viz` opens an interactive HTML map of the project with lenses for health, duplication, architecture, and unused code.
+Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
 
-Add `--type-aware` for exact TypeScript symbol identity across aliases, re-exports, and packages. This optional pass removes false positives from interfaces and base classes ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install` or release-archive binary gets the type-aware companion with `fallow type-aware setup`. [Runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) from production is an optional add-on that fallow merges into health and audit reports.
+Run `fallow schema` for the machine-readable list of commands, flags, output formats, and exit codes, or browse the [CLI reference](https://fallow.tools/docs/cli/global-flags/).
 
-The [CLI reference](https://fallow.tools/docs/cli/global-flags/) lists every command. `fallow schema` prints all commands, flags, output formats, and exit codes as JSON.
+## Why it works in real repos
 
-## Why teams can depend on fallow
-
-fallow keeps these properties from release to release:
-
-- The same input gives the same output, with a stable fingerprint for each finding. There is no AI inside the analyzer. Only the opt-in `similar-code` command uses a pinned local model.
-- `fallow audit` fails only on findings that a change introduces. Existing findings do not fail the check.
-- It is fast on large codebases. fallow finds the unused code in the next.js monorepo (20,558 files) in 2.95s. Measured on fallow 2.100.0. [BENCHMARKS.md](BENCHMARKS.md) has the method and all results, and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow) tracks performance on each change.
-- fallow reads npm, yarn, and pnpm workspaces, and `--workspace <name>` scopes a run to one package.
-- Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) find entry points and framework conventions, so the first run needs no config.
-- Each command has a typed JSON output, documented exit codes, and a published [output schema](docs/output-schema.json).
-- Analysis runs on your machine or CI runner. Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
-- The project has a public issue tracker, a public [roadmap](ROADMAP.md), and a [security policy](SECURITY.md).
-
-The analyzer is written in Rust and uses [Oxc](https://oxc.rs) for syntactic analysis. Static analysis needs no TypeScript compiler and no Node.js runtime.
+- **Finishes in seconds on large monorepos.** Scans the 20,558-file Next.js monorepo in 2.95s. Measured on fallow 2.100.0; see [BENCHMARKS.md](BENCHMARKS.md) and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow). Needs no `tsc` pass and no Node.js runtime for static checks.
+- **Zero config for real stacks.** Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) understand Next.js, Vite, Nuxt, Astro, SvelteKit, Angular, Vitest, and workspaces in npm, yarn, and pnpm out of the box (`--workspace <name>` scopes one package).
+- **Safe to add to legacy codebases on day one.** `fallow audit` fails only on problems introduced by the current branch. Full runs accept baseline files so older debt does not block merges.
+- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, and Cursor.
+- **Runs locally.** Nothing leaves your machine or CI runner. Static checks use no AI (only the opt-in `similar-code` command downloads a pinned local model). Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 
 ## In your terminal
 

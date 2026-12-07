@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/cli/"
 keywords.workspace = true
 categories.workspace = true
-description = "CLI for fallow, codebase intelligence for TypeScript and JavaScript"
+description = "CLI for fallow: keep TypeScript and JavaScript codebases clean with dead code, duplication, architecture rules, complexity, and PR gates"
 readme = "../../README.md"
 
 [[bin]]

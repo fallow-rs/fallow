@@ -1,4 +1,4 @@
-//! Parsing and extraction engine for fallow codebase intelligence.
+//! Parsing and extraction engine for fallow.
 //!
 //! This crate handles all file parsing: JS/TS via Oxc, Vue/Svelte SFC extraction,
 //! Astro frontmatter, MDX import/export extraction, CSS Module class name extraction,

@@ -1,7 +1,7 @@
 {
   "name": "@fallow-cli/fallow-node",
   "version": "3.54.0",
-  "description": "Native Node.js bindings for fallow, codebase intelligence for TypeScript and JavaScript: health, complexity, duplication, architecture, and unused code.",
+  "description": "Native Node.js bindings for fallow: dead code, duplication, architecture rules, import cycles, complexity hotspots, and health checks for TypeScript and JavaScript.",
   "main": "loader.js",
   "types": "index.d.ts",
   "exports": {

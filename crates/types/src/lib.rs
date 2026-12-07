@@ -1,4 +1,4 @@
-//! Shared types for fallow codebase intelligence.
+//! Shared types for fallow.
 //!
 //! This crate contains type definitions used across multiple fallow crates
 //! (core, CLI, LSP). It has no analysis logic, only data structures.

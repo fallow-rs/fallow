@@ -8,7 +8,7 @@ repository.workspace = true
 documentation = "https://fallow.tools/docs/"
 keywords.workspace = true
 categories.workspace = true
-description = "Shared types and serde paths for fallow codebase intelligence"
+description = "Shared types and serde paths for fallow"
 readme = "../../README.md"
 
 [dependencies]
