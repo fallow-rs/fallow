@@ -42,13 +42,13 @@ use crate::results::{
     DependencyOverrideSource, DeprecatedExportInUse, DevDependencyInProduction, DuplicateExport,
     DuplicateExportAlias, DuplicatePropShape, DynamicSegmentNameConflict, EmptyCatalogGroup,
     InvalidClientExport, MisconfiguredDependencyOverride, MisplacedDirective,
-    MixedClientServerBarrel, PackageCycle, PolicyViolation, PrivateTypeLeak, PropDrillingChain,
-    ReExportCycle, ReExportCycleKind, RouteCollision, TestOnlyDependency, ThinWrapper,
-    TypeOnlyDependency, UnlistedBinary, UnlistedDependency, UnproducedCatchTag, UnprovidedInject,
-    UnrenderedComponent, UnresolvedCatalogReference, UnresolvedImport, UnusedCatalogEntry,
-    UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp,
-    UnusedDependency, UnusedDependencyOverride, UnusedEffectLayer, UnusedExport, UnusedFile,
-    UnusedLoadDataKey, UnusedMember, UnusedServerAction, UnusedSvelteEvent, UnusedTaggedError,
+    MixedClientServerBarrel, PackageCycle, PrivateTypeLeak, PropDrillingChain, ReExportCycle,
+    ReExportCycleKind, RouteCollision, TestOnlyDependency, ThinWrapper, TypeOnlyDependency,
+    UnlistedBinary, UnlistedDependency, UnproducedCatchTag, UnprovidedInject, UnrenderedComponent,
+    UnresolvedCatalogReference, UnresolvedImport, UnusedCatalogEntry, UnusedComponentEmit,
+    UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp, UnusedDependency,
+    UnusedDependencyOverride, UnusedEffectLayer, UnusedExport, UnusedFile, UnusedLoadDataKey,
+    UnusedMember, UnusedServerAction, UnusedSvelteEvent, UnusedTaggedError,
 };
 use crate::semantic::{
     SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticCompleteness,
@@ -996,88 +996,9 @@ impl BoundaryCallViolationFinding {
     }
 }
 
-/// Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
-/// replacing the banned call, import, or effect, or suppressing it with a scoped
-/// `policy-violation:<pack>/<rule-id>` token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct PolicyViolationFinding {
-    /// The underlying rule-pack policy entry.
-    #[serde(flatten)]
-    pub violation: PolicyViolation,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-}
-
-impl PolicyViolationFinding {
-    /// Build the wrapper from a raw [`PolicyViolation`].
-    #[must_use]
-    pub fn with_actions(violation: PolicyViolation) -> Self {
-        let what = match violation.kind {
-            crate::results::PolicyRuleKind::BannedCall => "call",
-            crate::results::PolicyRuleKind::BannedImport => "import",
-            crate::results::PolicyRuleKind::BannedEffect => "effect",
-            crate::results::PolicyRuleKind::BannedExport => "export",
-            crate::results::PolicyRuleKind::GdpProofProducer => "proof producer",
-        };
-        let description = match &violation.message {
-            Some(message) => format!("Replace the `{}` {what}: {message}", violation.matched),
-            None => format!("Replace the `{}` {what}", violation.matched),
-        };
-        let suppress_token = format!("policy-violation:{}/{}", violation.pack, violation.rule_id);
-        let note = if violation.kind == crate::results::PolicyRuleKind::GdpProofProducer {
-            "This check resolves the gdp-ts factory through static imports and unambiguous re-exports. Move proof creation to an allowed module. It does not verify authorization logic or follow arbitrary wrappers.".to_owned()
-        } else {
-            format!(
-                "Rule `{}/{}` from the configured rule packs bans this {what}. The check is syntactic: it does not follow aliased or re-bound callees, and import matching uses the raw specifier",
-                violation.pack, violation.rule_id,
-            )
-        };
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::ResolvePolicyViolation,
-                auto_fixable: false,
-                description,
-                note: Some(note),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress this rule-pack rule with an inline comment above the line"
-                    .to_string(),
-                comment: format!("// fallow-ignore-next-line {suppress_token}"),
-                scope: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description:
-                    "Suppress this rule-pack rule with a file-level comment at the top of the file"
-                        .to_string(),
-                comment: format!("// fallow-ignore-file {suppress_token}"),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            violation,
-            actions,
-            introduced: None,
-        }
-    }
-}
+#[path = "output_policy.rs"]
+mod output_policy;
+pub use output_policy::PolicyViolationFinding;
 
 /// Wire-shape envelope for an [`UnusedExport`] finding consumed under the
 /// `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a

@@ -393,10 +393,10 @@ expression: redact_sarif_version(&json_str)
             {
               "id": "fallow/policy-violation",
               "shortDescription": {
-                "text": "Usage violates a configured rule-pack policy"
+                "text": "Usage violates a configured rule-pack or bannedDependencies policy"
               },
               "fullDescription": {
-                "text": "A call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates a configured rule pack (`rulePacks`). Call rules match call and `new` expressions against both written and import-resolved canonical callees, effect rules match calls only, and import rules match the raw specifier. GDP rules trace `@gdp-ts/core` proof producers through unambiguous re-exports and restrict which files may create proof factories (optionally by exact static proof kind). This check performs syntactic ownership analysis and does not guarantee runtime authorization. Follow the rule's message, move the producer into an allowed file, scope the rule with `files` or `exclude` globs, or adjust its severity."
+                "text": "A call, import, export, catalogue-derived effect, GDP proof producer, or banned dependency violates a configured rule pack (`rulePacks`) or top-level `bannedDependencies`. Banned dependencies check root and workspace `package.json` manifests (including `npm:` aliases) and source imports, re-exports, `require()`, literal `import()`, and `require.resolve()` calls, defaulting to `error` severity. Rule-pack call rules match call and `new` expressions against both written and import-resolved canonical callees, effect rules match calls only, and import rules match the raw specifier. Follow the rule's message, replace or remove the banned dependency, scope the rule with `files`, `exclude`, `workspaces`, `allowWorkspaces`, `zones`, or `sections`, or adjust its severity."
               },
               "helpUri": "https://fallow.tools/docs/rules/policy-violation/",
               "defaultConfiguration": {

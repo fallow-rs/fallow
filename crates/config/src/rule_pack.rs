@@ -347,7 +347,11 @@ pub fn validate_rule_pack_zones(
     zone_reference_errors(root, pack_paths, packs, &zone_names)
 }
 
-fn expanded_zone_names(mut boundaries: BoundaryConfig, root: &Path) -> Vec<String> {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "lib.rs glob-reexports rule_pack; pub(crate) keeps this helper crate-internal"
+)]
+pub(crate) fn expanded_zone_names(mut boundaries: BoundaryConfig, root: &Path) -> Vec<String> {
     crate::config::expand_boundary_preset(&mut boundaries, root);
     let _logical_groups = boundaries.expand_auto_discover(root);
     boundaries.zones.into_iter().map(|zone| zone.name).collect()
@@ -362,7 +366,11 @@ const MAX_ZONE_LIST_BYTES: usize = 512;
 
 /// The sorted names of the configured zones for an error message, with at
 /// most [`MAX_ZONE_LIST_BYTES`] of names and the count of the others.
-fn configured_zone_list(configured_zones: &FxHashSet<&str>) -> String {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "lib.rs glob-reexports rule_pack; pub(crate) keeps this helper crate-internal"
+)]
+pub(crate) fn configured_zone_list(configured_zones: &FxHashSet<&str>) -> String {
     if configured_zones.is_empty() {
         return "none".to_owned();
     }

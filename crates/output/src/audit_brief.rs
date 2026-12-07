@@ -7,10 +7,9 @@ use serde_json::Value;
 
 /// Wire version for the `fallow audit --brief --format json` envelope.
 ///
-/// Version 14 tracks the embedded health contract: the runtime coverage summary fields
-/// `functions_tracked`, `functions_unhit` and `coverage_percent` are nullable
-/// (null for a positive-only capture), and `capture_policy` is new.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 14;
+/// Version 15 tracks the embedded dead-code contract: `PolicyRuleKind` adds
+/// `"banned-dependency"` for top-level `bannedDependencies` rules.
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 15;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].

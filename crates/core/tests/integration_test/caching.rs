@@ -226,6 +226,7 @@ fn cache_roundtrip() {
         type_package_references: Box::default(),
         bin_path_references: Box::default(),
         package_resolve_sites: Box::default(),
+        package_resolve_specifiers: Box::default(),
         member_accesses: vec![],
         semantic_facts: None,
         whole_object_uses: Box::default(),

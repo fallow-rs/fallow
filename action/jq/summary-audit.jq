@@ -50,7 +50,7 @@ def dead_code_rows:
    [ (.dead_code.boundary_violations // [])[] | {kind:"Boundary violation", location:("`\(.from_path | rel_path):\(.line)`"), item:("\(.from_zone | code_cell) -> \(.to_zone | code_cell)"), introduced:.introduced} ] +
    [ (.dead_code.boundary_coverage_violations // [])[] | {kind:"Boundary coverage", location:("`\(.path | rel_path):\(.line)`"), item:"no matching zone", introduced:.introduced} ] +
    [ (.dead_code.boundary_call_violations // [])[] | {kind:"Boundary call", location:("`\(.path | rel_path):\(.line)`"), item:("`\(.callee)` in \(.zone | code_cell)"), introduced:.introduced} ] +
-   [ (.dead_code.policy_violations // [])[] | {kind:"Policy violation", location:("`\(.path | rel_path):\(.line)`"), item:("`\(.matched)` banned by \("\(.pack)/\(.rule_id)" | code_cell)"), introduced:.introduced} ] +
+   [ (.dead_code.policy_violations // [])[] | {kind:"Policy violation", location:("`\(.path | rel_path):\(.line)`"), item:("\(.matched | code_cell) banned by \("\(.pack)/\(.rule_id)" | code_cell)"), introduced:.introduced} ] +
    [ (.dead_code.invalid_client_exports // [])[] | {kind:"Invalid client export", location:("`\(.path | rel_path):\(.line)`"), item:("`\(.export_name)` in `\"\(.directive)\"`"), introduced:.introduced} ] +
    [ (.dead_code.mixed_client_server_barrels // [])[] | {kind:"Mixed client/server barrel", location:("`\(.path | rel_path):\(.line)`"), item:("`\(.client_origin)` + `\(.server_origin)`"), introduced:.introduced} ] +
    [ (.dead_code.misplaced_directives // [])[] | {kind:"Misplaced directive", location:("`\(.path | rel_path):\(.line)`"), item:("`\"\(.directive)\"`"), introduced:.introduced} ] +

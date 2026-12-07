@@ -120,9 +120,13 @@ fn emit_human_file(file: &GuardFileReport) {
     if file.policy_rules.is_empty() {
         outln!("  policy rules: none");
     } else {
+        let is_manifest = std::path::Path::new(&file.path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some("package.json");
         outln!("  policy rules:");
         for rule in &file.policy_rules {
-            emit_policy_rule(rule);
+            emit_policy_rule(rule, is_manifest);
         }
     }
 
@@ -160,7 +164,7 @@ fn list_or_none(items: &[String]) -> String {
     }
 }
 
-fn emit_policy_rule(rule: &GuardPolicyRule) {
+fn emit_policy_rule(rule: &GuardPolicyRule, is_manifest: bool) {
     let patterns = list_or_none(&rule.patterns);
     let allowed_names = if rule.allowed_names.is_empty() {
         String::new()
@@ -191,10 +195,16 @@ fn emit_policy_rule(rule: &GuardPolicyRule) {
         };
         outln!("           proof kinds: {kinds}");
     }
-    outln!(
-        "           suppress: // fallow-ignore-next-line {} -- <reason>",
-        rule.suppress_token
-    );
+    if is_manifest && rule.kind == "banned-dependency" {
+        outln!(
+            "           scope: package.json has no inline comments; use allowWorkspaces, exclude, or sections in config"
+        );
+    } else {
+        outln!(
+            "           suppress: // fallow-ignore-next-line {} -- <reason>",
+            rule.suppress_token
+        );
+    }
 }
 
 #[cfg(test)]

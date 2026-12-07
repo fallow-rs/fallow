@@ -24,9 +24,9 @@ use super::used_class_members::UsedClassMemberRule;
 use crate::external_plugin::{ExternalPluginDef, resolve_external_plugins};
 
 use super::{
-    BoundaryConfig, FallowConfig, FindingIgnoreMatcher, IgnoreDependencyMatcher,
+    BoundaryConfig, CacheConfig, FallowConfig, FindingIgnoreMatcher, IgnoreDependencyMatcher,
     IgnoreExportsUsedInFileConfig, IgnorePatternSet, ProductionConfig, SecurityConfig,
-    TypeAwareConfig,
+    TypeAwareConfig, UnusedComponentPropsConfig,
 };
 
 /// Rule for ignoring specific exports in matching files.
@@ -372,6 +372,8 @@ pub struct ResolvedConfig {
     /// Source paths from the `rulePacks` config key, index-aligned with
     /// [`Self::rule_packs`] when every configured pack loaded successfully.
     pub rule_pack_sources: Vec<PathBuf>,
+    /// Top-level `bannedDependencies` rules.
+    pub banned_dependencies: super::BannedDependenciesConfig,
     /// Production mode for this analysis pass: test/spec/story/dev files are
     /// excluded from discovery. Out of [`FallowConfig::resolve`] this is the
     /// global `production` bool ([`super::ProductionConfig::global`]); the
@@ -990,15 +992,14 @@ fn resolve_production_rules(
 
 fn resolve_cache_settings(
     root: &Path,
-    configured_dir: Option<PathBuf>,
-    configured_max_size_mb: Option<u32>,
+    cache: CacheConfig,
     override_max_size_mb: Option<u32>,
     no_cache: bool,
     config_hash: impl FnOnce() -> u64,
 ) -> ResolvedCacheSettings {
     ResolvedCacheSettings {
-        dir: config_cache_dir(root, configured_dir),
-        max_size_mb: override_max_size_mb.or(configured_max_size_mb),
+        dir: config_cache_dir(root, cache.dir),
+        max_size_mb: override_max_size_mb.or(cache.max_size_mb),
         config_hash: if no_cache { 0 } else { config_hash() },
     }
 }
@@ -1026,16 +1027,20 @@ fn resolve_path_policy_settings(
     }
 }
 
-fn compile_unused_component_props_ignore(pattern: Option<&str>) -> Option<regex::Regex> {
-    pattern.and_then(|pattern| match crate::compile_config_regex(pattern) {
-        Ok(re) => Some(re),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                "ignoring invalid unusedComponentProps.ignorePattern; this config was \
-                 not validated through FallowConfig::load"
-            );
-            None
+fn compile_unused_component_props_ignore(
+    config: &UnusedComponentPropsConfig,
+) -> Option<regex::Regex> {
+    config.ignore_pattern.as_deref().and_then(|pattern| {
+        match crate::compile_config_regex(pattern) {
+            Ok(re) => Some(re),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "ignoring invalid unusedComponentProps.ignorePattern; this config was \
+                     not validated through FallowConfig::load"
+                );
+                None
+            }
         }
     })
 }
@@ -1102,24 +1107,15 @@ impl FallowConfig {
 
         let plugins =
             resolve_plugin_settings(&root, &self.plugins, self.framework, &self.rule_packs);
-
-        let cache = resolve_cache_settings(
-            &root,
-            self.cache.dir,
-            self.cache.max_size_mb,
-            cache_max_size_mb,
-            no_cache,
-            || cache_config_hash(&plugins.external_plugins, &self.flags),
-        );
-
+        let cache = resolve_cache_settings(&root, self.cache, cache_max_size_mb, no_cache, || {
+            cache_config_hash(&plugins.external_plugins, &self.flags)
+        });
         let detection_config_digest = detection_config_digest(&config_json, &plugins);
-
         super::legacy_glob::extend_legacy_glob_groups(
             &mut legacy_glob_groups,
             &plugins.external_plugins,
             &plugins.rule_packs,
         );
-
         let path_policy = resolve_path_policy_settings(self.boundaries, self.overrides, &root);
         let (workspace_patterns, workspace_changed_since, workspace_settings) =
             resolve_workspace_settings(self.workspaces);
@@ -1159,7 +1155,7 @@ impl FallowConfig {
             used_class_members: self.used_class_members,
             ignore_decorators: self.ignore_decorators,
             unused_component_props_ignore: compile_unused_component_props_ignore(
-                self.unused_component_props.ignore_pattern.as_deref(),
+                &self.unused_component_props,
             ),
             tailwind_ignore_patterns: compile_tailwind_ignores(&self.health),
             circular_dependencies: self.circular_dependencies,
@@ -1173,6 +1169,7 @@ impl FallowConfig {
             boundaries: path_policy.boundaries,
             rule_packs: plugins.rule_packs,
             rule_pack_sources: plugins.rule_pack_sources,
+            banned_dependencies: self.banned_dependencies,
             production: production_rules.production,
             production_ignore,
             quiet,

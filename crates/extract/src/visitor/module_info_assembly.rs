@@ -121,6 +121,9 @@ impl ModuleInfoExtractor {
             type_package_references: self.type_package_references.into_boxed_slice(),
             bin_path_references: self.bin_path_references.into_boxed_slice(),
             package_resolve_sites: finish_package_resolve_sites(self.package_resolve_sites),
+            package_resolve_specifiers: finish_package_resolve_sites(
+                self.package_resolve_specifiers,
+            ),
             member_accesses: self.member_accesses.into(),
             semantic_facts: self.semantic_facts.into(),
             whole_object_uses: self.whole_object_uses.into(),
@@ -268,6 +271,12 @@ impl ModuleInfoExtractor {
             &mut self.package_resolve_sites,
         )));
         info.package_resolve_sites = package_resolve_sites.into_boxed_slice();
+        let mut package_resolve_specifiers =
+            std::mem::take(&mut info.package_resolve_specifiers).into_vec();
+        package_resolve_specifiers.extend(finish_package_resolve_sites(std::mem::take(
+            &mut self.package_resolve_specifiers,
+        )));
+        info.package_resolve_specifiers = package_resolve_specifiers.into_boxed_slice();
         record_extend::append_shared(&mut info.member_accesses, &mut self.member_accesses);
         record_extend::append_shared(&mut info.whole_object_uses, &mut self.whole_object_uses);
         // Carry typed semantic facts through the SFC merge path; without this

@@ -108,7 +108,7 @@ Imports that cross defined architecture zone boundaries.
 
 <details><summary><strong>Policy violations (2)</strong></summary>
 
-Banned calls, imports, and catalogue-derived effects matched by configured rule packs.
+Banned dependencies, calls, imports, exports, and catalogue-derived effects matched by `bannedDependencies` or configured rule packs.
 
 | File | Matched | Rule | Severity |
 |------|---------|------|----------|

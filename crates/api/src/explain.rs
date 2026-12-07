@@ -267,8 +267,8 @@ pub const CHECK_RULES: &[RuleDef] = &[
         id: "fallow/policy-violation",
         category: "Policy",
         name: "Policy Violation",
-        short: "Usage violates a configured rule-pack policy",
-        full: "A call, import, export, catalogue-derived effect, or graph-resolved GDP proof producer violates a configured rule pack (`rulePacks`). Call rules match call and `new` expressions against both written and import-resolved canonical callees, effect rules match calls only, and import rules match the raw specifier. GDP rules trace `@gdp-ts/core` proof producers through unambiguous re-exports and restrict which files may create proof factories (optionally by exact static proof kind). This check performs syntactic ownership analysis and does not guarantee runtime authorization. Follow the rule's message, move the producer into an allowed file, scope the rule with `files` or `exclude` globs, or adjust its severity.",
+        short: "Usage violates a configured rule-pack or bannedDependencies policy",
+        full: "A call, import, export, catalogue-derived effect, GDP proof producer, or banned dependency violates a configured rule pack (`rulePacks`) or top-level `bannedDependencies`. Banned dependencies check root and workspace `package.json` manifests (including `npm:` aliases) and source imports, re-exports, `require()`, literal `import()`, and `require.resolve()` calls, defaulting to `error` severity. Rule-pack call rules match call and `new` expressions against both written and import-resolved canonical callees, effect rules match calls only, and import rules match the raw specifier. Follow the rule's message, replace or remove the banned dependency, scope the rule with `files`, `exclude`, `workspaces`, `allowWorkspaces`, `zones`, or `sections`, or adjust its severity.",
         docs_path: "rules/policy-violation",
     },
     RuleDef {
@@ -675,7 +675,9 @@ pub fn rule_by_token(token: &str) -> Option<&'static RuleDef> {
     if let Some(rule) = rule_by_id(&format!("fallow/{normalized}")) {
         return Some(rule);
     }
-    let alias = health_alias_id(&normalized).or_else(|| security_alias_id(&normalized));
+    let alias = health_alias_id(&normalized)
+        .or_else(|| security_alias_id(&normalized))
+        .or_else(|| policy_alias_id(&normalized));
     if let Some(id) = alias
         && let Some(rule) = rule_by_id(id)
     {
@@ -723,6 +725,15 @@ fn dead_code_registry_rule(normalized: &str) -> Option<&'static RuleDef> {
     CHECK_RULES
         .iter()
         .find(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
+}
+
+fn policy_alias_id(normalized: &str) -> Option<&'static str> {
+    match normalized.to_ascii_lowercase().as_str() {
+        "banned-dependency" | "banned-dependencies" | "banneddependencies" => {
+            Some("fallow/policy-violation")
+        }
+        _ => None,
+    }
 }
 
 fn health_alias_id(normalized: &str) -> Option<&'static str> {
@@ -1036,8 +1047,8 @@ fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
             how_to_fix: "Move the call into a zone allowed to perform that effect, route it through an allowed abstraction, or narrow the forbidden pattern. To suppress, add `// fallow-ignore-next-line boundary-violation` (or its alias `boundary-call-violation`).",
         },
         "fallow/policy-violation" => RuleGuide {
-            example: "`src/app.ts` imports `moment` while a rule pack bans `moment` with the message `'Use date-fns.'`",
-            how_to_fix: "Follow the rule's message to replace the banned usage or remove the banned export. For a GDP proof producer, move proof factory creation into an allowed file or update `allowedFiles` and `proofKinds`. For a banned-import rule with `allowNames`, import allowed names explicitly. Suppress a single rule with `// fallow-ignore-next-line policy-violation:<pack>/<rule-id>` (or the file-level form); use bare `policy-violation` only to suppress all rule-pack findings at that scope.",
+            example: "`package.json` or `src/app.ts` uses `moment` while `bannedDependencies` or a rule pack bans `moment` with `'Use date-fns.'`",
+            how_to_fix: "Follow the rule's message to replace or remove the banned dependency, usage, or export. For `package.json` findings under `bannedDependencies`, exempt a manifest with `allowWorkspaces`, `exclude`, `sections`, or a per-file `overrides` rule. In source files, suppress a single rule with `// fallow-ignore-next-line policy-violation:<pack>/<rule-id>` (or the file-level form); use bare `policy-violation` only to suppress all policy findings at that scope.",
         },
         "fallow/stale-suppression" => RuleGuide {
             example: "`// fallow-ignore-next-line unused-export` appears above an export that another module imports, leaving no `unused-export` finding to suppress.",

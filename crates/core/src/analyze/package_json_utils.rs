@@ -151,17 +151,12 @@ impl<'a> SectionTracker<'a> {
     }
 }
 
-/// Call `visit` with the top-level section, the key and the 1-based line of
-/// each key that sits directly in the object of a top-level `package.json`
-/// key. The scan reads JSON and JSONC, and skips comments and string values.
-/// Keys are not escape-decoded, so a key with an escape sequence keeps its
-/// raw text.
-///
-/// The scan stops at the first [`ControlFlow::Break`] and returns its value.
-/// It returns `None` at the end of the text and for an unterminated string.
-pub(super) fn visit_section_keys<'a, B>(
+/// Call `visit` with the top-level section, the key, the 1-based line, and the
+/// 0-based byte column of the opening quote for each key directly in the object
+/// of a top-level `package.json` key.
+fn visit_section_keys_with_col<'a, B>(
     content: &'a str,
-    mut visit: impl FnMut(&'a str, &'a str, u32) -> ControlFlow<B>,
+    mut visit: impl FnMut(&'a str, &'a str, u32, u32) -> ControlFlow<B>,
 ) -> Option<B> {
     let bytes = content.as_bytes();
     let mut i = 0;
@@ -181,17 +176,40 @@ pub(super) fn visit_section_keys<'a, B>(
             i += 1;
             continue;
         }
+        let quote_offset = i;
         let (key, start_line, is_key) = read_jsonc_string(content, bytes, &mut i, &mut line)?;
         if !is_key {
             tracker.reset_if_pending();
             continue;
         }
-        if let Some(section) = tracker.step_key(key)
-            && let ControlFlow::Break(found) = visit(section, key, start_line)
-        {
-            return Some(found);
+        if let Some(section) = tracker.step_key(key) {
+            let line_start = bytes[..quote_offset]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |pos| pos + 1);
+            let col = u32::try_from(quote_offset - line_start).unwrap_or(u32::MAX);
+            if let ControlFlow::Break(found) = visit(section, key, start_line, col) {
+                return Some(found);
+            }
         }
     }
+}
+
+/// Call `visit` with the top-level section, the key and the 1-based line of
+/// each key that sits directly in the object of a top-level `package.json`
+/// key. The scan reads JSON and JSONC, and skips comments and string values.
+/// Keys are not escape-decoded, so a key with an escape sequence keeps its
+/// raw text.
+///
+/// The scan stops at the first [`ControlFlow::Break`] and returns its value.
+/// It returns `None` at the end of the text and for an unterminated string.
+pub(super) fn visit_section_keys<'a, B>(
+    content: &'a str,
+    mut visit: impl FnMut(&'a str, &'a str, u32) -> ControlFlow<B>,
+) -> Option<B> {
+    visit_section_keys_with_col(content, |section, key, line, _col| {
+        visit(section, key, line)
+    })
 }
 
 /// Find the 1-based line number of a dependency key inside a top-level
@@ -233,6 +251,22 @@ pub(super) const fn section_name(location: &DependencyLocation) -> &'static str 
 /// `package.json` text. Returns `1` when there is no text or no entry.
 pub(super) fn dep_line(content: Option<&str>, package_name: &str, section: &str) -> u32 {
     content.map_or(1, |c| find_dep_line_in_section(c, package_name, section))
+}
+
+/// Find the `(1-based line, 0-based byte col)` of `package_name` in the
+/// `section` of a `package.json` text. Returns `(1, 0)` when absent.
+pub(super) fn dep_line_col(content: Option<&str>, package_name: &str, section: &str) -> (u32, u32) {
+    content
+        .and_then(|c| {
+            visit_section_keys_with_col(c, |key_section, key, line, col| {
+                if key_section == section && key == package_name {
+                    ControlFlow::Break((line, col))
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+        })
+        .unwrap_or((1, 0))
 }
 
 /// Read a package.json file's raw text for line-number scanning.

@@ -5258,7 +5258,7 @@
             "string",
             "null"
           ],
-          "description": "Only present on `update-catalog-reference` actions when exactly one\nalternative catalog declares the package: the unambiguous switch\ntarget. Lets deterministic (non-LLM) agents land the edit without\npicking from a list. Absent when `available_in_catalogs` has zero\nor more than one entry."
+          "description": "Suggested replacement target for deterministic edits.\n\nPresent on `update-catalog-reference` actions when one alternative\ncatalog declares the package, and on `resolve-policy-violation` actions\nwhen a `bannedDependencies` rule configures `replacement`. Absent\notherwise."
         }
       },
       "required": [
@@ -17662,23 +17662,23 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "The source file containing the banned call, import, or effectful usage."
+          "description": "The source file or `package.json` manifest containing the policy violation."
         },
         "line": {
           "type": "integer",
-          "description": "1-based line number of the call site or import declaration."
+          "description": "1-based line number of the call site, import declaration, or manifest entry."
         },
         "col": {
           "type": "integer",
-          "description": "0-based byte column offset of the call site or import declaration."
+          "description": "0-based byte column offset of the call site, import declaration, or manifest entry."
         },
         "pack": {
           "type": "string",
-          "description": "Name of the rule pack that declared the matching rule."
+          "description": "Name of the rule pack that declared the matching rule, or\n`\"banned-dependencies\"` for top-level `bannedDependencies` rules."
         },
         "rule_id": {
           "type": "string",
-          "description": "Id of the matching rule inside the pack. `pack` plus `rule_id` is the\nfinding's policy identity."
+          "description": "Id of the matching rule inside the pack (or the banned package pattern).\n`pack` plus `rule_id` is the finding's policy identity."
         },
         "kind": {
           "description": "Which rule kind matched.",
@@ -17686,7 +17686,7 @@
         },
         "matched": {
           "type": "string",
-          "description": "What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,\nor the exported name for `banned-export`. For `gdp-proof-producer`, the canonical factory with its JSON-quoted literal label or `...` for a dynamic label.\nFor `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.\n`<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,\nor `side-effect`."
+          "description": "What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,\nor the exported name for `banned-export`. For `gdp-proof-producer`, the canonical factory with its JSON-quoted literal label or `...` for a dynamic label.\nFor `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.\n`<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,\nor `side-effect`.\nFor `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files."
         },
         "severity": {
           "description": "Effective severity for this finding (per-rule `severity`, else the\n`rules.\"policy-violation\"` master).",
@@ -17736,7 +17736,7 @@
         "severity",
         "actions"
       ],
-      "description": "Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for\nreplacing the banned call, import, or effect, or suppressing it with a scoped\n`policy-violation:<pack>/<rule-id>` token."
+      "description": "Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for\nreplacing the banned dependency, call, import, export, or effect, or\nsuppressing it with a scoped `policy-violation:<pack>/<rule-id>` token."
     },
     "PolicyRuleKind": {
       "oneOf": [
@@ -17764,9 +17764,14 @@
           "type": "string",
           "const": "gdp-proof-producer",
           "description": "A resolved gdp-ts proof factory call occurred outside allowed modules."
+        },
+        {
+          "type": "string",
+          "const": "banned-dependency",
+          "description": "A `package.json` dependency or source import, re-export, `require()`,\ndynamic `import()`, or `require.resolve()` matched a top-level\n`bannedDependencies` rule."
         }
       ],
-      "description": "Which rule-pack rule kind produced a [`PolicyViolation`]."
+      "description": "Which policy rule kind produced a [`PolicyViolation`]."
     },
     "PolicyViolationSeverity": {
       "oneOf": [
@@ -21588,7 +21593,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 14,
+      "const": 15,
       "description": "Independently-versioned wire-version newtype for the brief envelope.\nSerializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`."
     },
     "RiskClass": {
@@ -27135,7 +27140,7 @@
     },
     "CheckSchemaVersion": {
       "type": "integer",
-      "const": 11,
+      "const": 12,
       "description": "Schema projection for the dead-code envelope's exact version."
     },
     "CombinedSchemaVersion": {
@@ -32107,7 +32112,7 @@
     },
     "ArchitectureSchemaVersion": {
       "type": "integer",
-      "const": 2,
+      "const": 3,
       "description": "Schema projection for the architecture envelope's exact version.\n\nThe schema emitter registers this type by name and points the\n`ArchitectureOutput` and `ArchitectureGroupedOutput` definitions at it."
     },
     "ArchitectureGroupedOutput": {

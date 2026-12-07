@@ -1,3 +1,4 @@
+mod banned_deps;
 mod gdp;
 
 use rustc_hash::FxHashMap;
@@ -91,6 +92,8 @@ pub(super) struct PolicyAnalysisInput<'a> {
     pub(super) modules: &'a [ModuleInfo],
     pub(super) resolved_modules: &'a [ResolvedModule],
     pub(super) config: &'a ResolvedConfig,
+    pub(super) workspaces: &'a [fallow_config::WorkspaceInfo],
+    pub(super) pkg: Option<&'a fallow_config::PackageJson>,
     pub(super) declared_deps: &'a FxHashSet<String>,
     pub(super) suppressions: &'a SuppressionContext<'a>,
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
@@ -133,17 +136,22 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
         modules,
         resolved_modules,
         config,
+        workspaces: _,
+        pkg: _,
         declared_deps,
         suppressions,
         line_offsets_by_file,
     } = input;
-    if config.rule_packs.is_empty() {
+    if config.rule_packs.is_empty() && config.banned_dependencies.is_empty() {
         return Vec::new();
     }
 
+    let mut violations = Vec::new();
+    banned_deps::collect_banned_dependencies(input, &mut violations);
+
     let rules = compile_rules(config);
     if rules.is_empty() {
-        return Vec::new();
+        return violations;
     }
 
     let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
@@ -163,7 +171,6 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     } else {
         &[]
     });
-    let mut violations = Vec::new();
     for node in graph.modules() {
         let zone = *zones_by_file.entry(node.file_id).or_insert_with(|| {
             node.path.strip_prefix(&config.root).ok().and_then(|path| {
@@ -488,11 +495,19 @@ fn banned_import_matched(rule: &RulePackRule, site: &BannedImportSite<'_>) -> Op
 }
 
 /// Wrap a raw violation with its actions. A finding of a rule with `allowNames`
-/// gets a note that explains the list.
+/// gets a note that explains the list. A `banned-dependency` finding populates
+/// `suggested_target` from its configured `replacement`.
 pub(super) fn policy_finding(
     violation: PolicyViolation,
     config: &ResolvedConfig,
 ) -> PolicyViolationFinding {
+    if violation.kind == PolicyRuleKind::BannedDependency {
+        let suggested_target = config
+            .banned_dependencies
+            .replacement_for(&violation.rule_id)
+            .map(str::to_owned);
+        return PolicyViolationFinding::with_actions_and_target(violation, suggested_target);
+    }
     let has_allow_names = config
         .rule_packs
         .iter()

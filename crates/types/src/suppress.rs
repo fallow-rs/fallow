@@ -576,6 +576,9 @@ pub fn parse_suppression_target(token: &str) -> Option<SuppressionTarget> {
         .or_else(|| IssueKind::parse(token).map(SuppressionTarget::Issue))
 }
 
+/// Reserved policy pack name for top-level `bannedDependencies` config rules.
+pub const BANNED_DEPENDENCIES_PACK: &str = "banned-dependencies";
+
 /// Parse canonical scoped policy suppression tokens.
 ///
 /// The plural prefix is accepted for consistency with the bare legacy alias,
@@ -586,10 +589,16 @@ pub fn parse_policy_rule_suppression_token(token: &str) -> Option<PolicyRuleSupp
         .strip_prefix("policy-violation:")
         .or_else(|| token.strip_prefix("policy-violations:"))?;
     let (pack, rule_id) = identity.split_once('/')?;
-    if rule_id.contains('/') {
+    if !is_valid_policy_identifier(pack) {
         return None;
     }
-    if !is_valid_policy_identifier(pack) || !is_valid_policy_identifier(rule_id) {
+    if pack == BANNED_DEPENDENCIES_PACK {
+        if !is_valid_banned_dependency_pattern(rule_id) {
+            return None;
+        }
+        return Some(PolicyRuleSuppression::new(pack, rule_id));
+    }
+    if rule_id.contains('/') || !is_valid_policy_identifier(rule_id) {
         return None;
     }
     Some(PolicyRuleSuppression::new(pack, rule_id))
@@ -603,6 +612,85 @@ pub fn is_valid_policy_identifier(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Validate a `bannedDependencies` package pattern.
+///
+/// Accepts unscoped packages (`moment`), scoped packages (`@aws-sdk/client-s3`),
+/// scope wildcards (`@legacy/*`), and exact subpath patterns (`lodash/fp`,
+/// `@org/ui/internal`). Returns a static reason string when rejected.
+#[must_use]
+pub fn banned_dependency_pattern_error(value: &str) -> Option<&'static str> {
+    if let Some(err) = validate_pattern_chars_and_segments(value) {
+        return Some(err);
+    }
+    if let Some(scoped) = value.strip_prefix('@') {
+        return validate_scoped_pattern(scoped);
+    }
+    validate_unscoped_pattern(value)
+}
+
+fn validate_pattern_chars_and_segments(value: &str) -> Option<&'static str> {
+    if value.is_empty() || value != value.trim() {
+        return Some("must be a non-empty package name without leading or trailing whitespace");
+    }
+    if value
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return Some("must not contain whitespace or control characters");
+    }
+    if value.contains(':') {
+        return Some("must not contain `:`; list the bare package name without a protocol prefix");
+    }
+    if value.contains(',') {
+        return Some("must not contain `,`; list one package pattern per entry");
+    }
+    if value.contains('\\') {
+        return Some("must use `/` as the separator, not `\\`");
+    }
+    if value.starts_with('/') || value.ends_with('/') || value.contains("//") {
+        return Some("must not start or end with `/` or contain empty path segments");
+    }
+    if value.starts_with("./") || value.starts_with("../") || value == "." || value == ".." {
+        return Some("must be a package name, not a relative file path");
+    }
+    if value
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Some("must not contain `.` or `..` path segments");
+    }
+    None
+}
+
+fn validate_scoped_pattern(scoped: &str) -> Option<&'static str> {
+    let Some((scope, rest)) = scoped.split_once('/') else {
+        return Some("scoped package pattern must have the form `@scope/package` or `@scope/*`");
+    };
+    if scope.is_empty() || scope.contains('@') || scope.contains('*') {
+        return Some("scope segment must be non-empty and contain no `@` or `*`");
+    }
+    if rest == "*" {
+        return None;
+    }
+    validate_unscoped_pattern(rest)
+}
+
+fn validate_unscoped_pattern(segment: &str) -> Option<&'static str> {
+    if segment.contains('*') {
+        return Some("only the scope wildcard form `@scope/*` may contain `*`");
+    }
+    if segment.contains('@') {
+        return Some("must not specify a version range; list the package name only");
+    }
+    None
+}
+
+/// Whether `value` is a valid `bannedDependencies` package pattern.
+#[must_use]
+pub fn is_valid_banned_dependency_pattern(value: &str) -> bool {
+    banned_dependency_pattern_error(value).is_none()
 }
 
 /// A suppression directive parsed from a source comment.
@@ -1179,6 +1267,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_banned_dependency_scoped_suppression_tokens() {
+        for (token, expected_rule) in [
+            ("policy-violation:banned-dependencies/moment", "moment"),
+            (
+                "policy-violation:banned-dependencies/@aws-sdk/client-s3",
+                "@aws-sdk/client-s3",
+            ),
+            (
+                "policy-violation:banned-dependencies/@legacy/*",
+                "@legacy/*",
+            ),
+            (
+                "policy-violation:banned-dependencies/lodash/fp",
+                "lodash/fp",
+            ),
+            (
+                "policy-violation:banned-dependencies/@org/ui/internal",
+                "@org/ui/internal",
+            ),
+        ] {
+            let target = parse_policy_rule_suppression_token(token)
+                .unwrap_or_else(|| panic!("{token} should parse"));
+            assert_eq!(target.pack, BANNED_DEPENDENCIES_PACK);
+            assert_eq!(target.rule_id, expected_rule);
+            assert_eq!(target.token(), token);
+        }
+    }
+
+    #[test]
     fn rejects_malformed_scoped_policy_suppression_tokens() {
         for token in [
             "policy-violation:",
@@ -1188,6 +1305,13 @@ mod tests {
             "policy-violation:team-policy/no/child-process",
             "policy-violation:team policy/no-child-process",
             "policy-violation:team-policy/no:child-process",
+            "policy-violation:banned-dependencies/",
+            "policy-violation:banned-dependencies/@scope",
+            "policy-violation:banned-dependencies/moment*",
+            "policy-violation:banned-dependencies/@scope/*/sub",
+            "policy-violation:banned-dependencies/npm:moment",
+            "policy-violation:banned-dependencies/moment@2.0.0",
+            "policy-violation:banned-dependencies/./local",
         ] {
             assert!(
                 parse_policy_rule_suppression_token(token).is_none(),
@@ -1203,6 +1327,12 @@ mod tests {
         assert!(!suppression.matches_policy_rule(7, "team-policy", "no-fs"));
         assert!(!suppression.matches_policy_rule(8, "team-policy", "no-child-process"));
         assert!(!suppression.matches_issue_kind(7, IssueKind::PolicyViolation));
+    }
+
+    #[test]
+    fn banned_dependency_pattern_rejects_comma() {
+        assert!(banned_dependency_pattern_error("a,b").is_some());
+        assert!(banned_dependency_pattern_error("@scope/a,b").is_some());
     }
 
     #[test]

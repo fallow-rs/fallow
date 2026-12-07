@@ -193,7 +193,8 @@ fn prior_strict_schemas_preserve_validation_and_block_partial_fallback() {
 
 #[test]
 fn current_parents_accept_prior_check_schema_but_reject_older_child_shapes() {
-    for version in [10, 11, 9, 12] {
+    let current = fallow_output::CHECK_SCHEMA_VERSION;
+    for version in [10, current - 1, current, 9, current + 1] {
         let mut section = current_dead_code_section();
         section["schema_version"] = version.into();
         section["unused_files"] = serde_json::json!([{"path": "src/unused.ts", "actions": []}]);
@@ -213,7 +214,7 @@ fn current_parents_accept_prior_check_schema_but_reject_older_child_shapes() {
                 crate::runtime_support::ConfigFlags::default(),
                 None,
             );
-            if matches!(version, 10 | 11) {
+            if (10..=current).contains(&version) {
                 assert_eq!(
                     result.expect("supported prior child schema")[0].check_name,
                     "fallow/unused-file"

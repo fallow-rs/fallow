@@ -1162,7 +1162,7 @@
       "rule_id": "fallow/policy-violation",
       "command": "architecture",
       "category": "Policy",
-      "description": "Usage violates a configured rule-pack policy",
+      "description": "Usage violates a configured rule-pack or bannedDependencies policy",
       "label": "Policy Violations",
       "config_key": "policy-violation",
       "registry_index": 30,

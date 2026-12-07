@@ -608,7 +608,7 @@ fn stale_entry_for_suppression(
             let key = (path.to_string_lossy().to_string(), token.clone());
             if warned.insert(key) {
                 tracing::warn!(
-                    "{}:{}: suppression '{}' names no loaded rule-pack rule",
+                    "{}:{}: suppression '{}' names no configured policy rule",
                     path.display(),
                     s.comment_line,
                     token
@@ -669,12 +669,22 @@ fn unknown_kind_stale_entry(
 }
 
 fn policy_rule_exists(config: &ResolvedConfig, target: &PolicyRuleSuppression) -> bool {
+    if target.pack == fallow_types::suppress::BANNED_DEPENDENCIES_PACK
+        && config.banned_dependencies.contains(&target.rule_id)
+    {
+        return true;
+    }
     config.rule_packs.iter().any(|pack| {
         pack.name == target.pack && pack.rules.iter().any(|rule| rule.id == target.rule_id)
     })
 }
 
 fn policy_rule_is_disabled(config: &ResolvedConfig, target: &PolicyRuleSuppression) -> bool {
+    if target.pack == fallow_types::suppress::BANNED_DEPENDENCIES_PACK
+        && config.banned_dependencies.is_disabled(&target.rule_id)
+    {
+        return true;
+    }
     config.rule_packs.iter().any(|pack| {
         pack.name == target.pack
             && pack

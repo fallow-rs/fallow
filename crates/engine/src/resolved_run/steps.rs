@@ -326,6 +326,27 @@ fn validate_snapshot_boundaries_and_rule_packs(
     if !zone_errors.is_empty() {
         return Err(joined_config_errors("invalid rule pack", &zone_errors));
     }
+    if !config.banned_dependencies.is_empty()
+        && packs
+            .iter()
+            .any(|pack| pack.name == fallow_types::suppress::BANNED_DEPENDENCIES_PACK)
+    {
+        return Err(EngineError::new(format!(
+            "invalid rule pack:\n  - rule pack name '{}' is reserved when `bannedDependencies` is configured; rename the rule pack",
+            fallow_types::suppress::BANNED_DEPENDENCIES_PACK
+        )));
+    }
+    let banned_zone_errors = fallow_config::validate_banned_dependency_zones(
+        root,
+        &config.boundaries,
+        &config.banned_dependencies,
+    );
+    if !banned_zone_errors.is_empty() {
+        return Err(joined_config_errors(
+            "invalid bannedDependencies configuration",
+            &banned_zone_errors,
+        ));
+    }
     Ok(())
 }
 

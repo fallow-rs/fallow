@@ -525,6 +525,7 @@ fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleD
         ("Re-Export Cycles", "fallow/re-export-cycle"),
         ("Package cycles", "fallow/package-cycle"),
         ("Boundary violations", "fallow/boundary-violation"),
+        ("Policy violations", "fallow/policy-violation"),
         ("Stale suppressions", "fallow/stale-suppression"),
         ("Unused catalog entries", "fallow/unused-catalog-entry"),
         ("Empty catalog groups", "fallow/empty-catalog-group"),
@@ -2288,53 +2289,9 @@ fn format_dynamic_segment_name_conflict(
     )
 }
 
-/// Build the rule-pack policy-violation section. The header level reflects
-/// the EFFECTIVE per-finding severities (error when any finding is error),
-/// because rule-level `severity` overrides the `policy-violation` master.
-fn build_policy_violations_section(
-    lines: &mut Vec<String>,
-    items: &[fallow_types::output_dead_code::PolicyViolationFinding],
-    root: &Path,
-    total_issues: usize,
-) {
-    if items.is_empty() {
-        return;
-    }
-    let level = policy_violations_level(items);
-    let title = "Policy violations";
-    lines.push(build_section_header(title, items.len(), level));
-
-    let shown = items.len().min(MAX_FLAT_ITEMS);
-    for entry in &items[..shown] {
-        let v = &entry.violation;
-        let path = format_display_path(&v.path, root);
-        let detail = match &v.message {
-            Some(message) => format!("banned by `{}/{}`: {message}", v.pack, v.rule_id),
-            None => format!("banned by `{}/{}`", v.pack, v.rule_id),
-        };
-        lines.push(format!(
-            "  {}:{} {} {}",
-            path,
-            v.line,
-            v.matched,
-            detail.dimmed(),
-        ));
-    }
-    if items.len() > MAX_FLAT_ITEMS {
-        let remaining = items.len() - MAX_FLAT_ITEMS;
-        lines.push(format!(
-            "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
-        ));
-    }
-    lines.push(format!(
-        "  {}",
-        "suppress: // fallow-ignore-next-line policy-violation:<pack>/<rule-id> (or policy-violation for every rule-pack rule)"
-            .dimmed()
-    ));
-    push_section_footer_with_count(lines, title, items.len());
-    lines.push(String::new());
-}
+#[path = "check_policy.rs"]
+mod check_policy;
+use check_policy::build_policy_violations_section;
 
 fn build_maintenance_section(
     lines: &mut Vec<String>,

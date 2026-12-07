@@ -290,6 +290,10 @@ mod tests {
     /// reads must join [`resolve_inputs_hash`], and any other field joins the
     /// second list.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ModuleInfo field match with one line per field"
+    )]
     fn each_module_field_is_hashed_or_not_a_resolver_input() {
         let ModuleInfo {
             // Hashed by `resolve_inputs_hash`.
@@ -311,6 +315,7 @@ mod tests {
             type_package_references: _,
             bin_path_references: _,
             package_resolve_sites: _,
+            package_resolve_specifiers: _,
             member_accesses: _,
             whole_object_uses: _,
             has_cjs_exports: _,

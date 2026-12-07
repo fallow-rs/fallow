@@ -475,11 +475,34 @@ fn match_line_marker(text: &str) -> Option<Marker<'_>> {
     split_marker(text.trim())
 }
 
+/// Strip decorative trailing `*` runs from a block-comment line, such as
+/// `/** fallow-ignore-file **/` or `/** fallow-ignore-file**/`, while keeping
+/// a trailing `/*` scope wildcard such as
+/// `policy-violation:banned-dependencies/@legacy/*`.
+fn trim_decorative_trailing_stars(text: &str) -> &str {
+    let trimmed = text.trim();
+    let without_stars = trimmed.trim_end_matches('*');
+    if without_stars.len() == trimmed.len() {
+        return trimmed;
+    }
+    // Preserve a single trailing `*` immediately after `/` (for example
+    // `@legacy/*`), while trimming decorative stars like `**/` or `/** foo**/`.
+    if without_stars.ends_with('/') && trimmed.len() - without_stars.len() == 1 {
+        trimmed
+    } else if without_stars.ends_with('/') {
+        &trimmed[..=without_stars.len()]
+    } else {
+        without_stars.trim_end()
+    }
+}
+
 /// Match a marker at the start of one line of a block comment.
 ///
-/// Leading and trailing runs of `*` are stripped first, so the JSDoc forms
-/// `/** fallow-ignore-next-line */`, ` * fallow-ignore-next-line` and
-/// `/** fallow-ignore-file **/` match.
+/// Leading runs of `*` and decorative trailing runs of `*` are stripped first,
+/// so the JSDoc forms `/** fallow-ignore-next-line */`,
+/// ` * fallow-ignore-next-line`, `/** fallow-ignore-file **/`, and
+/// `/** fallow-ignore-file**/` match, while a trailing `/*` wildcard target
+/// such as `policy-violation:banned-dependencies/@legacy/*` stays intact.
 ///
 /// A block comment holds prose, and a wrapped prose line can start with the
 /// marker word. Such a line is a marker only when each target token before
@@ -487,11 +510,7 @@ fn match_line_marker(text: &str) -> Option<Marker<'_>> {
 /// A typo such as `unused-exprt` then still gives the unknown-kind warning,
 /// and ` * fallow-ignore-next-line well-known pattern.` is not a marker.
 fn match_block_marker(line: &str) -> Option<Marker<'_>> {
-    let text = line
-        .trim()
-        .trim_start_matches('*')
-        .trim_end_matches('*')
-        .trim();
+    let text = trim_decorative_trailing_stars(line.trim().trim_start_matches('*'));
     let marker = split_marker(text)?;
     let (targets, _reason) = split_suppression_reason(marker.rest());
     if matches!(marker, Marker::ThresholdNextLine(_)) {
@@ -868,6 +887,38 @@ mod tests {
             suppressions[1].issue_kind_target(),
             Some(IssueKind::UnusedExport)
         );
+    }
+
+    #[test]
+    fn parse_banned_dependency_scope_wildcard_in_block_and_jsdoc_comments() {
+        let block = "/* fallow-ignore-next-line policy-violation:banned-dependencies/@legacy/* */\nimport '@legacy/foo';\n";
+        let parsed_block = parse_suppressions_from_source(block);
+        assert!(parsed_block.unknown_kinds.is_empty());
+        assert_eq!(parsed_block.suppressions.len(), 1);
+        let target = parsed_block.suppressions[0]
+            .policy_rule_target()
+            .expect("block wildcard token should parse");
+        assert_eq!(target.pack, "banned-dependencies");
+        assert_eq!(target.rule_id, "@legacy/*");
+
+        let jsdoc = "/**\n * fallow-ignore-next-line policy-violation:banned-dependencies/@legacy/* -- migration\n */\nimport '@legacy/foo';\n";
+        let parsed_jsdoc = parse_suppressions_from_source(jsdoc);
+        assert!(parsed_jsdoc.unknown_kinds.is_empty());
+        assert_eq!(parsed_jsdoc.suppressions.len(), 1);
+        let target = parsed_jsdoc.suppressions[0]
+            .policy_rule_target()
+            .expect("jsdoc wildcard token with reason should parse");
+        assert_eq!(target.pack, "banned-dependencies");
+        assert_eq!(target.rule_id, "@legacy/*");
+        assert_eq!(
+            parsed_jsdoc.suppressions[0].reason.as_deref(),
+            Some("migration")
+        );
+
+        let decorative = "/** fallow-ignore-file unused-file **/\nexport const x = 1;\n";
+        let parsed_decorative = parse_suppressions_from_source(decorative);
+        assert!(parsed_decorative.unknown_kinds.is_empty());
+        assert_eq!(parsed_decorative.suppressions.len(), 1);
     }
 
     #[test]
@@ -1441,5 +1492,28 @@ mod tests {
             Some(IssueKind::DuplicateExport)
         );
         assert!(!suppressions[0].matches_issue_kind(2, IssueKind::DuplicateExportAlias));
+    }
+
+    #[test]
+    fn tight_jsdoc_closing_stars_strip_without_breaking_scope_wildcard() {
+        let source = "/** fallow-ignore-file**/\n/** fallow-ignore-next-line unused-export**/\nexport const a = 1;\n/* fallow-ignore-next-line policy-violation:banned-dependencies/@legacy/* */\nimport '@legacy/x';\n";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            assert!(
+                parsed.unknown_kinds.is_empty(),
+                "unexpected unknown kinds: {:?}",
+                parsed.unknown_kinds
+            );
+            assert_eq!(parsed.suppressions.len(), 3, "{:?}", parsed.suppressions);
+            assert_eq!(parsed.suppressions[0].line, 0);
+            assert_eq!(
+                parsed.suppressions[1].issue_kind_target(),
+                Some(IssueKind::UnusedExport)
+            );
+            assert!(parsed.suppressions[2].matches_policy_rule(
+                5,
+                "banned-dependencies",
+                "@legacy/*"
+            ));
+        }
     }
 }

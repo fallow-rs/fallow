@@ -17,7 +17,7 @@ Without a selection flag, the command reports every architecture issue type.
 ```json
 {
   "kind": "architecture",
-  "schema_version": 2,
+  "schema_version": 3,
   "version": "3.54.0",
   "elapsed_ms": 38,
   "total_issues": 1,

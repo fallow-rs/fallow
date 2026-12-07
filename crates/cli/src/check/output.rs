@@ -597,6 +597,7 @@ mod tests {
             quiet: true,
             external_plugins: vec![],
             rule_packs: vec![],
+            banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
             rule_pack_sources: vec![],
             dynamically_loaded: vec![],
             markup_extensions: vec![],
