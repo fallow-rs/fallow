@@ -2780,6 +2780,27 @@
           ]
         },
         {
+          "name": "--gate-test-files",
+          "type": "bool",
+          "required": false,
+          "description": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file",
+          "long_description": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file.\n\nA complexity finding in a test file then keeps its rule severity, has no `gate_exemption`, and the active gate counts it.",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "--no-gate-test-files",
+          "type": "bool",
+          "required": false,
+          "description": "Keep complexity findings in test files out of the gate for this run, also when the config sets `audit.gateTestFiles`",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--runtime-coverage",
           "type": "string",
           "required": false,

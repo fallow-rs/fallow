@@ -1662,6 +1662,11 @@ pub struct AuditParams {
     /// `warn`. Unset uses `audit.failOnWarnings`.
     pub fail_on_warnings: Option<bool>,
 
+    /// `true` gates complexity findings in test files like findings in other
+    /// files; `false` keeps them out of the gate. Unset uses
+    /// `audit.gateTestFiles`.
+    pub gate_test_files: Option<bool>,
+
     /// Path to a dead-code baseline file (produced by `fallow dead-code
     /// --save-baseline`). When set, dead-code issues present in the
     /// baseline are excluded from the audit verdict. Passed through to

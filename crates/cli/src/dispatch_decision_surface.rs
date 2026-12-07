@@ -88,6 +88,7 @@ pub(super) fn decision_surface_audit_args(max_decisions: usize) -> AuditDispatch
         worsened: None,
         fail_on_warnings: false,
         no_fail_on_warnings: false,
+        gate_test_files: None,
         runtime_coverage: None,
         min_invocations_hot: 0,
         mutation_report: None,

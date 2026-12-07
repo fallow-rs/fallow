@@ -2100,6 +2100,7 @@ fn audit_args_with_all_options() {
         gate: Some("all".to_string()),
         worsened: Some("error".to_string()),
         fail_on_warnings: Some(true),
+        gate_test_files: Some(false),
         dead_code_baseline: None,
         health_baseline: None,
         health_baseline_mode: None,
@@ -2125,6 +2126,7 @@ fn audit_args_with_all_options() {
     assert!(args.contains(&"--production-health".to_string()));
     assert!(args.contains(&"--css-deep".to_string()));
     assert!(args.contains(&"--fail-on-warnings".to_string()));
+    assert!(args.contains(&"--no-gate-test-files".to_string()));
     assert!(args.contains(&"--workspace".to_string()));
     assert!(args.contains(&"@app/core".to_string()));
     assert!(args.contains(&"--no-cache".to_string()));

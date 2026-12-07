@@ -55,7 +55,7 @@ use ci_dispatch::map_ci_subcommand;
 mod audit_inputs;
 use audit_inputs::{
     ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
-    note_inert_health_flags, resolve_audit_inputs,
+    audit_gate_test_files, audit_renders_brief, note_inert_health_flags, resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -1619,6 +1619,8 @@ struct AuditDispatchArgs {
     fail_on_warnings: bool,
     /// `--no-fail-on-warnings`.
     no_fail_on_warnings: bool,
+    /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
+    gate_test_files: Option<bool>,
     runtime_coverage: Option<PathBuf>,
     min_invocations_hot: u64,
     /// Saved `fallow mutation` report for the `mutation` focus component.
@@ -1698,10 +1700,6 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
     )
 }
 
-const fn audit_renders_brief(args: &AuditDispatchArgs) -> bool {
-    args.brief || args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some()
-}
-
 fn run_resolved_audit(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,
@@ -1761,7 +1759,7 @@ fn run_resolved_audit(
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
             fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
-            gate_test_files: inputs.audit_cfg.gate_test_files.unwrap_or(false),
+            gate_test_files: audit_gate_test_files(&inputs.audit_cfg, args),
             include_entry_exports: cli.include_entry_exports,
             show_cascade: cli.show_cascade,
             fail_on_parse_error: cli.fail_on_parse_error,
