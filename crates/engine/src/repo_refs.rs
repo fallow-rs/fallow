@@ -647,7 +647,10 @@ mod linked_worktree;
 #[path = "repo_refs_scope.rs"]
 mod scope;
 pub use base_root::{BaseAnalysisRoot, resolve_base_analysis_root};
-use binary::{BatchBlobReader, BlobMaterializationMode, is_known_binary_asset_path};
+use binary::{
+    BatchBlobReader, BlobMaterializationMode, BlobMaterializeEntry,
+    create_safe_parent_directories_cached, is_known_binary_asset_path, materialize_blob_entries,
+};
 use linked_worktree::make_worktree_root_private;
 pub use linked_worktree::{
     create_staged_index_worktree, remove_staged_index_worktree, write_index_tree,
@@ -740,52 +743,50 @@ fn materialize_committed_tree(
         .into_iter()
         .filter(|entry| scope.should_materialize(&entry.path))
         .collect();
-    let mut blobs: Option<BatchBlobReader> = None;
-    let mut symlinks = Vec::new();
+    let mut verified_dirs: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
+    let mut stubs = Vec::new();
+    let mut blobs = Vec::new();
+    let mut symlink_entries = Vec::new();
 
-    for entry in entries {
-        create_safe_parent_directories(destination, &entry.path)?;
-        let output_path = destination.join(&entry.path);
+    for entry in &entries {
+        create_safe_parent_directories_cached(destination, &entry.path, &mut verified_dirs)?;
         match entry.kind {
             TreeEntryKind::Regular | TreeEntryKind::Executable => {
-                let mut file = OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&output_path)
-                    .map_err(|error| materialization_error(&entry.path, error))?;
-                if mode != BlobMaterializationMode::StubBinaries
-                    || !is_known_binary_asset_path(&entry.path)
-                {
-                    let reader = match blobs.as_mut() {
-                        Some(reader) => reader,
-                        None => blobs.insert(BatchBlobReader::spawn(repo_root)?),
-                    };
-                    reader.copy_blob(&entry.object_id, &entry.path, &mut file, mode)?;
-                }
-                set_regular_file_mode(&output_path, entry.kind == TreeEntryKind::Executable)?;
-            }
-            TreeEntryKind::Symlink => {
-                let reader = match blobs.as_mut() {
-                    Some(reader) => reader,
-                    None => blobs.insert(BatchBlobReader::spawn(repo_root)?),
+                let item = BlobMaterializeEntry {
+                    object_id: &entry.object_id,
+                    path: &entry.path,
+                    executable: entry.kind == TreeEntryKind::Executable,
                 };
-                let target = reader.read_blob(&entry.object_id, &entry.path)?;
-                symlinks.push((entry.path, target));
+                if mode == BlobMaterializationMode::StubBinaries
+                    && is_known_binary_asset_path(&entry.path)
+                {
+                    stubs.push(item);
+                } else {
+                    blobs.push(item);
+                }
             }
+            TreeEntryKind::Symlink => symlink_entries.push(entry),
             TreeEntryKind::Gitlink => {
-                fs::create_dir(&output_path)
+                fs::create_dir(destination.join(&entry.path))
                     .map_err(|error| materialization_error(&entry.path, error))?;
             }
         }
     }
 
-    if let Some(reader) = blobs {
+    materialize_blob_entries(repo_root, destination, &stubs, &blobs, mode)?;
+
+    if !symlink_entries.is_empty() {
+        let mut reader = BatchBlobReader::spawn(repo_root)?;
+        let mut symlinks = Vec::with_capacity(symlink_entries.len());
+        for entry in symlink_entries {
+            let target = reader.read_blob(&entry.object_id, &entry.path)?;
+            symlinks.push((&entry.path, target));
+        }
         reader.finish()?;
-    }
-    for (path, target) in symlinks {
-        create_safe_parent_directories(destination, &path)?;
-        create_materialized_symlink(&destination.join(&path), &target)
-            .map_err(|error| materialization_error(&path, error))?;
+        for (path, target) in symlinks {
+            create_materialized_symlink(&destination.join(path), &target)
+                .map_err(|error| materialization_error(path, error))?;
+        }
     }
     Ok(())
 }
@@ -898,30 +899,8 @@ fn unsafe_tree_path(path: &Path) -> EngineError {
 }
 
 pub(crate) fn create_safe_parent_directories(root: &Path, relative: &Path) -> EngineResult<()> {
-    let Some(parent) = relative.parent() else {
-        return Ok(());
-    };
-    let mut current = root.to_path_buf();
-    for component in parent.components() {
-        let Component::Normal(segment) = component else {
-            return Err(unsafe_tree_path(relative));
-        };
-        current.push(segment);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_dir() => {}
-            Ok(_) => {
-                return Err(EngineError::new(format!(
-                    "refusing to materialize through non-directory path `{}`",
-                    current.display()
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|error| materialization_error(relative, error))?;
-            }
-            Err(error) => return Err(materialization_error(relative, error)),
-        }
-    }
-    Ok(())
+    let mut verified = rustc_hash::FxHashSet::default();
+    create_safe_parent_directories_cached(root, relative, &mut verified)
 }
 
 fn materialization_error(path: &Path, error: impl std::fmt::Display) -> EngineError {
@@ -929,24 +908,6 @@ fn materialization_error(path: &Path, error: impl std::fmt::Display) -> EngineEr
         "could not materialize base commit path `{}`: {error}",
         path.display()
     ))
-}
-
-#[cfg(unix)]
-fn set_regular_file_mode(path: &Path, executable: bool) -> EngineResult<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let mode = if executable { 0o755 } else { 0o644 };
-    let permissions = fs::Permissions::from_mode(mode);
-    fs::set_permissions(path, permissions).map_err(|error| materialization_error(path, error))
-}
-
-#[cfg(not(unix))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "shared cross-platform signature; Unix permission updates are fallible"
-)]
-fn set_regular_file_mode(_path: &Path, _executable: bool) -> EngineResult<()> {
-    Ok(())
 }
 
 #[cfg(unix)]
