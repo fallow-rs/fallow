@@ -1403,7 +1403,7 @@
           "const": "vitest"
         },
         {
-          "description": "Node.js built-in test runner (`node:test`) on Node.js 22.18 or later.\nEach test file runs in its own Node process.",
+          "description": "Node.js built-in test runner (`node:test`) on Node.js 22.23 or later.\nEach test file runs in its own Node process.",
           "type": "string",
           "const": "node-test"
         },

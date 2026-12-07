@@ -1707,7 +1707,7 @@ selects one. The default `auto` reads the project in this order:
 | Runner | Config value | Versions | Runtime of the companion |
 |---|---|---|---|
 | Vitest | `vitest` | 4.1 to 5 | `node`, then `bun` |
-| `node:test` | `node-test` | Node.js 22.18 to 26 | `node` |
+| `node:test` | `node-test` | Node.js 22.23 to 26 | `node` |
 | `bun test` | `bun-test` | Bun 1.4 and later 1.x releases | `bun` |
 
 The companion refuses a runner version outside this range. The run exits
@@ -1729,6 +1729,18 @@ Bun 1.3 is not supported. Bun 1.3.0 to 1.3.9 write no JUnit report when
 `--bail` is set, so a run gets no test results. Bun 1.3 also gives each
 failed test the JUnit type `AssertionError`, so a runtime error looks like
 an assertion failure. Bun 1.4 fixes both.
+
+Node.js 22.18 to 22.22 are not supported for `node-test`. When a child
+process of a test registers async loader hooks (for example
+`node --import tsx child.js`), these versions run each CommonJS file that
+the overlay hook serves in the CommonJS wrapper of the ESM loader. In that
+wrapper, `require` cannot load JSON, `require.cache` is `undefined`, and a
+loader such as tsx does not compile a required file. Node.js 22.23 has the
+fix. The help of the refusal is:
+
+```text
+install node 22.23.0 or a later version below 27.0.0; a node 22.x release from 22.23.0 is in the range
+```
 
 `borp` is a test runner that runs `node:test`. The script parser reads the
 test files of a `borp` command in the order of `borp` 1.0:
@@ -1858,6 +1870,9 @@ test run.
 - The hook needs Node 22.15 or later. On an older Node, and in browser mode,
   a native `require` loads the original file, and the path stays in
   `unloaded_paths`. A static `import` of the file is the workaround.
+- On Node 22.18 to 22.22, a Node child of a test that registers async loader
+  hooks has the `require` limits of the `node:test` runner on those versions
+  (see "Runners"). Use Node 22.23 or later for such a child.
 - The setup file also adds the subprocess preload to `NODE_OPTIONS` of the
   worker, with the overlay path and the active mutant (see the `node:test`
   section). So a Node process

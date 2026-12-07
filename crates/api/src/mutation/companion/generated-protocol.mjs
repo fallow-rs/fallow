@@ -87,7 +87,7 @@ export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
     {
       name: "node-test",
       package: "node",
-      min_version: "22.18.0",
+      min_version: "22.23.0",
       max_version_exclusive: "27.0.0",
     },
     {
