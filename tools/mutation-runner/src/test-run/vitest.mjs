@@ -26,6 +26,7 @@ import { join, resolve } from "node:path";
 
 import { testRunParts as parts } from "../adapters/vitest.mjs";
 import { createWorkDir } from "../adapters/child-process.mjs";
+import { encodeOverlay } from "../runtime/overlay-payload.mjs";
 import {
   TEST_ID_SEPARATOR,
   attributeHits,
@@ -422,9 +423,7 @@ const configure = (vitest, { plan, root, overlay, served, options }) => {
   const workDir = createWorkDir("fallow-mutation-test-run-", overlay);
   const preload = new URL(parts.SUBPROCESS_PRELOAD);
   preload.searchParams.set("overlay", workDir.overlayPath);
-  const entries = Object.fromEntries(
-    [...overlay].map(([path, entry]) => [path, { source: entry.source, target: entry.target }]),
-  );
+  const payload = encodeOverlay(overlay);
   for (const project of vitest.projects) {
     if (!project.config.setupFiles.includes(parts.SETUP_FILE)) {
       project.config.setupFiles = [parts.SETUP_FILE, ...project.config.setupFiles];
@@ -433,7 +432,7 @@ const configure = (vitest, { plan, root, overlay, served, options }) => {
     project.provide(parts.LOOP_BUDGET_KEY, null);
     project.provide(parts.FRESH_MODULES_KEY, false);
     project.provide(parts.RECORD_ARGS_KEY, false);
-    project.provide(parts.OVERLAY_KEY, entries);
+    project.provide(parts.OVERLAY_KEY, payload);
     project.provide(parts.SUBPROCESS_PRELOAD_KEY, preload.href);
   }
   vitest.config.reporters.push(

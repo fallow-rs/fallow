@@ -2,6 +2,7 @@ import * as vitest from "vitest";
 import { afterEach, beforeEach, inject, vi } from "vitest";
 
 import { installFallowMutation } from "./global.mjs";
+import { decodeOverlay, overlayLookup } from "./overlay-payload.mjs";
 import { RECORD_LIMIT, encodeArgs } from "./replay-value.mjs";
 import { setSubprocessPreload } from "./subprocess-options.mjs";
 import { captureWorkerState, workerStateChanged } from "./worker-state.mjs";
@@ -36,8 +37,11 @@ const loadHookApis = async () => {
   }
 };
 
-/** Gives the overlay entry `{ source, target }` of a file URL, or undefined. */
-const overlayEntry = (apis, overlay, url) => {
+/**
+ * Gives the overlay entry `{ source, target }` of a file URL, or undefined.
+ * `lookup` is the `overlayLookup` of the provided payload.
+ */
+const overlayEntry = (apis, lookup, url) => {
   if (!url.startsWith("file:")) return undefined;
   const path = apis.fileURLToPath(url);
   let key = path;
@@ -46,7 +50,7 @@ const overlayEntry = (apis, overlay, url) => {
   } catch {
     // A file that does not exist keeps its path. It has no overlay entry.
   }
-  return Object.hasOwn(overlay, key) ? overlay[key] : undefined;
+  return lookup(key);
 };
 
 /**
@@ -62,13 +66,12 @@ const overlayEntry = (apis, overlay, url) => {
  */
 const installRequireHook = async () => {
   const state = (globalThis[REQUIRE_HOOK] ??= {
-    overlay: {},
+    overlay: overlayLookup(null),
     loaded: new Set(),
     ready: false,
     hooksReady: false,
   });
-  const overlay = inject(OVERLAY_KEY);
-  state.overlay = overlay !== null && typeof overlay === "object" ? overlay : {};
+  state.overlay = overlayLookup(inject(OVERLAY_KEY));
   if (state.ready) return state;
   state.ready = true;
   const apis = await loadHookApis();
@@ -151,11 +154,9 @@ const clearRequireCache = () => {
   const createRequire = globalThis.process?.getBuiltinModule?.("node:module")?.createRequire;
   if (typeof createRequire !== "function") return;
   const cache = createRequire(import.meta.url).cache;
-  const overlay = inject(OVERLAY_KEY);
-  if (overlay === null || typeof overlay !== "object") return;
-  for (const [source, entry] of Object.entries(overlay)) {
+  for (const [source, entry] of decodeOverlay(inject(OVERLAY_KEY))) {
     delete cache[source];
-    if (typeof entry?.target === "string") delete cache[entry.target];
+    delete cache[entry.target];
   }
 };
 
