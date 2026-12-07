@@ -1528,7 +1528,7 @@ fn record(
 }
 
 /// The companion error code for a runner version outside the manifest range.
-const RUNNER_VERSION_CODE: &str = "runner-version";
+pub const RUNNER_VERSION_CODE: &str = "runner-version";
 
 /// Maps a setup fault to its schedule error. A `runner-version` error of the
 /// companion is a [`ScheduleError::RunnerVersion`], the same error as a

@@ -28,6 +28,7 @@ use crate::mutation::recorded_args;
 use crate::mutation::replay::{check_calls, output_outcome, output_side, verdict};
 use crate::mutation::run_dir::{RunFile, write_run_dir};
 use crate::mutation::runner_version::runner_version_help;
+use crate::mutation::scheduler::RUNNER_VERSION_CODE;
 use crate::mutation::transport::{CompanionLink, CompanionSpawner, ProcessSpawner, SpawnFailure};
 use crate::mutation::{
     MutationReplayOptions, MutationRunOptions, MutationRunScope, RecordArgsMode,
@@ -215,6 +216,14 @@ fn start(
     let ready = match link.request(&Request::Init(init), timeout) {
         Ok(Response::Ready(ready)) => ready,
         Ok(_) => return Err(replay_error("the companion answered init with no ready")),
+        // The companion checks the runtime version of `node-test` and
+        // `bun-test` itself, and refuses it at `init` before any `ready`.
+        Err(LinkFault::Remote(error)) if error.code == RUNNER_VERSION_CODE => {
+            return Err(
+                mutation_error("FALLOW_MUTATION_RUNNER_UNSUPPORTED", error.message)
+                    .with_help(runner_version_help(range)),
+            );
+        }
         Err(fault) => return Err(link_error("init", &fault)),
     };
     if !range.contains(&ready.runner_version) {
@@ -718,6 +727,49 @@ mod tests {
             pick_output(vec![output(Unstable, "a"), output(NoWitnessFound, "b")]).expect("one");
         assert_eq!(picked.verdict, Unstable);
         assert_eq!(picked.input.input_id.as_deref(), Some("a"));
+    }
+
+    /// A link that answers each request with one `error` response.
+    struct RemoteErrorLink(crate::mutation::protocol::RemoteError);
+
+    impl CompanionLink for RemoteErrorLink {
+        fn request(&mut self, _: &Request, _: Duration) -> Result<Response, LinkFault> {
+            Err(LinkFault::Remote(self.0.clone()))
+        }
+
+        fn shutdown(&mut self) {}
+    }
+
+    #[test]
+    fn a_runner_version_refusal_at_init_is_an_unsupported_runner_with_the_install_step() {
+        let message = "node:test of Node.js 22.22.0 is not supported; the supported range is >=22.23.0 <27.0.0";
+        let mut link: Box<dyn CompanionLink> =
+            Box::new(RemoteErrorLink(crate::mutation::protocol::RemoteError {
+                code: "runner-version".to_owned(),
+                message: message.to_owned(),
+                retryable: false,
+            }));
+        let init = InitRequest {
+            root: "/project".to_owned(),
+            runner: "node-test".to_owned(),
+            config_path: None,
+            run_dir: "/cache/run".to_owned(),
+            path_map: std::collections::BTreeMap::new(),
+            options: crate::mutation::protocol::InitOptions::default(),
+        };
+        let error =
+            start(&mut link, init, "node-test", Duration::from_secs(1)).expect_err("a refusal");
+        assert_eq!(
+            error.code.as_deref(),
+            Some("FALLOW_MUTATION_RUNNER_UNSUPPORTED")
+        );
+        assert_eq!(error.message, message);
+        assert_eq!(
+            error.help.as_deref(),
+            Some(
+                "install node 22.23.0 or a later version below 27.0.0; a node 22.x release from 22.23.0 is in the range"
+            )
+        );
     }
 
     #[test]

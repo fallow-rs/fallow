@@ -10,7 +10,7 @@ import { isSupportedVersion, unsupportedVersion } from "../src/adapters/common.m
 // such as tsx. So a test child under the overlay hook fails on those versions.
 // Node 22.23 has the fix (nodejs/node#57327), so the node-test runner starts
 // there (#5909).
-for (const version of ["22.18.0", "22.20.0", "22.22.9"]) {
+for (const version of ["22.18.0", "22.20.0", "22.22.9", "27.0.0"]) {
   test(`the node-test runner refuses Node.js ${version}`, () => {
     assert.equal(isSupportedVersion("node-test", version), false);
   });
