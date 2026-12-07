@@ -253,7 +253,7 @@ Exit codes and the JSON error format are in [In pull requests](#in-pull-requests
 
 ## Contributing
 
-To report a missing framework plugin or a false positive, [open an issue](https://github.com/fallow-rs/fallow/issues). [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup. [docs/README.md](docs/README.md) is the entry point for maintainer documentation.
+To report a missing framework plugin or a false positive, [open an issue](https://github.com/fallow-rs/fallow/issues). [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, [ROADMAP.md](ROADMAP.md) tracks upcoming work, [SECURITY.md](SECURITY.md) has the security policy, and [docs/README.md](docs/README.md) is the entry point for maintainer documentation.
 
 Thank you to everyone who contributes code, bug reports and ideas.
 
