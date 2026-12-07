@@ -199,6 +199,7 @@ jobs:
               - 'crates/engine/src/repo_refs.rs'
               - 'crates/engine/src/repo_refs_linked_worktree.rs'
               - 'crates/engine/src/base_worktree_orphans.rs'
+              - 'crates/engine/src/base_worktree_registration.rs'
               - 'crates/engine/src/audit_snapshot_dir.rs'
               - 'crates/engine/src/shell_quote.rs'
               - 'crates/engine/src/validate.rs'
@@ -911,6 +912,7 @@ jobs:
           -p fallow-process -p fallow-cli -p fallow-config -p fallow-types
           -p fallow-graph -p fallow-api -p fallow-multicall
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
+          | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/))
           | (binary_id(fallow-cli::integration) & test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline))
           | (package(fallow-core) & test(symlink))

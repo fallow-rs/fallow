@@ -29,6 +29,9 @@ const FALLOW_BASE_WORKTREE_PREFIX: &str = "fallow-audit-base-";
 /// mutations of `<git-common-dir>/worktrees`.
 const REPO_WORKTREE_ADMIN_LOCK_NAME: &str = "fallow-worktrees.lock";
 
+#[cfg(windows)]
+const WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
 /// Gitfile contents written into `<snapshot>/.git` after Fallow deregisters
 /// a base snapshot.
 ///
@@ -220,29 +223,87 @@ pub(crate) fn lock_repo_worktree_admin(repo_root: &Path) -> std::io::Result<Repo
     let common_dir = crate::changed_files::resolve_git_common_dir(repo_root)
         .map_err(|error| std::io::Error::other(error.describe()))?;
     let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
-    let file = match open_admin_lock_file(&lock_path, true) {
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            match open_admin_lock_file(&lock_path, false) {
-                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                    tracing::debug!(
-                        path = %lock_path.display(),
-                        "repository worktree lock is not readable; running without it",
-                    );
-                    return Ok(RepoWorktreeAdminLock(None));
-                }
-                result => result?,
-            }
-        }
-        result => result?,
+    let Some(file) = open_admin_lock_with_fallback(&lock_path)? else {
+        return Ok(RepoWorktreeAdminLock(None));
     };
     if !is_regular_file(&file.metadata()?) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "refusing to lock a non-file repository worktree lock entry",
-        ));
+        return Err(non_regular_lock_error());
     }
     file.lock()?;
     Ok(RepoWorktreeAdminLock(Some(file)))
+}
+
+fn non_regular_lock_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "refusing to lock a non-file repository worktree lock entry",
+    )
+}
+
+/// Confirm that `lock_path` exists and is a regular file before treating a
+/// `PermissionDenied` open failure as a shared-repository permission limit.
+///
+/// On Windows, opening a directory fails with `ERROR_ACCESS_DENIED`, and on
+/// Unix opening an unreadable FIFO or device also fails with `EACCES`. In both
+/// cases the entry is not a regular file and must fail closed instead of
+/// falling back to an unlocked mutation.
+fn confirm_existing_regular_lock_file(
+    lock_path: &Path,
+    permission_error: std::io::Error,
+) -> std::io::Result<fs::Metadata> {
+    match fs::symlink_metadata(lock_path) {
+        Ok(metadata) if is_regular_file(&metadata) => Ok(metadata),
+        Ok(_) => Err(non_regular_lock_error()),
+        Err(_) => Err(permission_error),
+    }
+}
+
+fn same_regular_entry(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        before.dev() == after.dev() && before.ino() == after.ino()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        // Stable std exposes no Windows file ID. Attributes are left out:
+        // an attribute change does not replace the file.
+        before.creation_time() == after.creation_time() && before.file_size() == after.file_size()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (before, after);
+        true
+    }
+}
+
+fn open_admin_lock_with_fallback(lock_path: &Path) -> std::io::Result<Option<fs::File>> {
+    let before = match open_admin_lock_file(lock_path, true) {
+        Ok(file) => return Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            confirm_existing_regular_lock_file(lock_path, error)?
+        }
+        Err(error) => return Err(error),
+    };
+    match open_admin_lock_file(lock_path, false) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            let after = confirm_existing_regular_lock_file(lock_path, error)?;
+            if !same_regular_entry(&before, &after) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "repository worktree lock changed while checking permissions",
+                ));
+            }
+            tracing::debug!(
+                path = %lock_path.display(),
+                "repository worktree lock is not readable; running without it",
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Open the lock file. A writable open creates the file with mode `0666`
@@ -260,6 +321,11 @@ fn open_admin_lock_file(lock_path: &Path, writable: bool) -> std::io::Result<fs:
         options
             .mode(0o666)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.custom_flags(WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options.open(lock_path)
 }
@@ -396,9 +462,12 @@ pub fn parse_worktree_gitdir(contents: &str) -> Option<PathBuf> {
         .map(|rest| PathBuf::from(rest.trim()))
 }
 
+/// Windows reports symlinks and junctions as non-files here. Other reparse
+/// points, such as cloud-sync placeholders, stay regular files, because
+/// sync clients convert ordinary `.git` stubs and lock files to them.
 #[expect(
     clippy::filetype_is_file,
-    reason = "a gitfile must be a regular file, not an arbitrary non-directory"
+    reason = "gitfiles and lock files must be regular files, not directories, symlinks, or special files"
 )]
 fn is_regular_file(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_file()
@@ -877,9 +946,166 @@ mod tests {
             drop(fallback_reader.join().expect("fallback reader"));
             fs::remove_file(&lock_path).expect("remove lock fifo");
         }
+        #[cfg(windows)]
+        {
+            let target = temp.path().join("outside-lock-target");
+            fs::write(&target, "untouched\n").expect("write target");
+            // ERROR_PRIVILEGE_NOT_HELD: the runner cannot create symlinks.
+            const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+            let created = match std::os::windows::fs::symlink_file(&target, &lock_path) {
+                Ok(()) => true,
+                Err(error) if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => false,
+                Err(error) => panic!("create lock symlink: {error}"),
+            };
+            if created {
+                assert!(create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err());
+                assert!(deregister_base_worktree(&repo, &existing).is_err());
+                assert_eq!(registered_worktrees(&repo), before_block);
+                assert_eq!(
+                    fs::read_to_string(&target).expect("read target"),
+                    "untouched\n"
+                );
+                fs::remove_file(&lock_path).expect("remove lock symlink");
+            }
+        }
 
         deregister_base_worktree(&repo, &existing).expect("deregistration succeeds once unblocked");
         assert_eq!(registered_worktrees(&repo).len(), 1);
         let _ = fs::remove_dir_all(&existing);
+    }
+
+    /// A non-regular lock entry that returns `PermissionDenied` on open (such
+    /// as a mode-`0000` FIFO on Unix, mirroring a directory on Windows) must
+    /// still fail closed instead of taking the shared-repository unlocked
+    /// fallback.
+    #[cfg(unix)]
+    #[test]
+    fn worktree_registration_refuses_unreadable_non_regular_admin_lock() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let existing = temp.path().join("fallow-audit-base-existing");
+        create_detached_base_worktree(&repo, &existing, "HEAD")
+            .expect("initial base worktree should register");
+        let before_block = registered_worktrees(&repo);
+
+        let common_dir = crate::changed_files::resolve_git_common_dir(&repo).expect("common dir");
+        let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::remove_file(&lock_path).expect("remove lock file");
+
+        let status = Command::new("mkfifo")
+            .arg(&lock_path)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo must create the test pipe");
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o000))
+            .expect("strip permissions from FIFO");
+
+        let blocked_new = temp.path().join("fallow-audit-base-blocked-fifo");
+        assert!(
+            create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err(),
+            "registration must fail closed on an unreadable FIFO lock path",
+        );
+        assert!(!blocked_new.exists());
+        assert_eq!(registered_worktrees(&repo), before_block);
+        assert!(
+            deregister_base_worktree(&repo, &existing).is_err(),
+            "deregistration must fail closed on an unreadable FIFO lock path",
+        );
+        assert_eq!(registered_worktrees(&repo), before_block);
+
+        fs::remove_file(&lock_path).expect("remove unreadable FIFO");
+        deregister_base_worktree(&repo, &existing).expect("deregistration succeeds once unblocked");
+        let _ = fs::remove_dir_all(&existing);
+    }
+
+    #[test]
+    fn lock_entry_identity_survives_attribute_change() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let lock_path = temp.path().join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::write(&lock_path, "").expect("write lock file");
+        let before = fs::symlink_metadata(&lock_path).expect("metadata before");
+        let mut readonly = before.permissions();
+        readonly.set_readonly(true);
+        fs::set_permissions(&lock_path, readonly).expect("mark lock file read-only");
+        let after = fs::symlink_metadata(&lock_path).expect("metadata after");
+        let mut writable = after.permissions();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "restores the test file so the temp dir can be removed"
+        )]
+        writable.set_readonly(false);
+        fs::set_permissions(&lock_path, writable).expect("restore permissions");
+
+        assert!(
+            same_regular_entry(&before, &after),
+            "an attribute change must not count as a replaced lock file",
+        );
+    }
+
+    #[test]
+    fn worktree_registration_works_with_readonly_regular_admin_lock() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let common_dir = crate::changed_files::resolve_git_common_dir(&repo).expect("common dir");
+        let lock_path = common_dir.join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::write(&lock_path, "").expect("write lock file");
+
+        let original_perms = fs::metadata(&lock_path)
+            .expect("lock metadata")
+            .permissions();
+        let mut readonly_perms = original_perms.clone();
+        readonly_perms.set_readonly(true);
+        fs::set_permissions(&lock_path, readonly_perms).expect("mark lock file read-only");
+
+        let write_open_result = open_admin_lock_file(&lock_path, true);
+        let lock_guard_result = lock_repo_worktree_admin(&repo);
+        let lock_held_file = lock_guard_result
+            .as_ref()
+            .ok()
+            .map(|guard| guard.0.is_some());
+        drop(lock_guard_result);
+
+        let destination = temp.path().join("fallow-audit-base-readonly");
+        let create_result = create_detached_base_worktree(&repo, &destination, "HEAD");
+        let deregister_result = create_result
+            .is_ok()
+            .then(|| deregister_base_worktree(&repo, &destination));
+
+        fs::set_permissions(&lock_path, original_perms).expect("restore original permissions");
+
+        #[cfg(unix)]
+        if !rustix::process::geteuid().is_root() {
+            assert_eq!(
+                write_open_result
+                    .expect_err("read-only lock must reject writable open")
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied,
+            );
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            write_open_result
+                .expect_err("read-only lock must reject writable open")
+                .kind(),
+            std::io::ErrorKind::PermissionDenied,
+        );
+        #[cfg(not(any(unix, windows)))]
+        let _ = write_open_result;
+        assert_eq!(
+            lock_held_file,
+            Some(true),
+            "read-only regular lock must hold a real file handle rather than running unlocked",
+        );
+        create_result.expect("registration with a read-only regular lock file must succeed");
+        deregister_result
+            .expect("create succeeded")
+            .expect("deregistration with a read-only regular lock file must succeed");
+        assert_eq!(registered_worktrees(&repo).len(), 1);
+        let _ = fs::remove_dir_all(&destination);
     }
 }
