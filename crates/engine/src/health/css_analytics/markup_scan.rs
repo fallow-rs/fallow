@@ -13,17 +13,6 @@ pub(super) struct MarkupCssCandidates {
     pub(super) near_duplicate_css_in_js_tokens: Vec<fallow_output::NearDuplicateThemeToken>,
 }
 
-struct MarkupTokenCandidates {
-    tailwind_arbitrary_values: Vec<fallow_output::TailwindArbitraryValue>,
-    cva_duplicate_variant_blocks: Vec<fallow_output::CvaDuplicateVariantBlock>,
-    cva_variant_token_drifts: Vec<fallow_output::CvaVariantTokenDrift>,
-}
-
-struct MarkupReferenceCandidates {
-    unresolved_class_references: Vec<fallow_output::UnresolvedClassReference>,
-    unreferenced_css_classes: Vec<fallow_output::UnreferencedCssClass>,
-}
-
 struct ThemeTokenCandidates {
     unused: Vec<fallow_output::UnusedThemeToken>,
     near_duplicates: Vec<fallow_output::NearDuplicateThemeToken>,
@@ -49,46 +38,127 @@ pub(super) struct MarkupCssCandidateInput<'a> {
     pub(super) summary: &'a mut fallow_output::CssAnalyticsSummary,
 }
 
+#[derive(Default)]
+struct FusedChunk {
+    tailwind_hits: Vec<TailwindFileHits>,
+    cva: CvaScanAccum,
+    unresolved_refs: Vec<fallow_output::UnresolvedClassReference>,
+    seen_unresolved: rustc_hash::FxHashSet<(String, u32, String)>,
+    ref_surface: CssReferenceSurfacePartial,
+}
+
+struct FusedScanPlan<'a> {
+    ctx: HealthScanCtx<'a>,
+    output_changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
+    uses_tailwind: bool,
+    typo_targets: Option<&'a TypoTargets<'a>>,
+    cva_token_candidates: Option<&'a [ComparableThemeTokenCandidate]>,
+    target_filter: Option<&'a CssReferenceTargetFilter<'a>>,
+}
+
+fn scan_fused_file(
+    chunk: &mut FusedChunk,
+    file_idx: usize,
+    file: &fallow_types::discover::DiscoveredFile,
+    plan: &FusedScanPlan<'_>,
+) {
+    let markup_rel = if plan.uses_tailwind || plan.typo_targets.is_some() {
+        markup_scan_target_rel(file, plan.ctx)
+    } else {
+        None
+    };
+    let cva_rel = is_js_style_scan_target(file, plan.ctx);
+    let ref_ext = if plan.target_filter.is_some() {
+        is_css_reference_surface_source_target(file, plan.ctx.config, plan.ctx.ignore_set)
+    } else {
+        None
+    };
+    if markup_rel.is_none() && cva_rel.is_none() && ref_ext.is_none() {
+        return;
+    }
+    let Ok(source) = std::fs::read_to_string(&file.path) else {
+        return;
+    };
+
+    let mut pre_scanned_markup: Option<fallow_extract::css_classes::MarkupClassScan> = None;
+    if let Some(ref rel) = markup_rel {
+        if plan.uses_tailwind {
+            let uses = scan_tailwind_arbitrary_values(&source, plan.ctx.config);
+            if !uses.is_empty() {
+                let reported = plan.output_changed_files.is_none_or(|changed| {
+                    css_output_path_in_changed_scope(rel, plan.ctx.config, changed)
+                });
+                chunk.tailwind_hits.push(TailwindFileHits {
+                    file_idx,
+                    rel: rel.clone(),
+                    reported,
+                    uses,
+                });
+            }
+        }
+        if let Some(targets) = plan.typo_targets {
+            let scan = fallow_extract::css_classes::scan_markup_class_tokens(&source);
+            collect_unresolved_class_refs_from_tokens(
+                &scan.static_tokens,
+                rel,
+                targets,
+                &mut chunk.seen_unresolved,
+                &mut chunk.unresolved_refs,
+            );
+            pre_scanned_markup = Some(scan);
+        }
+    }
+
+    if let Some(ref rel) = cva_rel {
+        collect_cva_for_source(
+            rel,
+            &source,
+            plan.cva_token_candidates,
+            plan.ctx.config,
+            &mut chunk.cva,
+        );
+    }
+
+    if let Some(ext) = ref_ext {
+        chunk.ref_surface.add_source_file(
+            file_idx,
+            ext,
+            &source,
+            pre_scanned_markup.as_ref(),
+            plan.target_filter,
+        );
+    }
+}
+
+fn merge_fused_chunks(mut a: FusedChunk, b: FusedChunk) -> FusedChunk {
+    a.tailwind_hits.extend(b.tailwind_hits);
+    for (k, v) in b.cva.blocks {
+        a.cva.blocks.entry(k).or_default().extend(v);
+    }
+    for drift in b.cva.drifts {
+        let key = (
+            drift.path.clone(),
+            drift.line,
+            drift.class_token.clone(),
+            drift.nearest_token.name.clone(),
+        );
+        if a.cva.seen_drifts.insert(key) {
+            a.cva.drifts.push(drift);
+        }
+    }
+    for uref in b.unresolved_refs {
+        let key = (uref.path.clone(), uref.line, uref.class.clone());
+        if a.seen_unresolved.insert(key) {
+            a.unresolved_refs.push(uref);
+        }
+    }
+    a.ref_surface = a.ref_surface.merge(b.ref_surface);
+    a
+}
+
 pub(super) fn scan_markup_css_candidates(
     input: &mut MarkupCssCandidateInput<'_>,
 ) -> MarkupCssCandidates {
-    let markup = scan_markup_token_candidates(input);
-    let references = scan_markup_reference_candidates(input);
-    let theme = scan_theme_token_candidates(input);
-
-    MarkupCssCandidates {
-        tailwind_arbitrary_values: markup.tailwind_arbitrary_values,
-        cva_duplicate_variant_blocks: markup.cva_duplicate_variant_blocks,
-        cva_variant_token_drifts: markup.cva_variant_token_drifts,
-        unresolved_class_references: references.unresolved_class_references,
-        unreferenced_css_classes: references.unreferenced_css_classes,
-        unused_theme_tokens: theme.unused,
-        near_duplicate_theme_tokens: theme.near_duplicates,
-        near_duplicate_css_in_js_tokens: theme.css_in_js_near_duplicates,
-    }
-}
-
-fn scan_markup_token_candidates(input: &mut MarkupCssCandidateInput<'_>) -> MarkupTokenCandidates {
-    let ctx = markup_scan_ctx(input);
-    MarkupTokenCandidates {
-        tailwind_arbitrary_values: scan_markup_tailwind_arbitrary_values(
-            input.files,
-            ctx,
-            input.output_changed_files,
-            input.summary,
-        ),
-        cva_duplicate_variant_blocks: scan_cva_duplicate_variant_blocks(input.files, ctx),
-        cva_variant_token_drifts: scan_cva_variant_token_drifts(
-            input.files,
-            ctx,
-            input.token_candidates,
-        ),
-    }
-}
-
-fn scan_markup_reference_candidates(
-    input: &mut MarkupCssCandidateInput<'_>,
-) -> MarkupReferenceCandidates {
     let ctx = markup_scan_ctx(input);
     let fallback_class_inventory;
     let class_inventory = if let Some(artifacts) = input.styling_artifacts {
@@ -97,23 +167,133 @@ fn scan_markup_reference_candidates(
         fallback_class_inventory = css_class_inventory(input.files, input.config, input.ignore_set);
         &fallback_class_inventory
     };
-    MarkupReferenceCandidates {
-        unresolved_class_references: scan_unresolved_class_references(
-            input.files,
-            ctx,
-            input.summary,
-            Some(class_inventory),
-        ),
-        unreferenced_css_classes: scan_unreferenced_css_classes(
-            input.files,
-            ctx,
-            input.summary,
-            input
-                .styling_artifacts
-                .map(|artifacts| &artifacts.reference_surface),
-            Some(class_inventory),
-        ),
+
+    input.summary.preprocessor_stylesheets = saturate_len(class_inventory.preprocessor_files);
+    let abstain_preprocessor = class_inventory.preprocessor_files > class_inventory.css_files;
+    if abstain_preprocessor {
+        input.summary.preprocessor_reachability_abstained = true;
     }
+
+    let uses_tailwind = project_uses_tailwind(&input.config.root);
+    let typo_targets = (!abstain_preprocessor && !class_inventory.typo_target_classes.is_empty())
+        .then(|| {
+            build_typo_targets(
+                &class_inventory.typo_target_classes,
+                class_inventory.loads_tailwind || uses_tailwind,
+            )
+        });
+
+    let run_unreferenced = ctx.changed_files.is_none()
+        && ctx.ws_roots.is_none()
+        && !abstain_preprocessor
+        && !class_inventory.defined_classes.is_empty();
+    let published = run_unreferenced.then(|| published_css_paths(input.config));
+    let target_filter = match (&published, input.styling_artifacts) {
+        (Some(published), None) => {
+            let filter = CssReferenceTargetFilter::from_inventory(class_inventory, published);
+            (!filter.is_empty()).then_some(filter)
+        }
+        _ => None,
+    };
+
+    let cva_token_candidates: Option<&[ComparableThemeTokenCandidate]> =
+        if input.token_candidates.is_definitely_empty() {
+            None
+        } else {
+            let candidates = input.token_candidates.get();
+            (!candidates.is_empty()).then_some(candidates)
+        };
+
+    let plan = FusedScanPlan {
+        ctx,
+        output_changed_files: input.output_changed_files,
+        uses_tailwind,
+        typo_targets: typo_targets.as_ref(),
+        cva_token_candidates,
+        target_filter: target_filter.as_ref(),
+    };
+    let files = input.files;
+    let (fused, markdown_partial) = rayon::join(
+        || {
+            files
+                .par_iter()
+                .enumerate()
+                .fold(FusedChunk::default, |mut chunk, (file_idx, file)| {
+                    scan_fused_file(&mut chunk, file_idx, file, &plan);
+                    chunk
+                })
+                .reduce(FusedChunk::default, merge_fused_chunks)
+        },
+        || {
+            target_filter.as_ref().map(|filter| {
+                collect_markdown_reference_surface_partial(
+                    files.len(),
+                    ctx.config,
+                    ctx.ignore_set,
+                    Some(filter),
+                )
+            })
+        },
+    );
+
+    let tailwind_arbitrary_values =
+        finalize_tailwind_arbitrary_values(fused.tailwind_hits, input.summary);
+    let cva_duplicate_variant_blocks = finalize_cva_duplicate_variant_blocks(fused.cva.blocks);
+    let mut cva_variant_token_drifts = fused.cva.drifts;
+    sort_cva_variant_token_drifts(&mut cva_variant_token_drifts);
+
+    let mut unresolved_class_references = fused.unresolved_refs;
+    sort_unresolved_class_references(&mut unresolved_class_references);
+    input.summary.unresolved_class_references = saturate_len(unresolved_class_references.len());
+
+    let unreferenced_css_classes = resolve_unreferenced_css_classes(
+        published.as_ref(),
+        class_inventory,
+        fused.ref_surface,
+        markdown_partial,
+        input,
+    );
+
+    let theme = scan_theme_token_candidates(input);
+
+    MarkupCssCandidates {
+        tailwind_arbitrary_values,
+        cva_duplicate_variant_blocks,
+        cva_variant_token_drifts,
+        unresolved_class_references,
+        unreferenced_css_classes,
+        unused_theme_tokens: theme.unused,
+        near_duplicate_theme_tokens: theme.near_duplicates,
+        near_duplicate_css_in_js_tokens: theme.css_in_js_near_duplicates,
+    }
+}
+
+fn resolve_unreferenced_css_classes(
+    published: Option<&rustc_hash::FxHashSet<String>>,
+    class_inventory: &CssClassInventory,
+    ref_surface: CssReferenceSurfacePartial,
+    markdown_partial: Option<CssReferenceSurfacePartial>,
+    input: &mut MarkupCssCandidateInput<'_>,
+) -> Vec<fallow_output::UnreferencedCssClass> {
+    let Some(published) = published else {
+        return Vec::new();
+    };
+    let owned_surface;
+    let surface = if let Some(artifacts) = input.styling_artifacts {
+        &artifacts.reference_surface
+    } else if let Some(markdown_partial) = markdown_partial {
+        owned_surface = ref_surface.merge(markdown_partial).finish();
+        &owned_surface
+    } else {
+        return Vec::new();
+    };
+    finalize_unreferenced_css_classes(
+        class_inventory,
+        published,
+        input.config,
+        surface,
+        input.summary,
+    )
 }
 
 fn scan_theme_token_candidates(input: &mut MarkupCssCandidateInput<'_>) -> ThemeTokenCandidates {
@@ -216,28 +396,6 @@ pub(super) fn css_report_scan_target<'a>(
         return None;
     }
     Some((relative, kind))
-}
-
-pub(super) fn record_scoped_unused_classes(
-    source: &str,
-    relative: &std::path::Path,
-    summary: &mut fallow_output::CssAnalyticsSummary,
-    scoped_unused: &mut Vec<fallow_output::ScopedUnusedClasses>,
-) {
-    let Some(found) = fallow_extract::sfc_css::scoped_unused_classes_at(source) else {
-        return;
-    };
-    let classes = found.classes;
-
-    summary.scoped_unused_classes = summary
-        .scoped_unused_classes
-        .saturating_add(u32::try_from(classes.len()).unwrap_or(u32::MAX));
-    scoped_unused.push(fallow_output::ScopedUnusedClasses {
-        path: relative.to_string_lossy().replace('\\', "/"),
-        line: found.line,
-        classes,
-        actions: vec![fallow_output::CssCandidateAction::verify_scoped_classes()],
-    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -34,7 +34,10 @@ fn collect_class_shaped_tokens(source: &str, out: &mut rustc_hash::FxHashSet<Str
                 }
             }
             let tok = source[start..i].trim_matches('-');
-            if tok.contains('-') && tok.as_bytes().first().is_some_and(u8::is_ascii_lowercase) {
+            if tok.contains('-')
+                && tok.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && !out.contains(tok)
+            {
                 out.insert(tok.to_owned());
             }
         } else {
@@ -169,23 +172,30 @@ pub(super) fn classify_theme_token_candidates_from_tokens(
 fn collect_theme_usage_tokens(
     input: &UnusedThemeTokenScanInput<'_>,
 ) -> rustc_hash::FxHashSet<String> {
-    let mut utility_tokens: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    let mut utility_tokens: rustc_hash::FxHashSet<String> = input
+        .files
+        .par_iter()
+        .fold(rustc_hash::FxHashSet::default, |mut acc, file| {
+            let path = &file.path;
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
+                return acc;
+            }
+            let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
+            if input.ignore_set.is_match(relative) {
+                return acc;
+            }
+            if let Ok(source) = std::fs::read_to_string(path) {
+                collect_class_shaped_tokens(&source, &mut acc);
+            }
+            acc
+        })
+        .reduce(rustc_hash::FxHashSet::default, |mut a, b| {
+            a.extend(b);
+            a
+        });
     for apply in &input.tokens.apply_tokens {
         collect_class_shaped_tokens(apply, &mut utility_tokens);
-    }
-    for file in input.files {
-        let path = &file.path;
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
-            continue;
-        }
-        let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
-        if input.ignore_set.is_match(relative) {
-            continue;
-        }
-        if let Ok(source) = std::fs::read_to_string(path) {
-            collect_class_shaped_tokens(&source, &mut utility_tokens);
-        }
     }
     utility_tokens
 }

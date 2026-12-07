@@ -14,23 +14,29 @@ pub(super) struct TokenConsumersInput<'a> {
 fn collect_located_utility_consumers(
     input: &TokenConsumersInput<'_>,
 ) -> Vec<(String, std::sync::Arc<str>, u32)> {
-    let mut located = Vec::new();
-    for file in input.files {
-        let path = &file.path;
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
-            continue;
-        }
-        let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
-        if input.ignore_set.is_match(relative) {
-            continue;
-        }
-        let rel = relative.to_string_lossy().replace('\\', "/");
-        if let Ok(source) = std::fs::read_to_string(path) {
-            collect_class_shaped_tokens_located(&source, &rel, &mut located);
-        }
-    }
-    located
+    input
+        .files
+        .par_iter()
+        .fold(Vec::new, |mut located, file| {
+            let path = &file.path;
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
+                return located;
+            }
+            let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
+            if input.ignore_set.is_match(relative) {
+                return located;
+            }
+            let rel = relative.to_string_lossy().replace('\\', "/");
+            if let Ok(source) = std::fs::read_to_string(path) {
+                collect_class_shaped_tokens_located(&source, &rel, &mut located);
+            }
+            located
+        })
+        .reduce(Vec::new, |mut a, b| {
+            a.extend(b);
+            a
+        })
 }
 
 pub(super) fn build_token_consumers(

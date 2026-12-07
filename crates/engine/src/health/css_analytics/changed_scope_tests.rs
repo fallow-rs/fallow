@@ -110,7 +110,10 @@ fn a_plugin_directive_in_a_comment_or_string_is_not_a_plugin() {
         "@plugins \"x\";",
     ] {
         let mut tokens = CssTokenSets::default();
-        tokens.record_theme(source, "src/theme.css");
+        tokens.record_stylesheet_tokens(
+            fallow_extract::css::scan_stylesheet_tokens(source),
+            "src/theme.css",
+        );
         assert!(!tokens.any_plugin_directive, "{source}");
     }
     for source in [
@@ -118,7 +121,10 @@ fn a_plugin_directive_in_a_comment_or_string_is_not_a_plugin() {
         "@plugin './local.js';",
     ] {
         let mut tokens = CssTokenSets::default();
-        tokens.record_theme(source, "src/theme.css");
+        tokens.record_stylesheet_tokens(
+            fallow_extract::css::scan_stylesheet_tokens(source),
+            "src/theme.css",
+        );
         assert!(tokens.any_plugin_directive, "{source}");
     }
 }
