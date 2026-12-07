@@ -1346,8 +1346,8 @@ pub enum Command {
         /// Gate complexity findings in test files like findings in other
         /// files. Overrides `audit.gateTestFiles` in the config file.
         ///
-        /// A complexity finding in a test file then keeps its rule severity,
-        /// has no `gate_exemption`, and the active gate counts it.
+        /// A complexity finding in a test file then has no `gate_exemption`,
+        /// and the gate rules for findings in other files apply to it.
         #[arg(long, help_heading = "Gates")]
         gate_test_files: bool,
 

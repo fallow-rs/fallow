@@ -11369,7 +11369,7 @@
           "default": null,
           "env": null,
           "help": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file",
-          "long_help": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file.\n\nA complexity finding in a test file then keeps its rule severity, has no `gate_exemption`, and the active gate counts it.",
+          "long_help": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file.\n\nA complexity finding in a test file then has no `gate_exemption`, and the gate rules for findings in other files apply to it.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,

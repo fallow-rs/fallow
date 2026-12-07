@@ -2784,7 +2784,7 @@
           "type": "bool",
           "required": false,
           "description": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file",
-          "long_description": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file.\n\nA complexity finding in a test file then keeps its rule severity, has no `gate_exemption`, and the active gate counts it.",
+          "long_description": "Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file.\n\nA complexity finding in a test file then has no `gate_exemption`, and the gate rules for findings in other files apply to it.",
           "possible_values": [
             "true",
             "false"

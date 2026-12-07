@@ -958,7 +958,7 @@ pub struct AuditConfig {
 
     /// Gate complexity findings in test files like findings in other files (default: `false`).
     ///
-    /// By default, `fallow audit` reports a complexity finding in a test file (a spec, a test directory, an end-to-end suite, a mock, or a fixture) with `effective_severity: warn` and `gate_exemption: "test-file"`, and the finding never fails the verdict. Set to `true` to remove this exemption: the finding keeps its rule severity, has no `gate_exemption`, and the active gate counts it as it counts any other finding. `fallow health` always reports test-file findings at their rule severity. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// By default, `fallow audit` reports a complexity finding in a test file (a spec, a test directory, an end-to-end suite, a mock, or a fixture) with `effective_severity: warn` and `gate_exemption: "test-file"`, and the finding never fails the verdict. Set to `true` to remove this exemption: the finding has no `gate_exemption`, and the gate rules for findings in other files apply to it (CLI override: `--gate-test-files` and `--no-gate-test-files`). `fallow health` always reports test-file findings at their rule severity. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_test_files: Option<bool>,
 

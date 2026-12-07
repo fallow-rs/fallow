@@ -299,7 +299,11 @@ fn gate_test_files_flags_override_the_config() {
     commit_all(tmp.path(), "head");
     let gated = run_audit_with(tmp.path(), "new-only", "json", &["--gate-test-files"]);
     assert_eq!(gated.code, 1, "stdout: {}", gated.stdout);
-    assert!(finding(&parse_json(&gated), TEST_FILE).get("gate_exemption").is_none());
+    assert!(
+        finding(&parse_json(&gated), TEST_FILE)
+            .get("gate_exemption")
+            .is_none()
+    );
 
     let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
     write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
@@ -307,5 +311,9 @@ fn gate_test_files_flags_override_the_config() {
     let exempt = run_audit_with(tmp.path(), "new-only", "json", &["--no-gate-test-files"]);
     assert_eq!(exempt.code, 0, "stdout: {}", exempt.stdout);
     let json = parse_json(&exempt);
-    assert_eq!(finding(&json, TEST_FILE)["gate_exemption"], "test-file", "{json:#}");
+    assert_eq!(
+        finding(&json, TEST_FILE)["gate_exemption"],
+        "test-file",
+        "{json:#}"
+    );
 }
