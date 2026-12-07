@@ -348,6 +348,8 @@ use base_run::BaseRunInputs;
 #[path = "audit_dead_code.rs"]
 mod dead_code;
 use dead_code::{CheckPass, run_audit_check_and_dupes};
+#[path = "audit_in_memory_base.rs"]
+mod in_memory_base;
 #[path = "audit_runs.rs"]
 mod runs;
 
@@ -557,7 +559,6 @@ impl AuditBackend for CliAuditBackend<'_> {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         shared_diff()
     }
-
     fn early_diff_risk_rules(&self) -> Option<fallow_api::diff_risk::DiffRiskRules<'_>> {
         if let Some(dead_code) = runs::sub_analysis(
             self.head,
@@ -578,6 +579,13 @@ impl AuditBackend for CliAuditBackend<'_> {
             ));
         }
         None
+    }
+
+    fn run_head_with_in_memory_base(
+        &self,
+        input: &AuditRunInput<'_>,
+    ) -> fallow_api::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode> {
+        in_memory_base::run_head_with_in_memory_base(self, input)
     }
 }
 
@@ -627,6 +635,7 @@ fn run_audit_base_analyses(
         retain_modules_for_health: share_dead_code_parse_with_health || opts.brief,
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: crate::check::RunHandover::default(),
+        delta_dupes: None,
     };
     let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass, true)?;
     // The public-export set of the base graph is brief-only. The pass keeps
@@ -761,94 +770,14 @@ fn run_audit_head_analyses(
     changed_since: Option<&str>,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Result<HeadAnalyses, ExitCode> {
-    let share_dead_code_parse_with_health =
-        opts.analyses.health && run.production_modes().dead_code_matches_health();
-    let pass = CheckPass {
-        run,
-        changed_since,
-        changed_files: Some(changed_files),
-        retain_modules_for_health: share_dead_code_parse_with_health,
-        snapshot: fallow_config::AnalysisSnapshot::Current,
-        handover: crate::check::RunHandover::default(),
-    };
-    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass, false)?;
-    let mut brief_diff_evidence = None;
-    // Compute the impact closure AND the exports-aware public-export key
-    // set for the review brief BEFORE health consumes the shared parse (which
-    // owns the retained graph). Both are stored on the check result so they
-    // survive the graph drop.
-    if opts.brief
-        && let Some(ref mut check) = check
-    {
-        check.impact_closure = compute_brief_impact_closure(opts.root, check, changed_files);
-        check.brief_churn = fallow_api::routing::audit_churn(opts.root, &check.config);
-        check.co_change_gaps = compute_brief_co_change_gaps(opts, check, changed_files);
-        check.public_api_keys = Some(public_api_keys_from_check(Some(check), opts.root));
-        check.partition_order = compute_brief_partition_order(opts.root, check, changed_files);
-        check.focus_facts = compute_brief_focus_facts(opts.root, check, changed_files);
-        check.export_lines = compute_brief_export_lines(opts.root, check, changed_files);
-        let diff_evidence = changed_since.map(|base_ref| {
-            compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file)
-        });
-        let changed_exports =
-            compute_brief_changed_exports(opts.root, check, changed_files).map(|exports| {
-                diff_touched_exports(
-                    exports,
-                    diff_evidence
-                        .as_ref()
-                        .and_then(|evidence| evidence.diff_index.as_ref()),
-                )
-            });
-        check.brief_mutation_survivors = opts.mutation_report.map(|report| {
-            let diff_index = diff_evidence.as_ref().and_then(|e| e.diff_index.as_ref());
-            report.brief_survivors(opts.root, opts.quiet, diff_index)
-        });
-        brief_diff_evidence = diff_evidence;
-        check.search_gaps =
-            compute_brief_search_gaps(opts.root, check, changed_files, changed_exports.as_deref());
-        check.test_reach = compute_brief_test_reach(opts.root, check, changed_exports.as_deref());
-        check.test_reach_base_exports = changed_since.and_then(|base_ref| {
-            compute_brief_test_reach_base_exports(
-                opts.root,
-                base_ref,
-                check.test_reach.as_ref()?,
-                brief_diff_evidence
-                    .as_ref()
-                    .and_then(|evidence| evidence.diff_index.as_ref())?,
-            )
-        });
-        check.internal_consumers =
-            compute_brief_internal_consumers(opts.root, check, changed_files);
-        check.test_adjacency = compute_brief_test_adjacency(opts.root, check, changed_files);
-        check.package_importers = compute_brief_package_importers(check, changed_files);
-    }
-    let shared_parse = if share_dead_code_parse_with_health {
-        check.as_mut().and_then(|r| r.shared_parse.take())
-    } else {
-        None
-    };
-    let reusable_changed_files =
-        (opts.scope.is_none() && opts.walkthrough_file.is_none()).then_some(changed_files);
-    let health = run_audit_health(
+    in_memory_base::run_audit_head_analyses_with_delta(
         opts,
         run,
+        type_aware,
         changed_since,
-        reusable_changed_files,
-        shared_parse,
-        false,
-    )?;
-    // The brief facts above hold what the review needs from the graph, so a
-    // graph that health did not consume is released here.
-    if let Some(check) = check.as_mut() {
-        check.shared_parse = None;
-    }
-    Ok(HeadAnalyses {
-        check,
-        dupes,
-        health,
-        brief_diff_evidence,
-        own_config_unused_code: None,
-    })
+        changed_files,
+        None,
+    )
 }
 
 /// Compute the impact closure for the review brief from the check result's

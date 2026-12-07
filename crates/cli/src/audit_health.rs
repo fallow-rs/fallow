@@ -4,11 +4,23 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fallow_config::PlannedAnalysis;
+use fallow_engine::health::HealthDeltaMode;
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::FxHashSet;
 
 use super::{AuditOptions, runs};
 use crate::health::{HealthOptions, HealthResult};
+
+/// Inputs for [`run_audit_health_with_delta`].
+pub(super) struct AuditHealthPass<'a> {
+    pub(super) opts: &'a AuditOptions<'a>,
+    pub(super) run: &'a ResolvedRun,
+    pub(super) changed_since: Option<&'a str>,
+    pub(super) changed_files: Option<&'a FxHashSet<PathBuf>>,
+    pub(super) shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
+    pub(super) coverage_relocated: bool,
+    pub(super) delta_mode: Option<HealthDeltaMode<'a>>,
+}
 
 /// Run complexity analysis for the audit pipeline (findings only, no scores/hotspots/targets).
 ///
@@ -22,6 +34,31 @@ pub(super) fn run_audit_health<'a>(
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
     coverage_relocated: bool,
 ) -> Result<Option<HealthResult>, ExitCode> {
+    run_audit_health_with_delta(AuditHealthPass {
+        opts,
+        run,
+        changed_since,
+        changed_files,
+        shared_parse,
+        coverage_relocated,
+        delta_mode: None,
+    })
+}
+
+/// Run complexity analysis for the audit pipeline with an optional in-memory
+/// delta capture or replay mode.
+pub(super) fn run_audit_health_with_delta(
+    pass: AuditHealthPass<'_>,
+) -> Result<Option<HealthResult>, ExitCode> {
+    let AuditHealthPass {
+        opts,
+        run,
+        changed_since,
+        changed_files,
+        shared_parse,
+        coverage_relocated,
+        delta_mode,
+    } = pass;
     let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Health, opts.analyses.health)
     else {
         return Ok(None);
@@ -47,7 +84,13 @@ pub(super) fn run_audit_health<'a>(
     health_opts.production = *runnable.production().value();
     health_opts.production_override = Some(health_opts.production);
     let health_run = if let Some(shared) = shared_parse {
-        crate::health::execute_health_with_shared_parse_in(&health_opts, shared, None, runnable)
+        crate::health::execute_health_with_shared_parse_and_delta_in(
+            &health_opts,
+            shared,
+            None,
+            runnable,
+            delta_mode,
+        )
     } else {
         crate::health::execute_health_in(&health_opts, runnable)
     };

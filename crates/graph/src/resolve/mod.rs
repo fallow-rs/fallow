@@ -205,11 +205,64 @@ impl ResolverSession {
     }
 }
 
+/// Reusable resolution state for computing a delta project where only a small
+/// subset of modules changed in place while the file list, workspaces, and
+/// package manifests stayed identical.
+pub struct DeltaResolveState {
+    session: ResolverSession,
+    pre_upgrade_outputs: Vec<Option<ResolvedModuleOutput>>,
+}
+
 /// Resolve all imports across all modules in parallel.
 #[must_use]
 pub fn resolve_all_imports(input: &ResolveAllImportsInput<'_>) -> ResolvedProject {
     let session = ResolverSession::new(input);
     resolve_all_imports_with_session(input, &session)
+}
+
+enum ResolveDeltaMode<'a> {
+    Plain,
+    Capture,
+    Reuse(Vec<Option<ResolvedModuleOutput>>, &'a [usize]),
+}
+
+/// Resolve all imports across all modules and retain [`DeltaResolveState`] so a
+/// follow-up base pass can re-resolve only modified module indices.
+#[must_use]
+pub fn resolve_all_imports_capturing_delta(
+    input: &ResolveAllImportsInput<'_>,
+) -> (ResolvedProject, DeltaResolveState) {
+    let session = ResolverSession::new(input);
+    let (project, pre_upgrade_outputs) =
+        resolve_all_imports_inner(input, &session, ResolveDeltaMode::Capture);
+    (
+        project,
+        DeltaResolveState {
+            session,
+            pre_upgrade_outputs: pre_upgrade_outputs.unwrap_or_default(),
+        },
+    )
+}
+
+/// Re-resolve only `changed_indices` against `delta.session`, reusing the
+/// pre-upgrade resolution outputs of every unchanged module and re-running the
+/// exact post-resolution upgrade and edge-synthesis passes.
+#[must_use]
+pub fn resolve_delta_imports(
+    input: &ResolveAllImportsInput<'_>,
+    delta: DeltaResolveState,
+    changed_indices: &[usize],
+) -> ResolvedProject {
+    let DeltaResolveState {
+        session,
+        pre_upgrade_outputs,
+    } = delta;
+    let (project, _) = resolve_all_imports_inner(
+        input,
+        &session,
+        ResolveDeltaMode::Reuse(pre_upgrade_outputs, changed_indices),
+    );
+    project
 }
 
 /// Resolve all imports for `input`, reusing a prebuilt [`ResolverSession`].
@@ -224,6 +277,14 @@ pub fn resolve_all_imports_with_session(
     input: &ResolveAllImportsInput<'_>,
     session: &ResolverSession,
 ) -> ResolvedProject {
+    resolve_all_imports_inner(input, session, ResolveDeltaMode::Plain).0
+}
+
+fn resolve_all_imports_inner(
+    input: &ResolveAllImportsInput<'_>,
+    session: &ResolverSession,
+    delta_mode: ResolveDeltaMode<'_>,
+) -> (ResolvedProject, Option<Vec<Option<ResolvedModuleOutput>>>) {
     // `ResolverSession::new` reads only the root, the workspace roots and
     // their manifests, which the graph cache key covers by name.
     let missed_probes = input
@@ -289,24 +350,19 @@ pub fn resolve_all_imports_with_session(
         canonicalize_cache: &canonicalize_cache,
     };
 
-    let resolved_outputs: Vec<ResolvedModuleOutput> = input
-        .modules
-        .par_iter()
-        .filter_map(|module| {
-            resolve_module_imports(
-                module,
-                &ctx,
-                &ProjectResolveRules {
-                    glob_matcher_cache: &glob_matcher_cache,
-                    pattern_root: &pattern_root,
-                    jsx_rules: &jsx_rules,
-                },
-                &file_paths,
-                &canonical_paths,
-                input.files,
-            )
-        })
-        .collect();
+    let rules = ProjectResolveRules {
+        glob_matcher_cache: &glob_matcher_cache,
+        pattern_root: &pattern_root,
+        jsx_rules: &jsx_rules,
+    };
+    let (resolved_outputs, captured) = resolve_module_outputs(
+        input,
+        &ctx,
+        &rules,
+        &file_paths,
+        &canonical_paths,
+        delta_mode,
+    );
     let mut resolved = Vec::with_capacity(resolved_outputs.len());
     let mut vitest_mock_operations = Vec::new();
     for output in resolved_outputs {
@@ -333,12 +389,82 @@ pub fn resolve_all_imports_with_session(
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
     let probes = missed_probes.map_or_else(Default::default, |recorder| recorder.finish());
 
-    ResolvedProject {
-        modules: resolved,
-        replaced_module_targets,
-        work,
-        missed_probes: probes.missed,
-        package_manifests: probes.package_manifests,
+    (
+        ResolvedProject {
+            modules: resolved,
+            replaced_module_targets,
+            work,
+            missed_probes: probes.missed,
+            package_manifests: probes.package_manifests,
+        },
+        captured,
+    )
+}
+
+fn resolve_module_outputs(
+    input: &ResolveAllImportsInput<'_>,
+    ctx: &ResolveContext<'_>,
+    rules: &ProjectResolveRules<'_>,
+    file_paths: &[&Path],
+    canonical_paths: &[PathBuf],
+    delta_mode: ResolveDeltaMode<'_>,
+) -> (
+    Vec<ResolvedModuleOutput>,
+    Option<Vec<Option<ResolvedModuleOutput>>>,
+) {
+    match delta_mode {
+        ResolveDeltaMode::Reuse(mut outputs, changed_indices)
+            if outputs.len() == input.modules.len() =>
+        {
+            for &idx in changed_indices {
+                if let Some(module) = input.modules.get(idx) {
+                    outputs[idx] = resolve_module_imports(
+                        module,
+                        ctx,
+                        rules,
+                        file_paths,
+                        canonical_paths,
+                        input.files,
+                    );
+                }
+            }
+            (outputs.into_iter().flatten().collect(), None)
+        }
+        ResolveDeltaMode::Capture => {
+            let slot_outputs: Vec<Option<ResolvedModuleOutput>> = input
+                .modules
+                .par_iter()
+                .map(|module| {
+                    resolve_module_imports(
+                        module,
+                        ctx,
+                        rules,
+                        file_paths,
+                        canonical_paths,
+                        input.files,
+                    )
+                })
+                .collect();
+            let resolved_outputs = slot_outputs.iter().filter_map(Clone::clone).collect();
+            (resolved_outputs, Some(slot_outputs))
+        }
+        ResolveDeltaMode::Plain | ResolveDeltaMode::Reuse(_, _) => {
+            let resolved_outputs = input
+                .modules
+                .par_iter()
+                .filter_map(|module| {
+                    resolve_module_imports(
+                        module,
+                        ctx,
+                        rules,
+                        file_paths,
+                        canonical_paths,
+                        input.files,
+                    )
+                })
+                .collect();
+            (resolved_outputs, None)
+        }
     }
 }
 
@@ -560,6 +686,7 @@ fn resolve_module_imports(
     })
 }
 
+#[derive(Clone)]
 struct ResolvedModuleOutput {
     module: ResolvedModule,
     vitest_mock_operations: Vec<ResolvedVitestMockOperation>,

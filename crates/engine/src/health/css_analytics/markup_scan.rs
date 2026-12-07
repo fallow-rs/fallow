@@ -36,17 +36,19 @@ pub(super) struct MarkupCssCandidateInput<'a> {
     pub(super) theme_plan: Option<&'a ThemeUsageScanPlan>,
     pub(super) token_candidates: &'a StylingTokenCandidateCache<'a>,
     pub(super) summary: &'a mut fallow_output::CssAnalyticsSummary,
+    pub(super) delta_mode: MarkupDeltaMode<'a>,
 }
 
 pub(super) struct MarkupCssScanOutput {
     pub(super) candidates: MarkupCssCandidates,
     pub(super) referenced_keyframes: rustc_hash::FxHashSet<String>,
     pub(super) theme_utility_located: Vec<(String, std::sync::Arc<str>, u32)>,
+    pub(super) captured_fused: Option<CapturedFusedPass>,
 }
 
-#[derive(Default)]
-struct FusedChunk {
-    tailwind_hits: Vec<TailwindFileHits>,
+#[derive(Clone, Default)]
+pub(super) struct FusedChunk {
+    pub(super) tailwind_hits: Vec<TailwindFileHits>,
     cva: CvaScanAccum,
     unresolved_refs: Vec<fallow_output::UnresolvedClassReference>,
     seen_unresolved: rustc_hash::FxHashSet<(String, u32, String)>,
@@ -65,6 +67,7 @@ struct FusedScanPlan<'a> {
     unresolved_keyframes: &'a rustc_hash::FxHashSet<&'a str>,
     font_face_plan: Option<&'a FontFaceScanPlan>,
     theme_plan: Option<&'a ThemeUsageScanPlan>,
+    source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 struct FusedFileTargets<'a> {
@@ -154,14 +157,22 @@ fn scan_fused_file(
     let Some(targets) = classify_fused_file_targets(file, plan) else {
         return;
     };
-    let Ok(source) = std::fs::read_to_string(&file.path) else {
-        return;
-    };
+    let owned_source;
+    let source: &str =
+        if let Some(overridden) = plan.source_overrides.and_then(|map| map.get(&file.path)) {
+            overridden.as_str()
+        } else {
+            let Ok(disk) = std::fs::read_to_string(&file.path) else {
+                return;
+            };
+            owned_source = disk;
+            owned_source.as_str()
+        };
 
     let mut pre_scanned_markup: Option<fallow_extract::css_classes::MarkupClassScan> = None;
     if let Some(ref rel) = targets.markup_rel {
         if plan.uses_tailwind {
-            let uses = scan_tailwind_arbitrary_values(&source, plan.ctx.config);
+            let uses = scan_tailwind_arbitrary_values(source, plan.ctx.config);
             if !uses.is_empty() {
                 let reported = plan.output_changed_files.is_none_or(|changed| {
                     css_output_path_in_changed_scope(rel, plan.ctx.config, changed)
@@ -175,7 +186,7 @@ fn scan_fused_file(
             }
         }
         if let Some(typo_targets) = plan.typo_targets {
-            let scan = fallow_extract::css_classes::scan_markup_class_tokens(&source);
+            let scan = fallow_extract::css_classes::scan_markup_class_tokens(source);
             collect_unresolved_class_refs_from_tokens(
                 &scan.static_tokens,
                 rel,
@@ -190,7 +201,7 @@ fn scan_fused_file(
     if let Some(ref rel) = targets.cva_rel {
         collect_cva_for_source(
             rel,
-            &source,
+            source,
             plan.cva_token_candidates,
             plan.ctx.config,
             &mut chunk.cva,
@@ -201,7 +212,7 @@ fn scan_fused_file(
         chunk.ref_surface.add_source_file(
             file_idx,
             ext,
-            &source,
+            source,
             pre_scanned_markup.as_ref(),
             plan.target_filter,
         );
@@ -209,7 +220,7 @@ fn scan_fused_file(
 
     if targets.scan_keyframes {
         scan_source_keyframe_references(
-            &source,
+            source,
             plan.unresolved_keyframes,
             &mut chunk.referenced_keyframes,
         );
@@ -218,13 +229,13 @@ fn scan_fused_file(
     if targets.scan_fonts
         && let Some(font_plan) = plan.font_face_plan
     {
-        font_plan.scan_source(&source);
+        font_plan.scan_source(source);
     }
 
     if let Some(ref rel) = targets.theme_rel
         && let Some(theme_plan) = plan.theme_plan
     {
-        theme_plan.scan_source(&source, rel, &mut chunk.theme_utility_located);
+        theme_plan.scan_source(source, rel, &mut chunk.theme_utility_located);
     }
 }
 
@@ -256,11 +267,92 @@ fn merge_fused_chunks(mut a: FusedChunk, b: FusedChunk) -> FusedChunk {
     a
 }
 
+pub(super) struct CapturedFusedPass {
+    pub(super) chunk: FusedChunk,
+    pub(super) markdown_partial: Option<CssReferenceSurfacePartial>,
+    pub(super) markdown_walk_indices: rustc_hash::FxHashMap<std::path::PathBuf, usize>,
+    pub(super) font_found: Vec<bool>,
+    pub(super) theme_unused_found: Vec<bool>,
+}
+
+pub(super) struct MarkupReplayFast<'a> {
+    pub(super) unchanged_chunk: FusedChunk,
+    pub(super) unchanged_markdown_partial: Option<CssReferenceSurfacePartial>,
+    pub(super) markdown_walk_indices: rustc_hash::FxHashMap<std::path::PathBuf, usize>,
+    pub(super) changed_files: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
+    pub(super) base_sources: &'a rustc_hash::FxHashMap<std::path::PathBuf, String>,
+    pub(super) base_markdown_sources: &'a rustc_hash::FxHashMap<std::path::PathBuf, String>,
+}
+
+pub(super) enum MarkupDeltaMode<'a> {
+    None,
+    Capture(&'a rustc_hash::FxHashSet<std::path::PathBuf>),
+    ReplayFast(Box<MarkupReplayFast<'a>>),
+    ReplayFull {
+        changed_files: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
+        base_sources: &'a rustc_hash::FxHashMap<std::path::PathBuf, String>,
+        base_markdown_sources: &'a rustc_hash::FxHashMap<std::path::PathBuf, String>,
+    },
+}
+
 fn run_fused_markup_scan(
     files: &[fallow_types::discover::DiscoveredFile],
     plan: &FusedScanPlan<'_>,
-) -> (FusedChunk, Option<CssReferenceSurfacePartial>) {
-    rayon::join(
+    mode: MarkupDeltaMode<'_>,
+) -> (
+    FusedChunk,
+    Option<CssReferenceSurfacePartial>,
+    Option<CapturedFusedPass>,
+) {
+    match mode {
+        MarkupDeltaMode::None => run_fused_markup_scan_plain(files, plan),
+        MarkupDeltaMode::Capture(changed_files) => {
+            run_fused_markup_scan_capture(files, plan, changed_files)
+        }
+        MarkupDeltaMode::ReplayFast(replay) => {
+            let MarkupReplayFast {
+                unchanged_chunk,
+                unchanged_markdown_partial,
+                markdown_walk_indices,
+                changed_files,
+                base_sources: _,
+                base_markdown_sources,
+            } = *replay;
+            let mut changed_chunk = FusedChunk::default();
+            for (file_idx, file) in files.iter().enumerate() {
+                if changed_files.contains(&file.path) {
+                    scan_fused_file(&mut changed_chunk, file_idx, file, plan);
+                }
+            }
+            let md = unchanged_markdown_partial.map(|unchanged| {
+                fold_markdown_source_overrides(
+                    unchanged,
+                    files.len(),
+                    plan.ctx.config,
+                    &markdown_walk_indices,
+                    base_markdown_sources,
+                    plan.target_filter,
+                )
+            });
+            (merge_fused_chunks(unchanged_chunk, changed_chunk), md, None)
+        }
+        MarkupDeltaMode::ReplayFull {
+            changed_files,
+            base_sources: _,
+            base_markdown_sources,
+        } => run_fused_markup_scan_replay_full(files, plan, changed_files, base_markdown_sources),
+    }
+}
+
+fn run_fused_markup_scan_plain(
+    files: &[fallow_types::discover::DiscoveredFile],
+    plan: &FusedScanPlan<'_>,
+) -> (
+    FusedChunk,
+    Option<CssReferenceSurfacePartial>,
+    Option<CapturedFusedPass>,
+) {
+    let (chunk, md) = rayon::join(
         || {
             files
                 .par_iter()
@@ -281,7 +373,123 @@ fn run_fused_markup_scan(
                 )
             })
         },
+    );
+    (chunk, md, None)
+}
+
+fn run_fused_markup_scan_capture(
+    files: &[fallow_types::discover::DiscoveredFile],
+    plan: &FusedScanPlan<'_>,
+    changed_files: &rustc_hash::FxHashSet<std::path::PathBuf>,
+) -> (
+    FusedChunk,
+    Option<CssReferenceSurfacePartial>,
+    Option<CapturedFusedPass>,
+) {
+    let (unchanged_chunk, md_split) = rayon::join(
+        || {
+            files
+                .par_iter()
+                .enumerate()
+                .filter(|(_, file)| !changed_files.contains(&file.path))
+                .fold(FusedChunk::default, |mut chunk, (file_idx, file)| {
+                    scan_fused_file(&mut chunk, file_idx, file, plan);
+                    chunk
+                })
+                .reduce(FusedChunk::default, merge_fused_chunks)
+        },
+        || {
+            plan.target_filter.map(|filter| {
+                collect_markdown_reference_surface_partial_split(
+                    files.len(),
+                    plan.ctx.config,
+                    plan.ctx.ignore_set,
+                    Some(filter),
+                    Some(changed_files),
+                )
+            })
+        },
+    );
+    let mut base_chunk = unchanged_chunk.clone();
+    for hit in &mut base_chunk.tailwind_hits {
+        hit.reported = true;
+    }
+    base_chunk.theme_utility_located.clear();
+    let (unchanged_md, merged_md, markdown_walk_indices) = match md_split {
+        Some((unchanged, changed, walk_indices)) => (
+            Some(unchanged.clone()),
+            Some(unchanged.merge(changed)),
+            walk_indices,
+        ),
+        None => (None, None, rustc_hash::FxHashMap::default()),
+    };
+    let captured = CapturedFusedPass {
+        chunk: base_chunk,
+        markdown_partial: unchanged_md,
+        markdown_walk_indices,
+        font_found: plan
+            .font_face_plan
+            .map_or_else(Vec::new, FontFaceScanPlan::snapshot_found),
+        theme_unused_found: plan
+            .theme_plan
+            .map_or_else(Vec::new, ThemeUsageScanPlan::snapshot_unused_found),
+    };
+    let mut changed_chunk = FusedChunk::default();
+    for (file_idx, file) in files.iter().enumerate() {
+        if changed_files.contains(&file.path) {
+            scan_fused_file(&mut changed_chunk, file_idx, file, plan);
+        }
+    }
+    (
+        merge_fused_chunks(unchanged_chunk, changed_chunk),
+        merged_md,
+        Some(captured),
     )
+}
+
+fn run_fused_markup_scan_replay_full(
+    files: &[fallow_types::discover::DiscoveredFile],
+    plan: &FusedScanPlan<'_>,
+    changed_files: &rustc_hash::FxHashSet<std::path::PathBuf>,
+    base_markdown_sources: &rustc_hash::FxHashMap<std::path::PathBuf, String>,
+) -> (
+    FusedChunk,
+    Option<CssReferenceSurfacePartial>,
+    Option<CapturedFusedPass>,
+) {
+    let (chunk, md) = rayon::join(
+        || {
+            files
+                .par_iter()
+                .enumerate()
+                .fold(FusedChunk::default, |mut chunk, (file_idx, file)| {
+                    scan_fused_file(&mut chunk, file_idx, file, plan);
+                    chunk
+                })
+                .reduce(FusedChunk::default, merge_fused_chunks)
+        },
+        || {
+            plan.target_filter.map(|filter| {
+                let (unchanged, _, split_walk_indices) =
+                    collect_markdown_reference_surface_partial_split(
+                        files.len(),
+                        plan.ctx.config,
+                        plan.ctx.ignore_set,
+                        Some(filter),
+                        Some(changed_files),
+                    );
+                fold_markdown_source_overrides(
+                    unchanged,
+                    files.len(),
+                    plan.ctx.config,
+                    &split_walk_indices,
+                    base_markdown_sources,
+                    Some(filter),
+                )
+            })
+        },
+    );
+    (chunk, md, None)
 }
 
 pub(super) fn scan_markup_css_candidates(
@@ -338,6 +546,12 @@ pub(super) fn scan_markup_css_candidates(
             (!candidates.is_empty()).then_some(candidates)
         };
 
+    let delta_mode = std::mem::replace(&mut input.delta_mode, MarkupDeltaMode::None);
+    let source_overrides = match &delta_mode {
+        MarkupDeltaMode::ReplayFast(replay) => Some(replay.base_sources),
+        MarkupDeltaMode::ReplayFull { base_sources, .. } => Some(*base_sources),
+        MarkupDeltaMode::None | MarkupDeltaMode::Capture(_) => None,
+    };
     let plan = FusedScanPlan {
         ctx,
         output_changed_files: input.output_changed_files,
@@ -348,8 +562,10 @@ pub(super) fn scan_markup_css_candidates(
         unresolved_keyframes: input.unresolved_keyframes,
         font_face_plan: input.font_face_plan,
         theme_plan: input.theme_plan,
+        source_overrides,
     };
-    let (fused, markdown_partial) = run_fused_markup_scan(input.files, &plan);
+    let (fused, markdown_partial, captured_fused) =
+        run_fused_markup_scan(input.files, &plan, delta_mode);
 
     let tailwind_arbitrary_values =
         finalize_tailwind_arbitrary_values(fused.tailwind_hits, input.summary);
@@ -385,6 +601,7 @@ pub(super) fn scan_markup_css_candidates(
         },
         referenced_keyframes: fused.referenced_keyframes,
         theme_utility_located: fused.theme_utility_located,
+        captured_fused,
     }
 }
 

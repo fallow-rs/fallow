@@ -27,6 +27,7 @@ pub(super) struct HealthCoreSectionsInput<'a, R> {
     pub(super) pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
     pub(super) pre_computed_duplication: Option<DuplicationReport>,
     pub(super) seams: &'a HealthSeams<'a>,
+    pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 struct HealthAnalysisPreludeInput<'a, R> {
@@ -47,6 +48,7 @@ struct HealthScopedFindingsInput<'a, R> {
     scope: &'a HealthScope<'a, R>,
     score_output: Option<&'a scoring::FileScoreOutput>,
     threshold_resolver: &'a ThresholdOverrideResolver,
+    source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 struct HealthAnalysisPrelude {
@@ -80,6 +82,7 @@ pub(super) fn prepare_health_core_sections<R>(
         pre_computed_analysis,
         pre_computed_duplication,
         seams,
+        source_overrides,
     } = input;
 
     // Constructed once for the whole run so file scoring, findings, and the
@@ -127,6 +130,7 @@ pub(super) fn prepare_health_core_sections<R>(
         scope,
         score_output: analysis_data.score_output.as_ref(),
         threshold_resolver: &threshold_resolver,
+        source_overrides,
     })?;
 
     let HealthRuntimeSections {
@@ -222,6 +226,7 @@ fn prepare_health_scoped_findings<R>(
         enforce_crap: input.scope.enforce_crap,
         threshold_resolver: input.threshold_resolver,
         score_output: input.score_output,
+        source_overrides: input.source_overrides,
     })
 }
 

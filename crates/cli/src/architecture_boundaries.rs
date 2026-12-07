@@ -1401,11 +1401,12 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
     let allowed = [
         "fallow_core::AnalysisDiscovery",
         "fallow_core::DeadCodeBackendPrelude",
+        "fallow_core::OwnedDeadCodePreludeParts",
         "fallow_core::DeadCodeEntryPoints",
         "fallow_core::prepare_dead_code_backend_prelude",
         "fallow_core::discover_dead_code_entry_points",
         "fallow_core::try_load_dead_code_graph_cache",
-        "fallow_core::resolve_dead_code_imports",
+        "fallow_core::resolve_dead_code_", // `_imports`, `_imports_capturing_delta`, `_delta_imports`
         "fallow_core::build_dead_code_graph",
         "fallow_core::run_dead_code_detectors",
         "fallow_core::plugins::AggregatedPluginResult",
@@ -1420,8 +1421,7 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::plugins::registry::builtin_plugin_names",
         "fallow_core::plugins::registry::is_external_plugin_active",
         "fallow_core::plugins::registry::workspace_activation_dependencies",
-        // The `@types/X` naming rule has one source, in fallow-core, so the
-        // dependency trace and the unused devDependency check agree on it.
+        // Shared `@types/X` rule for dependency trace and unused devDependencies.
         "fallow_core::plugins::types_package_target",
         // The discovery walk has one implementation, in fallow-core, so its
         // config-candidate basenames stay derived from the plugin registry.

@@ -203,6 +203,25 @@ impl FontFaceScanPlan {
         self.found_count.load(std::sync::atomic::Ordering::Relaxed) >= self.pairs.len()
     }
 
+    pub(super) fn snapshot_found(&self) -> Vec<bool> {
+        self.found_flags
+            .iter()
+            .map(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            .collect()
+    }
+
+    pub(super) fn apply_pre_found(&self, pre: &[bool]) {
+        for (idx, &found) in pre.iter().enumerate() {
+            if found
+                && let Some(flag) = self.found_flags.get(idx)
+                && !flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                self.found_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     pub(super) fn is_target_extension(extension: Option<&str>) -> bool {
         matches!(
             extension,

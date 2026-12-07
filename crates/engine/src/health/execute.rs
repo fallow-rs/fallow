@@ -14,6 +14,7 @@ use super::{HealthError, HealthExecutionOptions, HealthSeams};
 use super::core_pipeline::{
     HealthCoreSectionsInput, HealthPreparedCore, prepare_health_core_sections,
 };
+use super::css_analytics::HealthDeltaMode;
 use super::output_build::{
     HealthOutputContext, HealthOutputContextInput, build_health_output_parts,
     prepare_health_output_context,
@@ -64,7 +65,23 @@ pub fn execute_health_inner_with_baseline<'a, R: super::HealthGroupResolver>(
     scope_inputs: HealthScopeInputs<'a, R>,
     seams: &HealthSeams<'_>,
 ) -> Result<(HealthResultGeneric<R>, fallow_output::BaselineMode), HealthError> {
-    execute_health_inner_impl(opts, input.into(), scope_inputs, seams)
+    execute_health_inner_impl(opts, input.into(), scope_inputs, seams, None)
+}
+
+/// Run the command-neutral health pipeline with an optional in-memory delta
+/// capture or replay mode for `fallow audit`.
+///
+/// # Errors
+///
+/// Returns the same analysis errors as [`execute_health_inner`].
+pub fn execute_health_inner_with_delta<'a, R: super::HealthGroupResolver>(
+    opts: &HealthOptions<'a>,
+    input: HealthPipelineInputs,
+    scope_inputs: HealthScopeInputs<'a, R>,
+    seams: &HealthSeams<'_>,
+    delta_mode: Option<HealthDeltaMode<'a>>,
+) -> Result<(HealthResultGeneric<R>, fallow_output::BaselineMode), HealthError> {
+    execute_health_inner_impl(opts, input.into(), scope_inputs, seams, delta_mode)
 }
 
 pub(super) fn execute_health_inner_shared<'a, R, M>(
@@ -77,7 +94,7 @@ where
     R: super::HealthGroupResolver,
     M: AsRef<[fallow_types::extract::ModuleInfo]>,
 {
-    execute_health_inner_impl(opts, input, scope_inputs, seams).map(|(analysis, _)| analysis)
+    execute_health_inner_impl(opts, input, scope_inputs, seams, None).map(|(analysis, _)| analysis)
 }
 
 fn execute_health_inner_impl<'a, R, M>(
@@ -85,6 +102,7 @@ fn execute_health_inner_impl<'a, R, M>(
     input: HealthPipelineRunInputs<M>,
     scope_inputs: HealthScopeInputs<'a, R>,
     seams: &HealthSeams<'_>,
+    delta_mode: Option<HealthDeltaMode<'a>>,
 ) -> Result<(HealthResultGeneric<R>, fallow_output::BaselineMode), HealthError>
 where
     R: super::HealthGroupResolver,
@@ -120,7 +138,11 @@ where
     // watch-mode rerun, a long-lived engine session, the base pass of `fallow
     // audit`) BEFORE the pipeline re-records this run's, so a fixed CODEOWNERS
     // or an unshallowed clone does not leave a stale entry (issue #2689).
-    fallow_config::clear_health_stage_diagnostics(&config.root);
+    // Skip clearing in replay mode because the base audit pass runs against
+    // `config.root` after HEAD and must not wipe HEAD's diagnostics.
+    if !delta_mode.as_ref().is_some_and(HealthDeltaMode::is_replay) {
+        fallow_config::clear_health_stage_diagnostics(&config.root);
+    }
 
     let scope = prepare_health_scope(opts, &config, &files, scope_inputs);
 
@@ -142,6 +164,7 @@ where
         pre_computed_analysis,
         pre_computed_duplication,
         seams,
+        source_overrides: delta_mode.as_ref().and_then(HealthDeltaMode::base_sources),
     })?;
 
     let saved_baseline_mode = findings_data.loaded_baseline.as_ref().map_or_else(
@@ -179,6 +202,7 @@ where
         dead_code_results: dead_code_results.as_ref(),
         styling_artifacts: styling_artifacts.as_deref(),
         workspace_diagnostics,
+        delta_mode,
     });
     Ok((analysis, saved_baseline_mode))
 }

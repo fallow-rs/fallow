@@ -26,6 +26,7 @@ pub(super) struct CheckPass<'a> {
     pub(super) retain_modules_for_health: bool,
     pub(super) snapshot: fallow_config::AnalysisSnapshot,
     pub(super) handover: RunHandover<'a>,
+    pub(super) delta_dupes: Option<&'a fallow_engine::duplicates::AuditDupeDeltaSlot>,
 }
 
 /// Run the dead-code and duplication passes for one audit side.
@@ -53,12 +54,13 @@ pub(super) fn run_audit_check_and_dupes<'a>(
         let walked_slot = WalkedFilesSlot::new(Some(walked));
         let dupes_opts =
             build_audit_dupes_options(opts, pass.changed_since, pass.changed_files, dupes_runnable);
-        let dupes_on_parse = CombinedDupesOnParse::new(dupes_opts);
+        let dupes_on_parse = CombinedDupesOnParse::with_delta_slot(dupes_opts, pass.delta_dupes);
         dupes_on_parse.set_files(Some(files));
         let shared_pass = CheckPass {
             handover: RunHandover {
                 walked_files: Some(&walked_slot),
                 dupes_on_parse: Some(&dupes_on_parse),
+                delta_base: pass.handover.delta_base,
             },
             ..pass
         };
@@ -216,7 +218,7 @@ fn run_audit_check<'a>(
 /// when the base does not report it, because the change made that code unused.
 /// A `--scope` path still bounds these findings, and the `--walkthrough-file`
 /// response never counts as one.
-fn scope_audit_dead_code(
+pub(super) fn scope_audit_dead_code(
     opts: &AuditOptions<'_>,
     results: &mut fallow_types::results::AnalysisResults,
     changed_files: &FxHashSet<PathBuf>,
@@ -312,6 +314,7 @@ pub(super) fn base_own_config_unused_code(
         retain_modules_for_health: false,
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: RunHandover::default(),
+        delta_dupes: None,
     };
     let check = run_audit_check(&own_opts, syntactic, pass).ok()??;
     let rules = &check.config.rules;

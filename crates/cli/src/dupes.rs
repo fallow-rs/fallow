@@ -313,7 +313,7 @@ pub fn execute_dupes(opts: &DupesOptions<'_>) -> Result<DupesResult, ExitCode> {
     execute_dupes_inner(opts, None)
 }
 
-pub use analysis::{execute_dupes_sharing_parse, execute_dupes_with_files, shared_parse_tokens};
+pub use analysis::{execute_dupes_with_files, shared_parse_tokens};
 
 /// Apply the changed-files, diff-index, workspace-scope, and top-N filters to
 /// the duplication report in order. Mirrors the standalone scoping pipeline.
@@ -612,7 +612,7 @@ fn resolve_changed_since(
 }
 
 #[path = "dupes_analysis.rs"]
-mod analysis;
+pub mod analysis;
 #[path = "dupes_baseline_file.rs"]
 mod baseline_file;
 use analysis::{

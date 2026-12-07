@@ -84,12 +84,16 @@ mod vital_signs_scope;
 
 pub use crate::results::HealthAnalysisResult;
 pub use churn_file::validate_health_churn_file;
-pub use css_analytics::StylingAnalysisArtifacts;
+pub use css_analytics::{
+    AuditCssDeltaSlot, AuditCssDeltaState, HealthDeltaMode, StylingAnalysisArtifacts,
+};
 use derived_sections::{
     HealthDerivedSectionInput, HealthDerivedSections, prepare_health_derived_sections,
 };
 use execute::HealthOptions;
-pub use execute::{execute_health_inner, execute_health_inner_with_baseline};
+pub use execute::{
+    execute_health_inner, execute_health_inner_with_baseline, execute_health_inner_with_delta,
+};
 use file_scores::{
     FileScoresAndChurnInput, compute_file_scores_and_churn, health_file_scores_slice,
     print_slow_churn_note,

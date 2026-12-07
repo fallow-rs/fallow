@@ -416,6 +416,7 @@ pub(super) fn collect_css_in_js_definers(
     modules: &[fallow_types::extract::ModuleInfo],
     path_by_id: &rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path>,
     config: &ResolvedConfig,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 ) -> CssInJsDefiners {
     let mut definers: Vec<CssInJsDefiner> = Vec::new();
     let mut definer_index: rustc_hash::FxHashMap<(std::path::PathBuf, String), usize> =
@@ -434,15 +435,23 @@ pub(super) fn collect_css_in_js_definers(
         let Some(abs) = path_by_id.get(&module.file_id).copied() else {
             continue;
         };
-        let Ok(source) = std::fs::read_to_string(abs) else {
-            continue;
+        let owned_source;
+        let source = match source_overrides.and_then(|map| map.get(abs)) {
+            Some(text) => text.as_str(),
+            None => {
+                let Ok(text) = std::fs::read_to_string(abs) else {
+                    continue;
+                };
+                owned_source = text;
+                owned_source.as_str()
+            }
         };
         let mut defs = Vec::new();
-        if imports_token_lib && source_mentions_token_definer(&source) {
-            defs.extend(fallow_extract::css_in_js_token_defs(&source, abs));
+        if imports_token_lib && source_mentions_token_definer(source) {
+            defs.extend(fallow_extract::css_in_js_token_defs(source, abs));
         }
-        if has_theme_provider && source_mentions_theme_definer(&source) {
-            defs.extend(fallow_extract::css_in_js_theme_token_defs(&source, abs));
+        if has_theme_provider && source_mentions_theme_definer(source) {
+            defs.extend(fallow_extract::css_in_js_theme_token_defs(source, abs));
         }
         if defs.is_empty() {
             continue;
@@ -485,6 +494,7 @@ fn collect_css_in_js_consumers(
     config: &ResolvedConfig,
     definers: &CssInJsDefiners,
     resolved_targets: &ResolvedCssInJsImportTargets,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 ) -> CssInJsConsumerHits {
     let mut hits: CssInJsConsumerHits = rustc_hash::FxHashMap::default();
 
@@ -536,8 +546,16 @@ fn collect_css_in_js_consumers(
         if matches.is_empty() && !has_panda_generated_alias && !has_theme_definers {
             continue;
         }
-        let Ok(source) = std::fs::read_to_string(consumer_abs) else {
-            continue;
+        let owned_source;
+        let source = match source_overrides.and_then(|map| map.get(consumer_abs)) {
+            Some(text) => text.as_str(),
+            None => {
+                let Ok(text) = std::fs::read_to_string(consumer_abs) else {
+                    continue;
+                };
+                owned_source = text;
+                owned_source.as_str()
+            }
         };
         let Some(consumer_rel) = relative_to_root(consumer_abs, &config.root) else {
             continue;
@@ -551,7 +569,7 @@ fn collect_css_in_js_consumers(
             &style_aliases,
         );
         for (query_pos, hit) in
-            fallow_extract::css_in_js_consumer_scan(&source, consumer_abs, &queries)
+            fallow_extract::css_in_js_consumer_scan(source, consumer_abs, &queries)
         {
             let (definer_idx, kind) = attribution[query_pos];
             hits.entry((definer_idx, hit.token_path))
@@ -737,6 +755,7 @@ pub(super) fn build_css_in_js_token_consumers(
     config: &ResolvedConfig,
     definers: Option<&CssInJsDefiners>,
     output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 ) -> Vec<fallow_output::TokenConsumers> {
     use fallow_output::{TOKEN_CONSUMER_SAMPLE_CAP, TokenConsumerLocation, TokenConsumers};
 
@@ -757,8 +776,14 @@ pub(super) fn build_css_in_js_token_consumers(
     let path_by_id: rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path> =
         files.iter().map(|f| (f.id, f.path.as_path())).collect();
     let resolved_targets = resolve_css_in_js_import_targets(files, modules, config);
-    let hits =
-        collect_css_in_js_consumers(modules, &path_by_id, config, definers, &resolved_targets);
+    let hits = collect_css_in_js_consumers(
+        modules,
+        &path_by_id,
+        config,
+        definers,
+        &resolved_targets,
+        source_overrides,
+    );
 
     let mut out: Vec<TokenConsumers> = Vec::new();
     for (idx, definer) in definers.entries.iter().enumerate() {

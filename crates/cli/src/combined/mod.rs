@@ -458,6 +458,7 @@ fn build_combined_check_options<'a>(
             walked_files: Some(walked_files),
             dupes_on_parse: dupes_on_parse
                 .map(|dupes| dupes as &dyn crate::check::DupesOnSharedParse),
+            delta_base: None,
         },
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,

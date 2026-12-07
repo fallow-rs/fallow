@@ -22,6 +22,7 @@
 pub mod analyze;
 mod auto_import_layers;
 pub mod cache;
+mod delta_resolve;
 pub mod discover;
 pub(crate) mod errors;
 mod external_style_usage;
@@ -52,7 +53,10 @@ pub mod suppress;
 mod test_config;
 pub mod test_side;
 pub mod trace_context;
-
+pub use delta_resolve::{
+    OwnedDeadCodePreludeParts, resolve_dead_code_delta_imports,
+    resolve_dead_code_imports_capturing_delta,
+};
 pub use fallow_graph::cache as graph_cache;
 pub use fallow_graph::graph;
 pub use fallow_graph::project;
@@ -1447,26 +1451,7 @@ fn resolve_analysis_imports(
     input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],
 ) -> resolve::ResolvedProject {
-    let mut project = resolve::resolve_all_imports(&resolve::ResolveAllImportsInput {
-        modules,
-        files: input.files,
-        workspaces: input.workspaces,
-        discovered_symlinks: input.discovered_symlinks,
-        record_cache_probes: !input.config.no_cache,
-        ..graph_cache_key::plugin_resolve_input(
-            input.plugin_result,
-            &input.config.root,
-            &input.config.resolve.conditions,
-        )
-    });
-    external_style_usage::augment_external_style_package_usage(
-        &mut project.modules,
-        input.config,
-        input.workspaces,
-        input.plugin_result,
-    );
-    record_unreadable_auto_import_reads(&project, input.files, input.plugin_result, input.config);
-    project
+    delta_resolve::resolve_analysis_imports_shared(input, modules)
 }
 
 /// Record one `plugin-effect-not-modeled` diagnostic for each file that reads
