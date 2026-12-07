@@ -33,6 +33,7 @@ struct HealthReportSideEffectsInput<'a> {
     /// imports + member accesses without a resolved graph (Phase 3d).
     modules: &'a [fallow_types::extract::ModuleInfo],
     config: &'a ResolvedConfig,
+    workspaces: &'a [fallow_config::WorkspaceInfo],
     ignore_set: &'a globset::GlobSet,
     changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
@@ -52,6 +53,7 @@ pub(super) struct HealthFinalizeInput<'a, R> {
     pub(super) should_fail_on_coverage_gaps: bool,
     pub(super) dead_code_results: Option<&'a fallow_types::results::AnalysisResults>,
     pub(super) styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
+    pub(super) workspaces: &'a [fallow_config::WorkspaceInfo],
     pub(super) workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     pub(super) delta_mode: Option<HealthDeltaMode<'a>>,
 }
@@ -85,6 +87,7 @@ pub(super) fn finalize_health_result<R>(
         should_fail_on_coverage_gaps,
         dead_code_results,
         styling_artifacts,
+        workspaces,
         workspace_diagnostics,
         delta_mode,
     } = input;
@@ -128,6 +131,7 @@ pub(super) fn finalize_health_result<R>(
         files,
         modules,
         config: &config,
+        workspaces,
         ignore_set: &scope.ignore_set,
         changed_files: scope.changed_files.as_ref(),
         ws_roots: scope.ws_roots.as_ref(),
@@ -174,6 +178,7 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
                 output_changed_files,
                 ws_roots: input.ws_roots,
             },
+            Some(input.workspaces),
             input.styling_artifacts,
             delta_mode,
         );

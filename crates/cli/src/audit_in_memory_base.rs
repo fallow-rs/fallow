@@ -395,6 +395,12 @@ fn finish_in_memory_base(
         base_is_ancestor,
         inspected,
     } = need;
+    let need_base_styling = cache_key.is_some()
+        || backend.opts.css_deep
+        || analyses
+            .health
+            .as_ref()
+            .is_some_and(|health| !health.report.styling_findings.is_empty());
     let snapshot = try_compute_in_memory_base(
         backend,
         input,
@@ -402,6 +408,7 @@ fn finish_in_memory_base(
         &renames,
         &focus,
         base_is_ancestor,
+        need_base_styling,
         inspected,
         deltas,
     )?;
@@ -433,6 +440,7 @@ fn try_compute_in_memory_base(
     renames: &[RenamedFile],
     focus: &FxHashSet<PathBuf>,
     base_is_ancestor: bool,
+    need_base_styling: bool,
     inspected: InMemoryBaseFiles,
     deltas: CapturedBaseDeltas,
 ) -> Result<Option<AuditKeySnapshot>, ExitCode> {
@@ -463,6 +471,7 @@ fn try_compute_in_memory_base(
         *dead_code_delta,
         deltas.dupes,
         deltas.css,
+        need_base_styling,
         &input.changed_files,
         &sources,
         &markdown_sources,
@@ -481,6 +490,7 @@ fn compute_in_memory_base_snapshot(
     dead_code_delta: AuditDeadCodeDeltaState,
     dupe_delta: Option<AuditDupeDeltaState>,
     css_delta: Option<Box<AuditCssDeltaState>>,
+    need_base_styling: bool,
     changed_files: &FxHashSet<PathBuf>,
     base_sources: &FxHashMap<PathBuf, String>,
     base_markdown_sources: &FxHashMap<PathBuf, String>,
@@ -515,12 +525,17 @@ fn compute_in_memory_base_snapshot(
     let Some(base_dead_code) = base_dead_code else {
         return Ok(None);
     };
-    let base_opts = backend.base_run().options(
+    let mut base_opts = backend.base_run().options(
         opts,
         opts.root,
         &backend.base_run().config_path,
         opts.cache_dir,
     );
+    // When base snapshot caching is off, `--css-deep` is off, and HEAD produced
+    // no styling findings, no consumer reads base styling keys.
+    if !need_base_styling {
+        base_opts.css = false;
+    }
     let PreparedBaseDeadCode {
         results: base_results,
         config: base_config,
