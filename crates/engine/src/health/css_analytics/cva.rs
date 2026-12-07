@@ -1,28 +1,8 @@
 use super::*;
 
-pub(super) fn scan_cva_duplicate_variant_blocks(
-    files: &[fallow_types::discover::DiscoveredFile],
-    ctx: HealthScanCtx<'_>,
+pub(super) fn finalize_cva_duplicate_variant_blocks(
+    blocks: rustc_hash::FxHashMap<String, Vec<fallow_output::CssBlockOccurrence>>,
 ) -> Vec<fallow_output::CvaDuplicateVariantBlock> {
-    let mut blocks: rustc_hash::FxHashMap<String, Vec<fallow_output::CssBlockOccurrence>> =
-        rustc_hash::FxHashMap::default();
-    for file in files {
-        let Some((rel, source)) = read_js_style_scan_source(file, ctx) else {
-            continue;
-        };
-        if !source_contains_cva_variants(&source) {
-            continue;
-        }
-        for (value, line) in collect_cva_class_blocks(&source) {
-            blocks
-                .entry(value)
-                .or_default()
-                .push(fallow_output::CssBlockOccurrence {
-                    path: rel.clone(),
-                    line,
-                });
-        }
-    }
     let mut out: Vec<_> = blocks
         .into_iter()
         .filter_map(|(value, mut occurrences)| {
@@ -60,31 +40,7 @@ pub(super) fn scan_cva_duplicate_variant_blocks(
     out
 }
 
-pub(super) fn scan_cva_variant_token_drifts(
-    files: &[fallow_types::discover::DiscoveredFile],
-    ctx: HealthScanCtx<'_>,
-    token_candidates: &StylingTokenCandidateCache<'_>,
-) -> Vec<fallow_output::CvaVariantTokenDrift> {
-    if token_candidates.is_definitely_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut seen: rustc_hash::FxHashSet<(String, u32, String, String)> =
-        rustc_hash::FxHashSet::default();
-    let mut candidates = None;
-    for file in files {
-        let Some((rel, source)) = read_js_style_scan_source(file, ctx) else {
-            continue;
-        };
-        if !source_contains_cva_variants(&source) {
-            continue;
-        }
-        let candidates = candidates.get_or_insert_with(|| token_candidates.get());
-        if candidates.is_empty() {
-            return Vec::new();
-        }
-        collect_cva_file_token_drifts(&mut out, &mut seen, &rel, &source, candidates, ctx.config);
-    }
+pub(super) fn sort_cva_variant_token_drifts(out: &mut [fallow_output::CvaVariantTokenDrift]) {
     out.sort_by(|a, b| {
         a.path
             .cmp(&b.path)
@@ -92,19 +48,61 @@ pub(super) fn scan_cva_variant_token_drifts(
             .then_with(|| a.class_token.cmp(&b.class_token))
             .then_with(|| a.nearest_token.name.cmp(&b.nearest_token.name))
     });
-    out
 }
 
-fn collect_cva_file_token_drifts(
+#[derive(Default)]
+pub(super) struct CvaScanAccum {
+    pub(super) blocks: rustc_hash::FxHashMap<String, Vec<fallow_output::CssBlockOccurrence>>,
+    pub(super) drifts: Vec<fallow_output::CvaVariantTokenDrift>,
+    pub(super) seen_drifts: rustc_hash::FxHashSet<(String, u32, String, String)>,
+}
+
+pub(super) fn collect_cva_for_source(
+    rel: &str,
+    source: &str,
+    token_candidates: Option<&[ComparableThemeTokenCandidate]>,
+    config: &fallow_config::ResolvedConfig,
+    accum: &mut CvaScanAccum,
+) {
+    if !source_contains_cva_variants(source) {
+        return;
+    }
+    let class_blocks = collect_cva_class_blocks(source);
+    for (value, line) in &class_blocks {
+        accum
+            .blocks
+            .entry(value.clone())
+            .or_default()
+            .push(fallow_output::CssBlockOccurrence {
+                path: rel.to_owned(),
+                line: *line,
+            });
+    }
+    if let Some(candidates) = token_candidates
+        && !candidates.is_empty()
+    {
+        collect_cva_blocks_token_drifts(
+            &mut accum.drifts,
+            &mut accum.seen_drifts,
+            rel,
+            &class_blocks,
+            candidates,
+            config,
+        );
+    }
+}
+
+fn collect_cva_blocks_token_drifts(
     out: &mut Vec<fallow_output::CvaVariantTokenDrift>,
     seen: &mut rustc_hash::FxHashSet<(String, u32, String, String)>,
     rel: &str,
-    source: &str,
+    class_blocks: &[(String, u32)],
     token_candidates: &[ComparableThemeTokenCandidate],
     config: &fallow_config::ResolvedConfig,
 ) {
-    for (variant_classes, line) in collect_cva_class_blocks(source) {
-        for arbitrary in scan_tailwind_arbitrary_values(&variant_classes, config) {
+    for (variant_classes, line) in class_blocks {
+        let line = *line;
+        for arbitrary in scan_tailwind_arbitrary_values(variant_classes, config) {
             let Some((namespace, value, metric)) = cva_arbitrary_value_metric(&arbitrary.value)
             else {
                 continue;
@@ -145,6 +143,49 @@ fn collect_cva_file_token_drifts(
             });
         }
     }
+}
+
+pub(super) fn is_js_style_scan_target(
+    file: &fallow_types::discover::DiscoveredFile,
+    ctx: HealthScanCtx<'_>,
+) -> Option<String> {
+    let HealthScanCtx {
+        config,
+        ignore_set,
+        changed_files,
+        output_changed_files: _,
+        ws_roots,
+    } = ctx;
+    let path = &file.path;
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    if !matches!(extension, Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs")) {
+        return None;
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".d.ts"))
+    {
+        return None;
+    }
+    let relative = path.strip_prefix(&config.root).unwrap_or(path);
+    if crate::test_paths::is_test_path(&config.root, relative) {
+        return None;
+    }
+    if ignore_set.is_match(relative) {
+        return None;
+    }
+    if let Some(changed) = changed_files
+        && !changed.contains(path)
+    {
+        return None;
+    }
+    if let Some(roots) = ws_roots
+        && !roots.contains(path)
+    {
+        return None;
+    }
+    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 fn cva_arbitrary_value_metric(
@@ -188,51 +229,6 @@ fn nearest_styling_token<'a>(
                 .total_cmp(right_distance)
                 .then_with(|| theme_token_sort_key(left).cmp(&theme_token_sort_key(right)))
         })
-}
-
-fn read_js_style_scan_source(
-    file: &fallow_types::discover::DiscoveredFile,
-    ctx: HealthScanCtx<'_>,
-) -> Option<(String, String)> {
-    let HealthScanCtx {
-        config,
-        ignore_set,
-        changed_files,
-        output_changed_files: _,
-        ws_roots,
-    } = ctx;
-    let path = &file.path;
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    if !matches!(extension, Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs")) {
-        return None;
-    }
-    if path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(".d.ts"))
-    {
-        return None;
-    }
-    let relative = path.strip_prefix(&config.root).unwrap_or(path);
-    if crate::test_paths::is_test_path(&config.root, relative) {
-        return None;
-    }
-    if ignore_set.is_match(relative) {
-        return None;
-    }
-    if let Some(changed) = changed_files
-        && !changed.contains(path)
-    {
-        return None;
-    }
-    if let Some(roots) = ws_roots
-        && !roots.contains(path)
-    {
-        return None;
-    }
-    let source = std::fs::read_to_string(path).ok()?;
-    let rel = relative.to_string_lossy().replace('\\', "/");
-    Some((rel, source))
 }
 
 fn source_contains_cva_variants(source: &str) -> bool {
@@ -374,20 +370,41 @@ fn is_tailwind_class_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
+fn scan_animate_keyframe_name(source: &str, after: usize) -> Option<&str> {
+    let bytes = source.as_bytes();
+    if bytes[after] == b'[' {
+        let name_start = after + 1;
+        let mut j = name_start;
+        while j < bytes.len() && (bytes[j] == b'-' || bytes[j].is_ascii_alphanumeric()) {
+            j += 1;
+        }
+        return (j > name_start).then(|| &source[name_start..j]);
+    }
+    let mut j = after;
+    while j < bytes.len()
+        && (bytes[j] == b'-' || bytes[j].is_ascii_lowercase() || bytes[j].is_ascii_digit())
+    {
+        j += 1;
+    }
+    let name = source[after..j].trim_end_matches('-');
+    (!name.is_empty()).then_some(name)
+}
+
 /// Extract `@keyframes` names applied via Tailwind from one source string: the
 /// custom-ident after `animate-[<name>_...]` (arbitrary value, up to the first
 /// `_`/`]`) and after a bare `animate-<name>` utility. The `animate-` prefix must
-/// sit at a token boundary. Names are collected raw; the caller filters them to
-/// actually-defined keyframes.
-fn collect_animate_keyframe_names(source: &str, out: &mut rustc_hash::FxHashSet<String>) {
+/// sit at a token boundary. Inserts only names present in `targets`.
+fn collect_animate_keyframe_names_matching(
+    source: &str,
+    targets: &rustc_hash::FxHashSet<&str>,
+    out: &mut rustc_hash::FxHashSet<String>,
+) {
     let bytes = source.as_bytes();
     const PREFIX: &str = "animate-";
     let mut search = 0;
     while let Some(rel) = source[search..].find(PREFIX) {
         let start = search + rel;
         search = start + PREFIX.len();
-        // The prefix must start at a token boundary (`hover:animate-x` is fine,
-        // `myanimate-x` is not).
         if start > 0 && is_tailwind_class_byte(bytes[start - 1]) {
             continue;
         }
@@ -395,77 +412,66 @@ fn collect_animate_keyframe_names(source: &str, out: &mut rustc_hash::FxHashSet<
         if after >= bytes.len() {
             continue;
         }
-        if bytes[after] == b'[' {
-            // Arbitrary value: `animate-[badge-pop_0.5s_...]` -> `badge-pop`.
-            let name_start = after + 1;
-            let mut j = name_start;
-            while j < bytes.len() {
-                let c = bytes[j];
-                if c == b'-' || c.is_ascii_alphanumeric() {
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-            if j > name_start {
-                out.insert(source[name_start..j].to_owned());
-            }
-        } else {
-            // Named utility: `animate-bar-fill` -> `bar-fill`.
-            let mut j = after;
-            while j < bytes.len() {
-                let c = bytes[j];
-                if c == b'-' || c.is_ascii_lowercase() || c.is_ascii_digit() {
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-            let name = source[after..j].trim_end_matches('-');
-            if !name.is_empty() {
-                out.insert(name.to_owned());
-            }
+        if let Some(name) = scan_animate_keyframe_name(source, after)
+            && targets.contains(name)
+            && !out.contains(name)
+        {
+            out.insert(name.to_owned());
         }
     }
 }
 
-/// Collect `@keyframes` names applied via Tailwind markup utilities
-/// (`animate-[name_...]` / `animate-name`) across the project's markup and JS,
-/// so a keyframe used only that way (never via a CSS `animation:` declaration)
-/// is not wrongly flagged `unreferenced`. Not gated on the Tailwind dependency:
-/// the `animate-[...]` / `animate-<name>` shapes are distinctive, the caller
-/// filters the result to actually-defined keyframes, and a project can apply
-/// Tailwind utilities without declaring the npm dep at the scanned root
-/// (CDN / PostCSS / monorepo subpackage).
-pub(super) fn collect_markup_keyframe_references(
+/// Collect `@keyframes` names in `target_keyframes` that appear via Tailwind
+/// markup utilities (`animate-[name_...]` / `animate-name`) or quoted strings
+/// across the project's markup and JS.
+pub(super) fn collect_markup_keyframe_references_for(
     files: &[fallow_types::discover::DiscoveredFile],
     config: &ResolvedConfig,
     ignore_set: &globset::GlobSet,
+    target_keyframes: &rustc_hash::FxHashSet<&str>,
 ) -> rustc_hash::FxHashSet<String> {
-    let mut out: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-    for file in files {
-        let path = &file.path;
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        if !matches!(
-            extension,
-            Some("jsx" | "tsx" | "html" | "astro" | "vue" | "svelte" | "js" | "ts" | "mjs" | "cjs")
-        ) {
-            continue;
-        }
-        let relative = path.strip_prefix(&config.root).unwrap_or(path);
-        if ignore_set.is_match(relative) {
-            continue;
-        }
-        if let Ok(source) = std::fs::read_to_string(path) {
-            collect_animate_keyframe_names(&source, &mut out);
-            // Also a keyframe named in a JS inline-style `animation:` /
-            // `animationName:` string (`animation: 'progress-indeterminate 1.5s'`)
-            // appears as a dashed token in a quoted string; the caller filters
-            // these to actually-defined keyframes, so an unrelated dashed token
-            // can never manufacture a reference. `require_dash: false` so a
-            // single-word keyframe name (`spin`, `jsanim`) is credited too.
-            collect_quoted_class_tokens(&source, &mut out, false);
-        }
+    if target_keyframes.is_empty() {
+        return rustc_hash::FxHashSet::default();
     }
-    out
+    files
+        .par_iter()
+        .fold(rustc_hash::FxHashSet::default, |mut out, file| {
+            let path = &file.path;
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if !matches!(
+                extension,
+                Some(
+                    "jsx"
+                        | "tsx"
+                        | "html"
+                        | "astro"
+                        | "vue"
+                        | "svelte"
+                        | "js"
+                        | "ts"
+                        | "mjs"
+                        | "cjs"
+                )
+            ) {
+                return out;
+            }
+            let relative = path.strip_prefix(&config.root).unwrap_or(path);
+            if ignore_set.is_match(relative) {
+                return out;
+            }
+            if let Ok(source) = std::fs::read_to_string(path) {
+                collect_animate_keyframe_names_matching(&source, target_keyframes, &mut out);
+                collect_quoted_class_tokens_filtered(
+                    &source,
+                    &mut out,
+                    false,
+                    Some(target_keyframes),
+                );
+            }
+            out
+        })
+        .reduce(rustc_hash::FxHashSet::default, |mut a, b| {
+            a.extend(b);
+            a
+        })
 }

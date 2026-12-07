@@ -23,12 +23,64 @@ fn write_file(root: &Path, id: u32, relative: &str, body: &str) -> DiscoveredFil
     }
 }
 
-/// A `CssTokenSets` populated from a single stylesheet's `@theme` / `@apply`
-/// / `var()` content (exercises the real located scans in `record_theme`).
+/// A `CssTokenSets` populated from a single stylesheet's `@theme`, `@apply`,
+/// and `var()` content.
 fn tokens_from(theme_css: &str, rel: &str) -> CssTokenSets {
     let mut tokens = CssTokenSets::default();
-    tokens.record_theme(theme_css, rel);
+    tokens.record_stylesheet_tokens(fallow_extract::css::scan_stylesheet_tokens(theme_css), rel);
     tokens
+}
+
+#[test]
+fn separate_plain_css_file_var_read_registers_css_var_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"tailwindcss":"4.0.0"}}"#,
+    )
+    .unwrap();
+    let theme_file = write_file(
+        root,
+        0,
+        "src/theme.css",
+        "@theme {\n  --color-brand: #112233;\n}\n",
+    );
+    let consumer_file = write_file(
+        root,
+        1,
+        "src/button.css",
+        ".btn {\n  color: var(--color-brand);\n}\n",
+    );
+    let files = vec![theme_file, consumer_file];
+    let config = config_at(root);
+    let walk = walk_css_files(
+        &files,
+        HealthScanCtx {
+            config: &config,
+            ignore_set: &globset::GlobSet::empty(),
+            changed_files: None,
+            output_changed_files: None,
+            ws_roots: None,
+        },
+        false,
+    );
+
+    let out = build_token_consumers(&TokenConsumersInput {
+        tokens: &walk.tokens,
+        files: &files,
+        config: &config,
+        ignore_set: &globset::GlobSet::empty(),
+        changed_files: None,
+        ws_roots: None,
+    });
+    let brand = out
+        .iter()
+        .find(|token| token.token == "--color-brand")
+        .unwrap();
+    assert_eq!(brand.consumer_count, 1);
+    assert_eq!(brand.consumers[0].path, "src/button.css");
+    assert_eq!(brand.consumers[0].kind, ConsumerKind::CssVar);
 }
 
 #[test]
