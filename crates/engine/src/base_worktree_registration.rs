@@ -31,8 +31,6 @@ const REPO_WORKTREE_ADMIN_LOCK_NAME: &str = "fallow-worktrees.lock";
 
 #[cfg(windows)]
 const WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-#[cfg(windows)]
-const WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
 /// Gitfile contents written into `<snapshot>/.git` after Fallow deregisters
 /// a base snapshot.
@@ -269,9 +267,9 @@ fn same_regular_entry(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;
-        before.creation_time() == after.creation_time()
-            && before.file_size() == after.file_size()
-            && before.file_attributes() == after.file_attributes()
+        // Stable std exposes no Windows file ID. Attributes are left out:
+        // an attribute change does not replace the file.
+        before.creation_time() == after.creation_time() && before.file_size() == after.file_size()
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -464,19 +462,9 @@ pub fn parse_worktree_gitdir(contents: &str) -> Option<PathBuf> {
         .map(|rest| PathBuf::from(rest.trim()))
 }
 
-#[cfg(windows)]
-#[expect(
-    clippy::filetype_is_file,
-    reason = "gitfiles and lock files must be regular files, not reparse points, directories, or special files"
-)]
-fn is_regular_file(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-
-    metadata.file_type().is_file()
-        && metadata.file_attributes() & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-#[cfg(not(windows))]
+/// Windows reports symlinks and junctions as non-files here. Other reparse
+/// points, such as cloud-sync placeholders, stay regular files, because
+/// sync clients convert ordinary `.git` stubs and lock files to them.
 #[expect(
     clippy::filetype_is_file,
     reason = "gitfiles and lock files must be regular files, not directories, symlinks, or special files"
@@ -962,7 +950,14 @@ mod tests {
         {
             let target = temp.path().join("outside-lock-target");
             fs::write(&target, "untouched\n").expect("write target");
-            if std::os::windows::fs::symlink_file(&target, &lock_path).is_ok() {
+            // ERROR_PRIVILEGE_NOT_HELD: the runner cannot create symlinks.
+            const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+            let created = match std::os::windows::fs::symlink_file(&target, &lock_path) {
+                Ok(()) => true,
+                Err(error) if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => false,
+                Err(error) => panic!("create lock symlink: {error}"),
+            };
+            if created {
                 assert!(create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err());
                 assert!(deregister_base_worktree(&repo, &existing).is_err());
                 assert_eq!(registered_worktrees(&repo), before_block);
@@ -1026,6 +1021,30 @@ mod tests {
         fs::remove_file(&lock_path).expect("remove unreadable FIFO");
         deregister_base_worktree(&repo, &existing).expect("deregistration succeeds once unblocked");
         let _ = fs::remove_dir_all(&existing);
+    }
+
+    #[test]
+    fn lock_entry_identity_survives_attribute_change() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let lock_path = temp.path().join(REPO_WORKTREE_ADMIN_LOCK_NAME);
+        fs::write(&lock_path, "").expect("write lock file");
+        let before = fs::symlink_metadata(&lock_path).expect("metadata before");
+        let mut readonly = before.permissions();
+        readonly.set_readonly(true);
+        fs::set_permissions(&lock_path, readonly).expect("mark lock file read-only");
+        let after = fs::symlink_metadata(&lock_path).expect("metadata after");
+        let mut writable = after.permissions();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "restores the test file so the temp dir can be removed"
+        )]
+        writable.set_readonly(false);
+        fs::set_permissions(&lock_path, writable).expect("restore permissions");
+
+        assert!(
+            same_regular_entry(&before, &after),
+            "an attribute change must not count as a replaced lock file",
+        );
     }
 
     #[test]
