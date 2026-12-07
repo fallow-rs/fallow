@@ -1135,8 +1135,10 @@ mod tests {
             let pid_file = dir.path().join(format!("pid-{attempt}"));
             let started_file = dir.path().join(format!("started-{attempt}"));
             let marker = dir.path().join(format!("saw-the-close-{attempt}"));
+            // Only a process that gets a snippet writes files. The idle
+            // replacement process runs the same script and exits at the close.
             let script = format!(
-                "echo $$ > '{}'; printf '%s\\n' '{ready}'; read start; : > '{}'; \
+                "printf '%s\\n' '{ready}'; read -r start || exit 0; echo $$ > '{}'; : > '{}'; \
                  while read line; do :; done; : > '{}'",
                 pid_file.display(),
                 started_file.display(),
@@ -1145,12 +1147,21 @@ mod tests {
             let worker = CodeModeWorker::with_args(PathBuf::from("/bin/sh"), &["-c", &script]);
             let request = CancellationToken::new();
             let cancel = request.clone();
+            // The canceller reads the pid before the cancel. The cancel starts a
+            // replacement process with the same script, so a later read can get
+            // the pid of that live process (#5916).
             let canceller = thread::spawn(move || {
                 let waited = Instant::now();
-                while !started_file.exists() && waited.elapsed() < Duration::from_secs(10) {
+                while !started_file.exists() {
+                    if waited.elapsed() > Duration::from_secs(10) {
+                        cancel.cancel();
+                        return None;
+                    }
                     thread::sleep(Duration::from_millis(10));
                 }
+                let pid = std::fs::read_to_string(&pid_file).ok();
                 cancel.cancel();
+                pid
             });
             let output = execute_isolated_in(
                 Some(&worker),
@@ -1160,10 +1171,12 @@ mod tests {
                 dir.path(),
             )
             .expect_err("the cancel must stop the snippet");
-            canceller.join().expect("canceller");
+            let pid = canceller
+                .join()
+                .expect("canceller")
+                .expect("the snippet process did not start within 10 s");
             assert_eq!(error_of(&output), CANCELLED_BY_CLIENT);
 
-            let pid = std::fs::read_to_string(&pid_file).expect("pid file");
             let started = Instant::now();
             while std::process::Command::new("kill")
                 .args(["-0", pid.trim()])
