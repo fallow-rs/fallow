@@ -60,6 +60,69 @@ test("analysis refuses a result symlink before overwriting its target", (t) => {
   assert.equal(result.status, 2, result.stdout + result.stderr);
 });
 
+test("analysis error message stays one escaped error command", (t) => {
+  const { root, run } = fixture(t);
+  const errorResult = join(root, "error.json");
+  writeFileSync(
+    errorResult,
+    JSON.stringify({ error: true, message: "bad key `x\r\n::warning::injected`", exit_code: 2 }),
+  );
+  const result = run("analyze.sh", { MOCK_CLEAN_RESULT: errorResult });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /^::error::bad key `x%0D%0A::warning::injected`$/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /^::warning::injected/m);
+});
+
+// The runner reads a legacy `##[command]` anywhere in a line and splits a
+// line at a bare CR, so replayed text must sit inside a stop-commands pause.
+const commandsOutsidePause = (output) => {
+  const lines = output.split(/\r\n|\r|\n/);
+  let token = null;
+  return lines.filter((line) => {
+    if (token !== null) {
+      if (line === `::${token}::`) token = null;
+      return false;
+    }
+    const pause = /^::stop-commands::([0-9a-f]{32})$/.exec(line);
+    if (pause) {
+      token = pause[1];
+      return false;
+    }
+    // The runner tries a `::command::` line before the legacy form.
+    if (/^\s*::/.test(line)) return !/^\s*::(debug::|error::Fallow failed to run$)/.test(line);
+    return line.includes("##[");
+  });
+};
+
+test("analysis replays raw output of a failed run inside a command pause", (t) => {
+  const { root, run } = fixture(t);
+  writeFileSync(
+    join(root, "bin", "fallow"),
+    "#!/bin/sh\nprintf 'config error\\r::warning::from-cr\\n##[set-output name=issues;]9\\n' >&2\nprintf 'not json\\n::warning::from-stdout\\n'\nexit 2\n",
+    { mode: 0o755 },
+  );
+  const result = run("analyze.sh");
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /^::error::Fallow failed to run$/m);
+  assert.match(result.stdout, /^::stop-commands::[0-9a-f]{32}$/m);
+  assert.match(result.stdout, /from-cr/);
+  assert.match(result.stdout, /from-stdout/);
+  assert.deepEqual(commandsOutsidePause(result.stdout + "\n" + result.stderr), []);
+});
+
+test("analysis replays stderr of a successful run as escaped debug lines", (t) => {
+  const { root, run } = fixture(t);
+  writeFileSync(
+    join(root, "bin", "fallow"),
+    "#!/bin/sh\nprintf 'note\\r::warning::from-cr\\n' >&2\ncat \"$MOCK_CLEAN_RESULT\"\n",
+    { mode: 0o755 },
+  );
+  const result = run("analyze.sh");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /::debug::note%0D::warning::from-cr/);
+  assert.deepEqual(commandsOutsidePause(result.stdout + "\n" + result.stderr), []);
+});
+
 test("rejected dependency spec remains one escaped warning and falls back to latest", (t) => {
   const { work, run } = fixture(t);
   writeFileSync(

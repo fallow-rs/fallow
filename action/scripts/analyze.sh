@@ -736,8 +736,7 @@ fi
 if ! fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" > "$RESULTS_RAW_FILE" 2> "$STDERR_FILE"; then
   if [ ! -s "$RESULTS_RAW_FILE" ] || ! jq -e '.' "$RESULTS_RAW_FILE" > /dev/null 2>&1; then
     echo "::error::Fallow failed to run"
-    [ -s "$STDERR_FILE" ] && cat "$STDERR_FILE"
-    [ -s "$RESULTS_RAW_FILE" ] && cat "$RESULTS_RAW_FILE"
+    replay_without_commands "$STDERR_FILE" "$RESULTS_RAW_FILE"
     exit 2
   fi
 fi
@@ -746,7 +745,7 @@ rm -f "$RESULTS_RAW_FILE"
 if jq -e '.error == true' "$RESULTS_FILE" > /dev/null 2>&1; then
   MESSAGE=$(jq -r '.message // "Fallow failed"' "$RESULTS_FILE")
   EXIT_CODE=$(jq -r '.exit_code // 2' "$RESULTS_FILE")
-  echo "::error::${MESSAGE}"
+  echo "::error::$(escape_command_data "$MESSAGE")"
   exit "$EXIT_CODE"
 fi
 
@@ -988,7 +987,7 @@ run_stale_gate_analysis() {
   echo "fallow: unscoped baseline re-read finished in $((ended - started))s" >&2
   if [ -s "$GATE_STDERR_FILE" ]; then
     while IFS= read -r line; do
-      echo "::debug::baseline re-read: ${line}"
+      echo "::debug::baseline re-read: $(escape_command_data "$line")"
     done < "$GATE_STDERR_FILE"
   fi
   if [ ! -s "$GATE_RESULTS_RAW_FILE" ] || ! jq -e '.' "$GATE_RESULTS_RAW_FILE" > /dev/null 2>&1; then
@@ -1904,7 +1903,7 @@ fi
 
 if [ -s "$STDERR_FILE" ]; then
   while IFS= read -r line; do
-    echo "::debug::${line}"
+    echo "::debug::$(escape_command_data "$line")"
   done < "$STDERR_FILE"
 fi
 
