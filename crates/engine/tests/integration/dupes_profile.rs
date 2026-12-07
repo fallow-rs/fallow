@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use fallow_engine::duplicates::detect::CloneDetector;
 use fallow_engine::duplicates::normalize::HashedToken;
-use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+use fallow_engine::duplicates::tokenize::{FileTokens, IdentifierRole, SourceToken, TokenKind};
 use oxc_span::Span;
 
 fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
@@ -28,7 +28,7 @@ fn make_hashed_tokens(hashes: &[u64]) -> Vec<HashedToken> {
 fn make_file_tokens_for(count: usize) -> FileTokens {
     let tokens: Vec<SourceToken> = (0..count)
         .map(|i| SourceToken {
-            kind: TokenKind::Identifier(format!("t{i}")),
+            kind: TokenKind::Identifier(format!("t{i}"), IdentifierRole::Local),
             span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
         })
         .collect();

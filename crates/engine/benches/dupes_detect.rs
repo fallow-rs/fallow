@@ -27,12 +27,12 @@ fn make_hashed_tokens(hashes: &[u64]) -> Vec<fallow_engine::duplicates::normaliz
     reason = "bench span values are trivially small"
 )]
 fn make_file_tokens_for(count: usize) -> fallow_engine::duplicates::tokenize::FileTokens {
-    use fallow_engine::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+    use fallow_engine::duplicates::tokenize::{FileTokens, IdentifierRole, SourceToken, TokenKind};
     use oxc_span::Span;
 
     let tokens: Vec<SourceToken> = (0..count)
         .map(|i| SourceToken {
-            kind: TokenKind::Identifier(format!("t{i}")),
+            kind: TokenKind::Identifier(format!("t{i}"), IdentifierRole::Local),
             span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
         })
         .collect();

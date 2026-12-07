@@ -25,6 +25,7 @@ mod shingle_filter;
 mod stale_marker_tests;
 mod stale_markers;
 mod symlinks;
+mod token_roles;
 pub mod token_stream;
 pub mod token_types;
 mod token_visitor;
@@ -48,11 +49,11 @@ pub use deepdive::{
     clone_fingerprints, dominant_identifier, group_refactoring_suggestion,
     is_unparsed_collision_key,
 };
-use detect::CloneDetector;
-use normalize::normalize_and_hash_resolved;
+use detect::{CloneDetector, ConsistencyScope};
+use normalize::{IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan};
 pub use shared_parse::SharedParseTokens;
 use symlinks::{SymlinkMemo, mark_symlinked_instances};
-use tokenize::{tokenize_file, tokenize_file_cross_language};
+use tokenize::{TypeStripping, tokenize_file_with_options};
 #[cfg(test)]
 pub use types::DetectionMode;
 pub use types::{DefaultIgnoreSkipCount, DefaultIgnoreSkips, DuplicatesConfig, DuplicationReport};
@@ -140,8 +141,8 @@ struct DuplicationTokenizeContext<'a> {
     default_skip_counts: &'a [AtomicUsize],
     token_cache: Option<&'a TokenCache>,
     token_cache_mode: TokenCacheMode,
-    normalization: fallow_config::ResolvedNormalization,
-    strip_types: bool,
+    normalization: NormalizationPlan,
+    type_stripping: TypeStripping,
     skip_imports: bool,
     shared_parse: Option<&'a SharedParseTokens>,
     symlinks: &'a SymlinkMemo<'a>,
@@ -175,24 +176,72 @@ pub fn find_duplicates(
     detect_duplicates(root, files, config, None, None).report
 }
 
+#[cfg(test)]
+fn find_duplicates_with_plan(
+    root: &Path,
+    files: &[DiscoveredFile],
+    config: &DuplicatesConfig,
+    normalization: NormalizationPlan,
+    type_stripping: TypeStripping,
+) -> DuplicationReport {
+    let extra_ignores = build_ignore_set(config);
+    let default_skip_counts = extra_ignores
+        .as_ref()
+        .map(|ignores| {
+            std::iter::repeat_with(|| AtomicUsize::new(0))
+                .take(ignores.defaults.len())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let symlinks = SymlinkMemo::new(root);
+    let corpus = tokenize_corpus_for_duplicates_with_plan(
+        TokenizeCorpusInput {
+            root,
+            files,
+            config,
+            extra_ignores: extra_ignores.as_ref(),
+            default_skip_counts: &default_skip_counts,
+            cache_root: None,
+            shared_parse: None,
+            symlinks: &symlinks,
+        },
+        normalization,
+        type_stripping,
+    );
+
+    detect_and_postprocess_with_plan(root, config, corpus, None, &symlinks, normalization).0
+}
+
 /// Tokenize the corpus for duplication detection: resolves normalization and
 /// cache config, tokenizes files (writing the token cache when enabled), and
 /// returns the per-file token data alongside the corpus totals.
 ///
 /// The totals leave out the files that a `fallow-ignore-file` marker hides.
 fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCorpus {
-    let (files, config) = (input.files, input.config);
-    let normalization =
-        fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
+    let config = input.config;
+    let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+        config.mode,
+        &config.normalization,
+    ));
+    let type_stripping = TypeStripping::from_cross_language(config.cross_language);
+    tokenize_corpus_for_duplicates_with_plan(input, normalization, type_stripping)
+}
 
-    let (strip_types, skip_imports) = (config.cross_language, config.ignore_imports);
+fn tokenize_corpus_for_duplicates_with_plan(
+    input: TokenizeCorpusInput<'_>,
+    normalization: NormalizationPlan,
+    type_stripping: TypeStripping,
+) -> TokenizedCorpus {
+    let (files, config) = (input.files, input.config);
+    let skip_imports = config.ignore_imports;
 
     tracing::debug!(
         ignore_imports = skip_imports,
         "duplication tokenization config"
     );
 
-    let token_cache_mode = TokenCacheMode::new(normalization, strip_types, skip_imports);
+    let token_cache_mode = TokenCacheMode::new(normalization, type_stripping, skip_imports);
     let cache_root = input
         .cache_root
         .filter(|_| files.len() >= config.min_corpus_size_for_token_cache);
@@ -218,7 +267,7 @@ fn tokenize_corpus_for_duplicates(input: TokenizeCorpusInput<'_>) -> TokenizedCo
             token_cache: token_cache.as_ref(),
             token_cache_mode,
             normalization,
-            strip_types,
+            type_stripping,
             skip_imports,
             shared_parse,
             symlinks: input.symlinks,
@@ -265,6 +314,21 @@ fn detect_and_postprocess(
     corpus: TokenizedCorpus,
     focus_files: Option<&FxHashSet<PathBuf>>,
     symlinks: &SymlinkMemo<'_>,
+) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
+    let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+        config.mode,
+        &config.normalization,
+    ));
+    detect_and_postprocess_with_plan(root, config, corpus, focus_files, symlinks, normalization)
+}
+
+fn detect_and_postprocess_with_plan(
+    root: &Path,
+    config: &DuplicatesConfig,
+    corpus: TokenizedCorpus,
+    focus_files: Option<&FxHashSet<PathBuf>>,
+    symlinks: &SymlinkMemo<'_>,
+    normalization: NormalizationPlan,
 ) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
     let TokenizedCorpus {
         files: mut file_data,
@@ -317,10 +381,9 @@ fn detect_and_postprocess(
             .map(|file| (file.path, file.hashed_tokens, file.file_tokens))
             .collect();
 
-    let normalization =
-        fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization);
+    let consistency_scope = consistency_scope_for_plan(normalization);
     let detector = CloneDetector::new(config.min_tokens, config.min_lines, config.skip_local)
-        .with_consistent_identifiers(normalization.consistent_identifiers);
+        .with_identifier_consistency(consistency_scope);
     let mut report = if let Some(focus_files) = focus_files {
         detector.detect_touching_files_with_totals(detector_data, focus_files, corpus_totals)
     } else {
@@ -569,16 +632,27 @@ fn duplication_token_cache_entry(
 fn token_cache_entry(
     source: &str,
     file_tokens: tokenize::FileTokens,
-    normalization: fallow_config::ResolvedNormalization,
+    normalization: NormalizationPlan,
 ) -> TokenCacheEntry {
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
-    let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, normalization);
+    let hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, normalization);
     TokenCacheEntry {
         hashed_tokens,
         file_tokens,
         suppressions: parsed.suppressions,
         range_problems: parsed.range_problems,
+    }
+}
+
+const fn consistency_scope_for_plan(plan: NormalizationPlan) -> ConsistencyScope {
+    if !plan.consistent_identifiers {
+        return ConsistencyScope::Disabled;
+    }
+    match plan.identifiers {
+        IdentifierBlinding::None => ConsistencyScope::Disabled,
+        IdentifierBlinding::LocalsOnly => ConsistencyScope::LocalsOnly,
+        IdentifierBlinding::All => ConsistencyScope::AllRoles,
     }
 }
 
@@ -596,11 +670,7 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    if ctx.strip_types {
-        tokenize_file_cross_language(&file.path, source, true, ctx.skip_imports)
-    } else {
-        tokenize_file(&file.path, source, ctx.skip_imports)
-    }
+    tokenize_file_with_options(&file.path, source, ctx.type_stripping, ctx.skip_imports)
 }
 
 /// How the token cache stores the tokens of one run.
@@ -1735,6 +1805,71 @@ export function shared(input: string): string {
         assert_eq!(
             report.stats.clone_instances, 0,
             "stats.clone_instances must match the empty post-filter array"
+        );
+    }
+
+    #[test]
+    fn find_duplicates_with_plan_matches_renamed_locals_and_strips_body_types() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let a_src = "import { formatDate } from './fmt';
+export function renderInvoice(order: Order, locale: string): string {
+  const total: number = order.items.reduce((sum: number, item: LineItem) => sum + item.price, 0);
+  const label: string = formatDate(order.createdAt, locale);
+  if (total <= 0) {
+    return `${label}:empty`;
+  }
+  return `${label}:${total.toFixed(2)}`;
+}
+";
+        let b_src = "import { formatDate } from './fmt';
+export function renderReceipt(cart, lang) {
+  const amount = cart.items.reduce((acc, entry) => acc + entry.price, 0);
+  const stamp = formatDate(cart.createdAt, lang);
+  if (amount <= 0) {
+    return `${stamp}:empty`;
+  }
+  return `${stamp}:${amount.toFixed(2)}`;
+}
+";
+        let a_path = dir.path().join("invoice.ts");
+        let b_path = dir.path().join("receipt.js");
+        std::fs::write(&a_path, a_src).expect("write a");
+        std::fs::write(&b_path, b_src).expect("write b");
+
+        let files = vec![
+            DiscoveredFile {
+                id: crate::discover::FileId(0),
+                path: a_path,
+                size_bytes: a_src.len() as u64,
+            },
+            DiscoveredFile {
+                id: crate::discover::FileId(1),
+                path: b_path,
+                size_bytes: b_src.len() as u64,
+            },
+        ];
+        let config = DuplicatesConfig {
+            min_tokens: 30,
+            min_lines: 4,
+            ..DuplicatesConfig::default()
+        };
+        let plan = NormalizationPlan {
+            identifiers: IdentifierBlinding::LocalsOnly,
+            ignore_string_values: false,
+            ignore_numeric_values: false,
+            consistent_identifiers: true,
+        };
+        let report = find_duplicates_with_plan(
+            dir.path(),
+            &files,
+            &config,
+            plan,
+            TypeStripping::FunctionBodies,
+        );
+        assert_eq!(
+            report.clone_groups.len(),
+            1,
+            "expected TS and JS copies with renamed locals to match under structural plan"
         );
     }
 }

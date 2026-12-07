@@ -15,13 +15,73 @@ pub struct SourceToken {
     pub span: Span,
 }
 
+/// Syntactic role of an identifier token for role-aware clone detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+pub enum IdentifierRole {
+    /// Local or parameter binding, or a reference to a non-import, non-ambient
+    /// file-local binding. Safe to rename consistently in role-aware matching.
+    Local,
+    /// Free reference: an imported binding, static `require(...)` binding,
+    /// ambient `declare` binding, or global symbol such as `useState` or `Math`.
+    Free,
+    /// Member, property, method, JSX, export-alias, or non-JS lexical name
+    /// (`expr.property`, `{ key: value }`, `<div className>`).
+    Member,
+}
+
+impl IdentifierRole {
+    /// Whether this role represents a renameable local identifier.
+    #[must_use]
+    pub const fn is_local(self) -> bool {
+        matches!(self, Self::Local)
+    }
+}
+
+/// Which TypeScript type syntax the tokenizer removes before matching.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TypeStripping {
+    /// Keep all TypeScript type syntax.
+    #[default]
+    None,
+    /// Strip parameter, variable, and return type annotations (plus generic
+    /// type parameter lists) inside functions that have bodies, while keeping
+    /// top-level type declarations, interfaces, and call type arguments.
+    FunctionBodies,
+    /// Strip all TypeScript type annotations, interfaces, type aliases,
+    /// generics, type imports/exports, and type assertions (`crossLanguage`).
+    All,
+}
+
+impl TypeStripping {
+    /// Map the legacy `crossLanguage` boolean to a [`TypeStripping`] mode.
+    #[must_use]
+    pub const fn from_cross_language(cross_language: bool) -> Self {
+        if cross_language {
+            Self::All
+        } else {
+            Self::None
+        }
+    }
+
+    /// Stable byte tag for cache mode hashing.
+    #[must_use]
+    pub(super) const fn cache_tag(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::FunctionBodies => 1,
+            Self::All => 2,
+        }
+    }
+}
+
 /// Normalized token types for clone detection.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
 pub enum TokenKind {
     /// A language keyword.
     Keyword(KeywordType),
-    /// An identifier with its name; normalization may erase the name.
-    Identifier(String),
+    /// An identifier with its name and syntactic role; normalization may erase
+    /// the name.
+    Identifier(String, IdentifierRole),
     /// A string literal with its raw text; normalization may erase the value.
     StringLiteral(String),
     /// A numeric literal with its raw text; normalization may erase the value.
@@ -151,6 +211,44 @@ pub enum KeywordType {
     Keyof,
     /// `satisfies`
     Satisfies,
+    /// TypeScript `string` type keyword.
+    TsString,
+    /// TypeScript `number` type keyword.
+    TsNumber,
+    /// TypeScript `boolean` type keyword.
+    TsBoolean,
+    /// TypeScript `any` type keyword.
+    TsAny,
+    /// TypeScript `void` type keyword.
+    TsVoid,
+    /// TypeScript `undefined` type keyword.
+    TsUndefined,
+    /// TypeScript `never` type keyword.
+    TsNever,
+    /// TypeScript `unknown` type keyword.
+    TsUnknown,
+}
+
+impl KeywordType {
+    /// Identifier spelling for TypeScript primitive type keywords.
+    ///
+    /// Hashing these keywords with the identifier tag (`1`) keeps unblinded
+    /// clone groups and `dup:` fingerprints byte-identical while letting
+    /// `LocalsOnly` blinding keep primitive types distinct.
+    #[must_use]
+    pub const fn ts_primitive_name(self) -> Option<&'static str> {
+        match self {
+            Self::TsString => Some("string"),
+            Self::TsNumber => Some("number"),
+            Self::TsBoolean => Some("boolean"),
+            Self::TsAny => Some("any"),
+            Self::TsVoid => Some("void"),
+            Self::TsUndefined => Some("undefined"),
+            Self::TsNever => Some("never"),
+            Self::TsUnknown => Some("unknown"),
+            _ => None,
+        }
+    }
 }
 
 /// Operator categories.

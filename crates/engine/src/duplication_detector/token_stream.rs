@@ -9,7 +9,9 @@
 use bitcode::{Decode, Encode};
 use oxc_span::Span;
 
-use super::token_types::{KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind};
+use super::token_types::{
+    IdentifierRole, KeywordType, OperatorType, PunctuationType, SourceToken, TokenKind,
+};
 
 /// The tokens of one file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36,7 +38,9 @@ pub(super) type StreamParts<'a> = (Vec<PackedKind>, Vec<(u32, u32)>, &'a str, &'
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub(super) enum PackedKind {
     Keyword(KeywordType),
-    Identifier(u32),
+    LocalIdentifier(u32),
+    FreeIdentifier(u32),
+    MemberIdentifier(u32),
     StringLiteral(u32),
     NumericLiteral(u32),
     BooleanLiteral(bool),
@@ -53,8 +57,8 @@ pub(super) enum PackedKind {
 pub enum TokenKindRef<'a> {
     /// A language keyword.
     Keyword(KeywordType),
-    /// An identifier with its name.
-    Identifier(&'a str),
+    /// An identifier with its name and syntactic role.
+    Identifier(&'a str, IdentifierRole),
     /// A string literal with its raw text.
     StringLiteral(&'a str),
     /// A numeric literal with its raw text.
@@ -90,7 +94,7 @@ impl TokenKind {
     pub fn as_kind_ref(&self) -> TokenKindRef<'_> {
         match self {
             Self::Keyword(keyword) => TokenKindRef::Keyword(*keyword),
-            Self::Identifier(text) => TokenKindRef::Identifier(text),
+            Self::Identifier(text, role) => TokenKindRef::Identifier(text, *role),
             Self::StringLiteral(text) => TokenKindRef::StringLiteral(text),
             Self::NumericLiteral(text) => TokenKindRef::NumericLiteral(text),
             Self::BooleanLiteral(value) => TokenKindRef::BooleanLiteral(*value),
@@ -110,7 +114,7 @@ impl TokenKindRef<'_> {
     pub fn to_owned_kind(self) -> TokenKind {
         match self {
             Self::Keyword(keyword) => TokenKind::Keyword(keyword),
-            Self::Identifier(text) => TokenKind::Identifier(text.to_owned()),
+            Self::Identifier(text, role) => TokenKind::Identifier(text.to_owned(), role),
             Self::StringLiteral(text) => TokenKind::StringLiteral(text.to_owned()),
             Self::NumericLiteral(text) => TokenKind::NumericLiteral(text.to_owned()),
             Self::BooleanLiteral(value) => TokenKind::BooleanLiteral(value),
@@ -167,7 +171,15 @@ impl TokenStream {
     pub fn push_kind(&mut self, kind: TokenKindRef<'_>, span: Span) {
         let kind = match kind {
             TokenKindRef::Keyword(keyword) => PackedKind::Keyword(keyword),
-            TokenKindRef::Identifier(text) => PackedKind::Identifier(self.push_text(text)),
+            TokenKindRef::Identifier(text, IdentifierRole::Local) => {
+                PackedKind::LocalIdentifier(self.push_text(text))
+            }
+            TokenKindRef::Identifier(text, IdentifierRole::Free) => {
+                PackedKind::FreeIdentifier(self.push_text(text))
+            }
+            TokenKindRef::Identifier(text, IdentifierRole::Member) => {
+                PackedKind::MemberIdentifier(self.push_text(text))
+            }
             TokenKindRef::StringLiteral(text) => PackedKind::StringLiteral(self.push_text(text)),
             TokenKindRef::NumericLiteral(text) => PackedKind::NumericLiteral(self.push_text(text)),
             TokenKindRef::BooleanLiteral(value) => PackedKind::BooleanLiteral(value),
@@ -230,7 +242,15 @@ impl TokenStream {
     fn token_ref(&self, token: PackedToken) -> TokenRef<'_> {
         let kind = match token.kind {
             PackedKind::Keyword(keyword) => TokenKindRef::Keyword(keyword),
-            PackedKind::Identifier(text) => TokenKindRef::Identifier(self.text(text)),
+            PackedKind::LocalIdentifier(text) => {
+                TokenKindRef::Identifier(self.text(text), IdentifierRole::Local)
+            }
+            PackedKind::FreeIdentifier(text) => {
+                TokenKindRef::Identifier(self.text(text), IdentifierRole::Free)
+            }
+            PackedKind::MemberIdentifier(text) => {
+                TokenKindRef::Identifier(self.text(text), IdentifierRole::Member)
+            }
             PackedKind::StringLiteral(text) => TokenKindRef::StringLiteral(self.text(text)),
             PackedKind::NumericLiteral(text) => TokenKindRef::NumericLiteral(self.text(text)),
             PackedKind::BooleanLiteral(value) => TokenKindRef::BooleanLiteral(value),
@@ -288,7 +308,9 @@ impl TokenStream {
                 .iter()
                 .all(|end| text.is_char_boundary(*end as usize))
             && kinds.iter().all(|kind| match *kind {
-                PackedKind::Identifier(index)
+                PackedKind::LocalIdentifier(index)
+                | PackedKind::FreeIdentifier(index)
+                | PackedKind::MemberIdentifier(index)
                 | PackedKind::StringLiteral(index)
                 | PackedKind::NumericLiteral(index)
                 | PackedKind::TemplateLiteral(index)
@@ -358,7 +380,18 @@ mod tests {
         vec![
             token(TokenKind::Boundary("js".to_owned()), 0),
             token(TokenKind::Keyword(KeywordType::Const), 0),
-            token(TokenKind::Identifier("é".to_owned()), 6),
+            token(
+                TokenKind::Identifier("é".to_owned(), IdentifierRole::Local),
+                6,
+            ),
+            token(
+                TokenKind::Identifier("Math".to_owned(), IdentifierRole::Free),
+                7,
+            ),
+            token(
+                TokenKind::Identifier("max".to_owned(), IdentifierRole::Member),
+                8,
+            ),
             token(TokenKind::Operator(OperatorType::Assign), 8),
             token(TokenKind::StringLiteral(String::new()), 10),
             token(TokenKind::NumericLiteral("1_000".to_owned()), 12),
@@ -416,7 +449,7 @@ mod tests {
             None
         );
         let mut bad_kinds = kinds.clone();
-        bad_kinds[2] = PackedKind::Identifier(u32::MAX);
+        bad_kinds[2] = PackedKind::LocalIdentifier(u32::MAX);
         assert_eq!(
             TokenStream::from_parts(&bad_kinds, spans(), text.to_owned(), text_ends.to_vec()),
             None

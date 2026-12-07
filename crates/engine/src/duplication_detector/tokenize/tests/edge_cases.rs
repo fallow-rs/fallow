@@ -81,7 +81,7 @@ fn tokenize_variable_declarator_with_no_initializer() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Let)));
     let has_x = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "x"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "x"));
     let has_assign = tokens
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Operator(OperatorType::Assign)));
@@ -161,13 +161,13 @@ fn tokenize_object_destructuring() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
     let has_a = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "a"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "a"));
     let has_b = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "b"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "b"));
     let has_c = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "c"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "c"));
     let has_assign = tokens
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Operator(OperatorType::Assign)));
@@ -186,13 +186,13 @@ fn tokenize_array_destructuring() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
     let has_first = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "first"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "first"));
     let has_second = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "second"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "second"));
     let has_rest = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "rest"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "rest"));
     assert!(has_const, "Should have const keyword");
     assert!(has_first, "Should have 'first' identifier");
     assert!(has_second, "Should have 'second' identifier");
@@ -204,11 +204,11 @@ fn tokenize_nested_destructuring() {
     let tokens = tokenize("const { a: { b } } = obj;");
     let has_b = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "b"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "b"));
     assert!(has_b, "Should have nested destructured identifier 'b'");
     let has_a = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "a"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "a"));
     assert!(has_a, "Should have property key 'a' identifier");
 }
 
@@ -217,7 +217,7 @@ fn tokenize_optional_chaining_member_access() {
     let tokens = tokenize("const x = obj?.prop;");
     let has_prop = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "prop"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "prop"));
     assert!(
         has_prop,
         "Optional chaining should produce property identifier"
@@ -229,7 +229,7 @@ fn tokenize_optional_chaining_call() {
     let tokens = tokenize("const x = fn?.();");
     let has_fn = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "fn"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "fn"));
     assert!(has_fn, "Optional call should produce function identifier");
 }
 
@@ -263,10 +263,10 @@ fn tokenize_rest_parameter() {
     let tokens = tokenize("function f(a, ...rest) { return rest; }");
     let has_rest = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "rest"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "rest"));
     let has_a = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "a"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "a"));
     assert!(has_rest, "Should have 'rest' identifier");
     assert!(has_a, "Should have 'a' identifier");
 }
@@ -276,10 +276,10 @@ fn tokenize_computed_property_key() {
     let tokens = tokenize("const obj = { [key]: value };");
     let has_key = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "key"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "key"));
     let has_value = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "value"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "value"));
     assert!(has_key, "Should have computed key identifier");
     assert!(has_value, "Should have property value identifier");
 }
@@ -292,7 +292,7 @@ fn tokenize_class_with_static_members() {
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Class)));
     let has_bar = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "bar"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "bar"));
     let has_42 = tokens
         .iter()
         .any(|t| matches!(&t.kind, TokenKind::NumericLiteral(n) if n == "42"));

@@ -14,7 +14,7 @@ fn strip_types_removes_parameter_type_annotations() {
 
     let has_colon_before_string = ts_tokens.windows(2).any(|w| {
         matches!(w[0].kind, TokenKind::Punctuation(PunctuationType::Colon))
-            && matches!(&w[1].kind, TokenKind::Identifier(n) if n == "string")
+            && matches!(w[1].kind, TokenKind::Keyword(KeywordType::TsString))
     });
     assert!(has_colon_before_string, "Original should have `: string`");
 
@@ -35,7 +35,7 @@ fn strip_types_removes_parameter_type_annotations() {
 fn strip_types_removes_return_type_annotations() {
     let stripped = tokenize_cross_language("function foo(): string { return 'hello'; }");
     let has_string_type = stripped.iter().enumerate().any(|(i, t)| {
-        matches!(&t.kind, TokenKind::Identifier(n) if n == "string")
+        matches!(t.kind, TokenKind::Keyword(KeywordType::TsString))
             && i > 0
             && matches!(
                 stripped[i - 1].kind,
@@ -125,10 +125,10 @@ fn strip_types_removes_generic_type_arguments() {
     let stripped = tokenize_cross_language("const x = new Map<string, number>();");
     let has_string_ident = stripped
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "string"));
+        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::TsString)));
     let has_map = stripped
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "Map"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "Map"));
     assert!(has_map, "Map identifier should be preserved");
     assert!(
         !has_string_ident,

@@ -11,8 +11,11 @@ use oxc_ast_visit::walk;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
+use super::token_roles::LocalScopeStack;
 use super::token_stream::{TokenKindRef, TokenStream};
-use super::token_types::{KeywordType, OperatorType, PunctuationType, point_span};
+use super::token_types::{
+    IdentifierRole, KeywordType, OperatorType, PunctuationType, TypeStripping, point_span,
+};
 
 /// Nesting of parameter lists below which the function walk tokenizes the
 /// parameter patterns a second time. The function visitors tokenize each
@@ -23,16 +26,15 @@ use super::token_types::{KeywordType, OperatorType, PunctuationType, point_span}
 const MAX_PARAM_REPLAY_DEPTH: u32 = 4;
 
 /// AST visitor that extracts a flat sequence of normalized tokens.
-pub(super) struct TokenExtractor<'s> {
+pub(super) struct TokenExtractor<'s, 'a> {
     /// The text that the parser read. Token spans index into it.
     source: &'s str,
     pub(super) tokens: TokenStream,
     pub(super) function_spans: Vec<Span>,
     pub(super) atomic_invocation_spans: Vec<Span>,
     pub(super) literal_argument_spans: Vec<Span>,
-    /// When true, skip TypeScript type annotations, interfaces, and type aliases
-    /// to enable cross-language clone detection between .ts and .js files.
-    strip_types: bool,
+    /// Controls which TypeScript type syntax is stripped from the token stream.
+    type_stripping: TypeStripping,
     /// When true, skip all `import` declarations from the token stream to reduce
     /// noise from sorted import blocks that naturally look similar across files.
     skip_imports: bool,
@@ -41,20 +43,69 @@ pub(super) struct TokenExtractor<'s> {
     replayed_params: Option<(Span, bool)>,
     /// Nesting of the parameter lists that the visitor is inside.
     param_depth: u32,
+    /// Nesting of functions with bodies, for [`TypeStripping::FunctionBodies`].
+    function_body_depth: u32,
+    /// Nesting of import, static `require(...)`, or ambient `declare` bindings
+    /// whose `BindingIdentifier` nodes are non-local (`IdentifierRole::Free`).
+    non_local_binding_depth: u32,
+    /// Nesting of call/new type argument lists (`TSTypeParameterInstantiation`)
+    /// preserved intact under [`TypeStripping::FunctionBodies`].
+    preserved_type_arg_depth: u32,
+    /// Nesting of TypeScript type-position names (`TSTypeName`), so type
+    /// references resolve in the type namespace rather than the value namespace.
+    type_name_depth: u32,
+    /// Nesting of `typeof <expr>` type queries (`TSTypeQueryExprName`), whose
+    /// identifiers resolve in the value namespace despite appearing in type
+    /// syntax.
+    type_query_depth: u32,
+    /// Active non-import, non-ambient local bindings in enclosing scopes.
+    scopes: LocalScopeStack<'a>,
 }
 
-impl<'s> TokenExtractor<'s> {
-    pub(super) const fn new(source: &'s str, strip_types: bool, skip_imports: bool) -> Self {
+impl<'s, 'a> TokenExtractor<'s, 'a> {
+    pub(super) fn new(source: &'s str, type_stripping: TypeStripping, skip_imports: bool) -> Self {
         Self {
             source,
             tokens: TokenStream::new(),
             function_spans: Vec::new(),
             atomic_invocation_spans: Vec::new(),
             literal_argument_spans: Vec::new(),
-            strip_types,
+            type_stripping,
             skip_imports,
             replayed_params: None,
             param_depth: 0,
+            function_body_depth: 0,
+            non_local_binding_depth: 0,
+            preserved_type_arg_depth: 0,
+            type_name_depth: 0,
+            type_query_depth: 0,
+            scopes: LocalScopeStack::default(),
+        }
+    }
+
+    const fn stripping_declarations(&self) -> bool {
+        matches!(self.type_stripping, TypeStripping::All)
+    }
+
+    const fn stripping_annotations(&self) -> bool {
+        match self.type_stripping {
+            TypeStripping::None => false,
+            TypeStripping::FunctionBodies => {
+                self.function_body_depth > 0 && self.preserved_type_arg_depth == 0
+            }
+            TypeStripping::All => true,
+        }
+    }
+
+    const fn is_local_binding_context(&self) -> bool {
+        self.non_local_binding_depth == 0
+    }
+
+    const fn binding_role(&self) -> IdentifierRole {
+        if self.non_local_binding_depth > 0 {
+            IdentifierRole::Free
+        } else {
+            IdentifierRole::Local
         }
     }
 
@@ -150,24 +201,24 @@ impl<'s> TokenExtractor<'s> {
         let meta_end = span.start.saturating_add(len_u32(meta)).min(span.end);
         let property_start = span.end.saturating_sub(len_u32(property)).max(span.start);
         self.push(
-            TokenKindRef::Identifier(meta),
+            TokenKindRef::Identifier(meta, IdentifierRole::Free),
             Span::new(span.start, meta_end),
         );
         self.push(
-            TokenKindRef::Identifier(property),
+            TokenKindRef::Identifier(property, IdentifierRole::Member),
             Span::new(property_start, span.end),
         );
     }
 
     /// Tokens of an interface heritage name, spelled as the member expression
     /// it was before Oxc 0.151: `A.B` gives `A`, a dot and `B`.
-    fn visit_heritage_type_name(&mut self, name: &TSTypeName<'_>) {
+    fn visit_heritage_type_name(&mut self, name: &TSTypeName<'a>) {
         match name {
             TSTypeName::QualifiedName(qualified) => {
                 self.visit_heritage_type_name(&qualified.left);
                 self.push_punc(PunctuationType::Dot, point_span(qualified.left.span().end));
                 self.push(
-                    TokenKindRef::Identifier(qualified.right.name.as_str()),
+                    TokenKindRef::Identifier(qualified.right.name.as_str(), IdentifierRole::Member),
                     qualified.right.span,
                 );
             }
@@ -177,7 +228,7 @@ impl<'s> TokenExtractor<'s> {
 
     /// Tokens of an expression in statement position: the expression, then a
     /// semicolon.
-    fn visit_statement_expression(&mut self, expr: &Expression<'_>, span: Span) {
+    fn visit_statement_expression(&mut self, expr: &Expression<'a>, span: Span) {
         let functions_before = self.function_spans.len();
         self.visit_expression(expr);
         if is_invocation_expr(expr) {
@@ -206,13 +257,11 @@ impl<'s> TokenExtractor<'s> {
     /// Tokens of the type arguments of a call or `new` expression, then the
     /// opening parenthesis after them. Calls that differ only in their type
     /// arguments are different code (#5401).
-    fn push_call_type_arguments_and_paren<'a>(
+    fn push_call_type_arguments_and_paren(
         &mut self,
         callee: &Expression<'a>,
         type_arguments: Option<&TSTypeParameterInstantiation<'a>>,
-    ) where
-        Self: Visit<'a>,
-    {
+    ) {
         let open = type_arguments.map_or_else(|| callee.span().end, |args| args.span.end);
         if let Some(args) = type_arguments {
             self.visit_ts_type_parameter_instantiation(args);
@@ -335,7 +384,7 @@ fn is_static_require_binding_declaration(decl: &VariableDeclaration<'_>) -> bool
             .all(is_static_require_binding_declarator)
 }
 
-fn is_static_require_binding_declarator(decl: &VariableDeclarator<'_>) -> bool {
+pub(super) fn is_static_require_binding_declarator(decl: &VariableDeclarator<'_>) -> bool {
     decl.init
         .as_ref()
         .is_some_and(is_static_require_call_expression)
@@ -350,10 +399,14 @@ fn is_static_require_call_expression(expr: &Expression<'_>) -> bool {
         && matches!(call.arguments.first(), Some(Argument::StringLiteral(_)))
 }
 
-impl<'a> Visit<'a> for TokenExtractor<'_> {
+impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     fn visit_program(&mut self, program: &Program<'a>) {
+        self.scopes.enter();
+        self.scopes
+            .declare_function_or_script_statements(&program.body, self.is_local_binding_context());
         if !self.skip_imports {
             walk::walk_program(self, program);
+            self.scopes.leave();
             return;
         }
 
@@ -369,6 +422,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             }
             self.visit_statement(stmt);
         }
+        self.scopes.leave();
     }
 
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
@@ -381,7 +435,13 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             }
         };
         self.push_keyword(kw, self.word(decl.span.start));
-        walk::walk_variable_declaration(self, decl);
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+            walk::walk_variable_declaration(self, decl);
+            self.non_local_binding_depth -= 1;
+        } else {
+            walk::walk_variable_declaration(self, decl);
+        }
     }
 
     fn visit_return_statement(&mut self, stmt: &ReturnStatement<'a>) {
@@ -416,7 +476,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::For, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
+        self.scopes.enter();
+        if let Some(ForStatementInit::VariableDeclaration(decl)) = &stmt.init
+            && decl.kind != VariableDeclarationKind::Var
+        {
+            self.scopes
+                .declare_variable_declaration(decl, self.is_local_binding_context());
+        }
         walk::walk_for_statement(self, stmt);
+        self.scopes.leave();
         self.push_punc(PunctuationType::CloseParen, tail(stmt.span));
     }
 
@@ -424,6 +492,13 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::For, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
+        self.scopes.enter();
+        if let ForStatementLeft::VariableDeclaration(decl) = &stmt.left
+            && decl.kind != VariableDeclarationKind::Var
+        {
+            self.scopes
+                .declare_variable_declaration(decl, self.is_local_binding_context());
+        }
         self.visit_for_statement_left(&stmt.left);
         self.push_keyword(KeywordType::In, self.next_text(stmt.left.span().end, "in"));
         self.visit_expression(&stmt.right);
@@ -432,12 +507,20 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             self.next_text(stmt.right.span().end, ")"),
         );
         self.visit_statement(&stmt.body);
+        self.scopes.leave();
     }
 
     fn visit_for_of_statement(&mut self, stmt: &ForOfStatement<'a>) {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::For, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
+        self.scopes.enter();
+        if let ForStatementLeft::VariableDeclaration(decl) = &stmt.left
+            && decl.kind != VariableDeclarationKind::Var
+        {
+            self.scopes
+                .declare_variable_declaration(decl, self.is_local_binding_context());
+        }
         self.visit_for_statement_left(&stmt.left);
         self.push_keyword(KeywordType::Of, self.next_text(stmt.left.span().end, "of"));
         self.visit_expression(&stmt.right);
@@ -446,6 +529,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             self.next_text(stmt.right.span().end, ")"),
         );
         self.visit_statement(&stmt.body);
+        self.scopes.leave();
     }
 
     fn visit_while_statement(&mut self, stmt: &WhileStatement<'a>) {
@@ -465,7 +549,17 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::Switch, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
-        walk::walk_switch_statement(self, stmt);
+        self.visit_expression(&stmt.discriminant);
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        for case in &stmt.cases {
+            self.scopes
+                .declare_block_statements(&case.consequent, is_local);
+        }
+        for case in &stmt.cases {
+            self.visit_switch_case(case);
+        }
+        self.scopes.leave();
         self.push_punc(PunctuationType::CloseParen, tail(stmt.span));
     }
 
@@ -504,21 +598,65 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
 
     fn visit_catch_clause(&mut self, clause: &CatchClause<'a>) {
         self.push_keyword(KeywordType::Catch, self.word(clause.span.start));
+        self.scopes.enter();
+        if let Some(param) = &clause.param {
+            self.scopes
+                .declare_pattern(&param.pattern, self.is_local_binding_context());
+        }
         walk::walk_catch_clause(self, clause);
+        self.scopes.leave();
+    }
+
+    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
+        self.scopes.enter();
+        self.scopes.declare_function_or_script_statements(
+            &body.statements,
+            self.is_local_binding_context(),
+        );
+        walk::walk_function_body(self, body);
+        self.scopes.leave();
+    }
+
+    fn visit_static_block(&mut self, block: &StaticBlock<'a>) {
+        self.scopes.enter();
+        self.scopes
+            .declare_function_or_script_statements(&block.body, self.is_local_binding_context());
+        walk::walk_static_block(self, block);
+        self.scopes.leave();
     }
 
     fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
         self.push_punc(PunctuationType::OpenBrace, head(block.span));
+        self.scopes.enter();
+        self.scopes
+            .declare_block_statements(&block.body, self.is_local_binding_context());
         walk::walk_block_statement(self, block);
+        self.scopes.leave();
         self.push_punc(PunctuationType::CloseBrace, tail(block.span));
     }
 
     fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
-        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
+        let is_local = if self.type_name_depth > 0 && self.type_query_depth == 0 {
+            self.scopes.is_local_type(ident.name.as_str())
+        } else {
+            self.scopes.is_local_value(ident.name.as_str())
+        };
+        let role = if is_local {
+            IdentifierRole::Local
+        } else {
+            IdentifierRole::Free
+        };
+        self.push(
+            TokenKindRef::Identifier(ident.name.as_str(), role),
+            ident.span,
+        );
     }
 
     fn visit_binding_identifier(&mut self, ident: &BindingIdentifier<'a>) {
-        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
+        self.push(
+            TokenKindRef::Identifier(ident.name.as_str(), self.binding_role()),
+            ident.span,
+        );
     }
 
     fn visit_string_literal(&mut self, lit: &StringLiteral<'a>) {
@@ -618,7 +756,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         let dot = point_span(expr.object.span().end);
         self.push_punc(PunctuationType::Dot, dot);
         self.push(
-            TokenKindRef::Identifier(expr.property.name.as_str()),
+            TokenKindRef::Identifier(expr.property.name.as_str(), IdentifierRole::Member),
             expr.property.span,
         );
     }
@@ -767,6 +905,12 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if expr.r#async {
             self.push_keyword(KeywordType::Async, self.word(expr.span.start));
         }
+        self.function_body_depth += 1;
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(expr.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&expr.params, is_local);
         let params_span = expr.params.span;
         self.push_punc(PunctuationType::OpenParen, point_span(params_span.start));
         self.param_depth += 1;
@@ -784,6 +928,8 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         self.push_op(OperatorType::Arrow, self.next_text(params_span.end, "=>"));
         self.replayed_params = Some((params_span, self.param_depth < MAX_PARAM_REPLAY_DEPTH));
         walk::walk_arrow_function_expression(self, expr);
+        self.scopes.leave();
+        self.function_body_depth -= 1;
     }
 
     fn visit_formal_parameters(&mut self, params: &FormalParameters<'a>) {
@@ -857,8 +1003,26 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
             KeywordType::Function,
             self.keyword_text(function_start, "function"),
         );
+        let has_body = func.body.is_some();
+        if func.declare {
+            self.non_local_binding_depth += 1;
+        }
+        if has_body {
+            self.function_body_depth += 1;
+        }
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
         if let Some(id) = &func.id {
-            self.push(TokenKindRef::Identifier(id.name.as_str()), id.span);
+            self.scopes.declare_value(id.name.as_str(), is_local);
+        }
+        self.scopes
+            .declare_type_params(func.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&func.params, is_local);
+        if let Some(id) = &func.id {
+            self.push(
+                TokenKindRef::Identifier(id.name.as_str(), self.binding_role()),
+                id.span,
+            );
         }
         let params_span = func.params.span;
         self.push_punc(PunctuationType::OpenParen, point_span(params_span.start));
@@ -874,25 +1038,49 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         );
         self.replayed_params = Some((params_span, self.param_depth < MAX_PARAM_REPLAY_DEPTH));
         walk::walk_function(self, func, flags);
+        self.scopes.leave();
+        if has_body {
+            self.function_body_depth -= 1;
+        }
+        if func.declare {
+            self.non_local_binding_depth -= 1;
+        }
     }
 
     fn visit_class(&mut self, class: &Class<'a>) {
         self.push_keyword(KeywordType::Class, self.word(class.span.start));
+        if class.declare {
+            self.non_local_binding_depth += 1;
+        }
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
         if let Some(id) = &class.id {
-            self.push(TokenKindRef::Identifier(id.name.as_str()), id.span);
+            self.scopes.declare_both(id.name.as_str(), is_local);
+        }
+        self.scopes
+            .declare_type_params(class.type_parameters.as_deref(), is_local);
+        if let Some(id) = &class.id {
+            self.push(
+                TokenKindRef::Identifier(id.name.as_str(), self.binding_role()),
+                id.span,
+            );
         }
         if let Some(heritage) = &class.heritage {
             let extends = self.prev_text(heritage.expression.span().start, "extends");
             self.push_keyword(KeywordType::Extends, extends);
         }
         walk::walk_class(self, class);
+        self.scopes.leave();
+        if class.declare {
+            self.non_local_binding_depth -= 1;
+        }
     }
 
     fn visit_import_declaration(&mut self, decl: &ImportDeclaration<'a>) {
         if self.skip_imports {
             return;
         }
-        if self.strip_types && decl.import_kind.is_type() {
+        if self.stripping_declarations() && decl.import_kind.is_type() {
             return;
         }
         let import = self.word(decl.span.start);
@@ -900,7 +1088,9 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if decl.import_kind.is_type() {
             self.push_keyword(KeywordType::Type, self.next_text(import.end, "type"));
         }
+        self.non_local_binding_depth += 1;
         walk::walk_import_declaration(self, decl);
+        self.non_local_binding_depth -= 1;
         self.push_keyword(
             KeywordType::From,
             self.prev_text(decl.source.span.start, "from"),
@@ -911,8 +1101,14 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         );
     }
 
+    fn visit_ts_import_equals_declaration(&mut self, decl: &TSImportEqualsDeclaration<'a>) {
+        self.non_local_binding_depth += 1;
+        walk::walk_ts_import_equals_declaration(self, decl);
+        self.non_local_binding_depth -= 1;
+    }
+
     fn visit_export_declaration(&mut self, decl: &ExportDeclaration<'a>) {
-        if self.strip_types && decl.export_kind().is_type() {
+        if self.stripping_declarations() && decl.export_kind().is_type() {
             return;
         }
         self.push_keyword(KeywordType::Export, self.word(decl.span.start));
@@ -920,7 +1116,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_export_named_declaration(&mut self, decl: &ExportNamedDeclaration<'a>) {
-        if self.strip_types && decl.export_kind.is_type() {
+        if self.stripping_declarations() && decl.export_kind.is_type() {
             return;
         }
         let export = self.word(decl.span.start);
@@ -942,14 +1138,14 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_import_specifier(&mut self, spec: &ImportSpecifier<'a>) {
-        if !self.strip_types && spec.import_kind.is_type() {
+        if !self.stripping_declarations() && spec.import_kind.is_type() {
             self.push_keyword(KeywordType::Type, self.word(spec.span.start));
         }
         walk::walk_import_specifier(self, spec);
     }
 
     fn visit_export_specifier(&mut self, spec: &ExportSpecifier<'a>) {
-        if !self.strip_types && spec.export_kind.is_type() {
+        if !self.stripping_declarations() && spec.export_kind.is_type() {
             self.push_keyword(KeywordType::Type, self.word(spec.span.start));
         }
         walk::walk_export_specifier(self, spec);
@@ -959,7 +1155,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if self.skip_imports {
             return;
         }
-        if self.strip_types && decl.export_kind.is_type() {
+        if self.stripping_declarations() && decl.export_kind.is_type() {
             return;
         }
         let export = self.word(decl.span.start);
@@ -981,7 +1177,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if self.skip_imports {
             return;
         }
-        if self.strip_types && decl.export_kind.is_type() {
+        if self.stripping_declarations() && decl.export_kind.is_type() {
             return;
         }
         let export = self.word(decl.span.start);
@@ -994,7 +1190,10 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
         if let Some(exported) = &decl.exported {
             let span = exported.span();
             self.push_keyword(KeywordType::As, self.prev_text(span.start, "as"));
-            self.push(TokenKindRef::Identifier(&exported.name()), span);
+            self.push(
+                TokenKindRef::Identifier(&exported.name(), IdentifierRole::Member),
+                span,
+            );
         }
         self.push_keyword(
             KeywordType::From,
@@ -1007,11 +1206,23 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_interface_declaration(&mut self, decl: &TSInterfaceDeclaration<'a>) {
-        if self.strip_types {
+        if self.stripping_declarations() {
             return;
         }
         self.push_keyword(KeywordType::Interface, self.word(decl.span.start));
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+        }
+        self.scopes.enter();
+        self.scopes.declare_type_params(
+            decl.type_parameters.as_deref(),
+            self.is_local_binding_context(),
+        );
         walk::walk_ts_interface_declaration(self, decl);
+        self.scopes.leave();
+        if decl.declare {
+            self.non_local_binding_depth -= 1;
+        }
     }
 
     fn visit_ts_interface_body(&mut self, body: &TSInterfaceBody<'a>) {
@@ -1021,30 +1232,135 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_type_alias_declaration(&mut self, decl: &TSTypeAliasDeclaration<'a>) {
-        if self.strip_types {
+        if self.stripping_declarations() {
             return;
         }
         self.push_keyword(KeywordType::Type, self.word(decl.span.start));
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+        }
+        self.scopes.enter();
+        self.scopes.declare_type_params(
+            decl.type_parameters.as_deref(),
+            self.is_local_binding_context(),
+        );
         walk::walk_ts_type_alias_declaration(self, decl);
+        self.scopes.leave();
+        if decl.declare {
+            self.non_local_binding_depth -= 1;
+        }
     }
 
     fn visit_ts_namespace_declaration(&mut self, decl: &TSNamespaceDeclaration<'a>) {
-        if self.strip_types && decl.declare {
+        if self.stripping_declarations() && decl.declare {
             return;
         }
-        walk::walk_ts_namespace_declaration(self, decl);
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+            walk::walk_ts_namespace_declaration(self, decl);
+            self.non_local_binding_depth -= 1;
+        } else {
+            walk::walk_ts_namespace_declaration(self, decl);
+        }
+    }
+
+    fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
+        self.scopes.enter();
+        self.scopes
+            .declare_function_or_script_statements(&block.body, self.is_local_binding_context());
+        walk::walk_ts_module_block(self, block);
+        self.scopes.leave();
     }
 
     fn visit_ts_external_module_declaration(&mut self, decl: &TSExternalModuleDeclaration<'a>) {
-        if self.strip_types && decl.declare {
+        if self.stripping_declarations() && decl.declare {
             return;
         }
-        walk::walk_ts_external_module_declaration(self, decl);
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+            walk::walk_ts_external_module_declaration(self, decl);
+            self.non_local_binding_depth -= 1;
+        } else {
+            walk::walk_ts_external_module_declaration(self, decl);
+        }
+    }
+
+    fn visit_ts_global_declaration(&mut self, decl: &TSGlobalDeclaration<'a>) {
+        self.non_local_binding_depth += 1;
+        walk::walk_ts_global_declaration(self, decl);
+        self.non_local_binding_depth -= 1;
+    }
+
+    fn visit_ts_mapped_type(&mut self, it: &TSMappedType<'a>) {
+        self.scopes.enter();
+        self.scopes
+            .declare_type(it.key.name.as_str(), self.is_local_binding_context());
+        walk::walk_ts_mapped_type(self, it);
+        self.scopes.leave();
+    }
+
+    fn visit_ts_function_type(&mut self, it: &TSFunctionType<'a>) {
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(it.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&it.params, is_local);
+        walk::walk_ts_function_type(self, it);
+        self.scopes.leave();
+    }
+
+    fn visit_ts_constructor_type(&mut self, it: &TSConstructorType<'a>) {
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(it.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&it.params, is_local);
+        walk::walk_ts_constructor_type(self, it);
+        self.scopes.leave();
+    }
+
+    fn visit_ts_method_signature(&mut self, it: &TSMethodSignature<'a>) {
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(it.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&it.params, is_local);
+        walk::walk_ts_method_signature(self, it);
+        self.scopes.leave();
+    }
+
+    fn visit_ts_call_signature_declaration(&mut self, it: &TSCallSignatureDeclaration<'a>) {
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(it.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&it.params, is_local);
+        walk::walk_ts_call_signature_declaration(self, it);
+        self.scopes.leave();
+    }
+
+    fn visit_ts_construct_signature_declaration(
+        &mut self,
+        it: &TSConstructSignatureDeclaration<'a>,
+    ) {
+        self.scopes.enter();
+        let is_local = self.is_local_binding_context();
+        self.scopes
+            .declare_type_params(it.type_parameters.as_deref(), is_local);
+        self.scopes.declare_params(&it.params, is_local);
+        walk::walk_ts_construct_signature_declaration(self, it);
+        self.scopes.leave();
     }
 
     fn visit_ts_enum_declaration(&mut self, decl: &TSEnumDeclaration<'a>) {
         self.push_keyword(KeywordType::Enum, self.word(decl.span.start));
-        walk::walk_ts_enum_declaration(self, decl);
+        if decl.declare {
+            self.non_local_binding_depth += 1;
+            walk::walk_ts_enum_declaration(self, decl);
+            self.non_local_binding_depth -= 1;
+        } else {
+            walk::walk_ts_enum_declaration(self, decl);
+        }
     }
 
     fn visit_ts_enum_body(&mut self, body: &TSEnumBody<'a>) {
@@ -1059,7 +1375,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_type_annotation(&mut self, ann: &TSTypeAnnotation<'a>) {
-        if self.strip_types {
+        if self.stripping_annotations() {
             return;
         }
         self.push_punc(PunctuationType::Colon, head(ann.span));
@@ -1067,22 +1383,41 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_type_parameter_declaration(&mut self, decl: &TSTypeParameterDeclaration<'a>) {
-        if self.strip_types {
+        if self.stripping_annotations() {
             return;
         }
         walk::walk_ts_type_parameter_declaration(self, decl);
     }
 
     fn visit_ts_type_parameter_instantiation(&mut self, inst: &TSTypeParameterInstantiation<'a>) {
-        if self.strip_types {
+        if self.stripping_declarations() {
             return;
         }
+        let preserve = matches!(self.type_stripping, TypeStripping::FunctionBodies);
+        if preserve {
+            self.preserved_type_arg_depth += 1;
+        }
         walk::walk_ts_type_parameter_instantiation(self, inst);
+        if preserve {
+            self.preserved_type_arg_depth -= 1;
+        }
+    }
+
+    fn visit_ts_type_name(&mut self, name: &TSTypeName<'a>) {
+        self.type_name_depth += 1;
+        walk::walk_ts_type_name(self, name);
+        self.type_name_depth -= 1;
+    }
+
+    fn visit_ts_type_query_expr_name(&mut self, expr: &TSTypeQueryExprName<'a>) {
+        self.type_query_depth += 1;
+        walk::walk_ts_type_query_expr_name(self, expr);
+        self.type_query_depth -= 1;
     }
 
     fn visit_ts_as_expression(&mut self, expr: &TSAsExpression<'a>) {
         self.visit_expression(&expr.expression);
-        if !self.strip_types {
+        if !self.stripping_declarations() {
             self.push_keyword(
                 KeywordType::As,
                 self.next_text(expr.expression.span().end, "as"),
@@ -1093,7 +1428,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
 
     fn visit_ts_satisfies_expression(&mut self, expr: &TSSatisfiesExpression<'a>) {
         self.visit_expression(&expr.expression);
-        if !self.strip_types {
+        if !self.stripping_declarations() {
             self.push_keyword(
                 KeywordType::Satisfies,
                 self.next_text(expr.expression.span().end, "satisfies"),
@@ -1107,7 +1442,10 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_identifier_name(&mut self, ident: &IdentifierName<'a>) {
-        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
+        self.push(
+            TokenKindRef::Identifier(ident.name.as_str(), IdentifierRole::Member),
+            ident.span,
+        );
     }
 
     // Before Oxc 0.151 `import.meta` and `new.target` were one meta-property
@@ -1131,23 +1469,23 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_string_keyword(&mut self, it: &TSStringKeyword) {
-        self.push(TokenKindRef::Identifier("string"), it.span);
+        self.push_keyword(KeywordType::TsString, it.span);
     }
 
     fn visit_ts_number_keyword(&mut self, it: &TSNumberKeyword) {
-        self.push(TokenKindRef::Identifier("number"), it.span);
+        self.push_keyword(KeywordType::TsNumber, it.span);
     }
 
     fn visit_ts_boolean_keyword(&mut self, it: &TSBooleanKeyword) {
-        self.push(TokenKindRef::Identifier("boolean"), it.span);
+        self.push_keyword(KeywordType::TsBoolean, it.span);
     }
 
     fn visit_ts_any_keyword(&mut self, it: &TSAnyKeyword) {
-        self.push(TokenKindRef::Identifier("any"), it.span);
+        self.push_keyword(KeywordType::TsAny, it.span);
     }
 
     fn visit_ts_void_keyword(&mut self, it: &TSVoidKeyword) {
-        self.push(TokenKindRef::Identifier("void"), it.span);
+        self.push_keyword(KeywordType::TsVoid, it.span);
     }
 
     fn visit_ts_null_keyword(&mut self, it: &TSNullKeyword) {
@@ -1155,15 +1493,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_ts_undefined_keyword(&mut self, it: &TSUndefinedKeyword) {
-        self.push(TokenKindRef::Identifier("undefined"), it.span);
+        self.push_keyword(KeywordType::TsUndefined, it.span);
     }
 
     fn visit_ts_never_keyword(&mut self, it: &TSNeverKeyword) {
-        self.push(TokenKindRef::Identifier("never"), it.span);
+        self.push_keyword(KeywordType::TsNever, it.span);
     }
 
     fn visit_ts_unknown_keyword(&mut self, it: &TSUnknownKeyword) {
-        self.push(TokenKindRef::Identifier("unknown"), it.span);
+        self.push_keyword(KeywordType::TsUnknown, it.span);
     }
 
     fn visit_jsx_opening_element(&mut self, elem: &JSXOpeningElement<'a>) {
@@ -1179,7 +1517,10 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_jsx_identifier(&mut self, ident: &JSXIdentifier<'a>) {
-        self.push(TokenKindRef::Identifier(ident.name.as_str()), ident.span);
+        self.push(
+            TokenKindRef::Identifier(ident.name.as_str(), IdentifierRole::Member),
+            ident.span,
+        );
     }
 
     fn visit_jsx_spread_attribute(&mut self, attr: &JSXSpreadAttribute<'a>) {
@@ -1188,7 +1529,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_> {
     }
 
     fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
+        let is_require =
+            is_static_require_binding_declarator(decl) && !self.scopes.is_local_value("require");
+        if is_require {
+            self.non_local_binding_depth += 1;
+        }
         self.visit_binding_pattern(&decl.id);
+        if is_require {
+            self.non_local_binding_depth -= 1;
+        }
         if let Some(type_annotation) = &decl.type_annotation {
             self.visit_ts_type_annotation(type_annotation);
         }

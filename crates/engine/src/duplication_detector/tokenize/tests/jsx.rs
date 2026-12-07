@@ -49,10 +49,10 @@ fn tokenize_jsx_self_closing_element() {
     let tokens = tokenize_tsx("const x = <Input type=\"text\" />;");
     let has_input = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "Input"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "Input"));
     let has_type = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "type"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "type"));
     assert!(has_input, "Should contain JSX element name 'Input'");
     assert!(has_type, "Should contain JSX attribute name 'type'");
 }

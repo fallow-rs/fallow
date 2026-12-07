@@ -14,12 +14,12 @@ use super::utils::SourcePosition;
 use crate::duplicates::types::{CloneGroup, CloneInstance};
 
 /// Sorted interval lists indexed by a numeric slot (file id or path index).
-struct IntervalIndex {
+pub(super) struct IntervalIndex {
     slots: Vec<Vec<(usize, usize)>>,
 }
 
 impl IntervalIndex {
-    fn new(num_slots: usize) -> Self {
+    pub(super) fn new(num_slots: usize) -> Self {
         Self {
             slots: vec![Vec::new(); num_slots],
         }
@@ -27,7 +27,7 @@ impl IntervalIndex {
 
     /// Return `true` if `[start, start+len)` is fully contained within an
     /// existing interval in `slot`.
-    fn is_covered(&self, slot: usize, start: usize, len: usize) -> bool {
+    pub(super) fn is_covered(&self, slot: usize, start: usize, len: usize) -> bool {
         let intervals = &self.slots[slot];
         let idx = intervals.partition_point(|&(s, _)| s <= start);
         if idx == 0 {
@@ -45,7 +45,7 @@ impl IntervalIndex {
     /// per-slot inserts arrive in arbitrary offset order; coalescing on every
     /// insert keeps the slot's interval list non-overlapping and accurate so
     /// `is_covered` does not produce false negatives across fragmented gaps.
-    fn insert(&mut self, slot: usize, start: usize, end: usize) {
+    pub(super) fn insert(&mut self, slot: usize, start: usize, end: usize) {
         let intervals = &mut self.slots[slot];
         let lo = intervals.partition_point(|&(_, e)| e < start);
         let hi = intervals.partition_point(|&(s, _)| s <= end);
@@ -627,7 +627,10 @@ mod tests {
 
         let tokens: Vec<SourceToken> = (0..num_tokens)
             .map(|i| SourceToken {
-                kind: TokenKind::Identifier(format!("t{i}")),
+                kind: TokenKind::Identifier(
+                    format!("t{i}"),
+                    crate::duplicates::tokenize::IdentifierRole::Local,
+                ),
                 span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
             })
             .collect();

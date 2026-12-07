@@ -301,3 +301,107 @@ fn template_literal_escapes_compare_as_in_strings() {
     let report = detect(&[&escaped, &plain], &config);
     assert_eq!(report.clone_groups.len(), 1, "{:#?}", report.clone_groups);
 }
+
+fn detect_locals_only(sources: &[&str], min_tokens: usize) -> DuplicationReport {
+    use fallow_engine::duplicates::detect::{CloneDetector, ConsistencyScope};
+    use fallow_engine::duplicates::normalize::{
+        IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan,
+    };
+    use fallow_engine::duplicates::tokenize::{TypeStripping, tokenize_file_with_options};
+    use std::path::PathBuf;
+
+    let plan = NormalizationPlan {
+        identifiers: IdentifierBlinding::LocalsOnly,
+        ignore_string_values: false,
+        ignore_numeric_values: false,
+        consistent_identifiers: true,
+    };
+    let file_data = sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let path = PathBuf::from(format!("src/file{index}.ts"));
+            let file_tokens = tokenize_file_with_options(&path, source, TypeStripping::None, true);
+            let hashed = normalize_and_hash_plan(&file_tokens.tokens, plan);
+            (path, hashed, file_tokens)
+        })
+        .collect();
+    CloneDetector::new(min_tokens, 3, false)
+        .with_identifier_consistency(ConsistencyScope::LocalsOnly)
+        .detect(file_data)
+}
+
+#[test]
+fn locals_only_allows_renamed_local_id_alongside_preserved_property_id() {
+    let first = "import { useState } from 'react';
+export function loadUser(id: string, record: { id: string; label: string }) {
+  const [selected, setSelected] = useState(record.id);
+  if (id === record.id) {
+    setSelected(id);
+  }
+  return `${selected}:${record.label}:${id}`;
+}
+";
+    let second = "import { useState } from 'react';
+export function loadAccount(name: string, entry: { id: string; label: string }) {
+  const [active, setActive] = useState(entry.id);
+  if (name === entry.id) {
+    setActive(name);
+  }
+  return `${active}:${entry.label}:${name}`;
+}
+";
+    let report = detect_locals_only(&[first, second], 40);
+    assert_eq!(
+        report.clone_groups.len(),
+        1,
+        "renamed local `id -> name` must not conflict with preserved `.id`: {:#?}",
+        report.clone_groups
+    );
+
+    // Changing the imported free reference (`useState` -> `useMemo`) breaks the match.
+    let different_import = second.replace("useState", "useMemo");
+    let import_report = detect_locals_only(&[first, &different_import], 40);
+    assert!(
+        import_report.clone_groups.is_empty(),
+        "different free import call must not match in LocalsOnly mode: {:#?}",
+        import_report.clone_groups
+    );
+
+    // Changing a preserved member property (`.label` -> `.title`) breaks the match.
+    let different_member = second.replace("label", "title");
+    let member_report = detect_locals_only(&[first, &different_member], 40);
+    assert!(
+        member_report.clone_groups.is_empty(),
+        "different member property must not match in LocalsOnly mode: {:#?}",
+        member_report.clone_groups
+    );
+}
+
+#[test]
+fn legacy_all_roles_consistency_rejects_local_and_member_name_conflict() {
+    let first = "export function load(id, obj) {
+  const current = obj.id;
+  if (current === id) {
+    return current + id + obj.id + obj.id;
+  }
+  return id;
+}
+";
+    let second = "export function load(name, box) {
+  const current = box.value;
+  if (current === name) {
+    return current + name + box.value + box.value;
+  }
+  return name;
+}
+";
+    let mut config = jscpd_like_config(true);
+    config.min_tokens = 30;
+    let report = detect(&[first, second], &config);
+    assert!(
+        report.clone_groups.is_empty(),
+        "legacy AllRoles consistentIdentifiers must reject mapping `id` to both `name` and `value`: {:#?}",
+        report.clone_groups
+    );
+}

@@ -79,7 +79,7 @@ fn tokenize_static_member_expression() {
         .any(|t| matches!(t.kind, TokenKind::Punctuation(PunctuationType::Dot)));
     let has_prop = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "prop"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "prop"));
     assert!(has_dot, "Should contain dot for member access");
     assert!(has_prop, "Should contain property name 'prop'");
 }
@@ -93,7 +93,7 @@ fn tokenize_new_expression() {
     assert!(has_new, "Should contain new keyword");
     let has_date = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "Date"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "Date"));
     assert!(has_date, "Should contain identifier 'Date'");
 }
 
@@ -184,7 +184,7 @@ fn tokenize_tagged_template_literal() {
         .any(|t| matches!(t.kind, TokenKind::TemplateLiteral(_)));
     let has_html = tokens
         .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(n) if n == "html"));
+        .any(|t| matches!(&t.kind, TokenKind::Identifier(n, _) if n == "html"));
     assert!(has_template, "Should contain template literal token");
     assert!(has_html, "Should contain tag identifier 'html'");
 }
