@@ -911,3 +911,76 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
     );
     let _ = BaseRunInputs::resolve(&opts);
 }
+
+#[test]
+fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
+    let (_tmp, root) = init_sample_repo();
+
+    // Edit only a TS file so HEAD has zero styling findings under default `--css`
+    // (without `--css-deep`), while the base stylesheet has an unreferenced class.
+    std::fs::write(
+        root.join("src/helper.ts"),
+        "export function usedFn(x: number): number { return x + 2; }\n\
+         export function sharedFn(x: number): number { return x * 2; }\n\
+         export function oldUnused(): number { return 42; }\n\
+         export const extraUnused = 1;\n",
+    )
+    .expect("helper.ts should write");
+
+    let cache_dir = root.join(".fallow");
+    let config_path = None;
+    let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    opts.css_deep = false;
+    opts.no_cache = true;
+
+    let head = runs::options_run(&opts).expect("resolved run should load");
+    let backend = CliAuditBackend {
+        opts: &opts,
+        head: &head,
+        host_root: &root,
+        type_aware: AuditTypeAwareOptions::default(),
+        base_ref: "HEAD",
+        workspace_patterns: OnceLock::new(),
+        base_run: OnceLock::new(),
+    };
+    let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join("src/helper.ts")).collect();
+    let input = AuditRunInput {
+        root: &root,
+        gate: AuditGate::NewOnly,
+        worsened: AuditWorsened::Warn,
+        fail_on_warnings: false,
+        gate_test_files: false,
+        base_ref: "HEAD",
+        cache_dir: None,
+        changed_files: changed_files.clone(),
+        inherited_base_refs: &[],
+        compare_line_counts: false,
+    };
+    let outcome = run_head_with_in_memory_base(&backend, &input)
+        .expect("in-memory base should succeed")
+        .expect("in-memory base should run");
+    let InMemoryBaseOutcome::Computed {
+        analyses, snapshot, ..
+    } = outcome
+    else {
+        panic!("expected Computed in-memory outcome");
+    };
+    assert!(
+        analyses
+            .health
+            .as_ref()
+            .expect("head health present")
+            .report
+            .styling_findings
+            .is_empty(),
+        "HEAD should have no styling findings when only a TS file changed"
+    );
+    assert!(
+        snapshot.styling.is_empty(),
+        "no-cache base pass should skip CSS when HEAD has no styling findings"
+    );
+    let worktree = run_worktree_snapshot(&backend, &root, "HEAD", &changed_files);
+    assert_eq!(snapshot.dead_code, worktree.dead_code);
+    assert_eq!(snapshot.health, worktree.health);
+    assert_eq!(snapshot.dupes, worktree.dupes);
+}

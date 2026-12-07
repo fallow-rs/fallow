@@ -22,6 +22,7 @@ pub(super) struct MarkupCssCandidateInput<'a> {
     pub(super) files: &'a [fallow_types::discover::DiscoveredFile],
     pub(super) css_in_js_definers: Option<&'a CssInJsDefiners>,
     pub(super) config: &'a ResolvedConfig,
+    pub(super) workspaces: Option<&'a [fallow_config::WorkspaceInfo]>,
     pub(super) ignore_set: &'a globset::GlobSet,
     pub(super) changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     pub(super) output_changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
@@ -628,6 +629,7 @@ fn resolve_unreferenced_css_classes(
         class_inventory,
         published,
         input.config,
+        input.workspaces,
         surface,
         input.summary,
     )

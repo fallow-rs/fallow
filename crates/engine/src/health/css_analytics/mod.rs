@@ -1351,21 +1351,10 @@ fn collect_css_in_js_definers_for_run(
 }
 
 fn build_report_token_consumers(
-    files: &[fallow_types::discover::DiscoveredFile],
-    modules: &[fallow_types::extract::ModuleInfo],
-    config: &ResolvedConfig,
-    css_in_js_definers: Option<&CssInJsDefiners>,
-    output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    input: CssInJsTokenConsumersInput<'_>,
     mut consumers: Vec<fallow_output::TokenConsumers>,
 ) -> Vec<fallow_output::TokenConsumers> {
-    consumers.extend(build_css_in_js_token_consumers(
-        files,
-        modules,
-        config,
-        css_in_js_definers,
-        output_changed_files,
-        None,
-    ));
+    consumers.extend(build_css_in_js_token_consumers(input));
     consumers.sort_by(|a, b| {
         a.token
             .cmp(&b.token)
@@ -1427,13 +1416,14 @@ fn compute_css_analytics_report_with_artifacts(
     ctx: HealthScanCtx<'_>,
     styling_artifacts: Option<&StylingAnalysisArtifacts>,
 ) -> Option<CssAnalyticsComputation> {
-    compute_css_analytics_report_with_delta(files, modules, ctx, styling_artifacts, None)
+    compute_css_analytics_report_with_delta(files, modules, ctx, None, styling_artifacts, None)
 }
 
 pub(super) fn compute_css_analytics_report_with_delta(
     files: &[fallow_types::discover::DiscoveredFile],
     modules: &[fallow_types::extract::ModuleInfo],
     ctx: HealthScanCtx<'_>,
+    workspaces: Option<&[fallow_config::WorkspaceInfo]>,
     styling_artifacts: Option<&StylingAnalysisArtifacts>,
     delta_mode: Option<HealthDeltaMode<'_>>,
 ) -> Option<CssAnalyticsComputation> {
@@ -1490,6 +1480,7 @@ pub(super) fn compute_css_analytics_report_with_delta(
         files,
         css_in_js_definers: css_in_js_definers.as_ref(),
         config: ctx.config,
+        workspaces,
         ignore_set: ctx.ignore_set,
         changed_files: ctx.changed_files,
         output_changed_files: ctx.output_changed_files,
@@ -1532,6 +1523,7 @@ pub(super) fn compute_css_analytics_report_with_delta(
         files,
         modules,
         config: ctx.config,
+        workspaces,
         css_in_js_definers: css_in_js_definers.as_ref(),
         output_changed_files: ctx.output_changed_files,
         is_replay,
@@ -1581,6 +1573,7 @@ struct CssAnalyticsFinalizeInput<'a> {
     files: &'a [fallow_types::discover::DiscoveredFile],
     modules: &'a [fallow_types::extract::ModuleInfo],
     config: &'a ResolvedConfig,
+    workspaces: Option<&'a [fallow_config::WorkspaceInfo]>,
     css_in_js_definers: Option<&'a CssInJsDefiners>,
     output_changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     is_replay: bool,
@@ -1602,6 +1595,7 @@ fn finalize_css_analytics_computation(
         files,
         modules,
         config,
+        workspaces,
         css_in_js_definers,
         output_changed_files,
         is_replay,
@@ -1629,11 +1623,15 @@ fn finalize_css_analytics_computation(
         Vec::new()
     } else {
         build_report_token_consumers(
-            files,
-            modules,
-            config,
-            css_in_js_definers,
-            output_changed_files,
+            CssInJsTokenConsumersInput {
+                files,
+                modules,
+                config,
+                workspaces,
+                definers: css_in_js_definers,
+                output_changed_files,
+                source_overrides: None,
+            },
             tailwind_consumers,
         )
     };
