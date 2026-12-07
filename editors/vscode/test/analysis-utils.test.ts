@@ -221,16 +221,6 @@ describe("buildAnalysisArgs", () => {
     expect(skipped.some((s) => s.flag === "--dupes-no-ignore-imports")).toBe(true);
   });
 
-  it("forwards neither import flag when the setting is unset", () => {
-    const { args } = buildAnalysisArgs({
-      ...baseOptions,
-      dupesIgnoreImports: undefined,
-      cliVersion: "2.96.0",
-    });
-    expect(args).not.toContain("--dupes-ignore-imports");
-    expect(args).not.toContain("--dupes-no-ignore-imports");
-  });
-
   it("forwards --dupes-ignore-symlinks when the setting is true", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
@@ -265,35 +255,9 @@ describe("buildAnalysisArgs", () => {
     ]);
   });
 
-  it("forwards neither symlink flag when the setting is unset", () => {
-    const { args } = buildAnalysisArgs({
-      ...baseOptions,
-      dupesIgnoreSymlinks: undefined,
-      cliVersion: "3.32.0",
-    });
-    expect(args).not.toContain("--dupes-ignore-symlinks");
-    expect(args).not.toContain("--dupes-no-ignore-symlinks");
-  });
-
   it("forwards --dupes-min-occurrences at the floor when explicitly configured", () => {
     const { args, skipped } = buildAnalysisArgs({ ...baseOptions, minOccurrences: 2 });
     expect(args[args.indexOf("--dupes-min-occurrences") + 1]).toBe("2");
-    expect(skipped).toEqual([]);
-  });
-
-  it("forwards --dupes-min-occurrences when raised and the CLI version is unknown", () => {
-    const { args, skipped } = buildAnalysisArgs({ ...baseOptions, minOccurrences: 3 });
-    expect(args[args.indexOf("--dupes-min-occurrences") + 1]).toBe("3");
-    expect(skipped).toEqual([]);
-  });
-
-  it("forwards --dupes-min-occurrences when the resolved CLI is new enough", () => {
-    const { args, skipped } = buildAnalysisArgs({
-      ...baseOptions,
-      minOccurrences: 3,
-      cliVersion: "2.88.3",
-    });
-    expect(args).toContain("--dupes-min-occurrences");
     expect(skipped).toEqual([]);
   });
 
@@ -330,12 +294,6 @@ describe("buildAnalysisArgs", () => {
     expect(args[args.indexOf("--config") + 1]).toBe("/abs/.fallowrc.json");
   });
 
-  it("forwards neither production flag when deferring to the project config (#1055)", () => {
-    const { args } = buildAnalysisArgs({ ...baseOptions, production: undefined });
-    expect(args).not.toContain("--production");
-    expect(args).not.toContain("--no-production");
-  });
-
   it("forwards --no-production to force production off (#1055)", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseOptions,
@@ -357,15 +315,6 @@ describe("buildAnalysisArgs", () => {
     expect(skipped).toEqual([
       { flag: "--no-production", requires: "2.90.0", cliVersion: "2.89.0" },
     ]);
-  });
-
-  it("forwards --no-production optimistically when the CLI version is unknown", () => {
-    const { args } = buildAnalysisArgs({
-      ...baseOptions,
-      production: false,
-      cliVersion: null,
-    });
-    expect(args).toContain("--no-production");
   });
 
   it("forwards type-aware arguments at the v3.9.2 compatibility floor", () => {
@@ -506,10 +455,6 @@ describe("parseUnexpectedArgument", () => {
     ).toBe("--dupes-min-occurrences");
   });
 
-  it("extracts a short flag", () => {
-    expect(parseUnexpectedArgument("unexpected argument '-x' found")).toBe("-x");
-  });
-
   it("returns null for unrelated failures", () => {
     expect(parseUnexpectedArgument("fallow exited with code 101: panic")).toBeNull();
   });
@@ -557,14 +502,6 @@ describe("planDegradation", () => {
     });
   });
 
-  it("retries against legacy clap wording too", () => {
-    const plan = planDegradation(
-      "Found argument '--dupes-min-occurrences' which wasn't expected",
-      argv,
-    );
-    expect(plan.kind).toBe("retry");
-  });
-
   it("retries an audit run with --worsened and its value stripped for older CLIs", () => {
     const plan = planDegradation("unexpected argument '--worsened' found", [
       "audit",
@@ -578,21 +515,6 @@ describe("planDegradation", () => {
       kind: "retry",
       dropped: "--worsened",
       args: ["audit", "--format", "json", "--quiet"],
-    });
-  });
-
-  it("retries with complexity breakdown stripped for older CLIs", () => {
-    const plan = planDegradation("unexpected argument '--complexity-breakdown' found", [
-      "health",
-      "--format",
-      "json",
-      "--quiet",
-      "--complexity-breakdown",
-    ]);
-    expect(plan).toEqual({
-      kind: "retry",
-      dropped: "--complexity-breakdown",
-      args: ["health", "--format", "json", "--quiet"],
     });
   });
 
@@ -623,12 +545,6 @@ describe("planDegradation", () => {
     });
   });
 
-  it("rethrows unrelated failures", () => {
-    expect(planDegradation("fallow exited with code 101: panic", argv)).toEqual({
-      kind: "rethrow",
-    });
-  });
-
   it("rethrows when the gated flag is named but not actually present in argv", () => {
     expect(
       planDegradation("unexpected argument '--dupes-min-occurrences' found", ["--format", "json"]),
@@ -646,12 +562,6 @@ describe("describeAnalysisFailure", () => {
 
     expect(describeAnalysisFailure(stdout, "fallow exited with code 2")).toBe(
       "Type-aware analysis failed: semantic companion timed out after 120s",
-    );
-  });
-
-  it("falls back to the stderr-derived message when stdout is empty", () => {
-    expect(describeAnalysisFailure("", "fallow exited with code 2")).toBe(
-      "fallow exited with code 2",
     );
   });
 

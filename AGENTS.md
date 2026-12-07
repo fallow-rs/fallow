@@ -131,6 +131,12 @@ Any bug fix needs:
 2. validation against a real user project or public fixture,
 3. the relevant full suite.
 
+Proof of a fix is not automatically a permanent CI test. Commit a new test
+only when it clears the keep bar in
+[`docs/development/quality-gates.md`](docs/development/quality-gates.md#test-evidence).
+Zero new tests is valid when ephemeral proof covers a narrow fix and existing
+tests keep coverage intact.
+
 If a step cannot be run, state that explicitly instead of presenting partial
 evidence as complete.
 

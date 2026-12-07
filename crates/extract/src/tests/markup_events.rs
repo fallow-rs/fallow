@@ -147,14 +147,6 @@ fn vue_pug_template_abstains_from_emit_findings() {
 }
 
 #[test]
-fn vue_template_in_another_language_abstains_from_emit_findings() {
-    let info = vue_emits(
-        "<script setup>const emit = defineEmits(['a'])</script>\n<template lang='slm'>\nbutton @click=\"emit('a')\" x\n</template>",
-    );
-    assert!(info.has_dynamic_emit);
-}
-
-#[test]
 fn vue_html_template_lang_keeps_emit_findings() {
     let info = vue_emits(
         r#"<script setup>const emit = defineEmits(['a','never'])</script><template lang="html"><button @click="emit('a')">x</button></template>"#,

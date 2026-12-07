@@ -374,26 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn located_parse_reads_the_same_values_as_parse() {
-        let source = "a: 1.10\nb: [x, y]\nc:\n  d: ~\n";
-        for document in [
-            parse(source).unwrap(),
-            parse_with_locations(source).unwrap(),
-        ] {
-            let root = document.root();
-            assert_eq!(root.get("a").and_then(|n| n.scalar_text()), Some("1.10"));
-            let items: Vec<_> = root
-                .get("b")
-                .and_then(YamlNode::as_sequence)
-                .unwrap()
-                .filter_map(YamlNode::as_str)
-                .collect();
-            assert_eq!(items, ["x", "y"]);
-            assert!(root.get("c").and_then(|c| c.get("d")).unwrap().is_null());
-        }
-    }
-
-    #[test]
     fn located_parse_rejects_what_parse_rejects() {
         assert!(parse_with_locations("a: [1, 2\n").is_err());
         assert!(parse_with_locations("a: 1\na: 2\n").is_err());

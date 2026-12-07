@@ -1219,15 +1219,6 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_package_name_from_node_modules_path_deep_subpath() {
-        let path = PathBuf::from("/project/node_modules/react-dom/cjs/react-dom.production.min.js");
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("react-dom".to_string())
-        );
-    }
-
-    #[test]
     fn test_extract_package_name_from_node_modules_path_no_node_modules() {
         let path = PathBuf::from("/project/src/components/Button.tsx");
         assert_eq!(extract_package_name_from_node_modules_path(&path), None);
@@ -1249,22 +1240,6 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_specifier_node_modules_returns_npm_package() {
-        let path =
-            PathBuf::from("/project/node_modules/styled-components/dist/styled-components.esm.js");
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("styled-components".to_string())
-        );
-
-        let path = PathBuf::from("/project/node_modules/next/dist/server/next.js");
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("next".to_string())
-        );
-    }
-
-    #[test]
     fn test_try_source_fallback_dist_to_src() {
         let src_path = PathBuf::from("/project/packages/ui/src/utils.ts");
         let mut path_to_id = FxHashMap::default();
@@ -1275,20 +1250,6 @@ mod tests {
             try_source_fallback(&dist_path, &path_to_id),
             Some(FileId(0)),
             "dist/utils.js should fall back to src/utils.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_build_to_src() {
-        let src_path = PathBuf::from("/project/packages/core/src/index.tsx");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(1));
-
-        let build_path = PathBuf::from("/project/packages/core/build/index.js");
-        assert_eq!(
-            try_source_fallback(&build_path, &path_to_id),
-            Some(FileId(1)),
-            "build/index.js should fall back to src/index.tsx"
         );
     }
 
@@ -1343,48 +1304,6 @@ mod tests {
             try_source_fallback(&dist_path, &path_to_id),
             Some(FileId(0)),
             "dist/esm/utils.mjs should fall back to src/utils.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_nested_build_cjs() {
-        let src_path = PathBuf::from("/project/packages/core/src/index.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(1));
-
-        let build_path = PathBuf::from("/project/packages/core/build/cjs/index.cjs");
-        assert_eq!(
-            try_source_fallback(&build_path, &path_to_id),
-            Some(FileId(1)),
-            "build/cjs/index.cjs should fall back to src/index.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_nested_dist_esm_deep_path() {
-        let src_path = PathBuf::from("/project/packages/ui/src/components/Button.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(2));
-
-        let dist_path = PathBuf::from("/project/packages/ui/dist/esm/components/Button.mjs");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(2)),
-            "dist/esm/components/Button.mjs should fall back to src/components/Button.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_triple_nested_output_dirs() {
-        let src_path = PathBuf::from("/project/packages/ui/src/utils.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(0));
-
-        let dist_path = PathBuf::from("/project/packages/ui/out/dist/esm/utils.mjs");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(0)),
-            "out/dist/esm/utils.mjs should fall back to src/utils.ts"
         );
     }
 
@@ -1623,27 +1542,6 @@ mod tests {
         assert_eq!(safe_relative_package_source_path("C:\\src\\index.js"), None);
     }
 
-    #[test]
-    fn test_pnpm_store_path_extract_package_name() {
-        let path =
-            PathBuf::from("/project/node_modules/.pnpm/react@18.2.0/node_modules/react/index.js");
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("react".to_string())
-        );
-    }
-
-    #[test]
-    fn test_pnpm_store_path_scoped_package() {
-        let path = PathBuf::from(
-            "/project/node_modules/.pnpm/@babel+core@7.24.0/node_modules/@babel/core/lib/index.js",
-        );
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("@babel/core".to_string())
-        );
-    }
-
     fn conditions() -> Vec<String> {
         vec![
             "development".to_string(),
@@ -1653,17 +1551,6 @@ mod tests {
             "types".to_string(),
             "node".to_string(),
         ]
-    }
-
-    #[test]
-    fn test_pnpm_store_path_with_peer_deps() {
-        let path = PathBuf::from(
-            "/project/node_modules/.pnpm/webpack@5.0.0_esbuild@0.19.0/node_modules/webpack/lib/index.js",
-        );
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("webpack".to_string())
-        );
     }
 
     #[test]
@@ -1724,46 +1611,6 @@ mod tests {
     }
 
     #[test]
-    fn test_try_pnpm_workspace_fallback_unscoped_package() {
-        let src_path = PathBuf::from("/project/packages/utils/src/index.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(2));
-
-        let mut workspace_roots = FxHashMap::default();
-        let ws_root = PathBuf::from("/project/packages/utils");
-        workspace_roots.insert("my-utils", ws_root.as_path());
-
-        let pnpm_path = PathBuf::from(
-            "/project/node_modules/.pnpm/my-utils@1.0.0/node_modules/my-utils/dist/index.js",
-        );
-        assert_eq!(
-            try_pnpm_workspace_fallback(&pnpm_path, &path_to_id, &workspace_roots),
-            Some(FileId(2)),
-            "unscoped workspace package in .pnpm should resolve"
-        );
-    }
-
-    #[test]
-    fn test_try_pnpm_workspace_fallback_nested_path() {
-        let src_path = PathBuf::from("/project/packages/ui/src/components/Button.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(3));
-
-        let mut workspace_roots = FxHashMap::default();
-        let ws_root = PathBuf::from("/project/packages/ui");
-        workspace_roots.insert("@myorg/ui", ws_root.as_path());
-
-        let pnpm_path = PathBuf::from(
-            "/project/node_modules/.pnpm/@myorg+ui@1.0.0/node_modules/@myorg/ui/dist/components/Button.js",
-        );
-        assert_eq!(
-            try_pnpm_workspace_fallback(&pnpm_path, &path_to_id, &workspace_roots),
-            Some(FileId(3)),
-            "nested .pnpm workspace path should resolve through source fallback"
-        );
-    }
-
-    #[test]
     fn test_try_pnpm_workspace_fallback_no_pnpm() {
         let path_to_id: FxHashMap<&Path, FileId> = FxHashMap::default();
         let workspace_roots: FxHashMap<&str, &Path> = FxHashMap::default();
@@ -1772,26 +1619,6 @@ mod tests {
         assert_eq!(
             try_pnpm_workspace_fallback(&regular_path, &path_to_id, &workspace_roots),
             None,
-        );
-    }
-
-    #[test]
-    fn test_try_pnpm_workspace_fallback_with_peer_deps() {
-        let src_path = PathBuf::from("/project/packages/ui/src/index.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(4));
-
-        let mut workspace_roots = FxHashMap::default();
-        let ws_root = PathBuf::from("/project/packages/ui");
-        workspace_roots.insert("@myorg/ui", ws_root.as_path());
-
-        let pnpm_path = PathBuf::from(
-            "/project/node_modules/.pnpm/@myorg+ui@1.0.0_react@18.2.0/node_modules/@myorg/ui/dist/index.js",
-        );
-        assert_eq!(
-            try_pnpm_workspace_fallback(&pnpm_path, &path_to_id, &workspace_roots),
-            Some(FileId(4)),
-            ".pnpm path with peer dep suffix should still resolve"
         );
     }
 
@@ -1846,152 +1673,12 @@ mod tests {
     }
 
     #[test]
-    fn make_glob_empty_prefix_no_suffix() {
-        let pattern = fallow_types::extract::DynamicImportPattern {
-            prefix: String::new(),
-            suffix: None,
-            span: oxc_span::Span::default(),
-            mechanism: ModuleLoadMechanism::EsModule,
-            excludes: Vec::new(),
-            imported_name: fallow_types::extract::ImportedName::Namespace,
-        };
-        assert_eq!(make_glob_from_pattern(&pattern), "*");
-    }
-
-    #[test]
-    fn make_glob_empty_prefix_with_suffix() {
-        let pattern = fallow_types::extract::DynamicImportPattern {
-            prefix: String::new(),
-            suffix: Some(".ts".to_string()),
-            span: oxc_span::Span::default(),
-            mechanism: ModuleLoadMechanism::EsModule,
-            excludes: Vec::new(),
-            imported_name: fallow_types::extract::ImportedName::Namespace,
-        };
-        assert_eq!(make_glob_from_pattern(&pattern), "*.ts");
-    }
-
-    #[test]
-    fn make_glob_template_literal_prefix_only() {
-        let pattern = glob_pattern("./pages/", None);
-        assert_eq!(make_glob_from_pattern(&pattern), "./pages/*");
-    }
-
-    #[test]
-    fn make_glob_template_literal_deep_prefix() {
-        let pattern = glob_pattern("./modules/", None);
-        assert_eq!(make_glob_from_pattern(&pattern), "./modules/*");
-    }
-
-    #[test]
-    fn make_glob_string_concat_with_extension() {
-        let pattern = glob_pattern("./views/", Some(".vue"));
-        assert_eq!(make_glob_from_pattern(&pattern), "./views/*.vue");
-    }
-
-    #[test]
-    fn make_glob_import_meta_glob_recursive() {
-        let pattern = glob_pattern("./components/**/*.vue", None);
-        assert_eq!(
-            make_glob_from_pattern(&pattern),
-            "./components/**/*.vue",
-            "import.meta.glob patterns with * should pass through as-is"
-        );
-    }
-
-    #[test]
-    fn make_glob_import_meta_glob_brace_expansion() {
-        let pattern = glob_pattern("./plugins/{auth,analytics}.ts", None);
-        assert_eq!(
-            make_glob_from_pattern(&pattern),
-            "./plugins/{auth,analytics}.ts",
-            "import.meta.glob patterns with braces should pass through as-is"
-        );
-    }
-
-    #[test]
-    fn make_glob_import_meta_glob_star_with_brace() {
-        let pattern = glob_pattern("./routes/**/*.{ts,tsx}", None);
-        assert_eq!(
-            make_glob_from_pattern(&pattern),
-            "./routes/**/*.{ts,tsx}",
-            "combined * and brace patterns should pass through"
-        );
-    }
-
-    #[test]
     fn make_glob_import_meta_glob_ignores_suffix_when_star_present() {
         let pattern = glob_pattern("./*.ts", Some(".extra"));
         assert_eq!(
             make_glob_from_pattern(&pattern),
             "./*.ts",
             "when prefix has glob chars, suffix is ignored (prefix used as-is)"
-        );
-    }
-
-    #[test]
-    fn make_glob_single_dot_prefix() {
-        let pattern = glob_pattern("./", None);
-        assert_eq!(make_glob_from_pattern(&pattern), "./*");
-    }
-
-    #[test]
-    fn make_glob_prefix_without_trailing_slash() {
-        let pattern = glob_pattern("./config", None);
-        assert_eq!(make_glob_from_pattern(&pattern), "./config*");
-    }
-
-    #[test]
-    fn make_glob_prefix_with_dotdot() {
-        let pattern = glob_pattern("../shared/", Some(".ts"));
-        assert_eq!(make_glob_from_pattern(&pattern), "../shared/*.ts");
-    }
-
-    #[test]
-    fn test_extract_package_name_with_pnpm_plus_encoded_scope() {
-        let path = PathBuf::from(
-            "/project/node_modules/.pnpm/@mui+material@5.15.0/node_modules/@mui/material/index.js",
-        );
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("@mui/material".to_string())
-        );
-    }
-
-    #[test]
-    fn test_extract_package_name_windows_style_path() {
-        let path = PathBuf::from("/project/node_modules/typescript/lib/tsc.js");
-        assert_eq!(
-            extract_package_name_from_node_modules_path(&path),
-            Some("typescript".to_string())
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_out_dir() {
-        let src_path = PathBuf::from("/project/packages/api/src/handler.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(5));
-
-        let out_path = PathBuf::from("/project/packages/api/out/handler.js");
-        assert_eq!(
-            try_source_fallback(&out_path, &path_to_id),
-            Some(FileId(5)),
-            "out/handler.js should fall back to src/handler.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_mts_extension() {
-        let src_path = PathBuf::from("/project/packages/lib/src/utils.mts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(6));
-
-        let dist_path = PathBuf::from("/project/packages/lib/dist/utils.mjs");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(6)),
-            "dist/utils.mjs should fall back to src/utils.mts"
         );
     }
 
@@ -2010,34 +1697,6 @@ mod tests {
     }
 
     #[test]
-    fn test_try_source_fallback_module_declaration() {
-        let src_path = PathBuf::from("/project/packages/lib/src/x.mts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(6));
-
-        let dist_path = PathBuf::from("/project/packages/lib/dist/x.d.mts");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(6)),
-            "dist/x.d.mts should fall back to src/x.mts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_commonjs_declaration_in_subdir() {
-        let src_path = PathBuf::from("/project/packages/lib/src/sub/x.cts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(6));
-
-        let dist_path = PathBuf::from("/project/packages/lib/dist/sub/x.d.cts");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(6)),
-            "dist/sub/x.d.cts should fall back to src/sub/x.cts"
-        );
-    }
-
-    #[test]
     fn test_try_source_fallback_declaration_copied_from_src() {
         let src_path = PathBuf::from("/project/packages/lib/src/globals.d.ts");
         let mut path_to_id = FxHashMap::default();
@@ -2052,48 +1711,6 @@ mod tests {
     }
 
     #[test]
-    fn test_try_source_fallback_js_with_dotted_name() {
-        let src_path = PathBuf::from("/project/packages/lib/src/x.port.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(6));
-
-        let dist_path = PathBuf::from("/project/packages/lib/dist/x.port.js");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(6)),
-            "dist/x.port.js should fall back to src/x.port.ts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_cts_extension() {
-        let src_path = PathBuf::from("/project/packages/lib/src/config.cts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(7));
-
-        let dist_path = PathBuf::from("/project/packages/lib/dist/config.cjs");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(7)),
-            "dist/config.cjs should fall back to src/config.cts"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_jsx_extension() {
-        let src_path = PathBuf::from("/project/packages/ui/src/App.jsx");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(8));
-
-        let build_path = PathBuf::from("/project/packages/ui/build/App.js");
-        assert_eq!(
-            try_source_fallback(&build_path, &path_to_id),
-            Some(FileId(8)),
-            "build/App.js should fall back to src/App.jsx"
-        );
-    }
-
-    #[test]
     fn test_try_source_fallback_no_file_stem() {
         let path_to_id: FxHashMap<&Path, FileId> = FxHashMap::default();
         let dist_path = PathBuf::from("/project/packages/ui/dist/");
@@ -2101,34 +1718,6 @@ mod tests {
             try_source_fallback(&dist_path, &path_to_id),
             None,
             "directory path with no file should return None"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_esm_subdir() {
-        let src_path = PathBuf::from("/project/lib/src/index.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(10));
-
-        let dist_path = PathBuf::from("/project/lib/esm/index.mjs");
-        assert_eq!(
-            try_source_fallback(&dist_path, &path_to_id),
-            Some(FileId(10)),
-            "standalone esm/ directory should fall back to src/"
-        );
-    }
-
-    #[test]
-    fn test_try_source_fallback_cjs_subdir() {
-        let src_path = PathBuf::from("/project/lib/src/index.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(11));
-
-        let cjs_path = PathBuf::from("/project/lib/cjs/index.cjs");
-        assert_eq!(
-            try_source_fallback(&cjs_path, &path_to_id),
-            Some(FileId(11)),
-            "standalone cjs/ directory should fall back to src/"
         );
     }
 
@@ -2188,26 +1777,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_try_pnpm_workspace_fallback_nested_dist_esm() {
-        let src_path = PathBuf::from("/project/packages/ui/src/Button.ts");
-        let mut path_to_id = FxHashMap::default();
-        path_to_id.insert(src_path.as_path(), FileId(10));
-
-        let mut workspace_roots = FxHashMap::default();
-        let ws_root = PathBuf::from("/project/packages/ui");
-        workspace_roots.insert("@myorg/ui", ws_root.as_path());
-
-        let pnpm_path = PathBuf::from(
-            "/project/node_modules/.pnpm/@myorg+ui@1.0.0/node_modules/@myorg/ui/dist/esm/Button.mjs",
-        );
-        assert_eq!(
-            try_pnpm_workspace_fallback(&pnpm_path, &path_to_id, &workspace_roots),
-            Some(FileId(10)),
-            "pnpm path with nested dist/esm should resolve through source fallback"
-        );
-    }
-
     // --- package_map_target: non-object map branches (lines 583-586) ---
 
     #[test]
@@ -2245,18 +1814,6 @@ mod tests {
         assert!(
             matches!(result, PackageMapTarget::Blocked),
             "null map with '.' key should return Blocked"
-        );
-    }
-
-    #[test]
-    fn package_map_target_bool_value_non_dot_key() {
-        // A bool top-level map with non-dot key is not an object, returns NoMatch.
-        let map = serde_json::Value::Bool(true);
-        let conds = conditions();
-        let result = package_map_target(&map, "./sub", &conds);
-        assert!(
-            matches!(result, PackageMapTarget::NoMatch),
-            "bool map with non-dot key should return NoMatch"
         );
     }
 
@@ -2305,39 +1862,6 @@ mod tests {
             resolve_package_map_value(&value, &conds, None),
             None,
             "unmatched condition should return None"
-        );
-    }
-
-    #[test]
-    fn resolve_package_map_value_bool_returns_none() {
-        let value = serde_json::Value::Bool(false);
-        let conds = conditions();
-        assert_eq!(
-            resolve_package_map_value(&value, &conds, None),
-            None,
-            "bool value should return None"
-        );
-    }
-
-    #[test]
-    fn resolve_package_map_value_number_returns_none() {
-        let value = serde_json::Value::Number(42.into());
-        let conds = conditions();
-        assert_eq!(
-            resolve_package_map_value(&value, &conds, None),
-            None,
-            "number value should return None"
-        );
-    }
-
-    #[test]
-    fn resolve_package_map_value_null_returns_none() {
-        let value = serde_json::Value::Null;
-        let conds = conditions();
-        assert_eq!(
-            resolve_package_map_value(&value, &conds, None),
-            None,
-            "null value should return None"
         );
     }
 

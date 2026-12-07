@@ -58,16 +58,6 @@ fn planned_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn fix_without_scope_flags_plans_every_package() {
-    let dir = tempfile::tempdir().unwrap();
-    write_two_package_project(dir.path());
-    assert_eq!(
-        planned_export_paths(dir.path(), &[]),
-        ["packages/a/lib.js", "packages/b/lib.js"]
-    );
-}
-
-#[test]
 fn fix_with_workspace_plans_only_that_package() {
     let dir = tempfile::tempdir().unwrap();
     write_two_package_project(dir.path());

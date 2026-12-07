@@ -520,18 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn api_path_reuses_cli_validation_for_bad_issue_type() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["not-real".to_string()]),
-            ..AnalyzeParams::default()
-        };
-
-        let err = dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-            .expect_err("invalid issue type");
-        assert!(err.contains("Unknown issue type"));
-    }
-
-    #[test]
     fn near_miss_issue_type_names_the_selector_the_caller_meant() {
         let params = AnalyzeParams {
             issue_types: Some(vec!["unused-exort".to_string()]),

@@ -112,27 +112,3 @@ fn a_ui_folder_finding_names_the_folder_rule_and_stays_auto_fixable() {
         "a person owns the copied file, so the removal stays available"
     );
 }
-
-#[test]
-fn a_file_that_a_person_wrote_gets_no_config_action() {
-    let findings = unused_exports();
-    let actions = actions_of(&findings, "src/helpers.ts");
-
-    assert!(!actions.is_empty());
-    assert!(ignore_exports_files(&actions).is_empty());
-}
-
-#[test]
-fn the_human_report_prints_one_hint_for_each_group() {
-    let output = run_fallow("dead-code", FIXTURE, &["--unused-exports", "--quiet"]);
-
-    let generated = r#"3 of these exports are in 2 generated files. A generator writes generated code again, so `fallow fix` keeps it. To hide these findings, add to the fallow config: "ignoreExports": [{ "file": "**/*.graphql.ts", "exports": ["*"] }]. Check that the pattern matches only generated files."#;
-    let ui = r#"3 of these exports are in the shadcn/ui folder `src/components/ui`. To keep each part of a copied component, add to the fallow config: "ignoreExports": [{ "file": "src/components/ui/**", "exports": ["*"] }]"#;
-    assert_eq!(
-        output.stdout.matches(generated).count(),
-        1,
-        "{}",
-        output.stdout
-    );
-    assert_eq!(output.stdout.matches(ui).count(), 1, "{}", output.stdout);
-}

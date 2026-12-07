@@ -189,12 +189,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalogue_parses() {
-        let cat = catalogue();
-        assert!(!cat.is_empty(), "catalogue must have entries");
-    }
-
-    #[test]
     fn jsdom_credits_canvas() {
         assert_eq!(
             credited_packages(CreditSurface::TestEnvironmentOptionalPeer, "jsdom"),

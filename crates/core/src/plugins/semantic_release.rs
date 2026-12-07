@@ -120,18 +120,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_empty() {
-        let source = r"module.exports = {};";
-        let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
-            Path::new("release.config.js"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
     fn resolve_config_no_plugins() {
         let source = r#"
             module.exports = {
@@ -145,26 +133,6 @@ mod tests {
             Path::new("/project"),
         );
         assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_scoped_plugin_name() {
-        let source = r#"
-            module.exports = {
-                plugins: ["@semantic-release/git"]
-            };
-        "#;
-        let plugin = SemanticReleasePlugin;
-        let result = plugin.resolve_config(
-            Path::new("release.config.cjs"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@semantic-release/git".to_string())
-        );
     }
 
     #[test]

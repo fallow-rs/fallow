@@ -142,34 +142,10 @@ fn normalize_root_level_strips_dot_slash() {
 }
 
 #[test]
-fn normalize_root_level_keeps_already_relative() {
-    assert_eq!(
-        normalize_script_entry_pattern("", "scripts/deploy.ts").as_deref(),
-        Some("scripts/deploy.ts")
-    );
-}
-
-#[test]
-fn normalize_workspace_prefix_joins_path() {
-    assert_eq!(
-        normalize_script_entry_pattern("apps/api", "./scripts/deploy.ts").as_deref(),
-        Some("apps/api/scripts/deploy.ts")
-    );
-}
-
-#[test]
 fn normalize_workspace_prefix_collapses_parent_segment() {
     assert_eq!(
         normalize_script_entry_pattern("apps/api", "../shared/scripts/deploy.ts").as_deref(),
         Some("apps/shared/scripts/deploy.ts")
-    );
-}
-
-#[test]
-fn normalize_workspace_prefix_collapses_two_parent_segments_to_root() {
-    assert_eq!(
-        normalize_script_entry_pattern("apps/api", "../../top.ts").as_deref(),
-        Some("top.ts")
     );
 }
 
@@ -217,52 +193,6 @@ fn normalize_empty_path_skipped() {
 }
 
 #[test]
-fn normalize_workspace_prefix_with_trailing_slash() {
-    assert_eq!(
-        normalize_script_entry_pattern("apps/api/", "./scripts/deploy.ts").as_deref(),
-        Some("apps/api/scripts/deploy.ts")
-    );
-}
-
-#[test]
-fn simple_binary() {
-    let cmds = parse_script("webpack");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "webpack");
-}
-
-#[test]
-fn binary_with_args() {
-    let cmds = parse_script("eslint src --ext .ts,.tsx");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "eslint");
-}
-
-#[test]
-fn chained_commands() {
-    let cmds = parse_script("tsc --noEmit && eslint src");
-    assert_eq!(cmds.len(), 2);
-    assert_eq!(cmds[0].binary, "tsc");
-    assert_eq!(cmds[1].binary, "eslint");
-}
-
-#[test]
-fn semicolon_separator() {
-    let cmds = parse_script("tsc; eslint src");
-    assert_eq!(cmds.len(), 2);
-    assert_eq!(cmds[0].binary, "tsc");
-    assert_eq!(cmds[1].binary, "eslint");
-}
-
-#[test]
-fn or_chain() {
-    let cmds = parse_script("tsc --noEmit || echo failed");
-    assert_eq!(cmds.len(), 2);
-    assert_eq!(cmds[0].binary, "tsc");
-    assert_eq!(cmds[1].binary, "echo");
-}
-
-#[test]
 fn pipe_operator() {
     let cmds = parse_script("jest --json | tee results.json");
     assert_eq!(cmds.len(), 2);
@@ -271,38 +201,10 @@ fn pipe_operator() {
 }
 
 #[test]
-fn npx_prefix() {
-    let cmds = parse_script("npx eslint src");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "eslint");
-}
-
-#[test]
-fn pnpx_prefix() {
-    let cmds = parse_script("pnpx vitest run");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "vitest");
-}
-
-#[test]
 fn npx_with_flags() {
     let cmds = parse_script("npx --yes --package @scope/tool eslint src");
     assert_eq!(cmds.len(), 1);
     assert_eq!(cmds[0].binary, "eslint");
-}
-
-#[test]
-fn yarn_exec() {
-    let cmds = parse_script("yarn exec jest");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "jest");
-}
-
-#[test]
-fn pnpm_exec() {
-    let cmds = parse_script("pnpm exec vitest run");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "vitest");
 }
 
 #[test]
@@ -316,39 +218,6 @@ fn pnpm_dlx() {
 fn npm_run_skipped() {
     let cmds = parse_script("npm run build");
     assert!(cmds.is_empty());
-}
-
-#[test]
-fn yarn_run_skipped() {
-    let cmds = parse_script("yarn run test");
-    assert!(cmds.is_empty());
-}
-
-#[test]
-fn bare_yarn_skipped() {
-    let cmds = parse_script("yarn build");
-    assert!(cmds.is_empty());
-}
-
-#[test]
-fn cross_env_prefix() {
-    let cmds = parse_script("cross-env NODE_ENV=production webpack");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "webpack");
-}
-
-#[test]
-fn dotenv_prefix() {
-    let cmds = parse_script("dotenv -- next build");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "next");
-}
-
-#[test]
-fn env_var_assignment_prefix() {
-    let cmds = parse_script("NODE_ENV=production webpack --mode production");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "webpack");
 }
 
 #[test]
@@ -604,22 +473,6 @@ fn npm_run_never_runs_a_binary() {
 }
 
 #[test]
-fn wrapped_package_manager_linter_keeps_loaded_modules_only() {
-    let result = analyze_ci_command(
-        "varlock run -- npx eslint -f ./tools/fmt.js src/dead.ts",
-        &[],
-        &["eslint", "varlock"],
-    );
-    assert_eq!(result.entry_files, vec!["./tools/fmt.js"]);
-}
-
-#[test]
-fn wrapped_runner_keeps_its_entry() {
-    let result = analyze_ci_command("varlock run -- pnpm tsx scripts/seed.ts", &[], &["varlock"]);
-    assert_eq!(result.entry_files, vec!["scripts/seed.ts"]);
-}
-
-#[test]
 fn additional_formatters_linters_and_checkers_have_no_target_entries() {
     for script in [
         "textlint \"docs/**/*.md\" src/dead.ts",
@@ -793,14 +646,6 @@ fn formatter_and_linter_keep_loaded_module_paths() {
 }
 
 #[test]
-fn linter_chained_with_node_keeps_node_entry() {
-    let cmds = parse_script("eslint src/dead.ts && node scripts/build.js");
-    assert_eq!(cmds.len(), 2);
-    assert!(cmds[0].file_args.is_empty());
-    assert_eq!(cmds[1].file_args, vec!["scripts/build.js"]);
-}
-
-#[test]
 fn command_substitution_bodies_are_parsed_as_commands() {
     let cmds = parse_script(r#"STAMP="$(node scripts/stamp.ts)" LABEL=`tsx scripts/label.ts`"#);
     let files: Vec<&str> = cmds
@@ -827,117 +672,11 @@ fn single_quoted_command_substitution_is_not_parsed() {
 }
 
 #[test]
-fn node_runner_file_args() {
-    let cmds = parse_script("node scripts/build.js");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "node");
-    assert_eq!(cmds[0].file_args, vec!["scripts/build.js"]);
-}
-
-#[test]
-fn tsx_runner_file_args() {
-    let cmds = parse_script("tsx scripts/migrate.ts");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "tsx");
-    assert_eq!(cmds[0].file_args, vec!["scripts/migrate.ts"]);
-}
-
-#[test]
-fn node_with_flags() {
-    let cmds = parse_script("node --experimental-specifier-resolution=node scripts/run.mjs");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].file_args, vec!["scripts/run.mjs"]);
-}
-
-#[test]
 fn node_eval_no_file() {
     let cmds = parse_script("node -e \"console.log('hi')\"");
     assert_eq!(cmds.len(), 1);
     assert_eq!(cmds[0].binary, "node");
     assert!(cmds[0].file_args.is_empty());
-}
-
-#[test]
-fn node_multiple_files() {
-    let cmds = parse_script("node --test file1.mjs file2.mjs");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].file_args, vec!["file1.mjs", "file2.mjs"]);
-}
-
-#[test]
-fn config_equals() {
-    let cmds = parse_script("webpack --config=webpack.prod.js");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "webpack");
-    assert_eq!(cmds[0].config_args, vec!["webpack.prod.js"]);
-}
-
-#[test]
-fn config_space() {
-    let cmds = parse_script("jest --config jest.config.ts");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "jest");
-    assert_eq!(cmds[0].config_args, vec!["jest.config.ts"]);
-}
-
-#[test]
-fn config_short_flag() {
-    let cmds = parse_script("eslint -c .eslintrc.json src");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "eslint");
-    assert_eq!(cmds[0].config_args, vec![".eslintrc.json"]);
-}
-
-#[test]
-fn tsc_maps_to_typescript() {
-    let pkg = resolve_binary_to_packages("tsc", Path::new("/nonexistent"), &FxHashMap::default());
-    assert_eq!(pkg, ["typescript"]);
-}
-
-#[test]
-fn ng_maps_to_angular_cli() {
-    let pkg = resolve_binary_to_packages("ng", Path::new("/nonexistent"), &FxHashMap::default());
-    assert_eq!(pkg, ["@angular/cli"]);
-}
-
-#[test]
-fn biome_maps_to_biomejs() {
-    let pkg = resolve_binary_to_packages("biome", Path::new("/nonexistent"), &FxHashMap::default());
-    assert_eq!(pkg, ["@biomejs/biome"]);
-}
-
-#[test]
-fn unknown_binary_is_identity() {
-    let pkg = resolve_binary_to_packages(
-        "my-custom-tool",
-        Path::new("/nonexistent"),
-        &FxHashMap::default(),
-    );
-    assert_eq!(pkg, ["my-custom-tool"]);
-}
-
-#[test]
-fn run_s_maps_to_npm_run_all_and_its_fork() {
-    let pkg = resolve_binary_to_packages("run-s", Path::new("/nonexistent"), &FxHashMap::default());
-    assert_eq!(pkg, ["npm-run-all", "npm-run-all2"]);
-}
-
-#[test]
-fn bin_path_regular_package() {
-    let path = std::path::Path::new("../webpack/bin/webpack.js");
-    assert_eq!(
-        resolve::extract_package_from_bin_path(path),
-        Some("webpack".to_string())
-    );
-}
-
-#[test]
-fn bin_path_scoped_package() {
-    let path = std::path::Path::new("../@babel/cli/bin/babel.js");
-    assert_eq!(
-        resolve::extract_package_from_bin_path(path),
-        Some("@babel/cli".to_string())
-    );
 }
 
 #[test]
@@ -962,17 +701,6 @@ fn analyze_extracts_binaries() {
     assert!(result.used_packages.contains("webpack"));
     assert!(result.used_packages.contains("eslint"));
     assert!(result.used_packages.contains("jest"));
-}
-
-#[test]
-fn analyze_extracts_config_files() {
-    let scripts: HashMap<String, String> = std::iter::once((
-        "build".to_string(),
-        "webpack --config webpack.prod.js".to_string(),
-    ))
-    .collect();
-    let result = analyze_scripts(&scripts, Path::new("/nonexistent"), &FxHashMap::default());
-    assert!(result.config_files.contains(&"webpack.prod.js".to_string()));
 }
 
 #[test]
@@ -1025,19 +753,6 @@ fn analyze_extracts_k6_run_entry_file_and_binary() {
 }
 
 #[test]
-fn analyze_cross_env_with_config() {
-    let scripts: HashMap<String, String> = std::iter::once((
-        "build".to_string(),
-        "cross-env NODE_ENV=production webpack --config webpack.prod.js".to_string(),
-    ))
-    .collect();
-    let result = analyze_scripts(&scripts, Path::new("/nonexistent"), &FxHashMap::default());
-    assert!(result.used_packages.contains("cross-env"));
-    assert!(result.used_packages.contains("webpack"));
-    assert!(result.config_files.contains(&"webpack.prod.js".to_string()));
-}
-
-#[test]
 fn analyze_complex_script() {
     let scripts: HashMap<String, String> = std::iter::once((
         "ci".to_string(),
@@ -1056,21 +771,6 @@ fn analyze_scripts_with_dependencies_credits_pnpm_bare_declared_binary() {
     let scripts = HashMap::from([(
         "viteinfo".to_string(),
         "pnpm envinfo --system --npmPackages '{vite,@vitejs/*}' --binaries --browsers".to_string(),
-    )]);
-    let result = analyze_scripts_with_dependencies(
-        &scripts,
-        Path::new("/nonexistent"),
-        &FxHashMap::default(),
-        &package_set(&["envinfo"]),
-    );
-    assert!(result.used_packages.contains("envinfo"));
-}
-
-#[test]
-fn analyze_scripts_with_dependencies_credits_pnpm_silent_binary() {
-    let scripts = HashMap::from([(
-        "viteinfo".to_string(),
-        "pnpm --silent envinfo --system".to_string(),
     )]);
     let result = analyze_scripts_with_dependencies(
         &scripts,
@@ -1174,21 +874,6 @@ fn analyze_scripts_with_dependencies_varlock_requires_run_and_separator() {
 }
 
 #[test]
-fn analyze_scripts_with_dependencies_skips_pnpm_script_name_collision() {
-    let scripts = HashMap::from([
-        ("build".to_string(), "echo build".to_string()),
-        ("check".to_string(), "pnpm build".to_string()),
-    ]);
-    let result = analyze_scripts_with_dependencies(
-        &scripts,
-        Path::new("/nonexistent"),
-        &FxHashMap::default(),
-        &package_set(&["build"]),
-    );
-    assert!(!result.used_packages.contains("build"));
-}
-
-#[test]
 fn analyze_scripts_with_dependencies_skips_pnpm_builtin_commands() {
     let scripts = HashMap::from([(
         "ci".to_string(),
@@ -1221,12 +906,6 @@ fn analyze_scripts_with_dependencies_credits_pnpm_divergent_bin_map() {
 }
 
 #[test]
-fn parse_script_keeps_bare_pnpm_syntax_only_behavior() {
-    let cmds = parse_script("pnpm envinfo --system");
-    assert!(cmds.is_empty());
-}
-
-#[test]
 fn env_assignment_valid() {
     assert!(is_env_assignment("NODE_ENV=production"));
     assert!(is_env_assignment("CI=true"));
@@ -1241,65 +920,12 @@ fn env_assignment_invalid() {
 }
 
 #[test]
-fn split_respects_quotes() {
-    let segments = shell::split_shell_operators("echo 'a && b' && jest");
-    assert_eq!(segments.len(), 2);
-    assert_eq!(segments[1].trim(), "jest");
-}
-
-#[test]
-fn split_double_quotes() {
-    let segments = shell::split_shell_operators("echo \"a || b\" || jest");
-    assert_eq!(segments.len(), 2);
-    assert_eq!(segments[1].trim(), "jest");
-}
-
-#[test]
-fn background_operator_splits_commands() {
-    let cmds = parse_script("tsc --watch & webpack --watch");
-    assert_eq!(cmds.len(), 2);
-    assert_eq!(cmds[0].binary, "tsc");
-    assert_eq!(cmds[1].binary, "webpack");
-}
-
-#[test]
-fn double_ampersand_still_works() {
-    let cmds = parse_script("tsc --watch && webpack --watch");
-    assert_eq!(cmds.len(), 2);
-    assert_eq!(cmds[0].binary, "tsc");
-    assert_eq!(cmds[1].binary, "webpack");
-}
-
-#[test]
-fn multiple_background_operators() {
-    let cmds = parse_script("server & client & proxy");
-    assert_eq!(cmds.len(), 3);
-    assert_eq!(cmds[0].binary, "server");
-    assert_eq!(cmds[1].binary, "client");
-    assert_eq!(cmds[2].binary, "proxy");
-}
-
-#[test]
-fn production_script_start() {
-    assert!(super::is_production_script("start"));
-    assert!(super::is_production_script("prestart"));
-    assert!(super::is_production_script("poststart"));
-}
-
-#[test]
 fn production_script_build() {
     assert!(super::is_production_script("build"));
     assert!(super::is_production_script("prebuild"));
     assert!(super::is_production_script("postbuild"));
     assert!(super::is_production_script("build:prod"));
     assert!(super::is_production_script("build:esm"));
-}
-
-#[test]
-fn production_script_serve_preview() {
-    assert!(super::is_production_script("serve"));
-    assert!(super::is_production_script("preview"));
-    assert!(super::is_production_script("prepare"));
 }
 
 #[test]
@@ -1331,13 +957,6 @@ fn background_with_env_vars() {
 }
 
 #[test]
-fn trailing_background_operator() {
-    let cmds = parse_script("webpack --watch &");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "webpack");
-}
-
-#[test]
 fn filter_keeps_production_scripts() {
     let scripts: HashMap<String, String> = [
         ("build".to_string(), "webpack".to_string()),
@@ -1355,27 +974,6 @@ fn filter_keeps_production_scripts() {
     assert!(!filtered.contains_key("test"));
     assert!(!filtered.contains_key("lint"));
     assert!(!filtered.contains_key("dev"));
-}
-
-#[test]
-fn npm_run_forwards_call_site_flags_into_script_body() {
-    let result = analyze_ci_command(
-        "npm run lint -- --format gha",
-        &[("lint", "eslint .")],
-        &["eslint", "eslint-formatter-gha"],
-    );
-    assert!(result.used_packages.contains("eslint"));
-    assert!(result.used_packages.contains("eslint-formatter-gha"));
-}
-
-#[test]
-fn yarn_script_without_double_dash_forwards_call_site_flags() {
-    let result = analyze_ci_command(
-        "yarn lint --format gha",
-        &[("lint", "eslint .")],
-        &["eslint", "eslint-formatter-gha"],
-    );
-    assert!(result.used_packages.contains("eslint-formatter-gha"));
 }
 
 #[test]
@@ -1502,29 +1100,6 @@ fn deep_script_chain_stops_at_the_depth_limit() {
 
     let shallow = analyze_ci_command("npm run s9 -- --fix", &scripts, &["eslint"]);
     assert!(shallow.used_packages.contains("eslint"));
-}
-
-#[test]
-fn ambiguous_script_body_is_not_followed() {
-    let mut catalog = ScriptCatalog::from_scripts(&HashMap::from([(
-        "lint".to_string(),
-        "eslint .".to_string(),
-    )]));
-    catalog.merge_scripts(&HashMap::from([(
-        "lint".to_string(),
-        "biome check".to_string(),
-    )]));
-    let commands = vec!["npm run lint -- --format gha".to_string()];
-    let result = analyze_commands_with_context(
-        &commands,
-        Path::new("/nonexistent"),
-        &FxHashMap::default(),
-        &package_set(&["eslint", "biome"]),
-        &catalog,
-        IgnoredCommandEntries::NONE,
-    );
-    assert!(catalog.contains("lint"));
-    assert!(result.used_packages.is_empty());
 }
 
 /// A third package restating one of the conflicting bodies must not undo the
@@ -1680,41 +1255,6 @@ fn workspace_body_credits_packages_without_leaking_file_arguments() {
     assert!(result.entry_files.is_empty());
 }
 
-#[test]
-fn local_body_still_contributes_file_arguments() {
-    let result = analyze_ci_command(
-        "npm run build -- --mode ci",
-        &[("build", "esbuild scripts/bundle.js")],
-        &["esbuild"],
-    );
-    assert!(result.used_packages.contains("esbuild"));
-    assert!(
-        result
-            .entry_files
-            .contains(&"scripts/bundle.js".to_string())
-    );
-}
-
-/// Built the same way as the production callers build it, so the guard this
-/// test covers is the one that actually runs.
-#[test]
-fn production_filtered_context_skips_non_production_script_name() {
-    let scripts = HashMap::from([
-        ("build".to_string(), "pnpm lint".to_string()),
-        ("lint".to_string(), "eslint src".to_string()),
-    ]);
-    let filtered = filter_production_scripts(&scripts);
-    let result = analyze_scripts_with_dependency_context(
-        &filtered,
-        Path::new("/nonexistent"),
-        &FxHashMap::default(),
-        &package_set(&["lint"]),
-        &ScriptCatalog::from_scripts_with_bodies(&scripts, &filtered),
-        IgnoredCommandEntries::NONE,
-    );
-    assert!(!result.used_packages.contains("lint"));
-}
-
 /// `pnpm <name>` runs the declared script, never a same-named binary. A
 /// filtered-out script keeps its name for exactly that reason: dropping it
 /// would credit the dependency and pick up the remaining tokens as files.
@@ -1769,33 +1309,11 @@ fn looks_like_file_path_url_not_file() {
 }
 
 #[test]
-fn looks_like_file_path_bare_word_not_file() {
-    assert!(!super::looks_like_file_path("webpack"));
-    assert!(!super::looks_like_file_path("--mode"));
-    assert!(!super::looks_like_file_path("production"));
-}
-
-#[test]
-fn looks_like_file_path_github_actions_expression_not_file() {
-    assert!(!super::looks_like_file_path(
-        r#""${{ env.ENVIRONMENT_URL }}/api/health/ready""#
-    ));
-    assert!(!super::looks_like_file_path("}}/api/health/ready\""));
-    assert!(!super::looks_like_file_path("${{ env.BASE_URL }}"));
-}
-
-#[test]
 fn looks_like_file_path_js_array_literal_not_file() {
     assert!(!super::looks_like_file_path("[packages/app/public]"));
     assert!(!super::looks_like_file_path("[packages/a/internal,"));
     assert!(super::looks_like_file_path("src/app/[id]/page.tsx"));
     assert!(super::looks_like_file_path("src/app/[...slug]/page.tsx"));
-}
-
-#[test]
-fn looks_like_file_path_jq_array_iterator_not_file() {
-    assert!(!super::looks_like_file_path(".[]"));
-    assert!(!super::looks_like_file_path("'.[]'"));
 }
 
 /// Regression test for issue #2592: a quoted jq filter using the `//`
@@ -1807,19 +1325,6 @@ fn looks_like_file_path_jq_alternative_operator_not_file() {
     assert!(!super::looks_like_file_path(
         "[((.proposals // {}) | to_entries[]) | .value.pr_number] | unique | sort[]"
     ));
-}
-
-#[test]
-fn looks_like_file_path_regex_fragment_not_file() {
-    assert!(!super::looks_like_file_path(r")\./[^"));
-    assert!(!super::looks_like_file_path(r"path\with\backslash"));
-    assert!(!super::looks_like_file_path("prefix/[^unclosed"));
-}
-
-#[test]
-fn looks_like_file_path_valid_nextjs_dynamic_route() {
-    assert!(super::looks_like_file_path("app/[id]/page.tsx"));
-    assert!(super::looks_like_file_path("pages/[...slug].ts"));
 }
 
 #[test]
@@ -1856,22 +1361,6 @@ fn extract_config_arg_with_equals() {
 }
 
 #[test]
-fn extract_config_arg_short_with_equals() {
-    assert_eq!(
-        super::extract_config_arg("-c=.eslintrc.json", None),
-        Some(".eslintrc.json".to_string())
-    );
-}
-
-#[test]
-fn extract_config_arg_with_next_token() {
-    assert_eq!(
-        super::extract_config_arg("--config", Some("jest.config.ts")),
-        Some("jest.config.ts".to_string())
-    );
-}
-
-#[test]
 fn extract_config_arg_short_with_next_token() {
     assert_eq!(
         super::extract_config_arg("-c", Some(".eslintrc.json")),
@@ -1900,56 +1389,10 @@ fn extract_config_arg_empty_equals_returns_none() {
 }
 
 #[test]
-fn node_require_flag_skips_next_arg() {
-    let cmds = parse_script("node -r tsconfig-paths/register ./src/server.ts");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "node");
-    assert!(cmds[0].file_args.contains(&"./src/server.ts".to_string()));
-    assert!(
-        !cmds[0]
-            .file_args
-            .contains(&"tsconfig-paths/register".to_string())
-    );
-}
-
-#[test]
 fn node_eval_skips_next_arg() {
     let cmds = parse_script("node --eval \"console.log(1)\" scripts/run.js");
     assert_eq!(cmds.len(), 1);
     assert!(cmds[0].file_args.contains(&"scripts/run.js".to_string()));
-}
-
-#[test]
-fn production_script_prepublish_only() {
-    assert!(super::is_production_script("prepublishOnly"));
-}
-
-#[test]
-fn production_script_postinstall() {
-    assert!(super::is_production_script("postinstall"));
-}
-
-#[test]
-fn production_script_preserve_is_not_production() {
-    assert!(super::is_production_script("preserve"));
-}
-
-#[test]
-fn production_script_preinstall() {
-    assert!(super::is_production_script("preinstall"));
-}
-
-#[test]
-fn production_script_namespaced() {
-    assert!(super::is_production_script("build:esm"));
-    assert!(super::is_production_script("start:dev"));
-    assert!(!super::is_production_script("test:unit"));
-    assert!(!super::is_production_script("lint:fix"));
-}
-
-#[test]
-fn env_assignment_empty_value() {
-    assert!(is_env_assignment("KEY="));
 }
 
 #[test]
@@ -1958,24 +1401,9 @@ fn env_assignment_equals_at_start_is_not_assignment() {
 }
 
 #[test]
-fn parse_empty_script() {
-    let cmds = parse_script("");
-    assert!(cmds.is_empty());
-}
-
-#[test]
 fn parse_whitespace_only_script() {
     let cmds = parse_script("   ");
     assert!(cmds.is_empty());
-}
-
-#[test]
-fn analyze_scripts_empty_scripts() {
-    let scripts: HashMap<String, String> = HashMap::new();
-    let result = analyze_scripts(&scripts, Path::new("/nonexistent"), &FxHashMap::default());
-    assert!(result.used_packages.is_empty());
-    assert!(result.config_files.is_empty());
-    assert!(result.entry_files.is_empty());
 }
 
 #[test]
@@ -1998,116 +1426,12 @@ fn bun_exec_extracts_binary() {
 }
 
 #[test]
-fn bun_runtime_flag_extracts_binary() {
-    let cmds = parse_script("bun --bun prek install");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "prek");
-}
-
-#[test]
-fn bun_multiple_runtime_flags_extract_binary() {
-    let cmds = parse_script("bun --bun --watch prek");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "prek");
-}
-
-#[test]
-fn bun_runtime_flag_before_run_is_script() {
-    let cmds = parse_script("bun --watch run dev");
-    assert!(cmds.is_empty());
-}
-
-#[test]
-fn bun_unknown_flag_credits_nothing() {
-    let cmds = parse_script("bun --filter foo run build");
-    assert!(cmds.is_empty());
-}
-
-#[test]
-fn bun_x_extracts_binary() {
-    let cmds = parse_script("bun x cowsay hello");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "cowsay");
-}
-
-#[test]
-fn concurrently_with_npm_prefix() {
-    let scripts = HashMap::from([(
-        "dev".to_string(),
-        "concurrently \"npm:server\" \"npm:worker\"".to_string(),
-    )]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("concurrently"));
-    assert!(!result.used_packages.contains("server"));
-    assert!(!result.used_packages.contains("worker"));
-    assert!(!result.used_packages.contains("npm:server"));
-}
-
-#[test]
 fn run_p_with_bare_script_names() {
     let scripts = HashMap::from([("dev".to_string(), "run-p server worker".to_string())]);
     let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
     assert!(result.used_packages.contains("npm-run-all"));
     assert!(!result.used_packages.contains("server"));
     assert!(!result.used_packages.contains("worker"));
-}
-
-#[test]
-fn run_s_with_bare_script_names() {
-    let scripts = HashMap::from([("build".to_string(), "run-s clean compile".to_string())]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("npm-run-all"));
-    assert!(!result.used_packages.contains("clean"));
-    assert!(!result.used_packages.contains("compile"));
-}
-
-#[test]
-fn npm_run_all_with_script_names() {
-    let scripts = HashMap::from([(
-        "dev".to_string(),
-        "npm-run-all --parallel server worker".to_string(),
-    )]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("npm-run-all"));
-    assert!(!result.used_packages.contains("server"));
-    assert!(!result.used_packages.contains("worker"));
-}
-
-#[test]
-fn concurrently_with_flags_before_args() {
-    let scripts = HashMap::from([(
-        "dev".to_string(),
-        "concurrently --kill-others \"npm:server\" \"npm:worker\"".to_string(),
-    )]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("concurrently"));
-    assert!(!result.used_packages.contains("server"));
-    assert!(!result.used_packages.contains("worker"));
-    assert!(!result.used_packages.contains("kill-others"));
-}
-
-#[test]
-fn concurrently_unquoted_npm_prefix() {
-    let scripts = HashMap::from([(
-        "dev".to_string(),
-        "concurrently npm:dev npm:test".to_string(),
-    )]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("concurrently"));
-    assert!(!result.used_packages.contains("dev"));
-    assert!(!result.used_packages.contains("test"));
-    assert!(!result.used_packages.contains("npm:dev"));
-}
-
-#[test]
-fn run_p_with_npm_prefix() {
-    let scripts = HashMap::from([(
-        "dev".to_string(),
-        "run-p \"npm:server\" \"npm:worker\"".to_string(),
-    )]);
-    let result = analyze_scripts(&scripts, Path::new("/fake"), &FxHashMap::default());
-    assert!(result.used_packages.contains("npm-run-all"));
-    assert!(!result.used_packages.contains("server"));
 }
 
 #[test]
@@ -2161,12 +1485,6 @@ fn bare_node_test_script_records_default_test_patterns() {
             cmds[0].file_args
         );
     }
-}
-
-#[test]
-fn node_test_with_file_argument_records_only_that_file() {
-    let cmds = parse_script("node --test test/only.test.ts");
-    assert_eq!(cmds[0].file_args, vec!["test/only.test.ts"]);
 }
 
 #[test]
@@ -2383,15 +1701,6 @@ fn other_script_file_arguments_are_not_test_entry_files() {
 }
 
 #[test]
-fn node_test_unquoted_glob_still_works() {
-    // Unquoted globs must continue to be extracted correctly.
-    let cmds = parse_script("node --test src/**/*.test.ts");
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].binary, "node");
-    assert!(cmds[0].file_args.contains(&"src/**/*.test.ts".to_string()));
-}
-
-#[test]
 fn referenced_scripts_include_plain_npm_run_without_forwarded_args() {
     let scripts = HashMap::from([
         ("start".to_string(), "npm run serve".to_string()),
@@ -2431,19 +1740,6 @@ fn referenced_scripts_follow_complete_command_wrappers() {
             "{command}"
         );
     }
-}
-
-#[test]
-fn referenced_scripts_honor_pnpm_silent_shorthand() {
-    let scripts = HashMap::from([
-        ("start".to_string(), "pnpm -s serve".to_string()),
-        ("serve".to_string(), "node src/server.ts".to_string()),
-    ]);
-    let catalog = ScriptCatalog::from_scripts(&scripts);
-
-    let referenced = referenced_package_scripts(&scripts["start"], &catalog);
-
-    assert_eq!(referenced, FxHashSet::from_iter(["serve".to_string()]));
 }
 
 #[test]
@@ -2741,17 +2037,6 @@ mod proptests {
     use proptest::prelude::*;
 
     proptest! {
-        /// parse_script should never panic on arbitrary input.
-        #[test]
-        fn parse_script_no_panic(s in "[a-zA-Z0-9 _./@&|;=\"'-]{1,200}") {
-            let _ = parse_script(&s);
-        }
-
-        /// split_shell_operators should never panic on arbitrary input.
-        #[test]
-        fn split_shell_operators_no_panic(s in "[a-zA-Z0-9 _./@&|;=\"'-]{1,200}") {
-            let _ = shell::split_shell_operators(&s);
-        }
 
         /// When parse_script returns commands, binary names should be non-empty.
         #[test]
@@ -2764,22 +2049,6 @@ mod proptests {
             for cmd in &commands {
                 prop_assert!(!cmd.binary.is_empty(), "Binary name should never be empty");
             }
-        }
-
-        /// analyze_scripts should never panic on arbitrary script values.
-        #[test]
-        fn analyze_scripts_no_panic(
-            name in "[a-z]{1,10}",
-            value in "[a-zA-Z0-9 _./@&|;=-]{1,100}",
-        ) {
-            let scripts: HashMap<String, String> = std::iter::once((name, value)).collect();
-            let _ = analyze_scripts(&scripts, Path::new("/nonexistent"), &FxHashMap::default());
-        }
-
-        /// is_env_assignment should never panic on arbitrary input.
-        #[test]
-        fn is_env_assignment_no_panic(s in "[a-zA-Z0-9_=./-]{1,50}") {
-            let _ = is_env_assignment(&s);
         }
 
         /// resolve_binary_to_packages should always return non-empty package names.

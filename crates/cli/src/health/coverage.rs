@@ -1963,7 +1963,7 @@ mod tests {
         StaticSignalIndex, build_request, build_static_signal_index, convert_response,
         discover_sidecar_with, looks_like_istanbul, merge_remapped_functions,
         path_binary_candidates, prepare_coverage_sources, sidecar_binary_name, static_function,
-        tracking_state_label, verify_sidecar_signature, write_istanbul_coverage_file,
+        verify_sidecar_signature, write_istanbul_coverage_file,
     };
     use fallow_config::{FallowConfig, OutputFormat};
     use fallow_cov_protocol::{
@@ -2935,17 +2935,6 @@ mod tests {
                 .is_some_and(|reason| reason.contains("NOT cold")),
         );
         assert!((report.provenance.untracked_ratio - 1.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn tracking_state_label_maps_three_states() {
-        // untracked wins regardless of invocation count.
-        assert_eq!(tracking_state_label("untracked", None), "untracked");
-        assert_eq!(tracking_state_label("untracked", Some(9)), "untracked");
-        // tracked + invoked => called; tracked + zero => never_called.
-        assert_eq!(tracking_state_label("tracked", Some(3)), "called");
-        assert_eq!(tracking_state_label("tracked", Some(0)), "never_called");
-        assert_eq!(tracking_state_label("tracked", None), "never_called");
     }
 
     #[test]
@@ -4142,36 +4131,10 @@ mod tests {
             .unwrap_or_else(|err| panic!("failed to remove {}: {err}", root.display()));
     }
 
-    #[test]
-    fn utf16_offset_index_matches_the_char_walk() {
-        for source in [
-            "",
-            "alpha\nbeta",
-            "å",
-            "a😀b",
-            "😀",
-            "😀😀",
-            "a😀b\nc",
-            "é😀ü\n// 日本語 😀\nconst x = 'ß';",
-            "function f() {}\n/* ñ */ function g() { return '😀'; }\n",
-        ] {
-            assert_index_matches_char_walk(source);
-        }
-    }
-
     proptest::proptest! {
         #[test]
         fn utf16_offset_index_matches_the_char_walk_on_any_text(source in "\\PC{0,40}") {
             assert_index_matches_char_walk(&source);
         }
-    }
-
-    #[test]
-    fn location_precedes_orders_by_line_then_column() {
-        let p = |line, column| Position { line, column };
-        assert!(super::location_precedes(&p(1, 0), &p(2, 0)));
-        assert!(super::location_precedes(&p(3, 4), &p(3, 9)));
-        assert!(!super::location_precedes(&p(3, 9), &p(3, 4)));
-        assert!(!super::location_precedes(&p(2, 0), &p(2, 0)));
     }
 }

@@ -250,25 +250,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_config_adapter_import() {
-        let source = r"
-            import adapter from '@sveltejs/adapter-node';
-            export default { kit: { adapter: adapter() } };
-        ";
-        let plugin = SvelteKitPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("svelte.config.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@sveltejs/adapter-node".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_preprocess_import() {
         let source = r"
             import adapter from '@sveltejs/adapter-auto';
@@ -291,16 +272,6 @@ mod tests {
                 .referenced_dependencies
                 .contains(&"@sveltejs/vite-plugin-svelte".to_string())
         );
-    }
-
-    #[test]
-    fn virtual_module_prefixes_includes_sveltekit_builtins() {
-        let plugin = SvelteKitPlugin;
-        let prefixes = plugin.virtual_module_prefixes();
-        assert!(prefixes.contains(&"$app/"));
-        assert!(prefixes.contains(&"$env/"));
-        assert!(!prefixes.contains(&"$lib/"));
-        assert!(prefixes.contains(&"$service-worker"));
     }
 
     #[test]

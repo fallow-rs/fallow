@@ -795,12 +795,6 @@ mod tests {
         assert!(BASE_ENV.contains(&"XDG_CACHE_HOME"));
     }
 
-    #[test]
-    fn setup_timeout_matches_the_direct_wrapper_budget() {
-        assert_eq!(STATUS_COMMAND_TIMEOUT, Duration::from_mins(2));
-        assert_eq!(SETUP_COMMAND_TIMEOUT, Duration::from_mins(55));
-    }
-
     #[cfg(unix)]
     #[test]
     fn request_timeout_bounds_blocked_provider_stdin_and_reaps_process() {

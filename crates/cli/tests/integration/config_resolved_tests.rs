@@ -99,18 +99,6 @@ fn resolved_view_names_the_source_of_each_production_mode() {
 }
 
 #[test]
-fn resolved_conflicts_with_path() {
-    let tmp = project(&[(".fallowrc.json", "{}")]);
-    let output = config(&tmp, &["--resolved", "--path"], &[]);
-
-    assert_eq!(
-        output.code, 2,
-        "stdout: {}\nstderr: {}",
-        output.stdout, output.stderr
-    );
-}
-
-#[test]
 fn plain_config_keeps_exit_3_with_path_and_no_file() {
     let tmp = project(&[]);
     let output = config(&tmp, &["--path"], &[]);

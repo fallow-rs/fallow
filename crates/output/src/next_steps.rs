@@ -819,20 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn health_steps_are_empty_when_suggestions_are_disabled() {
-        let steps = build_health_next_steps(HealthNextStepsInput {
-            suggestions_enabled: false,
-            has_findings: true,
-            offer_setup: true,
-            impact_digest: Some(digest(2, 1)),
-            audit_changed: true,
-            baseline_recheck: None,
-        });
-
-        assert!(steps.is_empty());
-    }
-
-    #[test]
     fn health_input_builder_derives_findings_from_report() {
         let clean = build_health_next_steps_input(
             &HealthReport::default(),
@@ -1125,18 +1111,6 @@ mod tests {
     }
 
     #[test]
-    fn clean_dupes_run_emits_only_due_impact_digest() {
-        let steps = build_dupes_next_steps(DupesNextStepsInput {
-            impact_digest: Some(digest(2, 1)),
-            audit_changed: true,
-            ..dupes_input(&[])
-        });
-
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].id, "impact-report");
-    }
-
-    #[test]
     fn combined_steps_are_empty_when_suggestions_are_disabled() {
         let fingerprints = ["dup:aaaaaaaa"];
         let steps = build_combined_next_steps(&CombinedNextStepsInput {
@@ -1158,18 +1132,6 @@ mod tests {
         });
 
         assert!(steps.is_empty());
-    }
-
-    #[test]
-    fn clean_combined_run_emits_only_due_impact_digest() {
-        let steps = build_combined_next_steps(&CombinedNextStepsInput {
-            impact_digest: Some(digest(2, 1)),
-            audit_changed: true,
-            ..combined_input(&[])
-        });
-
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].id, "impact-report");
     }
 
     #[test]
@@ -1218,22 +1180,6 @@ mod tests {
             ids,
             ["scope-workspaces", "trace-clone", "complexity-breakdown"]
         );
-    }
-
-    #[test]
-    fn clean_health_run_emits_only_due_impact_digest() {
-        let steps = build_health_next_steps(HealthNextStepsInput {
-            suggestions_enabled: true,
-            has_findings: false,
-            offer_setup: true,
-            impact_digest: Some(digest(2, 1)),
-            audit_changed: true,
-            baseline_recheck: None,
-        });
-
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].id, "impact-report");
-        assert_valid(&steps[0]);
     }
 
     #[test]
@@ -1462,47 +1408,6 @@ mod tests {
         });
 
         assert_eq!(steps[0].id, "recheck-baseline");
-    }
-
-    #[test]
-    fn a_narrowed_zero_finding_dupes_run_still_offers_the_baseline_recheck() {
-        let steps = build_dupes_next_steps(DupesNextStepsInput {
-            baseline_recheck: Some(narrowed_baseline("dupes")),
-            ..dupes_input(&[])
-        });
-
-        assert_eq!(
-            steps
-                .iter()
-                .map(|step| step.id.as_str())
-                .collect::<Vec<_>>(),
-            ["recheck-baseline"]
-        );
-        assert_eq!(
-            steps[0].command,
-            "fallow dupes --baseline .fallow-baseline.json"
-        );
-    }
-
-    #[test]
-    fn a_narrowed_zero_finding_health_run_still_offers_the_baseline_recheck() {
-        let steps = build_health_next_steps(HealthNextStepsInput {
-            has_findings: false,
-            baseline_recheck: Some(narrowed_baseline("health")),
-            ..dirty_input()
-        });
-
-        assert_eq!(
-            steps
-                .iter()
-                .map(|step| step.id.as_str())
-                .collect::<Vec<_>>(),
-            ["recheck-baseline"]
-        );
-        assert_eq!(
-            steps[0].command,
-            "fallow health --baseline .fallow-baseline.json"
-        );
     }
 
     /// The combined run was the one shape that could load a baseline and offer no

@@ -101,7 +101,7 @@ pub(super) fn error_envelope(
 }
 
 /// Build the `limits` JSON block echoed on every code-mode response.
-pub(super) fn code_mode_limits(timeout_ms: u64, max_output_bytes: usize) -> serde_json::Value {
+fn code_mode_limits(timeout_ms: u64, max_output_bytes: usize) -> serde_json::Value {
     json!({
         "timeout_ms": timeout_ms,
         "max_output_bytes": max_output_bytes,

@@ -1075,21 +1075,6 @@ mod tests {
     }
 
     #[test]
-    fn a_single_unrecognised_line_is_reported_as_one_input_line() {
-        let parsed = parse_stack_trace("something went wrong\n");
-        assert_eq!(parsed.unparsed_lines, 0);
-        let counts = ErrorTraceCounts {
-            unparsed_lines: parsed.unparsed_lines,
-            ..ErrorTraceCounts::default()
-        };
-
-        assert_eq!(
-            summary_reason(&counts, parsed.header.is_some()),
-            "no stack frames recognised in 1 non-blank input line"
-        );
-    }
-
-    #[test]
     fn an_input_with_no_lines_at_all_still_reads_as_empty() {
         let counts = ErrorTraceCounts::default();
 

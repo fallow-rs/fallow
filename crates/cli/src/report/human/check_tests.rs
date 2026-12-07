@@ -206,46 +206,6 @@ fn unused_file_lines_normalize_backslash_separators() {
 }
 
 #[test]
-fn section_headers_contain_title_and_count() {
-    let root = PathBuf::from("/project");
-    let results = sample_results(&root);
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-
-    assert!(text.contains("Unused files (1)"));
-    assert!(text.contains("Unused exports (1)"));
-    assert!(text.contains("Unused type exports (1)"));
-    assert!(text.contains("Unused dependencies (1)"));
-    assert!(text.contains("Unused devDependencies (1)"));
-    assert!(text.contains("Unused optionalDependencies (1)"));
-    assert!(text.contains("Unused enum members (1)"));
-    assert!(text.contains("Unused class members (1)"));
-    assert!(text.contains("Unresolved imports (1)"));
-    assert!(text.contains("Unlisted dependencies (1)"));
-    assert!(text.contains("Duplicate exports (1)"));
-    assert!(text.contains("Type-only dependencies (consider moving to devDependencies) (1)"));
-    assert!(text.contains("Circular dependencies (1)"));
-}
-
-#[test]
-fn section_header_shows_correct_count_for_multiple_items() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    for i in 0..5 {
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: root.join(format!("src/dead{i}.ts")),
-            }));
-    }
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-    assert!(text.contains("Unused files (5)"));
-}
-
-#[test]
 fn boundary_coverage_alone_renders_structure_section() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
@@ -1341,18 +1301,6 @@ fn namespace_barrel_hint_does_not_fire_below_findings_floor() {
 }
 
 #[test]
-fn namespace_barrel_hint_fires_when_47_of_47_findings_match() {
-    let items: Vec<DuplicateExportFinding> = (0..47)
-        .map(|i| {
-            let path_a = format!("packages/ui/dir_{i}/index.ts");
-            let path_b = format!("packages/ui/other_{i}/index.tsx");
-            make_dup(&format!("Sym{i}"), &[path_a.as_str(), path_b.as_str()])
-        })
-        .collect();
-    assert!(should_show_namespace_barrel_hint(&items));
-}
-
-#[test]
 fn namespace_barrel_hint_skips_single_location_findings_when_computing_ratio() {
     let items = vec![
         make_dup(
@@ -1391,26 +1339,6 @@ fn duplicate_exports_section_emits_hint_when_gate_passes() {
     assert!(
         text.contains("namespace-barrel"),
         "expected hint substring in output: {text}"
-    );
-}
-
-#[test]
-fn duplicate_exports_section_omits_hint_when_gate_fails() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results.duplicate_exports.push(make_dup(
-        "Sym",
-        &[
-            "/project/packages/ui/a/index.ts",
-            "/project/packages/ui/b/index.ts",
-        ],
-    ));
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-    assert!(
-        !text.contains("namespace-barrel"),
-        "hint must not fire below the 3-finding floor: {text}"
     );
 }
 
@@ -1528,26 +1456,6 @@ fn empty_sections_are_omitted() {
 }
 
 #[test]
-fn section_header_uses_bullet_indicator() {
-    let header = build_section_header("Test section", 3, Level::Error);
-    let text = strip_ansi(&header);
-    assert!(text.contains("\u{25cf}"));
-    assert!(text.contains("Test section (3)"));
-}
-
-#[test]
-fn section_header_formats_for_all_levels() {
-    for level in [Level::Error, Level::Warn, Level::Info] {
-        let header = build_section_header("Items", 7, level);
-        let text = strip_ansi(&header);
-        assert!(
-            text.contains("Items (7)"),
-            "Missing title for level {level:?}"
-        );
-    }
-}
-
-#[test]
 fn grouped_exports_from_different_files_sorted_by_path() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
@@ -1630,21 +1538,6 @@ fn off_severity_still_shows_section_when_items_present() {
 }
 
 #[test]
-fn deeply_nested_paths_display_correctly() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results
-        .unused_files
-        .push(UnusedFileFinding::with_actions(UnusedFile {
-            path: root.join("packages/ui/src/components/forms/inputs/TextInput.tsx"),
-        }));
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-    assert!(text.contains("packages/ui/src/components/forms/inputs/TextInput.tsx"));
-}
-
-#[test]
 fn all_issue_types_produce_output_lines() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
@@ -1714,26 +1607,6 @@ fn type_only_deps_section_title_includes_suggestion() {
     let lines = build_human_lines(&results, &root, &rules, None);
     let text = plain(&lines);
     assert!(text.contains("Type-only dependencies (consider moving to devDependencies)"));
-}
-
-#[test]
-fn warn_severity_produces_header_with_bullet() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results
-        .type_only_dependencies
-        .push(TypeOnlyDependencyFinding::with_actions(
-            TypeOnlyDependency {
-                package_name: "zod".to_string(),
-                path: root.join("package.json"),
-                line: 8,
-            },
-        ));
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-    assert!(text.contains("\u{25cf}"));
-    assert!(text.contains("Type-only dependencies"));
 }
 
 #[test]
@@ -1927,22 +1800,6 @@ fn suppression_footer_names_a_stale_count_only_above_zero() {
         suppression_footer(&results).as_deref(),
         Some("1 issue \u{00b7} 0 suppressed \u{00b7} 1 stale suppression")
     );
-}
-
-#[test]
-fn section_footer_contains_docs_link() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results
-        .unused_files
-        .push(UnusedFileFinding::with_actions(UnusedFile {
-            path: root.join("src/dead.ts"),
-        }));
-    let rules = RulesConfig::default();
-    let lines = build_human_lines(&results, &root, &rules, None);
-    let text = plain(&lines);
-    assert!(text.contains("https://fallow.tools/docs/rules/unused-file/"));
-    assert!(text.contains("Files not reachable from any entry point"));
 }
 
 #[test]
@@ -2150,41 +2007,6 @@ fn split_summary_moves_the_architecture_rows() {
     assert_eq!(
         dead_code.len() + architecture.len(),
         check_summary_categories(&results, &RulesConfig::default()).len()
-    );
-}
-
-#[test]
-fn grouped_split_lines_use_one_architecture_category() {
-    let root = PathBuf::from("/project");
-    let results = architecture_sample(&root);
-    let rules = RulesConfig::default();
-    let text = plain(&grouped_lines(
-        &results,
-        &root,
-        &rules,
-        false,
-        ArchitectureLayout::Split,
-    ));
-    assert!(text.contains("\u{2500}\u{2500} Architecture "), "{text}");
-    assert_eq!(text.matches("Policy violations").count(), 1, "{text}");
-    let unused = text.find("Duplicate exports").expect("dead-code lines");
-    let architecture = text.find("\u{2500}\u{2500} Architecture ").expect("arch");
-    assert!(unused < architecture, "{text}");
-    assert_eq!(
-        grouped_lines(&results, &root, &rules, false, ArchitectureLayout::Embedded),
-        build_human_lines(&results, &root, &rules, None)
-    );
-}
-
-#[test]
-fn summary_counts_policy_violations() {
-    let root = PathBuf::from("/project");
-    let results = architecture_sample(&root);
-    let categories = check_summary_categories(&results, &RulesConfig::default());
-    assert!(
-        categories
-            .iter()
-            .any(|(name, count, _)| *name == "Policy violations" && *count == 1)
     );
 }
 

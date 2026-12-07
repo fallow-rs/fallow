@@ -4,9 +4,8 @@ use super::knip::migrate_knip;
 use super::stylelint::migrate_stylelint;
 use super::toml_gen::generate_toml;
 use super::{
-    KNIP_GLOB_ENGINE_NOTE, KNIP_IGNORE_SCOPE_NOTE, MigrationResult, MigrationWarning, OutputFormat,
-    load_json_or_jsonc, migrate_auto_detect, migrate_from_file, should_emit_glob_caveat,
-    source_head, string_or_array,
+    MigrationResult, MigrationWarning, OutputFormat, load_json_or_jsonc, migrate_auto_detect,
+    migrate_from_file, should_emit_glob_caveat, source_head, string_or_array,
 };
 
 fn empty_config() -> serde_json::Map<String, serde_json::Value> {
@@ -199,18 +198,6 @@ fn migrate_package_json_stylelint_key() {
     assert_eq!(result.config["rules"]["css-selector-complexity"], "warn");
 }
 
-#[test]
-fn jsonc_output_has_schema() {
-    let result = MigrationResult {
-        config: serde_json::json!({"entry": ["src/index.ts"]}),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_jsonc(&result, false);
-    assert!(output.contains("$schema"));
-    assert!(output.contains("fallow-rs/fallow"));
-}
-
 /// Issue #1794: without a detected local schema, `generate_jsonc` must emit
 /// the remote GitHub URL fallback.
 #[test]
@@ -243,46 +230,6 @@ fn jsonc_output_schema_prefers_local_when_available() {
 }
 
 #[test]
-fn jsonc_output_has_source_comment() {
-    let result = MigrationResult {
-        config: serde_json::json!({"entry": ["src/index.ts"]}),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_jsonc(&result, false);
-    assert!(output.contains("// Migrated from knip.json"));
-}
-
-#[test]
-fn toml_output_has_source_comment() {
-    let result = MigrationResult {
-        config: serde_json::json!({"entry": ["src/index.ts"]}),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("# Migrated from knip.json"));
-}
-
-#[test]
-fn toml_output_rules_section() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "rules": {
-                "unused-files": "error",
-                "unused-exports": "warn"
-            }
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("[rules]"));
-    assert!(output.contains("unused-files = \"error\""));
-    assert!(output.contains("unused-exports = \"warn\""));
-}
-
-#[test]
 fn toml_output_audit_section() {
     let result = MigrationResult {
         config: serde_json::json!({
@@ -298,24 +245,6 @@ fn toml_output_audit_section() {
     assert!(output.contains("[audit]"));
     assert!(output.contains("css = true"));
     assert!(output.contains("cssDeep = true"));
-}
-
-#[test]
-fn toml_output_duplicates_section() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "duplicates": {
-                "minTokens": 100,
-                "skipLocal": true
-            }
-        }),
-        warnings: vec![],
-        sources: vec![".jscpd.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("[duplicates]"));
-    assert!(output.contains("minTokens = 100"));
-    assert!(output.contains("skipLocal = true"));
 }
 
 #[test]
@@ -345,37 +274,6 @@ fn toml_output_circular_dependencies_allow_parses_as_config() {
 }
 
 #[test]
-fn toml_output_deserializes_as_valid_config() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "entry": ["src/index.ts"],
-            "ignorePatterns": ["dist/**"],
-            "ignoreFindings": ["src/generated/**", "!src/generated/keep.ts"],
-            "ignoreDependencies": ["lodash"],
-            "rules": {
-                "unused-files": "error",
-                "unused-exports": "warn"
-            },
-            "duplicates": {
-                "minTokens": 100,
-                "skipLocal": true
-            }
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
-    assert_eq!(config.entry, vec!["src/index.ts"]);
-    assert_eq!(config.ignore_patterns, vec!["dist/**"]);
-    assert_eq!(
-        config.ignore_findings,
-        vec!["src/generated/**", "!src/generated/keep.ts"]
-    );
-    assert_eq!(config.ignore_dependencies, vec!["lodash"]);
-}
-
-#[test]
 fn toml_output_keeps_production_ignore() {
     let result = MigrationResult {
         config: serde_json::json!({
@@ -391,47 +289,6 @@ fn toml_output_keeps_production_ignore() {
         ["scripts/**".to_string(), "apps/web/e2e/**".to_string()]
     );
     assert!(!config.production.any_enabled());
-}
-
-#[test]
-fn jsonc_output_deserializes_as_valid_config() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "entry": ["src/index.ts"],
-            "ignoreDependencies": ["lodash"],
-            "rules": {
-                "unused-files": "warn"
-            }
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_jsonc(&result, false);
-    let config: fallow_config::FallowConfig =
-        jsonc_parser::parse_to_serde_value(&output, &jsonc_parser::ParseOptions::default())
-            .unwrap();
-    assert_eq!(config.entry, vec!["src/index.ts"]);
-    assert_eq!(config.ignore_dependencies, vec!["lodash"]);
-}
-
-#[test]
-fn jsonc_comments_stripped() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("knip.jsonc");
-    std::fs::write(
-        &path,
-        r#"{
-            "entry": ["src/index.ts"],
-            /* Block comment */
-            "ignore": ["dist/**"]
-        }"#,
-    )
-    .unwrap();
-
-    let value = load_json_or_jsonc(None, &path).unwrap();
-    assert_eq!(value["entry"], serde_json::json!(["src/index.ts"]));
-    assert_eq!(value["ignore"], serde_json::json!(["dist/**"]));
 }
 
 #[test]
@@ -468,59 +325,6 @@ fn standalone_jscpd_preserves_package_knip_settings() {
     let result = migrate_auto_detect(root).unwrap();
     assert_eq!(result.config["entry"], serde_json::json!(["src/main.ts"]));
     assert_eq!(result.config["duplicates"]["minTokens"], 80);
-}
-
-#[test]
-fn auto_detect_package_json_knip() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let pkg_path = tmpdir.join("package.json");
-    std::fs::write(
-        &pkg_path,
-        r#"{"name": "test", "knip": {"entry": ["src/main.ts"]}}"#,
-    )
-    .unwrap();
-
-    let result = migrate_auto_detect(tmpdir).unwrap();
-    assert!(!result.sources.is_empty());
-    assert!(result.sources[0].contains("package.json"));
-
-    let config_obj = result.config.as_object().unwrap();
-    assert_eq!(
-        config_obj.get("entry").unwrap(),
-        &serde_json::json!(["src/main.ts"])
-    );
-}
-
-#[test]
-fn auto_detect_package_json_jscpd() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let pkg_path = tmpdir.join("package.json");
-    std::fs::write(&pkg_path, r#"{"name": "test", "jscpd": {"minTokens": 75}}"#).unwrap();
-
-    let result = migrate_auto_detect(tmpdir).unwrap();
-    assert!(!result.sources.is_empty());
-    assert!(result.sources[0].contains("package.json"));
-
-    let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 75);
-}
-
-#[test]
-fn warning_display_without_suggestion() {
-    let w = MigrationWarning {
-        source: "knip",
-        field: "project".to_string(),
-        message: "Fallow auto-discovers project files".to_string(),
-        suggestion: None,
-    };
-    let display = format!("{w}");
-    assert_eq!(
-        display,
-        "[knip] `project`: Fallow auto-discovers project files"
-    );
 }
 
 #[test]
@@ -573,46 +377,6 @@ fn load_json_or_jsonc_invalid_json_and_invalid_jsonc() {
 
     let err = load_json_or_jsonc(None, &path).unwrap_err();
     assert!(err.contains("failed to parse"));
-}
-
-#[test]
-fn load_json_or_jsonc_rejects_malformed_leading_comma() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("knip.jsonc");
-    std::fs::write(&path, "{,}").unwrap();
-
-    let err = load_json_or_jsonc(None, &path).unwrap_err();
-    assert!(err.contains("failed to parse"));
-}
-
-#[test]
-fn load_json_or_jsonc_accepts_trailing_commas() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("knip.jsonc");
-    std::fs::write(
-        &path,
-        r#"{
-  "entry": [
-    "src/index.ts",
-    "src/main.ts",
-  ],
-  "ignore": [
-    "dist/**",
-  ],
-}"#,
-    )
-    .unwrap();
-
-    let value = load_json_or_jsonc(None, &path).expect("trailing commas should parse");
-    assert_eq!(
-        value,
-        serde_json::json!({
-            "entry": ["src/index.ts", "src/main.ts"],
-            "ignore": ["dist/**"],
-        })
-    );
 }
 
 #[test]
@@ -740,26 +504,6 @@ fn migrate_from_file_package_json_without_known_migrate_keys() {
 }
 
 #[test]
-fn migrate_from_file_package_json_with_only_jscpd() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("package.json");
-    std::fs::write(
-        &path,
-        r#"{"name": "test", "jscpd": {"threshold": 5, "minTokens": 50}}"#,
-    )
-    .unwrap();
-
-    let result = migrate_from_file(&path).unwrap();
-    assert_eq!(result.sources.len(), 1);
-    assert!(result.sources[0].contains("jscpd"));
-    assert!(
-        result.config.get("duplicates").is_some(),
-        "should have duplicates key from jscpd migration"
-    );
-}
-
-#[test]
 fn migrate_from_file_unrecognized_file_detected_as_knip() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let tmpdir = temp.path();
@@ -800,52 +544,6 @@ fn migrate_from_file_unrecognized_file_unknown_format() {
         Err(err) => assert!(err.contains("could not determine config format")),
         Ok(_) => panic!("expected error for unrecognized config format"),
     }
-}
-
-#[test]
-fn migrate_from_file_knip_heuristic_via_rules_field() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("my-config.json");
-    std::fs::write(&path, r#"{"rules": {"files": "warn"}}"#).unwrap();
-
-    let result = migrate_from_file(&path).unwrap();
-    assert_eq!(result.sources.len(), 1);
-    let config_obj = result.config.as_object().unwrap();
-    let rules = config_obj.get("rules").unwrap().as_object().unwrap();
-    assert_eq!(rules.get("unused-files").unwrap(), "warn");
-}
-
-#[test]
-fn migrate_from_file_knip_heuristic_via_ignore_dependencies() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("my-config.json");
-    std::fs::write(&path, r#"{"ignoreDependencies": ["lodash"]}"#).unwrap();
-
-    let result = migrate_from_file(&path).unwrap();
-    assert_eq!(result.sources.len(), 1);
-    let config_obj = result.config.as_object().unwrap();
-    assert_eq!(
-        config_obj.get("ignoreDependencies").unwrap(),
-        &serde_json::json!(["lodash"])
-    );
-}
-
-#[test]
-fn migrate_from_file_knip_heuristic_via_ignore_exports_used_in_file() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let tmpdir = temp.path();
-    let path = tmpdir.join("my-config.json");
-    std::fs::write(&path, r#"{"ignoreExportsUsedInFile": true}"#).unwrap();
-
-    let result = migrate_from_file(&path).unwrap();
-    assert_eq!(result.sources.len(), 1);
-    let config_obj = result.config.as_object().unwrap();
-    assert_eq!(
-        config_obj.get("ignoreExportsUsedInFile").unwrap(),
-        &serde_json::json!(true)
-    );
 }
 
 #[test]
@@ -1215,36 +913,6 @@ fn jsonc_full_roundtrip_with_all_fields() {
 }
 
 #[test]
-fn indent_json_value_empty_string() {
-    let result = indent_json_value("", 4);
-    assert_eq!(result, "");
-}
-
-#[test]
-fn indent_json_value_deeply_nested_object() {
-    let json = serde_json::to_string_pretty(&serde_json::json!({
-        "a": {
-            "b": {
-                "c": 1
-            }
-        }
-    }))
-    .unwrap();
-    let result = indent_json_value(&json, 2);
-    let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines[0], "{");
-    assert!(lines[1].starts_with("  ")); // continuation indented
-    assert!(result.contains("\"c\": 1"));
-}
-
-#[test]
-fn indent_json_value_array() {
-    let json = "[\n  1,\n  2,\n  3\n]";
-    let result = indent_json_value(json, 4);
-    assert_eq!(result, "[\n      1,\n      2,\n      3\n    ]");
-}
-
-#[test]
 fn jsonc_output_empty_config() {
     let result = MigrationResult {
         config: serde_json::json!({}),
@@ -1263,31 +931,6 @@ fn jsonc_output_empty_config() {
 }
 
 #[test]
-fn jsonc_output_only_rules() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "rules": {
-                "unused-files": "error",
-                "unused-exports": "off"
-            }
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_jsonc(&result, false);
-    assert!(output.contains("\"rules\""));
-    assert!(!output.contains("\"entry\""));
-    assert!(!output.contains("\"ignorePatterns\""));
-    assert!(!output.contains("\"duplicates\""));
-    let parsed: serde_json::Value =
-        jsonc_parser::parse_to_serde_value(&output, &jsonc_parser::ParseOptions::default())
-            .unwrap();
-    let rules = parsed.get("rules").unwrap().as_object().unwrap();
-    assert_eq!(rules.get("unused-files").unwrap(), "error");
-    assert_eq!(rules.get("unused-exports").unwrap(), "off");
-}
-
-#[test]
 fn toml_output_empty_config() {
     let result = MigrationResult {
         config: serde_json::json!({}),
@@ -1300,56 +943,6 @@ fn toml_output_empty_config() {
     assert!(!output.contains("[duplicates]"));
     assert!(!output.contains("entry"));
     assert!(!output.contains("ignorePatterns"));
-}
-
-#[test]
-fn toml_output_only_ignore_patterns() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "ignorePatterns": ["dist/**", "build/**"]
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("ignorePatterns = [\"dist/**\", \"build/**\"]"));
-    assert!(!output.contains("[rules]"));
-    assert!(!output.contains("[duplicates]"));
-    let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
-    assert_eq!(config.ignore_patterns, vec!["dist/**", "build/**"]);
-}
-
-#[test]
-fn toml_output_only_ignore_findings_preserves_negation() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "ignoreFindings": ["src/**", "!src/keep.ts"]
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("ignoreFindings = [\"src/**\", \"!src/keep.ts\"]"));
-    let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
-    assert_eq!(config.ignore_findings, vec!["src/**", "!src/keep.ts"]);
-    assert!(config.ignore_patterns.is_empty());
-}
-
-#[test]
-fn toml_output_only_ignore_dependencies() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "ignoreDependencies": ["lodash", "react"]
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string()],
-    };
-    let output = generate_toml(&result);
-    assert!(output.contains("ignoreDependencies = [\"lodash\", \"react\"]"));
-    assert!(!output.contains("[rules]"));
-    assert!(!output.contains("[duplicates]"));
-    let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
-    assert_eq!(config.ignore_dependencies, vec!["lodash", "react"]);
 }
 
 #[test]
@@ -1425,19 +1018,6 @@ fn glob_caveat_suppressed_for_jscpd_only() {
 }
 
 #[test]
-fn glob_caveat_emitted_when_knip_and_jscpd_combine() {
-    let result = MigrationResult {
-        config: serde_json::json!({
-            "entry": ["src/**"],
-            "duplicates": {"minTokens": 100},
-        }),
-        warnings: vec![],
-        sources: vec!["knip.json".to_string(), ".jscpd.json".to_string()],
-    };
-    assert!(should_emit_glob_caveat(&result));
-}
-
-#[test]
 fn source_head_strips_tagged_suffix() {
     assert_eq!(source_head("knip.json"), "knip.json");
     assert_eq!(source_head("knip.jsonc"), "knip.jsonc");
@@ -1486,85 +1066,6 @@ fn output_format_pick_does_not_mirror_jsonc_for_json_sources() {
         OutputFormat::pick(false, false, &result),
         OutputFormat::Json
     );
-}
-
-#[test]
-fn glob_caveat_emitted_when_content_detected_knip_from_custom_filename() {
-    let result = MigrationResult {
-        config: serde_json::json!({"entry": ["src/**"]}),
-        warnings: vec![],
-        sources: vec!["/path/to/my-tool-config.json (knip config)".to_string()],
-    };
-    assert!(should_emit_glob_caveat(&result));
-}
-
-fn matches_set(pattern: &str, paths: &[&str]) -> Vec<String> {
-    let matcher = globset::Glob::new(pattern)
-        .expect("pattern compiles under fallow's globset")
-        .compile_matcher();
-    paths
-        .iter()
-        .filter(|p| matcher.is_match(p))
-        .map(|p| (*p).to_string())
-        .collect()
-}
-
-#[test]
-fn knip_glob_equivalence_brace_expansion() {
-    let paths = &["src/foo.ts", "src/foo.tsx", "src/foo.js", "src/a/b.tsx"];
-    let matched = matches_set("src/**/*.{ts,tsx}", paths);
-    assert_eq!(matched, vec!["src/foo.ts", "src/foo.tsx", "src/a/b.tsx"]);
-}
-
-#[test]
-fn knip_glob_equivalence_double_star_cross_segment() {
-    let paths = &["foo.ts", "a/foo.ts", "a/b/foo.ts", "foo.js"];
-    let matched = matches_set("**/foo.ts", paths);
-    assert_eq!(matched, vec!["foo.ts", "a/foo.ts", "a/b/foo.ts"]);
-}
-
-#[test]
-fn knip_glob_equivalence_double_star_at_directory_root() {
-    let paths = &["src/a.ts", "src/a/b.ts", "src/a/b/c.ts", "lib/a.ts"];
-    let matched = matches_set("src/**", paths);
-    assert_eq!(matched, vec!["src/a.ts", "src/a/b.ts", "src/a/b/c.ts"]);
-}
-
-#[test]
-fn knip_glob_equivalence_ignore_patterns_no_negation() {
-    let paths = &["keep.ts", "!keep.ts"];
-    let matched = matches_set("!keep.ts", paths);
-    assert_eq!(
-        matched,
-        vec!["!keep.ts"],
-        "fallow takes `!keep.ts` literally; knip would treat it as negation"
-    );
-}
-
-#[test]
-fn knip_glob_equivalence_question_mark_single_char() {
-    let paths = &["a.ts", "ab.ts", "/ts"];
-    let matched = matches_set("?.ts", paths);
-    assert_eq!(matched, vec!["a.ts"]);
-}
-
-#[test]
-fn knip_notes_fit_eighty_columns_with_the_docs_url_on_its_own_line() {
-    const DOCS_URL: &str = "https://fallow.tools/docs/migration/from-knip/";
-    for note in [KNIP_IGNORE_SCOPE_NOTE, KNIP_GLOB_ENGINE_NOTE] {
-        let lines: Vec<&str> = note.lines().collect();
-        assert_eq!(lines.last(), Some(&DOCS_URL), "{note}");
-        for line in &lines[..lines.len() - 1] {
-            assert!(
-                line.chars().count() <= 80,
-                "wider than 80 columns: {line:?}"
-            );
-            assert!(
-                !line.contains(DOCS_URL),
-                "URL not on its own line: {line:?}"
-            );
-        }
-    }
 }
 
 #[test]

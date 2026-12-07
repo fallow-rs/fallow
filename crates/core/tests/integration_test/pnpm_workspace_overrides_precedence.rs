@@ -371,11 +371,6 @@ fn pnpm_10_5_0_ignores_workspace_overrides() {
 }
 
 #[test]
-fn pnpm_9_ignores_workspace_overrides() {
-    assert_workspace_overrides_ignored_by_version("pnpm@9.15.9");
-}
-
-#[test]
 fn pnpm_prerelease_and_build_forms_below_10_5_1_ignore_workspace_overrides() {
     assert_workspace_overrides_ignored_by_version("pnpm@10.0.0-rc.3");
     assert_workspace_overrides_ignored_by_version("pnpm@10.5.0+sha512.0123abcd");

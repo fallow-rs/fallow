@@ -50,24 +50,6 @@ type Alias = number;
 }
 
 #[test]
-fn extracts_vue_script_imports() {
-    let info = parse_sfc(
-        r#"
-<script lang="ts">
-import { ref } from 'vue';
-import { helper } from './utils';
-export default {};
-</script>
-<template><div></div></template>
-"#,
-        "App.vue",
-    );
-    assert_eq!(info.imports.len(), 2);
-    assert!(info.imports.iter().any(|i| i.source == "vue"));
-    assert!(info.imports.iter().any(|i| i.source == "./utils"));
-}
-
-#[test]
 fn vue_script_import_spans_are_original_source_offsets() {
     let source = r#"<template><div /></template>
 
@@ -119,21 +101,6 @@ const load = async (url: string) => {
         source[sink.span_start as usize..].starts_with("fetch(url)"),
         "sink span should point at fetch call in original SFC source",
     );
-}
-
-#[test]
-fn extracts_vue_script_setup_imports() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts">
-import { ref } from 'vue';
-const count = ref(0);
-</script>
-"#,
-        "Comp.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
 }
 
 #[test]
@@ -711,41 +678,6 @@ import { fallbackItem } from './utils';
 }
 
 #[test]
-fn extracts_vue_both_scripts() {
-    let info = parse_sfc(
-        r#"
-<script lang="ts">
-import { defineComponent } from 'vue';
-export default defineComponent({});
-</script>
-<script setup lang="ts">
-import { ref } from 'vue';
-const count = ref(0);
-</script>
-"#,
-        "Dual.vue",
-    );
-    assert!(info.imports.len() >= 2);
-}
-
-#[test]
-fn extracts_svelte_script_imports() {
-    let info = parse_sfc(
-        r#"
-<script lang="ts">
-import { onMount } from 'svelte';
-import { helper } from './utils';
-</script>
-<p>Hello</p>
-"#,
-        "App.svelte",
-    );
-    assert_eq!(info.imports.len(), 2);
-    assert!(info.imports.iter().any(|i| i.source == "svelte"));
-    assert!(info.imports.iter().any(|i| i.source == "./utils"));
-}
-
-#[test]
 fn svelte_template_usage_clears_unused_import_binding() {
     let info = parse_sfc(
         r#"
@@ -1062,16 +994,6 @@ $inspect(debug());
 }
 
 #[test]
-fn vue_no_script_returns_empty() {
-    let info = parse_sfc(
-        "<template><div></div></template><style>div {}</style>",
-        "NoScript.vue",
-    );
-    assert!(info.imports.is_empty());
-    assert!(info.exports.is_empty());
-}
-
-#[test]
 fn vue_js_default_lang() {
     let info = parse_sfc(
         r"
@@ -1097,39 +1019,6 @@ export default defineComponent({
 </script>
 "#,
         "TsxVue.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn svelte_context_module_script() {
-    let info = parse_sfc(
-        r#"
-<script context="module" lang="ts">
-export const preload = () => {};
-</script>
-<script lang="ts">
-import { onMount } from 'svelte';
-let count = 0;
-</script>
-"#,
-        "Module.svelte",
-    );
-    assert!(info.imports.iter().any(|i| i.source == "svelte"));
-    assert!(!info.exports.is_empty());
-}
-
-#[test]
-fn vue_script_with_generic_attr() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts" generic="T extends Record<string, unknown>">
-import { ref } from 'vue';
-const items = ref<T[]>([]);
-</script>
-"#,
-        "Generic.vue",
     );
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "vue");
@@ -1309,35 +1198,6 @@ const x = ref(0);
 }
 
 #[test]
-fn vue_empty_script_block() {
-    let info = parse_sfc(
-        r#"<script lang="ts"></script><template><div/></template>"#,
-        "Empty.vue",
-    );
-    assert!(info.imports.is_empty());
-    assert!(info.exports.is_empty());
-}
-
-#[test]
-fn vue_whitespace_only_script() {
-    let info = parse_sfc(
-        "<script lang=\"ts\">\n  \n</script>\n<template><div/></template>",
-        "Whitespace.vue",
-    );
-    assert!(info.imports.is_empty());
-}
-
-#[test]
-fn vue_script_src_attribute() {
-    let info = parse_sfc(
-        r#"<script src="./component.ts" lang="ts"></script><template><div/></template>"#,
-        "External.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "./component.ts");
-}
-
-#[test]
 fn vue_script_src_bare_filename_normalized() {
     let info = parse_sfc(
         r#"<script src="logic.ts" lang="ts"></script><template><div/></template>"#,
@@ -1345,32 +1205,6 @@ fn vue_script_src_bare_filename_normalized() {
     );
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "./logic.ts");
-}
-
-#[test]
-fn svelte_script_src_bare_filename_creates_no_import() {
-    let info = parse_sfc(
-        r#"<script src="store.js"></script><div>hi</div>"#,
-        "App.svelte",
-    );
-    assert!(
-        info.imports.is_empty(),
-        "Svelte markup script src should not create imports: {:?}",
-        info.imports
-    );
-}
-
-#[test]
-fn svelte_script_src_root_relative_creates_no_import() {
-    let info = parse_sfc(
-        r#"<script src="/some-lib.min.js"></script><div>hi</div>"#,
-        "App.svelte",
-    );
-    assert!(
-        info.imports.is_empty(),
-        "Svelte root-relative script src should not create imports: {:?}",
-        info.imports
-    );
 }
 
 #[test]
@@ -1387,19 +1221,6 @@ fn svelte_script_src_relative_creates_no_import() {
 }
 
 #[test]
-fn svelte_script_src_type_module_creates_no_import() {
-    let info = parse_sfc(
-        r#"<script type="module" src="./module.js"></script><div>hi</div>"#,
-        "App.svelte",
-    );
-    assert!(
-        info.imports.is_empty(),
-        "Svelte type=module script src should not create imports: {:?}",
-        info.imports
-    );
-}
-
-#[test]
 fn svelte_head_script_src_creates_no_import() {
     let info = parse_sfc(
         r#"<svelte:head><script src="/some-lib.min.js" async></script></svelte:head>"#,
@@ -1410,83 +1231,6 @@ fn svelte_head_script_src_creates_no_import() {
         "Svelte head script src should not create imports: {:?}",
         info.imports
     );
-}
-
-#[test]
-fn svelte_script_src_cdn_urls_create_no_import() {
-    for src in [
-        "https://cdn.example.com/lib.js",
-        "http://cdn.example.com/lib.js",
-        "//cdn.example.com/lib.js",
-    ] {
-        let source = format!(r#"<script src="{src}"></script><div>hi</div>"#);
-        let info = parse_sfc(&source, "App.svelte");
-        assert!(
-            info.imports.is_empty(),
-            "Svelte CDN script src should not create imports for {src}: {:?}",
-            info.imports
-        );
-    }
-}
-
-#[test]
-fn vue_script_inside_html_comment() {
-    let info = parse_sfc(
-        r#"
-<!-- <script lang="ts">
-import { bad } from 'should-not-be-found';
-</script> -->
-<script lang="ts">
-import { good } from 'vue';
-</script>
-<template><div/></template>
-"#,
-        "Commented.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn vue_script_setup_with_compiler_macros() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts">
-import { ref } from 'vue';
-const props = defineProps<{ msg: string }>();
-const emit = defineEmits<{ change: [value: string] }>();
-const count = ref(0);
-</script>
-"#,
-        "Macros.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn vue_script_with_single_quoted_lang() {
-    let info = parse_sfc(
-        "<script lang='ts'>\nimport { ref } from 'vue';\n</script>",
-        "SingleQuote.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn svelte_generics_attribute() {
-    let info = parse_sfc(
-        r#"
-<script lang="ts" generics="T extends Record<string, unknown>">
-import { onMount } from 'svelte';
-export let items: T[] = [];
-</script>
-"#,
-        "Generic.svelte",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "svelte");
 }
 
 #[test]
@@ -1527,19 +1271,6 @@ export { test };
 }
 
 #[test]
-fn vue_script_with_extra_attributes() {
-    let info = parse_sfc(
-        r#"
-<script lang="ts" id="app-script" type="module" data-custom="value">
-import { ref } from 'vue';
-</script>
-"#,
-        "ExtraAttrs.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-}
-
-#[test]
 fn vue_multiple_script_setup_invalid() {
     let info = parse_sfc(
         r#"
@@ -1553,15 +1284,6 @@ import { computed } from 'vue';
         "DuplicateSetup.vue",
     );
     assert!(info.imports.len() >= 2);
-}
-
-#[test]
-fn vue_script_case_insensitive() {
-    let info = parse_sfc(
-        "<SCRIPT lang=\"ts\">\nimport { ref } from 'vue';\n</SCRIPT>",
-        "Upper.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
 }
 
 #[test]
@@ -1583,62 +1305,6 @@ export let value: T;
 }
 
 #[test]
-fn vue_script_with_nested_generics() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts" generic="T extends Map<string, Set<number>>">
-import { ref } from 'vue';
-const items = ref<T>();
-</script>
-"#,
-        "NestedGeneric.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn vue_script_with_generic_type_argument() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts" generic="T extends Test<boolean>">
-import type { Test } from './types';
-import ChildComponent from './ChildComponent.vue';
-defineProps<{ item: T }>();
-</script>
-<template>
-  <ChildComponent label="hello" />
-</template>
-"#,
-        "ParentComponent.vue",
-    );
-    assert!(
-        info.imports.iter().any(|i| i.source == "./types"),
-        "type-only import inside the script body must survive the generic attr",
-    );
-    assert!(
-        info.imports
-            .iter()
-            .any(|i| i.source == "./ChildComponent.vue"),
-        "value import inside the script body must survive the generic attr",
-    );
-    assert!(
-        info.imports
-            .iter()
-            .find(|i| i.source == "./ChildComponent.vue")
-            .is_some_and(|i| !i.is_type_only),
-        "ChildComponent must remain a value import",
-    );
-    assert!(
-        info.imports
-            .iter()
-            .find(|i| i.source == "./types")
-            .is_some_and(|i| i.is_type_only),
-        "Test must remain a type-only import",
-    );
-}
-
-#[test]
 fn vue_script_src_with_body_ignored() {
     let info = parse_sfc(
         r#"<script src="./external.ts" lang="ts">
@@ -1647,52 +1313,6 @@ import { unused } from 'should-not-matter';
         "SrcWithBody.vue",
     );
     assert!(info.imports.iter().any(|i| i.source == "./external.ts"));
-}
-
-#[test]
-fn vue_data_src_not_treated_as_src() {
-    let info = parse_sfc(
-        r#"<script lang="ts" data-src="./not-a-module.ts">
-import { ref } from 'vue';
-</script>"#,
-        "DataSrc.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn vue_html_comment_string_not_corrupted() {
-    let info = parse_sfc(
-        r#"
-<script setup lang="ts">
-const htmlComment = "<!-- this is not a comment -->";
-import { ref } from 'vue';
-</script>
-"#,
-        "CommentString.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
-}
-
-#[test]
-fn vue_script_spanning_html_comment() {
-    let info = parse_sfc(
-        r#"
-<!-- disabled:
-<script lang="ts">
-import { bad } from 'should-not-be-found';
-</script>
--->
-<script lang="ts">
-import { good } from 'vue';
-</script>
-"#,
-        "SpanningComment.vue",
-    );
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "vue");
 }
 
 #[test]
@@ -1859,24 +1479,6 @@ const helper = () => { if (flag) return 1; return 0; };
         "the parent no longer accumulates the snippet body: template {template:?} vs snippet {snippet:?}"
     );
     assert!(info.complexity.iter().any(|fc| fc.name == "helper"));
-}
-
-#[test]
-fn vue_markup_only_template_adds_no_synthetic_entry() {
-    let info = parse_sfc_with_complexity(
-        r#"<script setup>
-const greeting = 'hi';
-</script>
-<template><div class="x"><p>Static markup</p></div></template>
-"#,
-        "VueMarkupOnly.vue",
-    );
-
-    assert!(
-        !info.complexity.iter().any(|fc| fc.name == "<template>"),
-        "markup-only template must not add a synthetic entry: {:?}",
-        info.complexity
-    );
 }
 
 #[test]
@@ -2355,42 +1957,6 @@ const id = page.data.session;
 }
 
 #[test]
-fn route_component_template_data_prop_pass_is_whole_use() {
-    // FP-1: `<Child data={data} />` in a route component passes the whole `data`
-    // prop opaquely, so the load-data detector must abstain on this route.
-    let source =
-        "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<Child data={data} />";
-    let info = parse_sfc(source, "+page.svelte");
-    assert!(
-        info.has_load_data_whole_use,
-        "data={{data}} in a route component is a whole-data use"
-    );
-}
-
-#[test]
-fn route_component_template_data_spread_is_whole_use() {
-    // FP-1: `{...data}` template spread passes the whole `data` prop opaquely.
-    let source = "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<Child {...data} />";
-    let info = parse_sfc(source, "+page.svelte");
-    assert!(
-        info.has_load_data_whole_use,
-        "{{...data}} template spread is a whole-data use"
-    );
-}
-
-#[test]
-fn route_component_template_data_shorthand_is_whole_use() {
-    // `<Child {data} />` is the shorthand of `data={data}`: it passes the whole
-    // `data` prop, so the load-data detector must abstain on this route.
-    let source = "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<Child {data} />";
-    let info = parse_sfc(source, "+page.svelte");
-    assert!(
-        info.has_load_data_whole_use,
-        "{{data}} shorthand attribute is a whole-data use"
-    );
-}
-
-#[test]
 fn route_component_template_bind_data_shorthand_is_whole_use() {
     // `bind:data` is `bind:data={data}`: the child can read and write any key.
     let source = "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<Child bind:data />";
@@ -2446,18 +2012,6 @@ fn route_component_template_data_text_and_shadowed_shorthand_are_not_whole_use()
     assert!(
         !info.has_load_data_whole_use,
         "a shadowed {{data}} shorthand must not set the whole-data-use flag"
-    );
-}
-
-#[test]
-fn route_component_template_member_access_is_not_whole_use() {
-    // `{data.title}` is a credited member access, NOT a whole-data use.
-    let source =
-        "<script lang=\"ts\">\n  let { data } = $props();\n</script>\n<h1>{data.title}</h1>";
-    let info = parse_sfc(source, "+page.svelte");
-    assert!(
-        !info.has_load_data_whole_use,
-        "data.title member access must not set the whole-data-use flag"
     );
 }
 

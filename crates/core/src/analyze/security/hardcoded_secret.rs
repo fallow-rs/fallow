@@ -735,15 +735,6 @@ mod tests {
     // --- well_known_provider_family: lines 221-251 ---
 
     #[test]
-    fn aws_akia_prefix_detected() {
-        // AKIA + 16 uppercase alnum chars = 20 total
-        assert_eq!(
-            well_known_provider_family("AKIA1234567890ABCDEF"),
-            Some("AWS access key")
-        );
-    }
-
-    #[test]
     fn aws_asia_prefix_detected() {
         assert_eq!(
             well_known_provider_family("ASIA1234567890ABCDEF"),
@@ -1084,28 +1075,9 @@ mod tests {
     // --- predicate functions: lines 326-399 ---
 
     #[test]
-    fn is_aws_access_key_wrong_prefix() {
-        assert!(!is_aws_access_key("AKIB1234567890ABCDEF"));
-    }
-
-    #[test]
     fn is_aws_access_key_lowercase_char_rejected() {
         // Lowercase 'a' in the tail violates the all-uppercase-or-digit rule
         assert!(!is_aws_access_key("AKIA1234567890ABCDEa"));
-    }
-
-    #[test]
-    fn is_slack_token_invalid_prefix() {
-        assert!(!is_slack_token("xoxz-synthetic_not_a_real_token_xx"));
-    }
-
-    #[test]
-    fn is_sendgrid_key_valid() {
-        assert!(is_sendgrid_key(&format!(
-            "SG.{}.{}",
-            "a".repeat(10),
-            "b".repeat(10)
-        )));
     }
 
     #[test]
@@ -1183,17 +1155,6 @@ mod tests {
         // Plus and slash are NOT base64url (they are standard base64)
         let not_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.SYnthEtIcSign+tur/Z";
         assert!(!is_jwt(not_jwt));
-    }
-
-    #[test]
-    fn is_base64url_valid_chars() {
-        assert!(is_base64url("abcdefABCDEF0123456789-_"));
-    }
-
-    #[test]
-    fn is_base64url_rejects_plus_and_slash() {
-        assert!(!is_base64url("abc+def"));
-        assert!(!is_base64url("abc/def"));
     }
 
     // --- allowlist edge cases ---

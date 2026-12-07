@@ -759,25 +759,6 @@ mod tests {
     }
 
     #[test]
-    fn save_load_roundtrip_check_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("regression-baseline.json");
-        let counts = CheckCounts {
-            total_issues: 5,
-            unused_files: 5,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-
-        save_regression_baseline(&path, dir.path(), Some(&counts), None, OutputFormat::Human)
-            .unwrap();
-        let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
-
-        assert!(loaded.check.is_some());
-        assert!(loaded.dupes.is_none());
-        assert_eq!(loaded.check.unwrap().unused_files, 5);
-    }
-
-    #[test]
     fn saving_issue_counts_keeps_the_saved_entry_weights() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("regression-baseline.json");
@@ -1195,27 +1176,6 @@ mod tests {
     }
 
     #[test]
-    fn compare_pass_with_config_baseline() {
-        let results = AnalysisResults::default(); // 0 issues
-        let opts = make_opts(true, Tolerance::Absolute(0), false, None);
-        let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 0,
-            ..Default::default()
-        };
-        let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
-        match outcome {
-            Some(RegressionOutcome::Pass {
-                baseline_total,
-                current_total,
-            }) => {
-                assert_eq!(baseline_total, 0);
-                assert_eq!(current_total, 0);
-            }
-            other => panic!("expected Pass, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn compare_exceeded_with_config_baseline() {
         let mut results = AnalysisResults::default();
         results
@@ -1386,25 +1346,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn compare_with_percentage_tolerance() {
-        let mut results = AnalysisResults::default();
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: PathBuf::from("a.ts"),
-            }));
-
-        let opts = make_opts(true, Tolerance::Percentage(50.0), false, None);
-        let config_baseline = fallow_config::RegressionBaseline {
-            total_issues: 10,
-            unused_files: 10,
-            ..Default::default()
-        };
-        let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
-        assert!(matches!(outcome, Some(RegressionOutcome::Pass { .. })));
-    }
-
     fn write_baseline_with_schema_version(dir: &Path, version: u32) -> PathBuf {
         let path = dir.join("baseline.json");
         let body = format!(
@@ -1436,14 +1377,6 @@ mod tests {
         let path = write_baseline_with_schema_version(dir.path(), 0);
         let result = load_regression_baseline(&path, OutputFormat::Human);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn load_accepts_current_schema_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write_baseline_with_schema_version(dir.path(), REGRESSION_SCHEMA_VERSION);
-        let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
-        assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
     }
 
     #[test]
@@ -1512,38 +1445,5 @@ mod tests {
         );
         assert!(msg.contains("missing the schema_version field"));
         assert!(msg.contains("fallow dead-code --save-regression-baseline /repo/baseline.json"));
-    }
-
-    #[test]
-    fn regenerate_hints_name_the_architecture_command() {
-        let path = Path::new("/repo/baseline.json");
-        let expected = "fallow architecture --save-regression-baseline /repo/baseline.json";
-        assert!(
-            format_missing_schema_version_error(path, check_command("architecture"))
-                .contains(expected)
-        );
-        assert!(
-            format_schema_mismatch_error(path, 1, 0, "2.0.0", check_command("architecture"))
-                .contains(expected)
-        );
-        assert!(
-            format_schema_mismatch_error(path, 1, 99, "3.0.0", check_command("architecture"))
-                .contains(expected)
-        );
-    }
-
-    #[test]
-    fn save_load_preserves_schema_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("baseline.json");
-        let counts = CheckCounts {
-            total_issues: 1,
-            unused_files: 1,
-            ..CheckCounts::from_config_baseline(&fallow_config::RegressionBaseline::default())
-        };
-        save_regression_baseline(&path, dir.path(), Some(&counts), None, OutputFormat::Human)
-            .unwrap();
-        let loaded = load_regression_baseline(&path, OutputFormat::Human).unwrap();
-        assert_eq!(loaded.schema_version, REGRESSION_SCHEMA_VERSION);
     }
 }

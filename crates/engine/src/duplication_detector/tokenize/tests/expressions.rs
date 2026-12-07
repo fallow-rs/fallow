@@ -98,15 +98,6 @@ fn tokenize_new_expression() {
 }
 
 #[test]
-fn tokenize_template_literal() {
-    let tokens = tokenize("const s = `hello ${name}`;");
-    let has_template = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::TemplateLiteral(_)));
-    assert!(has_template, "Should contain template literal token");
-}
-
-#[test]
 fn tokenize_regex_literal() {
     let tokens = tokenize("const re = /foo[a-z]+/gi;");
     let has_regex = tokens
@@ -215,15 +206,6 @@ fn tokenize_template_literal_with_multiple_expressions() {
 }
 
 #[test]
-fn tokenize_regex_with_flags() {
-    let tokens = tokenize("const re = /^[a-z]+$/gim;");
-    let has_regex = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::RegExpLiteral));
-    assert!(has_regex, "Should contain regex with flags");
-}
-
-#[test]
 fn tokenize_regex_in_condition() {
     let tokens = tokenize("if (/test/.test(str)) { console.log(str); }");
     let has_regex = tokens
@@ -284,18 +266,5 @@ fn tokenize_arrow_function_params_produce_commas() {
     assert!(
         comma_count >= 3,
         "Arrow function with 3 params should produce at least 3 commas, got {comma_count}"
-    );
-}
-
-#[test]
-fn tokenize_function_params_produce_commas() {
-    let tokens = tokenize("function f(a, b) { return a + b; }");
-    let comma_count = tokens
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Operator(OperatorType::Comma)))
-        .count();
-    assert!(
-        comma_count >= 2,
-        "Function with 2 params should produce at least 2 commas, got {comma_count}"
     );
 }

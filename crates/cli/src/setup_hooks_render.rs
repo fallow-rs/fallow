@@ -12,7 +12,7 @@ pub const FALLOW_GATE_SCRIPT: &str = include_str!("setup_hooks/fallow-gate.sh");
 /// Marker substituted at install time by [`rendered_gate_script`]. Follows the
 /// autotools `@@NAME@@` convention: grep-friendly, bash-safe, unambiguously
 /// "already rendered" when read in an installed script.
-pub(super) const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSION@@";
+const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSION@@";
 
 /// Render the gate script with install-time substitutions applied. Stamps the
 /// fallow version that invoked `setup-hooks` into a header comment for

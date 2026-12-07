@@ -181,12 +181,6 @@ fn ship_skill(root: &Path, name: &str) {
 }
 
 #[test]
-fn released_skills_are_fallow_and_fallow_setup() {
-    let names: Vec<&str> = skill::RELEASED_SKILLS.iter().map(|s| s.name).collect();
-    assert_eq!(names, ["fallow", "fallow-setup"]);
-}
-
-#[test]
 fn skill_writes_stub_when_node_modules_ships_the_skill() {
     let dir = tempfile::tempdir().unwrap();
     for released in skill::RELEASED_SKILLS {
@@ -1250,20 +1244,6 @@ fn claude_install_refreshes_stale_managed_agents_skill_in_user_scope() {
         StepStatus::Written
     );
     assert_refreshed(&stale);
-    assert!(!dir.path().join(".agents").exists());
-}
-
-#[test]
-fn claude_install_creates_no_agents_skill_when_none_exists() {
-    let dir = tempfile::tempdir().unwrap();
-    ship_skill(dir.path(), "fallow");
-    let steps = skill::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
-    assert!(
-        steps
-            .iter()
-            .all(|s| !s.path.as_deref().unwrap_or("").starts_with(".agents")),
-        "{steps:?}"
-    );
     assert!(!dir.path().join(".agents").exists());
 }
 

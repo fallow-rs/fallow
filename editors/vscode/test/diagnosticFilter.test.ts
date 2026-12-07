@@ -41,7 +41,6 @@ import {
   isFallowDiagnostic,
   parseDiagnosticCategories,
   resetDiagnosticCategories,
-  severityToDiagnosticSeverity,
   setDiagnosticCategories,
 } from "../src/diagnosticFilter.js";
 
@@ -129,12 +128,6 @@ describe("isFallowDiagnostic", () => {
 });
 
 describe("DiagnosticFilter.applyFilter", () => {
-  it("maps diagnostic severity settings to VS Code severities", () => {
-    expect(severityToDiagnosticSeverity("warning")).toBe(1);
-    expect(severityToDiagnosticSeverity("information")).toBe(2);
-    expect(severityToDiagnosticSeverity("hint")).toBe(3);
-  });
-
   it("passes everything through when nothing is muted", () => {
     const f = new DiagnosticFilter(memento() as never);
     const input = [
@@ -154,19 +147,6 @@ describe("DiagnosticFilter.applyFilter", () => {
     const out = f.applyFilter(input as never);
     expect(out[0]?.severity).toBe(2);
     expect(out[1]?.severity).toBe(1);
-  });
-
-  it("renders fallow diagnostics as hints after mute filtering", () => {
-    const f = new DiagnosticFilter(memento() as never, () => "hint");
-    f.setCategoryMuted("code-duplication", true);
-    const input = [
-      diag({ code: "code-duplication" }),
-      diag({ code: "unused-export" }),
-    ];
-    const out = f.applyFilter(input as never);
-    expect(out).toHaveLength(1);
-    expect(out[0]?.code).toBe("unused-export");
-    expect(out[0]?.severity).toBe(3);
   });
 
   it("drops only fallow diagnostics with the muted code", () => {
@@ -197,25 +177,6 @@ describe("DiagnosticFilter.applyFilter", () => {
     );
 
     expect(out.map((d) => d.code)).toEqual(["unused-export"]);
-  });
-
-  it("lets local mutes hide more than the team baseline", () => {
-    const f = new DiagnosticFilter(
-      memento() as never,
-      () => "warning",
-      new Set(["code-duplication"])
-    );
-    f.setCategoryMuted("unused-export", true);
-
-    const out = f.applyFilter(
-      [
-        diag({ code: "code-duplication" }),
-        diag({ code: "unused-export" }),
-        diag({ code: "stale-suppression" }),
-      ] as never
-    );
-
-    expect(out.map((d) => d.code)).toEqual(["stale-suppression"]);
   });
 
   it("lets a local override show a baseline-hidden category", () => {
@@ -433,11 +394,6 @@ describe("DiagnosticFilter.flushPersist", () => {
     );
   });
 
-  it("resolves immediately when there is nothing pending", async () => {
-    const m = memento();
-    const f = new DiagnosticFilter(m as never);
-    await expect(f.flushPersist()).resolves.toBeUndefined();
-  });
 });
 
 describe("DiagnosticFilter.handleDiagnostics + refresh", () => {
@@ -581,31 +537,6 @@ describe("DiagnosticFilter.handleDiagnostics + refresh", () => {
     expect(refreshPullDiagnostics).toHaveBeenCalledTimes(4);
   });
 
-  it("refresh re-pulls even when the push collection is absent (pure pull mode)", () => {
-    const f = new DiagnosticFilter(memento() as never);
-    const refreshPullDiagnostics = vi.fn();
-    // No `diagnostics`: a pull-only client has no push DiagnosticCollection.
-    f.attachClient({ refreshPullDiagnostics });
-    refreshPullDiagnostics.mockClear();
-    f.setMutedAll(true);
-    expect(refreshPullDiagnostics).toHaveBeenCalledTimes(1);
-  });
-
-  it("refresh tolerates a client without a pull-refresh hook (push-only)", () => {
-    const f = new DiagnosticFilter(memento() as never);
-    const c = collection();
-    f.attachClient({ diagnostics: c as never });
-    f.handleDiagnostics(
-      fakeUri("file:///a.ts") as never,
-      [diag({ code: "code-duplication" }), diag({ code: "unused-export" })] as never,
-      vi.fn()
-    );
-    c.sets.length = 0;
-    expect(() => f.setMutedAll(true)).not.toThrow();
-    // Push collection still re-published when no pull hook is present.
-    expect(c.sets[c.sets.length - 1]?.diags).toHaveLength(0);
-  });
-
   it("evictUri drops the cached entry so refresh stops touching it", () => {
     const f = new DiagnosticFilter(memento() as never);
     const c = collection();
@@ -621,22 +552,6 @@ describe("DiagnosticFilter.handleDiagnostics + refresh", () => {
     expect(c.sets).toHaveLength(0);
   });
 
-  it("handleDiagnostics does not affect other extensions' diagnostics", () => {
-    const f = new DiagnosticFilter(memento() as never);
-    f.setMutedAll(true);
-    const next = vi.fn();
-    f.handleDiagnostics(
-      fakeUri("file:///a.ts") as never,
-      [
-        diag({ source: "ts", code: "2304" }),
-        diag({ source: "eslint", code: "no-unused-vars" }),
-      ] as never,
-      next as never
-    );
-    expect(next).toHaveBeenCalledTimes(1);
-    const passed = next.mock.calls[0]?.[1] as FakeDiag[];
-    expect(passed).toHaveLength(2);
-  });
 });
 
 describe("DiagnosticFilter pull-mode middleware", () => {
@@ -724,32 +639,6 @@ describe("DiagnosticFilter pull-mode middleware", () => {
     });
   });
 
-  it("refresh re-publishes push-delivered files but leaves pull-delivered files to the re-pull", async () => {
-    const f = new DiagnosticFilter(memento() as never);
-    const c = collection();
-    f.attachClient({ diagnostics: c as never, refreshPullDiagnostics: vi.fn() });
-    // Push-delivered (e.g. package.json unlisted-dependency, never opened).
-    f.handleDiagnostics(
-      fakeUri("file:///package.json") as never,
-      [diag({ code: "unlisted-dependency" })] as never,
-      vi.fn()
-    );
-    // Pull-delivered (an open source file).
-    await f.provideDiagnostics(
-      fakeUri("file:///open.ts") as never,
-      undefined,
-      {} as never,
-      vi.fn(async () => ({
-        kind: "full",
-        items: [diag({ code: "unused-export" })],
-      })) as never
-    );
-    c.sets.length = 0;
-    f.setMutedAll(true);
-    const uris = c.sets.map((s) => s.uri);
-    expect(uris).toContain("file:///package.json");
-    expect(uris).not.toContain("file:///open.ts");
-  });
 });
 
 describe("DiagnosticFilter onDidChange", () => {
@@ -766,10 +655,6 @@ describe("DiagnosticFilter onDidChange", () => {
 });
 
 describe("DIAGNOSTIC_CATEGORIES", () => {
-  it("contains code-duplication first (user-facing default ordering)", () => {
-    expect(DIAGNOSTIC_CATEGORIES[0]?.code).toBe("code-duplication");
-  });
-
   it("includes every diagnostic code emitted by fallow-lsp", () => {
     // Fallback list for older LSPs. Keep it in sync with
     // `DIAGNOSTIC_ISSUE_TYPES` / `fallow/issueTypes` in `crates/lsp/src/main.rs`

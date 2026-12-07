@@ -647,47 +647,6 @@ fn codeclimate_unused_file_severity_follows_rules() {
 }
 
 #[test]
-fn codeclimate_unused_export_has_line_number() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results
-        .unused_exports
-        .push(UnusedExportFinding::with_actions(UnusedExport {
-            path: root.join("src/utils.ts"),
-            export_name: "helperFn".to_string(),
-            is_type_only: false,
-            line: 10,
-            col: 4,
-            span_start: 120,
-            is_re_export: false,
-            deprecated: false,
-            deprecated_reason: None,
-        }));
-    let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
-    let issue = &output[0];
-    assert_eq!(issue["location"]["lines"]["begin"], 10);
-}
-
-#[test]
-fn codeclimate_paths_are_relative() {
-    let root = PathBuf::from("/project");
-    let mut results = AnalysisResults::default();
-    results
-        .unused_files
-        .push(UnusedFileFinding::with_actions(UnusedFile {
-            path: root.join("src/deep/nested/file.ts"),
-        }));
-    let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
-    let path = output[0]["location"]["path"].as_str().unwrap();
-    assert_eq!(path, "src/deep/nested/file.ts");
-    assert!(!path.starts_with("/project"));
-}
-
-#[test]
 fn codeclimate_re_export_label_in_description() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();

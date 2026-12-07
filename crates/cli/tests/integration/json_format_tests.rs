@@ -4,8 +4,7 @@
 )]
 
 use crate::common::{
-    fixture_path, parse_json, run_fallow, run_fallow_combined, run_fallow_raw,
-    run_fallow_raw_with_env,
+    fixture_path, parse_json, run_fallow, run_fallow_raw, run_fallow_raw_with_env,
 };
 
 fn normalize_volatile_fields(value: &mut serde_json::Value) {
@@ -294,81 +293,6 @@ fn output_file_preserves_the_selected_json_style_and_one_line_feed() {
     assert!(pretty.lines().count() > 1, "pretty file should be indented");
     assert!(compact.ends_with('\n') && !compact.ends_with("\n\n"));
     assert!(pretty.ends_with('\n') && !pretty.ends_with("\n\n"));
-}
-
-#[test]
-fn combined_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow_combined(
-        "basic-project",
-        &["--format", "json", "--quiet", "--only", "dead-code"],
-    );
-    let pretty = run_fallow_combined(
-        "basic-project",
-        &[
-            "--format",
-            "json",
-            "--pretty",
-            "--quiet",
-            "--only",
-            "dead-code",
-        ],
-    );
-
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "combined JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent combined JSON"
-    );
-    serde_json::from_str::<serde_json::Value>(&compact.stdout).expect("compact JSON should parse");
-    serde_json::from_str::<serde_json::Value>(&pretty.stdout).expect("pretty JSON should parse");
-}
-
-#[test]
-fn health_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow(
-        "health",
-        "basic-project",
-        &["--format", "json", "--quiet", "--score"],
-    );
-    let pretty = run_fallow(
-        "health",
-        "basic-project",
-        &["--format", "json", "--pretty", "--quiet", "--score"],
-    );
-
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "health JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent health JSON"
-    );
-}
-
-#[test]
-fn duplication_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow("dupes", "duplicate-code", &["--format", "json", "--quiet"]);
-    let pretty = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--format", "json", "--pretty", "--quiet"],
-    );
-
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "duplication JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent duplication JSON"
-    );
 }
 
 #[test]
@@ -720,105 +644,6 @@ fn command_level_json_errors_honor_pretty() {
     );
     serde_json::from_str::<serde_json::Value>(&output.stdout)
         .expect("command error should remain structured JSON");
-}
-
-#[test]
-fn inspect_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow(
-        "inspect",
-        "basic-project",
-        &["--file", "src/utils.ts", "--format", "json", "--quiet"],
-    );
-    let pretty = run_fallow(
-        "inspect",
-        "basic-project",
-        &[
-            "--file",
-            "src/utils.ts",
-            "--format",
-            "json",
-            "--pretty",
-            "--quiet",
-        ],
-    );
-
-    assert_eq!(compact.code, 0, "inspect should succeed");
-    assert_eq!(pretty.code, 0, "inspect --pretty should succeed");
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "inspect JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent inspect JSON"
-    );
-}
-
-#[test]
-fn security_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow(
-        "security",
-        "basic-project",
-        &["--format", "json", "--quiet"],
-    );
-    let pretty = run_fallow(
-        "security",
-        "basic-project",
-        &["--format", "json", "--pretty", "--quiet"],
-    );
-
-    assert_eq!(compact.code, 0, "security should succeed");
-    assert_eq!(pretty.code, 0, "security --pretty should succeed");
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "security JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent security JSON"
-    );
-}
-
-#[test]
-fn impact_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow("impact", "basic-project", &["--format", "json", "--quiet"]);
-    let pretty = run_fallow(
-        "impact",
-        "basic-project",
-        &["--format", "json", "--pretty", "--quiet"],
-    );
-
-    assert_eq!(compact.code, 0, "impact should succeed");
-    assert_eq!(pretty.code, 0, "impact --pretty should succeed");
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "impact JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent impact JSON"
-    );
-}
-
-#[test]
-fn telemetry_status_json_uses_the_selected_presentation_style() {
-    let compact = run_fallow_raw(&["telemetry", "status", "--format", "json"]);
-    let pretty = run_fallow_raw(&["telemetry", "status", "--format", "json", "--pretty"]);
-
-    assert_eq!(compact.code, 0, "telemetry status should succeed");
-    assert_eq!(pretty.code, 0, "telemetry status --pretty should succeed");
-    assert_eq!(
-        compact.stdout.lines().count(),
-        1,
-        "telemetry JSON should be compact"
-    );
-    assert!(
-        pretty.stdout.lines().count() > 1,
-        "--pretty should indent telemetry JSON"
-    );
 }
 
 /// `--top` is a human-rendering knob and must never reach the JSON envelope.

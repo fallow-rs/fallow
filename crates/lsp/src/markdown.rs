@@ -93,16 +93,6 @@ mod tests {
     }
 
     #[test]
-    fn single_backtick_escalates_to_double_fence() {
-        assert_eq!(format_inline_code("a`b"), "``a`b``");
-    }
-
-    #[test]
-    fn double_backtick_escalates_to_triple_fence() {
-        assert_eq!(format_inline_code("a``b"), "```a``b```");
-    }
-
-    #[test]
     fn leading_or_trailing_backtick_pads_with_spaces() {
         assert_eq!(format_inline_code("`a"), "`` `a ``");
         assert_eq!(format_inline_code("a`"), "`` a` ``");

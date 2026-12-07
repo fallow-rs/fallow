@@ -139,11 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn a_container_quota_of_four_cpus_gives_four_workers() {
-        assert_eq!(workers_for(4, Some(16 * GIB)), 4);
-    }
-
-    #[test]
     fn memory_caps_the_worker_count() {
         assert_eq!(workers_for(4, Some(16 * GIB)), 4);
         assert_eq!(workers_for(2, Some(8 * GIB)), 2);

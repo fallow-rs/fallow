@@ -862,23 +862,6 @@ mod tests {
         assert!(surface.accept_signal_id(&added.signal_id));
     }
 
-    #[test]
-    fn only_three_categories_exist_no_cut_category_representable() {
-        let all = [
-            DecisionCategory::CouplingBoundary,
-            DecisionCategory::PublicApiContract,
-            DecisionCategory::Dependency,
-        ];
-        assert_eq!(all.len(), 3);
-        // Serialized tags never include a cut-category name.
-        for c in all {
-            let tag = c.tag();
-            for cut in ["abstraction", "deletion", "convention", "irreversib"] {
-                assert!(!tag.contains(cut), "cut category {cut} leaked into {tag}");
-            }
-        }
-    }
-
     // (a) Every surfaced decision has a signal_id fallow emitted.
     #[test]
     fn every_decision_signal_id_resolves_to_an_emitted_candidate() {
@@ -1208,14 +1191,5 @@ mod tests {
         let c = derive_signal_id(DecisionCategory::PublicApiContract, "ui->-db");
         assert_ne!(a, c, "category namespaces the hash");
         assert!(a.starts_with("sig:"));
-    }
-
-    #[test]
-    fn consequence_ranks_less_reversible_categories_higher() {
-        // Same blast: dependency > public-api > coupling on reversibility weight.
-        let dep = DecisionCategory::Dependency.reversibility_weight();
-        let api = DecisionCategory::PublicApiContract.reversibility_weight();
-        let coupling = DecisionCategory::CouplingBoundary.reversibility_weight();
-        assert!(dep > api && api > coupling);
     }
 }

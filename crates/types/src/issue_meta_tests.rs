@@ -130,17 +130,6 @@ fn sarif_rule_descriptions_cover_result_metadata() {
 }
 
 #[test]
-fn result_meta_codes_have_issue_metadata() {
-    for meta in ISSUE_RESULT_META {
-        assert!(
-            issue_meta_by_code(meta.code).is_some(),
-            "result metadata code {} has no issue metadata row",
-            meta.code
-        );
-    }
-}
-
-#[test]
 fn result_meta_codes_have_docs_anchors() {
     for meta in ISSUE_RESULT_META {
         let issue = issue_meta_by_code(meta.code)

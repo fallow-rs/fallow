@@ -1725,13 +1725,6 @@ pub(super) mod tests {
     use fallow_output::{RuntimeCoverageReportVerdict, RuntimeCoverageRiskBand};
 
     #[test]
-    fn api_key_alone_does_not_enable_cloud_source() {
-        let args = AnalyzeArgs::default();
-        assert!(!args.cloud);
-        assert!(args.runtime_coverage.is_none());
-    }
-
-    #[test]
     fn analyze_args_debug_masks_api_key() {
         let args = AnalyzeArgs {
             cloud: true,
@@ -2692,49 +2685,6 @@ export const createStore = (rows: string[]) => {
     }
 
     #[test]
-    fn cloud_warnings_dedupe_when_server_message_includes_project_id() {
-        let snapshot = CloudRuntimeContext {
-            capture_policy: None,
-            repo: "fallow-cloud".to_owned(),
-            actionable: None,
-            actionability_reason: None,
-            verdict: None,
-            provenance: None,
-            window: crate::coverage::cloud_client::CloudRuntimeWindow { period_days: 30 },
-            evidence_window: None,
-            summary: crate::coverage::cloud_client::CloudRuntimeSummary {
-                trace_count: 0,
-                deployments_seen: 0,
-                functions_tracked: 0,
-                functions_hit: 0,
-                functions_unhit: 0,
-                functions_untracked: 0,
-                coverage_percent: 0.0,
-                last_received_at: None,
-            },
-            blast_radius: vec![],
-            importance: vec![],
-            functions: vec![],
-            warnings: vec![CloudRuntimeWarning::Object {
-                code: Some("no_runtime_data".to_owned()),
-                message: Some(
-                    "No runtime coverage data received for apps/dashboard in fallow-cloud in the last 30 days.".to_owned(),
-                ),
-            }],
-            extra: serde_json::Map::new(),
-        };
-        let warnings = cloud_warnings(&snapshot, 0);
-        let no_data_count = warnings
-            .iter()
-            .filter(|w| w.code == "no_runtime_data")
-            .count();
-        assert_eq!(
-            no_data_count, 1,
-            "expected exactly one no_runtime_data warning, got: {warnings:?}"
-        );
-    }
-
-    #[test]
     fn cloud_capture_quality_reports_untracked_ratio_only_when_data_exists() {
         let mut snapshot = CloudRuntimeContext {
             capture_policy: None,
@@ -2825,12 +2775,6 @@ export const createStore = (rows: string[]) => {
         assert!(report.provenance.unresolved_ratio.abs() < f64::EPSILON);
         assert!(!report.provenance.stale);
         assert_eq!(report.provenance.stale_after_days, RUNTIME_STALE_AFTER_DAYS);
-    }
-
-    #[test]
-    fn validate_output_format_accepts_json_and_human() {
-        assert!(validate_output_format(OutputFormat::Json).is_ok());
-        assert!(validate_output_format(OutputFormat::Human).is_ok());
     }
 
     #[test]

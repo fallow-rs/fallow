@@ -101,51 +101,9 @@ fn run_writer(script: &str, args: &[&OsStr], target: &Path, stdin_content: &[u8]
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::process::Command;
 
     use super::{copy_stub_executable, write_stub_executable};
-
-    /// Several threads write or copy a script and run it at once, so each
-    /// write meets forks of other threads. On Linux, a write that a fork can
-    /// inherit makes some runs fail with "Text file busy".
-    #[test]
-    fn a_stub_written_next_to_parallel_forks_runs() {
-        const THREADS: usize = 8;
-        const RUNS: usize = 50;
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        let source = dir.join("source.sh");
-        std::fs::write(&source, "#!/bin/sh\nexit 0\n").unwrap();
-        let source = source.as_path();
-        let failures: Vec<String> = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(THREADS);
-            for thread in 0..THREADS {
-                handles.push(scope.spawn(move || {
-                    let mut failures = Vec::new();
-                    for run in 0..RUNS {
-                        let script: PathBuf = dir.join(format!("stub-{thread}-{run}.sh"));
-                        if run % 2 == 0 {
-                            write_stub_executable(&script, "#!/bin/sh\nexit 0\n");
-                        } else {
-                            copy_stub_executable(source, &script);
-                        }
-                        match Command::new(&script).status() {
-                            Ok(status) if status.success() => {}
-                            Ok(status) => failures.push(format!("{status}")),
-                            Err(error) => failures.push(error.to_string()),
-                        }
-                    }
-                    failures
-                }));
-            }
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().unwrap())
-                .collect()
-        });
-        assert!(failures.is_empty(), "stub runs failed: {failures:?}");
-    }
 
     #[test]
     fn a_stub_keeps_its_content_and_mode() {

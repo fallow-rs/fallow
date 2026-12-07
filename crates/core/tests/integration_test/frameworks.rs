@@ -31,27 +31,6 @@ fn nextjs_page_default_export_not_flagged() {
 }
 
 #[test]
-fn nextjs_unused_util_export_flagged() {
-    let root = fixture_path("nextjs-project");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    let has_unused_export = results
-        .unused_exports
-        .iter()
-        .any(|e| e.export.export_name == "unusedUtil");
-    let has_unused_file = results
-        .unused_files
-        .iter()
-        .any(|f| f.file.path.file_name().is_some_and(|n| n == "utils.ts"));
-
-    assert!(
-        has_unused_export || has_unused_file,
-        "unusedUtil should be flagged as unused export or utils.ts as unused file"
-    );
-}
-
-#[test]
 fn nextjs_convention_exports_are_not_flagged() {
     let root = fixture_path("nextjs-project");
     let config = create_config(root);

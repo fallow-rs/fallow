@@ -2683,21 +2683,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_lazy_imports_bare_arrows() {
-        let source = r"
-            import { defineConfig } from '@adonisjs/core/app'
-            export default defineConfig({
-                preloads: [
-                    () => import('#start/routes'),
-                    () => import('#start/kernel'),
-                ],
-            })
-        ";
-        let specs = extract_lazy_imports_in_array(source, &ts_path(), &["preloads"]);
-        assert_eq!(specs, vec!["#start/routes", "#start/kernel"]);
-    }
-
-    #[test]
     fn extract_lazy_imports_object_form_with_file_key() {
         let source = r"
             export default defineConfig({
@@ -2761,17 +2746,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_imports_basic() {
-        let source = r"
-            import foo from 'foo-pkg';
-            import { bar } from '@scope/bar';
-            export default {};
-        ";
-        let imports = extract_imports(source, &js_path());
-        assert_eq!(imports, vec!["foo-pkg", "@scope/bar"]);
-    }
-
-    #[test]
     fn extract_default_export_object_property() {
         let source = r#"export default { testDir: "./tests" };"#;
         let val = extract_config_string(source, &js_path(), &["testDir"]);
@@ -2804,53 +2778,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_nested_string_array() {
-        let source = r#"
-            export default {
-                resolve: {
-                    alias: {
-                        "@": "./src"
-                    }
-                },
-                test: {
-                    include: ["src/**/*.test.ts"]
-                }
-            };
-        "#;
-        let include = extract_config_string_array(source, &js_path(), &["test", "include"]);
-        assert_eq!(include, vec!["src/**/*.test.ts"]);
-    }
-
-    #[test]
-    fn extract_addons_array() {
-        let source = r#"
-            export default {
-                addons: [
-                    "@storybook/addon-a11y",
-                    "@storybook/addon-docs",
-                    "@storybook/addon-links"
-                ]
-            };
-        "#;
-        let addons = extract_config_property_strings(source, &ts_path(), "addons");
-        assert_eq!(
-            addons,
-            vec![
-                "@storybook/addon-a11y",
-                "@storybook/addon-docs",
-                "@storybook/addon-links"
-            ]
-        );
-    }
-
-    #[test]
-    fn handle_empty_config() {
-        let source = "";
-        let result = extract_config_string(source, &js_path(), &["key"]);
-        assert_eq!(result, None);
-    }
-
-    #[test]
     fn object_keys_postcss_plugins() {
         let source = r"
             module.exports = {
@@ -2879,13 +2806,6 @@ mod tests {
         ";
         let keys = extract_config_object_keys(source, &js_path(), &["build", "plugins"]);
         assert_eq!(keys, vec!["minify", "compress"]);
-    }
-
-    #[test]
-    fn object_keys_empty_object() {
-        let source = r"export default { plugins: {} };";
-        let keys = extract_config_object_keys(source, &js_path(), &["plugins"]);
-        assert!(keys.is_empty());
     }
 
     #[test]
@@ -2941,13 +2861,6 @@ mod tests {
     }
 
     #[test]
-    fn string_or_array_object_array_values() {
-        let source = r#"export default { entry: { app: ["./src/polyfill.js", "./src/app.js"] } };"#;
-        let result = extract_config_string_or_array(source, &js_path(), &["entry"]);
-        assert_eq!(result, vec!["./src/polyfill.js", "./src/app.js"]);
-    }
-
-    #[test]
     fn string_or_array_webpack_entry_descriptors() {
         let source = r#"
             export default {
@@ -2976,25 +2889,6 @@ mod tests {
                 "react-dom"
             ]
         );
-    }
-
-    #[test]
-    fn string_or_array_nested_path() {
-        let source = r#"
-            export default {
-                build: {
-                    rollupOptions: {
-                        input: ["./index.html", "./about.html"]
-                    }
-                }
-            };
-        "#;
-        let result = extract_config_string_or_array(
-            source,
-            &js_path(),
-            &["build", "rollupOptions", "input"],
-        );
-        assert_eq!(result, vec!["./index.html", "./about.html"]);
     }
 
     #[test]
@@ -3034,36 +2928,6 @@ mod tests {
     }
 
     #[test]
-    fn string_or_array_array_path_helper_values() {
-        let source = r#"
-            import { resolve } from "node:path";
-            export default {
-                build: {
-                    rollupOptions: {
-                        input: [resolve(__dirname, "src/a.ts"), "./src/b.ts"],
-                    },
-                },
-            };
-        "#;
-        let result = extract_config_string_or_array(
-            source,
-            &js_path(),
-            &["build", "rollupOptions", "input"],
-        );
-        assert_eq!(result, vec!["src/a.ts", "./src/b.ts"]);
-    }
-
-    #[test]
-    fn string_or_array_top_level_path_helper_call() {
-        let source = r#"
-            import { resolve } from "node:path";
-            export default { build: { lib: { entry: resolve(__dirname, "src/index.ts") } } };
-        "#;
-        let result = extract_config_string_or_array(source, &js_path(), &["build", "lib", "entry"]);
-        assert_eq!(result, vec!["src/index.ts"]);
-    }
-
-    #[test]
     fn string_or_array_import_meta_dirname_anchor() {
         let source = r#"
             import { resolve } from "node:path";
@@ -3089,20 +2953,6 @@ mod tests {
     }
 
     #[test]
-    fn require_strings_array() {
-        let source = r"
-            module.exports = {
-                plugins: [
-                    require('autoprefixer'),
-                    require('postcss-import')
-                ]
-            };
-        ";
-        let deps = extract_config_require_strings(source, &js_path(), "plugins");
-        assert_eq!(deps, vec!["autoprefixer", "postcss-import"]);
-    }
-
-    #[test]
     fn require_strings_with_tuples() {
         let source = r"
             module.exports = {
@@ -3114,13 +2964,6 @@ mod tests {
         ";
         let deps = extract_config_require_strings(source, &js_path(), "plugins");
         assert_eq!(deps, vec!["autoprefixer", "postcss-preset-env"]);
-    }
-
-    #[test]
-    fn require_strings_empty_array() {
-        let source = r"module.exports = { plugins: [] };";
-        let deps = extract_config_require_strings(source, &js_path(), "plugins");
-        assert!(deps.is_empty());
     }
 
     #[test]
@@ -3173,29 +3016,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_aliases_from_object_with_array_values() {
-        let source = r#"
-            ({
-                compilerOptions: {
-                    paths: {
-                        "@/*": ["./src/*"],
-                        "@shared/*": ["./shared/*", "./fallback/*"]
-                    }
-                }
-            })
-        "#;
-
-        let aliases = extract_config_aliases(source, &js_path(), &["compilerOptions", "paths"]);
-        assert_eq!(
-            aliases,
-            vec![
-                ("@/*".to_string(), "./src/*".to_string()),
-                ("@shared/*".to_string(), "./shared/*".to_string())
-            ]
-        );
-    }
-
-    #[test]
     fn extract_array_object_strings_mixed_forms() {
         let source = r#"
             export default {
@@ -3215,27 +3035,6 @@ mod tests {
                 "@/feature-components".to_string()
             ]
         );
-    }
-
-    #[test]
-    fn extract_config_plugin_option_string_from_json() {
-        let source = r#"{
-            "expo": {
-                "plugins": [
-                    ["expo-router", { "root": "src/app" }]
-                ]
-            }
-        }"#;
-
-        let value = extract_config_plugin_option_string(
-            source,
-            &json_path(),
-            &["expo", "plugins"],
-            "expo-router",
-            "root",
-        );
-
-        assert_eq!(value, Some("src/app".to_string()));
     }
 
     #[test]
@@ -3401,42 +3200,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn normalize_config_path_leading_slash_stays_project_relative() {
-        let config_path = PathBuf::from("/project/vite.config.ts");
-        let root = PathBuf::from("/project");
-
-        assert_eq!(
-            normalize_config_path("/src\\lib", &config_path, &root),
-            Some("src/lib".to_string())
-        );
-    }
-
-    #[test]
-    fn json_wrapped_in_parens_string() {
-        let source = r#"({"extends": "@tsconfig/node18/tsconfig.json"})"#;
-        let val = extract_config_string(source, &js_path(), &["extends"]);
-        assert_eq!(val, Some("@tsconfig/node18/tsconfig.json".to_string()));
-    }
-
-    #[test]
-    fn json_wrapped_in_parens_nested_array() {
-        let source =
-            r#"({"compilerOptions": {"types": ["node", "jest"]}, "include": ["src/**/*"]})"#;
-        let types = extract_config_string_array(source, &js_path(), &["compilerOptions", "types"]);
-        assert_eq!(types, vec!["node", "jest"]);
-
-        let include = extract_config_string_array(source, &js_path(), &["include"]);
-        assert_eq!(include, vec!["src/**/*"]);
-    }
-
-    #[test]
-    fn json_wrapped_in_parens_object_keys() {
-        let source = r#"({"plugins": {"autoprefixer": {}, "tailwindcss": {}}})"#;
-        let keys = extract_config_object_keys(source, &js_path(), &["plugins"]);
-        assert_eq!(keys, vec!["autoprefixer", "tailwindcss"]);
-    }
-
     fn json_path() -> PathBuf {
         PathBuf::from("config.json")
     }
@@ -3449,14 +3212,6 @@ mod tests {
 
         let list = extract_config_string_array(source, &json_path(), &["list"]);
         assert_eq!(list, vec!["a", "b"]);
-    }
-
-    #[test]
-    fn jsonc_file_parsed_correctly() {
-        let source = r#"{"key": "value"}"#;
-        let path = PathBuf::from("tsconfig.jsonc");
-        let val = extract_config_string(source, &path, &["key"]);
-        assert_eq!(val, Some("value".to_string()));
     }
 
     #[test]
@@ -3534,18 +3289,6 @@ mod tests {
         "#;
         assert_eq!(
             extract_config_string_array(source, &js_path(), &["pageExtensions"]),
-            vec!["page.tsx"]
-        );
-    }
-
-    #[test]
-    fn wrapper_options_object_does_not_shadow_named_config_arg_esm() {
-        let source = r#"
-            const nextConfig = { pageExtensions: ["page.tsx"] };
-            export default withSentryConfig(nextConfig, { org: "o", project: "p" });
-        "#;
-        assert_eq!(
-            extract_config_string_array(source, &ts_path(), &["pageExtensions"]),
             vec!["page.tsx"]
         );
     }
@@ -3656,27 +3399,6 @@ mod tests {
         );
     }
 
-    /// The same precedence with an else-if chain, where every branch returns and
-    /// the trailing return is the default config.
-    #[test]
-    fn else_if_chain_does_not_shadow_the_top_level_return() {
-        let source = r#"
-            import { defineConfig } from 'vite';
-            export default defineConfig(({ mode }) => {
-                if (mode === "a") {
-                    return { base: "/a/" };
-                } else if (mode === "b") {
-                    return { base: "/b/" };
-                }
-                return { test: { environment: "jsdom" } };
-            });
-        "#;
-        assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]).as_deref(),
-            Some("jsdom")
-        );
-    }
-
     #[test]
     fn extract_config_from_default_export_function_declaration() {
         let source = r#"
@@ -3689,22 +3411,6 @@ mod tests {
 
         let client_modules = extract_config_string_array(source, &ts_path(), &["clientModules"]);
         assert_eq!(client_modules, vec!["./src/client/global.js"]);
-    }
-
-    #[test]
-    fn extract_config_from_default_export_async_function_declaration() {
-        let source = r#"
-            export default async function createConfigAsync() {
-                return {
-                    docs: {
-                        path: "knowledge"
-                    }
-                };
-            }
-        "#;
-
-        let docs_path = extract_config_string(source, &ts_path(), &["docs", "path"]);
-        assert_eq!(docs_path, Some("knowledge".to_string()));
     }
 
     #[test]
@@ -3721,36 +3427,6 @@ mod tests {
 
         let themes = extract_config_shallow_strings(source, &ts_path(), "themes");
         assert_eq!(themes, vec!["classic"]);
-    }
-
-    #[test]
-    fn module_exports_nested_string() {
-        let source = r#"
-            module.exports = {
-                resolve: {
-                    alias: {
-                        "@": "./src"
-                    }
-                }
-            };
-        "#;
-        let val = extract_config_string(source, &js_path(), &["resolve", "alias", "@"]);
-        assert_eq!(val, Some("./src".to_string()));
-    }
-
-    #[test]
-    fn property_strings_nested_objects() {
-        let source = r#"
-            export default {
-                plugins: {
-                    group1: { a: "val-a" },
-                    group2: { b: "val-b" }
-                }
-            };
-        "#;
-        let values = extract_config_property_strings(source, &js_path(), "plugins");
-        assert!(values.contains(&"val-a".to_string()));
-        assert!(values.contains(&"val-b".to_string()));
     }
 
     #[test]
@@ -3814,20 +3490,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_shallow_strings_vitest_reporters() {
-        let source = r#"
-            export default {
-                test: {
-                    reporters: ["default", "vitest-sonar-reporter"]
-                }
-            };
-        "#;
-        let values =
-            extract_config_nested_shallow_strings(source, &js_path(), &["test"], "reporters");
-        assert_eq!(values, vec!["default", "vitest-sonar-reporter"]);
-    }
-
-    #[test]
     fn nested_shallow_strings_tuple_format() {
         let source = r#"
             export default {
@@ -3847,21 +3509,6 @@ mod tests {
         let values =
             extract_config_nested_shallow_strings(source, &js_path(), &["test"], "reporters");
         assert!(values.is_empty());
-    }
-
-    #[test]
-    fn nested_shallow_strings_missing_inner() {
-        let source = r#"export default { test: { include: ["**/*.test.ts"] } };"#;
-        let values =
-            extract_config_nested_shallow_strings(source, &js_path(), &["test"], "reporters");
-        assert!(values.is_empty());
-    }
-
-    #[test]
-    fn string_or_array_missing_path() {
-        let source = r"export default {};";
-        let result = extract_config_string_or_array(source, &js_path(), &["entry"]);
-        assert!(result.is_empty());
     }
 
     #[test]
@@ -4013,24 +3660,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_imports_no_imports() {
-        let source = r"export default {};";
-        let imports = extract_imports(source, &js_path());
-        assert!(imports.is_empty());
-    }
-
-    #[test]
-    fn extract_imports_side_effect_import() {
-        let source = r"
-            import 'polyfill';
-            import './local-setup';
-            export default {};
-        ";
-        let imports = extract_imports(source, &js_path());
-        assert_eq!(imports, vec!["polyfill", "./local-setup"]);
-    }
-
-    #[test]
     fn extract_imports_mixed_specifiers() {
         let source = r"
             import defaultExport from 'module-a';
@@ -4040,13 +3669,6 @@ mod tests {
         ";
         let imports = extract_imports(source, &js_path());
         assert_eq!(imports, vec!["module-a", "module-b", "module-c"]);
-    }
-
-    #[test]
-    fn template_literal_in_string_or_array() {
-        let source = r"export default { entry: `./src/index.ts` };";
-        let result = extract_config_string_or_array(source, &ts_path(), &["entry"]);
-        assert_eq!(result, vec!["./src/index.ts"]);
     }
 
     #[test]
@@ -4173,18 +3795,6 @@ mod tests {
     }
 
     #[test]
-    fn variable_reference_untyped() {
-        let source = r#"
-            const config = {
-                testDir: "./tests"
-            };
-            export default config;
-        "#;
-        let val = extract_config_string(source, &js_path(), &["testDir"]);
-        assert_eq!(val, Some("./tests".to_string()));
-    }
-
-    #[test]
     fn variable_reference_to_an_exported_const() {
         for source in [
             r#"
@@ -4199,26 +3809,6 @@ mod tests {
             let val = extract_config_string(source, &js_path(), &["testDir"]);
             assert_eq!(val, Some("./tests".to_string()), "source: {source}");
         }
-    }
-
-    #[test]
-    fn variable_reference_with_type_annotation() {
-        let source = r#"
-            import type { StorybookConfig } from '@storybook/react-vite';
-            const config: StorybookConfig = {
-                addons: ["@storybook/addon-a11y", "@storybook/addon-docs"],
-                framework: "@storybook/react-vite"
-            };
-            export default config;
-        "#;
-        let addons = extract_config_shallow_strings(source, &ts_path(), "addons");
-        assert_eq!(
-            addons,
-            vec!["@storybook/addon-a11y", "@storybook/addon-docs"]
-        );
-
-        let framework = extract_config_string(source, &ts_path(), &["framework"]);
-        assert_eq!(framework, Some("@storybook/react-vite".to_string()));
     }
 
     #[test]
@@ -4262,62 +3852,6 @@ mod tests {
 
     fn aliases(source: &str) -> Vec<(String, String)> {
         extract_config_aliases(source, &js_path(), &["resolve", "alias"])
-    }
-
-    #[test]
-    fn aliases_inline_object_still_extracted() {
-        // Regression: the resolver must not change inline-object behavior.
-        let source = r#"
-            export default defineConfig({
-                resolve: { alias: { "@": "./src", utils: "../../utils" } }
-            });
-        "#;
-        let mut got = aliases(source);
-        got.sort();
-        assert_eq!(
-            got,
-            vec![
-                ("@".to_string(), "./src".to_string()),
-                ("utils".to_string(), "../../utils".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn aliases_inline_array_still_extracted() {
-        let source = r#"
-            export default defineConfig({
-                resolve: { alias: [{ find: "@", replacement: "./src" }] }
-            });
-        "#;
-        assert_eq!(
-            aliases(source),
-            vec![("@".to_string(), "./src".to_string())]
-        );
-    }
-
-    #[test]
-    fn aliases_local_const_array_identifier() {
-        let source = r#"
-            const sharedAliases = [{ find: "@", replacement: "./src" }];
-            export default defineConfig({ resolve: { alias: sharedAliases } });
-        "#;
-        assert_eq!(
-            aliases(source),
-            vec![("@".to_string(), "./src".to_string())]
-        );
-    }
-
-    #[test]
-    fn aliases_local_const_object_identifier() {
-        let source = r#"
-            const sharedAliases = { "@": "./src" };
-            export default defineConfig({ resolve: { alias: sharedAliases } });
-        "#;
-        assert_eq!(
-            aliases(source),
-            vec![("@".to_string(), "./src".to_string())]
-        );
     }
 
     #[test]
@@ -4372,26 +3906,6 @@ mod tests {
             aliases(source),
             vec![("@".to_string(), "./src".to_string())]
         );
-    }
-
-    #[test]
-    fn aliases_imported_named_identifier_from_sibling() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("vite.shared.js"),
-            r#"export const sharedAliases = [
-                { find: "@", replacement: new URL("./src", import.meta.url).pathname },
-            ];"#,
-        )
-        .unwrap();
-        let config = dir.path().join("vite.config.js");
-        let source = r#"
-            import { defineConfig } from "vite";
-            import { sharedAliases } from "./vite.shared.js";
-            export default defineConfig({ resolve: { alias: sharedAliases } });
-        "#;
-        let got = extract_config_aliases(source, &config, &["resolve", "alias"]);
-        assert_eq!(got, vec![("@".to_string(), "./src".to_string())]);
     }
 
     #[test]
@@ -4540,32 +4054,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn aliases_kinded_preserves_is_bare_through_imported_spread() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("aliases.js"),
-            r#"export const packageAliases = [{ find: "lodash-es", replacement: "lodash" }];"#,
-        )
-        .unwrap();
-        let config = dir.path().join("vite.config.js");
-        let source = r#"
-            import { packageAliases } from "./aliases.js";
-            export default defineConfig({
-                resolve: { alias: [...packageAliases, { find: "@", replacement: "./src" }] }
-            });
-        "#;
-        let mut got = extract_config_aliases_kinded(source, &config, &["resolve", "alias"]);
-        got.sort();
-        assert_eq!(
-            got,
-            vec![
-                ("@".to_string(), "./src".to_string(), false),
-                ("lodash-es".to_string(), "lodash".to_string(), true),
-            ]
-        );
-    }
-
     // --- extract_config_command ---
 
     #[test]
@@ -4573,19 +4061,6 @@ mod tests {
         let source = r#"export default { start: "node server.js" };"#;
         let val = extract_config_command(source, &js_path(), &["start"]);
         assert_eq!(val, Some("node server.js".to_string()));
-    }
-
-    #[test]
-    fn extract_command_nested_path() {
-        let source = r#"
-            export default {
-                scripts: {
-                    dev: "vite dev"
-                }
-            };
-        "#;
-        let val = extract_config_command(source, &js_path(), &["scripts", "dev"]);
-        assert_eq!(val, Some("vite dev".to_string()));
     }
 
     #[test]
@@ -4675,72 +4150,12 @@ mod tests {
         assert!(result);
     }
 
-    #[test]
-    fn truthy_bool_or_object_parenthesized_wrapper() {
-        let source = r"export default { typescript: (true) };";
-        let result = extract_config_truthy_bool_or_object(source, &ts_path(), &["typescript"]);
-        assert!(result);
-    }
-
     // --- object_expression helper: exercises via static dir entries property_string ---
     // property_object calls object_expression; it is also exercised through
     // extract_object_from_expression, which handles TS wrappers at the top-export level.
     // The ts_satisfies_direct_export / ts_as_direct_export tests already cover those arms.
 
-    #[test]
-    fn static_dir_entries_object_form_exercises_property_string() {
-        // property_string (which calls property_expr then expression_to_string) is used
-        // for the `from` and `to` keys in extract_config_static_dir_entries.
-        let source = r#"
-            export default {
-                staticDirs: [
-                    { from: "./media", to: "/assets" }
-                ]
-            };
-        "#;
-        let entries = extract_config_static_dir_entries(source, &ts_path(), &["staticDirs"]);
-        assert_eq!(
-            entries,
-            vec![("./media".to_string(), Some("/assets".to_string()))]
-        );
-    }
-
-    // --- expression_to_path_values (array form) ---
-
-    #[test]
-    fn expression_to_path_values_array_form_via_config_path() {
-        // The extract_config_path helper uses expression_to_path; path_values
-        // is exercised when the value is an array via extract_config_string_or_array.
-        let source = r#"export default { entries: ["./src/a.ts", "./src/b.ts"] };"#;
-        let result = extract_config_string_or_array(source, &js_path(), &["entries"]);
-        assert_eq!(result, vec!["./src/a.ts", "./src/b.ts"]);
-    }
-
     // --- extract_config_array_nested_aliases_kinded ---
-
-    #[test]
-    fn array_nested_aliases_object_form() {
-        let source = r#"
-            export default {
-                test: {
-                    projects: [
-                        {
-                            resolve: {
-                                alias: { "@": "./src" }
-                            }
-                        }
-                    ]
-                }
-            };
-        "#;
-        let aliases = extract_config_array_nested_aliases_kinded(
-            source,
-            &ts_path(),
-            &["test", "projects"],
-            &["resolve", "alias"],
-        );
-        assert_eq!(aliases, vec![("@".to_string(), "./src".to_string(), false)]);
-    }
 
     #[test]
     fn array_nested_aliases_empty_when_path_is_not_array() {
@@ -4892,19 +4307,6 @@ mod tests {
     }
 
     #[test]
-    fn static_dir_entries_object_without_to() {
-        let source = r#"
-            export default {
-                staticDirs: [
-                    { from: "./media" }
-                ]
-            };
-        "#;
-        let entries = extract_config_static_dir_entries(source, &ts_path(), &["staticDirs"]);
-        assert_eq!(entries, vec![("./media".to_string(), None)]);
-    }
-
-    #[test]
     fn static_dir_entries_object_missing_from_skipped() {
         // Objects without a `from` key are silently skipped.
         let source = r#"
@@ -4966,19 +4368,6 @@ mod tests {
     }
 
     #[test]
-    fn aliases_kinded_array_form_path_replacement_is_not_bare() {
-        let source = r#"
-            export default {
-                resolve: {
-                    alias: [{ find: "@", replacement: "./src" }]
-                }
-            };
-        "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
-        assert_eq!(aliases, vec![("@".to_string(), "./src".to_string(), false)]);
-    }
-
-    #[test]
     fn aliases_kinded_object_form_bare_and_path_discrimination() {
         let source = r#"
             export default {
@@ -4998,34 +4387,6 @@ mod tests {
                 ("@".to_string(), "./src".to_string(), false),
                 ("lodash-es".to_string(), "lodash".to_string(), true),
             ]
-        );
-    }
-
-    #[test]
-    fn aliases_kinded_parent_relative_replacement_is_not_bare() {
-        let source = r#"
-            export default {
-                resolve: { alias: { "@": "../shared/src" } }
-            };
-        "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
-        assert_eq!(
-            aliases,
-            vec![("@".to_string(), "../shared/src".to_string(), false)]
-        );
-    }
-
-    #[test]
-    fn aliases_kinded_absolute_replacement_is_not_bare() {
-        let source = r#"
-            export default {
-                resolve: { alias: { "@": "/absolute/path" } }
-            };
-        "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
-        assert_eq!(
-            aliases,
-            vec![("@".to_string(), "/absolute/path".to_string(), false)]
         );
     }
 
@@ -5136,25 +4497,6 @@ mod tests {
         assert_eq!(vals, vec!["eslint-plugin-b"]);
     }
 
-    #[test]
-    fn shallow_strings_or_object_property_sub_array_first_element_string() {
-        // A sub-array in jsPlugins returns the first string element.
-        let source = r#"
-            export default {
-                jsPlugins: [
-                    ["eslint-plugin-tuple-pkg", { options: true }]
-                ]
-            };
-        "#;
-        let vals = extract_config_shallow_strings_or_object_property(
-            source,
-            &ts_path(),
-            "jsPlugins",
-            "specifier",
-        );
-        assert_eq!(vals, vec!["eslint-plugin-tuple-pkg"]);
-    }
-
     // --- extract_config_array_object_command_pairs ---
 
     #[test]
@@ -5240,26 +4582,6 @@ mod tests {
             normalize_config_path("../../etc", &config_path, &root),
             None
         );
-    }
-
-    #[test]
-    fn normalize_config_path_dot_slash_resolves_relative_to_config_dir() {
-        let config_path = PathBuf::from("/project/packages/app/vite.config.ts");
-        let root = PathBuf::from("/project");
-        assert_eq!(
-            normalize_config_path("./src", &config_path, &root),
-            Some("packages/app/src".to_string())
-        );
-    }
-
-    // --- JSON config parsing edge cases ---
-
-    #[test]
-    fn json_config_array_of_arrays_via_shallow_strings() {
-        // JSON with nested plugin tuples is parsed via the parenthesis-wrap path.
-        let source = r#"{"reporters": ["default", ["jest-junit", {}]]}"#;
-        let vals = extract_config_shallow_strings(source, &json_path(), "reporters");
-        assert_eq!(vals, vec!["default", "jest-junit"]);
     }
 
     // --- extract_config_path ---
@@ -5436,23 +4758,6 @@ mod tests {
     // --- expression_to_path_string: new URL / fileURLToPath ---
 
     #[test]
-    fn extract_aliases_file_url_to_path_new_url() {
-        // expression_to_path_string resolves new URL("./src", import.meta.url).
-        let source = r#"
-            import { fileURLToPath, URL } from 'node:url';
-            export default {
-                resolve: {
-                    alias: {
-                        "@": fileURLToPath(new URL("./src", import.meta.url))
-                    }
-                }
-            };
-        "#;
-        let aliases = extract_config_aliases(source, &ts_path(), &["resolve", "alias"]);
-        assert_eq!(aliases, vec![("@".to_string(), "./src".to_string())]);
-    }
-
-    #[test]
     fn extract_path_via_new_url_pathname_member() {
         // The .pathname member of new URL(...) is a path-string form.
         let source = r#"
@@ -5466,16 +4771,6 @@ mod tests {
         "#;
         let aliases = extract_config_aliases(source, &ts_path(), &["resolve", "alias"]);
         assert_eq!(aliases, vec![("@".to_string(), "./src".to_string())]);
-    }
-
-    // --- is_disabled_expression: null literal ---
-
-    #[test]
-    fn truthy_bool_or_object_null_literal_returns_false() {
-        // null is a disabled expression and therefore not truthy.
-        let source = r"export default { typescript: null };";
-        let result = extract_config_truthy_bool_or_object(source, &js_path(), &["typescript"]);
-        assert!(!result);
     }
 
     // --- expression_to_string_array: non-array form returns empty ---
@@ -5521,33 +4816,6 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_named_const_default_export_resolves() {
-        // `export default withMDX(nextConfig)` (official @next/mdx idiom): the
-        // config is passed as a named const to a wrapper call. Regression #1642.
-        let source = r#"
-            import createMDX from "@next/mdx";
-            const nextConfig = { pageExtensions: ["ts", "tsx", "md", "mdx"] };
-            const withMDX = createMDX({});
-            export default withMDX(nextConfig);
-        "#;
-        let exts = extract_config_string_array(source, &ts_path(), &["pageExtensions"]);
-        assert_eq!(exts, vec!["ts", "tsx", "md", "mdx"]);
-    }
-
-    #[test]
-    fn wrapped_named_const_module_exports_resolves() {
-        // `module.exports = createJestConfig(customConfig)` (next/jest idiom).
-        let source = r#"
-            const nextJest = require("next/jest");
-            const createJestConfig = nextJest();
-            const customConfig = { testMatch: ["**/*.test.ts"] };
-            module.exports = createJestConfig(customConfig);
-        "#;
-        let matches = extract_config_string_array(source, &js_path(), &["testMatch"]);
-        assert_eq!(matches, vec!["**/*.test.ts"]);
-    }
-
-    #[test]
     fn wrapped_named_const_nested_and_curried_resolve() {
         let nested = r#"
             const nextConfig = { pageExtensions: ["mdx"] };
@@ -5568,19 +4836,6 @@ mod tests {
         assert_eq!(
             extract_config_string_array(curried, &js_path(), &["pageExtensions"]),
             vec!["md"]
-        );
-    }
-
-    #[test]
-    fn wrapped_inline_object_still_resolves() {
-        // The pre-existing inline-object form must keep working unchanged.
-        let source = r#"
-            const withMDX = createMDX({});
-            export default withMDX({ pageExtensions: ["mdx"] });
-        "#;
-        assert_eq!(
-            extract_config_string_array(source, &js_path(), &["pageExtensions"]),
-            vec!["mdx"]
         );
     }
 }

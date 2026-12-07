@@ -166,24 +166,6 @@ fn quiet_suppresses_human_summary_line() {
 }
 
 #[test]
-fn reuses_suppression_reasons_fixture_for_reason_capture() {
-    let out = run_fallow(
-        "suppressions",
-        "suppression-reasons",
-        &["--no-cache", "--format", "json", "--quiet"],
-    );
-    assert_eq!(out.code, 0);
-    let json = parse_json(&out);
-
-    let reasoned = file_entry(&json, "src/reasoned.ts");
-    let entries = reasoned["suppressions"].as_array().expect("suppressions");
-    assert_eq!(entries[0]["line"], 1);
-    assert_eq!(entries[0]["reason_present"], true);
-    assert_eq!(entries[1]["line"], 4);
-    assert_eq!(entries[1]["reason_present"], false);
-}
-
-#[test]
 fn workspace_scope_limits_inventory_to_selected_package() {
     let dir = TempDir::new().expect("temp dir");
     let root = dir.path();

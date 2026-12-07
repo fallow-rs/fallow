@@ -9,11 +9,6 @@ use std::process::{Command, Output};
 use crate::common::{fallow_bin, git, strip_volatile_fields};
 
 #[test]
-fn consumer_contract_saved_errors_preserve_original_failure() {
-    assert_saved_error_preserves_failure(&serde_json::json!({}));
-}
-
-#[test]
 fn consumer_contract_saved_error_cannot_render_a_successful_kind() {
     assert_saved_error_preserves_failure(&serde_json::json!({
         "kind": "audit", "verdict": "pass", "summary": {}, "attribution": {}

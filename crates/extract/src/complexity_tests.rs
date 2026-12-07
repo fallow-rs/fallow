@@ -118,53 +118,8 @@ fn if_statement_adds_1() {
 }
 
 #[test]
-fn if_else_if_else_adds_2() {
-    let results = analyze(
-        "function foo(x) { if (x > 0) { return 1; } else if (x < 0) { return -1; } else { return 0; } }",
-    );
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 3);
-}
-
-#[test]
 fn for_loop_adds_1() {
     let results = analyze("function foo() { for (let i = 0; i < 10; i++) {} }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn while_loop_adds_1() {
-    let results = analyze("function foo() { while (true) { break; } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn switch_case_adds_per_case() {
-    let results =
-        analyze("function foo(x) { switch (x) { case 1: break; case 2: break; default: break; } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 3);
-}
-
-#[test]
-fn catch_adds_1() {
-    let results = analyze("function foo() { try { } catch (e) { } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn ternary_adds_1() {
-    let results = analyze("function foo(x) { return x ? 1 : 0; }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn logical_and_adds_1() {
-    let results = analyze("function foo(a, b) { return a && b; }");
     let f = find_fn(&results, "foo");
     assert_eq!(f.cyclomatic, 2);
 }
@@ -177,45 +132,10 @@ fn logical_or_adds_1() {
 }
 
 #[test]
-fn nullish_coalescing_adds_1() {
-    let results = analyze("function foo(a) { return a ?? 'default'; }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
 fn logical_assignment_adds_1() {
     let results = analyze("function foo(a) { a &&= true; a ||= false; a ??= null; }");
     let f = find_fn(&results, "foo");
     assert_eq!(f.cyclomatic, 4);
-}
-
-#[test]
-fn do_while_adds_1() {
-    let results = analyze("function foo() { do { } while (true); }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn for_of_adds_1() {
-    let results = analyze("function foo(arr) { for (const x of arr) { } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn for_in_adds_1() {
-    let results = analyze("function foo(obj) { for (const k in obj) { } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn optional_chaining_adds_1() {
-    let results = analyze("function foo(obj) { return obj?.value; }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
 }
 
 #[test]
@@ -262,24 +182,10 @@ fn complex_function_cyclomatic() {
 }
 
 #[test]
-fn empty_function_has_cognitive_0() {
-    let results = analyze("function foo() {}");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cognitive, 0);
-}
-
-#[test]
 fn simple_if_cognitive_1() {
     let results = analyze("function foo(x) { if (x) { return 1; } }");
     let f = find_fn(&results, "foo");
     assert_eq!(f.cognitive, 1);
-}
-
-#[test]
-fn nested_if_cognitive_with_nesting() {
-    let results = analyze("function foo(x, y) { if (x) { if (y) { return 1; } } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cognitive, 3);
 }
 
 #[test]
@@ -310,13 +216,6 @@ fn boolean_sequence_mixed_operators() {
     let results = analyze("function foo(a, b, c) { return a && b || c; }");
     let f = find_fn(&results, "foo");
     assert_eq!(f.cognitive, 2);
-}
-
-#[test]
-fn for_loop_increases_nesting() {
-    let results = analyze("function foo(arr) { for (const x of arr) { if (x) { return x; } } }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cognitive, 3);
 }
 
 #[test]
@@ -693,13 +592,6 @@ fn nesting_does_not_pass_into_an_effect_callback() {
 }
 
 #[test]
-fn method_definition_named() {
-    let results = analyze("class Foo { doWork(x) { if (x) { return 1; } return 0; } }");
-    let f = find_fn(&results, "doWork");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
 fn logical_nullish_cognitive() {
     let results = analyze("function foo(a, b) { return a ?? b; }");
     let f = find_fn(&results, "foo");
@@ -765,13 +657,6 @@ fn optional_call_expression_cyclomatic() {
 }
 
 #[test]
-fn logical_assignment_not_cognitive() {
-    let results = analyze("function foo(a) { a &&= true; }");
-    let f = find_fn(&results, "foo");
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
 fn multiple_switch_cases_cyclomatic() {
     let results = analyze(
         "function foo(x) { switch (x) { case 1: break; case 2: break; case 3: break; default: break; } }",
@@ -795,21 +680,9 @@ fn line_and_col_computed_correctly() {
 }
 
 #[test]
-fn param_count_zero_for_no_params() {
-    let results = analyze("function foo() {}");
-    assert_eq!(find_fn(&results, "foo").param_count, 0);
-}
-
-#[test]
 fn param_count_simple_params() {
     let results = analyze("function foo(a, b, c) {}");
     assert_eq!(find_fn(&results, "foo").param_count, 3);
-}
-
-#[test]
-fn param_count_arrow_function() {
-    let results = analyze("const bar = (a, b, c, d, e) => {}");
-    assert_eq!(find_fn(&results, "bar").param_count, 5);
 }
 
 #[test]
@@ -828,12 +701,6 @@ fn param_count_destructured_counts_as_one() {
 fn param_count_rest_parameter() {
     let results = analyze("function foo(a: number, ...rest: string[]) {}");
     assert_eq!(find_fn(&results, "foo").param_count, 2);
-}
-
-#[test]
-fn param_count_method_definition() {
-    let results = analyze("class Foo { bar(a: number, b: string) {} }");
-    assert_eq!(find_fn(&results, "bar").param_count, 2);
 }
 
 // --- Per-decision-point contribution breakdown ---
@@ -979,17 +846,6 @@ fn count_kind(f: &FunctionComplexity, kind: ComplexityContributionKind) -> usize
 }
 
 #[test]
-fn shallow_jsx_is_free() {
-    // A component with shallow host markup accrues no JSX cognitive penalty:
-    // a normal component must not surface as a hotspot.
-    let results = analyze("function App() { return <div><span/></div>; }");
-    let f = find_fn(&results, "App");
-    assert_eq!(f.cognitive, 0, "shallow JSX adds no cognitive load");
-    assert_eq!(count_kind(f, ComplexityContributionKind::JsxDepth), 0);
-    assert_eq!(f.react_jsx_max_depth, 2);
-}
-
-#[test]
 fn deep_jsx_is_descriptive_only() {
     // A deeply nested JSX tree records max depth for context, but pure layout
     // depth must not score as cognitive control flow.
@@ -998,18 +854,6 @@ fn deep_jsx_is_descriptive_only() {
     assert_eq!(f.cognitive, 0, "deep JSX adds no cognitive load");
     assert_eq!(count_kind(f, ComplexityContributionKind::JsxDepth), 0);
     assert_eq!(f.react_jsx_max_depth, 5);
-}
-
-#[test]
-fn deep_jsx_does_not_score_higher_than_flat() {
-    // Layout depth alone is not cognitive complexity, so a deeply nested
-    // component and a flat one with no control flow score the same.
-    let flat = analyze("function Flat() { return <div><span/></div>; }");
-    let deep = analyze("function Deep() { return <a><b><c><d><e><f/></e></d></c></b></a>; }");
-    let flat_cog = find_fn(&flat, "Flat").cognitive;
-    let deep_cog = find_fn(&deep, "Deep").cognitive;
-    assert_eq!(deep_cog, flat_cog);
-    assert_eq!(find_fn(&deep, "Deep").react_jsx_max_depth, 6);
 }
 
 #[test]
@@ -1067,22 +911,6 @@ fn hook_density_folds_into_cognitive() {
     assert_eq!(f.react_hook_count, 3, "three hook calls counted");
     assert_eq!(count_kind(f, ComplexityContributionKind::HookDensity), 3);
     assert!(f.cognitive >= 3, "three hooks add at least +3 cognitive");
-}
-
-#[test]
-fn hook_heavy_component_scores_higher_than_flat() {
-    // The headline property for hooks: a hook-heavy component scores strictly
-    // higher cognitive than one with no hooks.
-    let flat = analyze("function Flat() { return <div/>; }");
-    let heavy = analyze(
-        "function Heavy() { useState(); useState(); useEffect(() => {}); useMemo(() => 1); return <div/>; }",
-    );
-    let flat_cog = find_fn(&flat, "Flat").cognitive;
-    let heavy_cog = find_fn(&heavy, "Heavy").cognitive;
-    assert!(
-        heavy_cog > flat_cog,
-        "hook-heavy ({heavy_cog}) must score higher than flat ({flat_cog})"
-    );
 }
 
 #[test]

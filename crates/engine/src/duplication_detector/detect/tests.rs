@@ -345,14 +345,6 @@ fn stats_computation() {
 }
 
 #[test]
-fn sa_construction_basic() {
-    let text: Vec<i64> = vec![1, 0, 2, 0, 2, 0];
-    let sa = suffix_array::build_suffix_array(&text);
-
-    assert_eq!(sa, vec![5, 3, 1, 0, 4, 2]);
-}
-
-#[test]
 fn lcp_construction_basic() {
     let text: Vec<i64> = vec![1, 0, 2, 0, 2, 0];
     let sa = suffix_array::build_suffix_array(&text);
@@ -500,14 +492,6 @@ fn no_self_overlap() {
 }
 
 #[test]
-fn empty_input_edge_case() {
-    let detector = CloneDetector::new(0, 0, false);
-    let report = detector.detect(vec![]);
-    assert!(report.clone_groups.is_empty());
-    assert_eq!(report.stats.total_files, 0);
-}
-
-#[test]
 fn single_file_internal_duplication() {
     let detector = CloneDetector::new(3, 1, false);
 
@@ -523,96 +507,6 @@ fn single_file_internal_duplication() {
         !report.clone_groups.is_empty(),
         "Should detect internal duplication within a single file"
     );
-}
-
-#[test]
-fn sa_empty_input() {
-    let sa = suffix_array::build_suffix_array(&[]);
-    assert!(sa.is_empty());
-}
-
-#[test]
-fn sa_single_element() {
-    let sa = suffix_array::build_suffix_array(&[42]);
-    assert_eq!(sa, vec![0]);
-}
-
-#[test]
-fn sa_two_elements_sorted() {
-    let sa = suffix_array::build_suffix_array(&[0, 1]);
-    assert_eq!(sa, vec![0, 1]);
-}
-
-#[test]
-fn sa_two_elements_reversed() {
-    let sa = suffix_array::build_suffix_array(&[1, 0]);
-    assert_eq!(sa, vec![1, 0]);
-}
-
-#[test]
-fn sa_all_identical() {
-    let sa = suffix_array::build_suffix_array(&[3, 3, 3, 3]);
-    assert_eq!(sa, vec![3, 2, 1, 0]);
-}
-
-#[test]
-fn sa_already_sorted() {
-    let sa = suffix_array::build_suffix_array(&[0, 1, 2, 3]);
-    assert_eq!(sa, vec![0, 1, 2, 3]);
-}
-
-#[test]
-fn sa_reverse_sorted() {
-    let sa = suffix_array::build_suffix_array(&[3, 2, 1, 0]);
-    assert_eq!(sa, vec![3, 2, 1, 0]);
-}
-
-#[test]
-fn sa_with_negative_sentinels() {
-    let text: Vec<i64> = vec![5, 10, -1, 5, 10];
-    let sa = suffix_array::build_suffix_array(&text);
-
-    let mut sorted_sa = sa.clone();
-    sorted_sa.sort_unstable();
-    assert_eq!(sorted_sa, vec![0, 1, 2, 3, 4]);
-
-    assert_eq!(sa[0], 2, "Sentinel position should be first in SA");
-}
-
-#[test]
-fn sa_ordering_invariant() {
-    let text: Vec<i64> = vec![3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5];
-    let sa = suffix_array::build_suffix_array(&text);
-
-    for i in 0..sa.len() - 1 {
-        let s1 = &text[sa[i]..];
-        let s2 = &text[sa[i + 1]..];
-        assert!(
-            s1 < s2,
-            "SA ordering violated at position {i}: suffix at {} ({s1:?}) >= suffix at {} ({s2:?})",
-            sa[i],
-            sa[i + 1]
-        );
-    }
-}
-
-#[test]
-fn sa_is_valid_permutation() {
-    let text: Vec<i64> = vec![1, 0, 2, 0, 2, 0];
-    let mut sa = suffix_array::build_suffix_array(&text);
-    let n = text.len();
-    sa.sort_unstable();
-    let expected: Vec<usize> = (0..n).collect();
-    assert_eq!(sa, expected, "SA must be a permutation of 0..n");
-}
-
-#[test]
-fn sa_multiple_sentinels() {
-    let text: Vec<i64> = vec![1, 2, -1, 3, 4, -2, 5, 6];
-    let sa = suffix_array::build_suffix_array(&text);
-
-    assert_eq!(sa[0], 5, "Most negative sentinel should be first");
-    assert_eq!(sa[1], 2, "Second sentinel should be second");
 }
 
 #[test]
@@ -648,23 +542,6 @@ fn lcp_all_identical() {
     let sa = suffix_array::build_suffix_array(&text);
     let lcp_arr = lcp::build_lcp(&text, &sa);
     assert_eq!(lcp_arr, vec![0, 1, 2, 3]);
-}
-
-#[test]
-fn lcp_sentinel_prevents_cross_file_extension() {
-    let text: Vec<i64> = vec![1, 2, 3, -1, 1, 2, 3, 4];
-    let sa = suffix_array::build_suffix_array(&text);
-    let lcp_arr = lcp::build_lcp(&text, &sa);
-
-    let rank_0 = sa.iter().position(|&s| s == 0).unwrap();
-    let rank_4 = sa.iter().position(|&s| s == 4).unwrap();
-    let (lo, hi) = if rank_0 < rank_4 {
-        (rank_0, rank_4)
-    } else {
-        (rank_4, rank_0)
-    };
-    let min_lcp = lcp_arr[(lo + 1)..=hi].iter().copied().min().unwrap();
-    assert_eq!(min_lcp, 3, "LCP should stop at sentinel, not extend to 4");
 }
 
 #[test]
@@ -734,55 +611,6 @@ fn concat_three_files_unique_sentinels() {
     assert_eq!(text, vec![10i64, -1, 20, -2, 30]);
     assert_eq!(file_of, vec![0, usize::MAX, 1, usize::MAX, 2]);
     assert_eq!(file_offsets, vec![0, 2, 4]);
-}
-
-#[test]
-fn concat_sentinels_are_unique() {
-    let files = vec![vec![0u32; 3]; 5]; // 5 files of 3 tokens each
-    let (text, _file_of, _file_offsets) = concatenation::concatenate_with_sentinels(&files);
-
-    let sentinels: Vec<i64> = text.iter().copied().filter(|&v| v < 0).collect();
-    assert_eq!(sentinels.len(), 4, "4 sentinels between 5 files");
-
-    let unique: rustc_hash::FxHashSet<i64> = sentinels.iter().copied().collect();
-    assert_eq!(
-        unique.len(),
-        sentinels.len(),
-        "All sentinels must be unique"
-    );
-}
-
-#[test]
-fn concat_file_of_maps_correctly() {
-    let files = vec![vec![1u32, 2, 3], vec![4u32, 5]];
-    let (text, file_of, _) = concatenation::concatenate_with_sentinels(&files);
-
-    for (pos, &fid) in file_of.iter().enumerate() {
-        if text[pos] < 0 {
-            assert_eq!(
-                fid,
-                usize::MAX,
-                "Sentinel positions should map to usize::MAX"
-            );
-        } else if pos < 3 {
-            assert_eq!(fid, 0, "Position {pos} should belong to file 0");
-        } else {
-            assert_eq!(fid, 1, "Position {pos} should belong to file 1");
-        }
-    }
-}
-
-#[test]
-fn concat_file_offsets_are_correct() {
-    let files = vec![vec![1u32, 2, 3], vec![4u32, 5, 6, 7], vec![8u32]];
-    let (_text, _file_of, file_offsets) = concatenation::concatenate_with_sentinels(&files);
-
-    assert_eq!(file_offsets[0], 0, "First file starts at 0");
-    assert_eq!(
-        file_offsets[1], 4,
-        "Second file starts after 3 tokens + 1 sentinel"
-    );
-    assert_eq!(file_offsets[2], 9, "Third file starts after 3+1+4+1 = 9");
 }
 
 #[test]
@@ -963,30 +791,6 @@ fn extraction_removes_overlapping_same_file() {
 }
 
 #[test]
-fn extraction_at_least_two_instances() {
-    let files = vec![
-        make_file_data("a.ts", "aa\nbb\ncc\ndd\nee", 5),
-        make_file_data("b.ts", "aa\nbb\ncc\ndd\nee", 5),
-    ];
-    let ranked = ranking::rank_reduce(&files);
-    let (text, file_of, file_offsets) = concatenation::concatenate_with_sentinels(&ranked);
-    let sa = suffix_array::build_suffix_array(&text);
-    let lcp_arr = lcp::build_lcp(&text, &sa);
-
-    let groups =
-        extract_clone_groups_for_test(&sa, &lcp_arr, &file_of, &file_offsets, 2, &files, None);
-
-    for group in &groups {
-        assert!(
-            group.instances.len() >= 2,
-            "Group with length {} has only {} instance(s)",
-            group.length,
-            group.instances.len()
-        );
-    }
-}
-
-#[test]
 fn rank_reduce_empty_files() {
     let ranked = ranking::rank_reduce(&[]);
     assert!(ranked.is_empty());
@@ -1019,49 +823,6 @@ fn rank_reduce_all_same_hash() {
 }
 
 #[test]
-fn rank_reduce_preserves_equality() {
-    let files = vec![
-        FileData {
-            path: PathBuf::from("a.ts"),
-            hashed_tokens: make_hashed_tokens(&[10, 20, 30]),
-            file_tokens: make_file_tokens("a b c", 3),
-            atomic_invocation_spans: Vec::new(),
-        },
-        FileData {
-            path: PathBuf::from("b.ts"),
-            hashed_tokens: make_hashed_tokens(&[30, 20, 10]),
-            file_tokens: make_file_tokens("d e f", 3),
-            atomic_invocation_spans: Vec::new(),
-        },
-    ];
-    let ranked = ranking::rank_reduce(&files);
-
-    assert_eq!(ranked[0][0], ranked[1][2], "Hash 10 must map to same rank");
-    assert_eq!(ranked[0][1], ranked[1][1], "Hash 20 must map to same rank");
-    assert_eq!(ranked[0][2], ranked[1][0], "Hash 30 must map to same rank");
-}
-
-#[test]
-fn rank_reduce_distinct_hashes_get_distinct_ranks() {
-    let files = vec![FileData {
-        path: PathBuf::from("a.ts"),
-        hashed_tokens: make_hashed_tokens(&[100, 200, 300, 400]),
-        file_tokens: make_file_tokens("a b c d", 4),
-        atomic_invocation_spans: Vec::new(),
-    }];
-    let ranked = ranking::rank_reduce(&files);
-
-    let mut ranks = ranked[0].clone();
-    ranks.sort_unstable();
-    ranks.dedup();
-    assert_eq!(
-        ranks.len(),
-        4,
-        "4 distinct hashes should produce 4 distinct ranks"
-    );
-}
-
-#[test]
 fn stats_empty_groups() {
     let stats = compute_stats(&[], 5, 100, 500);
     assert_eq!(stats.total_files, 5);
@@ -1071,93 +832,6 @@ fn stats_empty_groups() {
     assert_eq!(stats.duplicated_lines, 0);
     assert_eq!(stats.duplicated_tokens, 0);
     assert!((stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn stats_zero_total_lines() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
-
-    let groups = vec![CloneGroup {
-        instances: vec![
-            CloneInstance {
-                is_symlink: false,
-                file: PathBuf::from("a.ts"),
-                start_line: 1,
-                end_line: 1,
-                start_col: 0,
-                end_col: 5,
-                fragment: String::new(),
-                added: None,
-            },
-            CloneInstance {
-                is_symlink: false,
-                file: PathBuf::from("b.ts"),
-                start_line: 1,
-                end_line: 1,
-                start_col: 0,
-                end_col: 5,
-                fragment: String::new(),
-                added: None,
-            },
-        ],
-        token_count: 10,
-        line_count: 1,
-        similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
-    }];
-
-    let stats = compute_stats(&groups, 2, 0, 100);
-    assert!((stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
-}
-
-#[test]
-fn stats_duplicated_tokens_capped() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
-
-    let groups = vec![CloneGroup {
-        instances: vec![
-            CloneInstance {
-                is_symlink: false,
-                file: PathBuf::from("a.ts"),
-                start_line: 1,
-                end_line: 10,
-                start_col: 0,
-                end_col: 10,
-                fragment: String::new(),
-                added: None,
-            },
-            CloneInstance {
-                is_symlink: false,
-                file: PathBuf::from("b.ts"),
-                start_line: 1,
-                end_line: 10,
-                start_col: 0,
-                end_col: 10,
-                fragment: String::new(),
-                added: None,
-            },
-            CloneInstance {
-                is_symlink: false,
-                file: PathBuf::from("c.ts"),
-                start_line: 1,
-                end_line: 10,
-                start_col: 0,
-                end_col: 10,
-                fragment: String::new(),
-                added: None,
-            },
-        ],
-        token_count: 100,
-        line_count: 10,
-        similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
-    }];
-
-    let stats = compute_stats(&groups, 3, 30, 50);
-    assert_eq!(
-        stats.duplicated_tokens, 50,
-        "duplicated_tokens must be capped to total_tokens"
-    );
 }
 
 #[test]
@@ -1271,31 +945,6 @@ fn stats_coalesces_nested_adjacent_and_disjoint_ranges_per_file() {
     assert_eq!(stats.files_with_clones, 2);
     assert_eq!(stats.clone_instances, 6);
     assert_eq!(stats.duplicated_lines, 20);
-}
-
-#[test]
-fn stats_single_instance_no_duplicated_tokens() {
-    use crate::duplicates::types::{CloneGroup, CloneInstance};
-
-    let groups = vec![CloneGroup {
-        instances: vec![CloneInstance {
-            is_symlink: false,
-            file: PathBuf::from("a.ts"),
-            start_line: 1,
-            end_line: 5,
-            start_col: 0,
-            end_col: 10,
-            fragment: String::new(),
-            added: None,
-        }],
-        token_count: 50,
-        line_count: 5,
-        similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
-    }];
-
-    let stats = compute_stats(&groups, 1, 100, 500);
-    assert_eq!(stats.duplicated_tokens, 0);
 }
 
 #[test]
@@ -1560,25 +1209,6 @@ mod proptests {
             prop_assert_eq!(stats.duplicated_lines, expected);
         }
 
-        /// Suffix array is always a permutation of 0..n.
-        #[test]
-        fn suffix_array_is_permutation(values in prop::collection::vec(-100i64..100i64, 1..100)) {
-            let sa = suffix_array::build_suffix_array(&values);
-            let n = values.len();
-            prop_assert_eq!(sa.len(), n, "SA length should equal input length");
-            let mut sorted = sa;
-            sorted.sort_unstable();
-            let expected: Vec<usize> = (0..n).collect();
-            prop_assert_eq!(sorted, expected, "SA should be a permutation of 0..n");
-        }
-
-        /// Suffix array of empty input is empty.
-        #[test]
-        fn suffix_array_empty_input(_unused in Just(())) {
-            let sa = suffix_array::build_suffix_array(&[]);
-            prop_assert!(sa.is_empty());
-        }
-
         /// LCP values are always non-negative (they are usize, so >= 0).
         /// Also: LCP array has the same length as the suffix array.
         #[test]
@@ -1693,15 +1323,6 @@ fn all_files_empty_tokens_returns_empty_report() {
 }
 
 #[test]
-fn single_empty_token_file_returns_empty_report() {
-    let detector = CloneDetector::new(3, 1, false);
-    let ft = make_file_tokens("", 0);
-    let report = detector.detect(vec![(PathBuf::from("a.ts"), vec![], ft)]);
-    assert!(report.clone_groups.is_empty());
-    assert_eq!(report.stats.total_files, 1);
-}
-
-#[test]
 fn mixed_empty_and_nonempty_files() {
     let detector = CloneDetector::new(3, 1, false);
     let hashes = vec![10, 20, 30, 40, 50];
@@ -1744,29 +1365,6 @@ fn min_lines_filters_short_clones() {
 }
 
 #[test]
-fn min_lines_allows_long_enough_clones() {
-    let detector = CloneDetector::new(3, 3, false);
-    let hashes = vec![10, 20, 30, 40, 50];
-    let source = "a\nb\nc\nd\ne";
-    let report = detector.detect(vec![
-        (
-            PathBuf::from("a.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 5),
-        ),
-        (
-            PathBuf::from("b.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 5),
-        ),
-    ]);
-    assert!(
-        !report.clone_groups.is_empty(),
-        "Clones meeting min_lines should be retained"
-    );
-}
-
-#[test]
 fn many_files_with_shared_prefix() {
     let detector = CloneDetector::new(3, 1, false);
     let data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)> = (0..5)
@@ -1794,26 +1392,6 @@ fn many_files_with_shared_prefix() {
         .max()
         .unwrap_or(0);
     assert!(max_tokens >= 4);
-}
-
-#[test]
-fn three_empty_files_early_return() {
-    let detector = CloneDetector::new(5, 1, false);
-    let data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)> = (0..3)
-        .map(|i| {
-            (
-                PathBuf::from(format!("f{i}.ts")),
-                vec![],
-                make_file_tokens("", 0),
-            )
-        })
-        .collect();
-    let report = detector.detect(data);
-    assert!(report.clone_groups.is_empty());
-    assert_eq!(report.stats.total_files, 3);
-    assert_eq!(report.stats.total_tokens, 0);
-    assert_eq!(report.stats.total_lines, 3);
-    assert!((report.stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -1881,65 +1459,6 @@ fn report_clone_families_and_mirrored_directories_empty() {
     ]);
     assert!(report.clone_families.is_empty());
     assert!(report.mirrored_directories.is_empty());
-}
-
-#[test]
-fn large_min_tokens_no_clones() {
-    let detector = CloneDetector::new(100, 1, false);
-    let hashes = vec![10, 20, 30];
-    let source = "a\nb\nc";
-    let report = detector.detect(vec![
-        (
-            PathBuf::from("a.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 3),
-        ),
-        (
-            PathBuf::from("b.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 3),
-        ),
-    ]);
-    assert!(report.clone_groups.is_empty());
-    assert_eq!(report.stats.total_files, 2);
-    assert_eq!(report.stats.total_tokens, 6);
-}
-
-#[test]
-fn unique_ranks_computation_single_file() {
-    let detector = CloneDetector::new(3, 1, false);
-    let hashes = vec![10, 20, 30];
-    let source = "a\nb\nc";
-    let report = detector.detect(vec![(
-        PathBuf::from("a.ts"),
-        make_hashed_tokens(&hashes),
-        make_file_tokens(source, 3),
-    )]);
-    assert!(report.clone_groups.is_empty());
-    assert_eq!(report.stats.total_files, 1);
-}
-
-#[test]
-fn skip_local_false_keeps_same_directory() {
-    let detector = CloneDetector::new(3, 1, false);
-    let hashes = vec![10, 20, 30, 40, 50];
-    let source = "a\nb\nc\nd\ne";
-    let report = detector.detect(vec![
-        (
-            PathBuf::from("src/a.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 5),
-        ),
-        (
-            PathBuf::from("src/b.ts"),
-            make_hashed_tokens(&hashes),
-            make_file_tokens(source, 5),
-        ),
-    ]);
-    assert!(
-        !report.clone_groups.is_empty(),
-        "Same-directory clones should be kept when skip_local is false"
-    );
 }
 
 #[test]

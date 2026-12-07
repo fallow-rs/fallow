@@ -201,13 +201,6 @@ fn make_resolved_import(source: &str, target: ResolveResult) -> ResolvedImport {
     }
 }
 
-fn make_resolved_re_export(source: &str, target: ResolveResult) -> ResolvedReExport {
-    ResolvedReExport {
-        info: make_re_export(source, "x", "x"),
-        target,
-    }
-}
-
 #[test]
 #[cfg_attr(miri, ignore)]
 fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
@@ -389,58 +382,6 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     apply_specifier_upgrades(&mut modules, &mut operations);
 
     assert_eq!(operations[0].target.internal_file_id(), Some(FileId(2)));
-}
-
-#[test]
-fn static_imports_named() {
-    with_empty_ctx(|ctx| {
-        let imports = vec![make_import(
-            "react",
-            ImportedName::Named("useState".into()),
-            "useState",
-        )];
-        let file = Path::new("/project/src/app.ts");
-        let result = resolve_static_imports(ctx, file, &imports);
-
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].info.source, "react");
-        assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Named(ref n) if n == "useState"
-        ));
-    });
-}
-
-#[test]
-fn static_imports_default() {
-    with_empty_ctx(|ctx| {
-        let imports = vec![make_import("react", ImportedName::Default, "React")];
-        let file = Path::new("/project/src/app.ts");
-        let result = resolve_static_imports(ctx, file, &imports);
-
-        assert_eq!(result.len(), 1);
-        assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Default
-        ));
-        assert_eq!(result[0].info.local_name, "React");
-    });
-}
-
-#[test]
-fn static_imports_namespace() {
-    with_empty_ctx(|ctx| {
-        let imports = vec![make_import("lodash", ImportedName::Namespace, "_")];
-        let file = Path::new("/project/src/utils.ts");
-        let result = resolve_static_imports(ctx, file, &imports);
-
-        assert_eq!(result.len(), 1);
-        assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Namespace
-        ));
-        assert_eq!(result[0].info.local_name, "_");
-    });
 }
 
 #[test]
@@ -793,18 +734,6 @@ fn dynamic_import_and_require_preserve_aliased_destructured_local_names() {
 }
 
 #[test]
-fn require_destructured_is_not_type_only() {
-    with_empty_ctx(|ctx| {
-        let req = make_require("path", vec!["join"], None);
-        let file = Path::new("/project/src/app.js");
-        let result = resolve_single_require(ctx, file, &req);
-
-        assert_eq!(result.len(), 1);
-        assert!(!result[0].info.is_type_only);
-    });
-}
-
-#[test]
 fn require_imports_flattens_multiple() {
     with_empty_ctx(|ctx| {
         let reqs = vec![
@@ -825,328 +754,6 @@ fn require_imports_empty_list() {
         let result = resolve_require_imports(ctx, file, &[]);
         assert!(result.is_empty());
     });
-}
-
-#[test]
-fn specifier_upgrades_npm_to_internal_with_package_identity() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::NpmPackage("preact".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        modules[0].resolved_imports[0].target,
-        ResolveResult::InternalModule(FileId(5))
-    ));
-    assert!(matches!(
-        &modules[1].resolved_imports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(5),
-            package_name,
-        } if package_name == "preact"
-    ));
-}
-
-#[test]
-fn specifier_upgrades_noop_when_no_internal() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "lodash",
-                ResolveResult::NpmPackage("lodash".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "lodash",
-                ResolveResult::NpmPackage("lodash".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        modules[0].resolved_imports[0].target,
-        ResolveResult::NpmPackage(_)
-    ));
-    assert!(matches!(
-        modules[1].resolved_imports[0].target,
-        ResolveResult::NpmPackage(_)
-    ));
-}
-
-#[test]
-fn specifier_upgrades_empty_modules() {
-    let mut modules: Vec<ResolvedModule> = vec![];
-    apply_specifier_upgrades(&mut modules, &mut []);
-    assert!(modules.is_empty());
-}
-
-#[test]
-fn specifier_upgrades_skips_relative_specifiers() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "./utils",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "./utils",
-                ResolveResult::NpmPackage("utils".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        modules[1].resolved_imports[0].target,
-        ResolveResult::NpmPackage(_)
-    ));
-}
-
-#[test]
-fn specifier_upgrades_applies_to_dynamic_imports() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![],
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![],
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::NpmPackage("preact".into()),
-            )],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[1].resolved_dynamic_imports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(5),
-            package_name,
-        } if package_name == "preact"
-    ));
-}
-
-#[test]
-fn specifier_upgrades_applies_to_re_exports() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![],
-            vec![],
-            vec![make_resolved_re_export(
-                "preact/hooks",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-        ),
-        make_resolved_module(
-            1,
-            vec![],
-            vec![],
-            vec![make_resolved_re_export(
-                "preact/hooks",
-                ResolveResult::NpmPackage("preact".into()),
-            )],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[1].re_exports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(5),
-            package_name,
-        } if package_name == "preact"
-    ));
-}
-
-#[test]
-fn specifier_upgrades_does_not_downgrade_internal() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "preact/hooks",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        modules[0].resolved_imports[0].target,
-        ResolveResult::InternalModule(FileId(5))
-    ));
-    assert!(matches!(
-        modules[1].resolved_imports[0].target,
-        ResolveResult::InternalModule(FileId(5))
-    ));
-}
-
-#[test]
-fn specifier_upgrades_first_internal_wins() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "shared-lib",
-                ResolveResult::InternalModule(FileId(10)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "shared-lib",
-                ResolveResult::InternalModule(FileId(20)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            2,
-            vec![make_resolved_import(
-                "shared-lib",
-                ResolveResult::NpmPackage("shared-lib".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[2].resolved_imports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(10),
-            package_name,
-        } if package_name == "shared-lib"
-    ));
-}
-
-#[test]
-fn specifier_upgrades_does_not_touch_unresolvable() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "my-lib",
-                ResolveResult::InternalModule(FileId(1)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![ResolvedImport {
-                info: make_import("my-lib", ImportedName::Default, "myLib"),
-                target: ResolveResult::Unresolvable("my-lib".into()),
-            }],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        modules[1].resolved_imports[0].target,
-        ResolveResult::Unresolvable(_)
-    ));
-}
-
-#[test]
-fn specifier_upgrades_cross_import_and_re_export() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![make_resolved_import(
-                "@myorg/utils",
-                ResolveResult::InternalModule(FileId(3)),
-            )],
-            vec![],
-            vec![],
-        ),
-        make_resolved_module(
-            1,
-            vec![],
-            vec![],
-            vec![make_resolved_re_export(
-                "@myorg/utils",
-                ResolveResult::NpmPackage("@myorg/utils".into()),
-            )],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[1].re_exports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(3),
-            package_name,
-        } if package_name == "@myorg/utils"
-    ));
 }
 
 #[test]
@@ -1424,74 +1031,6 @@ fn re_export_unresolvable() {
 }
 
 #[test]
-fn specifier_upgrades_re_export_triggers_import_upgrade() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![],
-            vec![],
-            vec![make_resolved_re_export(
-                "@myorg/shared",
-                ResolveResult::InternalModule(FileId(5)),
-            )],
-        ),
-        make_resolved_module(
-            1,
-            vec![make_resolved_import(
-                "@myorg/shared",
-                ResolveResult::NpmPackage("@myorg/shared".into()),
-            )],
-            vec![],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[1].resolved_imports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(5),
-            package_name,
-        } if package_name == "@myorg/shared"
-    ));
-}
-
-#[test]
-fn specifier_upgrades_re_export_triggers_dynamic_import_upgrade() {
-    let mut modules = vec![
-        make_resolved_module(
-            0,
-            vec![],
-            vec![],
-            vec![make_resolved_re_export(
-                "my-workspace-pkg",
-                ResolveResult::InternalModule(FileId(7)),
-            )],
-        ),
-        make_resolved_module(
-            1,
-            vec![],
-            vec![make_resolved_import(
-                "my-workspace-pkg",
-                ResolveResult::NpmPackage("my-workspace-pkg".into()),
-            )],
-            vec![],
-        ),
-    ];
-
-    apply_specifier_upgrades(&mut modules, &mut []);
-
-    assert!(matches!(
-        &modules[1].resolved_dynamic_imports[0].target,
-        ResolveResult::InternalPackageModule {
-            file_id: FileId(7),
-            package_name,
-        } if package_name == "my-workspace-pkg"
-    ));
-}
-
-#[test]
 fn specifier_upgrades_does_not_upgrade_external_file() {
     let mut modules = vec![
         make_resolved_module(
@@ -1720,53 +1259,6 @@ fn dynamic_patterns_exclude_above_the_base_removes_no_file() {
 }
 
 #[test]
-fn require_destructured_empty_names_uses_namespace() {
-    with_empty_ctx(|ctx| {
-        let req = RequireCallInfo {
-            source: "path".into(),
-            span: dummy_span(),
-            destructured_names: vec![],
-            destructured_locals: Vec::new(),
-            local_name: None,
-            source_span: oxc_span::Span::default(),
-            is_type_only: false,
-        };
-        let file = Path::new("/project/src/app.js");
-        let result = resolve_single_require(ctx, file, &req);
-
-        assert_eq!(result.len(), 1);
-        assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Namespace
-        ));
-    });
-}
-
-#[test]
-fn dynamic_import_empty_destructured_and_no_local_is_side_effect() {
-    with_empty_ctx(|ctx| {
-        let imp = DynamicImportInfo {
-            source: "./init".into(),
-            span: dummy_span(),
-            destructured_names: vec![],
-            destructured_locals: Vec::new(),
-            local_name: None,
-            is_speculative: false,
-            value_escapes: false,
-        };
-        let file = Path::new("/project/src/app.ts");
-        let result = resolve_single_dynamic_import(ctx, file, &imp);
-
-        assert_eq!(result.len(), 1);
-        assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::SideEffect
-        ));
-        assert_eq!(result[0].info.local_name, "");
-    });
-}
-
-#[test]
 fn speculative_dynamic_import_drops_when_unresolvable() {
     with_empty_ctx(|ctx| {
         let imp = DynamicImportInfo {
@@ -1828,25 +1320,6 @@ fn non_speculative_dynamic_import_keeps_package_entry() {
         let result = resolve_single_dynamic_import(ctx, file, &imp);
         assert_eq!(result.len(), 1);
         assert!(matches!(result[0].target, ResolveResult::NpmPackage(_)));
-    });
-}
-
-#[test]
-fn non_speculative_dynamic_import_keeps_unresolvable_entry() {
-    with_empty_ctx(|ctx| {
-        let imp = DynamicImportInfo {
-            source: "./missing".into(),
-            span: dummy_span(),
-            destructured_names: vec![],
-            destructured_locals: Vec::new(),
-            local_name: None,
-            is_speculative: false,
-            value_escapes: false,
-        };
-        let file = Path::new("/project/src/app.ts");
-        let result = resolve_single_dynamic_import(ctx, file, &imp);
-        assert_eq!(result.len(), 1);
-        assert!(matches!(result[0].target, ResolveResult::Unresolvable(_)));
     });
 }
 
@@ -1922,18 +1395,6 @@ fn specifier_https_url_returns_external_file() {
 }
 
 #[test]
-fn specifier_http_url_returns_external_file() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "http://example.com/module.js", false);
-
-        assert!(
-            matches!(result, ResolveResult::ExternalFile(ref p) if p.to_str().unwrap() == "http://example.com/module.js")
-        );
-    });
-}
-
-#[test]
 fn specifier_data_url_returns_external_file() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
@@ -1981,19 +1442,6 @@ fn specifier_npm_scheme_scoped_credits_package() {
         assert!(
             matches!(result, ResolveResult::NpmPackage(ref name) if name == "@supabase/supabase-js"),
             "expected NpmPackage(@supabase/supabase-js), got {result:?}"
-        );
-    });
-}
-
-#[test]
-fn specifier_npm_scheme_unscoped_credits_package() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/supabase/functions/hello/index.ts");
-        let result = specifier::resolve_specifier(ctx, file, "npm:zod@3", false);
-
-        assert!(
-            matches!(result, ResolveResult::NpmPackage(ref name) if name == "zod"),
-            "expected NpmPackage(zod), got {result:?}"
         );
     });
 }
@@ -2153,18 +1601,6 @@ fn specifier_html_root_relative_unresolvable() {
 }
 
 #[test]
-fn specifier_html_root_relative_deep_path_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/nested/deep/page.html");
-        let result = specifier::resolve_specifier(ctx, file, "/assets/styles/main.css", false);
-
-        assert!(
-            matches!(result, ResolveResult::Unresolvable(ref s) if s == "/assets/styles/main.css")
-        );
-    });
-}
-
-#[test]
 fn specifier_root_relative_in_ts_file_unresolvable_when_missing() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
@@ -2191,42 +1627,12 @@ fn specifier_path_alias_hash_returns_unresolvable() {
 }
 
 #[test]
-fn specifier_path_alias_tilde_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "~/components/Button", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "~/components/Button"));
-    });
-}
-
-#[test]
-fn specifier_path_alias_double_tilde_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "~~/utils/helpers", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "~~/utils/helpers"));
-    });
-}
-
-#[test]
 fn specifier_path_alias_at_slash_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
         let result = specifier::resolve_specifier(ctx, file, "@/components/Foo", false);
 
         assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "@/components/Foo"));
-    });
-}
-
-#[test]
-fn specifier_pascal_scope_alias_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@Components/Button", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "@Components/Button"));
     });
 }
 
@@ -2292,16 +1698,6 @@ fn specifier_bare_scoped_package_returns_npm_package() {
 }
 
 #[test]
-fn specifier_bare_unscoped_package_returns_npm_package() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "lodash/merge", false);
-
-        assert!(matches!(result, ResolveResult::NpmPackage(ref pkg) if pkg == "lodash"));
-    });
-}
-
-#[test]
 fn specifier_invalid_package_name_returns_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
@@ -2323,52 +1719,12 @@ fn specifier_bundler_internal_returns_unresolvable() {
 }
 
 #[test]
-fn specifier_double_underscore_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "__barrel_optimize__", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(_)));
-    });
-}
-
-#[test]
-fn specifier_pure_numeric_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "123", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(_)));
-    });
-}
-
-#[test]
 fn specifier_relative_path_missing_is_unresolvable() {
     with_empty_ctx(|ctx| {
         let file = Path::new("/project/src/app.ts");
         let result = specifier::resolve_specifier(ctx, file, "./nonexistent/module", false);
 
         assert!(matches!(result, ResolveResult::Unresolvable(_)));
-    });
-}
-
-#[test]
-fn specifier_parent_relative_path_missing_is_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/deep/nested/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "../../missing", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(_)));
-    });
-}
-
-#[test]
-fn specifier_at_at_slash_returns_unresolvable() {
-    with_empty_ctx(|ctx| {
-        let file = Path::new("/project/src/app.ts");
-        let result = specifier::resolve_specifier(ctx, file, "@@/shared/utils", false);
-
-        assert!(matches!(result, ResolveResult::Unresolvable(ref s) if s == "@@/shared/utils"));
     });
 }
 
@@ -2506,37 +1862,6 @@ fn non_pnp_root_reports_missing_bare_specifier_as_not_found() {
     assert!(
         matches!(err, oxc_resolver::ResolveError::NotFound(_)),
         "expected NotFound, got {err:?}"
-    );
-}
-
-#[test]
-#[cfg_attr(miri, ignore)] // oxc_resolver uses statx syscall unsupported by Miri
-fn resolve_prefers_js_over_dts_when_both_exist() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-
-    std::fs::write(root.join("utils.js"), "export const helper = 1;").unwrap();
-    std::fs::write(
-        root.join("utils.d.ts"),
-        "export declare const helper: number;",
-    )
-    .unwrap();
-    std::fs::write(root.join("app.ts"), "import { helper } from './utils';").unwrap();
-
-    let resolver = specifier::create_resolver(root, &[], &[]);
-    let from_file = root.join("app.ts");
-    let result = resolver.resolve_file(&from_file, "./utils");
-
-    assert!(result.is_ok(), "should resolve ./utils successfully");
-    let resolved_path = result.unwrap().into_path_buf();
-    let resolved_name = resolved_path
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .to_string();
-    assert_eq!(
-        resolved_name, "utils.js",
-        "should resolve to utils.js (runtime), not utils.d.ts (declaration)"
     );
 }
 

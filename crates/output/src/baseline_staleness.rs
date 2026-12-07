@@ -551,21 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn reasons_serialize_as_a_kebab_case_array() {
-        let value = serde_json::to_value(staleness(
-            BaselineScopeReasons::empty()
-                .with(ScopeReason::Production)
-                .with(ScopeReason::ChangedSince),
-        ))
-        .expect("staleness serializes");
-
-        assert_eq!(
-            value.get("scope_reasons"),
-            Some(&serde_json::json!(["changed-since", "production"]))
-        );
-    }
-
-    #[test]
     fn reasons_serialize_in_declaration_order_whatever_the_insertion_order() {
         let forwards = BaselineScopeReasons::empty()
             .with(ScopeReason::Diff)

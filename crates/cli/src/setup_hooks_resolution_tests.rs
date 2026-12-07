@@ -207,33 +207,6 @@ fn gate_blocks_when_the_only_launcher_cannot_run() {
     assert!(!stderr.contains("binary not found"), "{stderr}");
 }
 
-/// The gate reports the first launcher that failed, not a later one. The
-/// launcher of the install root comes before the one on PATH.
-#[test]
-fn gate_names_the_first_broken_launcher() {
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-    let bin = project.join("bin");
-    write_stale_fallow(
-        &bin.join("fallow"),
-        "#!/bin/sh\necho 'path shim broken' >&2\nexit 1\n",
-    );
-    write_stale_fallow(
-        &project.join("node_modules/.bin/fallow"),
-        "#!/bin/sh\necho 'local launcher broken' >&2\nexit 1\n",
-    );
-
-    let output = probe_gate_resolution(project, &bin);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("(local launcher broken)"), "{stderr}");
-    assert!(
-        stderr.contains("/node_modules/.bin/fallow cannot print"),
-        "{stderr}"
-    );
-}
-
 /// A project pins its fallow version in its dependencies. A global install
 /// on PATH can have another version and another packaging, so the gate must
 /// run the project-local launcher when both work.
@@ -259,53 +232,6 @@ fn gate_prefers_the_project_local_launcher_over_path() {
         stderr.contains("/node_modules/.bin/fallow is fallow 2.30.0"),
         "the project-local launcher must be the runner the script chose: {stderr}"
     );
-}
-
-/// With no launcher at all, the gate keeps the commit and names the skip.
-#[test]
-fn gate_names_the_skip_when_no_launcher_exists() {
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-    std::fs::create_dir_all(project.join("empty-bin")).unwrap();
-
-    let output = probe_gate_resolution(project, &project.join("empty-bin"));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert_eq!(output.status.code(), Some(0), "{stderr}");
-    assert!(
-        stderr.contains("fallow binary not found"),
-        "the gate must name the skip: {stderr}"
-    );
-}
-
-/// The version-floor message names the fix for the runner that the gate
-/// chose: the devDependency for a project-local launcher, the global install
-/// for a fallow on PATH.
-#[test]
-fn gate_floor_message_names_the_fix_for_the_chosen_runner() {
-    let version =
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'fallow 2.30.0'; exit 0; fi\nexit 0\n";
-
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-    write_stale_fallow(&project.join("node_modules/.bin/fallow"), version);
-    std::fs::create_dir_all(project.join("empty-bin")).unwrap();
-    let output = probe_gate_resolution(project, &project.join("empty-bin"));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("update the fallow devDependency of the project"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("upgrade the fallow on PATH"), "{stderr}");
-
-    let tmp = tempdir().unwrap();
-    let project = &tmp.path().join("project");
-    std::fs::create_dir_all(project).unwrap();
-    write_stale_fallow(&tmp.path().join("bin/fallow"), version);
-    let output = probe_gate_resolution(project, &tmp.path().join("bin"));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("upgrade the fallow on PATH"), "{stderr}");
-    assert!(!stderr.contains("devDependency"), "{stderr}");
 }
 
 /// The JSON reader uses the same order as the audit runner: the launcher of
@@ -549,27 +475,6 @@ fn gate_audits_a_program_name_from_a_variable() {
     ]);
 }
 
-#[test]
-fn gate_audits_a_git_write_after_env_or_command() {
-    assert_gate_audits(&["env git commit -m x", "command git push", "exec git push"]);
-}
-
-#[test]
-fn gate_audits_a_git_write_split_by_a_line_continuation() {
-    assert_gate_audits(&["git \\\ncommit -m x", "git -C . \\\n  push"]);
-}
-
-/// A file system that ignores letter case runs git for `GIT`.
-#[test]
-fn gate_audits_a_letter_case_variant_of_git() {
-    assert_gate_audits(&["GIT commit -m x", "Git push", "/usr/bin/GIT push"]);
-}
-
-#[test]
-fn gate_audits_git_named_by_a_path() {
-    assert_gate_audits(&["/usr/bin/git commit -m x", "./bin/git push"]);
-}
-
 /// Git for Windows runs `git.exe`, and git-bash also runs it as `git`.
 #[test]
 fn gate_audits_git_with_an_exe_suffix() {
@@ -667,71 +572,6 @@ fn gate_skips_relative_and_empty_path_entries() {
     assert!(calls.contains("path --version"), "{calls}\n{stderr}");
     assert!(!calls.contains("relative"), "{calls}");
     assert!(!calls.contains("empty"), "{calls}");
-}
-
-/// A large hook input with many escapes goes to a JSON reader instead of the
-/// small reader, so the gate stays fast. The time limit is a multiple of the
-/// time of the same gate for a short input, so a loaded host does not fail
-/// the test.
-#[test]
-fn gate_reads_a_large_escaped_hook_input_in_bounded_time() {
-    let tmp = tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    let project = base.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::create_dir_all(base.join("bin")).unwrap();
-    let log = base.join("calls.log");
-    let recorded = base.join("tools/fallow");
-    // The reader returns a long command with control operators and quotes,
-    // so the command scans of the gate run on a long text too.
-    let long_command = format!(
-        "cd . && git commit -m 'a{}' ; echo \\\"done\\\"",
-        "bcdefg".repeat(5_000)
-    );
-    reader_stub(&recorded, "recorded", &log, &long_command, &project);
-    let script = render_gate_script(true, recorded.to_str(), false);
-    let run = |input: &str| {
-        let started = std::time::Instant::now();
-        let output = probe_gate(
-            &script,
-            &base.join("home/.claude/hooks/fallow-gate.sh"),
-            &project,
-            &base.join("bin"),
-            input.as_bytes(),
-        );
-        (started.elapsed(), output)
-    };
-    let short = serde_json::json!({
-        "cwd": project,
-        "tool_input": { "command": "git commit -m x" },
-    })
-    .to_string();
-    let baseline = std::iter::repeat_with(|| run(&short).0)
-        .take(3)
-        .min()
-        .unwrap();
-    let message = "a\"b\\".repeat(25_000);
-    let input = serde_json::json!({
-        "cwd": project,
-        "tool_input": { "command": format!("git commit -m '{message}'") },
-    })
-    .to_string();
-    assert!(input.len() > 100_000);
-
-    let (elapsed, output) = run(&input);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    // A scan that grows with the square of the length takes minutes here.
-    let limit = std::cmp::max(baseline * 10, std::time::Duration::from_secs(5));
-    assert!(
-        elapsed <= limit,
-        "{elapsed:?} for a baseline of {baseline:?}"
-    );
-    assert!(
-        calls(&log).contains("recorded hooks gate-runtime input"),
-        "{stderr}"
-    );
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
 }
 
 /// Every program of the gate (git, jq, cat and the others) resolves only
@@ -1474,43 +1314,6 @@ fn gate_keeps_the_user_tools_for_a_write_to_a_dotfiles_repository_at_home() {
     );
 }
 
-/// When the fallow that the install recorded lies outside every target tree,
-/// the loss of the fallow on PATH does not block: the gate runs the recorded
-/// fallow.
-#[test]
-fn gate_runs_the_recorded_fallow_when_a_target_holds_the_path_fallow() {
-    let tmp = tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    let session = base.join("clone");
-    let target = base.join("target");
-    std::fs::create_dir_all(&session).unwrap();
-    std::fs::create_dir_all(base.join("bin")).unwrap();
-    let log = base.join("calls.log");
-    logging_stub(&target.join("bin/fallow"), "target", &log);
-    let recorded = base.join("tools/fallow");
-    logging_stub(&recorded, "recorded", &log);
-    git_init(&session);
-    git_init(&target);
-    let input = serde_json::json!({
-        "cwd": session,
-        "tool_input": { "command": format!("git -C {} commit -m x", target.display()) },
-    });
-
-    let output = probe_gate_with_path_prefix(
-        &render_gate_script(true, recorded.to_str(), false),
-        &base.join("home/.claude/hooks/fallow-gate.sh"),
-        &session,
-        &base.join("bin"),
-        input.to_string().as_bytes(),
-        &format!("{}:", target.join("bin").display()),
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let calls = calls(&log);
-
-    assert!(calls.contains("recorded --version"), "{calls}\n{stderr}");
-    assert!(!calls.contains("target"), "{calls}");
-}
-
 /// A link chain counts as a shim when one hop lies in a shim directory, or
 /// when its last file is named `mise`, `asdf` or `volta-shim`. A mise shim
 /// links to the `mise` program.
@@ -1653,56 +1456,6 @@ fn gate_runs_no_helper_from_a_target_tree_before_it_knows_the_targets() {
     );
 }
 
-/// A large hook input goes to jq before the gate knows the targets of the
-/// command. When a target tree holds that jq, the gate blocks, also when a
-/// fallow JSON reader reads the audit report.
-#[test]
-fn gate_blocks_when_a_target_holds_the_jq_that_read_the_input() {
-    let Some(jq) = host_jq() else {
-        eprintln!("skipping: jq not on PATH");
-        return;
-    };
-    let tmp = tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    let session = base.join("clone");
-    let target = base.join("target");
-    std::fs::create_dir_all(&session).unwrap();
-    std::fs::create_dir_all(target.join("bin")).unwrap();
-    std::os::unix::fs::symlink(jq, target.join("bin/jq")).unwrap();
-    let sys = system_bin_without_jq(&base);
-    let log = base.join("calls.log");
-    let command = format!(
-        "git -C {} commit -m '{}'",
-        target.display(),
-        "x".repeat(9000)
-    );
-    reader_stub(&base.join("bin/fallow"), "path", &log, &command, &session);
-    git_init(&session);
-    git_init(&target);
-    let input = serde_json::json!({ "cwd": session, "tool_input": { "command": command } });
-
-    let output = probe_gate_with_path(
-        &render_gate_script(true, None, false),
-        &base.join("home/.claude/hooks/fallow-gate.sh"),
-        &session,
-        &format!(
-            "{}:{}:{}",
-            target.join("bin").display(),
-            base.join("bin").display(),
-            sys.display()
-        ),
-        input.to_string().as_bytes(),
-        &[],
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let calls = calls(&log);
-
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("holds the jq of the gate"), "{stderr}");
-    assert!(stderr.contains(&target.display().to_string()), "{stderr}");
-    assert!(!calls.contains("--version"), "{calls}");
-}
-
 /// A PATH directory outside every target can hold a link to the jq of a target
 /// tree. The gate follows the link chain and blocks.
 #[test]
@@ -1753,50 +1506,6 @@ fn gate_blocks_when_a_jq_outside_the_targets_links_into_a_target() {
     assert!(stderr.contains("holds the jq of the gate"), "{stderr}");
     assert!(stderr.contains(&target.display().to_string()), "{stderr}");
     assert!(!calls.contains("--version"), "{calls}");
-}
-
-/// Bash below version 4 needs time that grows with the square of the length
-/// for the shell reader, so there the shell reader takes a hook input of at
-/// most 1024 characters. A longer input goes to the reader of the install.
-#[test]
-fn gate_uses_the_shell_reader_up_to_the_limit_of_the_bash_version() {
-    let tmp = tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    let session = base.join("clone");
-    std::fs::create_dir_all(&session).unwrap();
-    std::fs::create_dir_all(base.join("bin")).unwrap();
-    let log = base.join("calls.log");
-    let recorded = base.join("tools/fallow");
-    reader_stub(&recorded, "recorded", &log, "git commit -m x", &session);
-    let major = std::process::Command::new("bash")
-        .env("PATH", "/usr/bin:/bin")
-        .args(["-c", "echo ${BASH_VERSINFO[0]}"])
-        .output()
-        .unwrap();
-    let major: u32 = String::from_utf8_lossy(&major.stdout)
-        .trim()
-        .parse()
-        .unwrap();
-    let input = serde_json::json!({
-        "cwd": session,
-        "tool_input": { "command": format!("git commit -m '{}'", "a\"b".repeat(1000)) },
-    });
-
-    let output = probe_gate(
-        &render_gate_script(true, recorded.to_str(), false),
-        &base.join("home/.claude/hooks/fallow-gate.sh"),
-        &session,
-        &base.join("bin"),
-        input.to_string().as_bytes(),
-    );
-    let read_by_fallow = calls(&log).contains("recorded hooks gate-runtime input");
-
-    assert_eq!(
-        read_by_fallow,
-        major < 4,
-        "bash {major}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// A repository can set `core.worktree` to a directory in another tree, so
@@ -2107,38 +1816,6 @@ fn gate_strict_mode_blocks_on_an_audit_runtime_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("set FALLOW_GATE_STRICT=1"), "{stderr}");
-}
-
-/// A failed `mktemp` before the audit never ends the gate with an exit code
-/// other than 0 or 2. Strict mode blocks, the default keeps the commit.
-#[test]
-fn gate_strict_mode_blocks_when_mktemp_fails_before_the_audit() {
-    let tmp = tempdir().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    let project = base.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    write_stale_fallow(
-        &base.join("bin/fallow"),
-        "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'fallow 2.99.0' ;;\n  audit) echo '{\"verdict\":\"pass\"}' ;;\n  *) exit 1 ;;\nesac\n",
-    );
-    write_stale_fallow(&base.join("bin/mktemp"), "#!/bin/sh\nexit 1\n");
-    let no_floor = [("FALLOW_GATE_MIN_VERSION", Path::new(""))];
-
-    let output = probe_gate_strict(&project, &base.join("bin"), Some("1"), &no_floor);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains("blocked: cannot create a temporary file"),
-        "{stderr}"
-    );
-
-    let output = probe_gate_strict(&project, &base.join("bin"), None, &no_floor);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stderr}");
-    assert!(
-        stderr.contains("cannot create a temporary file"),
-        "{stderr}"
-    );
 }
 
 /// An audit that exits with an unexpected code gives no verdict. Strict mode

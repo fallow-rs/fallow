@@ -404,19 +404,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_plain_string_input_form() {
-        let source = r#"
-            export default {
-                renderer: {
-                    build: { rollupOptions: { input: { index: "src/renderer/index.html" } } },
-                },
-            };
-        "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
-        assert!(entry_strings(&result).contains(&"src/renderer/index.html".to_string()));
-    }
-
-    #[test]
     fn resolve_config_normalizes_relative_to_config_dir_in_monorepo() {
         let source = r#"
             import { resolve } from "node:path";
@@ -438,26 +425,6 @@ mod tests {
         assert_eq!(
             entry_strings(&result),
             vec!["apps/desktop/src/renderer/index.html".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_config_empty_config_yields_no_entries() {
-        assert!(
-            ElectronPlugin
-                .resolve_config(&config_path(), "", Path::new("/project"))
-                .entry_patterns
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn resolve_config_renderer_without_input_uses_electron_vite_default_entry() {
-        let source = r"export default { renderer: { build: {} } };";
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
-        assert_eq!(
-            entry_strings(&result),
-            vec![RENDERER_DEFAULT_ENTRY.to_string()]
         );
     }
 

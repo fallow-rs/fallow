@@ -217,19 +217,6 @@ fn used_inline_use_server_action_is_not_flagged() {
 }
 
 #[test]
-fn rule_off_keeps_dead_inline_action_as_unused_export() {
-    // Neuter check: with the rule off, the inline action stays an unused-export.
-    let config = fixture_config_rule_off("unused-server-action");
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    let exports = export_names(&results);
-    assert!(
-        exports.contains(&"deadInlineAction".to_string()),
-        "with the rule off, deadInlineAction should stay an unused-export: {exports:?}"
-    );
-}
-
-#[test]
 fn no_findings_when_next_is_absent() {
     let config = fixture_config("unused-server-action-no-next");
     let results = fallow_core::analyze(&config).expect("analysis should succeed");

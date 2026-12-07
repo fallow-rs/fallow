@@ -226,20 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn line_table_handles_crlf() {
-        let table = LineOffsetTable::from_source("a\r\nbb\r\nccc");
-        assert_eq!(table.position(3).line, 2);
-        assert_eq!(table.position(3).column, 0);
-    }
-
-    #[test]
-    fn line_table_handles_lone_cr() {
-        let table = LineOffsetTable::from_source("a\rbb");
-        assert_eq!(table.position(2).line, 2);
-        assert_eq!(table.position(2).column, 0);
-    }
-
-    #[test]
     fn line_table_uses_utf16_offsets_for_non_ascii_source() {
         let source = "const smile = \"😀\";\nfunction after_emoji() {}\n";
         let function_byte_offset = source

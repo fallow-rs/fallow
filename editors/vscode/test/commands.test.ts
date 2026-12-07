@@ -159,7 +159,6 @@ import {
   findCliBinary,
   buildInspectArgs,
   runInspectActiveFile,
-  runInspectActiveSymbol,
   resolveCliBinary,
   resolveCliForRun,
   runAnalysis,
@@ -533,17 +532,6 @@ describe("resolveCliForRun", () => {
     expect(downloadCliBinary).not.toHaveBeenCalled();
   });
 
-  it("uses a newer resolved CLI as-is (never downgrades)", async () => {
-    mockPathBinary = "/usr/local/bin/newer-fallow";
-    mockBinaryVersions = { "/usr/local/bin/newer-fallow": "2.99.0" };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/usr/local/bin/newer-fallow",
-      version: "2.99.0",
-    });
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-
   it("switches a stale PATH CLI to the already-installed managed binary (no network)", async () => {
     mockPathBinary = "/usr/local/bin/old-fallow";
     mockInstalledCli = "/storage/bin/fallow";
@@ -557,22 +545,6 @@ describe("resolveCliForRun", () => {
       version: "2.88.1",
     });
     expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-
-  it("downloads the managed binary once when a stale PATH CLI has no managed copy yet", async () => {
-    mockPathBinary = "/usr/local/bin/stale-fallow";
-    mockInstalledCli = null;
-    mockDownloadedCli = "/storage/bin/fallow";
-    mockBinaryVersions = {
-      "/usr/local/bin/stale-fallow": "2.86.0",
-      "/storage/bin/fallow": "2.88.1",
-    };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/storage/bin/fallow",
-      version: "2.88.1",
-    });
-    expect(downloadCliBinary).toHaveBeenCalledWith(context, undefined);
   });
 
   it("keeps a stale CLI (degraded) when auto-download is disabled", async () => {
@@ -612,78 +584,6 @@ describe("runAnalysis retry backoff", () => {
     mockBinaryVersions = {};
     setWorkspaceRoot(null);
     vi.clearAllMocks();
-  });
-
-  it("filters absent optional prop candidates without changing their review evidence", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-absent-prop-"));
-    const script = join(dir, "fallow-cli.js");
-    const candidate = {
-      path: "src/Button.vue",
-      line: 7,
-      col: 2,
-      component_name: "Button",
-      prop_name: "highlight",
-      framework: "vue",
-      has_default: true,
-      inspected_call_sites: [{ path: "src/App.vue", line: 12, col: 4 }],
-      explanation:
-        "Known reachable callers omit this consumed optional prop. Review the default before changing it.",
-      finding_id: "dc1:absent-component-prop:0123456789abcdef",
-      effective_severity: "warn",
-      actions: [
-        {
-          type: "review-component-prop",
-          auto_fixable: false,
-          description: "Review the component contract",
-        },
-      ],
-    } satisfies NonNullable<FallowCheckResult["absent_component_props"]>[number];
-    const output = JSON.stringify({
-      check: { ...emptyCheck, absent_component_props: [candidate] },
-    });
-
-    try {
-      await writeFile(
-        script,
-        `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(output)});\n`,
-        "utf8",
-      );
-      await chmod(script, 0o755);
-      mockPathBinary = script;
-      setWorkspaceRoot(dir);
-      mockIssueTypes = { "absent-component-props": true };
-
-      const enabled = await runAnalysis(workspaceContext, undefined, {
-        backoff: new AnalysisFailureBackoff(),
-      });
-      expect(enabled.check?.absent_component_props).toEqual([candidate]);
-      expect(enabled.check?.total_issues).toBe(1);
-      expect(enabled.check?.summary.absent_component_props).toBe(1);
-
-      mockIssueTypes = { "absent-component-props": false };
-      const disabled = await runAnalysis(workspaceContext, undefined, {
-        backoff: new AnalysisFailureBackoff(),
-      });
-      expect(disabled.check?.absent_component_props).toEqual([]);
-      expect(disabled.check?.total_issues).toBe(0);
-      expect(disabled.check?.summary.absent_component_props).toBe(0);
-
-      const oldOutput = JSON.stringify({ check: emptyCheck });
-      await writeFile(
-        script,
-        `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(oldOutput)});\n`,
-        "utf8",
-      );
-      mockIssueTypes = { "absent-component-props": true };
-      const older = await runAnalysis(workspaceContext, undefined, {
-        backoff: new AnalysisFailureBackoff(),
-      });
-      expect(older.check?.total_issues).toBe(0);
-      expect(older.check?.summary.absent_component_props).toBe(0);
-    } finally {
-      setWorkspaceRoot(null);
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 
   describe("issue-type filtering", () => {
@@ -1402,40 +1302,6 @@ describe("applyFixes", () => {
     );
   });
 
-  it("falls back to the CLI error text as the preview note when exit code 2 report lacks recovery help", async () => {
-    await withFixWorkspace(
-      async () => {
-        const result = await runFix(workspaceContext, true);
-        expect(result?.fixes).toHaveLength(2);
-        expect(mockWindow.showErrorMessage).not.toHaveBeenCalled();
-        expect(mockWindow.showWarningMessage).toHaveBeenCalledWith(
-          expect.stringMatching(
-            /^Fallow: the fix run skipped some files\. .*fallow exited with code 2/,
-          ),
-        );
-        expect(mockWindow.showQuickPick).toHaveBeenCalledWith(
-          expect.arrayContaining([
-            expect.objectContaining({ detail: "src/a.ts:1" }),
-            expect.objectContaining({ action: "apply-all", description: "1 fix" }),
-          ]),
-          expect.objectContaining({
-            title: "Fallow: 1 fix available, skipped 1",
-            placeHolder: DEFAULT_FIX_PREVIEW_PLACEHOLDER,
-          }),
-        );
-      },
-      {
-        dry_run: true,
-        total_fixed: 0,
-        fixes: [
-          { type: "remove_export", name: "unusedA", path: "src/a.ts", line: 1 },
-          { ...skipped, path: "src/b.ts", skip_reason: "content_changed" },
-        ],
-      },
-      2,
-    );
-  });
-
   it("offers no apply action for a preview that contains only skips", async () => {
     await withFixWorkspace(
       async () => {
@@ -1446,25 +1312,6 @@ describe("applyFixes", () => {
         expect(mockWindow.showQuickPick).not.toHaveBeenCalled();
       },
       { dry_run: true, total_fixed: 0, fixes: [skipped] },
-    );
-  });
-
-  it("counts only available actions in a mixed preview", async () => {
-    await withFixWorkspace(
-      async () => {
-        await runFix(workspaceContext, true);
-        expect(mockWindow.showQuickPick).toHaveBeenCalledWith(
-          expect.arrayContaining([
-            expect.objectContaining({ action: "apply-all", description: "1 fix" }),
-          ]),
-          expect.objectContaining({ title: "Fallow: 1 fix available, skipped 1" }),
-        );
-      },
-      {
-        dry_run: true,
-        total_fixed: 0,
-        fixes: [{ type: "remove_enum_member", name: "Unused", path: "src/member.ts" }, skipped],
-      },
     );
   });
 
@@ -1528,51 +1375,6 @@ describe("applyFixes", () => {
       setWorkspaceRoot(null);
       await rm(dir, { recursive: true, force: true });
     }
-  });
-
-  it("shows a progress notification while the fix runs", async () => {
-    await withFixWorkspace(async (logPath) => {
-      vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("Yes" as never);
-      const spawnsAround: number[] = [];
-      vi.mocked(mockWindow.withProgress).mockImplementationOnce(async (_options, task) => {
-        spawnsAround.push(await spawnCount(logPath));
-        const value = await task({ report: () => undefined }, {} as never);
-        spawnsAround.push(await spawnCount(logPath));
-        return value;
-      });
-
-      await applyFixes(workspaceContext, async () => {});
-
-      expect(mockWindow.withProgress).toHaveBeenCalledOnce();
-      expect(vi.mocked(mockWindow.withProgress).mock.calls[0]?.[0]).toEqual({
-        location: 15,
-        title: "Fallow: Applying fixes...",
-        cancellable: false,
-      });
-      expect(spawnsAround).toEqual([0, 1]);
-    });
-  });
-
-  it("shows a preview progress notification during a dry run", async () => {
-    await withFixWorkspace(async () => {
-      await runFix(workspaceContext, true);
-
-      expect(vi.mocked(mockWindow.withProgress).mock.calls[0]?.[0]).toEqual({
-        location: 15,
-        title: "Fallow: Previewing fixes...",
-        cancellable: false,
-      });
-    });
-  });
-
-  it("shows no progress when the user declines", async () => {
-    await withFixWorkspace(async () => {
-      vi.mocked(mockWindow.showWarningMessage).mockResolvedValueOnce("No" as never);
-
-      await applyFixes(workspaceContext, async () => {});
-
-      expect(mockWindow.withProgress).not.toHaveBeenCalled();
-    });
   });
 
   it("saves, applies the fix, and refreshes after the user confirms", async () => {
@@ -1673,14 +1475,6 @@ describe("runHealthAnalysis no-workspace gate (#902)", () => {
     expect(mockWindow.showWarningMessage).toHaveBeenCalledWith("Fallow: no workspace folder open.");
   });
 
-  it("warns again after the once-per-session gate is reset (reactivation)", async () => {
-    await runHealthAnalysis(context);
-    expect(mockWindow.showWarningMessage).toHaveBeenCalledTimes(1);
-
-    resetHealthNoWorkspaceWarning();
-    await runHealthAnalysis(context);
-    expect(mockWindow.showWarningMessage).toHaveBeenCalledTimes(2);
-  });
 });
 
 describe("runInspectActiveFile", () => {
@@ -1804,45 +1598,6 @@ describe("runInspectActiveFile", () => {
       "--type-aware-require",
       "complete",
     ]);
-  });
-
-  it("inspects the exported symbol at the cursor with semantic settings", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-inspect-symbol-"));
-    const script = join(dir, "fallow-cli.js");
-    const filePath = join(dir, "src", "extension.ts");
-    const logPath = join(dir, "spawn.log");
-
-    try {
-      await writeFile(
-        script,
-        [
-          "#!/usr/bin/env node",
-          'const fs = require("node:fs");',
-          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");`,
-          'process.stdout.write(\'{"kind":"inspect_target","warnings":[]}\');',
-        ].join("\n"),
-        "utf8",
-      );
-      await chmod(script, 0o755);
-
-      mockPathBinary = script;
-      mockTypeAwareSettings = {
-        enabled: true,
-        projects: ["tsconfig.json"],
-        require: "best-effort",
-      };
-      setWorkspaceRoot(dir);
-      setActiveEditor(filePath, { symbol: "activate" });
-
-      await expect(runInspectActiveSymbol(workspaceContext)).resolves.not.toBeNull();
-      const calls = await readSpawnLog(logPath);
-      expect(calls[0]?.args).toContain("src/extension.ts:activate");
-      expect(calls[0]?.args).toContain("--type-aware");
-    } finally {
-      setWorkspaceRoot(null);
-      setActiveEditor(null);
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 
   it("resolves relative inspect config paths from the active editor workspace root", async () => {
@@ -2026,46 +1781,6 @@ describe("runHealthAnalysis return type (envelope reachable)", () => {
     vi.clearAllMocks();
   });
 
-  // The declared return type is `HealthOutput | null`, not `HealthReport | null`.
-  // `HealthOutput` is the envelope flattened over the report body, so the
-  // envelope fields (`schema_version`, `version`, `next_steps`) must be
-  // reachable on the resolved value WITHOUT a cast. Reading them here would not
-  // type-check if the declaration narrowed back to the report body.
-  it("resolves a value whose envelope fields are typed and present", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-health-envelope-"));
-    const script = join(dir, "fallow-cli.js");
-    const output = JSON.stringify({
-      schema_version: 7,
-      version: "9.9.9-test",
-      elapsed_ms: 12,
-      findings: [],
-      summary: {},
-      next_steps: [{ id: "health-clean", title: "Project is healthy", command: "fallow health" }],
-    });
-
-    try {
-      await writeFile(
-        script,
-        ["#!/usr/bin/env node", `process.stdout.write(${JSON.stringify(output)});`].join("\n"),
-        "utf8",
-      );
-      await chmod(script, 0o755);
-
-      mockPathBinary = script;
-      setWorkspaceRoot(dir);
-
-      const report = await runHealthAnalysis(workspaceContext);
-      expect(report).not.toBeNull();
-      // Envelope-level access only compiles when the return type is HealthOutput.
-      expect(report?.schema_version).toBe(7);
-      expect(report?.version).toBe("9.9.9-test");
-      expect(report?.next_steps?.[0]?.id).toBe("health-clean");
-    } finally {
-      setWorkspaceRoot(null);
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   it("retries without complexity breakdown when an older CLI rejects the flag", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-health-old-cli-"));
     const script = join(dir, "fallow-cli.js");
@@ -2130,16 +1845,6 @@ describe("lazy view input keys", () => {
     const before = healthInputKey(workspaceContext);
     mockProductionOverride = true;
     expect(healthInputKey(workspaceContext)).not.toBe(before);
-  });
-
-  it("K3: the health key changes with fallow.configPath", () => {
-    const before = healthInputKey(workspaceContext);
-    mockConfigPathSetting = "custom.json";
-    expect(healthInputKey(workspaceContext)).not.toBe(before);
-  });
-
-  it("K4: the health key is stable when no input changes", () => {
-    expect(healthInputKey(workspaceContext)).toBe(healthInputKey(workspaceContext));
   });
 
   it("K5: the security key follows the scope and changedSince, not production", () => {

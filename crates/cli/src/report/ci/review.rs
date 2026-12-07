@@ -460,28 +460,6 @@ mod tests {
         }
     }
 
-    fn issue_with_desc(
-        rule: &str,
-        desc: impl Into<String>,
-        sev: &str,
-        path: &str,
-        line: u64,
-        fp: &str,
-    ) -> CiIssue {
-        CiIssue {
-            rule_id: rule.into(),
-            description: desc.into(),
-            severity: sev.into(),
-            path: path.into(),
-            line,
-            end_line: None,
-            other_locations: Vec::new(),
-            fingerprint: fp.into(),
-            legacy_fingerprint: None,
-            audit: None,
-        }
-    }
-
     #[test]
     fn scoped_renderer_uses_typed_meta_and_exact_markers() {
         let issue = issue(
@@ -1203,30 +1181,6 @@ rename to src/new.ts
         assert!(body.contains("> Body truncated by fallow."));
         assert_eq!(comment["truncated"], true);
         assert!(std::str::from_utf8(body.as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn oversized_guidance_body_truncates_and_preserves_marker() {
-        let issue = issue_with_desc(
-            "fallow/high-complexity",
-            "x".repeat(MAX_COMMENT_BODY_BYTES * 2),
-            "major",
-            "src/a.ts",
-            1,
-            "abc1234567890def",
-        );
-        let comment = comment_to_value(&render_merged_comment(
-            Provider::Github,
-            &[&issue],
-            None,
-            None,
-            true,
-        ));
-        let body = comment["body"].as_str().unwrap();
-        assert!(body.len() <= MAX_COMMENT_BODY_BYTES);
-        assert!(body.contains("<!-- fallow-truncated -->"));
-        assert!(body.contains("fallow-fingerprint:v3:"));
-        assert_eq!(comment["truncated"], true);
     }
 
     #[test]

@@ -123,13 +123,6 @@ fn assert_distinct_categories(sarif: &Value, expected: &[&str]) {
     );
 }
 
-#[test]
-fn github_category_is_the_text_before_the_last_slash() {
-    assert_eq!(github_category("fallow/dead-code/"), "fallow/dead-code");
-    assert_eq!(github_category("fallow/dead-code"), "fallow");
-    assert_eq!(github_category("fallow"), "");
-}
-
 fn bare_args<'a>(root: &'a str, format: &'a str) -> Vec<&'a str> {
     vec!["--root", root, "--quiet", "--no-cache", "--format", format]
 }

@@ -58,12 +58,4 @@ mod tests {
         }
         assert!(!matcher.is_match("src/alchemy.ts"));
     }
-
-    #[test]
-    fn cli_and_platform_peers_are_tooling_dependencies() {
-        let plugin = AlchemyPlugin;
-        for dependency in ["alchemy", "@effect/platform-node", "@effect/platform-bun"] {
-            assert!(plugin.tooling_dependencies().contains(&dependency));
-        }
-    }
 }

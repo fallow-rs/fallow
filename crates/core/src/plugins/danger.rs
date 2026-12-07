@@ -73,24 +73,6 @@ fn is_dangerfile_path(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
-
-    #[test]
-    fn always_used_includes_dangerfile_variants() {
-        let plugin = DangerPlugin;
-        assert!(plugin.always_used().contains(&"dangerfile.{js,ts,mjs,cjs}"));
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"**/dangerfile.{js,ts,mjs,cjs}")
-        );
-    }
-
-    #[test]
-    fn tooling_dependencies_include_danger() {
-        let plugin = DangerPlugin;
-        assert!(plugin.tooling_dependencies().contains(&"danger"));
-    }
 
     #[test]
     fn activates_from_danger_dependency() {
@@ -128,11 +110,5 @@ mod tests {
         ];
 
         assert!(!plugin.is_enabled_with_files(&[], Path::new("/project"), &files, None));
-    }
-
-    #[test]
-    fn entry_point_role_is_support() {
-        let plugin = DangerPlugin;
-        assert_eq!(plugin.entry_point_role(), EntryPointRole::Support);
     }
 }

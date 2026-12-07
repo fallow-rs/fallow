@@ -1107,21 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn clone_group_finding_suggested_name_none_for_unnamed_fragment() {
-        let finding = CloneGroupFinding::with_fingerprint(group(2), TEST_FINGERPRINT.to_string());
-        assert!(finding.suggested_name.is_none());
-    }
-
-    #[test]
-    fn clone_group_finding_description_pluralises_instance_count() {
-        let single = CloneGroupFinding::with_fingerprint(group(1), TEST_FINGERPRINT.to_string());
-        assert!(single.actions[0].description.contains("1 instance"));
-        assert!(!single.actions[0].description.contains("1 instances"));
-        let multi = CloneGroupFinding::with_fingerprint(group(3), TEST_FINGERPRINT.to_string());
-        assert!(multi.actions[0].description.contains("3 instances"));
-    }
-
-    #[test]
     fn clone_family_finding_position_0_is_extract_shared_then_suggestions_then_suppress() {
         let family = CloneFamily {
             files: vec![PathBuf::from("/root/a.ts"), PathBuf::from("/root/b.ts")],

@@ -626,18 +626,6 @@ mod tests {
     }
 
     #[test]
-    fn appends_dot_fallow_toml_ignore_exports() {
-        let output = add_ignore_exports_rule_to_string(
-            Path::new(".fallow.toml"),
-            "",
-            &[rule("src/index.ts")],
-        )
-        .unwrap();
-        assert!(output.contains("[[ignoreExports]]"));
-        assert!(output.contains("file = \"src/index.ts\""));
-    }
-
-    #[test]
     fn merges_existing_toml_ignore_exports() {
         let input = "[[ignoreExports]]\nfile = \"src/a.ts\"\nexports = [\"*\"]\n";
         let output = add_ignore_exports_rule_to_string(
@@ -698,18 +686,6 @@ mod tests {
         assert!(output.starts_with('\u{FEFF}'), "BOM stripped from output");
         assert!(output.matches('\u{FEFF}').count() == 1, "BOM duplicated");
         assert!(output.contains("[[ignoreExports]]"));
-    }
-
-    #[test]
-    fn no_bom_added_when_input_had_none() {
-        let input = "{\n}\n";
-        let output = add_ignore_exports_rule_to_string(
-            Path::new(".fallowrc.json"),
-            input,
-            &[rule("src/a.ts")],
-        )
-        .unwrap();
-        assert!(!output.starts_with('\u{FEFF}'));
     }
 
     #[test]

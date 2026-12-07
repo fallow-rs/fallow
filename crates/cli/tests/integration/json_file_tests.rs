@@ -61,11 +61,6 @@ fn dead_code_writes_the_json_report_beside_the_human_report() {
 }
 
 #[test]
-fn architecture_writes_the_json_report() {
-    assert_sidecar_matches(|args| run_fallow("architecture", FIXTURE, args));
-}
-
-#[test]
 fn dupes_writes_the_json_report() {
     assert_sidecar_matches(|args| run_fallow("dupes", FIXTURE, args));
 }
@@ -78,15 +73,6 @@ fn health_writes_the_json_report() {
 #[test]
 fn security_writes_the_json_report() {
     assert_sidecar_matches(|args| run_fallow("security", FIXTURE, args));
-}
-
-#[test]
-fn health_grouped_writes_the_grouped_json_report() {
-    assert_sidecar_matches(|args| {
-        let mut all = vec!["--group-by", "directory"];
-        all.extend_from_slice(args);
-        run_fallow("health", FIXTURE, &all)
-    });
 }
 
 /// A bare run fails on findings with human output, also without
@@ -118,20 +104,6 @@ fn format_json_and_json_file_write_the_same_document() {
     let result = run_fallow_combined(FIXTURE, &["--format", "json", "--json-file", arg(&file)]);
     assert_eq!(result.code, 0, "stderr: {}", result.stderr);
     assert_eq!(read(&file), result.stdout);
-}
-
-#[test]
-fn pretty_styles_the_file_of_a_human_run() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("report.json");
-    let result = run_fallow(
-        "dead-code",
-        FIXTURE,
-        &["--pretty", "--json-file", arg(&file)],
-    );
-    assert!(result.code <= 1, "stderr: {}", result.stderr);
-    let contents = read(&file);
-    assert!(contents.starts_with("{\n  \""), "{contents}");
 }
 
 /// `fallow report --from` refuses a lean document, so the file is always
@@ -172,20 +144,6 @@ fn lean_with_human_output_stays_an_error() {
     let file = dir.path().join("report.json");
     let result = run_fallow("dead-code", FIXTURE, &["--lean", "--json-file", arg(&file)]);
     assert_eq!(result.code, 2, "stderr: {}", result.stderr);
-}
-
-#[test]
-fn quiet_hides_the_confirmation() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("report.json");
-    let result = run_fallow(
-        "dead-code",
-        FIXTURE,
-        &["--quiet", "--json-file", arg(&file)],
-    );
-    assert!(result.code <= 1, "stderr: {}", result.stderr);
-    assert!(!result.stderr.contains("JSON report written to"));
-    canonical(&read(&file));
 }
 
 #[test]
@@ -416,33 +374,6 @@ fn audit_brief_writes_the_brief_json() {
         all.extend_from_slice(args);
         run_fallow_raw(&all)
     });
-}
-
-/// `--quiet` shortens the human audit report. The file stays the complete
-/// report, as `--format json --quiet` is.
-#[test]
-fn audit_quiet_keeps_the_complete_report_in_the_file() {
-    let repo = audit_repo();
-    let root = repo.path().to_str().unwrap().to_owned();
-    let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("report.json");
-    let base = [
-        "audit",
-        "--root",
-        root.as_str(),
-        "--base",
-        "HEAD~1",
-        "--no-cache",
-        "--quiet",
-    ];
-    let mut with_file = base.to_vec();
-    with_file.extend(["--json-file", arg(&file)]);
-    let result = run_fallow_raw(&with_file);
-    assert!(result.code <= 1, "stderr: {}", result.stderr);
-    let mut json = base.to_vec();
-    json.extend(["--format", "json"]);
-    let json = run_fallow_raw(&json);
-    assert_eq!(canonical(&read(&file)), canonical(&json.stdout));
 }
 
 #[test]

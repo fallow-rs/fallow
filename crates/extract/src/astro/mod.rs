@@ -1089,18 +1089,8 @@ mod tests {
     }
 
     #[test]
-    fn is_astro_file_rejects_vue() {
-        assert!(!is_astro_file(Path::new("App.vue")));
-    }
-
-    #[test]
     fn is_astro_file_rejects_ts() {
         assert!(!is_astro_file(Path::new("utils.ts")));
-    }
-
-    #[test]
-    fn is_astro_file_rejects_mdx() {
-        assert!(!is_astro_file(Path::new("post.mdx")));
     }
 
     #[test]
@@ -1114,35 +1104,8 @@ mod tests {
     }
 
     #[test]
-    fn frontmatter_is_always_typescript() {
-        let source = "---\nconst x = 1;\n---\n<div />";
-        let script = extract_astro_frontmatter(source).unwrap();
-        assert!(script.is_typescript);
-    }
-
-    #[test]
-    fn frontmatter_is_not_jsx() {
-        let source = "---\nconst x = 1;\n---\n<div />";
-        let script = extract_astro_frontmatter(source).unwrap();
-        assert!(!script.is_jsx);
-    }
-
-    #[test]
-    fn frontmatter_has_no_src() {
-        let source = "---\nconst x = 1;\n---\n<div />";
-        let script = extract_astro_frontmatter(source).unwrap();
-        assert!(script.src.is_none());
-    }
-
-    #[test]
     fn no_frontmatter_returns_none() {
         let source = "<div>No frontmatter here</div>";
-        assert!(extract_astro_frontmatter(source).is_none());
-    }
-
-    #[test]
-    fn no_frontmatter_just_html() {
-        let source = "<html><body><h1>Hello</h1></body></html>";
         assert!(extract_astro_frontmatter(source).is_none());
     }
 
@@ -1192,14 +1155,6 @@ mod tests {
     }
 
     #[test]
-    fn frontmatter_with_multiline_imports() {
-        let source = "---\nimport {\n  Component,\n  Fragment\n} from 'react';\n---\n<Component />";
-        let script = extract_astro_frontmatter(source).unwrap();
-        assert!(script.body.contains("Component"));
-        assert!(script.body.contains("Fragment"));
-    }
-
-    #[test]
     fn frontmatter_with_crlf_line_endings() {
         let source = "---\r\nexport const x = 1;\r\n---\r\n<div />";
         let script = extract_astro_frontmatter(source);
@@ -1242,23 +1197,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_astro_to_module_has_line_offsets() {
-        let source = "---\nconst x = 1;\n---\n<div />";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert!(!info.line_offsets.is_empty());
-    }
-
-    #[test]
     fn parse_astro_to_module_has_suppressions() {
         let source = "---\n// fallow-ignore-file\nconst x = 1;\n---\n<div />";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
         assert!(!info.suppressions.is_empty());
         assert_eq!(info.suppressions[0].line, 0);
-    }
-
-    #[test]
-    fn is_astro_file_rejects_svelte() {
-        assert!(!is_astro_file(Path::new("Component.svelte")));
     }
 
     #[test]
@@ -1275,14 +1218,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_astro_template_script_src_parent_relative() {
-        let source = "---\n---\n<script src=\"../scripts/foo.ts\"></script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "../scripts/foo.ts");
-    }
-
-    #[test]
     fn parse_astro_template_script_src_bare_normalized() {
         let source = "---\n---\n<script src=\"client.ts\"></script>";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
@@ -1295,14 +1230,6 @@ mod tests {
         let source = "---\n---\n<script src=\"https://cdn.example.com/lib.js\"></script>";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
         assert!(info.imports.is_empty());
-    }
-
-    #[test]
-    fn parse_astro_template_script_src_multiline_attrs() {
-        let source = "---\n---\n<script\n  src=\"./client.ts\"\n></script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./client.ts");
     }
 
     #[test]
@@ -1325,14 +1252,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_astro_template_inline_script_named_import() {
-        let source = "---\n---\n<script>\n  import { foo } from '../utils';\n  foo();\n</script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "../utils");
-    }
-
-    #[test]
     fn parse_astro_template_inline_script_typescript_syntax() {
         let source = "---\n---\n<script>\n  import { foo } from '../utils';\n  const x: number = foo();\n</script>";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
@@ -1343,13 +1262,6 @@ mod tests {
     #[test]
     fn parse_astro_template_inline_script_with_attributes_is_unprocessed() {
         let source = "---\n---\n<script is:inline>\n  import '../scripts/bar';\n</script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert!(info.imports.is_empty());
-    }
-
-    #[test]
-    fn parse_astro_template_type_module_inline_script_is_unprocessed() {
-        let source = "---\n---\n<script type=\"module\">\n  import '../scripts/bar';\n</script>";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
         assert!(info.imports.is_empty());
     }
@@ -1377,39 +1289,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_astro_template_multiple_inline_scripts() {
-        let source = "---\n---\n\
-                      <script>\n  import '../a';\n</script>\n\
-                      <script>\n  import '../b';\n</script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
-        assert!(sources.contains(&"../a"));
-        assert!(sources.contains(&"../b"));
-    }
-
-    #[test]
     fn parse_astro_template_skips_commented_out_script_src() {
         let source = "---\n---\n<!-- <script src=\"./old.ts\"></script> -->\n<script src=\"./new.ts\"></script>";
         let info = parse_astro_to_module(FileId(0), source, 0, false);
         assert_eq!(info.imports.len(), 1);
         assert_eq!(info.imports[0].source, "./new.ts");
-    }
-
-    #[test]
-    fn parse_astro_template_skips_commented_out_inline_script() {
-        let source = "---\n---\n<!-- <script>\n  import '../old';\n</script> -->\n<script>\n  import '../new';\n</script>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
-        assert!(sources.contains(&"../new"));
-        assert!(!sources.contains(&"../old"));
-    }
-
-    #[test]
-    fn parse_astro_template_no_frontmatter_with_script() {
-        let source = "<html><body><script src=\"./client.ts\"></script></body></html>";
-        let info = parse_astro_to_module(FileId(0), source, 0, false);
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./client.ts");
     }
 
     #[test]

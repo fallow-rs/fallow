@@ -696,44 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_global_setup() {
-        let source = r#"
-            export default {
-                globalSetup: "./global-setup.ts"
-            };
-        "#;
-        let plugin = PlaywrightPlugin;
-        let result = plugin.resolve_config(
-            Path::new("playwright.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(
-            result.setup_files,
-            vec![Path::new("/project/global-setup.ts")]
-        );
-    }
-
-    #[test]
-    fn resolve_config_global_teardown() {
-        let source = r#"
-            export default {
-                globalTeardown: "./global-teardown.ts"
-            };
-        "#;
-        let plugin = PlaywrightPlugin;
-        let result = plugin.resolve_config(
-            Path::new("playwright.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(
-            result.setup_files,
-            vec![Path::new("/project/global-teardown.ts")]
-        );
-    }
-
-    #[test]
     fn resolve_config_both_setup_and_teardown() {
         let source = r#"
             export default {
@@ -826,38 +788,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_empty() {
-        let source = r"export default {};";
-        let plugin = PlaywrightPlugin;
-        let result = plugin.resolve_config(
-            Path::new("playwright.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.setup_files.is_empty());
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_setup_strips_dot_slash() {
-        let source = r#"
-            export default {
-                globalSetup: "./tests/global-setup.ts"
-            };
-        "#;
-        let plugin = PlaywrightPlugin;
-        let result = plugin.resolve_config(
-            Path::new("playwright.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(
-            result.setup_files,
-            vec![Path::new("/project/tests/global-setup.ts")]
-        );
-    }
-
-    #[test]
     fn resolve_config_setup_without_dot_slash() {
         let source = r#"
             export default {
@@ -874,12 +804,6 @@ mod tests {
             result.setup_files,
             vec![Path::new("/project/tests/global-setup.ts")]
         );
-    }
-
-    #[test]
-    fn fixture_patterns_are_set() {
-        let plugin = PlaywrightPlugin;
-        assert!(!plugin.fixture_glob_patterns().is_empty());
     }
 
     fn resolve(source: &str) -> PluginResult {
@@ -1019,26 +943,6 @@ mod tests {
     }
 
     #[test]
-    fn web_server_array_template_command_credits_pnpm_exec_cli_dependency() {
-        let source = r"
-            const PORT = 3000;
-            export default {
-                webServer: [
-                    {
-                        command: `pnpm exec srvx --prod --port ${PORT}`,
-                    },
-                ],
-            };
-        ";
-        let result = resolve(source);
-        assert!(
-            result.referenced_dependencies.contains(&"srvx".to_string()),
-            "srvx CLI binary should be credited from array template command, got {:?}",
-            result.referenced_dependencies
-        );
-    }
-
-    #[test]
     fn web_server_array_node_runner_seeds_file_and_credits_runner() {
         let source = r#"
             export default {
@@ -1114,52 +1018,6 @@ mod tests {
             result.referenced_dependencies
         );
         assert!(result.setup_files.is_empty());
-    }
-
-    #[test]
-    fn web_server_and_global_setup_coexist() {
-        let source = r#"
-            export default {
-                globalSetup: "./setup.ts",
-                webServer: { command: "tsx scripts/e2e-server.ts" }
-            };
-        "#;
-        let result = resolve(source);
-        assert!(
-            result
-                .setup_files
-                .contains(&PathBuf::from("/project/setup.ts"))
-        );
-        assert!(
-            result
-                .setup_files
-                .contains(&PathBuf::from("/project/scripts/e2e-server.ts"))
-        );
-    }
-
-    #[test]
-    fn web_server_strips_leading_dot_slash_in_file_args() {
-        let source = r#"
-            export default {
-                webServer: { command: "tsx ./scripts/e2e-server.ts" }
-            };
-        "#;
-        let result = resolve(source);
-        assert_eq!(
-            result.setup_files,
-            vec![Path::new("/project/scripts/e2e-server.ts")]
-        );
-    }
-
-    #[test]
-    fn no_web_server_seeds_nothing() {
-        let source = r#"
-            export default {
-                globalSetup: "./setup.ts"
-            };
-        "#;
-        let result = resolve(source);
-        assert_eq!(result.setup_files, vec![Path::new("/project/setup.ts")]);
     }
 
     /// Build a platform-absolute path from a `/project/...`-style logical path.

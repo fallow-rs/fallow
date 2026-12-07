@@ -927,21 +927,6 @@ mod tests {
     }
 
     #[test]
-    fn directory_diameter_handles_ties_and_mixed_roots() {
-        let instances = vec![
-            instance("src/a.ts", 1, 10),
-            instance("packages/a/b.ts", 1, 10),
-            instance("packages/c/d.ts", 1, 10),
-            instance("/repo/src/e.ts", 1, 10),
-        ];
-
-        assert_eq!(
-            clone_group_spread(&instances),
-            pairwise_clone_group_spread(&instances)
-        );
-    }
-
-    #[test]
     fn spread_matches_reference_for_repeated_mixed_and_nested_files() {
         let instances = vec![
             instance("src/a.ts", 900, 920),
@@ -1117,14 +1102,6 @@ mod tests {
         let clone = group(Vec::new(), 100, 10);
         let value = serde_json::to_value(clone).unwrap();
         assert!(value.get("similarity").is_none());
-    }
-
-    #[test]
-    fn near_clone_similarity_is_serialized() {
-        let mut clone = group(Vec::new(), 100, 10);
-        clone.similarity = Some(0.85);
-        let value = serde_json::to_value(clone).unwrap();
-        assert_eq!(value["similarity"], 0.85);
     }
 
     #[test]

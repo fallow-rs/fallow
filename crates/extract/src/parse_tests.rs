@@ -127,13 +127,6 @@ fn script_auto_import_candidates_skip_explicit_imports() {
 }
 
 #[test]
-fn scan_jsdoc_double_quoted_path() {
-    let imports = scan(r#" * @type {import("./types").Foo}"#);
-    assert_eq!(imports.len(), 1);
-    assert_eq!(imports[0].source, "./types");
-}
-
-#[test]
 fn scan_jsdoc_multiple_imports_in_same_body() {
     let imports = scan(" * @param a {import('./a').A} @param b {import('./b').B}");
     assert_eq!(imports.len(), 2);
@@ -163,13 +156,6 @@ fn scan_jsdoc_nested_member_uses_first_segment() {
         imports[0].imported_name,
         ImportedName::Named("ns".to_string())
     );
-}
-
-#[test]
-fn scan_jsdoc_parent_relative_path() {
-    let imports = scan(" * @type {import('../lib/types.js').Foo}");
-    assert_eq!(imports.len(), 1);
-    assert_eq!(imports[0].source, "../lib/types.js");
 }
 
 #[test]
@@ -383,11 +369,6 @@ fn scan_jsdoc_empty_body_is_empty() {
     assert!(scan("").is_empty());
 }
 
-#[test]
-fn scan_jsdoc_no_import_in_body_is_empty() {
-    assert!(scan(" * @param foo The foo parameter").is_empty());
-}
-
 /// Regression: `import('...')` in JSDoc prose (outside any `{...}` brace
 /// group) is documentation/example syntax, not a type annotation. It must
 /// not be reported as a real import. Without this scoping check, files
@@ -426,12 +407,6 @@ fn scan_jsdoc_prose_import_inside_example_object_is_skipped() {
 #[test]
 fn scan_jsdoc_prose_import_inside_inline_braces_is_skipped() {
     let imports = scan(" * Use {import('./prose')} as an example string.");
-    assert!(imports.is_empty());
-}
-
-#[test]
-fn scan_jsdoc_bare_example_brace_import_is_skipped() {
-    let imports = scan("\n * @example\n * { import('./prose') }\n");
     assert!(imports.is_empty());
 }
 

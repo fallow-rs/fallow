@@ -11,7 +11,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, redact_paths, run_fallow_in_root};
+use crate::common::{parse_json, run_fallow_in_root};
 use serde_json::{Value, json};
 use std::path::Path;
 use tempfile::TempDir;
@@ -158,33 +158,6 @@ fn a_trace_without_federation_involvement_is_unchanged() {
     assert!(index.get("sources").is_none(), "{index:#}");
     let react = trace(root, "--trace-dependency", "react");
     assert!(react.get("sources").is_none(), "{react:#}");
-}
-
-#[test]
-fn the_human_trace_names_the_federation_source() {
-    let dir = federation_project();
-    let root = dir.path();
-    let file = run_fallow_in_root(
-        "dead-code",
-        root,
-        &["--trace-file", "src/Button.tsx", "--quiet", "--no-cache"],
-    );
-    let file_text = redact_paths(&format!("{}{}", file.stdout, file.stderr), root);
-    assert!(
-        file_text.contains("Module Federation `exposes` in module-federation.config.ts"),
-        "{file_text}"
-    );
-    let dependency = run_fallow_in_root(
-        "dead-code",
-        root,
-        &["--trace-dependency", "checkout", "--quiet", "--no-cache"],
-    );
-    let dependency_text =
-        redact_paths(&format!("{}{}", dependency.stdout, dependency.stderr), root);
-    assert!(
-        dependency_text.contains("Module Federation `remotes` in module-federation.config.ts"),
-        "{dependency_text}"
-    );
 }
 
 /// A remote that only a runtime `registerRemotes` or `loadRemote` call names

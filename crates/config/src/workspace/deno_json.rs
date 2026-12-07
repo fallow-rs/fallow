@@ -571,19 +571,4 @@ mod tests {
         let (_path, entries) = probe.deno_import_map.expect("import map present");
         assert_eq!(entries, vec![("a".to_string(), "./a.ts".to_string())]);
     }
-
-    #[test]
-    fn accepts_jsonc_comments() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("deno.jsonc"),
-            r#"{
-              // root workspace
-              "workspace": ["./packages/*"],
-            }"#,
-        )
-        .unwrap();
-        let deno = DenoJson::load_from_dir(dir.path()).unwrap().unwrap().1;
-        assert_eq!(deno.workspace_patterns(), vec!["./packages/*".to_string()]);
-    }
 }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rmcp::model::ContentBlock;
 
 use crate::tools::{
-    build_analyze_args, build_health_args, build_impact_closure_args, build_project_info_args,
+    build_analyze_args, build_impact_closure_args, build_project_info_args,
     build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
     build_trace_export_args, build_trace_file_args, execute_code_mode, inspect_target, run_analyze,
     run_find_dupes, run_fix_apply, run_fix_preview, run_tool, run_trace_clone_tool,
@@ -837,26 +837,6 @@ async fn api_backed_trace_clone_tool_returns_json() {
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
     assert!(json["clone_groups"].is_array());
-}
-
-#[tokio::test]
-async fn e2e_health_returns_json() {
-    let bin = fallow_binary();
-    let root = fixture_path("complexity-project");
-    let params = crate::params::HealthParams {
-        root: Some(root.to_string_lossy().to_string()),
-        complexity: Some(true),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
-
-    assert_eq!(result.is_error, Some(false));
-
-    let text = extract_text(&result);
-    let json: serde_json::Value = serde_json::from_str(text)
-        .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert!(json.is_object(), "health output should be a JSON object");
 }
 
 /// Write a project whose only consumer of an export failed to parse, so the

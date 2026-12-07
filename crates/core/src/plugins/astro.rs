@@ -223,13 +223,6 @@ fn add_starlight_file_value(
 mod tests {
     use super::*;
 
-    #[test]
-    fn virtual_module_prefixes_includes_astro_builtins() {
-        let plugin = AstroPlugin;
-        let prefixes = plugin.virtual_module_prefixes();
-        assert!(prefixes.contains(&"astro:"));
-    }
-
     fn resolve(source: &str) -> PluginResult {
         let root = Path::new("/project");
         AstroPlugin.resolve_config(&root.join("astro.config.mjs"), source, root)

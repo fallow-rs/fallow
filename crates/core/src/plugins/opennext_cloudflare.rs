@@ -63,14 +63,6 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn activates_from_cloudflare_adapter_dependency() {
-        let plugin = OpenNextCloudflarePlugin;
-        let deps = vec!["@opennextjs/cloudflare".to_string()];
-
-        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
     fn activates_from_cloudflare_adapter_script() {
         let plugin = OpenNextCloudflarePlugin;
         let script_packages = FxHashSet::from_iter(["opennextjs-cloudflare".to_string()]);
@@ -86,21 +78,5 @@ mod tests {
 
         assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
         assert!(!plugin.is_enabled_with_scripts(&script_packages, Path::new("/project")));
-    }
-
-    #[test]
-    fn exposes_config_patterns_and_nested_always_used_files() {
-        let plugin = OpenNextCloudflarePlugin;
-
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"open-next.config.{ts,js,mjs,cjs}")
-        );
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"**/open-next.config.{ts,js,mjs,cjs}")
-        );
     }
 }

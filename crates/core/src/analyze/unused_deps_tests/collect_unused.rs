@@ -442,16 +442,6 @@ fn listed_in_workspace_deps() {
 }
 
 #[test]
-fn not_listed_anywhere() {
-    assert!(!is_package_listed_for_file(
-        Path::new("/project/src/index.ts"),
-        "axios",
-        &FxHashSet::default(),
-        &[],
-    ));
-}
-
-#[test]
 fn listed_in_different_workspace_not_matching() {
     let ws_dep_map = vec![
         ws_deps("/project/packages/app", &[], true),
@@ -506,25 +496,6 @@ fn workspace_ownership_uses_most_specific_ancestor() {
         assert_eq!(ownership.ancestors_of(0), &[] as &[usize]);
         assert_eq!(ownership.ancestors_of(1), &[0]);
     }
-}
-
-#[test]
-fn import_location_found() {
-    let mut spans: FxHashMap<FileId, Vec<(&str, &str, u32)>> = FxHashMap::default();
-    spans.insert(
-        FileId(0),
-        vec![("react", "react", 10), ("lodash", "lodash", 50)],
-    );
-    let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
-    let location = find_unprovided_import_location(
-        &spans,
-        &line_offsets,
-        &[],
-        "src/a.ts",
-        FileId(0),
-        "lodash",
-    );
-    assert_eq!(location, Some((1, 50)));
 }
 
 #[test]

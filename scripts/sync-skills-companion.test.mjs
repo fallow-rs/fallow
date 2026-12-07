@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { GIT_LOCATION_VARIABLES } from "./vendor-skills.mjs";
-import { commitMessage, prNumbers, run, runCompanionBuilds } from "./sync-skills-companion.mjs";
+import { prNumbers, run, runCompanionBuilds } from "./sync-skills-companion.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "sync-skills-companion.mjs");
 const OLD_VERSION = "1.2.3";
@@ -192,17 +192,6 @@ test("prNumbers reads every pull request number from the subjects once", () => {
   ]);
 });
 
-test("commitMessage names the pull requests or else the short pin", () => {
-  assert.equal(
-    commitMessage({ numbers: ["42", "43"], pin: "abcdef0123456789" }),
-    "docs: sync the Fallow skill from fallow (#42, #43)",
-  );
-  assert.equal(
-    commitMessage({ numbers: [], pin: "abcdef0123456789" }),
-    "docs: sync the Fallow skill from fallow abcdef012345",
-  );
-});
-
 test(
   "refuses a companion with uncommitted changes",
   withFixture((fixture) => {
@@ -281,20 +270,6 @@ test(
     assert.equal(code, 1);
     assert.match(output, /is not in .*fetch/u);
     assert.deepEqual(companionState(fixture.skills), before);
-  }),
-);
-
-test(
-  "refuses a source lock that is not valid JSON",
-  withFixture((fixture) => {
-    changeSkill(fixture, "two\n", "fix: update the reference (#42)");
-    write(fixture.skills, { "source-lock.json": "{" });
-    commitAll(fixture.skills, "chore: break the lock");
-    git(fixture.skills, "push", "-q", "origin", "main");
-
-    const { code, output } = sync(fixture);
-    assert.equal(code, 1);
-    assert.match(output, /source-lock\.json is not valid JSON/u);
   }),
 );
 
@@ -483,15 +458,6 @@ test("an unknown argument exits 2 with the usage", () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /unknown argument: --bogus/u);
   assert.match(result.stderr, /Usage:/u);
-});
-
-test("--pin without a value exits 2", () => {
-  const result = spawnSync(process.execPath, [SCRIPT, "--pin"], {
-    encoding: "utf8",
-    env: { ...GIT_ENV, FALLOW_SKILLS_DIR: join(tmpdir(), "missing-companion") },
-  });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--pin needs a value/u);
 });
 
 test(

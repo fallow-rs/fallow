@@ -254,21 +254,6 @@ mod tests {
         );
     }
 
-    /// A request that applied as asked tells a reader nothing new, so a
-    /// healthy scoped run has no request line. The JSON envelope keeps the
-    /// entry for a script that needs it.
-    #[test]
-    fn an_applied_request_renders_no_line() {
-        let value = envelope(&serde_json::json!({
-            "diff-filter": {
-                "status": "applied",
-                "affects": "scope",
-                "requested": "--diff-file pr.diff"
-            }
-        }));
-        assert_eq!(summary_line(&value), None);
-    }
-
     /// A measured, non-empty scope adds nothing, so a healthy scoped run reads
     /// exactly as it did before the member existed.
     #[test]

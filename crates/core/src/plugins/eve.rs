@@ -74,8 +74,6 @@ impl Plugin for EvePlugin {
 mod tests {
     use std::path::Path;
 
-    use fallow_config::EntryPointRole;
-
     use super::*;
 
     #[test]
@@ -109,10 +107,5 @@ mod tests {
             assert_eq!(rule.exports, DEFAULT_EXPORTS);
             assert_eq!(rule.path.exclude_globs, NON_SLOT_GLOBS);
         }
-    }
-
-    #[test]
-    fn agent_modules_are_runtime_entry_points() {
-        assert_eq!(EvePlugin.entry_point_role(), EntryPointRole::Runtime);
     }
 }

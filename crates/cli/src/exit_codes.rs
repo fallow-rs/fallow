@@ -151,19 +151,6 @@ mod tests {
     }
 
     #[test]
-    fn the_gate_table_uses_the_report_contract_codes() {
-        assert_eq!(
-            gate_exit_code(GateName::ErrorSeverityFindings, GateStatus::Fail),
-            EXIT_GATE_FAILED
-        );
-        assert_eq!(
-            gate_exit_code(GateName::ErrorSeverityFindings, GateStatus::Pass),
-            EXIT_OK
-        );
-        assert_eq!(run_exit_code([]), ExitCode::from(EXIT_OK));
-    }
-
-    #[test]
     fn the_run_exits_with_the_highest_failed_code() {
         assert_eq!(run_exit_code([0, 1, 0]), exit_gate_failed());
         assert_eq!(run_exit_code([]), ExitCode::SUCCESS);

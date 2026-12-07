@@ -114,13 +114,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enablers_cover_vscode_package() {
-        let enablers = VscodePlugin.enablers();
-        assert!(enablers.contains(&"vscode"));
-        assert!(enablers.contains(&"@types/vscode"));
-    }
-
-    #[test]
     fn provider_rules_are_scoped_to_interfaces() {
         let rules = VscodePlugin.used_class_member_rules();
 

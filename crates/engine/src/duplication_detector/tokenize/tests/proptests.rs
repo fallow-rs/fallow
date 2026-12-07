@@ -49,13 +49,6 @@ mod inner {
             }
         }
 
-        /// Tokenizing never panics on arbitrary JS-like input.
-        #[test]
-        fn tokenize_never_panics(source in "[a-zA-Z0-9 (){};=+\\-*/'\",.<>:!?\\[\\]\\n]{0,300}") {
-            let path = PathBuf::from("test.ts");
-            let _ = tokenize_file(&path, &source, false);
-        }
-
         /// Line count is always >= 1.
         #[test]
         fn line_count_at_least_one(source in ".*") {

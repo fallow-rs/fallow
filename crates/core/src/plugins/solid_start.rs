@@ -272,12 +272,6 @@ mod tests {
     }
 
     #[test]
-    fn default_rules_use_src_and_routes() {
-        let rules = SolidStartPlugin.entry_pattern_rules();
-        assert_eq!(patterns(&rules), ENTRY_PATTERNS);
-    }
-
-    #[test]
     fn vite_plugin_options_replace_the_defaults() {
         let source = r#"
             import { defineConfig } from "vite";

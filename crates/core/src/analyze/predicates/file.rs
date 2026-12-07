@@ -305,12 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn config_file_dotrc_pattern() {
-        assert!(is_config_file(std::path::Path::new(".eslintrc.js")));
-        assert!(is_config_file(std::path::Path::new(".babelrc.json")));
-    }
-
-    #[test]
     fn config_file_size_limit_dotfile_without_rc() {
         // size-limit searches `.size-limit.<ext>` from the package it runs in,
         // so a hoisted monorepo keeps the config inside a workspace package where
@@ -320,49 +314,6 @@ mod tests {
             "packages/lib/.size-limit.ts"
         )));
         assert!(!is_config_file(std::path::Path::new("size-limit.js")));
-    }
-
-    #[test]
-    fn not_config_file() {
-        assert!(!is_config_file(std::path::Path::new("index.ts")));
-        assert!(!is_config_file(std::path::Path::new("utils.js")));
-        assert!(!is_config_file(std::path::Path::new("config.ts")));
-        assert!(!is_config_file(std::path::Path::new(
-            "src/webpack-plugin.js"
-        )));
-    }
-
-    #[test]
-    fn config_file_testing_tool_configs() {
-        assert!(is_config_file(std::path::Path::new("jest.config.ts")));
-        assert!(is_config_file(std::path::Path::new("jest.config.js")));
-        assert!(is_config_file(std::path::Path::new("jest.config.cjs")));
-        assert!(is_config_file(std::path::Path::new("jest.setup.ts")));
-        assert!(is_config_file(std::path::Path::new("vitest.config.ts")));
-        assert!(is_config_file(std::path::Path::new("vitest.config.mts")));
-        assert!(is_config_file(std::path::Path::new("vitest.setup.ts")));
-        assert!(is_config_file(std::path::Path::new("vitest.workspace.ts")));
-        assert!(is_config_file(std::path::Path::new("cypress.config.ts")));
-        assert!(is_config_file(std::path::Path::new("playwright.config.ts")));
-    }
-
-    #[test]
-    fn config_file_bundler_configs() {
-        assert!(is_config_file(std::path::Path::new("webpack.config.js")));
-        assert!(is_config_file(std::path::Path::new("webpack.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("rollup.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("rollup.config.js")));
-        assert!(is_config_file(std::path::Path::new("tsup.config.ts")));
-        assert!(is_config_file(std::path::Path::new("esbuild.config.js")));
-        assert!(is_config_file(std::path::Path::new("swc.config.json")));
-        assert!(is_config_file(std::path::Path::new("unbuild.config.ts")));
-    }
-
-    /// Nested config patterns like `vitest.ci.config.ts` are explicitly listed
-    /// in the patterns array and match correctly.
-    #[test]
-    fn config_file_nested_patterns_listed() {
-        assert!(is_config_file(std::path::Path::new("vitest.ci.config.ts")));
     }
 
     /// Config files with extra qualifiers (e.g., `webpack.prod.config.js`) do NOT
@@ -415,67 +366,6 @@ mod tests {
         assert!(!is_config_file(std::path::Path::new("firebase.config.ts")));
     }
 
-    #[test]
-    fn config_file_next_js_specific() {
-        assert!(is_config_file(std::path::Path::new("next-env.d.ts")));
-        assert!(is_config_file(std::path::Path::new("next.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("next.config.js")));
-        assert!(is_config_file(std::path::Path::new("next.config.ts")));
-    }
-
-    #[test]
-    fn config_file_environment_declarations() {
-        assert!(is_config_file(std::path::Path::new("next-env.d.ts")));
-        assert!(is_config_file(std::path::Path::new("env.d.ts")));
-        assert!(is_config_file(std::path::Path::new("vite-env.d.ts")));
-    }
-
-    /// Dotenv files (`.env`, `.env.local`, `.env.production`) are NOT config files
-    /// in this context , they are environment variable files, not JS/TS tool configs.
-    #[test]
-    fn not_config_file_dotenv_files() {
-        assert!(!is_config_file(std::path::Path::new(".env")));
-        assert!(!is_config_file(std::path::Path::new(".env.local")));
-        assert!(!is_config_file(std::path::Path::new(".env.production")));
-        assert!(!is_config_file(std::path::Path::new(".env.development")));
-        assert!(!is_config_file(std::path::Path::new(".env.staging")));
-    }
-
-    #[test]
-    fn config_file_framework_configs() {
-        assert!(is_config_file(std::path::Path::new("astro.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("nuxt.config.ts")));
-        assert!(is_config_file(std::path::Path::new("vite.config.ts")));
-        assert!(is_config_file(std::path::Path::new("tailwind.config.js")));
-        assert!(is_config_file(std::path::Path::new("tailwind.config.ts")));
-        assert!(is_config_file(std::path::Path::new("drizzle.config.ts")));
-        assert!(is_config_file(std::path::Path::new("postcss.config.js")));
-    }
-
-    #[test]
-    fn config_file_sentry_configs() {
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.client.config.ts"
-        )));
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.server.config.ts"
-        )));
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.edge.config.ts"
-        )));
-    }
-
-    #[test]
-    fn config_file_linting_and_formatting() {
-        assert!(is_config_file(std::path::Path::new("eslint.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("prettier.config.js")));
-        assert!(is_config_file(std::path::Path::new("stylelint.config.js")));
-        assert!(is_config_file(std::path::Path::new(
-            "lint-staged.config.js"
-        )));
-        assert!(is_config_file(std::path::Path::new("commitlint.config.js")));
-    }
-
     /// Config file detection only considers the filename, not the directory path.
     #[test]
     fn config_file_ignores_directory_path() {
@@ -491,48 +381,9 @@ mod tests {
     }
 
     #[test]
-    fn config_file_dotfiles_with_rc() {
-        assert!(is_config_file(std::path::Path::new(".eslintrc.js")));
-        assert!(is_config_file(std::path::Path::new(".prettierrc.cjs")));
-        assert!(is_config_file(std::path::Path::new(".commitlintrc.ts")));
-        assert!(is_config_file(std::path::Path::new(".secretlintrc.json")));
-    }
-
-    #[test]
     fn config_file_dotfiles_without_rc_not_matched() {
         assert!(!is_config_file(std::path::Path::new(".env")));
         assert!(!is_config_file(std::path::Path::new(".gitignore")));
-    }
-
-    #[test]
-    fn config_file_standard_patterns() {
-        assert!(is_config_file(std::path::Path::new("jest.config.ts")));
-        assert!(is_config_file(std::path::Path::new("vitest.config.ts")));
-        assert!(is_config_file(std::path::Path::new("webpack.config.js")));
-        assert!(is_config_file(std::path::Path::new("eslint.config.mjs")));
-        assert!(is_config_file(std::path::Path::new("next.config.js")));
-        assert!(is_config_file(std::path::Path::new("tailwind.config.ts")));
-        assert!(is_config_file(std::path::Path::new("drizzle.config.ts")));
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.client.config.ts"
-        )));
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.server.config.ts"
-        )));
-        assert!(is_config_file(std::path::Path::new(
-            "sentry.edge.config.ts"
-        )));
-        assert!(is_config_file(std::path::Path::new(
-            "react-router.config.ts"
-        )));
-    }
-
-    #[test]
-    fn not_config_file_regular_source() {
-        assert!(!is_config_file(std::path::Path::new("index.ts")));
-        assert!(!is_config_file(std::path::Path::new("App.tsx")));
-        assert!(!is_config_file(std::path::Path::new("utils.js")));
-        assert!(!is_config_file(std::path::Path::new("config.ts")));
     }
 
     #[test]

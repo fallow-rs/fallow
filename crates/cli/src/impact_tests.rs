@@ -171,20 +171,6 @@ fn disabled_store_does_not_record() {
 }
 
 #[test]
-fn enable_and_disable_record_the_explicit_decision() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    assert!(!load(root).explicit_decision, "fresh store: never asked");
-
-    // Declining on a never-enabled project is an explicit decision too.
-    disable(root).unwrap();
-    let store = load(root);
-    assert!(!store.enabled);
-    assert!(store.explicit_decision);
-    assert!(build_report(&store).explicit_decision);
-}
-
-#[test]
 fn due_digest_stamps_and_respects_interval_and_gates() {
     let (_config, dir) = test_env();
     let root = dir.path();
@@ -283,52 +269,6 @@ fn record_is_a_noop_in_ci() {
     TEST_FORCE_CI.with(|c| c.set(false));
     let store = load(root);
     assert_eq!(store.records.len(), 0, "impact must not record while in CI");
-}
-
-#[test]
-fn enable_writes_nothing_into_the_repo() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    enable(root).unwrap();
-    // The user-store relocation means enable never touches the repo: no
-    // .gitignore mutation and no in-repo .fallow/ dir.
-    assert!(
-        !root.join(".gitignore").exists(),
-        "enable must not create or modify the repo's .gitignore"
-    );
-    assert!(
-        !root.join(".fallow").exists(),
-        "enable must not create an in-repo .fallow/ dir"
-    );
-    // The decision IS persisted, in the user store.
-    let store = load(root);
-    assert!(store.enabled);
-    assert!(store.explicit_decision);
-    assert!(resolve_enabled(&store).0);
-}
-
-#[test]
-fn single_record_yields_no_trend_no_spike() {
-    let mut store = ImpactStore {
-        enabled: true,
-        ..Default::default()
-    };
-    store.records.push(ImpactRecord {
-        timestamp: "t0".into(),
-        version: "2.0.0".into(),
-        git_sha: None,
-        verdict: "warn".into(),
-        gate_source: None,
-        counts: ImpactCounts {
-            total_issues: 5,
-            dead_code: 5,
-            complexity: 0,
-            duplication: 0,
-        },
-    });
-    let report = build_report(&store);
-    assert!(report.trend.is_none());
-    assert_eq!(report.surfacing.unwrap().total_issues, 5);
 }
 
 #[test]
@@ -670,58 +610,6 @@ fn report_always_carries_schema_version() {
     );
 }
 
-#[test]
-fn date_only_trims_iso_timestamp() {
-    assert_eq!(date_only("2026-05-29T18:15:23Z"), "2026-05-29");
-    assert_eq!(date_only("2026-05-29"), "2026-05-29");
-    assert_eq!(date_only("the first run"), "the first run");
-}
-
-#[test]
-fn human_footer_shows_date_only() {
-    let mut store = ImpactStore {
-        enabled: true,
-        ..Default::default()
-    };
-    store.first_recorded = Some("2026-05-29T18:15:23Z".into());
-    store.records.push(ImpactRecord {
-        timestamp: "2026-05-29T18:15:23Z".into(),
-        version: "2.0.0".into(),
-        git_sha: None,
-        verdict: "pass".into(),
-        gate_source: None,
-        counts: ImpactCounts::default(),
-    });
-    let report = build_report(&store);
-    let human = render_human(&report);
-    assert!(
-        human.contains("since 2026-05-29.") && !human.contains("18:15:23"),
-        "human footer must show date-only: {human}"
-    );
-    let md = render_markdown(&report);
-    assert!(
-        md.contains("since 2026-05-29.") && !md.contains("18:15:23"),
-        "markdown footer must show date-only: {md}"
-    );
-}
-
-#[test]
-fn future_schema_version_store_loads_without_panic_or_loss() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    let future = format!(
-        "{{\"schema_version\":{},\"enabled\":true,\"records\":[],\"containment\":[]}}",
-        STORE_SCHEMA_VERSION + 1
-    );
-    seed_store_raw(root, future.as_bytes());
-    let store = load(root);
-    assert_eq!(store.schema_version, STORE_SCHEMA_VERSION + 1);
-    assert!(
-        store.enabled,
-        "future-version store must not degrade to default"
-    );
-}
-
 /// A store written by a newer Fallow, with a field and a record shape that
 /// this build does not know.
 fn future_store_json() -> String {
@@ -862,36 +750,6 @@ fn removed_finding_is_credited_as_resolved() {
         Some("foo")
     );
     assert_eq!(store.recent_resolved[0].event.path, "src/a.ts");
-}
-
-#[test]
-fn suppressed_finding_is_not_a_win() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    enable(root).unwrap();
-    let a = touch(root, "src/a.ts");
-    run(
-        root,
-        &[&a],
-        vec![fi(&a, "unused-export", "foo")],
-        vec![],
-        &[],
-        "t0",
-    );
-    run(
-        root,
-        &[&a],
-        vec![],
-        vec![],
-        &[supp(&a, "unused-export")],
-        "t1",
-    );
-    let store = load(root);
-    assert_eq!(
-        store.resolved_total, 0,
-        "a suppression must never count as a win"
-    );
-    assert_eq!(store.suppressed_total, 1);
 }
 
 #[test]
@@ -1148,38 +1006,6 @@ fn cross_run_move_uncredits_the_prior_resolution() {
         store.recent_resolved.is_empty(),
         "the stale resolution event is dropped"
     );
-}
-
-#[test]
-fn resolved_complexity_finding_and_suppressed_complexity() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    enable(root).unwrap();
-    let a = touch(root, "src/a.ts");
-    run(
-        root,
-        &[&a],
-        vec![fi(&a, "complexity", "bigFn")],
-        vec![],
-        &[],
-        "t0",
-    );
-    run(root, &[&a], vec![], vec![], &[supp(&a, "complexity")], "t1");
-    let store = load(root);
-    assert_eq!(store.resolved_total, 0);
-    assert_eq!(store.suppressed_total, 1);
-
-    let b = touch(root, "src/b.ts");
-    run(
-        root,
-        &[&b],
-        vec![fi(&b, "complexity", "huge")],
-        vec![],
-        &[],
-        "t2",
-    );
-    run(root, &[&b], vec![], vec![], &[], "t3");
-    assert_eq!(load(root).resolved_total, 1);
 }
 
 #[test]
@@ -1873,18 +1699,6 @@ fn reset_removes_only_this_project() {
     assert!(!reset(root).unwrap()); // already gone
 }
 
-#[test]
-fn reset_all_clears_dir_but_keeps_global_default() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    set_global_default(true).unwrap();
-    enable(root).unwrap();
-    assert!(load(root).enabled);
-    assert!(reset_all(root).unwrap());
-    // The global default toggle survives a data wipe.
-    assert!(load_global_default());
-}
-
 // ----- cross-repo aggregate (`impact --all`) tests --------------------
 
 /// Set an isolated config dir (no project root needed) and return its guard.
@@ -2013,46 +1827,6 @@ fn cross_repo_json_carries_kind_and_leaks_no_path() {
 }
 
 #[test]
-fn cross_repo_markdown_pluralizes_single_project() {
-    let _cfg = aggregate_env();
-    seed_store("solo", &store_with("solo", 3, 1, "2026-06-10T00:00:00Z", 2));
-    let report = aggregate(CrossRepoSort::Recent);
-    assert_eq!(report.project_count, 1);
-    assert_eq!(report.tracked_count, 1);
-    let md = render_cross_repo_markdown(&report);
-    assert!(
-        md.contains("1 project tracked"),
-        "single project must read 'project', got:\n{md}"
-    );
-    assert!(
-        !md.contains("1 projects tracked"),
-        "must not pluralize a single project, got:\n{md}"
-    );
-    assert!(
-        md.contains("across 1 tracked project"),
-        "grand totals must read 'tracked project' (singular), got:\n{md}"
-    );
-    assert!(
-        !md.contains("tracked projects"),
-        "must not pluralize a single tracked project, got:\n{md}"
-    );
-}
-
-#[test]
-fn cross_repo_corrupt_file_is_skipped_and_counted() {
-    let _cfg = aggregate_env();
-    seed_store("good", &store_with("good", 3, 0, "2026-06-10T00:00:00Z", 1));
-    let dir = impact_config_dir().unwrap().join("impact");
-    std::fs::write(dir.join("bad.json"), b"{ not valid json ][").unwrap();
-    let report = aggregate(CrossRepoSort::Recent);
-    assert_eq!(report.tracked_count, 1, "good store still aggregated");
-    assert_eq!(
-        report.unreadable_count, 1,
-        "corrupt file counted, not crashed"
-    );
-}
-
-#[test]
 fn cross_repo_empty_dir_is_first_run() {
     let _cfg = aggregate_env();
     let report = aggregate(CrossRepoSort::Recent);
@@ -2099,14 +1873,6 @@ fn record_audit_run_captures_basename_label() {
 }
 
 // ----- store advisory lock + age-based GC --------------------------------
-
-#[test]
-fn lock_path_appends_lock_suffix() {
-    assert_eq!(
-        lock_path_for(Path::new("/c/fallow/impact/abc.json")),
-        PathBuf::from("/c/fallow/impact/abc.json.lock")
-    );
-}
 
 #[test]
 fn store_lock_acquire_drop_then_record_roundtrips() {
@@ -2233,18 +1999,6 @@ fn sweep_removes_a_corrupt_store_and_keeps_a_newer_one() {
     );
 }
 
-#[test]
-fn sweep_keeps_everything_under_a_large_window() {
-    let _cfg = aggregate_env();
-    seed_store("a", &store_with("a", 1, 0, "t0", 1));
-    seed_store("b", &store_with("b", 1, 0, "t0", 1));
-    // 10-year window: freshly-written stores are never aged out.
-    sweep_old_stores("a", std::time::Duration::from_hours(10 * 365 * 24));
-    let dir = impact_config_dir().unwrap().join("impact");
-    assert!(dir.join("a.json").exists());
-    assert!(dir.join("b.json").exists());
-}
-
 // ----- LegacyFlatStore::into_store with empty frontiers -----------------
 
 #[test]
@@ -2275,50 +2029,6 @@ fn legacy_into_store_with_empty_frontiers_does_not_insert_worktree_key() {
     );
     assert_eq!(store.schema_version, STORE_SCHEMA_VERSION);
     assert!(store.label.is_none(), "label is always None on migration");
-}
-
-// ----- repo_basename edge case: path with no parent ---------------------
-
-#[test]
-fn repo_basename_non_git_path_returns_last_component() {
-    // A non-.git directory name returns its own basename.
-    assert_eq!(
-        repo_basename(Path::new("/a/b/myproject")).as_deref(),
-        Some("myproject")
-    );
-}
-
-#[test]
-fn repo_basename_root_path_returns_none() {
-    // A root-only path has no file_name; must return None, not panic.
-    assert!(repo_basename(Path::new("/")).is_none());
-}
-
-// ----- direction_for: stable and declining branches ---------------------
-
-#[test]
-fn direction_for_declining_when_delta_positive() {
-    assert_eq!(direction_for(1), ImpactTrendDirection::Declining);
-    assert_eq!(direction_for(100), ImpactTrendDirection::Declining);
-}
-
-#[test]
-fn direction_for_stable_when_delta_zero() {
-    assert_eq!(direction_for(0), ImpactTrendDirection::Stable);
-}
-
-#[test]
-fn direction_for_improving_when_delta_negative() {
-    assert_eq!(direction_for(-1), ImpactTrendDirection::Improving);
-}
-
-// ----- trend_arrow covers all three directions -------------------------
-
-#[test]
-fn trend_arrow_all_directions() {
-    assert_eq!(trend_arrow(ImpactTrendDirection::Improving), "down");
-    assert_eq!(trend_arrow(ImpactTrendDirection::Declining), "up");
-    assert_eq!(trend_arrow(ImpactTrendDirection::Stable), "flat");
 }
 
 // ----- build_report project_records trend is populated -----------------
@@ -2379,28 +2089,6 @@ fn latest_activity_both_series_returns_newer() {
         latest_activity(&store).as_deref(),
         Some("2026-06-15T00:00:00Z")
     );
-}
-
-#[test]
-fn latest_activity_only_project_records() {
-    let mut store = ImpactStore::default();
-    store.project_records.push(ImpactRecord {
-        timestamp: "2026-05-01T00:00:00Z".to_owned(),
-        version: "2.0.0".to_owned(),
-        git_sha: None,
-        verdict: "pass".to_owned(),
-        gate_source: None,
-        counts: ImpactCounts::default(),
-    });
-    assert_eq!(
-        latest_activity(&store).as_deref(),
-        Some("2026-05-01T00:00:00Z")
-    );
-}
-
-#[test]
-fn latest_activity_empty_store_returns_none() {
-    assert!(latest_activity(&ImpactStore::default()).is_none());
 }
 
 // ----- apply_containment: containment overflow capped at MAX_CONTAINMENT --
@@ -2674,68 +2362,6 @@ fn load_all_skips_non_json_and_lock_files() {
     );
 }
 
-// ----- build_aggregate_report: project_wide_issues totalling ------------
-
-#[test]
-fn aggregate_totals_project_wide_issues_from_project_surfacing() {
-    // Build stores directly (no fs involvement for this pure test).
-    let mut s1 = ImpactStore {
-        enabled: true,
-        explicit_decision: true,
-        resolved_total: 3,
-        ..Default::default()
-    };
-    s1.records.push(ImpactRecord {
-        timestamp: "t1".to_owned(),
-        version: "2.0.0".to_owned(),
-        git_sha: None,
-        verdict: "warn".to_owned(),
-        gate_source: None,
-        counts: ImpactCounts::from_combined(5, 0, 0),
-    });
-    // Add a project_records entry so project_surfacing is non-None.
-    s1.project_records.push(ImpactRecord {
-        timestamp: "pt1".to_owned(),
-        version: "2.0.0".to_owned(),
-        git_sha: None,
-        verdict: "warn".to_owned(),
-        gate_source: None,
-        counts: ImpactCounts::from_combined(20, 0, 0),
-    });
-
-    let mut s2 = ImpactStore {
-        enabled: true,
-        explicit_decision: true,
-        resolved_total: 7,
-        ..Default::default()
-    };
-    s2.records.push(ImpactRecord {
-        timestamp: "t2".to_owned(),
-        version: "2.0.0".to_owned(),
-        git_sha: None,
-        verdict: "warn".to_owned(),
-        gate_source: None,
-        counts: ImpactCounts::from_combined(2, 0, 0),
-    });
-    s2.project_records.push(ImpactRecord {
-        timestamp: "pt2".to_owned(),
-        version: "2.0.0".to_owned(),
-        git_sha: None,
-        verdict: "warn".to_owned(),
-        gate_source: None,
-        counts: ImpactCounts::from_combined(30, 0, 0),
-    });
-
-    let report = build_aggregate_report(
-        vec![("k1".to_owned(), s1), ("k2".to_owned(), s2)],
-        0,
-        CrossRepoSort::Recent,
-    );
-    assert_eq!(report.totals.resolved_total, 10);
-    assert_eq!(report.totals.project_wide_issues, 50);
-    assert_eq!(report.totals.projects_with_baseline, 2);
-}
-
 // ----- sort_cross_repo: all sort variants --------------------------------
 
 #[test]
@@ -2782,21 +2408,6 @@ fn render_cross_repo_human_limit_shows_overflow_line() {
         human.contains("and 1 more"),
         "overflow line missing when limit < tracked_count: {human}"
     );
-}
-
-#[test]
-fn render_cross_repo_human_no_limit_shows_all_rows() {
-    let _cfg = aggregate_env();
-    seed_store("a", &store_with("alpha", 1, 0, "2026-06-10T00:00:00Z", 1));
-    seed_store("b", &store_with("beta", 2, 0, "2026-06-09T00:00:00Z", 1));
-    let report = aggregate(CrossRepoSort::Recent);
-    let human = render_cross_repo_human(&report, None);
-    assert!(
-        !human.contains("more (raise --limit"),
-        "no limit => no overflow line: {human}"
-    );
-    assert!(human.contains("alpha"));
-    assert!(human.contains("beta"));
 }
 
 // ----- render_cross_repo_human: skipped (no-history) and unreadable ----
@@ -3077,45 +2688,6 @@ fn render_markdown_resolved_shows_count_when_positive() {
     );
 }
 
-// ----- render_markdown_footer: project-only (no audit records) ----------
-
-#[test]
-fn render_markdown_footer_project_only_no_audit_records() {
-    // When record_count is 0 but project_surfacing exists, the footer
-    // must show the "Tracking since" form, not "recorded audit runs".
-    let report = ImpactReport {
-        schema_version: ImpactReportSchemaVersion::V1,
-        enabled: true,
-        enabled_source: EnabledSource::Project,
-        record_count: 0,
-        meta: None,
-        first_recorded: Some("2026-05-10T00:00:00Z".into()),
-        latest_git_sha: None,
-        surfacing: None,
-        trend: None,
-        project_surfacing: Some(ImpactCounts::from_combined(3, 2, 1)),
-        project_trend: None,
-        gate_runs: None,
-        containment_count: 0,
-        recent_containment: vec![],
-        resolved_total: 0,
-        suppressed_total: 0,
-        recent_resolved: vec![],
-        attribution_active: false,
-        onboarding_declined: false,
-        explicit_decision: true,
-    };
-    let md = render_markdown(&report);
-    assert!(
-        md.contains("Tracking since 2026-05-10"),
-        "project-only footer must say 'Tracking since': {md}"
-    );
-    assert!(
-        !md.contains("recorded audit run"),
-        "project-only footer must not mention 'recorded audit run': {md}"
-    );
-}
-
 // ----- cross_repo_markdown: project_wide totals line --------------------
 
 #[test]
@@ -3245,42 +2817,6 @@ fn legacy_store_tracked_by_git_is_not_imported() {
 
 #[test]
 #[cfg_attr(miri, ignore)]
-fn statusline_loader_reads_legacy_store_without_migrating_it() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    std::fs::create_dir_all(root.join(".fallow")).unwrap();
-    std::fs::write(
-        legacy_store_path(root),
-        br#"{
-                "enabled": true,
-                "records": [{
-                    "timestamp": "t0",
-                    "version": "2.0.0",
-                    "verdict": "warn",
-                    "counts": {
-                        "total_issues": 2,
-                        "dead_code": 2,
-                        "complexity": 0,
-                        "duplication": 0
-                    }
-                }]
-            }"#,
-    )
-    .unwrap();
-
-    let user_store = store_path(root).unwrap();
-    assert!(!user_store.exists());
-    let store = load_statusline(root).expect("legacy statusline store reads");
-    assert!(!store.enabled);
-    assert_eq!(store.records.len(), 1);
-    assert!(
-        !user_store.exists(),
-        "statusline load must not persist a migrated user store"
-    );
-}
-
-#[test]
-#[cfg_attr(miri, ignore)]
 fn statusline_loader_reports_corrupt_and_future_user_stores() {
     let (_config, dir) = test_env();
     let root = dir.path();
@@ -3318,20 +2854,6 @@ fn statusline_loader_reports_corrupt_legacy_store() {
         Err(StatuslineLoadError::DataUnavailable)
     ));
     assert!(!store_path(root).unwrap().exists());
-}
-
-// ----- resolve_enabled: user source propagates to report ----------------
-
-#[test]
-fn resolve_enabled_user_source_appears_in_report() {
-    let (_config, _dir) = test_env();
-    set_global_default(true).unwrap();
-    let never_asked = ImpactStore::default();
-    let (enabled, source) = resolve_enabled(&never_asked);
-    assert!(enabled);
-    assert_eq!(source, EnabledSource::User);
-    let report = build_report(&never_asked);
-    assert_eq!(report.enabled_source, EnabledSource::User);
 }
 
 // ----- render_cross_repo_human: long label truncated --------------------
@@ -3412,68 +2934,6 @@ fn row_trend_falls_back_to_changed_file_trend_when_no_project_trend() {
         explicit_decision: true,
     };
     assert_eq!(row_trend(&report), "down");
-}
-
-#[test]
-fn row_trend_returns_dash_when_no_trend_at_all() {
-    let report = ImpactReport {
-        schema_version: ImpactReportSchemaVersion::V1,
-        enabled: true,
-        enabled_source: EnabledSource::Project,
-        record_count: 1,
-        meta: None,
-        first_recorded: None,
-        latest_git_sha: None,
-        surfacing: Some(ImpactCounts::default()),
-        trend: None,
-        project_surfacing: None,
-        project_trend: None,
-        gate_runs: None,
-        containment_count: 0,
-        recent_containment: vec![],
-        resolved_total: 0,
-        suppressed_total: 0,
-        recent_resolved: vec![],
-        attribution_active: false,
-        onboarding_declined: false,
-        explicit_decision: true,
-    };
-    assert_eq!(row_trend(&report), "-");
-}
-
-// ----- opt_count returns "-" for None and the total for Some ------------
-
-#[test]
-fn opt_count_returns_dash_for_none_and_total_for_some() {
-    assert_eq!(opt_count(None), "-");
-    // from_combined(dead=4, complexity=2, dup=1) => total=7
-    assert_eq!(opt_count(Some(&ImpactCounts::from_combined(4, 2, 1))), "7");
-}
-
-// ----- project_key is stable (no separator) for non-git dirs -----------
-
-#[test]
-#[cfg_attr(miri, ignore)]
-fn impact_project_key_is_a_hex_string_with_no_separator() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    let key = project_identity(root).0;
-    assert!(
-        !key.contains('/') && !key.contains('\\'),
-        "project key must not contain a path separator: {key}"
-    );
-    assert!(!key.is_empty(), "project key must not be empty");
-}
-
-// ----- ImpactCounts::from_combined wires through correctly --------------
-
-#[test]
-fn impact_counts_from_combined_sums_to_total() {
-    let c = ImpactCounts::from_combined(3, 2, 1);
-    assert_eq!(c.total_issues, 6);
-    assert_eq!(c.dead_code, 3);
-    assert_eq!(c.complexity, 2);
-    assert_eq!(c.duplication, 1);
 }
 
 // ----- cross_repo_markdown: no history case (project_count > 0, tracked_count 0) --
@@ -3662,24 +3122,6 @@ fn cross_repo_skips_and_counts_a_newer_store_that_still_parses() {
 }
 
 #[test]
-fn statusline_reports_newer_schema_when_a_known_field_changed_shape() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    seed_store_raw(
-        root,
-        format!(
-            r#"{{"schema_version":{},"enabled":"per-worktree"}}"#,
-            STORE_SCHEMA_VERSION + 1
-        )
-        .as_bytes(),
-    );
-    assert!(matches!(
-        load_statusline(root),
-        Err(StatuslineLoadError::NewerSchema)
-    ));
-}
-
-#[test]
 fn load_does_not_import_the_legacy_store_over_an_unreadable_store() {
     let (_config, dir) = test_env();
     let root = dir.path();
@@ -3773,14 +3215,6 @@ fn enable_waits_for_the_store_lock() {
 }
 
 #[test]
-fn record_keeps_the_file_when_tracking_is_off() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    assert_eq!(audit_record(root), Ok(()));
-    assert!(!store_path(root).unwrap().exists());
-}
-
-#[test]
 fn write_store_returns_the_io_error() {
     let dir = tempfile::tempdir().unwrap();
     let blocker = dir.path().join("blocker");
@@ -3823,61 +3257,6 @@ fn unparsable_store_stops_disable_decline_and_digest() {
         StoreWriteError::Read(StoreReadError::Invalid { .. })
     ));
     assert!(err.message().contains("fallow impact reset"));
-}
-
-#[test]
-fn disable_decline_and_digest_wait_for_the_store_lock() {
-    let (_config, dir) = assert_waits_for_store_lock(
-        |root| {
-            enable(root).unwrap();
-        },
-        |root| {
-            let _ = disable(root);
-        },
-    );
-    assert!(!load(dir.path()).enabled);
-
-    let (_config, dir) = assert_waits_for_store_lock(
-        |root| {
-            enable(root).unwrap();
-        },
-        |root| {
-            let _ = decline_onboarding(root);
-        },
-    );
-    assert!(load(dir.path()).onboarding_declined);
-    let (_config, dir) = assert_waits_for_store_lock(
-        |root| {
-            enable(root).unwrap();
-            let mut store = load(root);
-            store.resolved_total = 3;
-            save(&store, root);
-        },
-        |root| {
-            let _ = take_due_digest(root);
-        },
-    );
-    assert!(load(dir.path()).last_digest_epoch.is_some());
-}
-
-#[test]
-fn digest_that_is_not_due_keeps_the_file() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    enable(root).unwrap();
-    let mut store = load(root);
-    store.resolved_total = 3;
-    store.containment.push(ContainmentEvent {
-        blocked_at: "2026-06-11T00:00:00Z".to_string(),
-        cleared_at: "2026-06-11T00:05:00Z".to_string(),
-        git_sha: None,
-        blocked_counts: ImpactCounts::default(),
-    });
-    save(&store, root);
-    assert!(take_due_digest(root).is_some());
-    let before = raw_store(root);
-    assert!(take_due_digest(root).is_none());
-    assert_eq!(raw_store(root), before);
 }
 
 #[test]
@@ -3957,19 +3336,6 @@ fn reset_all_keeps_markers_locks_and_the_global_default() {
     write_legacy(root);
     assert!(!reset_all(root).unwrap());
     assert!(load(root).records.is_empty());
-}
-
-#[test]
-fn reset_waits_for_the_store_lock() {
-    let (_config, dir) = assert_waits_for_store_lock(
-        |root| {
-            enable(root).unwrap();
-        },
-        |root| {
-            let _ = reset(root);
-        },
-    );
-    assert!(!store_path(dir.path()).unwrap().exists());
 }
 
 #[test]

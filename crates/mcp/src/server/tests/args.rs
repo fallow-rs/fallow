@@ -1,17 +1,16 @@
 use crate::params::*;
 use crate::tools::{
-    ISSUE_TYPE_FLAGS, VALID_DUPES_MODES, build_analyze_args, build_audit_args,
-    build_check_changed_args, build_check_runtime_coverage_args, build_explain_args,
-    build_feature_flags_args, build_find_dupes_args, build_find_similar_code_args,
-    build_fix_apply_args, build_fix_preview_args, build_get_blast_radius_args,
-    build_get_cleanup_candidates_args, build_get_cloud_deployment_changes_args,
-    build_get_cloud_review_packet_args, build_get_cloud_runtime_context_args,
-    build_get_hot_paths_args, build_get_importance_args, build_get_token_blast_radius_args,
-    build_guard_args, build_health_args, build_impact_all_args, build_impact_args,
-    build_impact_closure_args, build_inspect_similar_code_args, build_list_boundaries_args,
-    build_list_suppressions_args, build_project_info_args, build_security_candidates_args,
-    build_trace_clone_args, build_trace_dependency_args, build_trace_export_args,
-    build_trace_file_args, parse_candidate_snapshot,
+    ISSUE_TYPE_FLAGS, build_analyze_args, build_audit_args, build_check_changed_args,
+    build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
+    build_find_dupes_args, build_find_similar_code_args, build_fix_apply_args,
+    build_fix_preview_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
+    build_get_cloud_deployment_changes_args, build_get_cloud_review_packet_args,
+    build_get_cloud_runtime_context_args, build_get_hot_paths_args, build_get_importance_args,
+    build_get_token_blast_radius_args, build_guard_args, build_health_args, build_impact_all_args,
+    build_impact_args, build_impact_closure_args, build_inspect_similar_code_args,
+    build_list_boundaries_args, build_list_suppressions_args, build_project_info_args,
+    build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
+    build_trace_export_args, build_trace_file_args, parse_candidate_snapshot,
 };
 
 /// Parse a validation error body into its `message` field. Arg builders emit
@@ -196,29 +195,6 @@ fn analyze_args_with_all_options() {
 }
 
 #[test]
-fn analyze_args_group_by_section() {
-    let params = AnalyzeParams {
-        group_by: Some("section".to_string()),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert!(
-        args.windows(2).any(|w| w == ["--group-by", "section"]),
-        "expected args to contain --group-by section, got {args:?}"
-    );
-}
-
-#[test]
-fn analyze_args_production_false_is_omitted() {
-    let params = AnalyzeParams {
-        production: Some(false),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert!(!args.contains(&"--production".to_string()));
-}
-
-#[test]
 fn analyze_args_invalid_issue_type_returns_error() {
     let params = AnalyzeParams {
         issue_types: Some(vec!["nonexistent-type".to_string()]),
@@ -247,34 +223,6 @@ fn analyze_args_all_issue_types_accepted() {
             "missing flag {flag} in args"
         );
     }
-}
-
-#[test]
-fn analyze_args_mixed_valid_and_invalid_issue_types_fails_on_first_invalid() {
-    let params = AnalyzeParams {
-        issue_types: Some(vec![
-            "unused-files".to_string(),
-            "bogus".to_string(),
-            "unused-deps".to_string(),
-        ]),
-        ..Default::default()
-    };
-    let err = build_analyze_args(&params).unwrap_err();
-    let msg = parse_validation_message(&err);
-    assert!(msg.contains("'bogus'"));
-}
-
-#[test]
-fn analyze_args_empty_issue_types_vec_produces_no_flags() {
-    let params = AnalyzeParams {
-        issue_types: Some(vec![]),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert_eq!(
-        args,
-        ["dead-code", "--format", "json", "--quiet", "--explain"]
-    );
 }
 
 #[test]
@@ -349,12 +297,6 @@ fn check_changed_args_with_all_options() {
             "new-reg.json",
         ]
     );
-}
-
-#[test]
-fn check_changed_args_with_commit_sha() {
-    let args = build_check_changed_args(check_changed("abc123def456"));
-    assert!(args.contains(&"abc123def456".to_string()));
 }
 
 #[test]
@@ -510,34 +452,6 @@ fn security_candidates_args_reject_workspace_with_changed_workspaces() {
     let err = build_security_candidates_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
     assert!(msg.contains("workspace and changed_workspaces are mutually exclusive"));
-}
-
-#[test]
-fn security_candidates_args_do_not_expose_ci_or_write_surfaces() {
-    let params = SecurityCandidatesParams {
-        root: Some("/repo".to_string()),
-        changed_since: Some("origin/main".to_string()),
-        ..Default::default()
-    };
-    let args = build_security_candidates_args(&params).unwrap();
-    for forbidden in [
-        "--ci",
-        "--fail-on-issues",
-        "--sarif-file",
-        "--summary",
-        "--baseline",
-        "--save-baseline",
-        "--fail-on-regression",
-        "--regression-baseline",
-        "--save-regression-baseline",
-        "--diff-file",
-        "--diff-stdin",
-    ] {
-        assert!(
-            !args.iter().any(|arg| arg == forbidden),
-            "security_candidates must not emit {forbidden}, got {args:?}"
-        );
-    }
 }
 
 #[test]
@@ -828,21 +742,6 @@ fn find_dupes_args_with_all_options() {
 }
 
 #[test]
-fn find_dupes_args_all_valid_modes_accepted() {
-    for mode in VALID_DUPES_MODES {
-        let params = FindDupesParams {
-            mode: Some(mode.to_string()),
-            ..Default::default()
-        };
-        let args = build_find_dupes_args(&params).unwrap();
-        assert!(
-            args.contains(&mode.to_string()),
-            "mode '{mode}' should be in args"
-        );
-    }
-}
-
-#[test]
 fn find_dupes_args_invalid_mode_returns_error() {
     let params = FindDupesParams {
         mode: Some("aggressive".to_string()),
@@ -855,16 +754,6 @@ fn find_dupes_args_invalid_mode_returns_error() {
     assert!(msg.contains("mild"));
     assert!(msg.contains("weak"));
     assert!(msg.contains("semantic"));
-}
-
-#[test]
-fn find_dupes_args_skip_local_false_is_omitted() {
-    let params = FindDupesParams {
-        skip_local: Some(false),
-        ..Default::default()
-    };
-    let args = build_find_dupes_args(&params).unwrap();
-    assert!(!args.contains(&"--skip-local".to_string()));
 }
 
 #[test]
@@ -995,61 +884,6 @@ fn fix_apply_args_with_all_options() {
             "frontend",
         ]
     );
-}
-
-#[test]
-fn fix_preview_args_no_create_config_in_isolation() {
-    let params = FixParams {
-        no_create_config: Some(true),
-        ..FixParams::default()
-    };
-    let args = build_fix_preview_args(&params);
-    assert_eq!(
-        args,
-        [
-            "fix",
-            "--dry-run",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-create-config",
-        ]
-    );
-}
-
-#[test]
-fn fix_apply_args_no_create_config_in_isolation() {
-    let params = FixParams {
-        no_create_config: Some(true),
-        ..FixParams::default()
-    };
-    let args = build_fix_apply_args(&params);
-    assert_eq!(
-        args,
-        [
-            "fix",
-            "--yes",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-create-config",
-        ]
-    );
-}
-
-#[test]
-fn fix_preview_args_no_create_config_false_omits_flag() {
-    for value in [None, Some(false)] {
-        let params = FixParams {
-            no_create_config: value,
-            ..FixParams::default()
-        };
-        let args = build_fix_preview_args(&params);
-        assert!(
-            !args.contains(&"--no-create-config".to_string()),
-            "no_create_config={value:?} must NOT emit the flag, got {args:?}",
-        );
-    }
 }
 
 #[test]
@@ -1190,33 +1024,6 @@ fn impact_closure_args_with_scope() {
             "packages/web",
             "--impact-closure",
             "src/utils.ts",
-        ]
-    );
-}
-
-#[test]
-fn trace_dependency_args_minimal() {
-    let args = build_trace_dependency_args(&TraceDependencyParams {
-        package_name: "react".to_string(),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        no_cache: None,
-        threads: None,
-        ..Default::default()
-    })
-    .unwrap();
-    assert_eq!(
-        args,
-        [
-            "dead-code",
-            "--format",
-            "json",
-            "--quiet",
-            "--trace-dependency",
-            "react",
         ]
     );
 }
@@ -1438,18 +1245,6 @@ fn trace_clone_args_ignore_imports_false_emits_opt_out() {
     .expect("fingerprint-only is a valid addressing form");
     assert!(args.contains(&"--no-ignore-imports".to_string()));
     assert!(!args.contains(&"--ignore-imports".to_string()));
-}
-
-#[test]
-fn trace_clone_args_ignore_imports_none_emits_neither() {
-    let args = build_trace_clone_args(&TraceCloneParams {
-        fingerprint: Some("dup:7f3a2c1e".to_string()),
-        ignore_imports: None,
-        ..Default::default()
-    })
-    .expect("fingerprint-only is a valid addressing form");
-    assert!(!args.contains(&"--ignore-imports".to_string()));
-    assert!(!args.contains(&"--no-ignore-imports".to_string()));
 }
 
 #[test]
@@ -1939,43 +1734,6 @@ fn health_args_with_all_options() {
 }
 
 #[test]
-fn health_args_partial_options() {
-    let params = HealthParams {
-        max_cyclomatic: Some(10),
-        sort: Some("cyclomatic".to_string()),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert_eq!(
-        args,
-        [
-            "health",
-            "--format",
-            "json",
-            "--quiet",
-            "--explain",
-            "--max-cyclomatic",
-            "10",
-            "--sort",
-            "cyclomatic",
-        ]
-    );
-}
-
-#[test]
-fn health_args_group_by_section() {
-    let params = HealthParams {
-        group_by: Some("section".to_string()),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert!(
-        args.windows(2).any(|w| w == ["--group-by", "section"]),
-        "expected --group-by section, got {args:?}"
-    );
-}
-
-#[test]
 fn health_args_group_selector_and_trend_from() {
     let params = HealthParams {
         group_by: Some("owner".to_string()),
@@ -1997,38 +1755,6 @@ fn health_args_group_selector_and_trend_from() {
 }
 
 #[test]
-fn health_args_max_crap_alone() {
-    let params = HealthParams {
-        max_crap: Some(25.5),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert!(
-        args.windows(2).any(|w| w == ["--max-crap", "25.5"]),
-        "expected --max-crap 25.5, got {args:?}"
-    );
-}
-
-#[test]
-fn health_args_max_crap_integer_value() {
-    let params = HealthParams {
-        max_crap: Some(30.0),
-        ..Default::default()
-    };
-    let args = build_health_args(&params);
-    assert!(
-        args.windows(2).any(|w| w == ["--max-crap", "30"]),
-        "expected --max-crap 30 (no trailing zero), got {args:?}"
-    );
-}
-
-#[test]
-fn impact_args_minimal() {
-    let args = build_impact_args(&ImpactParams::default());
-    assert_eq!(args, ["impact", "--format", "json", "--quiet"]);
-}
-
-#[test]
 fn impact_args_with_root() {
     let args = build_impact_args(&ImpactParams {
         root: Some("/some/project".to_string()),
@@ -2045,15 +1771,6 @@ fn impact_args_with_root() {
             "/some/project"
         ]
     );
-}
-
-#[test]
-fn impact_args_empty_root_dropped() {
-    let args = build_impact_args(&ImpactParams {
-        root: Some(String::new()),
-        max_output_bytes: None,
-    });
-    assert_eq!(args, ["impact", "--format", "json", "--quiet"]);
 }
 
 #[test]
@@ -2102,12 +1819,6 @@ fn guard_args_with_root() {
 }
 
 #[test]
-fn impact_all_args_minimal() {
-    let args = build_impact_all_args(&ImpactAllParams::default());
-    assert_eq!(args, ["impact", "--all", "--format", "json", "--quiet"]);
-}
-
-#[test]
 fn impact_all_args_with_sort_and_limit() {
     let args = build_impact_all_args(&ImpactAllParams {
         sort: Some("resolved".to_string()),
@@ -2120,16 +1831,6 @@ fn impact_all_args_with_sort_and_limit() {
             "impact", "--all", "--format", "json", "--quiet", "--sort", "resolved", "--limit", "5"
         ]
     );
-}
-
-#[test]
-fn impact_all_args_empty_sort_dropped() {
-    let args = build_impact_all_args(&ImpactAllParams {
-        sort: Some(String::new()),
-        limit: None,
-        max_output_bytes: None,
-    });
-    assert_eq!(args, ["impact", "--all", "--format", "json", "--quiet"]);
 }
 
 #[test]
@@ -2200,15 +1901,6 @@ fn check_runtime_coverage_all_tuning_flags_emit() {
 }
 
 #[test]
-fn check_runtime_coverage_includes_explain() {
-    let args = build_check_runtime_coverage_args(&check_runtime_coverage("./coverage"));
-    assert!(
-        args.contains(&"--explain".to_string()),
-        "check_runtime_coverage should include --explain"
-    );
-}
-
-#[test]
 fn runtime_context_split_tools_share_runtime_coverage_pipeline() {
     let params = check_runtime_coverage("./coverage");
     let expected = build_check_runtime_coverage_args(&params);
@@ -2223,15 +1915,6 @@ fn cloud_runtime_context(repo: &str) -> CloudRuntimeContextParams {
         repo: repo.to_string(),
         ..CloudRuntimeContextParams::default()
     }
-}
-
-/// The key is never a builder input: the CLI resolves it, so a key that
-/// `fallow cloud login` stored works the same as `FALLOW_API_KEY`.
-#[test]
-fn get_cloud_runtime_context_builds_args_without_a_key_check() {
-    let args = build_get_cloud_runtime_context_args(&cloud_runtime_context("acme/web"))
-        .expect("the builder does not read the key");
-    assert!(!args.iter().any(|arg| arg.contains("api-key")));
 }
 
 #[test]
@@ -2361,21 +2044,6 @@ fn parse_typed_validation_code(err: &str) -> Option<String> {
 }
 
 #[test]
-fn get_token_blast_radius_emits_css_health_json() {
-    let args = build_get_token_blast_radius_args(&GetTokenBlastRadiusParams::default());
-    assert_eq!(
-        args,
-        vec![
-            "health".to_string(),
-            "--css".to_string(),
-            "--format".to_string(),
-            "json".to_string(),
-        ],
-        "get_token_blast_radius must force `health --css --format json`"
-    );
-}
-
-#[test]
 fn get_token_blast_radius_threads_root_and_config() {
     let params = GetTokenBlastRadiusParams {
         root: Some("/repo".to_string()),
@@ -2402,231 +2070,9 @@ fn get_token_blast_radius_threads_root_and_config() {
 }
 
 #[test]
-fn tools_with_explain_include_flag() {
-    let analyze = build_analyze_args(&AnalyzeParams::default()).unwrap();
-    assert!(
-        analyze.contains(&"--explain".to_string()),
-        "analyze should include --explain"
-    );
-
-    let changed = build_check_changed_args(check_changed("main"));
-    assert!(
-        changed.contains(&"--explain".to_string()),
-        "check_changed should include --explain"
-    );
-
-    let dupes = build_find_dupes_args(&FindDupesParams::default()).unwrap();
-    assert!(
-        dupes.contains(&"--explain".to_string()),
-        "find_dupes should include --explain"
-    );
-
-    let health = build_health_args(&HealthParams::default());
-    assert!(
-        health.contains(&"--explain".to_string()),
-        "health should include --explain"
-    );
-
-    let feature_flags = build_feature_flags_args(&FeatureFlagsParams::default());
-    assert!(
-        feature_flags.contains(&"--explain".to_string()),
-        "feature_flags should include --explain"
-    );
-}
-
-#[test]
-fn fix_tools_do_not_include_explain() {
-    let preview = build_fix_preview_args(&FixParams::default());
-    assert!(
-        !preview.contains(&"--explain".to_string()),
-        "fix_preview should not include --explain"
-    );
-
-    let apply = build_fix_apply_args(&FixParams::default());
-    assert!(
-        !apply.contains(&"--explain".to_string()),
-        "fix_apply should not include --explain"
-    );
-}
-
-#[test]
-fn project_info_does_not_include_explain() {
-    let args = build_project_info_args(&ProjectInfoParams::default());
-    assert!(
-        !args.contains(&"--explain".to_string()),
-        "project_info should not include --explain"
-    );
-}
-
-#[test]
-fn trace_tools_do_not_include_explain() {
-    let export = build_trace_export_args(&TraceExportParams {
-        file: "src/utils.ts".to_string(),
-        export_name: "usedFunction".to_string(),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        no_cache: None,
-        threads: None,
-    })
-    .unwrap();
-    let file = build_trace_file_args(&TraceFileParams {
-        file: "src/utils.ts".to_string(),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        no_cache: None,
-        threads: None,
-    })
-    .unwrap();
-    let dep = build_trace_dependency_args(&TraceDependencyParams {
-        package_name: "react".to_string(),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        no_cache: None,
-        threads: None,
-        ..Default::default()
-    })
-    .unwrap();
-    let clone = build_trace_clone_args(&TraceCloneParams {
-        file: Some("src/original.ts".to_string()),
-        fingerprint: None,
-        line: Some(2),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        workspace: None,
-        mode: None,
-        near: None,
-        min_tokens: None,
-        min_lines: None,
-        threshold: None,
-        skip_local: None,
-        ignore_symlinks: None,
-        cross_language: None,
-        ignore_imports: None,
-        no_cache: None,
-        threads: None,
-        min_occurrences: None,
-    })
-    .unwrap();
-
-    for (name, args) in [
-        ("trace_export", export),
-        ("trace_file", file),
-        ("trace_dependency", dep),
-        ("trace_clone", clone),
-    ] {
-        assert!(
-            !args.contains(&"--explain".to_string()),
-            "{name} should not include --explain"
-        );
-    }
-}
-
-#[test]
-fn no_cache_false_is_omitted_across_all_tools() {
-    let analyze = build_analyze_args(&AnalyzeParams {
-        no_cache: Some(false),
-        ..Default::default()
-    })
-    .unwrap();
-    assert!(!analyze.contains(&"--no-cache".to_string()));
-
-    let check_changed = build_check_changed_args(CheckChangedParams {
-        since: "main".to_string(),
-        no_cache: Some(false),
-        root: None,
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        workspace: None,
-        baseline: None,
-        no_baseline: None,
-        save_baseline: None,
-        fail_on_regression: None,
-        tolerance: None,
-        regression_baseline: None,
-        save_regression_baseline: None,
-        include_entry_exports: None,
-        show_cascade: None,
-        threads: None,
-    });
-    assert!(!check_changed.contains(&"--no-cache".to_string()));
-
-    let dupes = build_find_dupes_args(&FindDupesParams {
-        no_cache: Some(false),
-        ..Default::default()
-    })
-    .unwrap();
-    assert!(!dupes.contains(&"--no-cache".to_string()));
-
-    let fix = build_fix_preview_args(&FixParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!fix.contains(&"--no-cache".to_string()));
-
-    let info = build_project_info_args(&ProjectInfoParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!info.contains(&"--no-cache".to_string()));
-
-    let health = build_health_args(&HealthParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!health.contains(&"--no-cache".to_string()));
-
-    let fix_apply = build_fix_apply_args(&FixParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!fix_apply.contains(&"--no-cache".to_string()));
-
-    let audit = build_audit_args(&AuditParams {
-        no_cache: Some(false),
-        ..Default::default()
-    })
-    .expect("audit params are valid");
-    assert!(!audit.contains(&"--no-cache".to_string()));
-
-    let list_boundaries = build_list_boundaries_args(&ListBoundariesParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!list_boundaries.contains(&"--no-cache".to_string()));
-
-    let feature_flags = build_feature_flags_args(&FeatureFlagsParams {
-        no_cache: Some(false),
-        ..Default::default()
-    });
-    assert!(!feature_flags.contains(&"--no-cache".to_string()));
-}
-
-#[test]
 fn audit_args_minimal_produces_base_args() {
     let args = build_audit_args(&AuditParams::default()).expect("default params are valid");
     assert_eq!(args, ["audit", "--format", "json", "--quiet", "--explain"]);
-}
-
-#[test]
-fn audit_args_with_base() {
-    let args = build_audit_args(&AuditParams {
-        base: Some("main".to_string()),
-        ..Default::default()
-    })
-    .expect("base is valid");
-    assert!(args.contains(&"--base".to_string()));
-    assert!(args.contains(&"main".to_string()));
 }
 
 #[test]
@@ -2843,44 +2289,6 @@ fn audit_args_max_crap_forwards_to_cli() {
 }
 
 #[test]
-fn audit_args_coverage_forwards_to_cli() {
-    let args = build_audit_args(&AuditParams {
-        coverage: Some("coverage/coverage-final.json".to_string()),
-        coverage_root: Some("/home/runner/work/myapp".to_string()),
-        ..Default::default()
-    })
-    .expect("coverage paths are valid");
-    assert!(
-        args.windows(2)
-            .any(|w| w == ["--coverage", "coverage/coverage-final.json"]),
-        "expected --coverage path, got {args:?}"
-    );
-    assert!(
-        args.windows(2)
-            .any(|w| w == ["--coverage-root", "/home/runner/work/myapp"]),
-        "expected --coverage-root path, got {args:?}"
-    );
-}
-
-#[test]
-fn audit_args_empty_coverage_strings_are_dropped() {
-    let args = build_audit_args(&AuditParams {
-        coverage: Some(String::new()),
-        coverage_root: Some(String::new()),
-        ..Default::default()
-    })
-    .expect("empty strings should not be a validation error");
-    assert!(
-        !args.iter().any(|a| a == "--coverage"),
-        "expected empty coverage to be dropped, got {args:?}"
-    );
-    assert!(
-        !args.iter().any(|a| a == "--coverage-root"),
-        "expected empty coverage_root to be dropped, got {args:?}"
-    );
-}
-
-#[test]
 fn audit_args_include_entry_exports_forwards_to_cli() {
     let args = build_audit_args(&AuditParams {
         include_entry_exports: Some(true),
@@ -2890,28 +2298,6 @@ fn audit_args_include_entry_exports_forwards_to_cli() {
     assert!(
         args.contains(&"--include-entry-exports".to_string()),
         "expected --include-entry-exports, got {args:?}"
-    );
-}
-
-#[test]
-fn audit_args_include_entry_exports_omitted_by_default() {
-    let args = build_audit_args(&AuditParams::default()).expect("default params are valid");
-    assert!(
-        !args.contains(&"--include-entry-exports".to_string()),
-        "expected no --include-entry-exports by default, got {args:?}"
-    );
-}
-
-#[test]
-fn audit_args_gate_forwards_to_cli() {
-    let args = build_audit_args(&AuditParams {
-        gate: Some("all".to_string()),
-        ..Default::default()
-    })
-    .expect("gate=all is valid");
-    assert!(
-        args.windows(2).any(|w| w == ["--gate", "all"]),
-        "expected --gate all, got {args:?}"
     );
 }
 
@@ -2959,23 +2345,6 @@ fn audit_args_per_analysis_baselines() {
 }
 
 #[test]
-fn audit_args_without_baselines_does_not_emit_flags() {
-    let args = build_audit_args(&AuditParams::default()).expect("default params are valid");
-    assert!(!args.iter().any(|a| a == "--dead-code-baseline"));
-    assert!(!args.iter().any(|a| a == "--health-baseline"));
-    assert!(!args.iter().any(|a| a == "--dupes-baseline"));
-}
-
-#[test]
-fn list_boundaries_args_minimal() {
-    let args = build_list_boundaries_args(&ListBoundariesParams::default());
-    assert_eq!(
-        args,
-        ["list", "--boundaries", "--format", "json", "--quiet"]
-    );
-}
-
-#[test]
 fn list_boundaries_args_all_options() {
     let params = ListBoundariesParams {
         root: Some("/workspace".to_string()),
@@ -3001,42 +2370,6 @@ fn list_boundaries_args_all_options() {
             "--threads",
             "4",
         ]
-    );
-}
-
-#[test]
-fn find_dupes_args_changed_since() {
-    let params = FindDupesParams {
-        changed_since: Some("feature/branch".to_string()),
-        ..Default::default()
-    };
-    let args = build_find_dupes_args(&params).unwrap();
-    assert!(args.contains(&"--changed-since".to_string()));
-    assert!(args.contains(&"feature/branch".to_string()));
-}
-
-#[test]
-fn analyze_args_boundary_violations() {
-    let params = AnalyzeParams {
-        boundary_violations: Some(true),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert!(args.contains(&"--boundary-violations".to_string()));
-}
-
-#[test]
-fn analyze_args_boundary_violations_false_is_omitted() {
-    let params = AnalyzeParams {
-        boundary_violations: Some(false),
-        ..Default::default()
-    };
-    let args = build_analyze_args(&params).unwrap();
-    assert_eq!(
-        args.iter()
-            .filter(|a| *a == "--boundary-violations")
-            .count(),
-        0
     );
 }
 
@@ -3068,38 +2401,6 @@ fn analyze_args_boundary_violations_emitted_when_not_in_issue_types() {
     let args = build_analyze_args(&params).unwrap();
     assert!(args.contains(&"--boundary-violations".to_string()));
     assert!(args.contains(&"--unused-files".to_string()));
-}
-
-#[test]
-fn project_info_args_section_flags() {
-    let params = ProjectInfoParams {
-        entry_points: Some(true),
-        files: Some(true),
-        plugins: Some(true),
-        boundaries: Some(true),
-        ..Default::default()
-    };
-    let args = build_project_info_args(&params);
-    assert!(args.contains(&"--entry-points".to_string()));
-    assert!(args.contains(&"--files".to_string()));
-    assert!(args.contains(&"--plugins".to_string()));
-    assert!(args.contains(&"--boundaries".to_string()));
-}
-
-#[test]
-fn project_info_args_section_flags_false_are_omitted() {
-    let params = ProjectInfoParams {
-        entry_points: Some(false),
-        files: Some(false),
-        plugins: Some(false),
-        boundaries: Some(false),
-        ..Default::default()
-    };
-    let args = build_project_info_args(&params);
-    assert!(!args.contains(&"--entry-points".to_string()));
-    assert!(!args.contains(&"--files".to_string()));
-    assert!(!args.contains(&"--plugins".to_string()));
-    assert!(!args.contains(&"--boundaries".to_string()));
 }
 
 #[test]

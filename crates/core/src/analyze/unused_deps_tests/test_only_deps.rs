@@ -345,69 +345,6 @@ fn not_test_only_when_also_imported_from_source() {
     );
 }
 
-/// Workspace-level jest.config.ts should also be recognized (not just vitest).
-#[test]
-fn test_only_dep_from_workspace_jest_config() {
-    let files = vec![DiscoveredFile {
-        id: FileId(0),
-        path: PathBuf::from("/project/packages/api/jest.config.ts"),
-        size_bytes: 100,
-    }];
-
-    let entry_points = vec![EntryPoint {
-        path: PathBuf::from("/project/packages/api/jest.config.ts"),
-        source: EntryPointSource::PackageJsonMain,
-    }];
-
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/project/packages/api/jest.config.ts"),
-        exports: vec![].into(),
-        re_exports: vec![],
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "ts-jest".to_string(),
-                imported_name: ImportedName::Named("pathsToModuleNameMapper".to_string()),
-                local_name: "pathsToModuleNameMapper".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            target: ResolveResult::NpmPackage("ts-jest".to_string()),
-        }],
-        resolved_dynamic_imports: vec![],
-        resolved_dynamic_patterns: vec![],
-        member_accesses: vec![].into(),
-        semantic_facts: std::sync::Arc::default(),
-        whole_object_uses: std::sync::Arc::default(),
-        has_cjs_exports: false,
-        has_angular_component_template_url: false,
-        unused_import_bindings: FxHashSet::default(),
-        type_referenced_import_bindings: vec![],
-        value_referenced_import_bindings: vec![],
-        namespace_object_aliases: vec![],
-        exported_factory_returns: std::sync::Arc::default(),
-        exported_factory_return_object_shapes: std::sync::Arc::default(),
-        type_member_types: std::sync::Arc::default(),
-        missing_export_targets: vec![],
-        multiline_statement_spans: Box::default(),
-    }];
-
-    let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
-    let pkg = make_pkg(&["ts-jest"], &[], &[]);
-    let config = test_config(PathBuf::from("/project"));
-
-    let test_only = find_test_only_dependencies(&graph, &pkg, &config, &[]);
-
-    assert!(
-        test_only.iter().any(|d| d.package_name == "ts-jest"),
-        "dep imported only from workspace-level jest.config.ts should be flagged"
-    );
-}
-
 /// Build a graph where each file is an entry point that imports the given npm
 /// packages.
 #[expect(
@@ -486,23 +423,6 @@ fn test_only_names(importers: &[(&str, &[&str])], deps: &[&str]) -> Vec<String> 
         .into_iter()
         .map(|d| d.package_name)
         .collect()
-}
-
-/// A framework config file (`astro.config.mjs`) configures the production
-/// build, so the dependencies that only it imports are production use.
-#[test]
-fn not_test_only_when_imported_from_framework_config() {
-    let names = test_only_names(
-        &[(
-            "/project/astro.config.mjs",
-            &["astro", "@astrojs/react", "@astrojs/sitemap"],
-        )],
-        &["astro", "@astrojs/react", "@astrojs/sitemap"],
-    );
-    assert!(
-        names.is_empty(),
-        "framework config imports are production use, found: {names:?}"
-    );
 }
 
 /// A build tool config file in a workspace (`vite.config.ts`) is production

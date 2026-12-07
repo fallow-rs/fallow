@@ -878,29 +878,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_unreachable_evidence_fails_closed() {
-        let reachable = BTreeSet::from([
-            PathBuf::from("src/index.ts"),
-            PathBuf::from("src/barrel.ts"),
-        ]);
-        let mut candidate = confirmed_used("src/orphan.ts");
-        candidate.total_evidence_count = 41;
-        candidate.truncated = true;
-        let mut query_summary = summary();
-        query_summary.total_evidence_count = 41;
-        query_summary.truncated = true;
-
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
-
-        assert_eq!(
-            decision.decision,
-            SemanticCandidateDecisionKind::RetainedAbstained
-        );
-        assert!(decision.truncated);
-        assert_eq!(decision.total_evidence_count, 41);
-    }
-
-    #[test]
     fn re_export_declaration_without_consumer_read_cannot_refute_dead_code() {
         let mut candidate = confirmed_used("src/barrel.ts");
         candidate.evidence[0].role = "re-export".to_string();

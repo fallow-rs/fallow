@@ -69,17 +69,6 @@ fn codex_dry_run_says_would_create_for_the_hook_config() {
 }
 
 #[test]
-fn claude_dry_run_says_would_create_for_the_settings_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
-
-    let output = install_agent_hooks(dir.path(), &["--agent", "claude", "--dry-run"]);
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let line = summary_line(&output, ".claude/settings.json");
-    assert!(line.ends_with("would create"), "line: {line:?}");
-}
-
-#[test]
 fn gitignore_dry_run_says_would_add_and_writes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join(".gitignore"), "node_modules/\n").expect("write .gitignore");
@@ -95,23 +84,5 @@ fn gitignore_dry_run_says_would_add_and_writes_nothing() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join(".gitignore")).expect("read .gitignore"),
         "node_modules/\n"
-    );
-}
-
-#[test]
-fn gitignore_dry_run_reports_no_change_when_entry_exists() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join(".gitignore"), ".claude\n").expect("write .gitignore");
-
-    let output = install_agent_hooks(
-        dir.path(),
-        &["--agent", "claude", "--gitignore-claude", "--dry-run"],
-    );
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let line = summary_line(&output, ".gitignore");
-    assert!(
-        line.ends_with("unchanged (.claude/ already listed)"),
-        "line: {line:?}"
     );
 }

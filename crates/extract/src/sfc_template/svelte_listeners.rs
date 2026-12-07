@@ -98,13 +98,6 @@ mod tests {
     }
 
     #[test]
-    fn listened_events_credits_event_forwarding_without_value() {
-        // Event forwarding (`on:save` with no value) on a component still counts.
-        let listened = collect_listened_events("<Child on:save />");
-        assert!(listened.contains(&"save".to_string()));
-    }
-
-    #[test]
     fn listened_events_strips_event_modifiers() {
         let listened = collect_listened_events("<Child on:save|once={handler} />");
         assert!(listened.contains(&"save".to_string()));

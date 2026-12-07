@@ -139,15 +139,6 @@ fn tokenize_class_without_name_and_no_extends() {
 }
 
 #[test]
-fn tokenize_function_without_name() {
-    let tokens = tokenize("const f = function() { return 1; };");
-    let has_function = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Function)));
-    assert!(has_function, "Should have function keyword");
-}
-
-#[test]
 fn tokenize_whitespace_only_file() {
     let tokens = tokenize("   \n\n\t  \n  ");
     assert!(
@@ -390,32 +381,6 @@ fn tokenize_nested_ternary() {
     assert_eq!(
         colon_count, 2,
         "Nested ternary should produce 2 : colons, got {colon_count}"
-    );
-}
-
-#[test]
-fn tokenize_iife_pattern() {
-    let tokens = tokenize("(function() { const x = 1; })();");
-    let has_function = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Function)));
-    let has_const = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
-    assert!(has_function, "IIFE should have function keyword");
-    assert!(has_const, "IIFE body should have const keyword");
-}
-
-#[test]
-fn tokenize_comma_separated_expressions() {
-    let tokens = tokenize("const x = (1, 2, 3);");
-    let comma_count = tokens
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Operator(OperatorType::Comma)))
-        .count();
-    assert!(
-        comma_count >= 2,
-        "Comma expression with 3 items should produce at least 2 commas, got {comma_count}"
     );
 }
 

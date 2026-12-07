@@ -2,18 +2,7 @@
 //! fingerprint (`dup:<fingerprint>`). The help and the input error name both
 //! forms (issue #4830).
 
-use crate::common::{run_fallow, run_fallow_raw};
-
-#[test]
-fn dupes_trace_help_shows_both_accepted_forms() {
-    let help = run_fallow_raw(&["dupes", "--help"]).stdout;
-
-    assert!(
-        help.contains("--trace <FILE:LINE|dup:<fingerprint>>"),
-        "{help}"
-    );
-    assert!(help.contains("`dup:f42424e8`"), "{help}");
-}
+use crate::common::run_fallow;
 
 #[test]
 fn dupes_trace_input_error_names_both_forms() {

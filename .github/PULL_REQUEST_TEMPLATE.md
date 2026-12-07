@@ -8,7 +8,9 @@
 
 ## Test plan
 
-<!-- How was this tested? -->
+<!-- How did you test this change? Record ephemeral repro output or fixture
+results when a narrow fix does not clear the permanent-test keep bar in
+docs/development/quality-gates.md ("Tests kept: none" is valid). -->
 
 ## Checklist
 

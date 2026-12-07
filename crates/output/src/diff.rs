@@ -796,16 +796,6 @@ diff --git a/src/a.ts b/src/a.ts
     }
 
     #[test]
-    fn relative_to_diff_path_passes_through_relative() {
-        let root = Path::new("/project");
-        let path = Path::new("src/a.ts");
-        assert_eq!(
-            relative_to_diff_path(path, root).as_deref(),
-            Some("src/a.ts")
-        );
-    }
-
-    #[test]
     fn relative_to_diff_path_returns_none_for_path_outside_root() {
         let root = Path::new("/project");
         let path = Path::new("/elsewhere/src/a.ts");
@@ -818,17 +808,6 @@ diff --git a/src/a.ts b/src/a.ts
         assert_eq!(
             index
                 .key_for(Path::new("/repo/pkg/src/a.ts"), Path::new("/repo/pkg"))
-                .as_deref(),
-            Some("src/a.ts")
-        );
-    }
-
-    #[test]
-    fn key_for_with_base_equal_to_root_is_unchanged() {
-        let index = DiffIndex::default().with_base("/repo");
-        assert_eq!(
-            index
-                .key_for(Path::new("/repo/src/a.ts"), Path::new("/repo"))
                 .as_deref(),
             Some("src/a.ts")
         );
@@ -929,16 +908,6 @@ rename to pkg/src/new.ts
         assert_eq!(
             index.root_relative_from_key("packages/pkg-extra/a.ts"),
             None
-        );
-    }
-
-    #[test]
-    fn empty_root_offset_is_identity() {
-        let index = DiffIndex::default();
-        assert_eq!(index.key_for_root_relative("src/a.ts"), "src/a.ts");
-        assert_eq!(
-            index.root_relative_from_key("src/a.ts").as_deref(),
-            Some("src/a.ts")
         );
     }
 

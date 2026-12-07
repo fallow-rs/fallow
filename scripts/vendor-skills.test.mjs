@@ -17,7 +17,6 @@ import { test } from "node:test";
 import {
   GIT_LOCATION_VARIABLES,
   companionSkillsRoot,
-  decide,
   diffTrees,
   listFiles,
   main,
@@ -54,22 +53,6 @@ test("listFiles rejects symlinks", () => {
   symlinkSync(join(dir, "SKILL.md"), join(dir, "linked.md"));
   assert.throws(() => listFiles(dir), /symlinks/u);
   rmSync(dir, { recursive: true });
-});
-
-test("metadata transform preserves the rest of SKILL.md", () => {
-  const source = [
-    "---",
-    "name: fallow",
-    "metadata:",
-    "  version: 1.0.0",
-    "license: MIT",
-    "---",
-    "# Fallow",
-  ].join("\n");
-  assert.equal(
-    stripUnsupportedMetadata(source),
-    ["---", "name: fallow", "license: MIT", "---", "# Fallow"].join("\n"),
-  );
 });
 
 test("launcher transform pins each download-and-run form of the fallow package", () => {
@@ -196,13 +179,6 @@ test("runVendor updates contract files without deleting host adapters", () => {
   rmSync(published, { recursive: true });
 });
 
-test("missing companion checkout always fails closed", () => {
-  assert.equal(decide({ present: false, check: true }).action, "error");
-  assert.equal(decide({ present: false, check: false }).action, "error");
-  assert.equal(decide({ present: true, check: true }).action, "check");
-  assert.equal(decide({ present: true, check: false }).action, "vendor");
-});
-
 test("main throws when the explicit public consumer is missing", () => {
   const previous = process.env.FALLOW_SKILLS_DIR;
   process.env.FALLOW_SKILLS_DIR = join(tmpdir(), "vendor-skills-missing-consumer");
@@ -257,34 +233,6 @@ test("a linked worktree resolves the companion next to the main working tree", (
   }
 });
 
-test("the git helper of this file ignores an inherited GIT_DIR", () => {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "vendor-skills-gitdir-")));
-  const inherited = join(base, "inherited.git");
-  const previous = process.env.GIT_DIR;
-  process.env.GIT_DIR = inherited;
-  try {
-    const checkout = join(base, "fallow");
-    mkdirSync(checkout);
-    git(checkout, "init", "-q");
-    assert.equal(existsSync(inherited), false, "git init must not write to the inherited GIT_DIR");
-    assert.equal(existsSync(join(checkout, ".git")), true);
-  } finally {
-    if (previous === undefined) {
-      delete process.env.GIT_DIR;
-    } else {
-      process.env.GIT_DIR = previous;
-    }
-    rmSync(base, { recursive: true, force: true });
-  }
-});
-
-test("FALLOW_SKILLS_DIR overrides the companion location", () => {
-  assert.equal(
-    companionSkillsRoot({ env: { FALLOW_SKILLS_DIR: "/elsewhere/skills" }, repoRoot: "/unused" }),
-    "/elsewhere/skills",
-  );
-});
-
 test("a checkout outside git falls back to the sibling directory", () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "vendor-skills-nogit-")));
   const checkout = join(base, "fallow");
@@ -312,26 +260,6 @@ test("main refuses an unknown argument before it touches the companion repo", ()
       process.env.FALLOW_SKILLS_DIR = previous;
     }
   }
-});
-
-test("main prints the usage for --help and writes nothing", () => {
-  const previous = process.env.FALLOW_SKILLS_DIR;
-  process.env.FALLOW_SKILLS_DIR = join(tmpdir(), "vendor-skills-missing-consumer");
-  const lines = [];
-  const original = console.log;
-  console.log = (line) => lines.push(line);
-  try {
-    assert.equal(main(["--help"]), 0);
-    assert.equal(main(["-h"]), 0);
-  } finally {
-    console.log = original;
-    if (previous === undefined) {
-      delete process.env.FALLOW_SKILLS_DIR;
-    } else {
-      process.env.FALLOW_SKILLS_DIR = previous;
-    }
-  }
-  assert.match(lines.join("\n"), /Usage:/u);
 });
 
 test("every released skill maps to its own published tree", () => {

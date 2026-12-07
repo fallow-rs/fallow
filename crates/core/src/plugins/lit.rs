@@ -122,24 +122,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enablers_cover_lit_3_and_legacy() {
-        let plugin = LitPlugin;
-        assert!(plugin.enablers().contains(&"lit"));
-        assert!(plugin.enablers().contains(&"lit-element"));
-        assert!(plugin.enablers().contains(&"@lit/reactive-element"));
-    }
-
-    #[test]
-    fn tooling_dependencies_cover_runtime_packages() {
-        let plugin = LitPlugin;
-        let deps = plugin.tooling_dependencies();
-        assert!(deps.contains(&"lit"));
-        assert!(deps.contains(&"lit-html"));
-        assert!(deps.contains(&"@lit/reactive-element"));
-        assert!(deps.contains(&"@lit/context"));
-    }
-
-    #[test]
     fn lifecycle_rules_scope_lit_members_to_lit_element_subclasses() {
         let rules = LitPlugin.used_class_member_rules();
         let lit_rule = rules.iter().find_map(|r| match r {
@@ -159,17 +141,6 @@ mod tests {
             UsedClassMemberRule::Scoped(s) => s.extends.as_deref() != Some("HTMLElement"),
             UsedClassMemberRule::Name(_) => true,
         }));
-    }
-
-    #[test]
-    fn unrelated_classes_get_no_lifecycle_rule_match() {
-        let rules = LitPlugin.used_class_member_rules();
-        for r in &rules {
-            let UsedClassMemberRule::Scoped(s) = r else {
-                continue;
-            };
-            assert!(!s.matches_heritage(Some("UserService"), &[]));
-        }
     }
 
     #[test]

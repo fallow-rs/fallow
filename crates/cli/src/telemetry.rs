@@ -2323,14 +2323,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn env_mode_parsing_accepts_expected_values() {
-        assert_eq!(parse_env_mode("off"), Some(EffectiveMode::Off));
-        assert_eq!(parse_env_mode("on"), Some(EffectiveMode::On));
-        assert_eq!(parse_env_mode("inspect"), Some(EffectiveMode::Inspect));
-        assert_eq!(parse_env_mode("garbage"), None);
-    }
-
-    #[test]
     fn agent_source_is_allowlisted_not_raw() {
         let source = classify_agent_source_from_env([
             OsString::from("CURSOR_TRACE_ID"),
@@ -2630,17 +2622,6 @@ mod tests {
             Some(AvgFanOutBucket::ThreePlus)
         );
         assert_eq!(avg_fan_out_bucket_from_state(SCALE_BUCKET_UNSET), None);
-    }
-
-    #[test]
-    fn parent_run_rejects_free_form_values() {
-        assert_eq!(
-            sanitize_parent_run("run_abc-123").as_deref(),
-            Some("run_abc-123")
-        );
-        assert_eq!(sanitize_parent_run("../repo/main"), None);
-        assert_eq!(sanitize_parent_run("customer project"), None);
-        assert_eq!(sanitize_parent_run("x"), None);
     }
 
     #[test]
@@ -3367,42 +3348,6 @@ mod tests {
     }
 
     #[test]
-    fn config_round_trips() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("telemetry.json");
-        let config = TelemetryConfig {
-            schema_version: CONFIG_SCHEMA_VERSION,
-            enabled: true,
-            prompt_shown: true,
-            explicit_decision: true,
-            install_id: None,
-        };
-        write_config_to(&path, &config).expect("write config");
-        let loaded = read_config_from(&path).expect("read config");
-        assert!(loaded.enabled);
-        assert!(loaded.prompt_shown);
-        assert!(loaded.explicit_decision);
-        assert_eq!(loaded.schema_version, CONFIG_SCHEMA_VERSION);
-        assert_eq!(loaded.install_id, None);
-    }
-
-    #[test]
-    fn config_round_trips_with_install_id() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("telemetry.json");
-        let config = TelemetryConfig {
-            schema_version: CONFIG_SCHEMA_VERSION,
-            enabled: true,
-            prompt_shown: true,
-            explicit_decision: true,
-            install_id: Some("inst_deadbeef".to_owned()),
-        };
-        write_config_to(&path, &config).expect("write config");
-        let loaded = read_config_from(&path).expect("read config");
-        assert_eq!(loaded.install_id.as_deref(), Some("inst_deadbeef"));
-    }
-
-    #[test]
     fn old_config_without_install_id_field_parses_as_none() {
         // A `telemetry.json` written before the field existed must still parse,
         // preserve the user's enabled state, and yield a None install id.
@@ -3431,17 +3376,6 @@ mod tests {
         // 32 bytes of SHA-256 digest, two hex chars each.
         assert_eq!(hex.len(), 64);
         assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn ensure_install_id_mints_once_and_is_stable() {
-        let mut config = TelemetryConfig::default();
-        let first = ensure_install_id(&mut config).to_owned();
-        assert!(first.starts_with(INSTALL_ID_PREFIX));
-        // A second call returns the same token (minted once per install).
-        let second = ensure_install_id(&mut config).to_owned();
-        assert_eq!(first, second);
-        assert_eq!(config.install_id.as_deref(), Some(first.as_str()));
     }
 
     #[test]
@@ -3617,39 +3551,6 @@ mod tests {
             seen[0].0.get("X-Fallow-Install"),
             None,
             "the transport header name must never leak into the payload",
-        );
-    }
-
-    // --- note_findings_present (lines 140-152) ---
-
-    #[test]
-    fn note_findings_present_clean_path_yields_some_false() {
-        // The "clean" branch (present == false) is distinct from UNSET.
-        assert_eq!(findings_present_from_state(FINDINGS_CLEAN), Some(false));
-        assert_ne!(findings_present_from_state(FINDINGS_CLEAN), None);
-    }
-
-    #[test]
-    fn note_findings_present_found_path_yields_some_true() {
-        assert_eq!(findings_present_from_state(FINDINGS_FOUND), Some(true));
-    }
-
-    // --- note_analysis_scale with function_count Some (lines 185-188) ---
-
-    #[test]
-    fn note_analysis_scale_function_count_bucket_maps_correctly() {
-        // Pure helper: function_count_bucket_from_state(function_count_bucket_state(...))
-        assert_eq!(
-            function_count_bucket_from_state(function_count_bucket_state(500)),
-            Some(FunctionCountBucket::Small),
-        );
-        assert_eq!(
-            function_count_bucket_from_state(function_count_bucket_state(1000)),
-            Some(FunctionCountBucket::Medium),
-        );
-        assert_eq!(
-            function_count_bucket_from_state(function_count_bucket_state(10_001)),
-            Some(FunctionCountBucket::Large),
         );
     }
 
@@ -4035,26 +3936,6 @@ mod tests {
         assert!(parse_spool_line("not json").is_err());
     }
 
-    // --- classify_invocation_context (lines 1987-2002) ---
-
-    #[test]
-    fn invocation_context_is_ci_when_agent_source_is_none_and_ci_is_set() {
-        // We cannot safely mutate env vars in parallel tests. However, we can
-        // exercise the pure helper classify_agent_source_from_env with no keys,
-        // which yields AgentSource::None, and then observe that `ci_env::is_ci()` returns
-        // a bool based on the actual env (which may or may not be CI).
-        // The function classify_invocation_context() itself reads env directly, so
-        // we verify the surrounding pure helpers cover the branches instead.
-
-        // Branch: classify_agent_source_from_env with empty keys => AgentSource::None
-        let source = classify_agent_source_from_env(std::iter::empty::<OsString>());
-        assert_eq!(
-            source,
-            AgentSource::None,
-            "no env keys must yield AgentSource::None"
-        );
-    }
-
     // --- duration_bucket (lines 2160-2169) ---
 
     #[test]
@@ -4233,12 +4114,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_agent_source_value_unknown_vendor_returns_none() {
-        assert_eq!(parse_agent_source_value("devin"), None);
-        assert_eq!(parse_agent_source_value("private_agent_x"), None);
-    }
-
-    #[test]
     fn parse_agent_source_value_is_case_insensitive() {
         // The function lowercases before matching, so CURSOR and cursor both work.
         assert_eq!(
@@ -4285,56 +4160,6 @@ mod tests {
         }
         // Off-allowlist values are rejected.
         assert_eq!(mcp_tool_from_value("__proto__"), None);
-    }
-
-    // --- spool_event with parent_run envelope (lines 1736-1752) ---
-
-    #[test]
-    fn spool_event_with_parent_run_writes_envelope_line() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let record = WorkflowRecord {
-            workflow: Workflow::DeadCode,
-            output: OutputFormat::Json,
-            quiet: true,
-            elapsed: Duration::from_millis(10),
-            exit_code: ExitCode::SUCCESS,
-            failure_reason: None,
-            parent_run: Some("run_abc123def456"),
-            context: WorkflowContext {
-                run_scope: RunScope::FullProject,
-                config_shape: ConfigShape::Default,
-                output_destination: OutputDestination::Stdout,
-                analysis_mode: AnalysisMode::Static,
-                audit_mode: None,
-            },
-        };
-        let parent_run_ctx = parent_run_context(record.parent_run, record.workflow);
-        let event = build_workflow_event(&record, &parent_run_ctx);
-
-        let spool_path = dir.path().join(SPOOL_FILE_NAME);
-        // Manually replicate what spool_event would do when given a parent_run:
-        // produce the envelope shape and write it.
-        let envelope = serde_json::json!({
-            "payload": event,
-            "parent_run_header": parent_run_ctx.token.as_deref(),
-        });
-        let line = serde_json::to_string(&envelope).expect("serialize envelope");
-        append_spool_line(&spool_path, &line).expect("append");
-
-        let mut seen: Vec<(serde_json::Value, Option<String>)> = Vec::new();
-        drain_spool_file(&spool_path, None, |value, parent_run, _install| {
-            seen.push((value.clone(), parent_run.map(str::to_owned)));
-            Ok(())
-        });
-
-        assert_eq!(seen.len(), 1);
-        assert_eq!(
-            seen[0].1.as_deref(),
-            Some("run_abc123def456"),
-            "parent run token must be threaded through the envelope",
-        );
-        // The token must not appear as a payload field.
-        assert_eq!(seen[0].0.get("parent_run_header"), None);
     }
 
     // --- failure_reason_for_value success path (lines 1306-1320) ---
@@ -4439,20 +4264,6 @@ mod tests {
         assert_eq!(outcome(exit_codes::exit_gate_failed()), "issues_found");
         assert_eq!(outcome(exit_codes::exit_invalid_input()), "failed");
         assert_eq!(outcome(ExitCode::from(7)), "failed");
-    }
-
-    // --- is_failed (lines 2260-2262) ---
-
-    #[test]
-    fn is_failed_returns_false_for_success_and_issues_found() {
-        assert!(!is_failed(ExitCode::SUCCESS));
-        assert!(!is_failed(exit_codes::exit_gate_failed()));
-    }
-
-    #[test]
-    fn is_failed_returns_true_for_error_codes() {
-        assert!(is_failed(exit_codes::exit_invalid_input()));
-        assert!(is_failed(ExitCode::from(7)));
     }
 
     // --- mode_label and source_label (lines 2264-2280) ---

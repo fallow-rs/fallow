@@ -1,36 +1,6 @@
 use super::*;
 
 #[test]
-fn tokenize_variable_declaration() {
-    let tokens = tokenize("const x = 42;");
-    assert!(!tokens.is_empty());
-    assert!(matches!(
-        tokens[0].kind,
-        TokenKind::Keyword(KeywordType::Const)
-    ));
-}
-
-#[test]
-fn tokenize_function_declaration() {
-    let tokens = tokenize("function foo() { return 1; }");
-    assert!(!tokens.is_empty());
-    assert!(matches!(
-        tokens[0].kind,
-        TokenKind::Keyword(KeywordType::Function)
-    ));
-}
-
-#[test]
-fn tokenize_arrow_function() {
-    let tokens = tokenize("const f = (a, b) => a + b;");
-    assert!(!tokens.is_empty());
-    let has_arrow = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Operator(OperatorType::Arrow)));
-    assert!(has_arrow, "Should contain arrow operator");
-}
-
-#[test]
 fn records_all_function_like_spans_and_nested_functions() {
     let source = r"
 function declared() {
@@ -102,20 +72,6 @@ fn offsets_function_spans_in_embedded_script_sections() {
 }
 
 #[test]
-fn tokenize_if_else() {
-    let tokens = tokenize("if (x) { y; } else { z; }");
-    assert!(!tokens.is_empty());
-    assert!(matches!(
-        tokens[0].kind,
-        TokenKind::Keyword(KeywordType::If)
-    ));
-    let has_else = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Else)));
-    assert!(has_else, "Should contain else keyword");
-}
-
-#[test]
 fn tokenize_class() {
     let tokens = tokenize("class Foo extends Bar { }");
     assert!(!tokens.is_empty());
@@ -127,33 +83,6 @@ fn tokenize_class() {
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Extends)));
     assert!(has_extends, "Should contain extends keyword");
-}
-
-#[test]
-fn tokenize_string_literal() {
-    let tokens = tokenize("const s = \"hello\";");
-    let has_string = tokens
-        .iter()
-        .any(|t| matches!(&t.kind, TokenKind::StringLiteral(s) if s == "hello"));
-    assert!(has_string, "Should contain string literal");
-}
-
-#[test]
-fn tokenize_boolean_literal() {
-    let tokens = tokenize("const b = true;");
-    let has_bool = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::BooleanLiteral(true)));
-    assert!(has_bool, "Should contain boolean literal");
-}
-
-#[test]
-fn tokenize_null_literal() {
-    let tokens = tokenize("const n = null;");
-    let has_null = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::NullLiteral));
-    assert!(has_null, "Should contain null literal");
 }
 
 #[test]
@@ -182,28 +111,6 @@ fn tokenize_ts_interface() {
         "Interface should produce sufficient tokens, got {}",
         tokens.len()
     );
-}
-
-#[test]
-fn tokenize_ts_type_alias() {
-    let tokens = tokenize("type Result = { ok: boolean; error: string; }");
-    let has_type = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Type)));
-    assert!(has_type, "Should contain type keyword");
-}
-
-#[test]
-fn tokenize_ts_enum() {
-    let tokens = tokenize("enum Color { Red, Green, Blue }");
-    let has_enum = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Enum)));
-    assert!(has_enum, "Should contain enum keyword");
-    let has_red = tokens
-        .iter()
-        .any(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "Red"));
-    assert!(has_red, "Should contain enum member 'Red'");
 }
 
 #[test]

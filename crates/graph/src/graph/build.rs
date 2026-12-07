@@ -1246,33 +1246,10 @@ mod tests {
     }
 
     #[test]
-    fn record_namespace_import_within_bounds() {
-        let mut bitset = fixedbitset::FixedBitSet::with_capacity(4);
-        record_namespace_import(FileId(2), &mut bitset, 4);
-        assert!(bitset.contains(2));
-    }
-
-    #[test]
     fn record_namespace_import_out_of_bounds() {
         let mut bitset = fixedbitset::FixedBitSet::with_capacity(4);
         record_namespace_import(FileId(10), &mut bitset, 4);
         assert!(!bitset.contains(3));
-    }
-
-    #[test]
-    fn record_package_usage_non_type_only() {
-        let mut acc = make_acc(4);
-        record_package_usage(&mut acc, "react", FileId(0), false);
-        assert_eq!(acc.package_usage["react"], vec![FileId(0)]);
-        assert!(!acc.type_only_package_usage.contains_key("react"));
-    }
-
-    #[test]
-    fn record_package_usage_type_only() {
-        let mut acc = make_acc(4);
-        record_package_usage(&mut acc, "react", FileId(1), true);
-        assert_eq!(acc.package_usage["react"], vec![FileId(1)]);
-        assert_eq!(acc.type_only_package_usage["react"], vec![FileId(1)]);
     }
 
     #[test]

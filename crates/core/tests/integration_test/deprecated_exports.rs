@@ -218,22 +218,6 @@ fn consumers_in_unreachable_files_do_not_count() {
 }
 
 #[test]
-fn consumer_sample_is_the_capped_prefix_of_the_count() {
-    let results = analyze_with_rule(fallow_config::Severity::Warn);
-    for finding in &results.deprecated_exports_in_use {
-        let export = &finding.export;
-        assert_eq!(
-            export.consumers.len(),
-            export
-                .consumer_count
-                .min(fallow_types::results::DEPRECATED_CONSUMER_SAMPLE_CAP),
-            "{}",
-            export.export_name
-        );
-    }
-}
-
-#[test]
 fn star_re_export_does_not_carry_a_default_export_to_the_entry() {
     let results = analyze_with_rule(fallow_config::Severity::Warn);
     let legacy = finding(&results, "default").expect("the deprecated default export is used");

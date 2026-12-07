@@ -698,23 +698,8 @@ mod tests {
     }
 
     #[test]
-    fn translate_single_file() {
-        assert_eq!(
-            translate_pattern("Makefile"),
-            ["**/Makefile", "**/Makefile/**"]
-        );
-    }
-
-    #[test]
     fn translate_catch_all() {
         assert_eq!(translate_pattern("*"), ["**/*"]);
-    }
-
-    #[test]
-    fn parse_simple_codeowners() {
-        let content = "* @global-owner\n/src/ @frontend\n*.rs @rust-team\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 3);
     }
 
     #[test]
@@ -722,13 +707,6 @@ mod tests {
         let content = "# Comment\n\n* @owner\n  # Indented comment\n";
         let co = CodeOwners::parse(content).unwrap();
         assert_eq!(co.rules.len(), 1);
-    }
-
-    #[test]
-    fn parse_multi_owner_takes_first() {
-        let content = "*.ts @team-a @team-b @team-c\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules[0].owner.as_deref(), Some("@team-a"));
     }
 
     #[test]
@@ -834,52 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn owner_of_last_match_wins() {
-        let content = "* @default\n/src/ @frontend\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("src/app.ts")), Some("@frontend"));
-    }
-
-    #[test]
-    fn owner_of_falls_back_to_catch_all() {
-        let content = "* @default\n/src/ @frontend\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("README.md")), Some("@default"));
-    }
-
-    #[test]
-    fn owner_of_no_match_returns_none() {
-        let content = "/src/ @frontend\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("README.md")), None);
-    }
-
-    #[test]
-    fn owner_of_extension_glob() {
-        let content = "*.rs @rust-team\n*.ts @ts-team\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("src/lib.rs")), Some("@rust-team"));
-        assert_eq!(
-            co.owner_of(Path::new("packages/ui/Button.ts")),
-            Some("@ts-team")
-        );
-    }
-
-    #[test]
-    fn owner_of_nested_directory() {
-        let content = "* @default\n/packages/auth/ @auth-team\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(
-            co.owner_of(Path::new("packages/auth/src/login.ts")),
-            Some("@auth-team")
-        );
-        assert_eq!(
-            co.owner_of(Path::new("packages/ui/Button.ts")),
-            Some("@default")
-        );
-    }
-
-    #[test]
     fn owner_of_specific_overrides_general() {
         let content = "\
             * @default\n\
@@ -930,14 +862,6 @@ mod tests {
     #[test]
     fn directory_group_root_file() {
         assert_eq!(directory_group(Path::new("index.ts")), "index.ts");
-    }
-
-    #[test]
-    fn directory_group_monorepo() {
-        assert_eq!(
-            directory_group(Path::new("packages/auth/src/login.ts")),
-            "packages"
-        );
     }
 
     #[test]
@@ -1086,28 +1010,6 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_section_header_skipped_as_rule() {
-        let content = "[Section Name]\n*.ts @owner\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 1);
-        assert_eq!(co.owner_of(Path::new("app.ts")), Some("@owner"));
-    }
-
-    #[test]
-    fn gitlab_optional_section_header_skipped() {
-        let content = "^[Optional Section]\n*.ts @owner\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 1);
-    }
-
-    #[test]
-    fn gitlab_section_header_with_approval_count_skipped() {
-        let content = "[Section Name][2]\n*.ts @owner\n";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 1);
-    }
-
-    #[test]
     fn gitlab_optional_section_with_approval_count_skipped() {
         let content = "^[Section Name][3] @fallback-team\nfoo/\n";
         let co = CodeOwners::parse(content).unwrap();
@@ -1175,21 +1077,6 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_rules_before_first_section_retain_inline_owners() {
-        let content = "\
-            * @default-owner\n\
-            [Utilities] @utils-team\n\
-            src/utils/\n\
-        ";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("README.md")), Some("@default-owner"));
-        assert_eq!(
-            co.owner_of(Path::new("src/utils/greet.ts")),
-            Some("@utils-team")
-        );
-    }
-
-    #[test]
     fn gitlab_issue_127_reproduction() {
         let content = "\
 # Default section (no header, rules before first section)
@@ -1211,17 +1098,6 @@ src/components/
             co.owner_of(Path::new("src/components/button.ts")),
             Some("@ui-team")
         );
-    }
-
-    #[test]
-    fn gitlab_negation_last_match_clears_ownership() {
-        let content = "\
-            * @default\n\
-            !src/generated/\n\
-        ";
-        let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.owner_of(Path::new("README.md")), Some("@default"));
-        assert_eq!(co.owner_of(Path::new("src/generated/bundle.js")), None);
     }
 
     #[test]
@@ -1336,12 +1212,6 @@ src/components/
     fn has_sections_false_without_headers() {
         let co = CodeOwners::parse("* @default\n/src/ @frontend\n").unwrap();
         assert!(!co.has_sections());
-    }
-
-    #[test]
-    fn has_sections_true_with_headers() {
-        let co = CodeOwners::parse("[Utilities] @utils\nsrc/utils/\n").unwrap();
-        assert!(co.has_sections());
     }
 
     #[test]

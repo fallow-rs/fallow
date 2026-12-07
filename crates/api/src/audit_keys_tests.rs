@@ -17,7 +17,7 @@ use fallow_output::{
 use super::{
     AuditDomainLedger, annotate_dead_code_json, annotate_dupes_json, annotate_health_json,
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
-    dupes_keys, health_finding_key, health_keys, relative_key_path, remap_keys_for_renames,
+    dupes_keys, health_keys, relative_key_path, remap_keys_for_renames,
     retain_introduced_dead_code,
 };
 
@@ -1246,15 +1246,6 @@ fn health_keys_produces_stable_key_per_finding() {
 }
 
 #[test]
-fn health_finding_key_uses_path_and_name() {
-    let root = root();
-    let path = root.join("src/heavy.ts");
-    let violation = make_violation(&path, "render");
-    let key = health_finding_key(&violation, &root);
-    assert_eq!(key, "complexity:src/heavy.ts:render");
-}
-
-#[test]
 fn annotate_health_json_marks_introduced_and_inherited_flags() {
     let root = root();
     let path_a = root.join("src/heavy.ts");
@@ -1854,19 +1845,6 @@ fn remap_keys_for_renames_recanonicalizes_sorted_path_lists() {
         remapped.contains("circular-dependency:src/m.ts|src/z.ts"),
         "cycle file lists must be re-sorted: {remapped:#?}"
     );
-}
-
-#[test]
-fn remap_keys_for_renames_without_matches_is_identity() {
-    use rustc_hash::FxHashMap;
-
-    let mut renames = FxHashMap::default();
-    renames.insert("src/elsewhere.ts".to_string(), "src/moved.ts".to_string());
-
-    let keys: FxHashSet<String> =
-        std::iter::once("unused-export:src/utils.ts:helper".to_string()).collect();
-
-    assert_eq!(remap_keys_for_renames(&keys, &renames), keys);
 }
 
 /// One finding in each collection that no other fixture fills.

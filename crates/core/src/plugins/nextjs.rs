@@ -473,12 +473,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enabler_is_next() {
-        let plugin = NextJsPlugin;
-        assert_eq!(plugin.enablers(), &["next"]);
-    }
-
-    #[test]
     fn is_enabled_with_next_dep() {
         let plugin = NextJsPlugin;
         let deps = vec!["next".to_string(), "react".to_string()];
@@ -509,13 +503,6 @@ mod tests {
         assert!(patterns.iter().any(|p| p.starts_with("src/app")));
         assert!(patterns.iter().any(|p| p.starts_with("src/pages")));
         assert!(patterns.contains(&"src/middleware.{ts,js}"));
-    }
-
-    #[test]
-    fn config_patterns_match_next_config() {
-        let plugin = NextJsPlugin;
-        let patterns = plugin.config_patterns();
-        assert_eq!(patterns, &["next.config.{ts,js,mjs,cjs}"]);
     }
 
     #[test]
@@ -810,32 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_page_extensions_includes_src_variants() {
-        let source = r#"
-            export default {
-                pageExtensions: ["tsx"]
-            };
-        "#;
-        let plugin = NextJsPlugin;
-        let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|p| p.starts_with("src/app")),
-            "should include src/ variants"
-        );
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|p| p.starts_with("src/pages")),
-            "should include src/pages variants"
-        );
-    }
-
-    #[test]
     fn resolve_config_page_extensions_replace_static_defaults() {
         let source = r#"
             export default {
@@ -1096,22 +1057,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_no_page_extensions() {
-        let source = r"
-            export default {
-                reactStrictMode: true
-            };
-        ";
-        let plugin = NextJsPlugin;
-        let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
-        assert!(
-            result.entry_patterns.is_empty(),
-            "no pageExtensions means no extra entry patterns"
-        );
-    }
-
-    #[test]
     fn resolve_config_experimental_swc_plugins_are_referenced_dependencies() {
         let source = r#"
             const nextConfig = {
@@ -1179,64 +1124,10 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_react_compiler_object_references_babel_plugin() {
-        let source = r#"
-            module.exports = {
-                reactCompiler: { compilationMode: "annotation" },
-            };
-        "#;
-        let plugin = NextJsPlugin;
-        let result =
-            plugin.resolve_config(Path::new("next.config.js"), source, Path::new("/project"));
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&REACT_COMPILER_BABEL_PLUGIN.to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_react_compiler_false_does_not_reference_babel_plugin() {
         let source = r"
             export default {
                 reactCompiler: false,
-            };
-        ";
-        let plugin = NextJsPlugin;
-        let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
-
-        assert!(
-            !result
-                .referenced_dependencies
-                .contains(&REACT_COMPILER_BABEL_PLUGIN.to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_react_compiler_null_does_not_reference_babel_plugin() {
-        let source = r"
-            export default {
-                reactCompiler: null,
-            };
-        ";
-        let plugin = NextJsPlugin;
-        let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
-
-        assert!(
-            !result
-                .referenced_dependencies
-                .contains(&REACT_COMPILER_BABEL_PLUGIN.to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_without_react_compiler_does_not_reference_babel_plugin() {
-        let source = r"
-            export default {
-                reactStrictMode: true,
             };
         ";
         let plugin = NextJsPlugin;

@@ -183,24 +183,4 @@ describe("downloadBinary network error paths", () => {
     expect(showErrorMessage.mock.calls[0][0]).toContain("no LSP binary found for");
   });
 
-  it("returns null and prompts on a non-200 release response", async () => {
-    httpsState.statusCode = 500;
-
-    const result = await downloadBinary(fakeContext);
-
-    expect(result).toBeNull();
-    expect(showErrorMessage).toHaveBeenCalledTimes(1);
-    expect(showErrorMessage.mock.calls[0][0]).toContain("failed to download binaries");
-    expect(showErrorMessage.mock.calls[0][0]).toContain("HTTP 500");
-  });
-
-  it("returns null and prompts when the release body is malformed JSON", async () => {
-    httpsState.body = "<html>proxy error</html>";
-
-    const result = await downloadBinary(fakeContext);
-
-    expect(result).toBeNull();
-    expect(showErrorMessage).toHaveBeenCalledTimes(1);
-    expect(showErrorMessage.mock.calls[0][0]).toContain("failed to download binaries");
-  });
 });

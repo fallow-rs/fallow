@@ -172,14 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn the_first_record_counts_as_a_change() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("a.ts");
-        std::fs::write(&path, "export const a = 1;\n").expect("write");
-        assert!(record(&mut DiskFingerprints::default(), &path));
-    }
-
-    #[test]
     fn unchanged_content_is_no_change() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("a.ts");

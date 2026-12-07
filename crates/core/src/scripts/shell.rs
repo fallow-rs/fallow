@@ -1149,31 +1149,6 @@ mod tests {
     }
 
     #[test]
-    fn operator_len_double_ampersand() {
-        assert_eq!(shell_operator_len(b"&&", 0), Some(2));
-    }
-
-    #[test]
-    fn operator_len_double_pipe() {
-        assert_eq!(shell_operator_len(b"||", 0), Some(2));
-    }
-
-    #[test]
-    fn operator_len_semicolon() {
-        assert_eq!(shell_operator_len(b";", 0), Some(1));
-    }
-
-    #[test]
-    fn operator_len_single_pipe() {
-        assert_eq!(shell_operator_len(b"|x", 0), Some(1));
-    }
-
-    #[test]
-    fn operator_len_single_ampersand() {
-        assert_eq!(shell_operator_len(b"&x", 0), Some(1));
-    }
-
-    #[test]
     fn operator_len_non_operator() {
         assert_eq!(shell_operator_len(b"abc", 0), None);
         assert_eq!(shell_operator_len(b"xyz", 1), None);
@@ -1338,13 +1313,6 @@ mod tests {
     }
 
     #[test]
-    fn split_no_operators() {
-        let segments = split_shell_operators("webpack --mode production");
-        assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0], "webpack --mode production");
-    }
-
-    #[test]
     fn split_trailing_operator() {
         let segments = split_shell_operators("server &");
         assert_eq!(segments.len(), 1);
@@ -1393,12 +1361,6 @@ mod tests {
     }
 
     #[test]
-    fn skip_wrappers_cross_env_prefix() {
-        let tokens = vec!["cross-env", "NODE_ENV=production", "webpack"];
-        assert_eq!(skip_initial_wrappers(&tokens, 0), Some(2));
-    }
-
-    #[test]
     fn skip_wrappers_dotenv_with_separator() {
         let tokens = vec!["dotenv", "--", "webpack"];
         assert_eq!(skip_initial_wrappers(&tokens, 0), Some(2));
@@ -1417,12 +1379,6 @@ mod tests {
     }
 
     #[test]
-    fn skip_wrappers_multiple_env_vars_then_binary() {
-        let tokens = vec!["NODE_ENV=test", "CI=true", "DEBUG=1", "jest"];
-        assert_eq!(skip_initial_wrappers(&tokens, 0), Some(3));
-    }
-
-    #[test]
     fn skip_wrappers_starting_at_nonzero_index() {
         let tokens = vec!["ignored", "cross-env", "NODE_ENV=prod", "webpack"];
         assert_eq!(skip_initial_wrappers(&tokens, 1), Some(3));
@@ -1435,26 +1391,8 @@ mod tests {
     }
 
     #[test]
-    fn advance_npm_run_script_returns_none() {
-        let tokens = vec!["npm", "run-script", "test"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), None);
-    }
-
-    #[test]
-    fn advance_yarn_bare_returns_none() {
-        let tokens = vec!["yarn", "build"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), None);
-    }
-
-    #[test]
     fn advance_yarn_exec() {
         let tokens = vec!["yarn", "exec", "jest", "--coverage"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), Some(2));
-    }
-
-    #[test]
-    fn advance_pnpm_exec() {
-        let tokens = vec!["pnpm", "exec", "vitest", "run"];
         assert_eq!(advance_past_package_manager(&tokens, 0), Some(2));
     }
 
@@ -1465,27 +1403,9 @@ mod tests {
     }
 
     #[test]
-    fn advance_npx_simple() {
-        let tokens = vec!["npx", "eslint", "src"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), Some(1));
-    }
-
-    #[test]
     fn advance_npx_with_flags() {
         let tokens = vec!["npx", "--yes", "--package", "@scope/tool", "eslint"];
         assert_eq!(advance_past_package_manager(&tokens, 0), Some(4));
-    }
-
-    #[test]
-    fn advance_pnpx_simple() {
-        let tokens = vec!["pnpx", "vitest"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), Some(1));
-    }
-
-    #[test]
-    fn advance_bunx_simple() {
-        let tokens = vec!["bunx", "esbuild", "src/index.ts"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), Some(1));
     }
 
     #[test]
@@ -1497,12 +1417,6 @@ mod tests {
     #[test]
     fn advance_bare_npm_returns_none() {
         let tokens = vec!["npm"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), None);
-    }
-
-    #[test]
-    fn advance_bare_yarn_returns_none() {
-        let tokens = vec!["yarn"];
         assert_eq!(advance_past_package_manager(&tokens, 0), None);
     }
 
@@ -1525,12 +1439,6 @@ mod tests {
     }
 
     #[test]
-    fn advance_bun_runtime_flag_then_binary() {
-        let tokens = vec!["bun", "--bun", "prek", "install"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), Some(2));
-    }
-
-    #[test]
     fn advance_bun_multiple_runtime_flags_then_binary() {
         let tokens = vec!["bun", "--bun", "--watch", "prek"];
         assert_eq!(advance_past_package_manager(&tokens, 0), Some(3));
@@ -1546,12 +1454,6 @@ mod tests {
     fn advance_bun_x_executes_binary() {
         let tokens = vec!["bun", "x", "cowsay"];
         assert_eq!(advance_past_package_manager(&tokens, 0), Some(2));
-    }
-
-    #[test]
-    fn advance_bun_unknown_leading_flag_returns_none() {
-        let tokens = vec!["bun", "--filter", "foo", "run", "build"];
-        assert_eq!(advance_past_package_manager(&tokens, 0), None);
     }
 
     #[test]

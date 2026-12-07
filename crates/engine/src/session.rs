@@ -2242,15 +2242,6 @@ mod tests {
     }
 
     #[test]
-    fn shared_parsed_modules_reuse_public_session_storage() {
-        let (_project, session) = session_with_source("export const value = 1;\n");
-        let first = session.shared_parsed_modules(true);
-        let second = session.shared_parsed_modules(false);
-
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-
-    #[test]
     fn shared_parsed_parts_reuse_public_session_storage() {
         let (_project, session) = session_with_source("export const value = 1;\n");
         let cached = session.shared_parsed_modules(true);

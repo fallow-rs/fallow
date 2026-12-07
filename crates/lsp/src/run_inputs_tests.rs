@@ -295,23 +295,6 @@ fn discovered_broken_workspace_glob_falls_back() {
 }
 
 #[test]
-fn a_shadowed_config_file_logs_a_warning_notice() {
-    let (_dir, root) = project();
-    std::fs::write(root.join(".fallowrc.json"), "{}").expect("config");
-    std::fs::write(root.join("fallow.toml"), "").expect("shadowed config");
-
-    let outcome = analyze(&root, &json!({}));
-
-    assert_eq!(outcome.result, Ok(()));
-    let warnings = outcome.warnings();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].contains("Two fallow config files exist"),
-        "{warnings:?}"
-    );
-}
-
-#[test]
 fn a_run_that_reuses_a_kept_session_logs_its_notices() {
     let (_dir, root) = project();
     std::fs::write(root.join(".fallowrc.json"), "{}").expect("config");

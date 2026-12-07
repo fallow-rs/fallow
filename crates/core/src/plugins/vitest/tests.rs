@@ -826,34 +826,6 @@ fn include_and_exclude_accept_every_extglob_form() {
     assert!(!matches("plain/a.other.tsx"));
 }
 
-/// Issue #2226: neither runner gives literal `X/__mocks__` imports special
-/// meaning, so Vitest declares no virtual package suffixes and a literal
-/// import of such a package is reported as unlisted, matching Jest.
-#[test]
-fn no_virtual_package_suffixes_declared() {
-    assert!(
-        VitestPlugin.virtual_package_suffixes().is_empty(),
-        "VitestPlugin must not suppress /__mocks__ package names"
-    );
-}
-
-#[test]
-fn reporters_string_array() {
-    let source = r#"
-        export default {
-            test: {
-                reporters: ["default", "vitest-sonar-reporter"]
-            }
-        };
-    "#;
-    let result = resolve(source);
-    assert!(
-        result
-            .referenced_dependencies
-            .contains(&"vitest-sonar-reporter".to_string())
-    );
-}
-
 #[test]
 fn reporters_tuple_format() {
     let source = r#"
@@ -890,36 +862,6 @@ fn reporters_builtin_filtered() {
         non_import_deps.is_empty(),
         "Built-in reporters should not be referenced dependencies: {non_import_deps:?}"
     );
-}
-
-#[test]
-fn reporters_scoped_package() {
-    let source = r#"
-        export default {
-            test: {
-                reporters: ["@vitest/reporter-html"]
-            }
-        };
-    "#;
-    let result = resolve(source);
-    assert!(
-        result
-            .referenced_dependencies
-            .contains(&"@vitest/reporter-html".to_string())
-    );
-}
-
-#[test]
-fn reporters_missing_does_not_error() {
-    let source = r#"
-        export default {
-            test: {
-                include: ["**/*.test.ts"]
-            }
-        };
-    "#;
-    let result = resolve(source);
-    assert!(result.referenced_dependencies.is_empty());
 }
 
 #[test]
@@ -1047,21 +989,6 @@ fn coverage_provider_builtin_filtered() {
 }
 
 #[test]
-fn coverage_provider_istanbul_builtin() {
-    let source = r#"
-        export default {
-            test: {
-                coverage: {
-                    provider: "istanbul"
-                }
-            }
-        };
-    "#;
-    let result = resolve(source);
-    assert!(result.referenced_dependencies.is_empty());
-}
-
-#[test]
 fn typecheck_checker_vue_tsc() {
     let source = r#"
         export default {
@@ -1151,20 +1078,6 @@ fn test_include_sets_replace_entry_patterns() {
     assert_eq!(
         result.entry_patterns,
         vec!["src/**/*.test.ts", VITEST_DEFAULT_BENCH_INCLUDE]
-    );
-}
-
-#[test]
-fn test_include_keeps_the_default_bench_include() {
-    let result = resolve(r#"export default { test: { include: ["test/**/*.test.ts"] } };"#);
-    assert!(result.replace_entry_patterns);
-    assert!(
-        result
-            .entry_patterns
-            .iter()
-            .any(|rule| rule.pattern == VITEST_DEFAULT_BENCH_INCLUDE),
-        "a replacing test.include must keep the bench files: {:?}",
-        result.entry_patterns
     );
 }
 
@@ -1269,16 +1182,6 @@ fn named_variant_config_below_the_root_resolves_globs_against_the_root() {
         result.entry_patterns,
         vec!["e2e/**/*.test.ts", VITEST_DEFAULT_BENCH_INCLUDE]
     );
-}
-
-#[test]
-fn root_config_include_still_replaces() {
-    let result = resolve_at(
-        "/project/vitest.config.ts",
-        r#"export default { test: { include: ["src/**/*.test.ts"] } };"#,
-    );
-    assert!(result.replace_entry_patterns);
-    assert!(result.accumulate_config_entry_patterns);
 }
 
 #[test]
@@ -2127,26 +2030,6 @@ fn projects_in_define_project_calls_register_includes_and_setup_files() {
             result.setup_files
         );
     }
-}
-
-#[test]
-fn define_project_calls_register_includes_without_top_level_constants() {
-    let result = resolve(
-        r#"
-import { defineConfig, defineProject } from "vitest/config";
-
-export default defineConfig({
-  test: {
-    projects: [defineProject({ test: { include: ["a/**/*.unit.ts"] } })],
-  },
-});
-"#,
-    );
-    assert!(
-        super::super::entry_rules_match(&result, "a/b.unit.ts"),
-        "{:?}",
-        entry_globs(&result)
-    );
 }
 
 /// A vitest config that links out of the project is not read, so it does

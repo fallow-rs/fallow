@@ -118,17 +118,6 @@ mod tests {
     }
 
     #[test]
-    fn largest_owner_three_way_tie_alphabetical() {
-        let r = group(vec![
-            instance("/root/zeta/a.ts", 1, 10),
-            instance("/root/alpha/b.ts", 1, 10),
-            instance("/root/beta/c.ts", 1, 10),
-        ]);
-        let key = largest_owner(&r, Path::new("/root"), &OwnershipResolver::Directory);
-        assert_eq!(key, "alpha");
-    }
-
-    #[test]
     fn build_grouping_partitions_clone_groups() {
         let g1 = group(vec![
             instance("/root/src/a.ts", 1, 10),

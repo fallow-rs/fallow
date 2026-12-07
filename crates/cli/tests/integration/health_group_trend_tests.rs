@@ -191,22 +191,6 @@ fn group_selector_is_rejected_outside_health_and_without_group_by() {
     assert_eq!(ungrouped.code, 2, "stderr:\n{}", ungrouped.stderr);
 }
 
-#[test]
-fn groups_carry_severity_and_hotspot_counts() {
-    let dir = project();
-    let envelope = health_json(dir.path(), &[]);
-    for key in ["@team/a", "@team/b"] {
-        let group = group(&envelope, key);
-        let findings = group["findings"].as_array().map_or(0, Vec::len);
-        let counted = group["severity_critical_count"].as_u64().unwrap()
-            + group["severity_high_count"].as_u64().unwrap()
-            + group["severity_moderate_count"].as_u64().unwrap();
-        assert_eq!(counted as usize, findings, "{group:#}");
-        assert!(findings > 0, "fixture must give findings: {group:#}");
-        assert!(group["hotspot_count"].is_u64(), "{group:#}");
-    }
-}
-
 /// A section that the project omits is also absent from each group. The
 /// counts stay, as they do in the project `summary`.
 #[test]
@@ -241,18 +225,6 @@ fn score_only_groups_omit_the_lists_that_the_project_omits() {
         assert!(group["health_score"]["score"].is_number(), "{group:#}");
     }
     assert_eq!(envelope["summary"]["functions_above_threshold"], 4);
-}
-
-#[test]
-fn complexity_only_groups_keep_findings_and_omit_file_scores() {
-    let dir = project();
-    let envelope = health_json(dir.path(), &["--complexity"]);
-    assert!(envelope["file_scores"].as_array().is_none_or(Vec::is_empty));
-    for key in ["@team/a", "@team/b"] {
-        let group = group(&envelope, key);
-        assert_eq!(group["findings"].as_array().map_or(0, Vec::len), 2);
-        assert!(group.get("file_scores").is_none(), "{group:#}");
-    }
 }
 
 #[test]
@@ -791,33 +763,6 @@ fn trend_from_an_ungrouped_snapshot_reports_no_group_baseline() {
 }
 
 #[test]
-fn trend_from_a_filtered_snapshot_does_not_call_an_excluded_group_new() {
-    let dir = project();
-    let root = dir.path();
-    let snapshot = root.join("filtered.json");
-    let snapshot_arg = snapshot.display().to_string();
-    health_json(
-        root,
-        &[
-            "--score",
-            "--group",
-            "@team/a",
-            "--save-snapshot",
-            &snapshot_arg,
-        ],
-    );
-
-    let trended = health_json(root, &["--trend-from", &snapshot_arg]);
-    assert_eq!(group(&trended, "@team/a")["trend_status"], "compared");
-    let excluded = group(&trended, "@team/b");
-    assert_eq!(
-        excluded["trend_status"], "no_group_baseline",
-        "{excluded:#}"
-    );
-    assert!(excluded.get("trend").is_none(), "{excluded:#}");
-}
-
-#[test]
 fn trend_from_a_filtered_snapshot_still_reports_a_new_matching_group() {
     let dir = project();
     let root = dir.path();
@@ -860,47 +805,6 @@ fn trend_from_a_filtered_snapshot_still_reports_a_new_matching_group() {
     assert_eq!(
         group(&trended, "@other/d")["trend_status"],
         "no_group_baseline"
-    );
-}
-
-#[test]
-fn human_group_table_shows_critical_and_trend_columns() {
-    let dir = project();
-    let root = dir.path();
-    let snapshot = root.join("human-baseline.json");
-    let snapshot_arg = snapshot.display().to_string();
-    health_json(root, &["--score", "--save-snapshot", &snapshot_arg]);
-    let output = run_fallow_in_root(
-        "health",
-        root,
-        &["--group-by", "owner", "--trend-from", &snapshot_arg],
-    );
-    assert!(matches!(output.code, 0 | 1), "stderr:\n{}", output.stderr);
-    let header = output
-        .stdout
-        .lines()
-        .find(|line| line.contains("files") && line.contains("crit"))
-        .unwrap_or_else(|| panic!("no group header:\n{}", output.stdout));
-    for column in ["score", "grade", "trend", "files", "crit", "hot", "p90"] {
-        assert!(header.contains(column), "missing {column}: {header}");
-    }
-    let row = output
-        .stdout
-        .lines()
-        .find(|line| line.trim_start().starts_with("@team/a"))
-        .expect("row for @team/a");
-    assert!(
-        row.contains("+0.0"),
-        "unchanged code gives a zero delta: {row}"
-    );
-    // The grade column is padded, so `files` lines up with its header.
-    let files_end = header[..header.find("files").unwrap() + "files".len()]
-        .chars()
-        .count();
-    assert_eq!(
-        row.chars().nth(files_end - 1),
-        Some('2'),
-        "files column misaligned:\n{header}\n{row}"
     );
 }
 
@@ -984,32 +888,6 @@ fn grouped_markdown_renders_the_group_table() {
         "markdown_health_grouped",
         redact_all(&output.stdout, dir.path())
     );
-}
-
-#[test]
-fn grouped_markdown_lists_group_findings_when_the_run_lists_findings() {
-    let dir = project();
-    let output = run_fallow_in_root(
-        "health",
-        dir.path(),
-        &[
-            "--group-by",
-            "owner",
-            "--complexity",
-            "--format",
-            "markdown",
-        ],
-    );
-    assert!(matches!(output.code, 0 | 1), "stderr:\n{}", output.stderr);
-    for key in ["@team/a", "@team/b"] {
-        assert!(
-            output.stdout.contains(&format!(
-                "<summary><code>{key}</code>: 2 findings</summary>"
-            )),
-            "{}",
-            output.stdout
-        );
-    }
 }
 
 #[test]

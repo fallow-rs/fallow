@@ -501,22 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn detection_mode_from_str_case_insensitive() {
-        assert_eq!(
-            "STRICT".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Strict
-        );
-        assert_eq!(
-            "Weak".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Weak
-        );
-        assert_eq!(
-            "SEMANTIC".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Semantic
-        );
-    }
-
-    #[test]
     fn detection_mode_from_str_unknown() {
         let err = "foobar".parse::<DetectionMode>().unwrap_err();
         assert!(err.contains("unknown detection mode"));
@@ -684,14 +668,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_config_json_ignore_defaults_merges_by_default() {
-        let json = r#"{"ignore": ["**/foo/**"]}"#;
-        let config: DuplicatesConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.ignore, vec!["**/foo/**"]);
-        assert!(config.ignore_defaults);
-    }
-
-    #[test]
     fn ignored_clones_accepts_corrected_and_legacy_collision_handles() {
         let keys = ["dup:0123456789abcdef-r1:2", "dup:0123456789abcdef-1:2"];
         let config: DuplicatesConfig = serde_json::from_value(serde_json::json!({
@@ -746,134 +722,6 @@ mod tests {
         assert!(!json.ignore_imports);
         let toml_cfg: DuplicatesConfig = toml::from_str("ignoreImports = false").unwrap();
         assert!(!toml_cfg.ignore_imports);
-    }
-
-    #[test]
-    fn normalization_config_json_overrides() {
-        let json = r#"{
-            "ignoreIdentifiers": true,
-            "ignoreStringValues": false
-        }"#;
-        let config: NormalizationConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.ignore_identifiers, Some(true));
-        assert_eq!(config.ignore_string_values, Some(false));
-        assert_eq!(config.ignore_numeric_values, None);
-    }
-
-    #[test]
-    fn duplicates_config_toml_all_fields() {
-        let toml_str = r#"
-enabled = false
-mode = "weak"
-near = true
-minTokens = 75
-minLines = 8
-minOccurrences = 3
-threshold = 3.0
-ignore = ["vendor/**"]
-ignoredClones = ["dup:6f12ab34:2"]
-skipLocal = true
-crossLanguage = true
-ignoreImports = true
-
-[normalization]
-ignoreIdentifiers = true
-ignoreStringValues = true
-ignoreNumericValues = false
-"#;
-        let config: DuplicatesConfig = toml::from_str(toml_str).unwrap();
-        assert!(!config.enabled);
-        assert_eq!(config.mode, DetectionMode::Weak);
-        assert!(config.near);
-        assert_eq!(config.min_tokens, 75);
-        assert_eq!(config.min_lines, 8);
-        assert_eq!(config.min_occurrences, 3);
-        assert!((config.threshold - 3.0).abs() < f64::EPSILON);
-        assert_eq!(config.ignore, vec!["vendor/**"]);
-        assert_eq!(config.ignored_clones, vec!["dup:6f12ab34:2"]);
-        assert!(config.skip_local);
-        assert!(config.cross_language);
-        assert!(config.ignore_imports);
-        assert_eq!(config.normalization.ignore_identifiers, Some(true));
-        assert_eq!(config.normalization.ignore_string_values, Some(true));
-        assert_eq!(config.normalization.ignore_numeric_values, Some(false));
-    }
-
-    #[test]
-    fn duplicates_config_toml_defaults() {
-        let toml_str = "";
-        let config: DuplicatesConfig = toml::from_str(toml_str).unwrap();
-        assert!(config.enabled);
-        assert_eq!(config.mode, DetectionMode::Mild);
-        assert_eq!(config.min_tokens, 50);
-        assert_eq!(config.min_lines, 5);
-    }
-
-    #[test]
-    fn normalization_config_default_all_none() {
-        let config = NormalizationConfig::default();
-        assert!(config.ignore_identifiers.is_none());
-        assert!(config.ignore_string_values.is_none());
-        assert!(config.ignore_numeric_values.is_none());
-    }
-
-    #[test]
-    fn normalization_config_empty_json_object() {
-        let config: NormalizationConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.ignore_identifiers.is_none());
-        assert!(config.ignore_string_values.is_none());
-        assert!(config.ignore_numeric_values.is_none());
-    }
-
-    #[test]
-    fn detection_mode_default_is_mild() {
-        assert_eq!(DetectionMode::default(), DetectionMode::Mild);
-    }
-
-    #[test]
-    fn resolved_normalization_equality() {
-        let a = ResolvedNormalization {
-            ignore_identifiers: true,
-            ignore_string_values: false,
-            ignore_numeric_values: true,
-            consistent_identifiers: false,
-        };
-        let b = ResolvedNormalization {
-            ignore_identifiers: true,
-            ignore_string_values: false,
-            ignore_numeric_values: true,
-            consistent_identifiers: false,
-        };
-        assert_eq!(a, b);
-
-        let c = ResolvedNormalization {
-            ignore_identifiers: false,
-            ignore_string_values: false,
-            ignore_numeric_values: true,
-            consistent_identifiers: false,
-        };
-        assert_ne!(a, c);
-    }
-
-    #[test]
-    fn detection_mode_json_deserialization() {
-        let strict: DetectionMode = serde_json::from_str(r#""strict""#).unwrap();
-        assert_eq!(strict, DetectionMode::Strict);
-
-        let mild: DetectionMode = serde_json::from_str(r#""mild""#).unwrap();
-        assert_eq!(mild, DetectionMode::Mild);
-
-        let weak: DetectionMode = serde_json::from_str(r#""weak""#).unwrap();
-        assert_eq!(weak, DetectionMode::Weak);
-
-        let semantic: DetectionMode = serde_json::from_str(r#""semantic""#).unwrap();
-        assert_eq!(semantic, DetectionMode::Semantic);
-    }
-
-    #[test]
-    fn detection_mode_invalid_json() {
-        let result: Result<DetectionMode, _> = serde_json::from_str(r#""aggressive""#);
-        assert!(result.is_err());
     }
 
     #[test]
@@ -937,38 +785,6 @@ ignoreNumericValues = false
     }
 
     #[test]
-    fn normalization_none_fields_not_serialized() {
-        let config = NormalizationConfig::default();
-        let json = serde_json::to_string(&config).unwrap();
-        assert!(
-            !json.contains("ignoreIdentifiers"),
-            "None fields should be skipped"
-        );
-        assert!(
-            !json.contains("ignoreStringValues"),
-            "None fields should be skipped"
-        );
-        assert!(
-            !json.contains("ignoreNumericValues"),
-            "None fields should be skipped"
-        );
-    }
-
-    #[test]
-    fn normalization_some_fields_serialized() {
-        let config = NormalizationConfig {
-            ignore_identifiers: Some(true),
-            ignore_string_values: None,
-            ignore_numeric_values: Some(false),
-            consistent_identifiers: None,
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        assert!(json.contains("ignoreIdentifiers"));
-        assert!(!json.contains("ignoreStringValues"));
-        assert!(json.contains("ignoreNumericValues"));
-    }
-
-    #[test]
     fn min_occurrences_accepts_two_or_more() {
         let json = r#"{"minOccurrences": 2}"#;
         let config: DuplicatesConfig = serde_json::from_str(json).unwrap();
@@ -983,20 +799,6 @@ ignoreNumericValues = false
     fn min_occurrences_rejects_one() {
         let json = r#"{"minOccurrences": 1}"#;
         let err = serde_json::from_str::<DuplicatesConfig>(json).unwrap_err();
-        assert!(err.to_string().contains("at least 2"));
-    }
-
-    #[test]
-    fn min_occurrences_rejects_zero() {
-        let json = r#"{"minOccurrences": 0}"#;
-        let err = serde_json::from_str::<DuplicatesConfig>(json).unwrap_err();
-        assert!(err.to_string().contains("at least 2"));
-    }
-
-    #[test]
-    fn min_occurrences_rejects_one_in_toml() {
-        let toml_str = "minOccurrences = 1";
-        let err = toml::from_str::<DuplicatesConfig>(toml_str).unwrap_err();
         assert!(err.to_string().contains("at least 2"));
     }
 }

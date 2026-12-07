@@ -75,16 +75,6 @@ fn changes(source: &str, operator: Operator) -> Vec<(&'static str, &'static str)
 }
 
 #[test]
-fn nullish_coalescing_reports_the_operator_tokens() {
-    let source = "export function label(preset) { return preset ?? \"compact\"; }";
-    assert_eq!(
-        changes(source, Operator::LogicalOperator),
-        [("??", "&&")],
-        "{source}"
-    );
-}
-
-#[test]
 fn each_operator_reports_its_tokens() {
     let cases: &[Case] = &[
         ("x = a+-b;", Operator::ArithmeticOperator, &[("+", "-")]),

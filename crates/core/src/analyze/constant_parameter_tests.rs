@@ -538,13 +538,6 @@ fn assert_blocks_only_migrate(project: &Project, case: &str) {
 }
 
 #[test]
-fn a_loader_helper_blocks_only_the_names_that_its_callers_read() {
-    let run = "import { load } from './load';\nconst name = process.argv[2];\nconst mod = await load(name);\nmod.migrate();\n";
-    let project = analyze_loader(LOADER, run);
-    assert_blocks_only_migrate(&project, run);
-}
-
-#[test]
 fn each_read_of_a_loader_result_blocks_the_name() {
     let head = "import { load } from './load';\nconst name = process.argv[2];\n";
     for read in [

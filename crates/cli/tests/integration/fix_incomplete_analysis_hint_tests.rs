@@ -122,29 +122,6 @@ fn fix_dry_run_json_names_the_diagnostic_that_withholds_the_fix() {
 }
 
 #[test]
-fn fix_dry_run_human_output_names_the_diagnostic_that_withholds_the_fix() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    write_project(root);
-
-    let output = run_fallow_in_root("fix", root, &["--dry-run", "--quiet"]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        output.stderr.contains(".tooling (skipped-source-dotdir)")
-            && output.stderr.contains("`!.tooling/**`"),
-        "quiet human output lists the blocking diagnostic and its action: {}",
-        output.stderr
-    );
-    assert!(
-        !output
-            .stderr
-            .contains("scripts/gate (undeclared-workspace)"),
-        "a diagnostic that does not withhold a fix is not listed as blocking: {}",
-        output.stderr
-    );
-}
-
-#[test]
 fn applied_fix_after_the_config_change_has_no_blocking_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

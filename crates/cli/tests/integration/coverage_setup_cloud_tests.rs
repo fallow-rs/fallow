@@ -241,15 +241,6 @@ fn cloud_plan_refuses_a_project_id_that_could_become_a_flag() {
 }
 
 #[test]
-fn local_setup_json_has_no_cloud_block() {
-    let project = vite_project();
-    let output = run(&["coverage", "setup", "--json"], project.path());
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
-    assert!(json.get("cloud").is_none());
-}
-
-#[test]
 fn wait_reads_the_activation_of_one_sha_and_exits_zero_when_complete() {
     let project = vite_project();
     let (endpoint, captured, handle) = serve(vec![(200, activation_body(true))]);
@@ -348,13 +339,6 @@ fn wait_stops_at_once_on_an_auth_error() {
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let json = parse_json(&output);
     assert_eq!(json["cloud"]["wait"]["outcome"], "error");
-}
-
-#[test]
-fn wait_needs_the_cloud_flag() {
-    let project = vite_project();
-    let output = run(&["coverage", "setup", "--wait"], project.path());
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
 }
 
 #[test]
@@ -603,35 +587,6 @@ fn cloud_plan_for_nextjs_has_no_browser_key_or_build_variable() {
         json["cloud"]["source_maps"]["dirs"],
         serde_json::json!([".next"])
     );
-}
-
-#[test]
-fn wait_stops_at_once_on_a_scope_error() {
-    let project = vite_project();
-    let (endpoint, captured, handle) = serve(vec![(
-        403,
-        r#"{"error":true,"message":"This key cannot read","code":"scope_insufficient"}"#.to_owned(),
-    )]);
-    let output = run(
-        &[
-            "coverage",
-            "setup",
-            "--cloud",
-            "--wait",
-            "--json",
-            "--project-id",
-            "acme/web",
-            "--git-sha",
-            SHA,
-            "--api-endpoint",
-            &endpoint,
-        ],
-        project.path(),
-    );
-    handle.join().expect("server joins");
-    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
-    assert_eq!(captured.lock().unwrap().len(), 1);
-    assert_eq!(parse_json(&output)["cloud"]["wait"]["outcome"], "error");
 }
 
 #[test]

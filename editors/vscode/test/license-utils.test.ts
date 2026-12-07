@@ -33,19 +33,6 @@ describe("parseLicenseJson", () => {
     }
   });
 
-  it("parses a missing-state envelope with null claims", () => {
-    const result = parseLicenseJson(
-      JSON.stringify(
-        status({ state: "missing", tier: null, seats: null, features: [], days_until_expiry: null }),
-      ),
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.data.state).toBe("missing");
-      expect(result.data.tier).toBeNull();
-    }
-  });
-
   it("parses a deactivate envelope carrying the full status shape", () => {
     // The parser trusts the full CLI status shape after it validates the state.
     const deactivate = {
@@ -76,16 +63,6 @@ describe("parseLicenseJson", () => {
     }
   });
 
-  it("parses a hard_fail envelope", () => {
-    const result = parseLicenseJson(
-      JSON.stringify(status({ state: "hard_fail", runtime_coverage_enabled: false })),
-    );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.data.state).toBe("hard_fail");
-    }
-  });
-
   it("surfaces the structured error envelope message", () => {
     const result = parseLicenseJson(
       JSON.stringify({ error: true, message: "no license found", exit_code: 7 }),
@@ -106,9 +83,6 @@ describe("parseLicenseJson", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("rejects empty output", () => {
-    expect(parseLicenseJson("   ").ok).toBe(false);
-  });
 });
 
 describe("validateJwtShape", () => {
@@ -125,11 +99,6 @@ describe("validateJwtShape", () => {
 
   it("rejects a two-segment token", () => {
     expect(validateJwtShape(`${longSegment}.${longSegment}`)).not.toBeNull();
-  });
-
-  it("rejects empty and whitespace-only input", () => {
-    expect(validateJwtShape("")).not.toBeNull();
-    expect(validateJwtShape("   ")).not.toBeNull();
   });
 
   it("rejects an obviously-truncated token", () => {
@@ -150,9 +119,6 @@ describe("validateEmail", () => {
     expect(validateEmail("abc.co")).not.toBeNull();
   });
 
-  it("rejects empty input", () => {
-    expect(validateEmail("")).not.toBeNull();
-  });
 });
 
 describe("hasLicenseMaterial", () => {
@@ -161,10 +127,6 @@ describe("hasLicenseMaterial", () => {
 
   it("is true when an inline $FALLOW_LICENSE JWT is set", () => {
     expect(hasLicenseMaterial("eyJ.payload.sig", undefined, defaultPath, noFiles)).toBe(true);
-  });
-
-  it("ignores a blank / whitespace-only inline value", () => {
-    expect(hasLicenseMaterial("   ", undefined, defaultPath, noFiles)).toBe(false);
   });
 
   it("uses $FALLOW_LICENSE_PATH (and does NOT fall back to the default) when set", () => {

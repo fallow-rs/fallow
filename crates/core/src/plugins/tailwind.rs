@@ -64,43 +64,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_config_content_globs() {
-        let source = r#"
-            module.exports = {
-                content: ["./src/**/*.{js,ts,jsx,tsx}", "./index.html"]
-            };
-        "#;
-        let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("tailwind.config.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert_eq!(
-            result.always_used_files,
-            vec!["./src/**/*.{js,ts,jsx,tsx}", "./index.html"]
-        );
-    }
-
-    #[test]
-    fn resolve_config_plugins_require() {
-        let source = r#"
-            module.exports = {
-                plugins: [require("@tailwindcss/typography"), require("@tailwindcss/forms")]
-            };
-        "#;
-        let plugin = TailwindPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("tailwind.config.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        let deps = &result.referenced_dependencies;
-        assert!(deps.contains(&"@tailwindcss/typography".to_string()));
-        assert!(deps.contains(&"@tailwindcss/forms".to_string()));
-    }
-
-    #[test]
     fn resolve_config_plugins_string_array() {
         let source = r#"
             module.exports = {

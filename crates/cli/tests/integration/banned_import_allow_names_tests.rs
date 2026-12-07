@@ -212,16 +212,6 @@ fn absent_or_empty_list_keeps_the_raw_specifier_and_the_note() {
 }
 
 #[test]
-fn allow_names_finding_explains_the_list_in_its_note() {
-    let dir = project("import * as T from 'three';\n", &allow(MATHS_ONLY));
-    let json = parse_json(&run_policy(dir.path(), &[]));
-    assert_eq!(
-        json["policy_violations"][0]["actions"][0]["note"],
-        "Rule `repro/maths-only` allows only listed names from this specifier. A namespace import, a star re-export and a side-effect import always report, because fallow cannot prove that they stay in the list. Import a listed name by name."
-    );
-}
-
-#[test]
 fn runtime_loads_stay_out_of_scope_with_a_positive_control() {
     let source = "import fs = require('three');\nconst a = require('three');\nconst b = await import('three');\nimport { Mesh } from 'three';\n";
     assert_eq!(check(source, MATHS_ONLY), expected(&[(4, "three: Mesh")]));

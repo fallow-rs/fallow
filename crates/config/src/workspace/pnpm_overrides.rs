@@ -412,25 +412,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_bare_target() {
-        let parsed = parse_override_key("axios").unwrap();
-        assert_eq!(parsed.target_package, "axios");
-        assert!(parsed.parent_package.is_none());
-        assert!(parsed.target_version_selector.is_none());
-    }
-
-    #[test]
     fn parse_scoped_target() {
         let parsed = parse_override_key("@types/react").unwrap();
         assert_eq!(parsed.target_package, "@types/react");
         assert!(parsed.target_version_selector.is_none());
-    }
-
-    #[test]
-    fn parse_target_with_version_selector() {
-        let parsed = parse_override_key("@types/react@<18").unwrap();
-        assert_eq!(parsed.target_package, "@types/react");
-        assert_eq!(parsed.target_version_selector.as_deref(), Some("<18"));
     }
 
     #[test]

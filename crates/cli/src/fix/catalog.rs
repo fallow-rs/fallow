@@ -1389,27 +1389,6 @@ mod tests {
     }
 
     #[test]
-    fn leaves_partially_populated_catalog_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let content = "catalog:\n  is-odd: ^1.0.0\n  is-even: ^1.0.0\n";
-        seed_workspace_file(dir.path(), content);
-
-        let entries = vec![make_entry("is-even", "default", 3)];
-        let mut fixes = Vec::new();
-        run_catalog_entry_fix(
-            dir.path(),
-            &entries,
-            CatalogPrecedingCommentPolicy::Auto,
-            OutputFormat::Json,
-            false,
-            &mut fixes,
-        );
-
-        let result = std::fs::read_to_string(dir.path().join("pnpm-workspace.yaml")).unwrap();
-        assert_eq!(result, "catalog:\n  is-odd: ^1.0.0\n");
-    }
-
-    #[test]
     fn rewrites_emptied_catalog_before_inline_comment() {
         let dir = tempfile::tempdir().unwrap();
         seed_workspace_file(

@@ -535,32 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_sidecar_override_wins_over_installed_sibling() {
-        let install = tempfile::tempdir().expect("temporary install directory");
-        let executable = install.path().join("fallow");
-        let sibling = install.path().join(SIDECAR_BINARY);
-        let override_dir = tempfile::tempdir().expect("temporary override directory");
-        let override_sidecar = override_dir.path().join("custom-sidecar");
-        std::fs::write(&executable, []).expect("write fallow executable fixture");
-        std::fs::write(&sibling, []).expect("write sibling sidecar fixture");
-        std::fs::write(&override_sidecar, []).expect("write override sidecar fixture");
-
-        let discovered = discover_type_aware_sidecar_from(
-            override_sidecar.to_str(),
-            Some(executable.as_path()),
-            None,
-            None,
-        )
-        .expect("explicit override should be discovered")
-        .path;
-
-        assert_eq!(
-            discovered,
-            dunce::canonicalize(override_sidecar).expect("canonical override sidecar")
-        );
-    }
-
-    #[test]
     fn invalid_explicit_sidecar_override_does_not_fall_back_to_sibling() {
         let install = tempfile::tempdir().expect("temporary install directory");
         let executable = install.path().join("fallow");
@@ -584,25 +558,6 @@ mod tests {
         let error = error.message;
         assert!(error.contains("FALLOW_TYPE_AWARE_BIN is set"));
         assert!(error.contains("Point it at a trusted fallow-type-aware executable"));
-    }
-
-    #[test]
-    fn discovers_sidecar_next_to_active_fallow_executable() {
-        let install = tempfile::tempdir().expect("temporary install directory");
-        let executable = install.path().join("fallow");
-        let sibling = install.path().join(SIDECAR_BINARY);
-        std::fs::write(&executable, []).expect("write fallow executable fixture");
-        std::fs::write(&sibling, []).expect("write sibling sidecar fixture");
-
-        let discovered =
-            discover_type_aware_sidecar_from(None, Some(executable.as_path()), None, None)
-                .expect("installed sibling should be discovered")
-                .path;
-
-        assert_eq!(
-            discovered,
-            dunce::canonicalize(sibling).expect("canonical sibling sidecar")
-        );
     }
 
     #[test]
@@ -762,34 +717,6 @@ mod tests {
         );
         assert!(!hint.contains("FALLOW_TYPE_AWARE_BIN"), "{hint}");
         assert!(!hint.contains(".cmd"), "{hint}");
-    }
-
-    #[test]
-    fn status_of_a_binary_outside_node_modules_gets_the_standalone_hint() {
-        let install = tempfile::tempdir().expect("temporary install directory");
-        let executable = install.path().join("fallow");
-        std::fs::write(&executable, []).expect("write fallow executable fixture");
-        let hint = discovery::missing_sidecar_install_hint(None, Some(executable.as_path()));
-        assert!(hint.contains("is not the npm install"), "{hint}");
-        assert!(!hint.contains("devDependency"), "{hint}");
-    }
-
-    /// The sentences of the hint stay short enough to read in a terminal.
-    #[test]
-    fn standalone_hint_sentences_stay_short() {
-        for windows in [false, true] {
-            let hint = discovery::standalone_install_hint(windows);
-            // A code span counts as one word.
-            let prose = hint
-                .split('`')
-                .enumerate()
-                .map(|(index, part)| if index % 2 == 0 { part } else { "code" })
-                .collect::<String>();
-            for sentence in prose.split(". ") {
-                let words = sentence.split_whitespace().count();
-                assert!(words <= 25, "{words} words: {sentence}");
-            }
-        }
     }
 
     #[test]

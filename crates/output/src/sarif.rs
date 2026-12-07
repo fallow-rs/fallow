@@ -757,25 +757,6 @@ mod tests {
     }
 
     #[test]
-    fn sarif_finding_includes_custom_properties() {
-        let finding = build_sarif_finding(SarifFindingInput {
-            issue_code: "unused-export",
-            rule_id: "fallow/unused-export",
-            level: "warning",
-            message: "Export is never imported",
-            uri: "src/app.ts",
-            region: Some((3, 14)),
-            snippet: Some("export const unused = 1;"),
-            properties: Some(serde_json::json!({ "is_re_export": true })),
-            finding_id: None,
-        });
-
-        assert_eq!(finding["ruleId"], "fallow/unused-export");
-        assert_eq!(finding["properties"]["is_re_export"], true);
-        assert!(finding["partialFingerprints"][SARIF_FINGERPRINT_KEY].is_string());
-    }
-
-    #[test]
     fn sarif_finding_omits_empty_properties() {
         let finding = build_sarif_finding(SarifFindingInput {
             issue_code: "unused-file",

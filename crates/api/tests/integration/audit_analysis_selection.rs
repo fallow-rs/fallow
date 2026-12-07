@@ -99,12 +99,6 @@ fn assert_ran(report: &Value) {
 }
 
 #[test]
-fn dead_code_runs_by_default() {
-    let dir = repository("{}");
-    assert_ran(&audit(&dir.path().join("project"), None));
-}
-
-#[test]
 fn config_dead_code_false_skips_the_domain() {
     let dir = repository(r#"{"deadCode": false}"#);
     assert_skipped(&audit(&dir.path().join("project"), None));

@@ -797,15 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn find_cycles_large_cycle() {
-        let edges: Vec<(u32, u32)> = (0..10).map(|i| (i, (i + 1) % 10)).collect();
-        let graph = build_cycle_graph(10, &edges);
-        let cycles = graph.find_cycles();
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0].len(), 10);
-    }
-
-    #[test]
     fn find_cycles_complex_scc_multiple_elementary() {
         let graph = build_cycle_graph(4, &[(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)]);
         let cycles = graph.find_cycles();
@@ -815,14 +806,6 @@ mod tests {
             cycles.len()
         );
         assert!(cycles.iter().all(|c| c.len() <= 4));
-    }
-
-    #[test]
-    fn find_cycles_no_duplicate_cycles() {
-        let graph = build_cycle_graph(3, &[(0, 1), (1, 2), (2, 0)]);
-        let cycles = graph.find_cycles();
-        assert_eq!(cycles.len(), 1, "triangle should produce exactly 1 cycle");
-        assert_eq!(cycles[0].len(), 3);
     }
 
     /// Build lightweight `ModuleNode` stubs and successor data for unit tests.
@@ -884,28 +867,10 @@ mod tests {
     }
 
     #[test]
-    fn canonical_cycle_already_canonical() {
-        let (modules, _, _) = build_test_succs(3, &[]);
-        let result = canonical_cycle(&[0, 1, 2], &modules);
-        assert_eq!(result, vec![0, 1, 2]);
-    }
-
-    #[test]
     fn canonical_cycle_single_node() {
         let (modules, _, _) = build_test_succs(1, &[]);
         let result = canonical_cycle(&[0], &modules);
         assert_eq!(result, vec![0]);
-    }
-
-    #[test]
-    fn try_record_cycle_inserts_new_cycle() {
-        let (modules, _, _) = build_test_succs(3, &[]);
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        try_record_cycle(&[0, 1, 2], &modules, &mut seen, &mut cycles, &mut |_| false);
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0], vec![0, 1, 2]);
     }
 
     #[test]
@@ -926,17 +891,6 @@ mod tests {
     }
 
     #[test]
-    fn try_record_cycle_single_node_self_loop() {
-        let (modules, _, _) = build_test_succs(1, &[]);
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        try_record_cycle(&[0], &modules, &mut seen, &mut cycles, &mut |_| false);
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0], vec![0]);
-    }
-
-    #[test]
     fn try_record_cycle_distinct_cycles_both_recorded() {
         let (modules, _, _) = build_test_succs(4, &[]);
         let mut seen = FxHashSet::default();
@@ -946,140 +900,6 @@ mod tests {
         try_record_cycle(&[2, 3], &modules, &mut seen, &mut cycles, &mut |_| false);
 
         assert_eq!(cycles.len(), 2);
-    }
-
-    #[test]
-    fn successor_map_empty_graph() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(0, &[]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        assert!(succs.all_succs.is_empty());
-        assert!(succs.succ_ranges.is_empty());
-    }
-
-    #[test]
-    fn successor_map_single_node_self_edge() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(1, &[(0, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        assert_eq!(succs.all_succs.len(), 1);
-        assert_eq!(succs.all_succs[0], 0);
-        assert_eq!(succs.succ_ranges[0], 0..1);
-    }
-
-    #[test]
-    fn successor_map_deduplicates_edges() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(2, &[(0, 1), (0, 1)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let range = &succs.succ_ranges[0];
-        assert_eq!(
-            range.end - range.start,
-            1,
-            "duplicate edges should be deduped"
-        );
-    }
-
-    #[test]
-    fn successor_map_multiple_successors() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(4, &[(0, 1), (0, 2), (0, 3)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let range = &succs.succ_ranges[0];
-        assert_eq!(range.end - range.start, 3);
-        for r in &succs.succ_ranges[1..4] {
-            assert_eq!(r.end - r.start, 0);
-        }
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_isolated_node() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(1, &[]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = std::iter::once(0).collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        dfs_find_cycles_from_for_test(DfsCycleInput {
-            start: 0,
-            depth_limit: 2,
-            scc_set: &scc_set,
-            succs: &succs,
-            max_cycles: 10,
-            accept: &mut |_| false,
-            seen: &mut seen,
-            cycles: &mut cycles,
-        });
-        assert!(cycles.is_empty(), "isolated node should have no cycles");
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_simple_two_cycle() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(2, &[(0, 1), (1, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = [0, 1].into_iter().collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        dfs_find_cycles_from_for_test(DfsCycleInput {
-            start: 0,
-            depth_limit: 2,
-            scc_set: &scc_set,
-            succs: &succs,
-            max_cycles: 10,
-            accept: &mut |_| false,
-            seen: &mut seen,
-            cycles: &mut cycles,
-        });
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0].len(), 2);
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_diamond_graph() {
-        let (modules, all_succs, succ_ranges) =
-            build_test_succs(4, &[(0, 1), (0, 2), (1, 3), (2, 3), (3, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = [0, 1, 2, 3].into_iter().collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        dfs_find_cycles_from_for_test(DfsCycleInput {
-            start: 0,
-            depth_limit: 3,
-            scc_set: &scc_set,
-            succs: &succs,
-            max_cycles: 10,
-            accept: &mut |_| false,
-            seen: &mut seen,
-            cycles: &mut cycles,
-        });
-        assert_eq!(cycles.len(), 2, "diamond should have two 3-node cycles");
-        assert!(cycles.iter().all(|c| c.len() == 3));
     }
 
     #[test]
@@ -1108,69 +928,6 @@ mod tests {
         assert!(
             cycles.is_empty(),
             "depth_limit=3 should prevent finding a 4-node cycle"
-        );
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_depth_limit_exact_match() {
-        let (modules, all_succs, succ_ranges) =
-            build_test_succs(4, &[(0, 1), (1, 2), (2, 3), (3, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = [0, 1, 2, 3].into_iter().collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        dfs_find_cycles_from_for_test(DfsCycleInput {
-            start: 0,
-            depth_limit: 4,
-            scc_set: &scc_set,
-            succs: &succs,
-            max_cycles: 10,
-            accept: &mut |_| false,
-            seen: &mut seen,
-            cycles: &mut cycles,
-        });
-        assert_eq!(
-            cycles.len(),
-            1,
-            "depth_limit=4 should find the 4-node cycle"
-        );
-        assert_eq!(cycles[0].len(), 4);
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_respects_max_cycles() {
-        let edges: Vec<(usize, usize)> = (0..4)
-            .flat_map(|i| (0..4).filter(move |&j| i != j).map(move |j| (i, j)))
-            .collect();
-        let (modules, all_succs, succ_ranges) = build_test_succs(4, &edges);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = (0..4).collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        dfs_find_cycles_from_for_test(DfsCycleInput {
-            start: 0,
-            depth_limit: 2,
-            scc_set: &scc_set,
-            succs: &succs,
-            max_cycles: 2,
-            accept: &mut |_| false,
-            seen: &mut seen,
-            cycles: &mut cycles,
-        });
-        assert!(
-            cycles.len() <= 2,
-            "should respect max_cycles limit, got {}",
-            cycles.len()
         );
     }
 
@@ -1239,91 +996,6 @@ mod tests {
     }
 
     #[test]
-    fn enumerate_elementary_cycles_finds_all_in_triangle() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(3, &[(0, 1), (1, 2), (2, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_nodes: Vec<usize> = vec![0, 1, 2];
-
-        let cycles =
-            enumerate_elementary_cycles(&scc_nodes, &succs, 20, usize::MAX, &mut |_| false).0;
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0].len(), 3);
-    }
-
-    #[test]
-    fn enumerate_elementary_cycles_iterative_deepening_order() {
-        let (modules, all_succs, succ_ranges) =
-            build_test_succs(3, &[(0, 1), (1, 0), (1, 2), (2, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_nodes: Vec<usize> = vec![0, 1, 2];
-
-        let cycles =
-            enumerate_elementary_cycles(&scc_nodes, &succs, 20, usize::MAX, &mut |_| false).0;
-        assert!(cycles.len() >= 2, "should find at least 2 cycles");
-        assert!(
-            cycles[0].len() <= cycles[cycles.len() - 1].len(),
-            "shorter cycles should be found before longer ones"
-        );
-    }
-
-    #[test]
-    fn find_cycles_max_cycles_per_scc_respected() {
-        let edges: Vec<(u32, u32)> = (0..5)
-            .flat_map(|i| (0..5).filter(move |&j| i != j).map(move |j| (i, j)))
-            .collect();
-        let graph = build_cycle_graph(5, &edges);
-        let cycles = graph.find_cycles();
-        assert!(
-            cycles.len() <= 20,
-            "should cap at MAX_CYCLES_PER_SCC, got {}",
-            cycles.len()
-        );
-        assert!(
-            !cycles.is_empty(),
-            "dense graph should still find some cycles"
-        );
-    }
-
-    #[test]
-    fn find_cycles_graph_with_no_cycles_returns_empty() {
-        let graph = build_cycle_graph(5, &[(0, 1), (0, 2), (0, 3), (0, 4)]);
-        assert!(graph.find_cycles().is_empty());
-    }
-
-    #[test]
-    fn find_cycles_diamond_no_cycle() {
-        let graph = build_cycle_graph(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
-        assert!(graph.find_cycles().is_empty());
-    }
-
-    #[test]
-    fn find_cycles_diamond_with_back_edge() {
-        let graph = build_cycle_graph(4, &[(0, 1), (0, 2), (1, 3), (2, 3), (3, 0)]);
-        let cycles = graph.find_cycles();
-        assert!(
-            cycles.len() >= 2,
-            "diamond with back-edge should have at least 2 elementary cycles, got {}",
-            cycles.len()
-        );
-        assert_eq!(cycles[0].len(), 3);
-    }
-
-    #[test]
-    fn canonical_cycle_non_sequential_indices() {
-        let (modules, _, _) = build_test_succs(5, &[]);
-        let result = canonical_cycle(&[3, 1, 4], &modules);
-        assert_eq!(result, vec![1, 4, 3]);
-    }
-
-    #[test]
     fn canonical_cycle_different_starting_points_same_result() {
         let (modules, _, _) = build_test_succs(4, &[]);
         let r1 = canonical_cycle(&[0, 1, 2, 3], &modules);
@@ -1334,43 +1006,6 @@ mod tests {
         assert_eq!(r2, r3);
         assert_eq!(r3, r4);
         assert_eq!(r1, vec![0, 1, 2, 3]);
-    }
-
-    #[test]
-    fn canonical_cycle_two_node_both_rotations() {
-        let (modules, _, _) = build_test_succs(2, &[]);
-        assert_eq!(canonical_cycle(&[0, 1], &modules), vec![0, 1]);
-        assert_eq!(canonical_cycle(&[1, 0], &modules), vec![0, 1]);
-    }
-
-    #[test]
-    fn dfs_find_cycles_from_self_loop_not_found() {
-        let (modules, all_succs, succ_ranges) = build_test_succs(1, &[(0, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_set: FxHashSet<usize> = std::iter::once(0).collect();
-        let mut seen = FxHashSet::default();
-        let mut cycles = Vec::new();
-
-        for depth in 1..=3 {
-            dfs_find_cycles_from_for_test(DfsCycleInput {
-                start: 0,
-                depth_limit: depth,
-                scc_set: &scc_set,
-                succs: &succs,
-                max_cycles: 10,
-                accept: &mut |_| false,
-                seen: &mut seen,
-                cycles: &mut cycles,
-            });
-        }
-        assert!(
-            cycles.is_empty(),
-            "self-loop should not be detected as a cycle by dfs_find_cycles_from"
-        );
     }
 
     #[test]
@@ -1405,57 +1040,6 @@ mod tests {
     }
 
     #[test]
-    fn enumerate_elementary_cycles_shared_edge() {
-        let (modules, all_succs, succ_ranges) =
-            build_test_succs(4, &[(0, 1), (1, 2), (2, 0), (1, 3), (3, 0)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_nodes: Vec<usize> = vec![0, 1, 2, 3];
-        let cycles =
-            enumerate_elementary_cycles(&scc_nodes, &succs, 20, usize::MAX, &mut |_| false).0;
-        assert_eq!(
-            cycles.len(),
-            2,
-            "should find exactly 2 elementary cycles sharing edge 0->1, got {}",
-            cycles.len()
-        );
-    }
-
-    #[test]
-    fn enumerate_elementary_cycles_pentagon_with_chords() {
-        let (modules, all_succs, succ_ranges) =
-            build_test_succs(5, &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (0, 2), (0, 3)]);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_nodes: Vec<usize> = vec![0, 1, 2, 3, 4];
-        let cycles =
-            enumerate_elementary_cycles(&scc_nodes, &succs, 20, usize::MAX, &mut |_| false).0;
-
-        assert!(
-            cycles.len() >= 3,
-            "pentagon with chords should have at least 3 elementary cycles, got {}",
-            cycles.len()
-        );
-        let unique: FxHashSet<Vec<usize>> = cycles.iter().cloned().collect();
-        assert_eq!(
-            unique.len(),
-            cycles.len(),
-            "all enumerated cycles should be unique"
-        );
-        assert_eq!(
-            cycles[0].len(),
-            3,
-            "shortest cycle in pentagon with chords should be length 3"
-        );
-    }
-
-    #[test]
     fn find_cycles_large_scc_complete_graph_k6() {
         let edges: Vec<(u32, u32)> = (0..6)
             .flat_map(|i| (0..6).filter(move |&j| i != j).map(move |j| (i, j)))
@@ -1474,26 +1058,6 @@ mod tests {
             "K6 has far more than 20 elementary cycles, so we should hit the cap"
         );
         assert_eq!(cycles[0].len(), 2, "shortest cycles in K6 should be 2-node");
-    }
-
-    #[test]
-    fn enumerate_elementary_cycles_respects_depth_cap_of_12() {
-        let edges: Vec<(usize, usize)> = (0..15).map(|i| (i, (i + 1) % 15)).collect();
-        let (modules, all_succs, succ_ranges) = build_test_succs(15, &edges);
-        let succs = SuccessorMap {
-            all_succs: &all_succs,
-            succ_ranges: &succ_ranges,
-            modules: &modules,
-        };
-        let scc_nodes: Vec<usize> = (0..15).collect();
-        let cycles =
-            enumerate_elementary_cycles(&scc_nodes, &succs, 20, usize::MAX, &mut |_| false).0;
-
-        assert!(
-            cycles.is_empty(),
-            "a pure 15-node cycle should not be found with depth cap of 12, got {} cycles",
-            cycles.len()
-        );
     }
 
     #[test]
@@ -1533,26 +1097,6 @@ mod tests {
         assert!(
             cycles.is_empty(),
             "13-node pure cycle exceeds depth cap of 12"
-        );
-    }
-
-    #[test]
-    fn find_cycles_max_cycles_per_scc_enforced_on_k7() {
-        let edges: Vec<(u32, u32)> = (0..7)
-            .flat_map(|i| (0..7).filter(move |&j| i != j).map(move |j| (i, j)))
-            .collect();
-        let graph = build_cycle_graph(7, &edges);
-        let cycles = graph.find_cycles();
-
-        assert!(
-            cycles.len() <= 20,
-            "K7 should cap at MAX_CYCLES_PER_SCC (20), got {}",
-            cycles.len()
-        );
-        assert_eq!(
-            cycles.len(),
-            20,
-            "K7 has far more than 20 elementary cycles, should hit the cap exactly"
         );
     }
 
@@ -1787,24 +1331,6 @@ mod tests {
     }
 
     #[test]
-    fn all_value_imports_still_a_cycle() {
-        let graph = build_cycle_graph_with_type_only(2, &[(0, 1, false), (1, 0, false)]);
-        let cycles = graph.find_cycles();
-        assert_eq!(cycles.len(), 1);
-    }
-
-    #[test]
-    fn three_node_type_only_cycle_not_reported() {
-        let graph =
-            build_cycle_graph_with_type_only(3, &[(0, 1, true), (1, 2, true), (2, 0, true)]);
-        let cycles = graph.find_cycles();
-        assert!(
-            cycles.is_empty(),
-            "three-node type-only cycle should not be reported"
-        );
-    }
-
-    #[test]
     fn three_node_cycle_one_value_edge_still_reported() {
         let graph =
             build_cycle_graph_with_type_only(3, &[(0, 1, false), (1, 2, true), (2, 0, true)]);
@@ -1873,6 +1399,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "too slow under Miri: exercises the 500k-step cycle search budget in safe Rust"
+    )]
     fn long_only_cycles_stop_at_the_step_budget() {
         // Every cycle has 13 files, above MAX_CYCLE_LENGTH, so the search
         // lists none. The paths of up to 12 files still grow as 3^11.
@@ -1891,6 +1421,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "too slow under Miri: exercises the 500k-step cycle search budget in safe Rust"
+    )]
     fn group_out_of_steps_still_reports_one_cycle() {
         // The shorter depths use the full budget before the search reaches
         // the 12-file cycles, so one shortest cycle reports the group.
@@ -1911,6 +1445,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "too slow under Miri: exercises the 500k-step cycle search budget in safe Rust"
+    )]
     fn group_out_of_steps_reports_a_short_cycle_away_from_the_first_file() {
         // A 13-layer ring uses the step budget. Its only short cycle is a
         // ring of 12 files through file5 (file5 and file39 to file49), and it

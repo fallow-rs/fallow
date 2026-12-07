@@ -191,14 +191,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_fingerprint_preserves_explicit_parts() {
-        let fingerprint = SourceFingerprint::new(123, 456);
-        assert_eq!(fingerprint.mtime_ns, 123);
-        assert_eq!(fingerprint.file_size, 456);
-        assert!(fingerprint.has_known_mtime());
-    }
-
-    #[test]
     fn source_fingerprint_zero_mtime_is_unknown() {
         let fingerprint = SourceFingerprint::new(0, 456);
         assert!(!fingerprint.has_known_mtime());
@@ -251,13 +243,6 @@ mod tests {
         let fingerprint = SourceFingerprint::new(1_000, 456);
 
         assert!(!fingerprint.is_settled_before(u64::MAX));
-    }
-
-    #[test]
-    fn source_fingerprint_differs_when_only_ctime_moved() {
-        let before = SourceFingerprint::with_ctime(123, 700, 456);
-        let after = SourceFingerprint::with_ctime(123, 800, 456);
-        assert_ne!(before, after);
     }
 
     #[test]

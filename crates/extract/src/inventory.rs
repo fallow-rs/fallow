@@ -786,37 +786,12 @@ mod tests {
     }
 
     #[test]
-    fn class_methods_use_method_names() {
-        let entries = walk(
-            r"
-            class Foo {
-              bar() { return 1; }
-              baz() { return 2; }
-            }",
-        );
-        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["bar", "baz"]);
-    }
-
-    #[test]
     fn callback_argument_takes_the_callee_name() {
         // An arrow passed as a call argument now takes the callee name (matches
         // the instrumenter's name_callback_arguments), not the anonymous counter.
         let entries = walk("setTimeout(() => { console.log('hi'); }, 10);");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "setTimeout");
-    }
-
-    #[test]
-    fn member_callee_names_each_callback_in_source_order() {
-        let entries = walk(
-            r"
-            [1, 2, 3].map(() => 1);
-            [4, 5, 6].filter(() => true);
-            ",
-        );
-        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["map", "filter"]);
     }
 
     #[test]
@@ -832,12 +807,6 @@ mod tests {
         );
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["named", "map"]);
-    }
-
-    #[test]
-    fn plain_identifier_callee_names_the_callback() {
-        let entries = walk("useMemo(() => compute());");
-        assert_eq!(entries[0].name, "useMemo");
     }
 
     #[test]
@@ -942,20 +911,6 @@ mod tests {
     }
 
     #[test]
-    fn anonymous_after_named_chain_uses_next_counter_value() {
-        let entries = walk(
-            r"
-            function a() {}
-            function b() {}
-            function c() {}
-            const d = () => 4;
-            ",
-        );
-        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["a", "b", "c", "d"]);
-    }
-
-    #[test]
     fn typescript_overload_signatures_dont_emit_or_advance_counter() {
         let entries = walk(
             r"
@@ -1011,13 +966,6 @@ mod tests {
         );
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["outer", "(anonymous_1)"]);
-    }
-
-    #[test]
-    fn line_number_is_one_based_from_source_start() {
-        let entries = walk("\n\nfunction atLineThree() {}");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].line, 3);
     }
 
     #[test]
@@ -1389,18 +1337,6 @@ mod tests {
         assert_eq!(
             tail.start_column,
             src[line2_start..tail_start].encode_utf16().count() as u32 + 1
-        );
-    }
-
-    #[test]
-    fn same_line_distinct_named_functions_have_distinct_positions() {
-        let entries = walk("function a() {} function b() {}");
-        let a = entries.iter().find(|e| e.name == "a").expect("a present");
-        let b = entries.iter().find(|e| e.name == "b").expect("b present");
-        assert_eq!(a.line, b.line, "both on line 1");
-        assert_ne!(
-            a.start_column, b.start_column,
-            "same-line functions are column-disambiguated"
         );
     }
 

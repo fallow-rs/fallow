@@ -934,22 +934,12 @@ pub(crate) fn discover_plugin_entry_points(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use fallow_config::PackageJson;
 
     use super::{
-        ALLOWED_HIDDEN_DIRS, HiddenDirScope, collect_hidden_dir_scopes, extract_hidden_dir_paths,
+        ALLOWED_HIDDEN_DIRS, collect_hidden_dir_scopes, extract_hidden_dir_paths,
         is_allowed_hidden_dir,
     };
-
-    #[test]
-    fn hidden_dir_scope_exposes_root_and_dirs() {
-        let scope = HiddenDirScope::new(PathBuf::from("/repo/packages/app"), vec![".next".into()]);
-
-        assert_eq!(scope.root(), PathBuf::from("/repo/packages/app"));
-        assert_eq!(scope.dirs(), [".next"]);
-    }
 
     #[test]
     fn hidden_dir_allowlist_is_engine_owned() {

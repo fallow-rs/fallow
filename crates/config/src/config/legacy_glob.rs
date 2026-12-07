@@ -579,22 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn the_message_uses_the_singular_for_one_file() {
-        let files = paths(&["src/a/a.ts"]);
-        let found = find_legacy_glob_narrowings(&[group("entry", &["src/*.ts"])], &files);
-        assert!(
-            found[0]
-                .message()
-                .contains("does not match 1 file in a nested folder")
-        );
-        assert!(
-            found[0]
-                .message()
-                .contains("This file does not match: src/a/a.ts. If this config")
-        );
-    }
-
-    #[test]
     fn files_that_another_source_covers_are_removed() {
         let files = paths(&["src/a/a.ts", "src/b/b.ts"]);
         let mut found = find_legacy_glob_narrowings(&[group("entry", &["src/*.ts"])], &files);

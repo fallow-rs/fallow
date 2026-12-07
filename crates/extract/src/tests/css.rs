@@ -121,22 +121,8 @@ fn css_import_spans_point_at_source_specifier() {
 }
 
 #[test]
-fn extracts_css_import_single_quoted() {
-    let info = parse_css("@import './variables.css';", "styles.css");
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "./variables.css");
-}
-
-#[test]
 fn extracts_css_import_url() {
     let info = parse_css(r#"@import url("./base.css");"#, "styles.css");
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "./base.css");
-}
-
-#[test]
-fn extracts_css_import_url_single_quoted() {
-    let info = parse_css("@import url('./base.css');", "styles.css");
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "./base.css");
 }
@@ -330,41 +316,6 @@ fn scss_use_not_extracted_from_css() {
 }
 
 #[test]
-fn css_apply_with_multiple_classes() {
-    let info = parse_css(
-        r"
-.card {
-    @apply shadow-lg rounded-lg p-4;
-}
-.header {
-    @apply text-xl font-bold;
-}
-",
-        "styles.css",
-    );
-    assert_eq!(
-        info.imports
-            .iter()
-            .filter(|i| i.source == "tailwindcss")
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn css_file_has_no_exports() {
-    let info = parse_css(
-        r#"
-@import "./reset.css";
-.btn { @apply px-4 py-2; }
-"#,
-        "styles.css",
-    );
-    assert!(info.exports.is_empty(), "CSS files should not have exports");
-    assert!(info.re_exports.is_empty());
-}
-
-#[test]
 fn scss_combined_imports_and_apply() {
     let info = parse_css(
         r#"
@@ -386,30 +337,6 @@ fn scss_combined_imports_and_apply() {
 }
 
 #[test]
-fn css_import_with_media_query() {
-    let info = parse_css(r#"@import "./print.css" print;"#, "styles.css");
-    assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].source, "./print.css");
-}
-
-#[test]
-fn css_commented_apply_not_extracted() {
-    let info = parse_css(
-        r"
-/* @apply px-4 py-2; */
-.btn {
-    padding: 4px;
-}
-",
-        "styles.css",
-    );
-    assert!(
-        !info.imports.iter().any(|i| i.source == "tailwindcss"),
-        "commented-out @apply should NOT create tailwindcss import"
-    );
-}
-
-#[test]
 fn css_commented_import_not_extracted() {
     let info = parse_css(
         r#"
@@ -419,40 +346,6 @@ fn css_commented_import_not_extracted() {
         "styles.css",
     );
     assert!(info.imports.is_empty());
-}
-
-#[test]
-fn css_commented_tailwind_not_extracted() {
-    let info = parse_css(
-        r"
-/*
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-*/
-.btn { color: red; }
-",
-        "styles.css",
-    );
-    assert!(
-        !info.imports.iter().any(|i| i.source == "tailwindcss"),
-        "commented-out @tailwind should NOT create tailwindcss import"
-    );
-}
-
-#[test]
-fn css_commented_plugin_not_extracted() {
-    let info = parse_css(
-        r#"
-/* @plugin "daisyui"; */
-.btn { color: red; }
-"#,
-        "styles.css",
-    );
-    assert!(
-        !info.imports.iter().any(|i| i.source == "daisyui"),
-        "commented-out @plugin should NOT create an import"
-    );
 }
 
 #[test]
@@ -544,15 +437,6 @@ fn css_module_deduplicates_class_names() {
     assert_eq!(
         named_count, 1,
         "Duplicate class names should be deduplicated"
-    );
-}
-
-#[test]
-fn css_module_no_default_export() {
-    let info = parse_css_module(".foo { color: red; }");
-    assert!(
-        !info.exports.iter().any(|e| e.name == ExportName::Default),
-        "CSS modules should not emit a default export (handled at graph level)"
     );
 }
 

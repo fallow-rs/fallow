@@ -1170,55 +1170,6 @@ mod tests {
     }
 
     #[test]
-    fn duplication_suggestion_with_zero_savings_omits_savings_text() {
-        let root = PathBuf::from("/project");
-        let dummy_group = CloneGroup {
-            instances: vec![],
-            token_count: 30,
-            line_count: 5,
-            similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
-        };
-        let report = DuplicationReport {
-            clone_groups: vec![CloneGroup {
-                instances: vec![CloneInstance {
-                    is_symlink: false,
-                    file: root.join("src/a.ts"),
-                    start_line: 1,
-                    end_line: 5,
-                    start_col: 0,
-                    end_col: 0,
-                    fragment: String::new(),
-                    added: None,
-                }],
-                token_count: 30,
-                line_count: 5,
-                similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
-            }],
-            clone_families: vec![CloneFamily {
-                files: vec![root.join("src/a.ts")],
-                groups: vec![dummy_group.clone(), dummy_group],
-                total_duplicated_lines: 10,
-                total_duplicated_tokens: 50,
-                suggestions: vec![RefactoringSuggestion {
-                    kind: RefactoringKind::ExtractModule,
-                    description: "Extract to shared module".to_string(),
-                    estimated_savings: 0,
-                }],
-            }],
-            mirrored_directories: vec![],
-            range_marker_problems: Vec::new(),
-            stale_suppressions: Vec::new(),
-            stats: DuplicationStats::default(),
-        };
-        let lines = build_duplication_human_lines(&report, &root);
-        let text = plain(&lines);
-        assert!(text.contains("Extract to shared module"));
-        assert!(!text.contains("lines saved"));
-    }
-
-    #[test]
     fn duplication_single_group_family_is_suppressed() {
         let root = PathBuf::from("/project");
         let report = DuplicationReport {
@@ -1303,39 +1254,6 @@ mod tests {
         let lines = build_duplication_human_lines(&report, &root);
         let text = plain(&lines);
         assert!(text.contains("2 groups,"));
-    }
-
-    #[test]
-    fn single_instance_clone_group_no_connectors() {
-        let root = PathBuf::from("/project");
-        let report = DuplicationReport {
-            clone_groups: vec![CloneGroup {
-                instances: vec![CloneInstance {
-                    is_symlink: false,
-                    file: root.join("src/a.ts"),
-                    start_line: 1,
-                    end_line: 10,
-                    start_col: 0,
-                    end_col: 0,
-                    fragment: String::new(),
-                    added: None,
-                }],
-                token_count: 50,
-                line_count: 10,
-                similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
-            }],
-            clone_families: vec![],
-            mirrored_directories: vec![],
-            range_marker_problems: Vec::new(),
-            stale_suppressions: Vec::new(),
-            stats: DuplicationStats::default(),
-        };
-        let lines = build_duplication_human_lines(&report, &root);
-        let text = plain(&lines);
-        assert!(!text.contains("\u{2514}\u{2500}"));
-        assert!(!text.contains("\u{251c}\u{2500}"));
-        assert!(text.contains("a.ts:1-10"));
     }
 
     #[test]

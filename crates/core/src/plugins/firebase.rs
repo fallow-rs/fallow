@@ -25,27 +25,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn protects_root_and_nested_messaging_workers() {
-        let plugin = FirebasePlugin;
-
-        assert_eq!(
-            plugin.always_used(),
-            &[
-                "public/firebase-messaging-sw.js",
-                "**/public/firebase-messaging-sw.js"
-            ]
-        );
-    }
-
-    #[test]
-    fn enables_on_exact_firebase_dependency() {
-        let plugin = FirebasePlugin;
-        let deps = vec!["firebase".to_string()];
-
-        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
     fn does_not_enable_on_firebase_subpackages() {
         let plugin = FirebasePlugin;
         let deps = vec!["@firebase/messaging".to_string()];

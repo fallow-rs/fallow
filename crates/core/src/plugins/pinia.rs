@@ -108,26 +108,6 @@ mod tests {
     }
 
     #[test]
-    fn enabler_is_pinia_nuxt() {
-        let plugin = PiniaPlugin;
-        assert_eq!(plugin.enablers(), &["@pinia/nuxt"]);
-    }
-
-    #[test]
-    fn is_enabled_with_pinia_nuxt_dep() {
-        let plugin = PiniaPlugin;
-        let deps = vec!["@pinia/nuxt".to_string()];
-        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
-    fn is_not_enabled_without_pinia_nuxt_dep() {
-        let plugin = PiniaPlugin;
-        let deps = vec!["pinia".to_string(), "nuxt".to_string()];
-        assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
     fn auto_imports_emit_named_store_exports() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path();

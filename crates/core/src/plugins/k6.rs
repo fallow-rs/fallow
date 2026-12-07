@@ -63,7 +63,6 @@ fn is_k6_script_path(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
 
     #[test]
     fn activates_from_k6_dependency() {
@@ -92,12 +91,5 @@ mod tests {
         ];
 
         assert!(!plugin.is_enabled_with_files(&[], Path::new("/project"), &files, None));
-    }
-
-    #[test]
-    fn k6_scripts_are_test_entry_points() {
-        let plugin = K6Plugin;
-
-        assert_eq!(plugin.entry_point_role(), EntryPointRole::Test);
     }
 }

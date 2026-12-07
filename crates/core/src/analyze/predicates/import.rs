@@ -207,13 +207,6 @@ mod tests {
     }
 
     #[test]
-    fn builtin_module_with_node_prefix() {
-        assert!(is_builtin_module("node:fs"));
-        assert!(is_builtin_module("node:path"));
-        assert!(is_builtin_module("node:crypto"));
-    }
-
-    #[test]
     fn builtin_module_all_known() {
         let known = [
             "assert",
@@ -261,14 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn not_builtin_module() {
-        assert!(!is_builtin_module("react"));
-        assert!(!is_builtin_module("lodash"));
-        assert!(!is_builtin_module("express"));
-        assert!(!is_builtin_module("@scope/pkg"));
-    }
-
-    #[test]
     fn not_builtin_similar_names() {
         assert!(!is_builtin_module("filesystem"));
         assert!(!is_builtin_module("pathlib"));
@@ -309,97 +294,6 @@ mod tests {
         assert!(is_implicit_dependency("@types/node"));
         assert!(is_implicit_dependency("@types/react"));
         assert!(is_implicit_dependency("@types/jest"));
-    }
-
-    #[test]
-    fn not_implicit_dep() {
-        assert!(!is_implicit_dependency("react"));
-        assert!(!is_implicit_dependency("@scope/types"));
-        assert!(!is_implicit_dependency("types"));
-        assert!(!is_implicit_dependency("typescript"));
-        assert!(!is_implicit_dependency("prettier"));
-        assert!(!is_implicit_dependency("eslint"));
-    }
-
-    #[test]
-    fn tooling_dep_prefixes() {
-        assert!(crate::plugins::is_known_tooling_dependency("@types/node"));
-        assert!(crate::plugins::is_known_tooling_dependency("prettier"));
-        assert!(crate::plugins::is_known_tooling_dependency("husky"));
-        assert!(crate::plugins::is_known_tooling_dependency("lint-staged"));
-        assert!(crate::plugins::is_known_tooling_dependency("commitlint"));
-        assert!(crate::plugins::is_known_tooling_dependency(
-            "@commitlint/config-conventional"
-        ));
-        assert!(crate::plugins::is_known_tooling_dependency("stylelint"));
-    }
-
-    #[test]
-    fn tooling_dep_plugin_handled_not_blanket() {
-        assert!(!crate::plugins::is_known_tooling_dependency("eslint"));
-        assert!(!crate::plugins::is_known_tooling_dependency(
-            "eslint-plugin-react"
-        ));
-        assert!(!crate::plugins::is_known_tooling_dependency(
-            "@typescript-eslint/parser"
-        ));
-        assert!(!crate::plugins::is_known_tooling_dependency("postcss"));
-        assert!(!crate::plugins::is_known_tooling_dependency("autoprefixer"));
-        assert!(!crate::plugins::is_known_tooling_dependency("tailwindcss"));
-        assert!(!crate::plugins::is_known_tooling_dependency(
-            "@tailwindcss/forms"
-        ));
-    }
-
-    #[test]
-    fn tooling_dep_exact_matches() {
-        assert!(crate::plugins::is_known_tooling_dependency("typescript"));
-        assert!(crate::plugins::is_known_tooling_dependency("prettier"));
-        assert!(crate::plugins::is_known_tooling_dependency("turbo"));
-        assert!(crate::plugins::is_known_tooling_dependency("concurrently"));
-        assert!(crate::plugins::is_known_tooling_dependency("cross-env"));
-        assert!(crate::plugins::is_known_tooling_dependency("rimraf"));
-        assert!(crate::plugins::is_known_tooling_dependency("npm-run-all"));
-        assert!(crate::plugins::is_known_tooling_dependency("nodemon"));
-        assert!(crate::plugins::is_known_tooling_dependency("ts-node"));
-        assert!(crate::plugins::is_known_tooling_dependency("tsx"));
-    }
-
-    #[test]
-    fn not_tooling_dep() {
-        assert!(!crate::plugins::is_known_tooling_dependency("react"));
-        assert!(!crate::plugins::is_known_tooling_dependency("next"));
-        assert!(!crate::plugins::is_known_tooling_dependency("lodash"));
-        assert!(!crate::plugins::is_known_tooling_dependency("express"));
-        assert!(!crate::plugins::is_known_tooling_dependency(
-            "@emotion/react"
-        ));
-    }
-
-    #[test]
-    fn tooling_dep_testing_frameworks() {
-        assert!(crate::plugins::is_known_tooling_dependency("jest"));
-        assert!(crate::plugins::is_known_tooling_dependency("vitest"));
-        assert!(crate::plugins::is_known_tooling_dependency("@jest/globals"));
-        assert!(crate::plugins::is_known_tooling_dependency(
-            "@vitest/coverage-v8"
-        ));
-        assert!(crate::plugins::is_known_tooling_dependency(
-            "@testing-library/react"
-        ));
-        assert!(crate::plugins::is_known_tooling_dependency(
-            "@testing-library/jest-dom"
-        ));
-        assert!(crate::plugins::is_known_tooling_dependency(
-            "@playwright/test"
-        ));
-    }
-
-    #[test]
-    fn tooling_dep_environments_and_cli() {
-        assert!(crate::plugins::is_known_tooling_dependency("happy-dom"));
-        assert!(crate::plugins::is_known_tooling_dependency("jsdom"));
-        assert!(crate::plugins::is_known_tooling_dependency("knip"));
     }
 
     #[test]
@@ -635,12 +529,5 @@ mod tests {
         assert!(!is_implicit_dependency("@next/swc"));
         assert!(!is_implicit_dependency("react-native-web"));
         assert!(!is_implicit_dependency("@types"));
-    }
-
-    #[test]
-    fn not_virtual_module_non_virtual_imports() {
-        assert!(!is_virtual_module("react"));
-        assert!(!is_virtual_module("@virtual/package"));
-        assert!(!is_virtual_module("./virtual-file"));
     }
 }

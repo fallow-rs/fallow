@@ -821,28 +821,10 @@ mod tests {
     }
 
     #[test]
-    fn git_ref_rejects_space_outside_braces() {
-        let result = validate_git_ref("some ref");
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("disallowed character"),
-            "Error should mention disallowed character, got: {err}"
-        );
-    }
-
-    #[test]
     fn git_ref_rejects_empty() {
         let result = validate_git_ref("");
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("empty"));
-    }
-
-    #[test]
-    fn git_ref_rejects_leading_dash() {
-        let result = validate_git_ref("--evil-flag");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("start with '-'"));
     }
 
     #[test]

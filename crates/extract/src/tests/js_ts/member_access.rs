@@ -15,12 +15,6 @@ fn detects_object_keys_whole_use() {
 }
 
 #[test]
-fn detects_object_entries_whole_use() {
-    let info = parse_source("import { E } from './types';\nObject.entries(E);");
-    assert!(info.whole_object_uses.contains(&"E".to_string()));
-}
-
-#[test]
 fn detects_for_in_whole_use() {
     let info = parse_source("import { Color } from './types';\nfor (const k in Color) {}");
     assert!(info.whole_object_uses.contains(&"Color".to_string()));

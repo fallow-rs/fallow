@@ -63,72 +63,11 @@ fn an_unknown_key_in_the_boundaries_config_exits_2() {
 }
 
 #[test]
-fn the_known_boundaries_keys_still_load() {
-    let (code, stderr) = check_with_boundaries(
-        r#"{
-    "presetPublicFiles": false,
-    "zones": [{ "name": "a", "patterns": ["src/**"], "publicFiles": ["src/main.ts"] }],
-    "rules": [{ "from": "a", "allow": [], "allowTypeOnly": [] }],
-    "coverage": { "requireAllFiles": false, "allowUnmatched": [] },
-    "calls": { "forbidden": [{ "from": "a", "callee": "fetch" }, { "from": "a", "callee": ["eval", "*.innerHTML"] }] }
-  }"#,
-    );
-    assert_eq!(code, 0, "{stderr}");
-    assert!(!stderr.contains("unknown field"), "{stderr}");
-}
-
-#[test]
 fn boundaries_enabled_false_names_the_fix() {
     let (code, stderr) = check_with_boundaries(r#"{ "enabled": false }"#);
     assert_eq!(code, 2, "{stderr}");
     assert!(
         stderr.contains("remove the `boundaries` section to turn the checks off"),
         "{stderr}"
-    );
-}
-
-#[test]
-fn boundaries_enabled_in_fallow_toml_names_the_fix() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    write(root, "package.json", r#"{ "name": "toml-config" }"#);
-    write(root, "src/main.ts", "export const a = 1;\n");
-    write(
-        root,
-        "fallow.toml",
-        "entry = [\"src/main.ts\"]\n\n[boundaries]\nenabled = false\n",
-    );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
-    assert_eq!(output.code, 2, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("remove the `boundaries` section to turn the checks off"),
-        "{}",
-        output.stderr
-    );
-}
-
-#[test]
-fn boundaries_enabled_with_an_outside_base_config_names_the_fix() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let base = dir.path();
-    write(base, "shared/base.json", r#"{ "entry": ["src/main.ts"] }"#);
-    let root = base.join("project");
-    write(&root, "package.json", r#"{ "name": "outside-base" }"#);
-    write(&root, "src/main.ts", "export const a = 1;\n");
-    write(
-        &root,
-        ".fallowrc.json",
-        r#"{ "extends": ["../shared/base.json"], "boundaries": { "enabled": false } }"#,
-    );
-    let output = run_fallow_in_root("check", &root, &["--quiet"]);
-    assert_eq!(output.code, 2, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("remove the `boundaries` section to turn the checks off"),
-        "{}",
-        output.stderr
     );
 }

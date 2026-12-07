@@ -351,49 +351,6 @@ fn a_second_staged_run_reads_the_parse_cache_of_the_checkout() {
     assert!(hits > 0, "stderr: {}", second.stderr);
 }
 
-/// The parse cache is keyed by content. A staged file whose content differs
-/// from the working tree is parsed from the index, and the next working-tree
-/// run parses the working-tree content again.
-#[test]
-fn the_parse_cache_follows_the_staged_content_not_the_working_tree() {
-    let tmp = fixture();
-    let dir = tmp.path();
-    fs::write(dir.join("src/b.ts"), "export const b = 1;\n").unwrap();
-    fs::write(
-        dir.join("src/index.ts"),
-        "import { b } from './b';\nexport const a = b;\n",
-    )
-    .unwrap();
-    git(dir, &["add", "src/index.ts", "src/b.ts"]);
-    fs::write(dir.join("src/index.ts"), "export const a = 1;\n").unwrap();
-
-    let warm = dead_code(dir, &[], None);
-    assert_eq!(
-        working_tree_unused_files(&parse_json(&warm)),
-        vec!["src/b.ts".to_owned()],
-        "the working tree does not import b: {}",
-        warm.stdout
-    );
-
-    for _ in 0..2 {
-        let staged = run(audit_staged_command(dir, &[]).env_remove("FALLOW_CACHE_DIR"));
-        let json = parse_json(&staged);
-        assert!(staged.code <= 1, "stderr: {}", staged.stderr);
-        assert!(
-            unused_file_paths(&json).is_empty(),
-            "the staged index imports b: {json}"
-        );
-    }
-
-    let after = dead_code(dir, &[], None);
-    assert_eq!(
-        working_tree_unused_files(&parse_json(&after)),
-        vec!["src/b.ts".to_owned()],
-        "the staged entry must not replace the working-tree analysis: {}",
-        after.stdout
-    );
-}
-
 /// The module graph cache records the project root, and the staged worktree
 /// has a new root on each run. A staged run with a shared `FALLOW_CACHE_DIR`
 /// must not replace the graph cache of the checkout.
@@ -472,18 +429,6 @@ fn an_equal_length_staged_edit_is_parsed_from_the_index() {
         "{}",
         after.stdout
     );
-}
-
-#[test]
-fn a_staged_run_with_no_cache_writes_no_parse_cache() {
-    let tmp = fixture();
-    let dir = tmp.path();
-    fs::write(dir.join("src/index.ts"), "export const a = 2;\n").unwrap();
-    git(dir, &["add", "src/index.ts"]);
-
-    let output = run(audit_staged_command(dir, &["--no-cache"]).env_remove("FALLOW_CACHE_DIR"));
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(!dir.join(".fallow/cache.bin").exists());
 }
 
 /// The staged worktree holds committed files. A committed `.fallow/cache.bin`

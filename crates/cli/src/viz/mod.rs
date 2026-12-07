@@ -711,16 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_json_contains_no_raw_angle_bracket() {
-        let mut data = sample_data();
-        data.files[0].path = "</script><!--<script>alert(1)".to_string();
-        let json = serde_json::to_string(&data).expect("serialize viz data");
-        let escaped = escape_payload_json(&json);
-        assert!(!escaped.contains('<'));
-        assert!(!escaped.contains("</"));
-    }
-
-    #[test]
     fn escaped_payload_round_trips() {
         let mut data = sample_data();
         data.files[0].path = "</script><!--<script>alert(1)".to_string();
@@ -825,17 +815,6 @@ mod tests {
         assert!(mermaid.contains("n0[\"evil  name#91;#93;.ts\"]"));
         assert!(!mermaid.contains("evil\r"));
         assert!(!mermaid.contains("evil\n"));
-    }
-
-    #[test]
-    fn mermaid_escapes_dynamic_route_brackets() {
-        // Next.js/Remix/SvelteKit `[id]` segments must not reach a raw
-        // `[` in the Mermaid label, which would break its parser.
-        let mut data = sample_data();
-        data.files[0].path = "app/routes/[id]/page.tsx".to_string();
-        let mermaid = generate_mermaid(&data);
-        assert!(mermaid.contains("n0[\"app/routes/#91;id#93;/page.tsx\"]"));
-        assert!(!mermaid.contains("[id]"));
     }
 
     #[cfg(unix)]

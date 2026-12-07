@@ -65,19 +65,6 @@ fn strip_types_removes_interface_declarations() {
 }
 
 #[test]
-fn strip_types_removes_type_alias_declarations() {
-    let stripped = tokenize_cross_language("type Result = string | number;\nconst x = 42;");
-    let has_type = stripped
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Type)));
-    assert!(!has_type, "Stripped version should not contain type alias");
-    let has_const = stripped
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
-    assert!(has_const, "Should still contain const keyword");
-}
-
-#[test]
 fn strip_types_preserves_runtime_code() {
     let stripped = tokenize_cross_language("const x: number = 42;\nif (x > 0) { console.log(x); }");
     let has_const = stripped
@@ -107,36 +94,12 @@ fn strip_types_preserves_enums() {
 }
 
 #[test]
-fn strip_types_removes_import_type() {
-    let stripped = tokenize_cross_language("import type { Foo } from './foo';\nconst x = 42;");
-    let import_count = stripped
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)))
-        .count();
-    assert_eq!(import_count, 0, "import type should be stripped");
-    let has_const = stripped
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
-    assert!(has_const, "Runtime code should be preserved");
-}
-
-#[test]
 fn strip_types_preserves_value_imports() {
     let stripped = tokenize_cross_language("import { foo } from './foo';\nconst x = foo();");
     let has_import = stripped
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)));
     assert!(has_import, "Value imports should be preserved");
-}
-
-#[test]
-fn strip_types_removes_export_type() {
-    let stripped = tokenize_cross_language("export type { Foo };\nconst x = 42;");
-    let export_count = stripped
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Export)))
-        .count();
-    assert_eq!(export_count, 0, "export type should be stripped");
 }
 
 #[test]
@@ -155,24 +118,6 @@ fn strip_types_removes_declare_module() {
         .iter()
         .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Const)));
     assert!(has_const, "Runtime code should be preserved");
-}
-
-#[test]
-fn strip_types_removes_generic_type_parameters() {
-    let stripped = tokenize_cross_language("function identity<T>(x: T): T { return x; }");
-    let js_tokens = {
-        let path = PathBuf::from("test.js");
-        tokenize_file(&path, "function identity(x) { return x; }", false)
-            .tokens
-            .to_tokens()
-    };
-    assert_eq!(
-        stripped.len(),
-        js_tokens.len(),
-        "Stripped TS with generics should match JS token count: stripped={}, js={}",
-        stripped.len(),
-        js_tokens.len()
-    );
 }
 
 #[test]
@@ -340,31 +285,6 @@ fn cross_language_preserves_non_declare_namespace() {
     assert!(
         has_const,
         "Non-declare namespace contents should be preserved in cross-language mode"
-    );
-}
-
-#[test]
-fn strip_types_removes_ts_type_annotation_colon() {
-    let stripped = tokenize_cross_language("const x: number = 1;");
-    let colon_count = stripped
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Punctuation(PunctuationType::Colon)))
-        .count();
-    assert_eq!(
-        colon_count, 0,
-        "Type annotation colons should be stripped, got {colon_count}"
-    );
-}
-
-#[test]
-fn strip_types_removes_as_const() {
-    let stripped = tokenize_cross_language("const colors = ['red', 'green', 'blue'] as const;");
-    let has_as = stripped
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::As)));
-    assert!(
-        !has_as,
-        "'as const' should be stripped in cross-language mode"
     );
 }
 

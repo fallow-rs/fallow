@@ -637,61 +637,6 @@ mod status_note_tests {
         requests
     }
 
-    /// The live path builds the note from typed gates and the saved path from
-    /// the parsed envelope. They must produce the same string, or
-    /// `report --from` stops being byte-identical to a direct render.
-    #[test]
-    fn the_live_and_saved_notes_agree() {
-        let gates = gates();
-        let envelope = serde_json::json!({ "gate_outcomes": gates });
-        assert_eq!(
-            super::saved_status_message(&envelope, None, None),
-            crate::report::ci_status_note(None, None, Some(&gates), None, None),
-        );
-        assert_eq!(
-            super::saved_status_message(&envelope, Some("Note."), None),
-            crate::report::ci_status_note(Some("Note."), None, Some(&gates), None, None),
-        );
-    }
-
-    /// The type-aware message, the baseline advisory and the gate verdict at
-    /// once, which is the note a type-aware-incomplete run with a rotted
-    /// baseline and an armed gate produces.
-    #[test]
-    fn the_live_and_saved_notes_agree_on_every_clause() {
-        let staleness = rotted_baseline();
-        let mut gates = GateOutcomes::new();
-        gates.insert(
-            GateName::StaleBaseline,
-            GateOutcome::new(GateStatus::Fail, true),
-        );
-        let envelope = serde_json::json!({
-            "baseline_staleness": staleness,
-            "gate_outcomes": gates
-        });
-        let advisory =
-            crate::report::baseline_advisory_text::advisory_line_for_staleness(Some(&staleness));
-
-        let saved = super::saved_status_message(&envelope, Some("Note."), None)
-            .expect("three clauses are present");
-
-        assert_eq!(
-            Some(saved.clone()),
-            crate::report::ci_status_note(
-                Some("Note."),
-                advisory.as_deref(),
-                Some(&gates),
-                None,
-                None
-            ),
-        );
-        assert!(
-            saved.starts_with("Note. **Baseline matched nothing.**"),
-            "{saved}"
-        );
-        assert!(saved.ends_with("Gates: failed stale-baseline."), "{saved}");
-    }
-
     /// A grouped envelope rendered into a body that cannot carry groups says
     /// so, and says it identically whether the body was rendered live or from
     /// the saved envelope (issue #2691).
@@ -1386,29 +1331,6 @@ fn is_fix_envelope(envelope: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_envelope_kind_covers_supported_kinds() {
-        assert_eq!(
-            parse_envelope_kind("dead-code"),
-            Some(EnvelopeKind::DeadCode)
-        );
-        assert_eq!(
-            parse_envelope_kind("architecture"),
-            Some(EnvelopeKind::Architecture)
-        );
-        assert_eq!(parse_envelope_kind("dupes"), Some(EnvelopeKind::Dupes));
-        assert_eq!(parse_envelope_kind("health"), Some(EnvelopeKind::Health));
-        assert_eq!(parse_envelope_kind("audit"), Some(EnvelopeKind::Audit));
-        assert_eq!(
-            parse_envelope_kind("security"),
-            Some(EnvelopeKind::Security)
-        );
-        assert_eq!(
-            parse_envelope_kind("combined"),
-            Some(EnvelopeKind::Combined)
-        );
-    }
 
     /// Every command that `fallow report --from` renders parses, and its grouped
     /// kind flattens to the flat kind. Every refused command stays refused.

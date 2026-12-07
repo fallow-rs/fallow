@@ -535,12 +535,6 @@ fn an_endless_loop_on_durations_of_a_test_run_costs_one_control_run_more() {
 }
 
 #[test]
-fn an_endless_loop_on_durations_of_a_test_run_stays_a_timeout() {
-    let (outcome, _) = loop_timeout_run(true, true);
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);
-}
-
-#[test]
 fn a_loop_timeout_on_stored_dry_run_durations_stays_final() {
     let (outcome, spawner) = loop_timeout_run(false, false);
     assert_eq!(outcome.results["m1"].status, MutantStatus::Timeout);

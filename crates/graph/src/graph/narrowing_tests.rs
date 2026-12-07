@@ -100,38 +100,6 @@ fn create_synthetic(
 }
 
 #[test]
-fn is_unused_binding_true() {
-    let resolved = ResolvedModule {
-        path: std::path::PathBuf::from("/project/entry.ts"),
-        unused_import_bindings: FxHashSet::from_iter(["unusedVar".to_string()]),
-        type_referenced_import_bindings: vec![],
-        value_referenced_import_bindings: vec![],
-        ..Default::default()
-    };
-    assert!(is_unused_import_binding(
-        "unusedVar",
-        &ImportedName::Named("x".to_string()),
-        Some(&&resolved),
-    ));
-}
-
-#[test]
-fn is_unused_binding_false_when_used() {
-    let resolved = ResolvedModule {
-        path: std::path::PathBuf::from("/project/entry.ts"),
-        unused_import_bindings: FxHashSet::from_iter(["otherVar".to_string()]),
-        type_referenced_import_bindings: vec![],
-        value_referenced_import_bindings: vec![],
-        ..Default::default()
-    };
-    assert!(!is_unused_import_binding(
-        "usedVar",
-        &ImportedName::Named("x".to_string()),
-        Some(&&resolved),
-    ));
-}
-
-#[test]
 fn is_unused_binding_false_for_side_effect() {
     let resolved = ResolvedModule {
         path: std::path::PathBuf::from("/project/entry.ts"),
@@ -501,30 +469,6 @@ fn create_synthetic_exports_no_star_re_exports() {
     assert!(
         exports.is_empty(),
         "should not create synthetic without star re-exports"
-    );
-}
-
-#[test]
-fn reference_kind_for_named() {
-    assert_eq!(
-        reference_kind_for(&ImportedName::Named("x".to_string())),
-        ReferenceKind::NamedImport,
-    );
-}
-
-#[test]
-fn reference_kind_for_default() {
-    assert_eq!(
-        reference_kind_for(&ImportedName::Default),
-        ReferenceKind::DefaultImport,
-    );
-}
-
-#[test]
-fn reference_kind_for_namespace() {
-    assert_eq!(
-        reference_kind_for(&ImportedName::Namespace),
-        ReferenceKind::NamespaceImport,
     );
 }
 

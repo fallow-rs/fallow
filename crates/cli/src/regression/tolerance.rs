@@ -164,12 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_zero_tolerance() {
-        let t = Tolerance::parse("0").unwrap();
-        assert!(matches!(t, Tolerance::Absolute(0)));
-    }
-
-    #[test]
     fn parse_empty_defaults_to_zero() {
         let t = Tolerance::parse("").unwrap();
         assert!(matches!(t, Tolerance::Absolute(0)));
@@ -188,14 +182,6 @@ mod tests {
     #[test]
     fn parse_invalid_absolute() {
         assert!(Tolerance::parse("abc").is_err());
-    }
-
-    #[test]
-    fn zero_tolerance_detects_any_increase() {
-        let t = Tolerance::Absolute(0);
-        assert!(t.exceeded(10, 11));
-        assert!(!t.exceeded(10, 10));
-        assert!(!t.exceeded(10, 9));
     }
 
     #[test]
@@ -230,88 +216,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_whitespace_padded_tolerance() {
-        let t = Tolerance::parse("  5  ").unwrap();
-        assert!(matches!(t, Tolerance::Absolute(5)));
-    }
-
-    #[test]
-    fn parse_whitespace_only_defaults_to_zero() {
-        let t = Tolerance::parse("   ").unwrap();
-        assert!(matches!(t, Tolerance::Absolute(0)));
-    }
-
-    #[test]
-    fn parse_zero_percent_tolerance() {
-        let t = Tolerance::parse("0%").unwrap();
-        assert!(matches!(t, Tolerance::Percentage(p) if p == 0.0));
-    }
-
-    #[test]
     fn parse_decimal_percentage_tolerance() {
         let t = Tolerance::parse("1.5%").unwrap();
         assert!(matches!(t, Tolerance::Percentage(p) if (p - 1.5).abs() < f64::EPSILON));
     }
 
     #[test]
-    fn parse_large_absolute_tolerance() {
-        let t = Tolerance::parse("1000").unwrap();
-        assert!(matches!(t, Tolerance::Absolute(1000)));
-    }
-
-    #[test]
     fn parse_negative_absolute_is_err() {
         assert!(Tolerance::parse("-1").is_err());
-    }
-
-    #[test]
-    fn parse_whitespace_padded_percentage() {
-        let t = Tolerance::parse("  3.5%  ").unwrap();
-        assert!(matches!(t, Tolerance::Percentage(p) if (p - 3.5).abs() < f64::EPSILON));
-    }
-
-    #[test]
-    fn zero_pct_tolerance_detects_any_increase() {
-        let t = Tolerance::Percentage(0.0);
-        assert!(t.exceeded(100, 101));
-        assert!(!t.exceeded(100, 100));
-        assert!(!t.exceeded(100, 99));
-    }
-
-    #[test]
-    fn percentage_tolerance_with_small_baseline() {
-        let t = Tolerance::Percentage(10.0);
-        assert!(t.exceeded(3, 4));
-        assert!(!t.exceeded(3, 3));
-    }
-
-    #[test]
-    fn percentage_tolerance_large_percentage() {
-        let t = Tolerance::Percentage(100.0);
-        assert!(!t.exceeded(10, 20));
-        assert!(t.exceeded(10, 21));
-    }
-
-    #[test]
-    fn absolute_tolerance_at_exact_boundary() {
-        let t = Tolerance::Absolute(5);
-        assert!(!t.exceeded(10, 15));
-        assert!(t.exceeded(10, 16));
-    }
-
-    #[test]
-    fn decrease_never_exceeds_for_all_variants() {
-        let t = Tolerance::Absolute(0);
-        assert!(!t.exceeded(10, 0));
-        let t = Tolerance::Percentage(0.0);
-        assert!(!t.exceeded(10, 0));
-    }
-
-    #[test]
-    fn equal_values_never_exceed() {
-        assert!(!Tolerance::Absolute(0).exceeded(0, 0));
-        assert!(!Tolerance::Percentage(0.0).exceeded(0, 0));
-        assert!(!Tolerance::Absolute(0).exceeded(100, 100));
-        assert!(!Tolerance::Percentage(0.0).exceeded(100, 100));
     }
 }

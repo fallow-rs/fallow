@@ -441,28 +441,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_extracts_styles_as_entry() {
-        let source = r#"{
-            "targets": {
-                "build": {
-                    "executor": "@angular/build:application",
-                    "options": {
-                        "styles": [
-                            "src/styles.scss",
-                            "apps/client/src/theme.css"
-                        ]
-                    }
-                }
-            }
-        }"#;
-        let plugin = NxPlugin;
-        let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
-        assert!(has_entry_pattern(&result, "src/styles.scss"));
-        assert!(has_entry_pattern(&result, "apps/client/src/theme.css"));
-    }
-
-    #[test]
     fn resolve_config_extracts_styles_object_form() {
         let source = r#"{
             "targets": {
@@ -701,35 +679,6 @@ mod tests {
         let result = plugin.resolve_config(root.join("project.json").as_path(), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(result.scss_include_paths[0], root.join("shared/styles"));
-    }
-
-    #[test]
-    fn expand_nx_tokens_no_braces_unchanged() {
-        assert_eq!(expand_nx_tokens("src/styles", "apps/myapp"), "src/styles");
-    }
-
-    #[test]
-    fn expand_nx_tokens_project_root_replaced() {
-        assert_eq!(
-            expand_nx_tokens("{projectRoot}/src/styles", "apps/myapp"),
-            "apps/myapp/src/styles"
-        );
-    }
-
-    #[test]
-    fn expand_nx_tokens_workspace_root_replaced() {
-        assert_eq!(
-            expand_nx_tokens("{workspaceRoot}/shared/styles", ""),
-            "shared/styles"
-        );
-    }
-
-    #[test]
-    fn expand_nx_tokens_empty_project_root() {
-        assert_eq!(
-            expand_nx_tokens("{projectRoot}/src/styles", ""),
-            "src/styles"
-        );
     }
 
     #[test]

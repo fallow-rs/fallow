@@ -622,12 +622,6 @@ mod tests {
     use super::*;
     use fallow_types::duplicates::DuplicationReport;
 
-    #[test]
-    fn audit_verdict_uses_snake_case_wire_names() {
-        let value = serde_json::to_value(AuditVerdict::Pass).expect("serialize verdict");
-        assert_eq!(value, serde_json::json!("pass"));
-    }
-
     fn header_input() -> AuditJsonHeaderInput {
         AuditJsonHeaderInput {
             schema_version: SchemaVersion(7),

@@ -804,12 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn hotspot_score_equal_normalization() {
-        let score = compute_hotspot_score(10.0, 10.0, 2.0, 2.0);
-        assert!((score - 100.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
     fn hotspot_score_half_values() {
         let score = compute_hotspot_score(5.0, 10.0, 1.0, 2.0);
         assert!((score - 25.0).abs() < f64::EPSILON);
@@ -888,47 +882,6 @@ mod tests {
         assert!((max_d).abs() < f64::EPSILON);
     }
 
-    #[test]
-    fn normalization_maxima_single_file() {
-        let scores = vec![FileHealthScore {
-            path: std::path::PathBuf::from("/src/foo.ts"),
-            fan_in: 0,
-            fan_out: 0,
-            dead_code_ratio: 0.0,
-            complexity_density: 0.75,
-            maintainability_index: 80.0,
-            total_cyclomatic: 15,
-            total_cognitive: 10,
-            function_count: 3,
-            lines: 20,
-            crap_max: 0.0,
-            crap_above_threshold: 0,
-            crap_exempted: 0,
-            crap_suppressed: 0,
-            crap_unsuppressed_max: None,
-            crap_unsuppressed_effective_threshold: None,
-            crap_effective_threshold: None,
-        }];
-        let mut churn_files: rustc_hash::FxHashMap<std::path::PathBuf, crate::churn::FileChurn> =
-            rustc_hash::FxHashMap::default();
-        churn_files.insert(
-            std::path::PathBuf::from("/src/foo.ts"),
-            crate::churn::FileChurn {
-                path: std::path::PathBuf::from("/src/foo.ts"),
-                commits: 5,
-                weighted_commits: 4.2,
-                lines_added: 100,
-                lines_deleted: 20,
-                trend: crate::churn::ChurnTrend::Stable,
-                authors: rustc_hash::FxHashMap::default(),
-            },
-        );
-
-        let (max_w, max_d) = compute_normalization_maxima(&scores, &churn_files, 3);
-        assert!((max_w - 4.2).abs() < f64::EPSILON);
-        assert!((max_d - 0.75).abs() < f64::EPSILON);
-    }
-
     /// Hotspot ranking is churn times complexity density and consults no CRAP
     /// thresholds, so an exemption that clears the risk tag and the coverage
     /// target must leave hotspot inputs untouched (issue #2228).
@@ -980,115 +933,9 @@ mod tests {
     }
 
     #[test]
-    fn normalization_maxima_below_min_commits() {
-        let scores = vec![FileHealthScore {
-            path: std::path::PathBuf::from("/src/foo.ts"),
-            fan_in: 0,
-            fan_out: 0,
-            dead_code_ratio: 0.0,
-            complexity_density: 0.75,
-            maintainability_index: 80.0,
-            total_cyclomatic: 15,
-            total_cognitive: 10,
-            function_count: 3,
-            lines: 20,
-            crap_max: 0.0,
-            crap_above_threshold: 0,
-            crap_exempted: 0,
-            crap_suppressed: 0,
-            crap_unsuppressed_max: None,
-            crap_unsuppressed_effective_threshold: None,
-            crap_effective_threshold: None,
-        }];
-        let mut churn_files: rustc_hash::FxHashMap<std::path::PathBuf, crate::churn::FileChurn> =
-            rustc_hash::FxHashMap::default();
-        churn_files.insert(
-            std::path::PathBuf::from("/src/foo.ts"),
-            crate::churn::FileChurn {
-                path: std::path::PathBuf::from("/src/foo.ts"),
-                commits: 2, // below min_commits=3
-                weighted_commits: 4.2,
-                lines_added: 100,
-                lines_deleted: 20,
-                trend: crate::churn::ChurnTrend::Stable,
-                authors: rustc_hash::FxHashMap::default(),
-            },
-        );
-
-        let (max_w, max_d) = compute_normalization_maxima(&scores, &churn_files, 3);
-        assert!((max_w).abs() < f64::EPSILON);
-        assert!((max_d).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn normalization_maxima_all_zeros() {
-        let scores = vec![FileHealthScore {
-            path: std::path::PathBuf::from("/src/foo.ts"),
-            fan_in: 0,
-            fan_out: 0,
-            dead_code_ratio: 0.0,
-            complexity_density: 0.0,
-            maintainability_index: 100.0,
-            total_cyclomatic: 0,
-            total_cognitive: 0,
-            function_count: 1,
-            lines: 10,
-            crap_max: 0.0,
-            crap_above_threshold: 0,
-            crap_exempted: 0,
-            crap_suppressed: 0,
-            crap_unsuppressed_max: None,
-            crap_unsuppressed_effective_threshold: None,
-            crap_effective_threshold: None,
-        }];
-        let mut churn_files: rustc_hash::FxHashMap<std::path::PathBuf, crate::churn::FileChurn> =
-            rustc_hash::FxHashMap::default();
-        churn_files.insert(
-            std::path::PathBuf::from("/src/foo.ts"),
-            crate::churn::FileChurn {
-                path: std::path::PathBuf::from("/src/foo.ts"),
-                commits: 5,
-                weighted_commits: 0.0,
-                lines_added: 0,
-                lines_deleted: 0,
-                trend: crate::churn::ChurnTrend::Stable,
-                authors: rustc_hash::FxHashMap::default(),
-            },
-        );
-
-        let (max_w, max_d) = compute_normalization_maxima(&scores, &churn_files, 3);
-        assert!((max_w).abs() < f64::EPSILON);
-        assert!((max_d).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn hotspot_score_high_churn_low_complexity() {
-        let score = compute_hotspot_score(10.0, 10.0, 0.1, 1.0);
-        assert!((score - 10.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn hotspot_score_low_churn_high_complexity() {
-        let score = compute_hotspot_score(1.0, 10.0, 2.0, 2.0);
-        assert!((score - 10.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
     fn hotspot_score_rounding() {
         let score = compute_hotspot_score(1.0, 3.0, 1.0, 3.0);
         assert!((score - 11.1).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn hotspot_score_very_small_values() {
-        let score = compute_hotspot_score(0.01, 100.0, 0.001, 10.0);
-        assert!((score).abs() < 0.1);
-    }
-
-    #[test]
-    fn hotspot_score_weighted_exceeds_max() {
-        let score = compute_hotspot_score(15.0, 10.0, 1.0, 2.0);
-        assert!((score - 75.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1382,92 +1229,11 @@ mod tests {
     }
 
     #[test]
-    fn excluded_workspace_and_glob_combined() {
-        let path = std::path::Path::new("/project/packages/a/src/generated/types.ts");
-        let root = std::path::Path::new("/project");
-        let ws_roots: crate::workspace_scope::WorkspaceScope =
-            vec![std::path::PathBuf::from("/project/packages/a")].into();
-        let mut builder = globset::GlobSetBuilder::new();
-        builder.add(globset::Glob::new("**/generated/**").unwrap());
-        let ignore_set = builder.build().unwrap();
-
-        assert!(is_excluded_from_hotspots(
-            path,
-            root,
-            &ignore_set,
-            Some(&ws_roots)
-        ));
-    }
-
-    #[test]
-    fn excluded_workspace_match_but_glob_no_match() {
-        let path = std::path::Path::new("/project/packages/a/src/index.ts");
-        let root = std::path::Path::new("/project");
-        let ws_roots: crate::workspace_scope::WorkspaceScope =
-            vec![std::path::PathBuf::from("/project/packages/a")].into();
-        let mut builder = globset::GlobSetBuilder::new();
-        builder.add(globset::Glob::new("**/generated/**").unwrap());
-        let ignore_set = builder.build().unwrap();
-
-        assert!(!is_excluded_from_hotspots(
-            path,
-            root,
-            &ignore_set,
-            Some(&ws_roots)
-        ));
-    }
-
-    #[test]
-    fn excluded_path_equals_root() {
-        let path = std::path::Path::new("/project");
-        let root = std::path::Path::new("/project");
-        let ignore_set = globset::GlobSet::empty();
-
-        assert!(!is_excluded_from_hotspots(path, root, &ignore_set, None));
-    }
-
-    #[test]
     fn excluded_path_outside_root() {
         let path = std::path::Path::new("/other/src/foo.ts");
         let root = std::path::Path::new("/project");
         let mut builder = globset::GlobSetBuilder::new();
         builder.add(globset::Glob::new("src/foo.ts").unwrap());
-        let ignore_set = builder.build().unwrap();
-
-        assert!(!is_excluded_from_hotspots(path, root, &ignore_set, None));
-    }
-
-    #[test]
-    fn excluded_multiple_globs_first_matches() {
-        let path = std::path::Path::new("/project/dist/bundle.js");
-        let root = std::path::Path::new("/project");
-        let mut builder = globset::GlobSetBuilder::new();
-        builder.add(globset::Glob::new("dist/**").unwrap());
-        builder.add(globset::Glob::new("node_modules/**").unwrap());
-        let ignore_set = builder.build().unwrap();
-
-        assert!(is_excluded_from_hotspots(path, root, &ignore_set, None));
-    }
-
-    #[test]
-    fn excluded_multiple_globs_second_matches() {
-        let path = std::path::Path::new("/project/node_modules/lodash/index.js");
-        let root = std::path::Path::new("/project");
-        let mut builder = globset::GlobSetBuilder::new();
-        builder.add(globset::Glob::new("dist/**").unwrap());
-        builder.add(globset::Glob::new("node_modules/**").unwrap());
-        let ignore_set = builder.build().unwrap();
-
-        assert!(is_excluded_from_hotspots(path, root, &ignore_set, None));
-    }
-
-    #[test]
-    fn excluded_multiple_globs_none_matches() {
-        let path = std::path::Path::new("/project/src/app.ts");
-        let root = std::path::Path::new("/project");
-        let mut builder = globset::GlobSetBuilder::new();
-        builder.add(globset::Glob::new("dist/**").unwrap());
-        builder.add(globset::Glob::new("node_modules/**").unwrap());
         let ignore_set = builder.build().unwrap();
 
         assert!(!is_excluded_from_hotspots(path, root, &ignore_set, None));

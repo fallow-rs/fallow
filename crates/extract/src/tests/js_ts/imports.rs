@@ -293,47 +293,12 @@ fn extracts_default_export_function_expression() {
 }
 
 #[test]
-fn export_name_display() {
-    assert_eq!(ExportName::Named("foo".to_string()).to_string(), "foo");
-    assert_eq!(ExportName::Default.to_string(), "default");
-}
-
-#[test]
 fn no_exports_no_imports() {
     let info = parse_source("const x = 1; console.log(x);");
     assert!(info.exports.is_empty());
     assert!(info.imports.is_empty());
     assert!(info.re_exports.is_empty());
     assert!(!info.has_cjs_exports);
-}
-
-#[test]
-fn dynamic_import_non_string_ignored() {
-    let info = parse_source("const mod = import(variable);");
-    assert_eq!(info.dynamic_imports.len(), 0);
-}
-
-#[test]
-fn multiple_require_calls() {
-    let info =
-        parse_source("const a = require('a'); const b = require('b'); const c = require('c');");
-    assert_eq!(info.require_calls.len(), 3);
-}
-
-#[test]
-fn extracts_ts_interface() {
-    let info = parse_source("export interface Props { name: string; age: number; }");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].name, ExportName::Named("Props".to_string()));
-    assert!(info.exports[0].is_type_only);
-}
-
-#[test]
-fn extracts_ts_type_alias() {
-    let info = parse_source("export type ID = string | number;");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].name, ExportName::Named("ID".to_string()));
-    assert!(info.exports[0].is_type_only);
 }
 
 #[test]

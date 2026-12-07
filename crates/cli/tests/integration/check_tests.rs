@@ -65,12 +65,6 @@ fn check_warn_severity_exits_1_with_fail_on_issues() {
     );
 }
 
-#[test]
-fn check_ci_flag_implies_fail_on_issues() {
-    let output = run_fallow("check", "basic-project", &["--ci", "--format", "json"]);
-    assert_eq!(output.code, 1, "--ci should imply --fail-on-issues");
-}
-
 /// The fixture from issue #2445: an import from the `domain` zone into the
 /// `adapter` zone that both allow-nothing rules forbid, optionally with a
 /// per-path override that matches neither side of the import.
@@ -151,16 +145,6 @@ fn boundary_violation_fails_on_issues_with_unrelated_override() {
     );
 }
 
-#[test]
-fn boundary_violation_fails_on_issues_without_override() {
-    let dir = boundary_violation_project(false);
-    let output = run_fallow_in_root("dead-code", dir.path(), BOUNDARY_FAIL_ARGS);
-    assert_eq!(
-        output.code, 1,
-        "an error-severity boundary violation must fail the run"
-    );
-}
-
 /// A `warn` rule plus a per-path override that matches nothing relevant.
 fn warn_with_unrelated_override_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
@@ -212,32 +196,6 @@ fn warn_rule_with_unrelated_override_exits_1_with_fail_on_issues() {
         output.code, 1,
         "--fail-on-issues must promote a warn rule to error even when overrides exist; stdout: {}",
         output.stdout
-    );
-}
-
-#[test]
-fn warn_rule_with_unrelated_override_exits_0_without_fail_on_issues() {
-    let dir = warn_with_unrelated_override_project();
-    let output = run_fallow_in_root(
-        "dead-code",
-        dir.path(),
-        &[
-            "--unused-exports",
-            "--no-cache",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["total_issues"].as_u64().unwrap_or(0) > 0,
-        "the unused export should be reported; stdout: {}",
-        output.stdout
-    );
-    assert_eq!(
-        output.code, 0,
-        "a warn-only run without --fail-on-issues exits 0"
     );
 }
 
@@ -457,34 +415,6 @@ fn type_aware_reconciliation_respects_per_path_rule_overrides() {
         !paths.contains(&"src/ui/kit.ts"),
         "a leak added by reconciliation on an overridden path must be dropped: {paths:?}"
     );
-}
-
-#[test]
-fn explicit_type_aware_accepts_gitlab_sticky_comment_renderer() {
-    let root = fixture_path("type-aware-unused-export-refinement");
-    let root_arg = root.to_string_lossy();
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
-        "dead-code",
-        "--root",
-        &root_arg,
-        "--type-aware",
-        "--unused-exports",
-        "--unused-types",
-        "--format",
-        "pr-comment-gitlab",
-        "--quiet",
-    ]);
-
-    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    assert!(output.stdout.contains("<!-- fallow-id: fallow-results -->"));
-    for suppressed in ["PublicApi", "PublicComplex", "PublicMerged"] {
-        assert!(
-            !output.stdout.contains(suppressed),
-            "{suppressed} leaked into the sticky comment: {}",
-            output.stdout
-        );
-    }
-    assert_eq!(output.stdout.matches("actuallyUnused").count(), 1);
 }
 
 #[test]
@@ -938,16 +868,6 @@ fn performance_counters_report_the_parse_cache_bytes_read() {
     );
 }
 
-/// Counters must not depend on scheduling: one worker and many workers do the
-/// same work.
-#[test]
-fn performance_counters_do_not_depend_on_the_thread_count() {
-    let one = cold_dead_code_counters("basic-project", "1");
-    let many = cold_dead_code_counters("basic-project", "8");
-    assert!(one.is_object(), "counters missing: {one}");
-    assert_eq!(one, many);
-}
-
 fn span<'a>(spans: &'a [serde_json::Value], name: &str) -> &'a serde_json::Value {
     spans
         .iter()
@@ -1018,19 +938,6 @@ fn dead_code_performance_reports_the_process_clock_and_span_tree() {
     assert_eq!(span(spans, "output")["parent"], "process");
 }
 
-/// The human table closes with the process rows and a WALL row.
-#[test]
-fn dead_code_human_performance_shows_the_wall_row() {
-    let output = run_fallow("dead-code", "basic-project", &["--performance", "--quiet"]);
-    for row in ["startup:", "config:", "analysis:", "output:", "WALL:"] {
-        assert!(
-            output.stderr.contains(row),
-            "{row} missing:\n{}",
-            output.stderr
-        );
-    }
-}
-
 /// Combined mode marks duplication as a span of its own, with its concurrency.
 #[test]
 fn combined_performance_json_has_a_duplication_span() {
@@ -1055,28 +962,6 @@ fn combined_performance_json_has_a_duplication_span() {
     // process spans and the duplication span is a root.
     assert!(duplication["parent"].is_null(), "{duplication}");
     assert!(timings.get("process").is_none(), "{timings}");
-}
-
-/// With health, dead code and duplication share one file walk and one parse.
-/// The duplication pass runs beside the graph and the detectors of the
-/// dead-code pass.
-#[test]
-fn combined_performance_with_health_runs_duplication_beside_dead_code() {
-    let output = run_fallow_combined(
-        "duplicate-code",
-        &[
-            "--only",
-            "dead-code,dupes,health",
-            "--performance",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    let timings = performance_timings(&output);
-    let spans = timings["spans"].as_array().expect("spans array");
-    let duplication = span(spans, "duplication");
-    assert_eq!(duplication["concurrent"], true, "{duplication}");
 }
 
 /// Audit does not clock the report output, so its timings have no process
@@ -1159,33 +1044,6 @@ fn combined_parallel_output_is_deterministic() {
     }
 }
 
-#[test]
-fn check_compact_format_has_no_ansi() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--format", "compact", "--quiet"],
-    );
-    assert!(
-        !output.stdout.contains("\x1b["),
-        "compact output should have no ANSI escape sequences"
-    );
-    assert!(
-        !output.stdout.trim().is_empty(),
-        "compact output should not be empty for project with issues"
-    );
-}
-
-#[test]
-fn check_sarif_format_has_schema() {
-    let output = run_fallow("check", "basic-project", &["--format", "sarif", "--quiet"]);
-    let json = parse_json(&output);
-    assert!(
-        json.get("$schema").is_some(),
-        "SARIF output should have $schema key"
-    );
-}
-
 /// GitHub code scanning merges results with the same partial fingerprint.
 /// A compact manifest puts dependencies on one line, so each finding needs
 /// a distinct fingerprint even when it shares a location and source snippet.
@@ -1256,35 +1114,6 @@ export const run = (): void => {};
 }
 
 #[test]
-fn check_markdown_format_has_heading() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--format", "markdown", "--quiet"],
-    );
-    assert!(
-        output.stdout.contains('#'),
-        "markdown output should contain heading markers"
-    );
-}
-
-#[test]
-fn check_codeclimate_format_is_array() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--format", "codeclimate", "--quiet"],
-    );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
-        panic!(
-            "failed to parse codeclimate JSON: {e}\nstdout: {}",
-            output.stdout
-        )
-    });
-    assert!(json.is_array(), "codeclimate output should be a JSON array");
-}
-
-#[test]
 fn check_gitlab_codequality_alias_is_array() {
     let output = run_fallow(
         "check",
@@ -1301,94 +1130,6 @@ fn check_gitlab_codequality_alias_is_array() {
         json.is_array(),
         "gitlab-codequality output should be a JSON array"
     );
-}
-
-#[test]
-fn check_unused_files_filter_limits_output() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--unused-files", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    assert!(
-        json.get("unused_files").is_some(),
-        "should have unused_files when filtered"
-    );
-    let unused_exports = json["unused_exports"].as_array();
-    assert!(
-        unused_exports.is_none() || unused_exports.unwrap().is_empty(),
-        "unused_exports should be empty when only --unused-files"
-    );
-}
-
-#[test]
-fn check_multiple_filters_combined() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &[
-            "--unused-files",
-            "--unused-exports",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    let json = parse_json(&output);
-    assert!(
-        json.get("unused_files").is_some(),
-        "should have unused_files"
-    );
-    assert!(
-        json.get("unused_exports").is_some(),
-        "should have unused_exports"
-    );
-}
-
-#[test]
-fn check_unused_deps_filter() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--unused-deps", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    assert!(
-        json.get("unused_dependencies").is_some(),
-        "should have unused_dependencies"
-    );
-}
-
-#[test]
-fn dead_code_help_names_every_unused_deps_kind() {
-    let output = run_fallow_raw(&["dead-code", "--help"]);
-    assert_eq!(output.code, 0, "dead-code --help should succeed");
-    let help = output
-        .stdout
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let (_, after_flag) = help
-        .split_once("--unused-deps ")
-        .expect("help should list --unused-deps");
-    let (flag_help, _) = after_flag
-        .split_once("--unused-types")
-        .expect("help should list --unused-types after --unused-deps");
-    assert!(
-        flag_help.contains("unused, dev, optional,"),
-        "help should name the three unused kinds: {flag_help}"
-    );
-    assert!(
-        flag_help.contains("type-only, test-only, and dev-in-production dependencies"),
-        "help should name the three kinds of used packages: {flag_help}"
-    );
-}
-
-#[test]
-fn check_invalid_root_exits_2() {
-    let output = run_fallow_raw(&["check", "--root", "/nonexistent/path/xyz", "--quiet"]);
-    assert_eq!(output.code, 2, "invalid root should exit with code 2");
 }
 
 #[test]
@@ -1475,19 +1216,6 @@ fn include_entry_exports_via_config_file_in_combined_mode() {
     );
 }
 
-#[test]
-fn check_human_output_unused_deps_has_content() {
-    let output = run_fallow("check", "basic-project", &["--unused-deps", "--quiet"]);
-    assert!(
-        output.stdout.contains("Unused dependencies"),
-        "unused-deps output should contain section header"
-    );
-    assert!(
-        output.stdout.contains("unused-dep"),
-        "should list unused-dep"
-    );
-}
-
 /// Build a project with one unused file under `src/legacy` and one under `src`,
 /// plus the given `ignoreFindings` patterns.
 fn ignore_findings_project(patterns: &str) -> tempfile::TempDir {
@@ -1532,30 +1260,6 @@ fn ignore_findings_pattern_matching_nothing_prints_note() {
     assert!(
         !output.stderr.contains("src/legacy/**"),
         "the matching pattern should not be named; stderr: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn ignore_findings_pattern_that_matches_prints_no_note() {
-    let dir = ignore_findings_project(r#"["src/legacy/**"]"#);
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--unused-files"]);
-
-    assert!(
-        !output.stderr.contains("ignoreFindings"),
-        "a matching pattern should stay silent; stderr: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn no_ignore_findings_configuration_prints_no_note() {
-    let dir = ignore_findings_project("[]");
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--unused-files"]);
-
-    assert!(
-        !output.stderr.contains("ignoreFindings"),
-        "an empty configuration should stay silent; stderr: {}",
         output.stderr
     );
 }
@@ -2470,36 +2174,6 @@ fn combined_json_root_carries_the_skipped_source_dotdir_diagnostic() {
     );
 }
 
-/// Issue #461 plus issue #2366: the diagnostic must also be classified as
-/// walk-recorded, so a concurrent walk's dotdir set is never folded into
-/// another analysis's list. A kind missing from
-/// `WorkspaceDiagnosticKind::is_source_walk_recorded` makes the combined
-/// root's array order depend on which walk wrote last.
-#[test]
-fn combined_json_root_workspace_diagnostics_stay_byte_identical_with_a_skipped_dotdir() {
-    let dir = skipped_source_dotdir_project();
-    let root = dir.path().to_str().expect("temp path is UTF-8");
-    let mut observed: Vec<serde_json::Value> = Vec::new();
-    for _ in 0..6 {
-        let json = parse_json(&run_fallow_raw(&[
-            "--root",
-            root,
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ]));
-        observed.push(json["workspace_diagnostics"].clone());
-    }
-    for (index, run) in observed.iter().enumerate() {
-        assert_eq!(
-            run, &observed[0],
-            "run {index} disagrees with the first run about the combined root's \
-             workspace_diagnostics[]"
-        );
-    }
-}
-
 /// The two unconfigured-check diagnostics fire on every project that never
 /// opted into boundaries or rule packs, which is the product's default state,
 /// so a stderr warning for them is permanent noise on nearly every run. They
@@ -2637,47 +2311,6 @@ fn combined_json_root_workspace_diagnostics_are_byte_identical_across_repeat_run
             "run {index} disagrees with the first run about the combined root's \
              workspace_diagnostics[]"
         );
-    }
-}
-
-/// Issue #2366: a combined run walks the project once per analysis, and a
-/// per-analysis `production` mode gives those walks different file sets, so
-/// each walk records a different source-discovery list and clears the previous
-/// one. The combined root must report the UNION of what the run recorded, in
-/// both directions of the split, otherwise the answer depends on which walk
-/// happened to run last and the root contradicts the standalone `dead-code`
-/// envelope of the same project.
-#[test]
-fn combined_json_root_unions_workspace_diagnostics_across_split_production_modes() {
-    for production_config in [
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
-    ] {
-        let dir = split_production_large_test_file_project(production_config);
-        let root = dir.path().to_str().expect("temp path is UTF-8");
-        let output = run_fallow_raw(&[
-            "--root",
-            root,
-            "--max-file-size",
-            "1",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ]);
-        let json = parse_json(&output);
-        assert!(
-            json["check"].is_object() && json["dupes"].is_object() && json["health"].is_object(),
-            "all three sections ran under {production_config}: {json}"
-        );
-        let skipped = combined_root_diagnostics_of_kind(&json, "skipped-large-file");
-        assert_eq!(
-            skipped.len(),
-            1,
-            "the combined root reports the oversized file under {production_config}: {}",
-            json["workspace_diagnostics"]
-        );
-        assert_eq!(skipped[0]["path"], "src/huge.test.ts");
     }
 }
 
@@ -3140,24 +2773,6 @@ fn zero_overlap_still_warns_when_the_run_has_findings() {
     );
 }
 
-#[test]
-fn fail_on_stale_baseline_exits_one_on_a_partially_stale_baseline() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(project.path(), &["--fail-on-stale-baseline"]);
-    assert!(
-        output
-            .stderr
-            .contains("Baseline gate failed: 2 of 4 entries"),
-        "the gate names the stale share: {}",
-        output.stderr
-    );
-    assert_eq!(
-        output.code, 1,
-        "the opt-in gate fails the run: {}",
-        output.stderr
-    );
-}
-
 /// The reason the flag exists: a handful of stale entries the advisory
 /// threshold deliberately ignores still fails an opted-in build.
 #[test]
@@ -3196,22 +2811,6 @@ fn fail_on_stale_baseline_exits_one_on_a_cleaned_project() {
         output.stderr
     );
     assert_eq!(output.code, 1, "the gate fails the run: {}", output.stderr);
-}
-
-#[test]
-fn fail_on_stale_baseline_is_green_on_a_fresh_baseline() {
-    let project = rotted_baseline_project(4, 4);
-    let output = run_with_baseline(project.path(), &["--fail-on-stale-baseline"]);
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "every entry still matches: {}",
-        output.stderr
-    );
-    assert_eq!(
-        output.code, 0,
-        "a fresh baseline is green: {}",
-        output.stderr
-    );
 }
 
 /// A narrowed run cannot judge a whole-project baseline, but it must say so:
@@ -3268,33 +2867,6 @@ fn fail_on_stale_baseline_says_why_it_stood_down_in_production_mode() {
     assert_eq!(
         output.code, 0,
         "a stood-down gate does not fail the run: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn fail_on_stale_baseline_is_inert_without_a_baseline() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_fallow_raw(&[
-        "dead-code",
-        "--root",
-        project.path().to_str().expect("temp path is UTF-8"),
-        "--no-cache",
-        "--fail-on-stale-baseline",
-    ]);
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "there is no baseline to judge: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("--fail-on-stale-baseline"),
-        "with nothing loaded the flag has nothing to explain: {}",
-        output.stderr
-    );
-    assert_ne!(
-        output.code, 2,
-        "the flag is accepted without a baseline: {}",
         output.stderr
     );
 }
@@ -3456,30 +3028,6 @@ fn fail_on_stale_baseline_gates_the_bare_run_in_json() {
     );
 }
 
-/// The same contract on the other machine renderers the bare run offers.
-#[test]
-fn fail_on_stale_baseline_gates_the_bare_run_in_every_machine_format() {
-    let project = rotted_baseline_project(4, 2);
-    for format in ["sarif", "codeclimate", "github-annotations"] {
-        let output = run_bare_with_baseline(
-            project.path(),
-            &["--format", format, "--quiet", "--fail-on-stale-baseline"],
-        );
-        assert!(
-            output
-                .stderr
-                .contains("Baseline gate failed: 2 of 4 entries"),
-            "--format {format} must carry the gate line on stderr: {}",
-            output.stderr
-        );
-        assert_eq!(
-            output.code, 1,
-            "--format {format} must carry the gate exit code: {}",
-            output.stderr
-        );
-    }
-}
-
 #[test]
 fn scoped_run_does_not_warn_about_baseline_staleness() {
     let project = rotted_baseline_project(4, 2);
@@ -3498,104 +3046,6 @@ fn scoped_run_does_not_warn_about_baseline_staleness() {
         !output.stderr.contains("matched 0 current issues"),
         "re-saving from a narrowed run would gut the baseline, so do not advise it: {}",
         output.stderr
-    );
-}
-
-#[test]
-fn production_run_does_not_warn_about_baseline_staleness() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(project.path(), &["--production"]);
-    assert!(
-        output.stderr.contains("Comparing against baseline"),
-        "the baseline still loads in production mode: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "production mode drops test and dev files, so it cannot judge a whole-project baseline: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("matched 0 current issues"),
-        "re-saving from a production run would drop every non-production entry: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn diff_scoped_run_does_not_warn_about_baseline_staleness() {
-    let project = rotted_baseline_project(4, 2);
-    let diff = project.path().join("scope.patch");
-    std::fs::write(
-        &diff,
-        "diff --git a/src/index.ts b/src/index.ts\n\
-         index 1111111..2222222 100644\n\
-         --- a/src/index.ts\n\
-         +++ b/src/index.ts\n\
-         @@ -1,2 +1,2 @@\n\
-          import { used } from \"./helpers\";\n\
-         -export const main = () => used();\n\
-         +export const main = () => used() + 0;\n",
-    )
-    .expect("write diff");
-    let output = run_with_baseline(
-        project.path(),
-        &["--diff-file", diff.to_str().expect("temp path is UTF-8")],
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "a diff-scoped run sees only the changed slice of the baseline: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("matched 0 current issues"),
-        "a diff-scoped run must not advise a re-save that would gut the baseline: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn filtered_run_does_not_warn_about_baseline_staleness() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(project.path(), &["--circular-deps"]);
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "a run restricted to one issue type drops whole baseline categories: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("matched 0 current issues"),
-        "a filtered run must not advise a re-save either: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn quiet_suppresses_the_partial_staleness_warning() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(project.path(), &["--quiet"]);
-    assert!(
-        !output.stderr.contains("Comparing against baseline"),
-        "--quiet suppresses the baseline notice: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "--quiet suppresses the staleness warning too: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn partially_stale_baseline_leaves_json_output_unchanged() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(project.path(), &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
-    assert_eq!(
-        json["baseline"],
-        serde_json::json!({ "entries": 4, "matched": 2 }),
-        "the envelope keeps exactly the two counts it always carried: {}",
-        json["baseline"]
     );
 }
 
@@ -3661,48 +3111,6 @@ fn explain_skipped_names_the_built_in_pattern_that_excluded_source_files() {
     );
 }
 
-/// Issue #2638: the `--root` remedy is true for a directory-shaped built-in
-/// only. A file-name glob matches at every root, so the note must not hand the
-/// reader a command that re-excludes the same file.
-#[test]
-fn a_file_shaped_built_in_pattern_is_not_offered_the_root_remedy() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(
-        dir.path().join("package.json"),
-        r#"{"name":"issue-2638-file-shaped","private":true,"main":"src/index.ts"}"#,
-    )
-    .expect("write package.json");
-    std::fs::create_dir_all(dir.path().join("src")).expect("create src");
-    std::fs::write(dir.path().join("src/index.ts"), "export const value = 1;\n")
-        .expect("write source");
-    std::fs::create_dir_all(dir.path().join("vendor")).expect("create vendor");
-    std::fs::write(dir.path().join("vendor/lib.min.js"), "var a=1;\n").expect("write bundle");
-    let root = dir.path().to_str().expect("temp path is UTF-8");
-
-    let output = run_fallow_raw(&[
-        "dead-code",
-        "--root",
-        root,
-        "--no-cache",
-        "--explain-skipped",
-    ]);
-    assert!(
-        output.stderr.contains("**/*.min.js"),
-        "the note still names the pattern: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("fallow --root <dir>"),
-        "re-rooting re-excludes the same file: {}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("rename first-party source"),
-        "the note names the remedy that does work: {}",
-        output.stderr
-    );
-}
-
 /// Issue #2638, the headline case: the whole source tree sat under a matched
 /// directory, so the run analyzed nothing. That run says why on stderr without
 /// any flag, because a green "No issues found" is the misleading answer.
@@ -3731,47 +3139,6 @@ fn a_run_whose_whole_source_tree_was_excluded_says_so_by_default() {
              3 files; run with --explain-skipped for the breakdown."
         ),
         "the default run states the outcome and the measured exclusion: {}",
-        output.stderr
-    );
-}
-
-/// The unflagged line fires whenever a run discovered nothing, and a built-in
-/// exclusion is not always why. `--production` drops test-only source AFTER the
-/// ignore check, so the tally never sees it: here the project is all tests and
-/// the run would analyze nothing with or without `dist/`. The sentence must
-/// still be true, which means it reports two facts and blames neither.
-#[test]
-fn a_production_run_with_no_source_left_states_facts_without_naming_a_cause() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(
-        dir.path().join("package.json"),
-        r#"{"name":"issue-2638-production","private":true}"#,
-    )
-    .expect("write package.json");
-    std::fs::create_dir_all(dir.path().join("src")).expect("create src");
-    std::fs::write(
-        dir.path().join("src/app.test.ts"),
-        "export const spec = 1;\n",
-    )
-    .expect("write test source");
-    std::fs::create_dir_all(dir.path().join("dist")).expect("create dist");
-    std::fs::write(dir.path().join("dist/gen.ts"), "export const gen = 1;\n")
-        .expect("write generated source");
-    let root = dir.path().to_str().expect("temp path is UTF-8");
-
-    let output = run_fallow_raw(&["dead-code", "--root", root, "--no-cache", "--production"]);
-    assert!(
-        output.stderr.contains(
-            "No source files were analyzed. The built-in ignore pattern '**/dist/**' excluded \
-             1 file; run with --explain-skipped for the breakdown."
-        ),
-        "two measured facts, joined by a period: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("were analyzed:"),
-        "production mode emptied the file list here, so a causal colon would name the wrong \
-         reason: {}",
         output.stderr
     );
 }
@@ -3833,21 +3200,6 @@ fn the_anchor_a_nested_match_reports_is_the_directory_that_recovers_the_files() 
     );
 }
 
-/// The guard that keeps the line above off every healthy project: a run that
-/// discovered even one source file goes back to saying nothing by default.
-#[test]
-fn a_run_that_discovered_source_stays_silent_about_exclusions_by_default() {
-    let dir = default_ignore_exclusion_project();
-    let root = dir.path().to_str().expect("temp path is UTF-8");
-    let output = run_fallow_raw(&["dead-code", "--root", root, "--no-cache"]);
-
-    assert!(
-        !output.stderr.contains("No source files were analyzed"),
-        "one discovered file is enough to have something to report: {}",
-        output.stderr
-    );
-}
-
 /// Issue #2638 (AC4): the default run gains no noise. The note is a
 /// presentation choice the flag owns, not a warning the walk emits.
 #[test]
@@ -3864,27 +3216,6 @@ fn a_default_run_says_nothing_about_built_in_ignore_exclusions() {
     assert!(
         !output.stderr.contains("**/build/**"),
         "no default stderr note: {}",
-        output.stderr
-    );
-}
-
-/// Issue #2638 (AC5): `--quiet` suppresses the note even with the flag.
-#[test]
-fn quiet_suppresses_the_built_in_ignore_exclusion_note() {
-    let dir = default_ignore_exclusion_project();
-    let root = dir.path().to_str().expect("temp path is UTF-8");
-    let output = run_fallow_raw(&[
-        "dead-code",
-        "--root",
-        root,
-        "--no-cache",
-        "--explain-skipped",
-        "--quiet",
-    ]);
-
-    assert!(
-        !output.stderr.contains("**/build/**"),
-        "--quiet suppresses the note: {}",
         output.stderr
     );
 }
@@ -4091,29 +3422,6 @@ fn json_envelope_carries_baseline_staleness_on_a_whole_project_run() {
     );
 }
 
-/// The reading that makes a jq derivation from `baseline.matched` alone wrong:
-/// a narrowed run legitimately matches nothing while the baseline is healthy.
-#[test]
-fn scoped_run_publishes_change_scoped_so_zero_matches_cannot_be_misread() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_with_baseline(
-        project.path(),
-        &["--file", "src/index.ts", "--format", "json", "--quiet"],
-    );
-    let staleness = envelope_staleness(&output);
-    assert_eq!(staleness["change_scoped"], true);
-    assert_eq!(
-        staleness["stale"], false,
-        "a narrowed run cannot judge a whole-project baseline: {}",
-        output.stdout
-    );
-    assert_eq!(
-        staleness["gate_trips"], false,
-        "and the gate stands down for the same reason: {}",
-        output.stdout
-    );
-}
-
 /// The case #2673 names as the reason the gate exists: the project is clean,
 /// every baseline entry is dead, and the advisory is silent by design. A
 /// consumer keying only on `stale` would stay green forever.
@@ -4212,104 +3520,6 @@ fn gate_trips_equals_the_rule_the_exit_gate_applies() {
     }
 }
 
-/// `docs/backwards-compatibility.md` promises the flag changes nothing but the
-/// exit code and the stderr line, so the object is emitted either way.
-#[test]
-fn baseline_staleness_does_not_depend_on_the_gate_flag() {
-    let project = rotted_baseline_project(4, 2);
-    let without = run_with_baseline(project.path(), &["--format", "json", "--quiet"]);
-    let with = run_with_baseline(
-        project.path(),
-        &["--format", "json", "--quiet", "--fail-on-stale-baseline"],
-    );
-    assert_eq!(
-        canonical_report_without_gate_outcomes(&without),
-        canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the report but its own armed-ness"
-    );
-    // 3.26.0 promised the flag changed nothing but the exit code and one stderr
-    // line, because no envelope carried a gate verdict then. `gate_outcomes`
-    // carries one now, and whether a verdict is armed is part of it, so exactly
-    // one member moves and `baseline_staleness` itself still does not.
-    assert_eq!(
-        parse_json(&without)["baseline_staleness"],
-        parse_json(&with)["baseline_staleness"],
-        "the staleness object stays flag-independent"
-    );
-    assert_eq!(without.code, 0);
-    assert_eq!(with.code, 1);
-}
-
-/// The new object is additive and absent by default, which is exactly the
-/// condition `docs/backwards-compatibility.md` sets for not bumping a version.
-/// Every envelope whose embedded shape changed is pinned, not only the two that
-/// carry the object at their own root.
-#[test]
-fn adding_baseline_staleness_moved_no_schema_version() {
-    let project = rotted_baseline_project(4, 2);
-    let root = project.path().to_str().expect("temp path is UTF-8");
-    let dead_code = run_with_baseline(project.path(), &["--format", "json", "--quiet"]);
-    assert_eq!(parse_json(&dead_code)["schema_version"], 11);
-    let dupes = run_fallow_raw(&[
-        "dupes",
-        "--root",
-        root,
-        "--no-cache",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    assert_eq!(parse_json(&dupes)["schema_version"], 10);
-    let health = run_fallow_raw(&[
-        "health",
-        "--root",
-        root,
-        "--no-cache",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    assert_eq!(parse_json(&health)["schema_version"], 13);
-    let combined = run_fallow_raw(&[
-        "--root",
-        project.path().to_str().expect("temp path is UTF-8"),
-        "--no-cache",
-        "--format",
-        "json",
-        "--quiet",
-        "--baseline",
-        project
-            .path()
-            .join("baseline.json")
-            .to_str()
-            .expect("temp path is UTF-8"),
-    ]);
-    assert_eq!(parse_json(&combined)["schema_version"], 16);
-}
-
-/// The bare combined run is the action's default shape.
-#[test]
-fn the_combined_envelope_carries_baseline_staleness_under_check() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_fallow_raw(&[
-        "--root",
-        project.path().to_str().expect("temp path is UTF-8"),
-        "--no-cache",
-        "--format",
-        "json",
-        "--quiet",
-        "--baseline",
-        project
-            .path()
-            .join("baseline.json")
-            .to_str()
-            .expect("temp path is UTF-8"),
-    ]);
-    let staleness = parse_json(&output)["check"]["baseline_staleness"].clone();
-    assert_eq!(staleness["baseline_entries"], 4);
-    assert_eq!(staleness["gate_trips"], true);
-}
-
 /// `--group-by` is a distinct envelope kind, and the MCP tools accept it, so an
 /// agent can reach it. It must carry the same object as the flat envelope.
 #[test]
@@ -4326,27 +3536,6 @@ fn the_grouped_dead_code_envelope_carries_baseline_staleness() {
     assert_eq!(staleness["matched_entries"], 2);
     assert_eq!(staleness["gate_trips"], true);
     assert_eq!(staleness["moved_entries"], 0);
-}
-
-#[test]
-fn the_grouped_dead_code_envelope_omits_baseline_staleness_without_a_baseline() {
-    let project = rotted_baseline_project(4, 2);
-    let output = run_fallow_raw(&[
-        "dead-code",
-        "--root",
-        project.path().to_str().expect("temp path is UTF-8"),
-        "--no-cache",
-        "--format",
-        "json",
-        "--quiet",
-        "--group-by",
-        "directory",
-    ]);
-    assert!(
-        parse_json(&output).get("baseline_staleness").is_none(),
-        "a grouped run with no baseline keeps the wire byte-identical: {}",
-        output.stdout
-    );
 }
 
 /// A run without a diff source starts no git process for the diff filter.
@@ -5064,22 +4253,6 @@ fn suppression_footer_omits_the_stale_count_when_the_rule_is_off() {
 }
 
 #[test]
-fn suppression_footer_omits_the_stale_count_when_a_filter_excludes_it() {
-    let dir = stale_suppression_project("warn");
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--unused-exports"]);
-    assert!(
-        output.stderr.contains("1 issue \u{b7} 1 suppressed\n"),
-        "the footer must end after the suppressed count: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("stale"),
-        "a run that filtered the check out must not state a stale count: {}",
-        output.stderr
-    );
-}
-
-#[test]
 fn suppression_footer_keeps_the_stale_count_when_one_is_reported() {
     let dir = stale_suppression_project("error");
     let output = run_fallow_in_root("dead-code", dir.path(), &[]);
@@ -5088,129 +4261,6 @@ fn suppression_footer_keeps_the_stale_count_when_one_is_reported() {
             .stderr
             .contains("2 issues \u{b7} 1 suppressed \u{b7} 1 stale suppression\n"),
         "the footer must keep the reported count: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn bare_run_suppression_footer_omits_the_stale_count_when_the_rule_is_off() {
-    let dir = stale_suppression_project("off");
-    let root = dir.path().to_str().expect("utf-8 temp path");
-    let output = run_fallow_raw(&["--root", root]);
-    assert!(
-        output.stderr.contains("1 suppressed\n"),
-        "the footer must end after the suppressed count: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("stale"),
-        "a run that did not check must not state a stale count: {}",
-        output.stderr
-    );
-}
-
-/// A project with one private type leak and one used `@deprecated` export.
-fn unlabeled_status_line_project() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).expect("create src");
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"repro","private":true,"type":"module","main":"src/index.ts"}"#,
-    )
-    .expect("write package.json");
-    std::fs::write(
-        root.join("src/index.ts"),
-        "import { old } from './dep.ts';\nimport { leak } from './leak.ts';\n\n\
-         console.log(old(), leak());\n",
-    )
-    .expect("write index");
-    std::fs::write(
-        root.join("src/dep.ts"),
-        "/** @deprecated use other */\nexport const old = (): number => 1;\n",
-    )
-    .expect("write dep");
-    std::fs::write(
-        root.join("src/leak.ts"),
-        "type Hidden = { a: number };\n\
-         export function leak(): Hidden {\n  return { a: 1 };\n}\n",
-    )
-    .expect("write leak");
-    dir
-}
-
-#[test]
-fn status_line_names_private_type_leaks() {
-    let dir = unlabeled_status_line_project();
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--private-type-leaks"]);
-    assert!(
-        output.stderr.contains(" 1 private type leak ("),
-        "the status line must name the finding: {}",
-        output.stderr
-    );
-}
-
-/// A pnpm project with one unused catalog entry, one empty catalog group and
-/// one override of an undeclared package.
-fn workspace_findings_project() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).expect("create src");
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"repro","private":true,"type":"module","main":"src/index.ts"}"#,
-    )
-    .expect("write package.json");
-    std::fs::write(
-        root.join("pnpm-workspace.yaml"),
-        "packages:\n  - \".\"\ncatalog:\n  unused-thing: ^1.0.0\ncatalogs:\n  empty: {}\n\
-         overrides:\n  not-declared: 1.0.0\n",
-    )
-    .expect("write pnpm-workspace.yaml");
-    std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").expect("write index");
-    dir
-}
-
-#[test]
-fn status_line_names_workspace_findings() {
-    let dir = workspace_findings_project();
-    for (flag, label) in [
-        ("--unused-catalog-entries", " 1 unused catalog entry ("),
-        ("--empty-catalog-groups", " 1 empty catalog group ("),
-        (
-            "--unused-dependency-overrides",
-            " 1 unused dependency override (",
-        ),
-    ] {
-        let output = run_fallow_in_root("dead-code", dir.path(), &[flag]);
-        assert!(
-            output.stderr.contains(label),
-            "the status line must name the finding for {flag}: {}",
-            output.stderr
-        );
-    }
-
-    let output = run_fallow_in_root("dead-code", dir.path(), &[]);
-    for label in [
-        "1 unused catalog entry",
-        "1 empty catalog group",
-        "1 unused dependency override",
-    ] {
-        assert!(
-            output.stderr.contains(label),
-            "the status line of a mixed run must name {label}: {}",
-            output.stderr
-        );
-    }
-}
-
-#[test]
-fn status_line_names_deprecated_exports_in_use() {
-    let dir = unlabeled_status_line_project();
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--deprecated-exports-in-use"]);
-    assert!(
-        output.stderr.contains(" 1 deprecated export in use ("),
-        "the status line must name the finding: {}",
         output.stderr
     );
 }

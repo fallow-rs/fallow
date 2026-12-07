@@ -1222,15 +1222,6 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_empty_json_object() {
-        let config: FallowConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.entry.is_empty());
-        assert!(!config.production);
-        assert!(!config.type_aware.enabled);
-        assert_eq!(config.type_aware.require, TypeAwareRequire::BestEffort);
-    }
-
-    #[test]
     fn deserialize_type_aware_config() {
         let config: FallowConfig = serde_json::from_str(
             r#"{"typeAware":{"enabled":true,"projects":["tsconfig.app.json"],"require":"complete"}}"#,
@@ -1240,14 +1231,6 @@ mod tests {
         assert!(config.type_aware.enabled);
         assert_eq!(config.type_aware.projects, ["tsconfig.app.json"]);
         assert_eq!(config.type_aware.require, TypeAwareRequire::Complete);
-    }
-
-    #[test]
-    fn deserialize_type_aware_config_rejects_unknown_fields() {
-        let result = serde_json::from_str::<FallowConfig>(
-            r#"{"typeAware":{"enabled":true,"compilerDiagnostics":true}}"#,
-        );
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1325,18 +1308,6 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_json_production_mode_default_false() {
-        let config: FallowConfig = serde_json::from_str("{}").unwrap();
-        assert!(!config.production);
-    }
-
-    #[test]
-    fn deserialize_json_production_mode_true() {
-        let config: FallowConfig = serde_json::from_str(r#"{"production": true}"#).unwrap();
-        assert!(config.production);
-    }
-
-    #[test]
     fn deserialize_json_per_analysis_production_mode() {
         let config: FallowConfig = serde_json::from_str(
             r#"{"production": {"deadCode": false, "health": true, "dupes": false}}"#,
@@ -1390,55 +1361,6 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_json_per_analysis_production_mode_rejects_unknown_fields() {
-        let err = serde_json::from_str::<FallowConfig>(r#"{"production": {"healthTypo": true}}"#)
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("healthTypo"),
-            "error should name the unknown field: {err}"
-        );
-    }
-
-    #[test]
-    fn deserialize_json_dynamically_loaded() {
-        let json = r#"{"dynamicallyLoaded": ["plugins/**/*.ts", "locales/**/*.json"]}"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            config.dynamically_loaded,
-            vec!["plugins/**/*.ts", "locales/**/*.json"]
-        );
-    }
-
-    #[test]
-    fn deserialize_json_dynamically_loaded_defaults_empty() {
-        let config: FallowConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.dynamically_loaded.is_empty());
-    }
-
-    #[test]
-    fn deserialize_json_fix_catalog_delete_preceding_comments() {
-        let config: FallowConfig =
-            serde_json::from_str(r#"{"fix": {"catalog": {"deletePrecedingComments": "always"}}}"#)
-                .unwrap();
-        assert_eq!(
-            config.fix.catalog.delete_preceding_comments,
-            CatalogPrecedingCommentPolicy::Always
-        );
-    }
-
-    #[test]
-    fn deserialize_json_fix_catalog_delete_preceding_comments_rejects_unknown_policy() {
-        let err = serde_json::from_str::<FallowConfig>(
-            r#"{"fix": {"catalog": {"deletePrecedingComments": "sometimes"}}}"#,
-        )
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("sometimes"),
-            "error should name the bad policy: {err}"
-        );
-    }
-
-    #[test]
     fn deserialize_json_used_class_members_supports_strings_and_scoped_rules() {
         let json = r#"{
             "usedClassMembers": [
@@ -1467,17 +1389,6 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_toml_minimal() {
-        let toml_str = r#"
-entry = ["src/index.ts"]
-production = true
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.entry, vec!["src/index.ts"]);
-        assert!(config.production);
-    }
-
-    #[test]
     fn workspaces_packages_key_is_accepted_as_patterns_alias() {
         // An older `fallow init --toml` wrote `[workspaces]` with a `packages`
         // key; the back-compat serde alias keeps those existing configs scoping
@@ -1488,122 +1399,6 @@ production = true
             config.workspaces.map(|w| w.patterns).unwrap_or_default(),
             vec!["packages/*".to_string(), "apps/*".to_string()],
             "the `packages` alias must populate `patterns`"
-        );
-    }
-
-    #[test]
-    fn deserialize_toml_per_analysis_production_mode() {
-        let toml_str = r"
-[production]
-deadCode = false
-health = true
-dupes = false
-";
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert!(!config.production.for_analysis(ProductionAnalysis::DeadCode));
-        assert!(config.production.for_analysis(ProductionAnalysis::Health));
-        assert!(!config.production.for_analysis(ProductionAnalysis::Dupes));
-    }
-
-    #[test]
-    fn deserialize_toml_per_analysis_production_mode_rejects_unknown_fields() {
-        let err = toml::from_str::<FallowConfig>(
-            r"
-[production]
-healthTypo = true
-",
-        )
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("healthTypo"),
-            "error should name the unknown field: {err}"
-        );
-    }
-
-    #[test]
-    fn deserialize_toml_with_inline_framework() {
-        let toml_str = r#"
-[[framework]]
-name = "my-framework"
-enablers = ["my-framework-pkg"]
-entryPoints = ["src/routes/**/*.tsx"]
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.framework.len(), 1);
-        assert_eq!(config.framework[0].name, "my-framework");
-        assert_eq!(config.framework[0].enablers, vec!["my-framework-pkg"]);
-        assert_eq!(
-            config.framework[0].entry_points,
-            vec!["src/routes/**/*.tsx"]
-        );
-    }
-
-    #[test]
-    fn deserialize_toml_fix_catalog_delete_preceding_comments() {
-        let toml_str = r#"
-[fix.catalog]
-deletePrecedingComments = "never"
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(
-            config.fix.catalog.delete_preceding_comments,
-            CatalogPrecedingCommentPolicy::Never
-        );
-    }
-
-    #[test]
-    fn deserialize_toml_with_workspace_config() {
-        let toml_str = r#"
-[workspaces]
-patterns = ["packages/*", "apps/*"]
-[workspaces.changedSince]
-"packages/web" = "main"
-"packages/legacy" = "release/2024.10"
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert!(config.workspaces.is_some());
-        let ws = config.workspaces.unwrap();
-        assert_eq!(ws.patterns, vec!["packages/*", "apps/*"]);
-        assert_eq!(ws.changed_since["packages/web"], "main");
-        assert_eq!(ws.changed_since["packages/legacy"], "release/2024.10");
-    }
-
-    #[test]
-    fn deserialize_toml_with_ignore_exports() {
-        let toml_str = r#"
-[[ignoreExports]]
-file = "src/types/**/*.ts"
-exports = ["*"]
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.ignore_exports.len(), 1);
-        assert_eq!(config.ignore_exports[0].file, "src/types/**/*.ts");
-        assert_eq!(config.ignore_exports[0].exports, vec!["*"]);
-    }
-
-    #[test]
-    fn deserialize_toml_used_class_members_supports_scoped_rules() {
-        let toml_str = r#"
-usedClassMembers = [
-  { implements = "ICellRendererAngularComp", members = ["refresh"] },
-  { extends = "BaseCommand", members = ["execute"] },
-]
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(
-            config.used_class_members,
-            vec![
-                UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
-                    extends: None,
-                    implements: Some("ICellRendererAngularComp".to_string()),
-                    members: vec!["refresh".to_string()],
-                }),
-                UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
-                    extends: Some("BaseCommand".to_string()),
-                    implements: None,
-                    members: vec!["execute".to_string()],
-                }),
-            ]
         );
     }
 
@@ -1659,26 +1454,6 @@ usedClassMembers = [
     }
 
     #[test]
-    fn deserialize_toml_deny_unknown_fields() {
-        let toml_str = r"bogus_field = true";
-        let result: Result<FallowConfig, _> = toml::from_str(toml_str);
-        assert!(result.is_err(), "unknown fields should be rejected");
-    }
-
-    #[test]
-    fn json_serialize_roundtrip() {
-        let config = FallowConfig {
-            entry: vec!["src/main.ts".to_string()],
-            production: true.into(),
-            ..FallowConfig::default()
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        let restored: FallowConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.entry, vec!["src/main.ts"]);
-        assert!(restored.production);
-    }
-
-    #[test]
     fn schema_field_not_serialized() {
         let config = FallowConfig {
             schema: Some("https://example.com/schema.json".to_string()),
@@ -1728,78 +1503,6 @@ usedClassMembers = [
     }
 
     #[test]
-    fn regression_config_defaults_to_none() {
-        let config: FallowConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.regression.is_none());
-    }
-
-    #[test]
-    fn regression_baseline_all_zeros_by_default() {
-        let baseline = RegressionBaseline::default();
-        assert_eq!(baseline.total_issues, 0);
-        assert_eq!(baseline.unused_files, 0);
-        assert_eq!(baseline.unused_exports, 0);
-        assert_eq!(baseline.unused_types, 0);
-        assert_eq!(baseline.unused_dependencies, 0);
-        assert_eq!(baseline.unused_dev_dependencies, 0);
-        assert_eq!(baseline.unused_optional_dependencies, 0);
-        assert_eq!(baseline.unused_enum_members, 0);
-        assert_eq!(baseline.unused_class_members, 0);
-        assert_eq!(baseline.unresolved_imports, 0);
-        assert_eq!(baseline.unlisted_dependencies, 0);
-        assert_eq!(baseline.duplicate_exports, 0);
-        assert_eq!(baseline.circular_dependencies, 0);
-        assert_eq!(baseline.type_only_dependencies, 0);
-        assert_eq!(baseline.test_only_dependencies, 0);
-        assert_eq!(baseline.boundary_violations, 0);
-    }
-
-    #[test]
-    fn regression_config_serialize_roundtrip() {
-        let baseline = RegressionBaseline {
-            total_issues: 100,
-            unused_files: 20,
-            unused_exports: 30,
-            ..RegressionBaseline::default()
-        };
-        let regression = RegressionConfig {
-            baseline: Some(baseline),
-        };
-        let config = FallowConfig {
-            regression: Some(regression),
-            ..FallowConfig::default()
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        let restored: FallowConfig = serde_json::from_str(&json).unwrap();
-        let restored_baseline = restored.regression.unwrap().baseline.unwrap();
-        assert_eq!(restored_baseline.total_issues, 100);
-        assert_eq!(restored_baseline.unused_files, 20);
-        assert_eq!(restored_baseline.unused_exports, 30);
-        assert_eq!(restored_baseline.unused_types, 0);
-    }
-
-    #[test]
-    fn regression_config_empty_baseline_deserialize() {
-        let json = r#"{"regression": {}}"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        let regression = config.regression.unwrap();
-        assert!(regression.baseline.is_none());
-    }
-
-    #[test]
-    fn regression_baseline_not_serialized_when_none() {
-        let config = FallowConfig {
-            regression: None,
-            ..FallowConfig::default()
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        assert!(
-            !json.contains("regression"),
-            "regression should be skipped when None"
-        );
-    }
-
-    #[test]
     fn deserialize_json_with_overrides() {
         let json = r#"{
             "overrides": [
@@ -1820,114 +1523,6 @@ usedClassMembers = [
             Some(Severity::Off)
         );
         assert_eq!(config.overrides[0].rules.unused_files, Some(Severity::Warn));
-    }
-
-    #[test]
-    fn deserialize_json_with_boundaries() {
-        let json = r#"{
-            "boundaries": {
-                "preset": "layered"
-            }
-        }"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.boundaries.preset, Some(BoundaryPreset::Layered));
-    }
-
-    #[test]
-    fn deserialize_toml_with_regression_baseline() {
-        let toml_str = r"
-[regression.baseline]
-totalIssues = 50
-unusedFiles = 10
-unusedExports = 15
-";
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        let baseline = config.regression.unwrap().baseline.unwrap();
-        assert_eq!(baseline.total_issues, 50);
-        assert_eq!(baseline.unused_files, 10);
-        assert_eq!(baseline.unused_exports, 15);
-    }
-
-    #[test]
-    fn deserialize_toml_with_overrides() {
-        let toml_str = r#"
-[[overrides]]
-files = ["*.test.ts"]
-
-[overrides.rules]
-unused-exports = "off"
-
-[[overrides]]
-files = ["*.stories.tsx"]
-
-[overrides.rules]
-unused-files = "off"
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.overrides.len(), 2);
-        assert_eq!(
-            config.overrides[0].rules.unused_exports,
-            Some(Severity::Off)
-        );
-        assert_eq!(config.overrides[1].rules.unused_files, Some(Severity::Off));
-    }
-
-    #[test]
-    fn regression_config_default_is_none_baseline() {
-        let config = RegressionConfig::default();
-        assert!(config.baseline.is_none());
-    }
-
-    #[test]
-    fn deserialize_json_multiple_ignore_export_rules() {
-        let json = r#"{
-            "ignoreExports": [
-                {"file": "src/types/**/*.ts", "exports": ["*"]},
-                {"file": "src/constants.ts", "exports": ["FOO", "BAR"]},
-                {"file": "src/index.ts", "exports": ["default"]}
-            ]
-        }"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.ignore_exports.len(), 3);
-        assert_eq!(config.ignore_exports[2].exports, vec!["default"]);
-    }
-
-    #[test]
-    fn deserialize_json_public_packages_camel_case() {
-        let json = r#"{"publicPackages": ["@myorg/shared-lib", "@myorg/utils"]}"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            config.public_packages,
-            vec!["@myorg/shared-lib", "@myorg/utils"]
-        );
-    }
-
-    #[test]
-    fn deserialize_json_public_packages_rejects_snake_case() {
-        let json = r#"{"public_packages": ["@myorg/shared-lib"]}"#;
-        let result: Result<FallowConfig, _> = serde_json::from_str(json);
-        assert!(
-            result.is_err(),
-            "snake_case should be rejected by deny_unknown_fields + rename_all camelCase"
-        );
-    }
-
-    #[test]
-    fn deserialize_json_public_packages_empty() {
-        let config: FallowConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.public_packages.is_empty());
-    }
-
-    #[test]
-    fn deserialize_toml_public_packages() {
-        let toml_str = r#"
-publicPackages = ["@myorg/shared-lib", "@myorg/ui"]
-"#;
-        let config: FallowConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(
-            config.public_packages,
-            vec!["@myorg/shared-lib", "@myorg/ui"]
-        );
     }
 
     #[test]

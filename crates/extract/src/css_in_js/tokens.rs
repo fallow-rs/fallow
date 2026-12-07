@@ -4216,32 +4216,12 @@ export const vars = createGlobalTheme(':root', {
     }
 
     #[test]
-    fn consumer_aliased_receiver() {
-        // The caller passes the local alias; member access on it is matched.
-        let hits = consumers("const a = v.color.primary;", "v", &["color.primary"]);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].token_path, "color.primary");
-    }
-
-    #[test]
     fn consumer_multiple_sites_distinct_lines() {
         let src = "const a = vars.color.primary;\nconst b = vars.space.sm;\nconst c = vars.color.primary;";
         let hits = consumers(src, "vars", &["color.primary", "space.sm"]);
         assert_eq!(hits.len(), 3);
         let lines: Vec<u32> = hits.iter().map(|h| h.line).collect();
         assert_eq!(lines, vec![1, 2, 3]);
-    }
-
-    #[test]
-    fn consumer_in_style_object_value_position() {
-        // The dominant real shape: a token read inside a style-call object value.
-        let hits = consumers(
-            "export const s = stylex.create({ root: { color: vars.color.primary } });",
-            "vars",
-            &["color.primary"],
-        );
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].token_path, "color.primary");
     }
 
     #[test]

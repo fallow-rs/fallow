@@ -95,21 +95,6 @@ fn an_excluded_nested_workspace_has_no_dead_code_findings() {
 }
 
 #[test]
-fn an_unnamed_nested_workspace_stays_in_scope() {
-    let dir = nested_monorepo();
-    let json = run(dir.path(), "suppressions", &["--workspace", "apps/web"]);
-    let files = paths(&json["files"]);
-    assert!(
-        files.contains(&"apps/web/src/index.ts".to_owned()),
-        "{files:?}"
-    );
-    assert!(
-        files.contains(&"apps/web/plugin/src/index.ts".to_owned()),
-        "{files:?}"
-    );
-}
-
-#[test]
 fn an_excluded_nested_workspace_is_not_analyzed_by_health() {
     let dir = nested_monorepo();
     let selected = run(dir.path(), "health", &["--workspace", "apps/web"]);

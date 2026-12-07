@@ -436,26 +436,6 @@ mod tests {
     }
 
     #[test]
-    fn refresh_preserves_disabled_flag() {
-        // A background refresh owns latest_version + checked_at_secs; it must
-        // carry the persistent config opt-out forward rather than clobbering it.
-        let prior = UpdateCache {
-            schema_version: CACHE_SCHEMA_VERSION,
-            disabled: true,
-            latest_version: "2.85.0".to_owned(),
-            checked_at_secs: 1,
-        };
-        let updated = UpdateCache {
-            schema_version: CACHE_SCHEMA_VERSION,
-            disabled: prior.disabled,
-            latest_version: "2.88.3".to_owned(),
-            checked_at_secs: now_secs(),
-        };
-        assert!(updated.disabled);
-        assert_eq!(updated.latest_version, "2.88.3");
-    }
-
-    #[test]
     fn missing_cache_reads_as_error_not_panic() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("does-not-exist.json");

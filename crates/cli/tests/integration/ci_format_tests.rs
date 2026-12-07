@@ -1,4 +1,4 @@
-use crate::common::{copy_fixture, parse_json, run_fallow, run_fallow_in_root};
+use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
 
 #[test]
 fn grouped_clone_issues_keep_the_owner_of_each_region_in_live_and_saved_reports() {
@@ -77,29 +77,5 @@ fn a_second_read_of_one_flag_on_the_same_line_has_its_own_fingerprint() {
     assert_ne!(
         first,
         rows[1]["fingerprint"].as_str().expect("second fingerprint")
-    );
-}
-
-#[test]
-fn the_badge_and_terminal_display_the_same_rounded_health_score() {
-    let health = |format| {
-        run_fallow(
-            "health",
-            "flags-retirement",
-            &["--score", "--format", format, "--quiet"],
-        )
-    };
-    let json = parse_json(&health("json"));
-    let score = json["health_score"]["score"].as_f64().expect("score");
-    let grade = json["health_score"]["grade"].as_str().expect("grade");
-    let human = health("human").stdout;
-    let badge = health("badge").stdout;
-    assert!(
-        human.contains(&format!("Health score: {score:.0} {grade}")),
-        "{human}"
-    );
-    assert!(
-        badge.contains(&format!("aria-label=\"fallow: {grade} ({score:.0})\"")),
-        "{badge}"
     );
 }

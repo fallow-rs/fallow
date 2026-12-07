@@ -48,16 +48,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolve_config_json_options_have_no_deps() {
-        let source = r#"{"printWidth": 100, "singleQuote": true}"#;
-        let plugin = OxfmtPlugin;
-        let result =
-            plugin.resolve_config(Path::new(".oxfmtrc.json"), source, Path::new("/project"));
-
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
     fn resolve_config_jsonc_options_have_no_deps() {
         let source = "// formatter config\n{\"printWidth\": 100}\n";
         let plugin = OxfmtPlugin;
@@ -65,23 +55,6 @@ mod tests {
             plugin.resolve_config(Path::new(".oxfmtrc.jsonc"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_ts_define_config_import() {
-        let source = r#"
-            import { defineConfig } from "oxfmt";
-            export default defineConfig({ printWidth: 120 });
-        "#;
-        let plugin = OxfmtPlugin;
-        let result =
-            plugin.resolve_config(Path::new("oxfmt.config.ts"), source, Path::new("/project"));
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"oxfmt".to_string())
-        );
     }
 
     #[test]

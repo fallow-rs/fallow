@@ -183,15 +183,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_windows_separators_before_stripping() {
-        let mut value = json!("C:\\repo\\src\\index.ts");
-
-        strip_root_prefix(&mut value, "C:/repo/");
-
-        assert_eq!(value, json!("src/index.ts"));
-    }
-
-    #[test]
     fn keeps_route_brackets_when_it_strips_a_windows_root() {
         let mut value = json!("C:\\repo\\app\\blog\\[id]\\page.tsx");
 
@@ -257,15 +248,6 @@ mod tests {
         strip_root_prefix(&mut value, "/project/");
 
         assert_eq!(value, json!("x/project/src/a.ts, (src/b.ts)"));
-    }
-
-    #[test]
-    fn leaves_non_matching_strings_unchanged() {
-        let mut value = json!("src/index.ts");
-
-        strip_root_prefix(&mut value, "/project/");
-
-        assert_eq!(value, json!("src/index.ts"));
     }
 
     #[test]

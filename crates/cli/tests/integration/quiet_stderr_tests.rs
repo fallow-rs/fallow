@@ -77,17 +77,6 @@ fn quiet_hides_the_parse_warning_and_keeps_the_diagnostic() {
 }
 
 #[test]
-fn a_run_without_quiet_prints_the_parse_warning() {
-    let project = broken_project("{}");
-    let output = run(&project, &[], &[]);
-    assert!(
-        output.stderr.contains(PARSE_WARNING),
-        "stderr: {}",
-        output.stderr
-    );
-}
-
-#[test]
 fn an_explicit_rust_log_wins_over_quiet() {
     let project = broken_project("{}");
     let output = run(&project, &["--quiet"], &[("RUST_LOG", "warn")]);

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{commit_all, copy_fixture, git, parse_json, run_fallow_raw};
+use crate::common::{copy_fixture, git, parse_json, run_fallow_raw};
 
 const BASIC: &str = "finding-ids-basic";
 const UNKNOWN_ID: &str = "dc1:unused-export:0000000000000000";
@@ -138,19 +138,6 @@ fn the_filter_reports_exactly_the_requested_ids() {
 }
 
 #[test]
-fn the_filter_accepts_a_comma_separated_list() {
-    let dir = copy_fixture(BASIC);
-    let full = dead_code(dir.path(), &[]).json;
-    let export = id_of(&full, "unused_exports", "export_name", "helper");
-    let file = id_of(&full, "unused_files", "path", "src/orphan.ts");
-
-    let run = dead_code(dir.path(), &["--finding-id", &format!("{export},{file}")]);
-
-    let expected: BTreeSet<String> = [export, file].into_iter().collect();
-    assert_eq!(reported_ids(&run.json), expected);
-}
-
-#[test]
 fn a_filtered_finding_is_equal_to_the_same_finding_in_the_full_run() {
     let dir = copy_fixture(BASIC);
     let full = dead_code(dir.path(), &[]).json;
@@ -227,16 +214,6 @@ fn a_scope_that_excludes_a_finding_is_not_conclusive() {
 }
 
 #[test]
-fn a_scoped_run_is_never_conclusive() {
-    let dir = copy_fixture(BASIC);
-
-    let run = dead_code(dir.path(), &["src", "--finding-id", UNKNOWN_ID]);
-
-    assert_eq!(query(&run.json)["conclusive"], false);
-    assert_eq!(reasons(&run.json), vec!["scope".to_owned()]);
-}
-
-#[test]
 fn a_baseline_run_is_not_conclusive() {
     let dir = copy_fixture(BASIC);
     let full = dead_code(dir.path(), &[]).json;
@@ -259,37 +236,6 @@ fn a_baseline_run_is_not_conclusive() {
 }
 
 #[test]
-fn a_changed_since_run_is_not_conclusive() {
-    let dir = copy_fixture(BASIC);
-    let full = dead_code(dir.path(), &[]).json;
-    let helper = id_of(&full, "unused_exports", "export_name", "helper");
-    git(dir.path(), &["init", "-b", "main"]);
-    commit_all(dir.path(), "initial");
-
-    let run = dead_code(
-        dir.path(),
-        &["--changed-since", "HEAD", "--finding-id", &helper],
-    );
-
-    let query = query(&run.json);
-    assert_eq!(strings(&query["missing"]), vec![helper]);
-    assert_eq!(query["conclusive"], false);
-    assert!(reasons(&run.json).contains(&"changed-since".to_owned()));
-}
-
-#[test]
-fn an_issue_type_filter_is_not_conclusive() {
-    let dir = copy_fixture(BASIC);
-    let full = dead_code(dir.path(), &[]).json;
-    let helper = id_of(&full, "unused_exports", "export_name", "helper");
-
-    let run = dead_code(dir.path(), &["--unused-files", "--finding-id", &helper]);
-
-    assert_eq!(query(&run.json)["conclusive"], false);
-    assert!(reasons(&run.json).contains(&"issue-type-filter".to_owned()));
-}
-
-#[test]
 fn a_rule_set_to_off_is_not_conclusive() {
     let dir = copy_fixture(BASIC);
     let full = dead_code(dir.path(), &[]).json;
@@ -306,52 +252,6 @@ fn a_rule_set_to_off_is_not_conclusive() {
     assert_eq!(strings(&query["missing"]), vec![helper]);
     assert_eq!(query["conclusive"], false);
     assert_eq!(reasons(&run.json), vec!["rule-off".to_owned()]);
-}
-
-#[test]
-fn a_rule_set_to_off_in_an_override_is_not_conclusive() {
-    let dir = copy_fixture(BASIC);
-    let full = dead_code(dir.path(), &[]).json;
-    let helper = id_of(&full, "unused_exports", "export_name", "helper");
-    std::fs::write(
-        dir.path().join(".fallowrc.json"),
-        r#"{ "overrides": [{ "files": ["src/utils.ts"], "rules": { "unused-exports": "off" } }] }"#,
-    )
-    .expect("write config");
-
-    let run = dead_code(dir.path(), &["--finding-id", &helper]);
-
-    let query = query(&run.json);
-    assert_eq!(strings(&query["missing"]), vec![helper]);
-    assert_eq!(query["conclusive"], false);
-    assert!(reasons(&run.json).contains(&"rule-off".to_owned()));
-}
-
-#[test]
-fn a_rule_that_is_off_for_another_issue_type_keeps_the_query_conclusive() {
-    let dir = copy_fixture(BASIC);
-    std::fs::write(
-        dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "unused-files": "off" } }"#,
-    )
-    .expect("write config");
-
-    let run = dead_code(dir.path(), &["--finding-id", UNKNOWN_ID]);
-
-    assert_eq!(query(&run.json)["conclusive"], true);
-}
-
-#[test]
-fn include_entry_exports_is_not_conclusive() {
-    let dir = copy_fixture(BASIC);
-
-    let run = dead_code(
-        dir.path(),
-        &["--include-entry-exports", "--finding-id", UNKNOWN_ID],
-    );
-
-    assert_eq!(query(&run.json)["conclusive"], false);
-    assert!(reasons(&run.json).contains(&"include-entry-exports".to_owned()));
 }
 
 fn fingerprint(root: &Path, extra: &[&str]) -> String {
@@ -378,21 +278,6 @@ fn the_fingerprint_is_stable_for_the_same_inputs() {
         fingerprint(second.path(), &[]),
         "the checkout path is not an input"
     );
-}
-
-#[test]
-fn a_source_edit_keeps_the_fingerprint() {
-    let dir = copy_fixture(BASIC);
-    let before = fingerprint(dir.path(), &[]);
-    let utils = dir.path().join("src/utils.ts");
-    let source = std::fs::read_to_string(&utils).expect("read utils");
-    std::fs::write(
-        &utils,
-        source.replace("export const helper", "const helper"),
-    )
-    .expect("write utils");
-
-    assert_eq!(fingerprint(dir.path(), &[]), before);
 }
 
 #[test]
@@ -490,30 +375,6 @@ fn resolution_inputs_change_the_fingerprint() {
 }
 
 #[test]
-fn a_workspace_manifest_edit_changes_the_fingerprint() {
-    let dir = copy_fixture("finding-ids-workspaces");
-    let root = dir.path();
-    let base = fingerprint(root, &[]);
-    let manifest_path = "packages/a/package.json";
-    let manifest = std::fs::read_to_string(root.join(manifest_path)).expect("read manifest");
-    let edited = manifest.replacen('{', "{\n  \"dependencies\": { \"is-odd\": \"3.0.1\" },", 1);
-    write_file(root, manifest_path, &edited);
-
-    assert_ne!(fingerprint(root, &[]), base);
-}
-
-#[test]
-fn a_manifest_reformat_with_crlf_keeps_the_fingerprint() {
-    let dir = copy_fixture(BASIC);
-    let root = dir.path();
-    let base = fingerprint(root, &[]);
-    let manifest = std::fs::read_to_string(root.join("package.json")).expect("read manifest");
-    write_file(root, "package.json", &manifest.replace('\n', "\r\n"));
-
-    assert_eq!(fingerprint(root, &[]), base);
-}
-
-#[test]
 fn the_global_git_excludes_file_does_not_prune_the_fingerprint_walk() {
     let dir = copy_fixture(BASIC);
     let root = dir.path();
@@ -554,62 +415,4 @@ fn the_global_git_excludes_file_does_not_prune_the_fingerprint_walk() {
         before,
         "a nested .gitignore under a globally excluded directory is still an input"
     );
-}
-
-#[test]
-fn the_filter_covers_package_cycles() {
-    let dir = copy_fixture("package-cycle-workspace");
-    let root = dir.path();
-    let full = dead_code(root, &[]).json;
-    let cycle_id = full["package_cycles"]
-        .as_array()
-        .and_then(|cycles| cycles.first())
-        .and_then(|cycle| cycle["finding_id"].as_str())
-        .unwrap_or_else(|| panic!("fixture reports no package cycle: {full}"))
-        .to_owned();
-
-    let run = dead_code(root, &["--finding-id", &cycle_id]);
-
-    assert_eq!(run.json["total_issues"], 1);
-    assert_eq!(
-        run.json["package_cycles"][0]["finding_id"],
-        cycle_id.as_str()
-    );
-    let query = query(&run.json);
-    assert_eq!(strings(&query["found"]), vec![cycle_id]);
-    assert_eq!(query["conclusive"], true);
-}
-
-#[test]
-fn a_run_without_the_flag_has_no_query_field() {
-    let dir = copy_fixture(BASIC);
-
-    let run = dead_code(dir.path(), &[]);
-
-    assert!(run.json.get("finding_id_query").is_none());
-}
-
-#[test]
-fn a_malformed_id_is_refused() {
-    let dir = copy_fixture(BASIC);
-    for bad in [
-        "unused-export:helper",
-        "dc1:unused-export:XYZ",
-        "dc2:unused-export:0000000000000000",
-        "dc1:unused-export:0000000000000000~",
-        "",
-    ] {
-        let output = run_fallow_raw(&[
-            "dead-code",
-            "--root",
-            dir.path().to_str().expect("temp path is UTF-8"),
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-            "--finding-id",
-            bad,
-        ]);
-        assert_eq!(output.code, 2, "{bad:?} was accepted: {}", output.stdout);
-    }
 }

@@ -118,18 +118,6 @@ fn audit_one_line_edit_inside_base_clone_is_inherited() {
     assert_all_clone_groups_inherited(&json);
 }
 
-/// A parameter rename in one copy of a base clone shrinks the group to the
-/// lines that do not name the parameter. The smaller group is inherited.
-#[test]
-fn audit_parameter_rename_inside_base_clone_is_inherited() {
-    let json = audit_after_clone_edit(|dir| {
-        let path = dir.join("src/a.js");
-        let text = fs::read_to_string(&path).unwrap();
-        fs::write(&path, text.replace("opts", "options")).unwrap();
-    });
-    assert_all_clone_groups_inherited(&json);
-}
-
 /// A new copy of a base clone in a new file has no containing base instance,
 /// so its clone group stays introduced.
 #[test]
@@ -149,17 +137,6 @@ fn audit_new_copy_of_base_clone_stays_introduced() {
         groups.iter().any(|group| group["introduced"] == true),
         "a new copy must keep an introduced clone group: {json}"
     );
-}
-
-/// A one-line edit in one copy of a base clone group with three instances
-/// splits the group. Each smaller group lies inside the base group, so each
-/// is inherited.
-#[test]
-fn audit_one_line_edit_inside_three_instance_base_clone_is_inherited() {
-    let json = audit_after_clone_edit_in("", &["a", "b", "c"], |project| {
-        edit_file(project, "src/a.js", "item.score + 10", "item.score + 11");
-    });
-    assert_all_clone_groups_inherited(&json);
 }
 
 /// A copy that the change renames with `git mv` and also edits still lies

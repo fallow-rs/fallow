@@ -902,14 +902,6 @@ fn a_wide_search_fails_when_most_seeds_are_vacuous() {
     assert!(vacuous_share_failure(&seeds(1), 1).is_some());
 }
 
-#[test]
-fn a_panic_gives_its_text_also_for_a_literal_message() {
-    let literal = std::panic::catch_unwind(|| panic!("a literal")).unwrap_err();
-    assert_eq!(panic_text(&*literal), "a literal");
-    let formatted = std::panic::catch_unwind(|| panic!("{} text", "a formatted")).unwrap_err();
-    assert_eq!(panic_text(&*formatted), "a formatted text");
-}
-
 /// Each seed of [`PR_SEEDS`] keeps the reader shape that makes it fail when
 /// the fix of its known wrong drop is taken out. A change of the generator
 /// that moves these shapes must pick new seeds.

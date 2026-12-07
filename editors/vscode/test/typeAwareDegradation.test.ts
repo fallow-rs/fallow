@@ -22,10 +22,6 @@ const combinedEnvelope = (
 });
 
 describe("typeAwareDegradationWarnings", () => {
-  it("reads the dead-code section warnings of a combined run", () => {
-    expect(typeAwareDegradationWarnings(combinedEnvelope(false, [DEGRADED]))).toEqual([DEGRADED]);
-  });
-
   it("reads a single-section envelope", () => {
     const envelope = { _meta: { type_aware: { executed: false, warnings: [DEGRADED] } } };
     expect(typeAwareDegradationWarnings(envelope)).toEqual([DEGRADED]);

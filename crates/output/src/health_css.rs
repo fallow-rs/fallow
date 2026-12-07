@@ -1232,34 +1232,6 @@ mod tests {
     }
 
     #[test]
-    fn token_consumers_serializes_full_shape() {
-        let entry = TokenConsumers {
-            token: "--color-brand".to_string(),
-            namespace: "color".to_string(),
-            definition_path: "src/theme.css".to_string(),
-            definition_line: 4,
-            consumer_count: 2,
-            consumers: vec![
-                TokenConsumerLocation {
-                    path: "src/Button.tsx".to_string(),
-                    line: 12,
-                    kind: ConsumerKind::Utility,
-                },
-                TokenConsumerLocation {
-                    path: "src/theme.css".to_string(),
-                    line: 9,
-                    kind: ConsumerKind::CssVar,
-                },
-            ],
-        };
-        let value = serde_json::to_value(&entry).unwrap();
-        assert_eq!(value["consumer_count"], 2);
-        assert_eq!(value["definition_line"], 4);
-        assert_eq!(value["consumers"][0]["kind"], "utility");
-        assert_eq!(value["consumers"][1]["kind"], "css-var");
-    }
-
-    #[test]
     fn token_consumers_omitted_when_empty() {
         let report = CssAnalyticsReport {
             files: Vec::new(),

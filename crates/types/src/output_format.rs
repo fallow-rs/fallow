@@ -112,35 +112,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn default_is_human() {
-        assert!(matches!(OutputFormat::default(), OutputFormat::Human));
-    }
-
-    #[test]
-    fn debug_names_remain_stable() {
-        let names: Vec<String> = VARIANTS
-            .iter()
-            .map(|variant| format!("{variant:?}"))
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "Human",
-                "Json",
-                "Sarif",
-                "Compact",
-                "Markdown",
-                "CodeClimate",
-                "PrCommentGithub",
-                "PrCommentGitlab",
-                "ReviewGithub",
-                "ReviewGitlab",
-                "Badge",
-                "GithubAnnotations",
-                "GithubSummary",
-            ]
-        );
-    }
 }

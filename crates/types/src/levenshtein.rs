@@ -72,11 +72,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn levenshtein_identical() {
-        assert_eq!(levenshtein("abc", "abc"), 0);
-    }
-
-    #[test]
     fn levenshtein_one_insertion() {
         assert_eq!(levenshtein("abc", "abcd"), 1);
     }

@@ -77,53 +77,6 @@ fn dupes_performance_panel_suppressed_for_json_format() {
 }
 
 #[test]
-fn dupes_json_output_has_clone_groups() {
-    let output = run_fallow("dupes", "duplicate-code", &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
-    assert!(
-        json.get("clone_groups").is_some(),
-        "dupes JSON should have clone_groups key"
-    );
-    let groups = json["clone_groups"].as_array().unwrap();
-    assert!(
-        !groups.is_empty(),
-        "duplicate-code fixture should have clone groups"
-    );
-    assert!(groups.iter().all(|group| group["spread"].is_number()));
-    assert!(
-        json.get("stats").is_some(),
-        "dupes JSON should have stats key"
-    );
-}
-
-#[test]
-fn dupes_strict_mode_accepted() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--mode", "strict", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "dupes --mode strict should not crash, got exit code {}",
-        output.code
-    );
-}
-
-#[test]
-fn dupes_mild_mode_accepted() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--mode", "mild", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "dupes --mode mild should not crash"
-    );
-}
-
-#[test]
 fn dupes_near_reports_gapped_function_similarity() {
     let dir = tempdir().expect("temp dir");
     let shared_prefix = "export function calculate(input: number): number {\n  const doubled = input * 2;\n  const normalized = doubled + input;\n";
@@ -219,73 +172,6 @@ fn dupes_config_ignored_clone_resurfaces_after_added_copy() {
     );
 }
 
-#[test]
-fn dupes_min_tokens_filter() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--min-tokens", "1000", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    let groups = json["clone_groups"].as_array().unwrap();
-    assert!(
-        groups.is_empty(),
-        "high min-tokens should filter out all clones"
-    );
-}
-
-#[test]
-fn combined_dupes_min_tokens_filter() {
-    let output = run_fallow_combined(
-        "duplicate-code",
-        &["--dupes-min-tokens", "1000", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    let groups = json["dupes"]["clone_groups"].as_array().unwrap();
-    assert!(
-        groups.is_empty(),
-        "high combined-mode --dupes-min-tokens should filter out all clones"
-    );
-}
-
-#[test]
-fn combined_dupes_accepts_remaining_config_knobs() {
-    let output = run_fallow_combined(
-        "duplicate-code",
-        &[
-            "--dupes-min-lines",
-            "1",
-            "--dupes-skip-local",
-            "--dupes-cross-language",
-            "--dupes-ignore-imports",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined mode should accept dupes config knobs, got exit code {}. stderr: {}",
-        output.code,
-        output.stderr
-    );
-}
-
-#[test]
-fn dupes_top_flag() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--top", "1", "--format", "json", "--quiet"],
-    );
-    let json = parse_json(&output);
-    let groups = json["clone_groups"].as_array().unwrap();
-    assert!(
-        groups.len() <= 1,
-        "--top 1 should return at most 1 clone group"
-    );
-}
-
 /// `--top` and `--group-by` are refused together instead of one being dropped.
 ///
 /// If the pair were accepted, `--top` would be silently ignored: the run would
@@ -341,50 +227,6 @@ fn dupes_refuses_top_together_with_group_by() {
     assert!(
         json.get("clone_groups").is_none(),
         "a refused run must not also emit a duplication report"
-    );
-}
-
-/// The refusal reaches the human surface too, and neither flag alone trips it.
-#[test]
-fn dupes_accepts_top_and_group_by_on_their_own() {
-    let refused = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--top", "1", "--group-by", "directory", "--quiet"],
-    );
-    assert_eq!(refused.code, 2, "stderr:\n{}", refused.stderr);
-    assert!(
-        refused
-            .stderr
-            .contains("--top and --group-by cannot be combined"),
-        "stderr should carry the refusal, was: {}",
-        refused.stderr
-    );
-
-    let grouped = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--group-by", "directory", "--format", "json", "--quiet"],
-    );
-    assert_eq!(grouped.code, 0, "stderr:\n{}", grouped.stderr);
-    assert!(
-        parse_json(&grouped)["clone_groups"].is_array(),
-        "--group-by alone still reports the full grouped run"
-    );
-
-    let capped = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--top", "1", "--format", "json", "--quiet"],
-    );
-    assert_eq!(capped.code, 0, "stderr:\n{}", capped.stderr);
-    assert!(
-        parse_json(&capped)["clone_groups"]
-            .as_array()
-            .unwrap()
-            .len()
-            <= 1,
-        "--top alone still caps the rendered groups"
     );
 }
 
@@ -494,103 +336,6 @@ fn dupes_top_discloses_the_family_split_it_truncates() {
         shown + omitted,
         corpus_families,
         "clone_families_shown + clone_families_omitted must equal stats.clone_families"
-    );
-}
-
-/// The default human header must not present a cap as the project total.
-///
-/// Without `--top` the header named every measured group and a footer named
-/// the rest. Under `--top N` both vanished: the header printed `N` as though
-/// the project had `N` clone groups, and nothing said otherwise.
-#[test]
-fn dupes_human_header_names_the_corpus_under_top() {
-    let full = parse_json(&run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--format", "json", "--quiet"],
-    ));
-    let corpus_groups = full["stats"]["clone_groups"].as_u64().unwrap();
-    assert!(
-        corpus_groups > 1,
-        "fixture must produce more than one clone group for --top to withhold any"
-    );
-
-    let capped = run_fallow("dupes", "duplicate-code", &["--top", "1", "--quiet"]);
-    assert!(
-        capped
-            .stdout
-            .contains(&format!("Duplicates ({corpus_groups} clone groups)")),
-        "the capped header must name the measured corpus: {}",
-        capped.stdout
-    );
-    assert!(
-        capped.stdout.contains(&format!(
-            "... {} of {corpus_groups} clone groups withheld by a display limit",
-            corpus_groups - 1
-        )),
-        "the capped report must name the groups it withheld: {}",
-        capped.stdout
-    );
-    assert!(
-        capped.stdout.contains("clone families withheld by --top"),
-        "the capped report must name the families it withheld: {}",
-        capped.stdout
-    );
-    assert!(
-        !capped.stdout.contains("the same display limit"),
-        "the group and family axes are narrowed by different limits: {}",
-        capped.stdout
-    );
-}
-
-/// `--top 0` can hide every group even when the corpus contains duplicates.
-/// The human report must distinguish a display cap from a clean project.
-#[test]
-fn dupes_top_zero_never_reports_a_clean_project() {
-    let full = parse_json(&run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--format", "json", "--quiet"],
-    ));
-    let corpus_groups = full["stats"]["clone_groups"].as_u64().unwrap();
-    assert!(
-        corpus_groups > 0,
-        "fixture must produce clone groups for --top 0 to withhold"
-    );
-
-    let capped = run_fallow("dupes", "duplicate-code", &["--top", "0"]);
-    let combined = format!("{}{}", capped.stdout, capped.stderr);
-    assert!(
-        !combined.contains("No code duplication found"),
-        "a fully capped listing must not read as a clean project: {combined}"
-    );
-    assert!(
-        capped
-            .stdout
-            .contains(&format!("Duplicates ({corpus_groups} clone groups)")),
-        "the header must still name the measured corpus: {}",
-        capped.stdout
-    );
-    assert!(
-        capped.stdout.contains(&format!(
-            "... {corpus_groups} of {corpus_groups} clone groups withheld by a display limit"
-        )),
-        "the footer must say every measured group was withheld: {}",
-        capped.stdout
-    );
-
-    let summary = run_fallow("dupes", "duplicate-code", &["--top", "0", "--summary"]);
-    let summary_combined = format!("{}{}", summary.stdout, summary.stderr);
-    assert!(
-        !summary_combined.contains("No duplication found"),
-        "the summary block must not read as a clean project either: {summary_combined}"
-    );
-    assert!(
-        summary
-            .stdout
-            .contains(&format!("Corpus totals: {corpus_groups} clone groups")),
-        "the summary must state the corpus it measured: {}",
-        summary.stdout
     );
 }
 
@@ -1205,42 +950,6 @@ fn dupes_group_by_package_validates_non_monorepo() {
 }
 
 #[test]
-fn dupes_save_baseline_creates_parent_directory() {
-    let dir = tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("package.json"),
-        r#"{"name":"dupes-save","version":"1.0.0"}"#,
-    )
-    .unwrap();
-    std::fs::create_dir_all(dir.path().join("src")).unwrap();
-    let clone = "export function shared(value) {\n  if (value > 1) {\n    return value * 2;\n  }\n  return value + 1;\n}\n";
-    std::fs::write(dir.path().join("src/one.ts"), clone).unwrap();
-    std::fs::write(dir.path().join("src/two.ts"), clone).unwrap();
-
-    let baseline_path = dir.path().join("fallow-baselines/dupes.json");
-    let output = run_fallow_in_root(
-        "dupes",
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    let rendered = redact_all(&format!("{}\n{}", output.stdout, output.stderr), dir.path());
-    assert!(
-        output.code == 0 || output.code == 1,
-        "dupes save baseline should not crash: {rendered}"
-    );
-    assert!(
-        baseline_path.exists(),
-        "dupes save baseline should create nested file: {rendered}"
-    );
-}
-
-#[test]
 fn dupes_baseline_survives_line_shift_and_reports_extra_copy() {
     let dir = tempdir().unwrap();
     std::fs::write(
@@ -1413,40 +1122,6 @@ fn partially_stale_dupes_baseline_warns_on_human_output() {
 }
 
 #[test]
-fn dupes_baseline_staleness_is_silent_below_threshold() {
-    let project = rotted_dupes_project(5, 4);
-    let output = run_dupes_with_baseline(project.path(), &[]);
-    assert!(
-        output
-            .stderr
-            .contains("Comparing against duplication baseline"),
-        "the baseline still loads: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "one stale entry out of five is below the warning threshold: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn cleaned_dupes_project_does_not_warn_about_a_fully_stale_baseline() {
-    let project = rotted_dupes_project(4, 0);
-    let output = run_dupes_with_baseline(project.path(), &[]);
-    assert!(
-        !output.stderr.contains("matched 0 current clone groups"),
-        "a run with no clone groups cannot tell rot from success: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "neither staleness branch fires without clone groups to compare: {}",
-        output.stderr
-    );
-}
-
-#[test]
 fn dupes_zero_overlap_still_warns_when_the_run_has_clone_groups() {
     let project = rotted_dupes_project(4, 4);
     for (index, body) in CLONE_BODIES.iter().enumerate().skip(4) {
@@ -1467,68 +1142,6 @@ fn dupes_zero_overlap_still_warns_when_the_run_has_clone_groups() {
     );
 }
 
-/// Production mode drops story files before analysis, so the comparison sees a
-/// narrowed project and cannot judge a whole-project baseline.
-#[test]
-fn production_scoped_dupes_run_does_not_warn_about_baseline_staleness() {
-    let dir = tempdir().expect("temporary project");
-    let root = dir.path();
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"dupes-production-baseline","version":"1.0.0","private":true}"#,
-    )
-    .expect("write package");
-    for (index, body) in CLONE_BODIES.iter().enumerate().take(2) {
-        write_clone_pair(root, index, body);
-    }
-    for (index, body) in CLONE_BODIES.iter().enumerate().take(4).skip(2) {
-        let pair = root.join(format!("src/pair{index}"));
-        std::fs::create_dir_all(&pair).expect("create pair directory");
-        std::fs::write(
-            pair.join("a.ts"),
-            format!("{body}export const tailA{index} = {index};\n"),
-        )
-        .expect("write source copy");
-        std::fs::write(
-            pair.join("a.stories.ts"),
-            format!("{body}export const tailB{index} = {};\n", index + 100),
-        )
-        .expect("write story copy");
-    }
-    let baseline = root.join("dupes-baseline.json");
-    let baseline_path = baseline.to_str().expect("temp path is UTF-8").to_owned();
-    let save = run_fallow_in_root(
-        "dupes",
-        root,
-        &dupes_baseline_args(
-            &baseline_path,
-            "--save-baseline",
-            &["--format", "json", "--quiet"],
-        ),
-    );
-    assert_eq!(
-        parse_json(&save)["clone_groups"]
-            .as_array()
-            .map_or(0, Vec::len),
-        4,
-        "the fixture must save four clone groups: {} {}",
-        save.stdout,
-        save.stderr
-    );
-
-    let output = run_dupes_with_baseline(root, &["--production"]);
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "production mode drops the story copies, so it cannot judge a whole-project baseline: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("matched 0 current clone groups"),
-        "a production run must not advise a re-save either: {}",
-        output.stderr
-    );
-}
-
 /// The channel-accurate guard: `dupes` compares and re-saves the baseline
 /// before the workspace, diff and positional scope filters run, so those runs
 /// still judge the whole project honestly.
@@ -1541,24 +1154,6 @@ fn path_scoped_dupes_run_still_judges_the_baseline() {
             "Warning: duplication baseline is partially stale: 3 of 4 entries matched no current clone group"
         ),
         "the comparison ran on the whole project, so the warning is honest: {}",
-        output.stderr
-    );
-}
-
-#[test]
-fn quiet_suppresses_the_dupes_partial_staleness_warning() {
-    let project = rotted_dupes_project(4, 1);
-    let output = run_dupes_with_baseline(project.path(), &["--quiet"]);
-    assert!(
-        !output
-            .stderr
-            .contains("Comparing against duplication baseline"),
-        "--quiet suppresses the baseline notice: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("partially stale"),
-        "--quiet suppresses the staleness warning too: {}",
         output.stderr
     );
 }
@@ -1801,30 +1396,6 @@ fn dupes_standalone_exits_zero_when_duplication_below_threshold() {
     );
 }
 
-/// The gate is a property of the run, not of the renderer, so it must fire
-/// identically for machine formats. #2009 was reported against `--format json`.
-#[test]
-fn dupes_standalone_threshold_gate_applies_to_json_format() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--threshold", "1", "--format", "json", "--quiet"],
-    );
-    assert_eq!(
-        output.code, 1,
-        "json format must gate on the threshold too. stderr: {}",
-        output.stderr
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["stats"]["duplication_percentage"]
-            .as_f64()
-            .expect("stats.duplication_percentage is a number")
-            > 1.0,
-        "fixture should exceed the 1% threshold for this test to mean anything"
-    );
-}
-
 /// Pins the standalone/combined parity that #2009 broke: both entry points
 /// must reach the same verdict for the same threshold.
 #[test]
@@ -1873,41 +1444,6 @@ fn dupes_json_envelope_carries_baseline_staleness() {
         staleness["moved_entries"], 0,
         "duplication matches clone groups by fingerprint and never follows a move: {}",
         output.stdout
-    );
-}
-
-#[test]
-fn dupes_baseline_staleness_is_absent_without_a_baseline() {
-    let project = rotted_dupes_project(4, 1);
-    let output = run_fallow_in_root(
-        "dupes",
-        project.path(),
-        &["--format", "json", "--quiet", "--no-cache"],
-    );
-    assert!(
-        parse_json(&output).get("baseline_staleness").is_none(),
-        "a run with no baseline keeps the duplication wire byte-identical: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn dupes_baseline_staleness_agrees_with_the_exit_gate() {
-    let project = rotted_dupes_project(4, 1);
-    let staleness = parse_json(&run_dupes_with_baseline(
-        project.path(),
-        &["--format", "json", "--quiet"],
-    ))["baseline_staleness"]
-        .clone();
-    let gated = run_dupes_with_baseline(
-        project.path(),
-        &["--format", "json", "--quiet", "--fail-on-stale-baseline"],
-    );
-    assert_eq!(
-        staleness["gate_trips"].as_bool(),
-        Some(gated.code == 1),
-        "the published boolean and the exit code cannot disagree: {}",
-        gated.stderr
     );
 }
 

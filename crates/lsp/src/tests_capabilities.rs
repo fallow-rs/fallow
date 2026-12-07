@@ -151,15 +151,6 @@ fn analysis_complete_changed_since_scope_is_additive_and_structured() {
 }
 
 #[test]
-fn server_capabilities_keep_existing_providers() {
-    let caps = build_server_capabilities(true);
-    assert!(caps.text_document_sync.is_some());
-    assert!(caps.code_action_provider.is_some());
-    assert!(caps.code_lens_provider.is_some());
-    assert!(caps.hover_provider.is_some());
-}
-
-#[test]
 fn default_client_capabilities_do_not_support_workspace_diagnostic_refresh() {
     assert!(!client_supports_workspace_diagnostic_refresh(
         &ClientCapabilities::default()

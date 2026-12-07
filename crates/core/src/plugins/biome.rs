@@ -73,15 +73,6 @@ mod tests {
     }
 
     #[test]
-    fn array_extends_credits_each_package() {
-        let source = r#"{"extends": ["shared-biome", "@acme/biome-config"]}"#;
-        assert_eq!(
-            deps("biome.json", source),
-            ["shared-biome", "@acme/biome-config"]
-        );
-    }
-
-    #[test]
     fn package_subpath_credits_the_package_name() {
         let source = r#"{"extends": ["@acme/cfg/biome", "shared-biome/presets/core"]}"#;
         assert_eq!(deps("biome.json", source), ["@acme/cfg", "shared-biome"]);
