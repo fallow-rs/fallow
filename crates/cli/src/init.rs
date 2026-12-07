@@ -9,6 +9,9 @@ pub mod git_hook_location;
 use git_hook_location::{HookTarget, detect_hook_target, write_hook};
 
 #[cfg(test)]
+#[path = "init_agents_guide_tests.rs"]
+mod agents_guide_tests;
+#[cfg(test)]
 #[path = "init_hook_script_tests.rs"]
 mod hook_script_tests;
 #[path = "init_project_files.rs"]
@@ -324,7 +327,9 @@ This file gives coding agents project-specific context. Keep it short and update
 
 ## Fallow
 
-- Use `fallow audit --format json --quiet` before committing AI-generated changes.
+- Before you edit a shared module, check architecture rules with `fallow guard <files>`. Trace callers with `fallow trace <file>:<symbol>` or import paths with `fallow trace --path <from> <to>`. Check exact TypeScript consumers with `fallow dead-code --type-aware --symbol-impact <file>:<export>`.
+- Use `fallow audit --format json --quiet` as the end-of-change check before each commit, not mid-task to polish functions.
+- When `fallow audit` or `fallow health` flags a function above the complexity threshold, simplify its control flow. Do not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
 - Use `fallow dead-code --format json --quiet`, `fallow dupes --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
 - Use `fallow list --entry-points --format json --quiet` and `fallow list --boundaries --format json --quiet` to inspect project shape.
 
@@ -1455,26 +1460,6 @@ mod tests {
             "packageManager field labels boundaries, got: {content}"
         );
         assert!(content.contains("- Install: bun install"), "Install line");
-    }
-
-    #[test]
-    fn agents_guide_empty_project_keeps_placeholders() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        // Empty fixture: no files at all.
-        let exit = run_init(&agents_opts(root));
-        assert_eq!(exit, ExitCode::SUCCESS);
-        let content = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
-        // Must be byte-identical to the static template.
-        assert_eq!(
-            content, AGENTS_GUIDE_TEMPLATE,
-            "Empty-project output must be byte-identical to the static AGENTS_GUIDE_TEMPLATE"
-        );
-        // No provenance comment when nothing was prefilled.
-        assert!(
-            !content.contains("fallow init prefilled"),
-            "No provenance comment for empty project"
-        );
     }
 
     #[test]

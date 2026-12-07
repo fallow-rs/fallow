@@ -1,0 +1,3 @@
+### Changed
+
+- **The released `fallow` skill and `AGENTS.md` templates now guide pre-edit graph checks and complexity fixes.** Before edits to shared modules, they point agents to `fallow guard <files>`, `fallow trace <file>:<symbol>`, `fallow trace --path <from> <to>`, and `fallow dead-code --type-aware --symbol-impact <file>:<export>`. They keep `fallow audit` as the end-of-change check. On complexity findings, they instruct agents to simplify control flow and not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
