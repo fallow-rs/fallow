@@ -66,6 +66,7 @@ pub(super) fn empty_audit_result(
         health: None,
         elapsed,
         review_deltas: None,
+        workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         weakening_signals: Vec::new(),
         diff_risk: fallow_output::DiffRiskReport::default(),
         routing: None,

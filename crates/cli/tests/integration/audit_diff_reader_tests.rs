@@ -117,3 +117,169 @@ fn a_moved_manifest_adds_no_dependency_on_the_typed_decision_route() {
         "a moved manifest adds no dependency decision, got {keys:?}"
     );
 }
+
+#[test]
+fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("packages/shared/src")).unwrap();
+    fs::create_dir_all(dir.join("packages/app/src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/shared/package.json"),
+        r#"{"name":"@acme/shared","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/shared/src/index.ts"),
+        "export const shared = () => 42;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/package.json"),
+        r#"{"name":"@acme/app","main":"src/index.ts","dependencies":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "export const app = () => 1;\n",
+    )
+    .unwrap();
+
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "head"]);
+
+    // Add a workspace:* edge in packages/app (and import it so dead-code stays clean)
+    // plus a brand new workspace package packages/billing.
+    fs::write(
+        dir.join("packages/app/package.json"),
+        "{\n  \"name\": \"@acme/app\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {\n    \"@acme/shared\": \"workspace:*\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "import { shared } from '@acme/shared';\nexport const app = () => shared();\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("packages/billing/src")).unwrap();
+    fs::write(
+        dir.join("packages/billing/package.json"),
+        r#"{"name":"@acme/billing","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/billing/src/index.ts"),
+        "export const invoice = () => 100;\n",
+    )
+    .unwrap();
+    commit_all(dir, "add workspace edge and billing package");
+
+    // 1. fallow audit --brief --format json
+    let brief_json_out = Command::new(fallow_bin())
+        .args(["audit", "--brief", "--base", "main", "--format", "json"])
+        .current_dir(dir)
+        .output()
+        .expect("audit --brief json runs");
+    assert!(
+        brief_json_out.status.success(),
+        "audit --brief json must succeed: stderr={}",
+        String::from_utf8_lossy(&brief_json_out.stderr)
+    );
+    let brief: Value = serde_json::from_slice(&brief_json_out.stdout).expect("brief JSON");
+    assert_eq!(
+        brief["deltas"]["dependency_added"],
+        serde_json::json!([]),
+        "workspace:* must not be reported as third-party: {brief}"
+    );
+    assert_eq!(
+        brief["deltas"]["workspace_dependency_added"],
+        serde_json::json!(["packages/app/package.json::@acme/shared"]),
+        "brief JSON must report workspace_dependency_added: {brief}"
+    );
+    assert_eq!(
+        brief["deltas"]["workspace_package_added"],
+        serde_json::json!(["packages/billing/package.json::@acme/billing"]),
+        "brief JSON must report workspace_package_added: {brief}"
+    );
+    let dep_decision = brief["decisions"]["decisions"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|d| d["category"] == "dependency"))
+        .expect("dependency decision present");
+    let question = dep_decision["question"].as_str().unwrap_or("");
+    assert!(
+        question.contains("internal workspace dependency"),
+        "expected internal workspace framing, got: {question}"
+    );
+    assert!(
+        !question.contains("third-party"),
+        "workspace edge must not say third-party: {question}"
+    );
+
+    // 2. fallow audit --brief (human output)
+    let brief_human_out = Command::new(fallow_bin())
+        .args(["audit", "--brief", "--base", "main"])
+        .current_dir(dir)
+        .output()
+        .expect("audit --brief human runs");
+    assert!(brief_human_out.status.success());
+    let brief_stderr = String::from_utf8_lossy(&brief_human_out.stderr);
+    assert!(
+        brief_stderr
+            .contains("new workspace package: @acme/billing (packages/billing/package.json)"),
+        "brief human must report new workspace package:\n{brief_stderr}"
+    );
+    assert!(
+        brief_stderr.contains("new workspace dependency: @acme/shared (packages/app/package.json)"),
+        "brief human must report new workspace edge:\n{brief_stderr}"
+    );
+    assert!(
+        !brief_stderr.contains("new third-party dependency"),
+        "brief human must not report third-party dependency:\n{brief_stderr}"
+    );
+
+    // 3. fallow audit --format json (non-brief, default gate exit code unchanged)
+    let audit_json_out = Command::new(fallow_bin())
+        .args(["audit", "--base", "main", "--format", "json"])
+        .current_dir(dir)
+        .output()
+        .expect("audit json runs");
+    assert!(
+        audit_json_out.status.success(),
+        "default audit exit code must stay 0 for advisory workspace changes: stderr={}",
+        String::from_utf8_lossy(&audit_json_out.stderr)
+    );
+    let audit: Value = serde_json::from_slice(&audit_json_out.stdout).expect("audit JSON");
+    assert_eq!(
+        audit["workspace_changes"]["workspace_package_added"],
+        serde_json::json!(["packages/billing/package.json::@acme/billing"]),
+        "audit JSON must surface advisory workspace_package_added: {audit}"
+    );
+    assert_eq!(
+        audit["workspace_changes"]["workspace_dependency_added"],
+        serde_json::json!(["packages/app/package.json::@acme/shared"]),
+        "audit JSON must surface advisory workspace_dependency_added: {audit}"
+    );
+
+    // 4. fallow audit (non-brief human output)
+    let audit_human_out = Command::new(fallow_bin())
+        .args(["audit", "--base", "main"])
+        .current_dir(dir)
+        .output()
+        .expect("audit human runs");
+    assert!(audit_human_out.status.success());
+    let audit_stdout = String::from_utf8_lossy(&audit_human_out.stdout);
+    assert!(
+        audit_stdout
+            .contains("new workspace package: @acme/billing (packages/billing/package.json)"),
+        "audit human must report new workspace package:\n{audit_stdout}"
+    );
+    assert!(
+        audit_stdout.contains("new workspace dependency: @acme/shared (packages/app/package.json)"),
+        "audit human must report new workspace edge:\n{audit_stdout}"
+    );
+}

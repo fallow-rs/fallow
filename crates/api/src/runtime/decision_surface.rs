@@ -63,11 +63,20 @@ pub fn run_decision_surface(
         &head.config,
     )?;
     let manifest_pairs = manifest_pairs(&resolved.root, &manifests, &base);
-    let dependency_anchors = crate::dependency_deltas::dependency_anchors_from_manifests(
+    let workspace_names = crate::dependency_deltas::workspace_name_set(&head.workspaces);
+    let workspace_manifests =
+        crate::dependency_deltas::workspace_manifest_map(&head.workspaces, &resolved.root);
+    let dependency_anchors =
+        crate::dependency_deltas::dependency_anchors_from_manifests_with_workspaces(
+            &manifest_pairs,
+            head.package_importers.as_ref(),
+            Some(&workspace_names),
+        );
+    let workspace_packages = crate::dependency_deltas::workspace_package_deltas_from_manifests(
         &manifest_pairs,
-        head.package_importers.as_ref(),
+        Some(&workspace_manifests),
     );
-    let deltas = build_decision_deltas(&head, &base, &dependency_anchors);
+    let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
     let surface = build_surface(options, &head, &deltas, &dependency_anchors, &old_paths);
 
     Ok(DecisionSurfaceProgrammaticOutput {
@@ -94,6 +103,7 @@ pub(super) struct DecisionAnalysis {
     internal_consumers: Option<FxHashMap<String, u64>>,
     package_importers: Option<FxHashMap<String, fallow_engine::module_graph::PackageImporters>>,
     routing: fallow_output::RoutingFacts,
+    workspaces: Vec<fallow_config::WorkspaceInfo>,
     /// The configuration the analysis session loaded, kept so the base
     /// snapshot can resolve rule severity against the head configuration.
     pub(super) config: fallow_config::ResolvedConfig,
@@ -220,6 +230,7 @@ pub(super) fn run_decision_analysis(
         internal_consumers: graph_signals.internal_consumers,
         package_importers: graph_signals.package_importers,
         routing,
+        workspaces: session.workspaces().to_vec(),
         config: session.config().clone(),
     })
 }
@@ -358,6 +369,7 @@ fn build_decision_deltas(
     head: &DecisionAnalysis,
     base: &DecisionSnapshot,
     dependency_anchors: &[crate::decision_surface::DependencyAnchor],
+    workspace_packages: Vec<String>,
 ) -> ReviewDeltas {
     let head_snapshot = snapshot_from_decision_analysis(head);
     let mut deltas = fallow_output::ReviewDeltas {
@@ -375,8 +387,11 @@ fn build_decision_deltas(
         ),
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
+        workspace_dependency_added: Vec::new(),
+        workspace_package_added: Vec::new(),
     };
     crate::dependency_deltas::fill_dependency_delta_keys(&mut deltas, dependency_anchors);
+    crate::dependency_deltas::fill_workspace_package_delta_keys(&mut deltas, workspace_packages);
     deltas
 }
 

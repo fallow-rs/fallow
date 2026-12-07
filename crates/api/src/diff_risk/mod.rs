@@ -161,10 +161,24 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
     };
     let files = read_files(input, &mut base);
 
+    let mut workspace_names: Option<FxHashSet<String>> = None;
     let mut raw = Vec::new();
     for file in &files {
         let rules = input.rules.for_path(&file.abs);
-        detect_file(input.root, file, &rules, &mut raw);
+        if rules.added_dependency != Severity::Off
+            && crate::dependency_deltas::is_manifest_path(&file.rel)
+            && workspace_names.is_none()
+        {
+            let workspaces = match input.rules {
+                DiffRiskRules::Config(config) => fallow_config::discover_workspaces_with_patterns(
+                    input.root,
+                    &config.workspace_patterns,
+                ),
+                DiffRiskRules::Rules(_) => fallow_config::discover_workspaces(input.root),
+            };
+            workspace_names = Some(crate::dependency_deltas::workspace_name_set(&workspaces));
+        }
+        detect_file(input.root, file, &rules, workspace_names.as_ref(), &mut raw);
     }
     detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
@@ -419,7 +433,13 @@ fn detect_config_changes(
     }
 }
 
-fn detect_file(root: &Path, file: &FileTexts, rules: &RulesConfig, raw: &mut Vec<RawFinding>) {
+fn detect_file(
+    root: &Path,
+    file: &FileTexts,
+    rules: &RulesConfig,
+    workspace_names: Option<&FxHashSet<String>>,
+    raw: &mut Vec<RawFinding>,
+) {
     let base = file.base.as_deref().unwrap_or("");
     let Some(head) = file.head.as_deref() else {
         return;
@@ -510,20 +530,50 @@ fn detect_file(root: &Path, file: &FileTexts, rules: &RulesConfig, raw: &mut Vec
     }
 
     if rules.added_dependency != Severity::Off && crate::dependency_deltas::is_manifest_path(rel) {
-        let deltas = crate::dependency_deltas::manifest_dependency_deltas(base, head);
-        for added in deltas.added {
-            let evidence = format!("{}@{} ({})", added.name, added.to, added.section);
-            raw.push(RawFinding {
-                rule: DiffRiskRule::AddedDependency,
-                kind: None,
-                path: rel.to_owned(),
-                line: (added.line > 0).then_some(added.line),
-                message: format!("The change adds the dependency `{}`", added.name),
-                evidence,
-                related: Vec::new(),
-                min_severity: None,
-            });
-        }
+        detect_added_dependencies(rel, base, head, workspace_names, raw);
+    }
+}
+
+fn detect_added_dependencies(
+    rel: &str,
+    base: &str,
+    head: &str,
+    workspace_names: Option<&FxHashSet<String>>,
+    raw: &mut Vec<RawFinding>,
+) {
+    let deltas = crate::dependency_deltas::manifest_dependency_deltas_with_workspaces(
+        base,
+        head,
+        workspace_names,
+    );
+    for added in deltas.added {
+        let evidence = format!("{}@{} ({})", added.name, added.to, added.section);
+        raw.push(RawFinding {
+            rule: DiffRiskRule::AddedDependency,
+            kind: None,
+            path: rel.to_owned(),
+            line: (added.line > 0).then_some(added.line),
+            message: format!("The change adds the dependency `{}`", added.name),
+            evidence,
+            related: Vec::new(),
+            min_severity: None,
+        });
+    }
+    for added in deltas.workspace_added {
+        let evidence = format!("{}@{} ({}, workspace)", added.name, added.to, added.section);
+        raw.push(RawFinding {
+            rule: DiffRiskRule::AddedDependency,
+            kind: None,
+            path: rel.to_owned(),
+            line: (added.line > 0).then_some(added.line),
+            message: format!(
+                "The change adds the internal workspace dependency `{}`",
+                added.name
+            ),
+            evidence,
+            related: Vec::new(),
+            min_severity: None,
+        });
     }
 }
 
@@ -1430,10 +1480,16 @@ mod tests {
             "src/__generated__/graphql.ts",
             "src/generated/client.ts",
         ] {
-            detect_file(root, &file(rel, "", head), &rules, &mut raw);
+            detect_file(root, &file(rel, "", head), &rules, None, &mut raw);
         }
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
-        detect_file(root, &file("src/schema.ts", "", head), &rules, &mut raw);
+        detect_file(
+            root,
+            &file("src/schema.ts", "", head),
+            &rules,
+            None,
+            &mut raw,
+        );
         assert_eq!(
             rules_of(&raw),
             vec![(DiffRiskRule::AddedSuppression, "@ts-nocheck")]
@@ -1446,11 +1502,29 @@ mod tests {
         let mut raw = Vec::new();
         let root = Path::new("/project");
         let rules = RulesConfig::default();
-        detect_file(root, &file("test-d/hooks.ts", "", head), &rules, &mut raw);
-        detect_file(root, &file("src/a.test-d.ts", "", head), &rules, &mut raw);
-        detect_file(root, &file("src/a.test.ts", "", head), &rules, &mut raw);
+        detect_file(
+            root,
+            &file("test-d/hooks.ts", "", head),
+            &rules,
+            None,
+            &mut raw,
+        );
+        detect_file(
+            root,
+            &file("src/a.test-d.ts", "", head),
+            &rules,
+            None,
+            &mut raw,
+        );
+        detect_file(
+            root,
+            &file("src/a.test.ts", "", head),
+            &rules,
+            None,
+            &mut raw,
+        );
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
-        detect_file(root, &file("src/a.ts", "", head), &rules, &mut raw);
+        detect_file(root, &file("src/a.ts", "", head), &rules, None, &mut raw);
         assert_eq!(
             rules_of(&raw),
             vec![(DiffRiskRule::AddedSuppression, "@ts-expect-error")]
@@ -1468,12 +1542,12 @@ mod tests {
         let head = "it.skip('a', f);\n";
         let mut raw = Vec::new();
         let rust = file("crates/cli/tests/integration/a_tests.rs", base, head);
-        detect_file(root, &rust, &rules, &mut raw);
+        detect_file(root, &rust, &rules, None, &mut raw);
         detect_removed_tests(root, std::slice::from_ref(&rust), &mut raw);
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
 
         let js = file("src/a.test.ts", base, head);
-        detect_file(root, &js, &rules, &mut raw);
+        detect_file(root, &js, &rules, None, &mut raw);
         detect_removed_tests(root, std::slice::from_ref(&js), &mut raw);
         assert_eq!(
             rules_of(&raw),
@@ -1481,6 +1555,36 @@ mod tests {
                 (DiffRiskRule::WeakenedTests, "it.skip"),
                 (DiffRiskRule::WeakenedTests, "test cases: 2 -> 1"),
             ]
+        );
+    }
+
+    #[test]
+    fn added_dependency_separates_workspace_edges_from_third_party() {
+        let root = Path::new("/project");
+        let rules = RulesConfig {
+            added_dependency: Severity::Warn,
+            ..RulesConfig::default()
+        };
+        let base = r#"{ "name": "@acme/app", "dependencies": {} }"#;
+        let head = r#"{ "name": "@acme/app", "dependencies": { "@acme/shared": "workspace:*", "left-pad": "^1.3.0" } }"#;
+        let mut raw = Vec::new();
+        detect_file(
+            root,
+            &file("packages/app/package.json", base, head),
+            &rules,
+            None,
+            &mut raw,
+        );
+        assert_eq!(raw.len(), 2);
+        assert_eq!(raw[0].message, "The change adds the dependency `left-pad`");
+        assert_eq!(raw[0].evidence, "left-pad@^1.3.0 (dependencies)");
+        assert_eq!(
+            raw[1].message,
+            "The change adds the internal workspace dependency `@acme/shared`"
+        );
+        assert_eq!(
+            raw[1].evidence,
+            "@acme/shared@workspace:* (dependencies, workspace)"
         );
     }
 

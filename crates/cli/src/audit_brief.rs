@@ -60,6 +60,8 @@ pub fn build_review_deltas(
         public_api_added: introduced_keys(head_public_api, base_public_api),
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
+        workspace_dependency_added: Vec::new(),
+        workspace_package_added: Vec::new(),
     }
 }
 
@@ -1329,6 +1331,24 @@ fn print_deltas_human(deltas: &ReviewDeltas) {
             crate::report::plural(deltas.public_api_added.len()),
         );
     }
+    if !deltas.workspace_package_added.is_empty() {
+        eprintln!(
+            "  new workspace package{}: {}",
+            crate::report::plural(deltas.workspace_package_added.len()),
+            dependency_key_names(&deltas.workspace_package_added)
+        );
+    }
+    if !deltas.workspace_dependency_added.is_empty() {
+        eprintln!(
+            "  new workspace dependenc{}: {}",
+            if deltas.workspace_dependency_added.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            },
+            dependency_key_names(&deltas.workspace_dependency_added)
+        );
+    }
     if !deltas.dependency_added.is_empty() {
         eprintln!(
             "  new third-party dependenc{}: {}",
@@ -1351,7 +1371,7 @@ fn print_deltas_human(deltas: &ReviewDeltas) {
 
 /// Render dependency delta keys (`<manifest>::<name>[@<from>-><to>]`) as the
 /// names a human reads: `react ^18.0.0 to ^19.0.0 (package.json)`.
-fn dependency_key_names(keys: &[String]) -> String {
+pub fn dependency_key_names(keys: &[String]) -> String {
     keys.iter()
         .map(|key| {
             let (manifest, rest) = key.split_once("::").unwrap_or(("", key));

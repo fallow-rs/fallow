@@ -66,6 +66,10 @@ pub struct AuditResult {
     /// computed from the head sets vs the base snapshot; weakening + routing are
     /// computed from git over the changed files. `None` off the brief path.
     pub review_deltas: Option<crate::audit_brief::ReviewDeltas>,
+    /// Advisory workspace governance changes (new workspace packages and new
+    /// workspace-to-workspace dependency edges). Computed on both `audit` and
+    /// `audit --brief` whenever a `package.json` changed; never affects gates.
+    pub workspace_changes: fallow_output::WorkspaceChangesReport,
     pub weakening_signals: Vec<weakening::WeakeningSignal>,
     /// Diff-risk findings of the audit rules (`weakened-tests`,
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
@@ -696,6 +700,7 @@ struct AuditResultParts {
     health: Option<HealthResult>,
     elapsed: Duration,
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
+    workspace_changes: fallow_output::WorkspaceChangesReport,
     weakening_signals: Vec<weakening::WeakeningSignal>,
     diff_risk: fallow_output::DiffRiskReport,
     routing: Option<routing::RoutingFacts>,
@@ -1274,6 +1279,15 @@ fn finish_audit_result(
         diff_risk: &outcome.diff_risk,
     });
 
+    let workspace_changes = if let Some(ref deltas) = brief.review_deltas {
+        fallow_output::WorkspaceChangesReport {
+            workspace_package_added: deltas.workspace_package_added.clone(),
+            workspace_dependency_added: deltas.workspace_dependency_added.clone(),
+        }
+    } else {
+        compute_audit_workspace_changes(opts.root, &input.base_ref, &changed_files, check.as_ref())
+    };
+
     build_audit_result(AuditResultParts {
         verdict: outcome.verdict,
         failed_on_warnings: outcome
@@ -1299,6 +1313,7 @@ fn finish_audit_result(
         health,
         elapsed: input.start.elapsed(),
         review_deltas: brief.review_deltas,
+        workspace_changes,
         weakening_signals: brief.weakening_signals,
         diff_risk: outcome.diff_risk,
         routing: brief.routing,
@@ -1328,6 +1343,7 @@ struct AuditBriefExternalData {
     routing: Option<routing::RoutingFacts>,
     diff_evidence: BriefDiffEvidence,
     dependency_anchors: Vec<crate::audit_decision_surface::DependencyAnchor>,
+    workspace_packages_added: Vec<String>,
 }
 
 fn prepare_audit_brief_external_data(
@@ -1339,18 +1355,16 @@ fn prepare_audit_brief_external_data(
     let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
-    let dependency_anchors = compute_dependency_anchors(
-        opts.root,
-        base_ref,
-        changed_files,
-        check.and_then(|check| check.package_importers.as_ref()),
-        &|rel| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel),
-    );
+    let (dependency_anchors, workspace_packages_added) =
+        compute_manifest_deltas(opts.root, base_ref, changed_files, check, &|rel| {
+            diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel)
+        });
     AuditBriefExternalData {
         security_step_signals,
         routing,
         diff_evidence,
         dependency_anchors,
+        workspace_packages_added,
     }
 }
 
@@ -1597,14 +1611,11 @@ fn benchmark_audit_review_brief_started_at(
         rendered_bytes: rendered.len(),
     };
     let changed_files: FxHashSet<PathBuf> = result.changed_files.drain(..).collect();
-    let dependency_anchors = compute_dependency_anchors(
+    let (dependency_anchors, workspace_packages_added) = compute_manifest_deltas(
         &corpus.root,
         &result.base_ref,
         &changed_files,
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.package_importers.as_ref()),
+        result.check.as_ref(),
         &|rel| diff_rename_old_path(result.diff_index.as_ref(), rel),
     );
     corpus.state = Some(AuditReviewBenchmarkState {
@@ -1630,6 +1641,7 @@ fn benchmark_audit_review_brief_started_at(
                 diff_index: result.diff_index.take(),
             },
             dependency_anchors,
+            workspace_packages_added,
         },
     });
     Ok(benchmark_result)
@@ -1655,6 +1667,7 @@ fn compute_audit_brief_data_with_lookups(
                 external.security_step_signals,
                 external.routing,
                 external.dependency_anchors,
+                external.workspace_packages_added,
             )),
         ),
         None => (None, None),
@@ -1669,25 +1682,30 @@ fn compute_audit_brief_data_with_lookups(
             )
         });
     let rename_old_path = |rel: &str| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel);
-    let (security_step_signals, routing, dependency_anchors) = preloaded.unwrap_or_else(|| {
-        (
-            compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
-            input
-                .check
-                .map(|check| routing::brief_routing(input.opts.root, check, input.changed_files)),
-            compute_dependency_anchors(
+    let (security_step_signals, routing, dependency_anchors, workspace_packages_added) = preloaded
+        .unwrap_or_else(|| {
+            let (anchors, workspace_packages) = compute_manifest_deltas(
                 input.opts.root,
                 input.base_ref,
                 input.changed_files,
-                input
-                    .check
-                    .and_then(|check| check.package_importers.as_ref()),
+                input.check,
                 &rename_old_path,
-            ),
-        )
-    });
+            );
+            (
+                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
+                input.check.map(|check| {
+                    routing::brief_routing(input.opts.root, check, input.changed_files)
+                }),
+                anchors,
+                workspace_packages,
+            )
+        });
     if let Some(deltas) = review_deltas.as_mut() {
         fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, &dependency_anchors);
+        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+            deltas,
+            workspace_packages_added,
+        );
     }
     let weakening_signals = brief_weakening_signals(input.diff_risk, security_step_signals);
 
@@ -2018,25 +2036,29 @@ fn brief_weakening_signals(
 }
 
 /// Read every changed `package.json` at head and at base (through the batch
-/// git reader) and project the pairs onto dependency anchors through the
-/// shared builder in `fallow_api::dependency_deltas`, so the CLI and the typed
-/// runtime cannot drift. Manifest keys are root-relative like every other
-/// anchor; the git read uses the repository-relative path. Best-effort like the
-/// weakening scan: an unreadable manifest yields nothing, and a base-reader
-/// error stops the scan.
-fn compute_dependency_anchors(
+/// git reader) and project the pairs onto dependency anchors and newly added
+/// workspace packages through the shared builders in
+/// `fallow_api::dependency_deltas`, so the CLI and the typed runtime cannot
+/// drift. Manifest keys are root-relative like every other anchor; the git read
+/// uses the repository-relative path. Best-effort like the weakening scan: an
+/// unreadable manifest yields nothing, and a base-reader error stops the scan.
+fn compute_manifest_deltas(
     root: &Path,
     base_ref: &str,
     changed_files: &FxHashSet<PathBuf>,
-    package_importers: Option<&FxHashMap<String, fallow_engine::module_graph::PackageImporters>>,
+    check: Option<&CheckResult>,
     rename_old_path: &dyn Fn(&str) -> Option<String>,
-) -> Vec<crate::audit_decision_surface::DependencyAnchor> {
+) -> (
+    Vec<crate::audit_decision_surface::DependencyAnchor>,
+    Vec<String>,
+) {
     use fallow_api::dependency_deltas::{
-        ManifestPair, dependency_anchors_from_manifests, is_manifest_path,
+        ManifestPair, dependency_anchors_from_manifests_with_workspaces, is_manifest_path,
+        workspace_manifest_map, workspace_name_set, workspace_package_deltas_from_manifests,
     };
 
     let Some(git_root) = git_toplevel(root) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let root_prefix = root
         .strip_prefix(&git_root)
@@ -2054,11 +2076,11 @@ fn compute_dependency_anchors(
         }
     }
     if manifests.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     manifests.sort();
     let Some(mut reader) = BaseFileReader::spawn(root) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
 
     let mut pairs = Vec::new();
@@ -2089,7 +2111,71 @@ fn compute_dependency_anchors(
             head,
         });
     }
-    dependency_anchors_from_manifests(&pairs, package_importers)
+    let package_importers = check.and_then(|c| c.package_importers.as_ref());
+    let workspace_names = check.map(|c| workspace_name_set(&c.workspaces));
+    let workspace_manifests = check.map(|c| workspace_manifest_map(&c.workspaces, root));
+    let anchors = dependency_anchors_from_manifests_with_workspaces(
+        &pairs,
+        package_importers,
+        workspace_names.as_ref(),
+    );
+    let workspace_packages =
+        workspace_package_deltas_from_manifests(&pairs, workspace_manifests.as_ref());
+    (anchors, workspace_packages)
+}
+
+/// Compute advisory workspace changes on the non-brief `fallow audit` path.
+/// Returns immediately with zero git calls when no `package.json` changed.
+fn compute_audit_workspace_changes(
+    root: &Path,
+    base_ref: &str,
+    changed_files: &FxHashSet<PathBuf>,
+    check: Option<&CheckResult>,
+) -> fallow_output::WorkspaceChangesReport {
+    let has_manifest = changed_files.iter().any(|abs| {
+        abs.strip_prefix(root).is_ok_and(|rel| {
+            fallow_api::dependency_deltas::is_manifest_path(
+                &rel.to_string_lossy().replace('\\', "/"),
+            )
+        })
+    });
+    if !has_manifest {
+        return fallow_output::WorkspaceChangesReport::default();
+    }
+    let renames: FxHashMap<String, String> =
+        fallow_engine::changed_files::try_get_renamed_files(root, base_ref)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rename| {
+                let to = rename
+                    .to
+                    .strip_prefix(root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let from = rename
+                    .from
+                    .strip_prefix(root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                Some((to, from))
+            })
+            .collect();
+    let (anchors, workspace_packages) =
+        compute_manifest_deltas(root, base_ref, changed_files, check, &|rel| {
+            renames.get(rel).cloned()
+        });
+    let mut deltas = crate::audit_brief::ReviewDeltas::default();
+    fallow_api::dependency_deltas::fill_dependency_delta_keys(&mut deltas, &anchors);
+    fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+        &mut deltas,
+        workspace_packages,
+    );
+    fallow_output::WorkspaceChangesReport {
+        workspace_package_added: deltas.workspace_package_added,
+        workspace_dependency_added: deltas.workspace_dependency_added,
+    }
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
@@ -2116,6 +2202,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         health: parts.health,
         elapsed: parts.elapsed,
         review_deltas: parts.review_deltas,
+        workspace_changes: parts.workspace_changes,
         weakening_signals: parts.weakening_signals,
         diff_risk: parts.diff_risk,
         routing: parts.routing,

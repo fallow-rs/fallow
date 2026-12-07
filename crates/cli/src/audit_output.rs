@@ -454,6 +454,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
     // cleared its only finding, which leaves no section to print.
     if !quiet {
         super::cleared_complexity::print_section(result, show_headers);
+        print_audit_workspace_changes_section(result, show_headers);
     }
 
     if !has_dupe_groups && let Some(ref dupes) = result.dupes {
@@ -502,6 +503,45 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
 
     print_audit_styling_summary(result, show_headers);
     print_audit_diff_risk_section(result, show_headers);
+}
+
+/// Advisory workspace governance changes (new workspace packages and new
+/// workspace-to-workspace dependency edges). Never affects the verdict or exit
+/// code.
+fn print_audit_workspace_changes_section(result: &AuditResult, show_headers: bool) {
+    if result.workspace_changes.is_empty() {
+        return;
+    }
+    print_audit_section_header(
+        show_headers,
+        "── Workspace changes (advisory) ───────────────────",
+    );
+    if !result.workspace_changes.workspace_package_added.is_empty() {
+        outln!(
+            "  new workspace package{}: {}",
+            crate::report::plural(result.workspace_changes.workspace_package_added.len()),
+            crate::audit_brief::dependency_key_names(
+                &result.workspace_changes.workspace_package_added
+            ),
+        );
+    }
+    if !result
+        .workspace_changes
+        .workspace_dependency_added
+        .is_empty()
+    {
+        outln!(
+            "  new workspace dependenc{}: {}",
+            if result.workspace_changes.workspace_dependency_added.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            },
+            crate::audit_brief::dependency_key_names(
+                &result.workspace_changes.workspace_dependency_added
+            ),
+        );
+    }
 }
 
 /// Diff-risk section: one line for each finding, with its rule, location and
@@ -1249,6 +1289,8 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
             complexity,
             diff_risk: result.diff_risk.clone(),
             cleared_complexity: super::cleared_complexity::report(result),
+            workspace_changes: (!result.workspace_changes.is_empty())
+                .then(|| result.workspace_changes.clone()),
             workspace_diagnostics: crate::report::notices::audit_run_notices(result),
             next_steps: audit_next_steps(result),
         },

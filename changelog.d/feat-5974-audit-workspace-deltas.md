@@ -1,0 +1,3 @@
+### Added
+
+- **Advisory workspace package and workspace-edge deltas in `fallow audit` and `fallow audit --brief`.** Newly added workspace `package.json` manifests are surfaced in `deltas.workspace_package_added` (on `audit --brief`), `workspace_changes.workspace_package_added` (on `audit`), and human output without changing default gate exit codes. Newly added internal workspace dependencies (`workspace:` protocol or discovered workspace package names) are separated from third-party npm dependencies into `deltas.workspace_dependency_added`, `workspace_changes.workspace_dependency_added`, internal-workspace decision-surface framing, and distinct `added-dependency` diff-risk messages.

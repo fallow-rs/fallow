@@ -103,8 +103,11 @@ pub struct CoordinationAnchor {
 /// Which manifest change a dependency decision frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyChangeKind {
-    /// Entries the base manifest did not declare.
+    /// Third-party entries the base manifest did not declare.
     Added,
+    /// Internal workspace entries (`workspace:` or a discovered workspace
+    /// package) the base manifest did not declare.
+    WorkspaceAdded,
     /// Entries whose range crossed a major version.
     MajorBump,
 }
@@ -498,6 +501,10 @@ fn dependency_question(anchor: &DependencyAnchor) -> String {
             "`{}` adds {count} third-party dependenc{plural} ({names}), {reach}. What does each replace, and who owns the new surface?",
             anchor.manifest,
         ),
+        DependencyChangeKind::WorkspaceAdded => format!(
+            "`{}` adds {count} internal workspace dependenc{plural} ({names}), {reach}. Is this cross-workspace edge intended?",
+            anchor.manifest,
+        ),
         DependencyChangeKind::MajorBump if anchor.importers == 0 => format!(
             "`{}` moves {count} dependenc{plural} across a major version ({names}), {reach}. Which changelog-listed changes reach the build, config, or types?",
             anchor.manifest,
@@ -514,6 +521,13 @@ fn dependency_tradeoff(anchor: &DependencyAnchor) -> String {
     match anchor.kind {
         DependencyChangeKind::Added => format!(
             "Takes on {count} new maintenance and supply-chain surface{}; {} in-repo {} outside this diff already {} the added packages.",
+            if count == 1 { "" } else { "s" },
+            anchor.out_of_diff_importers,
+            modules_word(anchor.out_of_diff_importers),
+            agrees("import", anchor.out_of_diff_importers),
+        ),
+        DependencyChangeKind::WorkspaceAdded => format!(
+            "Introduces {count} new internal workspace edge{}; {} in-repo {} outside this diff already {} the added packages.",
             if count == 1 { "" } else { "s" },
             anchor.out_of_diff_importers,
             modules_word(anchor.out_of_diff_importers),
@@ -549,7 +563,7 @@ fn append_dependency_decisions(decisions: &mut Vec<Decision>, inputs: &DecisionI
                 blast: anchor.importers,
                 internal_consumer_count: anchor.out_of_diff_importers,
                 reversibility_weight: match anchor.kind {
-                    DependencyChangeKind::Added => None,
+                    DependencyChangeKind::Added | DependencyChangeKind::WorkspaceAdded => None,
                     DependencyChangeKind::MajorBump => Some(MAJOR_BUMP_REVERSIBILITY_WEIGHT),
                 },
             },
@@ -727,6 +741,8 @@ mod tests {
             public_api_added: public_api.iter().map(|s| (*s).to_string()).collect(),
             dependency_added: Vec::new(),
             dependency_major_bumped: Vec::new(),
+            workspace_dependency_added: Vec::new(),
+            workspace_package_added: Vec::new(),
         }
     }
 
