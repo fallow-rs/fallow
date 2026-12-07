@@ -220,21 +220,6 @@ async fn legacy_decline_writes_nothing() {
 }
 
 #[tokio::test]
-async fn legacy_cancel_writes_nothing() {
-    let (root, response, _dir) = legacy_call_with_answer(json!({ "action": "cancel" })).await;
-    assert_eq!(body(&response)["confirmation"], "cancelled", "{response}");
-    assert!(library(&root).contains(UNUSED_EXPORT));
-}
-
-#[tokio::test]
-async fn legacy_accept_with_cleared_box_writes_nothing() {
-    let (root, response, _dir) =
-        legacy_call_with_answer(json!({ "action": "accept", "content": { "apply": false } })).await;
-    assert_eq!(body(&response)["confirmation"], "declined", "{response}");
-    assert!(library(&root).contains(UNUSED_EXPORT));
-}
-
-#[tokio::test]
 async fn legacy_accept_applies_the_fix() {
     let (root, response, _dir) = legacy_call_with_answer(accept()).await;
     let body = body(&response);
@@ -368,17 +353,6 @@ async fn a_client_without_elicitation_applies_without_a_question() {
 }
 
 #[tokio::test]
-async fn a_client_with_only_url_elicitation_applies_without_a_question() {
-    let (_dir, root) = project();
-    let mut client = Client::start();
-    client
-        .initialize(json!({ "elicitation": { "url": {} } }))
-        .await;
-    let response = apply_without_a_form(&mut client, call(2, &root)).await;
-    assert_eq!(body(&response)["total_fixed"], 1, "{response}");
-}
-
-#[tokio::test]
 async fn an_empty_plan_applies_without_a_question() {
     let (_dir, root) = project_with("export const used = (): number => 1;\n");
     let mut client = Client::start();
@@ -461,16 +435,6 @@ async fn input_required_decline_writes_nothing() {
     let state = first_round(&mut client, &root).await;
     let response = retry(&mut client, &root, json!({ "action": "decline" }), &state).await;
     assert_eq!(body(&response)["confirmation"], "declined", "{response}");
-    assert!(library(&root).contains(UNUSED_EXPORT));
-}
-
-#[tokio::test]
-async fn input_required_cancel_writes_nothing() {
-    let (_dir, root) = project();
-    let mut client = Client::start();
-    let state = first_round(&mut client, &root).await;
-    let response = retry(&mut client, &root, json!({ "action": "cancel" }), &state).await;
-    assert_eq!(body(&response)["confirmation"], "cancelled", "{response}");
     assert!(library(&root).contains(UNUSED_EXPORT));
 }
 

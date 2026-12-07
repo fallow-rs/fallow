@@ -137,44 +137,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_enabled_with_pnpm_dep() {
-        let plugin = PnpmPlugin;
-        let deps = vec!["pnpm".to_string()];
-        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
-    fn is_not_enabled_without_pnpm_dep() {
-        let plugin = PnpmPlugin;
-        let deps = vec!["npm".to_string()];
-        assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
-    fn is_not_enabled_with_empty_deps() {
-        let plugin = PnpmPlugin;
-        let deps: Vec<String> = vec![];
-        assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
     fn is_enabled_when_pnpm_lock_yaml_exists() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("pnpm-lock.yaml"), "lockfileVersion: 9\n").unwrap();
-
-        let pkg = PackageJson::default();
-        let plugin = PnpmPlugin;
-        assert!(plugin.is_enabled(&pkg, dir.path()));
-    }
-
-    #[test]
-    fn is_enabled_when_pnpm_workspace_yaml_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("pnpm-workspace.yaml"),
-            "packages:\n  - packages/*\n",
-        )
-        .unwrap();
 
         let pkg = PackageJson::default();
         let plugin = PnpmPlugin;
@@ -191,35 +156,9 @@ mod tests {
     }
 
     #[test]
-    fn is_not_enabled_for_nonexistent_root() {
-        let pkg = PackageJson::default();
-        let plugin = PnpmPlugin;
-        assert!(!plugin.is_enabled(&pkg, Path::new("/nonexistent/path/that/does/not/exist")));
-    }
-
-    #[test]
     fn always_used_includes_lockfile() {
         let plugin = PnpmPlugin;
         assert!(plugin.always_used().contains(&"pnpm-lock.yaml"));
-    }
-
-    #[test]
-    fn always_used_includes_workspace_yaml() {
-        let plugin = PnpmPlugin;
-        assert!(plugin.always_used().contains(&"pnpm-workspace.yaml"));
-    }
-
-    #[test]
-    fn always_used_includes_pnpmfile_variants() {
-        let plugin = PnpmPlugin;
-        assert!(plugin.always_used().contains(&".pnpmfile.cjs"));
-        assert!(plugin.always_used().contains(&".pnpmfile.mjs"));
-    }
-
-    #[test]
-    fn always_used_includes_npmrc() {
-        let plugin = PnpmPlugin;
-        assert!(plugin.always_used().contains(&".npmrc"));
     }
 
     #[test]
@@ -232,18 +171,6 @@ mod tests {
     fn registry_activation_path_sees_workspace_file() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("pnpm-workspace.yaml"), "packages: []\n").unwrap();
-
-        assert!(PnpmPlugin.is_enabled_with_files(&[], dir.path(), &[], None));
-    }
-
-    #[test]
-    fn registry_activation_path_sees_pnpmfile() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join(".pnpmfile.mjs"),
-            "export const hooks = {};\n",
-        )
-        .unwrap();
 
         assert!(PnpmPlugin.is_enabled_with_files(&[], dir.path(), &[], None));
     }

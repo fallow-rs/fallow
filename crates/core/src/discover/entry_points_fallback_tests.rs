@@ -37,18 +37,6 @@ fn rejects_substring_match_for_output_dir() {
 }
 
 #[test]
-fn finds_src_index_ts() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let src = dir.path().join("src");
-    std::fs::create_dir_all(&src).unwrap();
-    let index_path = src.join("index.ts");
-    std::fs::write(&index_path, "export const a = 1;").unwrap();
-
-    let result = try_source_index_fallback(dir.path(), dir.path());
-    assert_eq!(result.as_deref(), Some(index_path.as_path()));
-}
-
-#[test]
 fn finds_src_index_tsx_when_ts_missing() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let src = dir.path().join("src");

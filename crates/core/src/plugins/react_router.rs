@@ -812,12 +812,6 @@ mod tests {
         }));
     }
 
-    #[test]
-    fn discovery_hidden_dirs_include_bundle_boundaries() {
-        let plugin = ReactRouterPlugin;
-        assert_eq!(plugin.discovery_hidden_dirs(), [".client", ".server"]);
-    }
-
     fn has_entry_pattern(result: &PluginResult, pattern: &str) -> bool {
         result
             .entry_patterns

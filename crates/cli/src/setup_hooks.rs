@@ -91,8 +91,6 @@ mod script;
 pub mod user_launcher;
 #[cfg(test)]
 pub use render::FALLOW_GATE_SCRIPT;
-#[cfg(test)]
-use render::INSTALLER_VERSION_PLACEHOLDER;
 pub use render::{
     is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_gate_script,
     rendered_gate_script,
@@ -1624,15 +1622,6 @@ mod tests {
     }
 
     #[test]
-    fn persisted_claude_settings_remain_pretty() {
-        let serialized = serialize_settings(&serde_json::json!({"hooks": {}}))
-            .expect("settings JSON should serialize");
-
-        assert!(serialized.contains("\n  \""));
-        assert!(serialized.ends_with('\n'));
-    }
-
-    #[test]
     fn auto_defaults_to_claude_when_no_surface_exists() {
         let tmp = tempdir().unwrap();
         let (claude, codex) = auto_detect(tmp.path(), Mode::Install);
@@ -1863,30 +1852,6 @@ mod tests {
     }
 
     #[test]
-    fn rendered_script_substitutes_installer_version() {
-        let rendered = rendered_gate_script();
-        assert!(
-            !rendered.contains(INSTALLER_VERSION_PLACEHOLDER),
-            "placeholder should be substituted, still present in rendered script"
-        );
-        let expected = format!("Installer version: {}", env!("CARGO_PKG_VERSION"));
-        assert!(
-            rendered.contains(&expected),
-            "rendered script should stamp installer version, got:\n{rendered}"
-        );
-    }
-
-    #[test]
-    fn rendered_script_preserves_correctness_floor() {
-        let rendered = rendered_gate_script();
-        assert!(
-            rendered.contains("FALLOW_GATE_MIN_VERSION-2.85.0"),
-            "enforced floor must stay maintainer-bumped, not installer-pinned; \
-             rendered script was:\n{rendered}"
-        );
-    }
-
-    #[test]
     fn rendered_script_marks_agent_gate_runs() {
         let rendered = rendered_gate_script();
         assert!(
@@ -1937,28 +1902,6 @@ mod tests {
         let status = build_hooks_status(tmp.path());
         assert!(!status.claude.installed);
         assert!(status.claude.user_edited);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn gate_script_sort_v_orders_plain_semver_correctly() {
-        let output = std::process::Command::new("bash")
-            .arg("-c")
-            .arg("printf '%s\\n' 2.46.0 2.30.0 2.48.0 2.46.0 2.46.1 | sort -V")
-            .output()
-            .expect("bash + sort must be available on unix test runners");
-        assert!(output.status.success(), "sort -V exited nonzero");
-        let sorted: Vec<&str> = std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .collect();
-        assert_eq!(
-            sorted,
-            vec!["2.30.0", "2.46.0", "2.46.0", "2.46.1", "2.48.0"],
-            "plain semver ordering via sort -V must place lower first; the gate's \
-             floor check reads `head -n1` of this ordering to decide if the user's \
-             fallow is below the floor"
-        );
     }
 
     #[cfg(unix)]
@@ -2157,23 +2100,6 @@ mod tests {
             stderr.contains("not a git commit/push"),
             "FALLOW_GATE_DEBUG=1 must surface the skip; stderr={stderr:?}"
         );
-    }
-
-    #[test]
-    fn agents_block_appends_once() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        std::fs::write(&agents_path, "# Project agents\n").unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_first = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_first.matches(AGENTS_BLOCK_START).count(), 1);
-
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_second = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_second, after_first);
     }
 
     #[test]

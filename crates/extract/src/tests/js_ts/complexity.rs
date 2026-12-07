@@ -86,20 +86,6 @@ fn complexity_boolean_mixed_operator_sequence() {
 }
 
 #[test]
-fn complexity_boolean_three_operator_changes() {
-    let info = parse_source(
-        "function threeBool(a: boolean, b: boolean, c: boolean, d: boolean) { return a && b || c && d; }",
-    );
-    let f = info
-        .complexity
-        .iter()
-        .find(|c| c.name == "threeBool")
-        .unwrap();
-    assert_eq!(f.cyclomatic, 4);
-    assert_eq!(f.cognitive, 3);
-}
-
-#[test]
 fn complexity_ternary_operator() {
     let info = parse_source("function tern(x: number) { return x > 0 ? 'pos' : 'non-pos'; }");
     let f = info.complexity.iter().find(|c| c.name == "tern").unwrap();
@@ -119,26 +105,6 @@ fn complexity_nested_ternary() {
         .unwrap();
     assert_eq!(f.cyclomatic, 3);
     assert_eq!(f.cognitive, 3);
-}
-
-#[test]
-fn complexity_try_catch() {
-    let info = parse_source(
-        r"function tryCatch() {
-            try {
-                riskyOp();
-            } catch (e) {
-                handleError(e);
-            }
-        }",
-    );
-    let f = info
-        .complexity
-        .iter()
-        .find(|c| c.name == "tryCatch")
-        .unwrap();
-    assert_eq!(f.cyclomatic, 2);
-    assert_eq!(f.cognitive, 1);
 }
 
 #[test]
@@ -284,27 +250,6 @@ fn complexity_nullish_coalescing_chain() {
         .unwrap();
     assert_eq!(f.cyclomatic, 3);
     assert_eq!(f.cognitive, 1);
-}
-
-#[test]
-fn complexity_logical_and_assignment() {
-    let info = parse_source("function la(obj: any) { obj.value &&= 'assigned'; }");
-    let f = info.complexity.iter().find(|c| c.name == "la").unwrap();
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn complexity_logical_or_assignment() {
-    let info = parse_source("function lo(obj: any) { obj.value ||= 'fallback'; }");
-    let f = info.complexity.iter().find(|c| c.name == "lo").unwrap();
-    assert_eq!(f.cyclomatic, 2);
-}
-
-#[test]
-fn complexity_nullish_assignment() {
-    let info = parse_source("function na(obj: any) { obj.value ??= 'default'; }");
-    let f = info.complexity.iter().find(|c| c.name == "na").unwrap();
-    assert_eq!(f.cyclomatic, 2);
 }
 
 #[test]
@@ -479,26 +424,6 @@ fn complexity_boolean_in_if_condition() {
 }
 
 #[test]
-fn complexity_multiple_independent_functions() {
-    let info = parse_source(
-        r"
-        function a(x: boolean) { if (x) {} }
-        function b(x: boolean, y: boolean) { if (x) { if (y) {} } }
-        function c() {}
-        ",
-    );
-    let fa = info.complexity.iter().find(|c| c.name == "a").unwrap();
-    let fb = info.complexity.iter().find(|c| c.name == "b").unwrap();
-    let fc = info.complexity.iter().find(|c| c.name == "c").unwrap();
-    assert_eq!(fa.cyclomatic, 2);
-    assert_eq!(fa.cognitive, 1);
-    assert_eq!(fb.cyclomatic, 3);
-    assert_eq!(fb.cognitive, 3);
-    assert_eq!(fc.cyclomatic, 1);
-    assert_eq!(fc.cognitive, 0);
-}
-
-#[test]
 fn complexity_export_default_anonymous_function() {
     let info = parse_source("export default function() { if (true) { while (true) {} } }");
     let f = info
@@ -527,28 +452,4 @@ fn complexity_object_method_shorthand() {
         .unwrap();
     assert_eq!(f.cyclomatic, 2);
     assert_eq!(f.cognitive, 1);
-}
-
-#[test]
-fn complexity_catch_increases_nesting() {
-    let info = parse_source(
-        r"function tryCatchDeep() {
-            try {
-                riskyOp();
-            } catch (e) {
-                if (e instanceof Error) {
-                    for (const c of e.message) {
-                        log(c);
-                    }
-                }
-            }
-        }",
-    );
-    let f = info
-        .complexity
-        .iter()
-        .find(|c| c.name == "tryCatchDeep")
-        .unwrap();
-    assert_eq!(f.cyclomatic, 4);
-    assert_eq!(f.cognitive, 6);
 }

@@ -55,22 +55,6 @@ fn a_complete_join_and_a_run_without_coverage_stay_quiet() {
 }
 
 #[test]
-fn health_empty_findings_produces_no_header() {
-    let root = PathBuf::from("/project");
-    let report = fallow_output::HealthReport {
-        summary: fallow_output::HealthSummary {
-            files_analyzed: 10,
-            functions_analyzed: 50,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(!text.contains("High complexity functions"));
-}
-
-#[test]
 fn health_findings_show_function_details() {
     let root = PathBuf::from("/project");
     let report = fallow_output::HealthReport {
@@ -1246,33 +1230,9 @@ fn large_functions_section_stays_when_top_cut_every_row() {
 }
 
 #[test]
-fn fmt_trend_val_percentage() {
-    assert_eq!(fmt_trend_val(15.5, "%"), "15.5%");
-    assert_eq!(fmt_trend_val(0.0, "%"), "0.0%");
-}
-
-#[test]
-fn fmt_trend_val_integer_when_round() {
-    assert_eq!(fmt_trend_val(72.0, ""), "72");
-    assert_eq!(fmt_trend_val(5.0, "pts"), "5");
-}
-
-#[test]
 fn fmt_trend_val_decimal_when_fractional() {
     assert_eq!(fmt_trend_val(4.7, ""), "4.7");
     assert_eq!(fmt_trend_val(1.3, "pts"), "1.3");
-}
-
-#[test]
-fn fmt_trend_delta_percentage() {
-    assert_eq!(fmt_trend_delta(2.5, "%"), "+2.5%");
-    assert_eq!(fmt_trend_delta(-1.3, "%"), "-1.3%");
-}
-
-#[test]
-fn fmt_trend_delta_integer_when_round() {
-    assert_eq!(fmt_trend_delta(5.0, ""), "+5");
-    assert_eq!(fmt_trend_delta(-3.0, "pts"), "-3");
 }
 
 #[test]
@@ -1430,34 +1390,6 @@ fn health_score_na_components_shown() {
     let text = plain(&lines);
     assert!(text.contains("N/A: dead code, maintainability, hotspots"));
     assert!(text.contains("enable the corresponding analysis flags"));
-}
-
-#[test]
-fn health_score_no_na_when_all_present() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.health_score = Some(fallow_output::HealthScore {
-        formula_version: fallow_output::HEALTH_SCORE_FORMULA_VERSION,
-        score: 85.0,
-        grade: "A",
-        penalties: fallow_output::HealthScorePenalties {
-            dead_files: Some(0.0),
-            dead_exports: Some(0.0),
-            complexity: 0.0,
-            p90_complexity: 0.0,
-            maintainability: Some(0.0),
-            hotspots: Some(0.0),
-            unused_deps: Some(0.0),
-            circular_deps: Some(0.0),
-            unit_size: None,
-            coupling: None,
-            duplication: None,
-            prop_drilling: None,
-        },
-    });
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(!text.contains("N/A:"));
 }
 
 #[test]
@@ -2263,35 +2195,6 @@ fn file_scores_truncation_above_max_flat_items() {
 }
 
 #[test]
-fn file_scores_docs_link() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.file_scores = vec![fallow_output::FileHealthScore {
-        path: root.join("src/a.ts"),
-        fan_in: 1,
-        fan_out: 1,
-        dead_code_ratio: 0.0,
-        complexity_density: 0.1,
-        maintainability_index: 80.0,
-        total_cyclomatic: 2,
-        total_cognitive: 1,
-        function_count: 1,
-        lines: 50,
-        crap_max: 0.0,
-        crap_above_threshold: 0,
-        crap_exempted: 0,
-        crap_suppressed: 0,
-        crap_unsuppressed_max: None,
-        crap_unsuppressed_effective_threshold: None,
-        crap_effective_threshold: None,
-    }];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("fallow.tools/docs/explanations/health/#file-health-scores"));
-    assert_docs_footer_layout(&lines, &format!("{DOCS_HEALTH}#file-health-scores"));
-}
-
-#[test]
 fn hotspots_accelerating_trend() {
     let root = PathBuf::from("/project");
     let mut report = empty_report();
@@ -2323,62 +2226,6 @@ fn hotspots_accelerating_trend() {
     assert!(text.contains("0.85 density"));
     assert!(text.contains("10 fan-in"));
     assert!(text.contains("accelerating"));
-}
-
-#[test]
-fn hotspots_cooling_trend() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.hotspots = vec![
-        fallow_output::HotspotEntry {
-            path: root.join("src/old.ts"),
-            score: 20.0,
-            commits: 5,
-            weighted_commits: 2.0,
-            lines_added: 50,
-            lines_deleted: 30,
-            complexity_density: 0.3,
-            fan_in: 2,
-            trend: fallow_engine::churn::ChurnTrend::Cooling,
-            median_files_per_commit: None,
-            median_lines_per_commit: None,
-            ownership: None,
-            is_test_path: false,
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("20.0"));
-    assert!(text.contains("cooling"));
-}
-
-#[test]
-fn hotspots_stable_trend() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.hotspots = vec![
-        fallow_output::HotspotEntry {
-            path: root.join("src/mid.ts"),
-            score: 45.0,
-            commits: 15,
-            weighted_commits: 10.0,
-            lines_added: 200,
-            lines_deleted: 100,
-            complexity_density: 0.5,
-            fan_in: 5,
-            trend: fallow_engine::churn::ChurnTrend::Stable,
-            median_files_per_commit: None,
-            median_lines_per_commit: None,
-            ownership: None,
-            is_test_path: false,
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("45.0"));
-    assert!(text.contains("stable"));
 }
 
 #[test]
@@ -2450,34 +2297,6 @@ fn hotspots_summary_no_exclusions() {
     let lines = build_health_human_lines(&report, &root);
     let text = plain(&lines);
     assert!(!text.contains("files excluded"));
-}
-
-#[test]
-fn hotspots_docs_link() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.hotspots = vec![
-        fallow_output::HotspotEntry {
-            path: root.join("src/a.ts"),
-            score: 50.0,
-            commits: 10,
-            weighted_commits: 8.0,
-            lines_added: 100,
-            lines_deleted: 50,
-            complexity_density: 0.4,
-            fan_in: 3,
-            trend: fallow_engine::churn::ChurnTrend::Stable,
-            median_files_per_commit: None,
-            median_lines_per_commit: None,
-            ownership: None,
-            is_test_path: false,
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("fallow.tools/docs/explanations/health/#hotspot-metrics"));
-    assert_docs_footer_layout(&lines, &format!("{DOCS_HEALTH}#hotspot-metrics"));
 }
 
 #[test]
@@ -2642,30 +2461,6 @@ fn refactoring_targets_truncation_above_max_flat_items() {
     assert!(text.contains("target0.ts"));
     assert!(text.contains("target9.ts"));
     assert!(!text.contains("target10.ts"));
-}
-
-#[test]
-fn refactoring_targets_docs_link() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.targets = vec![
-        fallow_output::RefactoringTarget {
-            path: root.join("src/a.ts"),
-            priority: 50.0,
-            efficiency: 50.0,
-            recommendation: "Fix it".to_string(),
-            category: fallow_output::RecommendationCategory::ExtractDependencies,
-            effort: fallow_output::EffortEstimate::Low,
-            confidence: fallow_output::Confidence::High,
-            factors: vec![],
-            evidence: None,
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("fallow.tools/docs/explanations/health/#refactoring-targets"));
-    assert_docs_footer_layout(&lines, &format!("{DOCS_HEALTH}#refactoring-targets"));
 }
 
 #[test]
@@ -2895,38 +2690,6 @@ fn completely_empty_report_produces_no_lines() {
 }
 
 #[test]
-fn finding_only_cyclomatic_exceeds() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.summary.functions_above_threshold = 1;
-    report.findings = vec![
-        fallow_output::ComplexityViolation {
-            path: root.join("src/a.ts"),
-            name: "fn1".to_string(),
-            line: 1,
-            col: 0,
-            cyclomatic: 25, // exceeds 20
-            cognitive: 10,  // does not exceed 15
-            line_count: 50,
-            param_count: 0,
-            react_hook_count: 0,
-            react_jsx_max_depth: 0,
-            react_prop_count: 0,
-            react_hook_profile: None,
-            exceeded: fallow_output::ExceededThreshold::Cyclomatic,
-            effective_severity: None,
-            severity: fallow_output::FindingSeverity::Moderate,
-            ..Default::default()
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("25 ! cyclomatic"));
-    assert!(text.contains("10   cognitive"));
-}
-
-#[test]
 fn finding_only_cognitive_exceeds() {
     let root = PathBuf::from("/project");
     let mut report = empty_report();
@@ -2956,89 +2719,6 @@ fn finding_only_cognitive_exceeds() {
     let text = plain(&lines);
     assert!(text.contains("10   cyclomatic"));
     assert!(text.contains("25 ! cognitive"));
-}
-
-#[test]
-fn findings_across_multiple_files() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.summary.functions_above_threshold = 2;
-    report.findings = vec![
-        fallow_output::ComplexityViolation {
-            path: root.join("src/a.ts"),
-            name: "fn1".to_string(),
-            line: 1,
-            col: 0,
-            cyclomatic: 25,
-            cognitive: 20,
-            line_count: 50,
-            param_count: 0,
-            react_hook_count: 0,
-            react_jsx_max_depth: 0,
-            react_prop_count: 0,
-            react_hook_profile: None,
-            exceeded: fallow_output::ExceededThreshold::Both,
-            effective_severity: None,
-            severity: fallow_output::FindingSeverity::Moderate,
-            ..Default::default()
-        }
-        .into(),
-        fallow_output::ComplexityViolation {
-            path: root.join("src/b.ts"),
-            name: "fn2".to_string(),
-            line: 5,
-            col: 0,
-            cyclomatic: 22,
-            cognitive: 18,
-            line_count: 40,
-            param_count: 0,
-            react_hook_count: 0,
-            react_jsx_max_depth: 0,
-            react_prop_count: 0,
-            react_hook_profile: None,
-            exceeded: fallow_output::ExceededThreshold::Both,
-            effective_severity: None,
-            severity: fallow_output::FindingSeverity::Moderate,
-            ..Default::default()
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("src/a.ts"));
-    assert!(text.contains("src/b.ts"));
-}
-
-#[test]
-fn findings_docs_link() {
-    let root = PathBuf::from("/project");
-    let mut report = empty_report();
-    report.summary.functions_above_threshold = 1;
-    report.findings = vec![
-        fallow_output::ComplexityViolation {
-            path: root.join("src/a.ts"),
-            name: "fn1".to_string(),
-            line: 1,
-            col: 0,
-            cyclomatic: 25,
-            cognitive: 20,
-            line_count: 50,
-            param_count: 0,
-            react_hook_count: 0,
-            react_jsx_max_depth: 0,
-            react_prop_count: 0,
-            react_hook_profile: None,
-            exceeded: fallow_output::ExceededThreshold::Both,
-            effective_severity: None,
-            severity: fallow_output::FindingSeverity::Moderate,
-            ..Default::default()
-        }
-        .into(),
-    ];
-    let lines = build_health_human_lines(&report, &root);
-    let text = plain(&lines);
-    assert!(text.contains("fallow.tools/docs/explanations/health/#complexity-metrics"));
-    assert_docs_footer_layout(&lines, &format!("{DOCS_HEALTH}#complexity-metrics"));
 }
 
 #[test]

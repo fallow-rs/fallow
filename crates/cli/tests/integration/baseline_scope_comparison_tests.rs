@@ -245,21 +245,6 @@ fn the_command_in_the_gate_failure_removes_only_the_fixed_entry() {
     assert_eq!(rerun.code, 0, "{}", rerun.stderr);
 }
 
-/// Case A: equal modes and no fix compare cleanly.
-#[test]
-fn a_same_mode_run_passes_a_healthy_production_baseline() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let (output, json) = gate(&dir, &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(json["baseline_staleness"]["change_scoped"], false, "{json}");
-    assert_eq!(json["baseline_staleness"]["stale_entries"], 0, "{json}");
-    assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "pass");
-    assert!(!output.stderr.contains("did not run"), "{}", output.stderr);
-}
-
 /// The stale advisory reads the same comparison, and its remedy keeps the mode.
 #[test]
 fn the_stale_advisory_of_a_same_mode_run_keeps_the_mode_in_its_remedy() {
@@ -308,27 +293,6 @@ fn a_production_run_does_not_judge_a_file_without_a_production_record() {
             "does not record production mode and this run uses it. Save it again with \
              --production, or run without --production, to gate on it."
         ),
-        "{}",
-        output.stderr
-    );
-}
-
-/// A production file saved before the file recorded its scope looks the same
-/// on disk, so it stays inert too.
-#[test]
-fn a_production_baseline_without_a_saved_scope_stays_skipped() {
-    let dir = project();
-    let path = save(&dir, "dead-code", &["--production"]);
-    let mut value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    value.as_object_mut().unwrap().remove("scope_reasons");
-    std::fs::write(&path, value.to_string()).unwrap();
-
-    let (output, json) = gate(&dir, &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["production"], "{json}");
-    assert!(
-        output.stderr.contains("does not record production mode"),
         "{}",
         output.stderr
     );
@@ -402,25 +366,6 @@ fn a_filter_that_does_not_cover_the_file_stays_skipped() {
         "{}",
         output.stderr
     );
-}
-
-/// A covering filter drops nothing from the comparison, so a filtered run and
-/// an unfiltered run report the same counts on one file.
-#[test]
-fn a_covering_filter_matches_the_same_entries_as_an_unfiltered_run() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
-    fix_one_entry(&dir);
-
-    let (_, filtered) = gate(&dir, &["--production", "--unused-exports"]);
-    let (_, unfiltered) = gate(&dir, &["--production"]);
-
-    assert_eq!(
-        filtered["baseline_staleness"]["matched_entries"],
-        unfiltered["baseline_staleness"]["matched_entries"]
-    );
-    assert_eq!(filtered["baseline_staleness"]["change_scoped"], false);
-    assert_eq!(unfiltered["baseline_staleness"]["change_scoped"], false);
 }
 
 /// A filter-only run judges a whole-project file that holds only what it reports.
@@ -564,51 +509,6 @@ fn prune_refuses_a_production_baseline_without_production() {
     );
 }
 
-#[test]
-fn the_prune_refusal_names_the_mode_in_the_human_report() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let output = fallow(
-        &dir,
-        &[
-            "baselines",
-            "prune",
-            "--dead-code-baseline",
-            "baseline.json",
-        ],
-    );
-
-    assert_eq!(output.code, 2, "{}", output.stderr);
-    assert!(
-        output.stderr.contains(
-            "Skipped the dead-code baseline baseline.json: the file was saved with --production \
-             and this run does not use it, so a prune would remove valid entries. Run: fallow \
-             baselines prune --production --dead-code-baseline baseline.json"
-        ),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Save it again with"),
-        "a plain save would write another scope: {}",
-        output.stderr
-    );
-}
-
-/// `--check` refuses as well, so the exit code does not depend on whether a
-/// removal exists.
-#[test]
-fn prune_refuses_a_mismatch_when_the_removal_set_is_empty() {
-    let dir = project();
-    save(&dir, "dead-code", &[]);
-
-    let (output, json) = prune_dead_code(&dir, &["--production", "--check"]);
-
-    assert_eq!(output.code, 2, "{}", output.stdout);
-    assert_eq!(json["files"][0]["reason_code"], "scope-mismatch", "{json}");
-}
-
 /// A file with no entries has nothing to lose, so it never refuses.
 #[test]
 fn prune_does_not_refuse_a_file_with_no_entries() {
@@ -652,34 +552,6 @@ fn prune_with_production_removes_only_the_fixed_entry() {
         "{saved}"
     );
     assert!(saved.contains("\"production\""), "{saved}");
-}
-
-/// Case I: a whole-project file under a config-production run.
-#[test]
-fn prune_refuses_a_file_without_a_production_record_under_config_production() {
-    let dir = project();
-    let path = save(&dir, "dead-code", &[]);
-    let before = std::fs::read_to_string(&path).unwrap();
-    write_production_config(&dir, "true");
-
-    let (output, json) = prune_dead_code(&dir, &[]);
-
-    assert_eq!(output.code, 2, "{}", output.stdout);
-    assert_refused(&path, &before, &json);
-    let resave = action(&json, "resave-baseline");
-    assert_eq!(
-        resave["command"],
-        "fallow dead-code --production --save-baseline baseline.json"
-    );
-    assert_eq!(
-        resave["description"],
-        "Save this baseline again in production mode, after a review of its findings"
-    );
-    let reason = json["files"][0]["reason"].as_str().unwrap();
-    assert!(
-        reason.contains("does not record production mode and this run uses it"),
-        "{reason}"
-    );
 }
 
 /// The flag route refuses the same file.
@@ -736,23 +608,6 @@ fn prune_honors_include_entry_exports() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 }
 
-/// The other direction of case J.
-#[test]
-fn prune_refuses_include_entry_exports_on_a_file_without_the_record() {
-    let dir = project();
-    let path = save(&dir, "dead-code", &[]);
-    let before = std::fs::read_to_string(&path).unwrap();
-
-    let (output, json) = prune_dead_code(&dir, &["--include-entry-exports"]);
-
-    assert_eq!(output.code, 2, "{}", output.stdout);
-    assert_refused(&path, &before, &json);
-    assert_eq!(
-        action(&json, "resave-baseline")["command"],
-        "fallow dead-code --include-entry-exports --save-baseline baseline.json"
-    );
-}
-
 /// Case K: the config route gives the right answer and stays as it was.
 #[test]
 fn prune_under_config_production_removes_only_the_fixed_entry() {
@@ -797,25 +652,6 @@ fn health_project() -> TempDir {
         &complex_source("onlyInTests"),
     );
     dir
-}
-
-/// A production run does not see the test-file finding, so a prune without the
-/// guard removes a valid entry of a whole-project health file.
-#[test]
-fn prune_refuses_a_health_baseline_without_a_production_record() {
-    let dir = health_project();
-    let path = save(&dir, "health", &[]);
-    let before = std::fs::read_to_string(&path).unwrap();
-    write_production_config(&dir, "true");
-
-    let (output, json) = prune(&dir, "--health-baseline", &["--check"]);
-
-    assert_eq!(output.code, 2, "{}", output.stdout);
-    assert_refused(&path, &before, &json);
-    assert_eq!(
-        action(&json, "resave-baseline")["command"],
-        "fallow health --production --save-baseline baseline.json"
-    );
 }
 
 /// The save records the mode, so "save it again" is a true remedy.

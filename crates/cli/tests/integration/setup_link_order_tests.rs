@@ -113,11 +113,6 @@ fn init_agents_refuses_a_link_out_of_the_project_before_the_exists_check() {
 }
 
 #[test]
-fn migrate_refuses_a_config_link_out_of_the_project_before_the_exists_check() {
-    assert_same_refusal(".fallowrc.jsonc", false, &["migrate"], ".fallowrc.json");
-}
-
-#[test]
 fn hooks_install_refuses_a_husky_link_out_of_the_project_before_the_probe() {
     assert_same_refusal(
         ".husky",

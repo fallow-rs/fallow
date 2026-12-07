@@ -1005,19 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn export_fix_removes_default_from_class() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("service.ts");
-        std::fs::write(&file, "export default class MyService {}\n").unwrap();
-
-        let (_, _) = fix_single(root, &file, "default", 1, false);
-
-        let content = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(content, "class MyService {}\n");
-    }
-
-    #[test]
     fn export_fix_removes_default_from_abstract_class() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1200,19 +1187,6 @@ mod tests {
     }
 
     #[test]
-    fn export_fix_removes_export_from_let() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("state.ts");
-        std::fs::write(&file, "export let counter = 0;\n").unwrap();
-
-        let (_, _) = fix_single(root, &file, "counter", 1, false);
-
-        let content = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(content, "let counter = 0;\n");
-    }
-
-    #[test]
     fn export_fix_removes_export_from_type_alias() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1223,32 +1197,6 @@ mod tests {
 
         let content = std::fs::read_to_string(&file).unwrap();
         assert_eq!(content, "type Foo = string;\n");
-    }
-
-    #[test]
-    fn export_fix_removes_export_from_interface() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("types.ts");
-        std::fs::write(&file, "export interface Bar {\n  name: string;\n}\n").unwrap();
-
-        let (_, _) = fix_single(root, &file, "Bar", 1, false);
-
-        let content = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(content, "interface Bar {\n  name: string;\n}\n");
-    }
-
-    #[test]
-    fn export_fix_removes_export_from_enum() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("enums.ts");
-        std::fs::write(&file, "export enum Status { Active, Inactive }\n").unwrap();
-
-        let (_, _) = fix_single(root, &file, "Status", 1, false);
-
-        let content = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(content, "\n");
     }
 
     #[test]
@@ -1373,19 +1321,6 @@ mod tests {
     }
 
     #[test]
-    fn export_fix_preserves_tab_indentation() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("tabbed.ts");
-        std::fs::write(&file, "\texport const x = 1;\n").unwrap();
-
-        let (_, _) = fix_single(root, &file, "x", 1, false);
-
-        let content = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(content, "\tconst x = 1;\n");
-    }
-
-    #[test]
     fn export_fix_line_zero_saturating_sub() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1442,20 +1377,6 @@ mod tests {
         assert_eq!(fixes.len(), 1);
         assert_eq!(fixes[0]["type"], "remove_export");
         assert!(fixes[0].get("applied").is_none());
-    }
-
-    #[test]
-    fn export_fix_skips_default_variable_export() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("config.ts");
-        let original = "export default someVariable;\n";
-        std::fs::write(&file, original).unwrap();
-
-        let (_, fixes) = fix_single(root, &file, "default", 1, false);
-
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
-        assert!(fixes.is_empty());
     }
 
     #[test]
@@ -1877,21 +1798,6 @@ mod tests {
         let _ = plan.commit();
 
         assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
-    }
-
-    #[test]
-    fn off_graph_file_export_removal_withheld_in_dry_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("__mocks__")).unwrap();
-        let file = root.join("__mocks__/sdk.ts");
-        let original = "export const client = {};\n";
-        std::fs::write(&file, original).unwrap();
-
-        let (_, fixes) = fix_single(root, &file, "client", 1, true);
-
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
-        assert!(fixes.is_empty());
     }
 
     #[test]

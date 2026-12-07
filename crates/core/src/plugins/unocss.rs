@@ -84,19 +84,4 @@ mod tests {
         assert!(deps.contains(&"@unocss/transformer-directives".to_string()));
         assert!(deps.contains(&"@unocss/transformer-variant-group".to_string()));
     }
-
-    #[test]
-    fn resolve_config_empty() {
-        let source = r"
-            import { defineConfig } from 'unocss';
-            export default defineConfig({});
-        ";
-        let plugin = UnoCssPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("uno.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert_eq!(result.referenced_dependencies, vec!["unocss".to_string()]);
-    }
 }

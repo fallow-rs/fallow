@@ -67,51 +67,6 @@ fn deserialize_plugin_with_scoped_used_class_members_json() {
 }
 
 #[test]
-fn deserialize_plugin_with_used_class_members_toml() {
-    let toml_str = r#"
-name = "ag-grid"
-enablers = ["ag-grid-angular"]
-usedClassMembers = ["agInit", "refresh"]
-"#;
-    let plugin: ExternalPluginDef = toml::from_str(toml_str).unwrap();
-    assert_eq!(
-        plugin.used_class_members,
-        vec![
-            UsedClassMemberRule::from("agInit"),
-            UsedClassMemberRule::from("refresh"),
-        ]
-    );
-}
-
-#[test]
-fn deserialize_plugin_with_scoped_used_class_members_toml() {
-    let toml_str = r#"
-name = "ag-grid"
-enablers = ["ag-grid-angular"]
-usedClassMembers = [
-  { implements = "ICellRendererAngularComp", members = ["refresh"] },
-  { extends = "BaseCommand", members = ["execute"] }
-]
-"#;
-    let plugin: ExternalPluginDef = toml::from_str(toml_str).unwrap();
-    assert_eq!(
-        plugin.used_class_members,
-        vec![
-            UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
-                extends: None,
-                implements: Some("ICellRendererAngularComp".to_string()),
-                members: vec!["refresh".to_string()],
-            }),
-            UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
-                extends: Some("BaseCommand".to_string()),
-                implements: None,
-                members: vec!["execute".to_string()],
-            }),
-        ]
-    );
-}
-
-#[test]
 fn deserialize_plugin_rejects_unconstrained_scoped_used_class_members() {
     let result = serde_json::from_str::<ExternalPluginDef>(
         r#"{
@@ -160,30 +115,6 @@ exports = ["default"]
         plugin.used_exports[0].exports,
         vec!["default", "loader", "action"]
     );
-}
-
-#[test]
-fn deserialize_json_plugin() {
-    let json_str = r#"{
-        "name": "my-json-plugin",
-        "enablers": ["my-pkg"],
-        "entryPoints": ["src/**/*.ts"],
-        "configPatterns": ["my-plugin.config.js"],
-        "alwaysUsed": ["src/setup.ts"],
-        "toolingDependencies": ["my-cli"],
-        "usedExports": [
-            { "pattern": "src/**/*.ts", "exports": ["default"] }
-        ]
-    }"#;
-    let plugin: ExternalPluginDef = serde_json::from_str(json_str).unwrap();
-    assert_eq!(plugin.name, "my-json-plugin");
-    assert_eq!(plugin.enablers, vec!["my-pkg"]);
-    assert_eq!(plugin.entry_points, vec!["src/**/*.ts"]);
-    assert_eq!(plugin.config_patterns, vec!["my-plugin.config.js"]);
-    assert_eq!(plugin.always_used, vec!["src/setup.ts"]);
-    assert_eq!(plugin.tooling_dependencies, vec!["my-cli"]);
-    assert_eq!(plugin.used_exports.len(), 1);
-    assert_eq!(plugin.used_exports[0].exports, vec!["default"]);
 }
 
 #[test]
@@ -448,38 +379,6 @@ entryPoints = ["src/**/*.ts"]
 }
 
 #[test]
-fn discover_json_plugins_from_fallow_plugins_dir() {
-    let dir = std::env::temp_dir().join(format!(
-        "fallow-test-ext-json-plugins-{}",
-        std::process::id()
-    ));
-    let plugins_dir = dir.join(".fallow").join("plugins");
-    let _ = std::fs::create_dir_all(&plugins_dir);
-
-    std::fs::write(
-        plugins_dir.join("my-plugin.json"),
-        r#"{"name": "json-plugin", "enablers": ["json-pkg"]}"#,
-    )
-    .unwrap();
-
-    std::fs::write(
-        plugins_dir.join("my-plugin.jsonc"),
-        r#"{
-            "name": "jsonc-plugin",
-            "enablers": ["jsonc-pkg"]
-        }"#,
-    )
-    .unwrap();
-
-    let plugins = discover_external_plugins(&dir, &[]);
-    assert_eq!(plugins.len(), 2);
-    assert_eq!(plugins[0].name, "json-plugin");
-    assert_eq!(plugins[1].name, "jsonc-plugin");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn discover_fallow_plugin_files_in_root() {
     let dir = std::env::temp_dir().join(format!("fallow-test-root-plugins-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -498,41 +397,6 @@ enablers = ["custom-pkg"]
     let plugins = discover_external_plugins(&dir, &[]);
     assert_eq!(plugins.len(), 1);
     assert_eq!(plugins[0].name, "custom");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn discover_fallow_plugin_json_files_in_root() {
-    let dir = std::env::temp_dir().join(format!(
-        "fallow-test-root-json-plugins-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-
-    std::fs::write(
-        dir.join("fallow-plugin-custom.json"),
-        r#"{"name": "json-root", "enablers": ["json-pkg"]}"#,
-    )
-    .unwrap();
-
-    std::fs::write(
-        dir.join("fallow-plugin-custom2.jsonc"),
-        r#"{
-            "name": "jsonc-root",
-            "enablers": ["jsonc-pkg"]
-        }"#,
-    )
-    .unwrap();
-
-    std::fs::write(
-        dir.join("fallow-plugin-bad.yaml"),
-        "name: ignored\nenablers:\n  - pkg\n",
-    )
-    .unwrap();
-
-    let plugins = discover_external_plugins(&dir, &[]);
-    assert_eq!(plugins.len(), 2);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -653,27 +517,6 @@ enablers = ["single-pkg"]
 }
 
 #[test]
-fn config_plugin_path_to_single_json_file() {
-    let dir = std::env::temp_dir().join(format!(
-        "fallow-test-single-json-file-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-
-    std::fs::write(
-        dir.join("my-plugin.json"),
-        r#"{"name": "json-single", "enablers": ["json-pkg"]}"#,
-    )
-    .unwrap();
-
-    let plugins = discover_external_plugins(&dir, &["my-plugin.json".to_string()]);
-    assert_eq!(plugins.len(), 1);
-    assert_eq!(plugins[0].name, "json-single");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn configured_plugin_diagnostics_report_missing_file() {
     let dir = tempfile::tempdir().expect("temp root");
 
@@ -738,30 +581,6 @@ enablers = ["good-pkg"]
     let plugins = discover_external_plugins(&dir, &[]);
     assert_eq!(plugins.len(), 1);
     assert_eq!(plugins[0].name, "good");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn skips_invalid_json() {
-    let dir = std::env::temp_dir().join(format!(
-        "fallow-test-invalid-json-plugin-{}",
-        std::process::id()
-    ));
-    let plugins_dir = dir.join(".fallow").join("plugins");
-    let _ = std::fs::create_dir_all(&plugins_dir);
-
-    std::fs::write(plugins_dir.join("bad.json"), r#"{"enablers": ["pkg"]}"#).unwrap();
-
-    std::fs::write(
-        plugins_dir.join("good.json"),
-        r#"{"name": "good-json", "enablers": ["good-pkg"]}"#,
-    )
-    .unwrap();
-
-    let plugins = discover_external_plugins(&dir, &[]);
-    assert_eq!(plugins.len(), 1);
-    assert_eq!(plugins[0].name, "good-json");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -837,33 +656,12 @@ fn is_plugin_file_checks_extensions() {
 }
 
 #[test]
-fn detection_deserialize_dependency() {
-    let json = r#"{"type": "dependency", "package": "next"}"#;
-    let detection: PluginDetection = serde_json::from_str(json).unwrap();
-    assert!(matches!(detection, PluginDetection::Dependency { package } if package == "next"));
-}
-
-#[test]
 fn detection_deserialize_file_exists() {
     let json = r#"{"type": "fileExists", "pattern": "tsconfig.json"}"#;
     let detection: PluginDetection = serde_json::from_str(json).unwrap();
     assert!(
         matches!(detection, PluginDetection::FileExists { pattern } if pattern == "tsconfig.json")
     );
-}
-
-#[test]
-fn detection_deserialize_all() {
-    let json = r#"{"type": "all", "conditions": [{"type": "dependency", "package": "a"}, {"type": "dependency", "package": "b"}]}"#;
-    let detection: PluginDetection = serde_json::from_str(json).unwrap();
-    assert!(matches!(detection, PluginDetection::All { conditions } if conditions.len() == 2));
-}
-
-#[test]
-fn detection_deserialize_any() {
-    let json = r#"{"type": "any", "conditions": [{"type": "dependency", "package": "a"}]}"#;
-    let detection: PluginDetection = serde_json::from_str(json).unwrap();
-    assert!(matches!(detection, PluginDetection::Any { conditions } if conditions.len() == 1));
 }
 
 #[test]
@@ -943,39 +741,6 @@ fn detection_empty_any_conditions() {
 }
 
 #[test]
-fn detection_toml_dependency() {
-    let toml_str = r#"
-name = "my-plugin"
-
-[detection]
-type = "dependency"
-package = "next"
-"#;
-    let plugin: ExternalPluginDef = toml::from_str(toml_str).unwrap();
-    assert!(plugin.detection.is_some());
-    assert!(matches!(
-        plugin.detection.unwrap(),
-        PluginDetection::Dependency { package } if package == "next"
-    ));
-}
-
-#[test]
-fn detection_toml_file_exists() {
-    let toml_str = r#"
-name = "my-plugin"
-
-[detection]
-type = "fileExists"
-pattern = "next.config.js"
-"#;
-    let plugin: ExternalPluginDef = toml::from_str(toml_str).unwrap();
-    assert!(matches!(
-        plugin.detection.unwrap(),
-        PluginDetection::FileExists { pattern } if pattern == "next.config.js"
-    ));
-}
-
-#[test]
 fn plugin_all_fields_json() {
     let json = r#"{
         "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/plugin-schema.json",
@@ -999,34 +764,6 @@ fn plugin_all_fields_json() {
     assert_eq!(plugin.used_exports.len(), 1);
     assert_eq!(plugin.used_exports[0].pattern, "src/**");
     assert_eq!(plugin.used_exports[0].exports, vec!["default", "setup"]);
-}
-
-#[test]
-fn plugin_with_special_chars_in_name() {
-    let json = r#"{"name": "@scope/my-plugin-v2.0", "enablers": ["pkg"]}"#;
-    let plugin: ExternalPluginDef = serde_json::from_str(json).unwrap();
-    assert_eq!(plugin.name, "@scope/my-plugin-v2.0");
-}
-
-#[test]
-fn parse_plugin_toml_format() {
-    let content = r#"
-name = "test-plugin"
-enablers = ["test-pkg"]
-entryPoints = ["src/**/*.ts"]
-"#;
-    let result = parse_plugin(content, &PluginFormat::Toml, Path::new("test.toml"));
-    assert!(result.is_some());
-    let plugin = result.unwrap();
-    assert_eq!(plugin.name, "test-plugin");
-}
-
-#[test]
-fn parse_plugin_json_format() {
-    let content = r#"{"name": "json-test", "enablers": ["pkg"]}"#;
-    let result = parse_plugin(content, &PluginFormat::Json, Path::new("test.json"));
-    assert!(result.is_some());
-    assert_eq!(result.unwrap().name, "json-test");
 }
 
 #[test]

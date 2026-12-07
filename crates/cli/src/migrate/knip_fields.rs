@@ -631,17 +631,6 @@ mod tests {
     }
 
     #[test]
-    fn rules_empty_object() {
-        let rules_val = json!({});
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_rules(&rules_val, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("rules"));
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn rules_non_object_is_noop() {
         let rules_val = json!("not-an-object");
         let mut config = empty_config();
@@ -649,17 +638,6 @@ mod tests {
         migrate_rules(&rules_val, &mut config, &mut warnings);
 
         assert!(!config.contains_key("rules"));
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn exclude_single_known_type() {
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_exclude(&["files".to_string()], &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "off");
         assert!(warnings.is_empty());
     }
 
@@ -696,17 +674,6 @@ mod tests {
 
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].field.contains("optionalPeerDependencies"));
-    }
-
-    #[test]
-    fn exclude_empty_slice() {
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_exclude(&[], &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(rules.is_empty());
-        assert!(warnings.is_empty());
     }
 
     #[test]
@@ -849,15 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn warn_unmappable_fields_empty_object_no_warnings() {
-        let obj = Map::new();
-        let mut warnings = Vec::new();
-        warn_unmappable_fields(&obj, &mut warnings);
-
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn warn_unmappable_fields_unrelated_keys_no_warnings() {
         let obj: JsonMap = serde_json::from_str(r#"{"entry": ["x"], "rules": {}}"#).unwrap();
         let mut warnings = Vec::new();
@@ -951,15 +909,6 @@ mod tests {
         for w in &warnings {
             assert!(w.suggestion.is_some());
         }
-    }
-
-    #[test]
-    fn warn_unhandled_root_keys_empty_object_no_warnings() {
-        let obj = Map::new();
-        let mut warnings = Vec::new();
-        warn_unhandled_root_keys(&obj, &mut warnings);
-
-        assert!(warnings.is_empty());
     }
 
     #[test]

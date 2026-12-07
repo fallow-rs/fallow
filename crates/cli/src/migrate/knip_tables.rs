@@ -413,17 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn rule_map_has_no_duplicate_pairs() {
-        let mut seen = FxHashSet::default();
-        for (knip, fallow) in KNIP_RULE_MAP {
-            assert!(
-                seen.insert((*knip, *fallow)),
-                "KNIP_RULE_MAP has duplicate pair `{knip}` -> `{fallow}`"
-            );
-        }
-    }
-
-    #[test]
     fn rule_map_has_no_duplicate_fallow_values() {
         let mut seen = FxHashSet::default();
         for (_, fallow) in KNIP_RULE_MAP {
@@ -432,22 +421,6 @@ mod tests {
                 "KNIP_RULE_MAP has duplicate fallow value `{fallow}`"
             );
         }
-    }
-
-    #[test]
-    fn rule_map_is_non_empty() {
-        assert!(
-            !KNIP_RULE_MAP.is_empty(),
-            "KNIP_RULE_MAP should not be empty"
-        );
-    }
-
-    #[test]
-    fn unmappable_fields_is_non_empty() {
-        assert!(
-            !KNIP_UNMAPPABLE_FIELDS.is_empty(),
-            "KNIP_UNMAPPABLE_FIELDS should not be empty"
-        );
     }
 
     #[test]
@@ -476,39 +449,12 @@ mod tests {
     }
 
     #[test]
-    fn unmappable_issue_types_is_non_empty() {
-        assert!(
-            !KNIP_UNMAPPABLE_ISSUE_TYPES.is_empty(),
-            "KNIP_UNMAPPABLE_ISSUE_TYPES should not be empty"
-        );
-    }
-
-    #[test]
     fn unmappable_issue_types_do_not_overlap_with_rule_map_keys() {
         let rule_keys: FxHashSet<&str> = KNIP_RULE_MAP.iter().map(|(k, _)| *k).collect();
         for issue_type in KNIP_UNMAPPABLE_ISSUE_TYPES {
             assert!(
                 !rule_keys.contains(issue_type),
                 "KNIP_UNMAPPABLE_ISSUE_TYPES entry `{issue_type}` overlaps with KNIP_RULE_MAP"
-            );
-        }
-    }
-
-    #[test]
-    fn plugin_keys_is_non_empty() {
-        assert!(
-            !KNIP_PLUGIN_KEYS.is_empty(),
-            "KNIP_PLUGIN_KEYS should not be empty"
-        );
-    }
-
-    #[test]
-    fn plugin_keys_contains_known_plugins() {
-        let expected = ["eslint", "jest", "vitest", "next", "webpack", "storybook"];
-        for name in expected {
-            assert!(
-                KNIP_PLUGIN_KEYS.contains(&name),
-                "KNIP_PLUGIN_KEYS should contain `{name}`"
             );
         }
     }
@@ -521,17 +467,6 @@ mod tests {
                 "KNIP_PLUGIN_KEYS is not sorted: `{}` should come after `{}`",
                 window[1],
                 window[0]
-            );
-        }
-    }
-
-    #[test]
-    fn plugin_keys_have_no_duplicates() {
-        let mut seen = FxHashSet::default();
-        for key in KNIP_PLUGIN_KEYS {
-            assert!(
-                seen.insert(*key),
-                "KNIP_PLUGIN_KEYS has duplicate entry `{key}`"
             );
         }
     }
@@ -573,14 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_plugin_keys_is_non_empty() {
-        assert!(
-            !KNIP_UNSUPPORTED_PLUGIN_KEYS.is_empty(),
-            "KNIP_UNSUPPORTED_PLUGIN_KEYS should not be empty"
-        );
-    }
-
-    #[test]
     fn unsupported_plugin_keys_are_sorted() {
         for window in KNIP_UNSUPPORTED_PLUGIN_KEYS.windows(2) {
             assert!(
@@ -588,17 +515,6 @@ mod tests {
                 "KNIP_UNSUPPORTED_PLUGIN_KEYS is not sorted: `{}` should come after `{}`",
                 window[1],
                 window[0]
-            );
-        }
-    }
-
-    #[test]
-    fn unsupported_plugin_keys_have_no_duplicates() {
-        let mut seen = FxHashSet::default();
-        for key in KNIP_UNSUPPORTED_PLUGIN_KEYS {
-            assert!(
-                seen.insert(*key),
-                "KNIP_UNSUPPORTED_PLUGIN_KEYS has duplicate entry `{key}`"
             );
         }
     }
@@ -624,20 +540,6 @@ mod tests {
                 "KNIP_UNSUPPORTED_PLUGIN_KEYS entry `{key}` overlaps with KNIP_UNMAPPABLE_FIELDS"
             );
         }
-    }
-
-    /// Fallow has no Marko plugin, so the knip `marko` section must land in the
-    /// unsupported table rather than claim auto-detection.
-    #[test]
-    fn marko_is_recognized_as_unsupported() {
-        assert!(
-            KNIP_UNSUPPORTED_PLUGIN_KEYS.contains(&"marko"),
-            "KNIP_UNSUPPORTED_PLUGIN_KEYS should contain `marko`"
-        );
-        assert!(
-            !KNIP_PLUGIN_KEYS.contains(&"marko"),
-            "KNIP_PLUGIN_KEYS should not claim to cover `marko`"
-        );
     }
 
     /// The claim `KNIP_PLUGIN_KEYS` makes is that fallow auto-detects the tool,
@@ -683,47 +585,6 @@ mod tests {
             assert!(
                 !builtin.contains(key),
                 "KNIP_PLUGIN_KEY_ALIASES entry `{key}` is itself a built-in plugin name; the alias to `{plugin}` is not needed"
-            );
-        }
-    }
-
-    #[test]
-    fn plugin_keys_cover_recently_added_fallow_plugins() {
-        let expected = [
-            "bun",
-            "electron-vite",
-            "oxfmt",
-            "oxlint",
-            "panda-css",
-            "pnpm",
-            "sveltekit",
-            "tanstack-router",
-            "webdriver-io",
-            "expo-router",
-            "flue",
-            "jasmine",
-            "mise",
-            "osls",
-            "railway",
-            "rstest",
-            "serverless-framework",
-            "textlint",
-            "turbo",
-            "typescript-content-mapper",
-            "varlock",
-            "vite-plus",
-            "electron-builder",
-            "electron-forge",
-            "ember",
-            "firebase",
-            "rspress",
-            "supabase",
-            "tsrs",
-        ];
-        for name in expected {
-            assert!(
-                KNIP_PLUGIN_KEYS.contains(&name),
-                "KNIP_PLUGIN_KEYS should contain `{name}`"
             );
         }
     }

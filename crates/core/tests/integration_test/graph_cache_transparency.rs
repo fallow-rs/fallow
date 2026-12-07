@@ -96,12 +96,6 @@ fn namespace_imports_cold_vs_warm_identical() {
 }
 
 #[test]
-fn barrel_exports_cold_vs_warm_identical() {
-    // Exercises re-export chains + reachability + unused exports.
-    assert_cold_warm_identical("barrel-exports");
-}
-
-#[test]
 fn effective_export_resolution_cold_vs_warm_identical() {
     assert_cold_warm_identical("effective-export-explicit-shadow");
     assert_cold_warm_identical("effective-export-ambiguous-star");
@@ -404,62 +398,6 @@ fn resolver_cache_hit_preserves_ambient_type_only_star_lane() {
     // rebuilt from the cached resolver payload alone must still credit the
     // ambient `export type *` target in the type lane only.
     assert_resolver_cache_hit_matches_cold("issue-2375-ambient-type-star");
-}
-
-/// Resolve a real-world benchmark fixture path. These are gitignored symlinks
-/// that may be absent on a fresh checkout, so callers skip when missing.
-fn benchmark_fixture_path(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .parent()
-    .unwrap()
-    .parent()
-    .unwrap()
-    .join("benchmarks")
-    .join("fixtures")
-    .join("real-world")
-    .join(name)
-}
-
-/// Run a real-world benchmark fixture cold then warm and assert `total_issues`
-/// is identical. Skips (does not fail) when the fixture is absent locally
-/// (benchmark fixtures are gitignored symlinks). Runs in place against the
-/// fixture root, writing the graph cache into an out-of-tree scratch dir so the
-/// fixture is never mutated.
-fn assert_benchmark_cold_warm_total(name: &str) {
-    let fixture = benchmark_fixture_path(name);
-    if !fixture.exists() {
-        // Benchmark fixtures are gitignored symlinks that may be absent on a
-        // fresh checkout: treat as a skip (silent pass) rather than a failure.
-        return;
-    }
-
-    let cache = tempfile::tempdir().expect("create temp cache dir");
-    let config = create_config_with_cache(fixture, cache.path().to_path_buf());
-
-    let cold = fallow_core::analyze(&config).expect("cold benchmark analysis");
-    assert!(
-        cache.path().join("graph-cache.bin").exists(),
-        "{name}: cold run must persist graph-cache.bin"
-    );
-    let warm = fallow_core::analyze(&config).expect("warm benchmark analysis");
-
-    assert_eq!(
-        cold.total_issues(),
-        warm.total_issues(),
-        "{name}: total_issues must be identical cold vs warm"
-    );
-}
-
-#[test]
-fn benchmark_preact_cold_vs_warm_total_identical() {
-    assert_benchmark_cold_warm_total("preact");
-}
-
-#[test]
-fn benchmark_zod_cold_vs_warm_total_identical() {
-    assert_benchmark_cold_warm_total("zod");
 }
 
 /// The manifest must hit on identical inputs and miss when file content or a

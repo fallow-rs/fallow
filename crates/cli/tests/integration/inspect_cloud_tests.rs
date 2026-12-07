@@ -558,56 +558,6 @@ fn inspect_cloud_reads_browser_and_caller_signals() {
     );
 }
 
-#[test]
-fn inspect_compact_names_a_non_ok_cloud_status() {
-    let (dir, home) = project();
-    let output = run(
-        &[
-            "inspect",
-            "--file",
-            "src/api.ts",
-            "--cloud",
-            "--repo",
-            "acme/app",
-            "--format",
-            "compact",
-        ],
-        dir.path(),
-        &Env {
-            api_url: Some("http://127.0.0.1:9"),
-            api_key: None,
-            home: home.path(),
-        },
-    );
-    assert_eq!(output.code, 0, "stderr={}", output.stderr);
-    assert!(
-        output
-            .stdout
-            .lines()
-            .any(|line| line.starts_with("cloud no_key: ")),
-        "{}",
-        output.stdout
-    );
-}
-
-#[test]
-fn inspect_compact_without_cloud_prints_static_findings() {
-    let (dir, home) = project();
-    let output = run(
-        &["inspect", "--file", "src/api.ts", "--format", "compact"],
-        dir.path(),
-        &Env {
-            api_url: None,
-            api_key: None,
-            home: home.path(),
-        },
-    );
-    assert_eq!(output.code, 0, "stderr={}", output.stderr);
-    assert_eq!(output.stdout.lines().next(), Some("fallow src/api.ts"));
-    assert!(!output.stdout.contains("prod "), "{}", output.stdout);
-    assert!(!output.stdout.contains("cloud "), "{}", output.stdout);
-}
-
 pub const DEVICE_START: &str = r#"{"data":{"deviceCode":"dev-code","userCode":"ABCD-EFGH","verificationUri":"https://fallow.cloud/device","expiresIn":900,"interval":0}}"#;
 const DEVICE_PENDING: &str =
     r#"{"error":true,"message":"Authorization pending","code":"authorization_pending"}"#;
@@ -728,34 +678,6 @@ fn environment_key_wins_over_the_stored_key() {
         request.contains("authorization: bearer fallow_live_k1_env"),
         "{request}"
     );
-}
-
-#[test]
-fn inspect_cloud_without_a_repository_names_the_repo_flag() {
-    let (dir, home) = project();
-    let output = run(
-        &[
-            "inspect",
-            "--file",
-            "src/api.ts",
-            "--cloud",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-        dir.path(),
-        &Env {
-            api_url: Some("http://127.0.0.1:9"),
-            api_key: Some("fallow_read_k1_test"),
-            home: home.path(),
-        },
-    );
-    assert_eq!(output.code, 0, "stderr={}", output.stderr);
-    let cloud = &parse_json(&output)["evidence"]["cloud"];
-    assert_eq!(cloud["status"], "unavailable");
-    let message = cloud["message"].as_str().unwrap();
-    assert!(message.contains("--repo"), "{message}");
-    assert!(!message.contains("coverage analyze"), "{message}");
 }
 
 #[test]

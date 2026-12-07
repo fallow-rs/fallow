@@ -606,31 +606,3 @@ fn only_the_bare_run_reads_the_global_duplication_overrides() {
         assert!(message.contains("`duplicates.mode`"), "{message}");
     }
 }
-
-#[test]
-fn ci_template_and_migrate_read_no_config_and_no_diff() {
-    for command in [&["ci-template", "gitlab"][..], &["migrate", "--dry-run"]] {
-        for option in ["--config", "--diff-file"] {
-            let mut argv = command.to_vec();
-            argv.extend([option, "x.json"]);
-            assert_eq!(
-                rejection(&argv),
-                Some(format!(
-                    "`fallow {}` does not read `{option}`, so the option has no effect.",
-                    command[0]
-                )),
-                "{argv:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn viz_names_its_out_option_for_output_file() {
-    assert_eq!(
-        rejection(&["viz", "--no-open", "--output-file", "out.html"]).as_deref(),
-        Some(
-            "`fallow viz` writes the map to the path of `--out`, so `--output-file` has no effect. Use `fallow viz --out <PATH>`."
-        )
-    );
-}

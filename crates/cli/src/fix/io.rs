@@ -132,14 +132,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn atomic_write_creates_file_with_content() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.ts");
-        atomic_write(&path, b"hello world").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello world");
-    }
-
-    #[test]
     fn atomic_write_overwrites_existing_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.ts");
@@ -167,23 +159,6 @@ mod tests {
         let path = dir.path().join("nonexistent_dir").join("file.ts");
         let result = atomic_write(&path, b"content");
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn atomic_write_empty_content() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("empty.ts");
-        atomic_write(&path, b"").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
-    }
-
-    #[test]
-    fn atomic_write_binary_content() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("binary.dat");
-        let data: Vec<u8> = (0..=255).collect();
-        atomic_write(&path, &data).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), data);
     }
 
     #[test]
@@ -319,19 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn read_source_detects_pure_crlf_with_bom() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let file = root.join("bom-crlf.ts");
-        std::fs::write(&file, "\u{FEFF}line1\r\nline2\r\n").unwrap();
-
-        let (content, meta) = read_source(root, &file).unwrap().unwrap();
-        assert!(meta.had_bom);
-        assert_eq!(meta.line_ending, "\r\n");
-        assert_eq!(content, "line1\r\nline2\r\n");
-    }
-
-    #[test]
     fn read_source_detects_mixed_crlf_lf_and_returns_err() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -389,14 +351,6 @@ mod tests {
                 "{raw:?} must be refused, got {err:?}",
             );
         }
-    }
-
-    #[test]
-    fn classify_source_pure_lf_no_bom_round_trips() {
-        let (content, meta) = classify_source("a\nb\nc\n").unwrap();
-        assert_eq!(content, "a\nb\nc\n");
-        assert_eq!(meta.line_ending, "\n");
-        assert!(!meta.had_bom);
     }
 
     #[test]

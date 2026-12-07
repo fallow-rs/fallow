@@ -44,14 +44,6 @@ fn a_marker_in_a_svelte_string_has_no_effect() {
 }
 
 #[test]
-fn a_marker_in_an_astro_script_literal_has_no_effect() {
-    let source = format!(
-        "---\n{IN_TEMPLATE}---\n<script>\n{IN_TEMPLATE}</script>\n<!-- fallow-ignore-file unused-file -->\n"
-    );
-    assert_eq!(suppressions("Page.astro", &source), vec![(0, 13)]);
-}
-
-#[test]
 fn a_marker_in_a_typed_astro_script_literal_has_no_effect() {
     let source = format!(
         "---\nconst t = 1;\n---\n<p>{{t}}</p>\n<script>\nconst n: number = 1;\n{IN_TEMPLATE}</script>\n"

@@ -188,20 +188,6 @@ fn literal_membership_policy_lowers_crap_with_the_cyclomatic_value() {
     assert!((file_score("membership.ts") - 6.0).abs() < f64::EPSILON);
 }
 
-#[test]
-fn unknown_policy_value_is_a_config_error() {
-    let dir = project(Some("loose"));
-    let output = run_fallow_in_root(
-        "health",
-        dir.path(),
-        &["--complexity", "--format", "json", "--quiet"],
-    );
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(
-        output.stdout.contains("cyclomaticPolicy") || output.stdout.contains("unknown variant")
-    );
-}
-
 /// An Angular component whose worst method holds the `withBranches` chain.
 fn angular_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");

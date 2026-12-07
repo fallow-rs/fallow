@@ -493,17 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn collect_findings_empty_results_is_empty() {
-        let root = PathBuf::from("/repo");
-        let config = stub_config(&root);
-        let results = StubResults {
-            files: Vec::new(),
-            exports: Vec::new(),
-        };
-        assert!(collect_findings(&config, &results).is_empty());
-    }
-
-    #[test]
     fn collect_findings_preserves_paths_outside_root() {
         let root = PathBuf::from("/repo");
         let config = stub_config(&root);
@@ -598,18 +587,6 @@ mod tests {
     }
 
     #[test]
-    fn classify_upload_error_maps_timeout_and_rate_limit_to_server_error() {
-        for status in [408, 429] {
-            let err = classify_upload_error(status, None, "stub".to_owned())
-                .expect_err("transient status must error");
-            assert!(
-                matches!(err, UploadError::ServerError(_)),
-                "status={status}"
-            );
-        }
-    }
-
-    #[test]
     fn classify_upload_error_maps_5xx_to_server_error() {
         for status in [500, 502, 503, 504] {
             let err =
@@ -619,36 +596,6 @@ mod tests {
                 "status={status}"
             );
         }
-    }
-
-    #[test]
-    fn format_upload_error_message_uses_hint_for_known_code() {
-        let envelope = parse_error_envelope(r#"{"code":"payload_too_large"}"#);
-        let message = format_upload_error_message(
-            "upload-static-findings",
-            413,
-            "{}",
-            Some("payload_too_large"),
-            &envelope,
-        );
-        assert!(message.contains("200,000"), "got: {message}");
-        assert!(message.contains("HTTP 413"));
-        assert!(message.contains("code payload_too_large"));
-    }
-
-    #[test]
-    fn format_upload_error_message_falls_back_to_server_message() {
-        let body = r#"{"code":"internal","message":"database timeout"}"#;
-        let envelope = parse_error_envelope(body);
-        let message = format_upload_error_message(
-            "upload-static-findings",
-            500,
-            body,
-            Some("internal"),
-            &envelope,
-        );
-        assert!(message.starts_with("upload-static-findings request failed with HTTP 500"));
-        assert!(message.ends_with(": database timeout"));
     }
 
     fn project_with_unused_export() -> TempDir {

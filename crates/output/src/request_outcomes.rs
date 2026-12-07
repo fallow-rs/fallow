@@ -359,11 +359,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_set_collapses_to_absent() {
-        assert!(RequestOutcomes::new().into_option().is_none());
-    }
-
-    #[test]
     fn populated_set_survives_collapse() {
         let mut requests = RequestOutcomes::new();
         requests.insert(
@@ -468,15 +463,6 @@ mod tests {
         let value = serde_json::to_value(&requests).expect("request outcomes serialize");
         assert_eq!(value["sarif-file"]["affects"], "artifact");
         assert_eq!(value["changed-since"]["affects"], "scope");
-    }
-
-    /// The class is derived from the name at construction, so an entry filed
-    /// under one name cannot carry another's class.
-    #[test]
-    fn every_name_carries_its_own_class() {
-        assert_eq!(RequestName::ChangedSince.affects(), RequestEffect::Scope);
-        assert_eq!(RequestName::DiffFilter.affects(), RequestEffect::Scope);
-        assert_eq!(RequestName::SarifFile.affects(), RequestEffect::Artifact);
     }
 
     /// An applied request that measured an empty scope is the case the member

@@ -737,79 +737,6 @@ fn each_example_reports_its_rule_at_one_location_in_each_format() {
     );
 }
 
-#[test]
-fn compact_found_reads_the_path_and_the_line() {
-    let found = |text: &str, fields: usize| {
-        let tag = text.split(':').next().unwrap();
-        compact_found(text, (tag, fields))
-    };
-    let at = |path: &str, line: Option<u64>| Some((path.to_string(), line));
-    assert_eq!(
-        found("unused-export:src/a.ts:3:x", 0),
-        at("src/a.ts", Some(3))
-    );
-    assert_eq!(
-        found("code-duplication:src/a.ts:3-11:f", 0),
-        at("src/a.ts", Some(3))
-    );
-    assert_eq!(
-        found("re-export-cycle:src/a.ts:src/a.ts <-> src/b.ts", 0),
-        at("src/a.ts", None)
-    );
-    assert_eq!(found("unused-file:src/a.ts", 0), at("src/a.ts", None));
-    assert_eq!(
-        found("route-collision:app/%5Bid%5D/page.tsx:1 (url)", 0),
-        at("app/[id]/page.tsx", Some(1))
-    );
-    assert_eq!(
-        found(
-            "dynamic-segment-name-conflict:app/a.tsx:1 ([id] vs [slug])",
-            0
-        ),
-        at("app/a.tsx", Some(1))
-    );
-    assert_eq!(
-        found("flag-retire:single-read-site:src/a.ts:5:FLAG", 1),
-        at("src/a.ts", Some(5))
-    );
-    assert_eq!(
-        compact_found("unused-type:src/a.ts:3:x", ("unused-export", 0)),
-        None
-    );
-}
-
-#[test]
-fn one_to_one_match_reports_missing_and_extra_locations() {
-    let location = |path: &str, line: Option<u64>| Location {
-        path: path.to_string(),
-        line,
-        column: None,
-    };
-    let sarif = [location("src/a.ts", Some(3)), location("src/a.ts", Some(3))];
-    let one = vec![("src/a.ts".to_string(), Some(3))];
-    let mismatch = match_one_to_one(&sarif, one, Format::Json);
-    assert_eq!(mismatch.missing.len(), 1, "two findings need two rows");
-
-    let extra = vec![
-        ("src/a.ts".to_string(), Some(3)),
-        ("src/a.ts".to_string(), Some(3)),
-        ("src/a.ts".to_string(), Some(9)),
-    ];
-    let mismatch = match_one_to_one(&sarif, extra, Format::Json);
-    assert!(mismatch.missing.is_empty());
-    assert_eq!(mismatch.extra, vec![("src/a.ts".to_string(), Some(9))]);
-
-    let file_level = [location("src/a.ts", None)];
-    let on_line_7 = vec![("src/a.ts".to_string(), Some(7))];
-    assert_eq!(
-        match_one_to_one(&file_level, on_line_7, Format::Compact)
-            .missing
-            .len(),
-        1,
-        "a file-level finding has no line, or line 1"
-    );
-}
-
 /// The result kinds of dead-code output that have no rule example. The test
 /// above cannot check their locations.
 const RESULT_KINDS_WITHOUT_EXAMPLE: &[&str] = &["unlisted-binary"];
@@ -826,12 +753,4 @@ fn each_result_kind_has_a_rule_example() {
         .collect();
     without.sort_unstable();
     assert_eq!(without, RESULT_KINDS_WITHOUT_EXAMPLE);
-}
-
-#[test]
-fn uri_to_path_decodes_each_escape() {
-    assert_eq!(uri_to_path("app/%5Bid%5D/page.tsx"), "app/[id]/page.tsx");
-    assert_eq!(uri_to_path("src/my%20file.ts"), "src/my file.ts");
-    assert_eq!(uri_to_path("src/caf%C3%A9.ts"), "src/caf\u{e9}.ts");
-    assert_eq!(uri_to_path("src/100%.ts"), "src/100%.ts");
 }

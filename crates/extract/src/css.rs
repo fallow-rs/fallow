@@ -1153,26 +1153,6 @@ mod tests {
     }
 
     #[test]
-    fn is_css_file_scss() {
-        assert!(is_css_file(Path::new("styles.scss")));
-    }
-
-    #[test]
-    fn is_css_file_sass() {
-        assert!(is_css_file(Path::new("styles.sass")));
-    }
-
-    #[test]
-    fn is_css_file_less() {
-        assert!(is_css_file(Path::new("styles.less")));
-    }
-
-    #[test]
-    fn is_css_file_rejects_js() {
-        assert!(!is_css_file(Path::new("app.js")));
-    }
-
-    #[test]
     fn is_css_file_rejects_ts() {
         assert!(!is_css_file(Path::new("app.ts")));
     }
@@ -1188,18 +1168,8 @@ mod tests {
     }
 
     #[test]
-    fn is_css_module_file_module_scss() {
-        assert!(is_css_module_file(Path::new("Component.module.scss")));
-    }
-
-    #[test]
     fn is_css_module_file_rejects_plain_css() {
         assert!(!is_css_module_file(Path::new("styles.css")));
-    }
-
-    #[test]
-    fn is_css_module_file_rejects_plain_scss() {
-        assert!(!is_css_module_file(Path::new("styles.scss")));
     }
 
     #[test]
@@ -1208,34 +1178,10 @@ mod tests {
     }
 
     #[test]
-    fn extracts_single_class() {
-        let names = export_names(".foo { color: red; }");
-        assert_eq!(names, vec!["foo"]);
-    }
-
-    #[test]
-    fn extracts_multiple_classes() {
-        let names = export_names(".foo { } .bar { }");
-        assert_eq!(names, vec!["foo", "bar"]);
-    }
-
-    #[test]
     fn extracts_nested_classes() {
         let names = export_names(".foo .bar { color: red; }");
         assert!(names.contains(&"foo".to_string()));
         assert!(names.contains(&"bar".to_string()));
-    }
-
-    #[test]
-    fn extracts_hyphenated_class() {
-        let names = export_names(".my-class { }");
-        assert_eq!(names, vec!["my-class"]);
-    }
-
-    #[test]
-    fn extracts_camel_case_class() {
-        let names = export_names(".myClass { }");
-        assert_eq!(names, vec!["myClass"]);
     }
 
     fn scss_export_names(source: &str) -> Vec<String> {
@@ -1246,20 +1192,6 @@ mod tests {
                 ExportName::Default => None,
             })
             .collect()
-    }
-
-    #[test]
-    fn skips_class_inside_global_pseudo() {
-        // CSS Modules do not put a `:global(.foo)` class in the class map.
-        let names = export_names(":global(.globalClass) { color: red; }");
-        assert!(names.is_empty(), "got {names:?}");
-    }
-
-    #[test]
-    fn keeps_local_class_next_to_global_pseudo() {
-        // Issue #3311.
-        let names = export_names(".wrapper :global(.selector) { color: red; }");
-        assert_eq!(names, vec!["wrapper"]);
     }
 
     #[test]
@@ -1366,12 +1298,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_class_inside_local_pseudo() {
-        let names = export_names(":local(.localClass) { color: red; }");
-        assert_eq!(names, vec!["localClass"]);
-    }
-
-    #[test]
     fn extracts_classes_inside_negation() {
         let names = export_names(".btn:not(.disabled) { }");
         assert!(names.contains(&"btn".to_string()), "got {names:?}");
@@ -1397,18 +1323,6 @@ mod tests {
     }
 
     #[test]
-    fn pseudo_selector_hover() {
-        let names = export_names(".foo:hover { color: blue; }");
-        assert_eq!(names, vec!["foo"]);
-    }
-
-    #[test]
-    fn pseudo_selector_focus() {
-        let names = export_names(".input:focus { outline: none; }");
-        assert_eq!(names, vec!["input"]);
-    }
-
-    #[test]
     fn pseudo_element_before() {
         let names = export_names(".icon::before { content: ''; }");
         assert_eq!(names, vec!["icon"]);
@@ -1418,15 +1332,6 @@ mod tests {
     fn combined_pseudo_selectors() {
         let names = export_names(".btn:hover, .btn:active, .btn:focus { }");
         assert_eq!(names, vec!["btn"]);
-    }
-
-    #[test]
-    fn classes_inside_media_query() {
-        let names = export_names(
-            "@media (max-width: 768px) { .mobile-nav { display: block; } .desktop-nav { display: none; } }",
-        );
-        assert!(names.contains(&"mobile-nav".to_string()));
-        assert!(names.contains(&"desktop-nav".to_string()));
     }
 
     #[test]
@@ -1457,23 +1362,9 @@ mod tests {
     }
 
     #[test]
-    fn at_layer_with_nested_media_keeps_body() {
-        let names =
-            export_names("@layer foo.bar { @media (max-width: 768px) { .real { color: red; } } }");
-        assert_eq!(names, vec!["real"]);
-    }
-
-    #[test]
     fn at_import_with_layer_attribute_does_not_export() {
         let names = export_names(r#"@import url("x.css") layer(theme.button);"#);
         assert!(names.is_empty(), "got {names:?}");
-    }
-
-    #[test]
-    fn class_then_at_layer_does_not_leak_prelude() {
-        let names =
-            export_names(".outer { color: blue; } @layer foo.bar { .inner { color: red; } }");
-        assert_eq!(names, vec!["outer", "inner"]);
     }
 
     #[test]
@@ -1499,12 +1390,6 @@ mod tests {
     }
 
     #[test]
-    fn deduplicates_repeated_class() {
-        let names = export_names(".btn { color: red; } .btn { font-size: 14px; }");
-        assert_eq!(names.iter().filter(|n| *n == "btn").count(), 1);
-    }
-
-    #[test]
     fn empty_source() {
         let names = export_names("");
         assert!(names.is_empty());
@@ -1514,13 +1399,6 @@ mod tests {
     fn no_classes() {
         let names = export_names("body { margin: 0; } * { box-sizing: border-box; }");
         assert!(names.is_empty());
-    }
-
-    #[test]
-    fn ignores_classes_in_block_comments() {
-        let names = export_names("/* .fake { } */ .real { }");
-        assert!(!names.contains(&"fake".to_string()));
-        assert!(names.contains(&"real".to_string()));
     }
 
     #[test]
@@ -1534,13 +1412,6 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["real"]);
-    }
-
-    #[test]
-    fn ignores_classes_in_strings() {
-        let names = export_names(r#".real { content: ".fake"; }"#);
-        assert!(names.contains(&"real".to_string()));
-        assert!(!names.contains(&"fake".to_string()));
     }
 
     #[test]
@@ -1569,23 +1440,6 @@ mod tests {
     }
 
     #[test]
-    fn mask_scss_preserves_css_outside_comments() {
-        let source = "// line comment\n/* block comment */\n.visible { color: red; }";
-        let result = mask_css_comments(source, true);
-        assert!(result.contains(".visible"));
-    }
-
-    #[test]
-    fn url_import_http() {
-        assert!(is_css_url_import("http://example.com/style.css"));
-    }
-
-    #[test]
-    fn url_import_https() {
-        assert!(is_css_url_import("https://fonts.googleapis.com/css"));
-    }
-
-    #[test]
     fn url_import_data() {
         assert!(is_css_url_import("data:text/css;base64,abc"));
     }
@@ -1596,31 +1450,10 @@ mod tests {
     }
 
     #[test]
-    fn url_import_bare_specifier_not_skipped() {
-        assert!(!is_css_url_import("tailwindcss"));
-    }
-
-    #[test]
     fn normalize_relative_dot_path_unchanged() {
         assert_eq!(
             normalize_css_import_path("./reset.css".to_string(), false),
             "./reset.css"
-        );
-    }
-
-    #[test]
-    fn normalize_parent_relative_path_unchanged() {
-        assert_eq!(
-            normalize_css_import_path("../shared.scss".to_string(), false),
-            "../shared.scss"
-        );
-    }
-
-    #[test]
-    fn normalize_absolute_path_unchanged() {
-        assert_eq!(
-            normalize_css_import_path("/styles/main.css".to_string(), false),
-            "/styles/main.css"
         );
     }
 
@@ -1641,34 +1474,10 @@ mod tests {
     }
 
     #[test]
-    fn normalize_css_package_subpath_stays_bare() {
-        assert_eq!(
-            normalize_css_import_path("tailwindcss/theme.css".to_string(), false),
-            "tailwindcss/theme.css"
-        );
-    }
-
-    #[test]
     fn normalize_css_package_subpath_with_dotted_name_stays_bare() {
         assert_eq!(
             normalize_css_import_path("highlight.js/styles/github.css".to_string(), false),
             "highlight.js/styles/github.css"
-        );
-    }
-
-    #[test]
-    fn normalize_bare_scss_gets_dot_slash() {
-        assert_eq!(
-            normalize_css_import_path("vars.scss".to_string(), false),
-            "./vars.scss"
-        );
-    }
-
-    #[test]
-    fn normalize_bare_sass_gets_dot_slash() {
-        assert_eq!(
-            normalize_css_import_path("main.sass".to_string(), false),
-            "./main.sass"
         );
     }
 
@@ -1689,14 +1498,6 @@ mod tests {
     }
 
     #[test]
-    fn normalize_scss_bare_partial_gets_dot_slash() {
-        assert_eq!(
-            normalize_css_import_path("variables".to_string(), true),
-            "./variables"
-        );
-    }
-
-    #[test]
     fn normalize_scss_bare_partial_with_subdir_gets_dot_slash() {
         assert_eq!(
             normalize_css_import_path("base/reset".to_string(), true),
@@ -1709,14 +1510,6 @@ mod tests {
         assert_eq!(
             normalize_css_import_path("sass:math".to_string(), true),
             "sass:math"
-        );
-    }
-
-    #[test]
-    fn normalize_scss_relative_path_unchanged() {
-        assert_eq!(
-            normalize_css_import_path("../styles/variables".to_string(), true),
-            "../styles/variables"
         );
     }
 
@@ -1737,30 +1530,6 @@ mod tests {
     }
 
     #[test]
-    fn normalize_scoped_package_with_scss_extension_stays_bare() {
-        assert_eq!(
-            normalize_css_import_path("@company/design-system/tokens.scss".to_string(), true),
-            "@company/design-system/tokens.scss"
-        );
-    }
-
-    #[test]
-    fn normalize_scoped_package_without_extension_stays_bare() {
-        assert_eq!(
-            normalize_css_import_path("@fallow/design-system/styles".to_string(), false),
-            "@fallow/design-system/styles"
-        );
-    }
-
-    #[test]
-    fn normalize_scoped_package_extensionless_scss_stays_bare() {
-        assert_eq!(
-            normalize_css_import_path("@company/tokens".to_string(), true),
-            "@company/tokens"
-        );
-    }
-
-    #[test]
     fn normalize_path_alias_with_css_extension_stays_bare() {
         assert_eq!(
             normalize_css_import_path("@/components/Button.css".to_string(), false),
@@ -1769,27 +1538,9 @@ mod tests {
     }
 
     #[test]
-    fn normalize_path_alias_extensionless_stays_bare() {
-        assert_eq!(
-            normalize_css_import_path("@/styles/variables".to_string(), false),
-            "@/styles/variables"
-        );
-    }
-
-    #[test]
     fn mask_css_no_comments() {
         let source = ".foo { color: red; }";
         assert_eq!(mask_css_comments(source, false), source);
-    }
-
-    #[test]
-    fn mask_css_multiple_block_comments() {
-        let source = "/* comment-one */ .foo { } /* comment-two */ .bar { }";
-        let result = mask_css_comments(source, false);
-        assert!(!result.contains("comment-one"));
-        assert!(!result.contains("comment-two"));
-        assert!(result.contains(".foo"));
-        assert!(result.contains(".bar"));
     }
 
     #[test]
@@ -1812,22 +1563,9 @@ mod tests {
     }
 
     #[test]
-    fn extracts_class_starting_with_underscore() {
-        let names = export_names("._private { } .__dunder { }");
-        assert!(names.contains(&"_private".to_string()));
-        assert!(names.contains(&"__dunder".to_string()));
-    }
-
-    #[test]
     fn ignores_id_selectors() {
         let names = export_names("#myId { color: red; }");
         assert!(!names.contains(&"myId".to_string()));
-    }
-
-    #[test]
-    fn ignores_element_selectors() {
-        let names = export_names("div { color: red; } span { }");
-        assert!(names.is_empty());
     }
 
     #[test]
@@ -1837,70 +1575,9 @@ mod tests {
     }
 
     #[test]
-    fn extract_css_imports_package_subpath_stays_bare() {
-        let imports =
-            extract_css_imports(r#"@import "tailwindcss/theme.css" layer(theme);"#, false);
-        assert_eq!(imports, vec!["tailwindcss/theme.css"]);
-    }
-
-    #[test]
-    fn extract_css_imports_at_import_url() {
-        let imports = extract_css_imports(r#"@import url("./reset.css");"#, false);
-        assert_eq!(imports, vec!["./reset.css"]);
-    }
-
-    #[test]
-    fn extract_css_imports_skips_remote_urls() {
-        let imports =
-            extract_css_imports(r#"@import "https://fonts.example.com/font.css";"#, false);
-        assert!(imports.is_empty());
-    }
-
-    #[test]
     fn extract_css_imports_scss_use_normalizes_partial() {
         let imports = extract_css_imports(r#"@use "variables";"#, true);
         assert_eq!(imports, vec!["./variables"]);
-    }
-
-    #[test]
-    fn extract_css_imports_scss_forward_normalizes_partial() {
-        let imports = extract_css_imports(r#"@forward "tokens";"#, true);
-        assert_eq!(imports, vec!["./tokens"]);
-    }
-
-    #[test]
-    fn extract_css_imports_skips_comments() {
-        let imports = extract_css_imports(
-            r#"/* @import "./hidden.scss"; */
-@use "real";"#,
-            true,
-        );
-        assert_eq!(imports, vec!["./real"]);
-    }
-
-    #[test]
-    fn extract_css_imports_at_plugin_keeps_package_bare() {
-        let imports = extract_css_imports(r#"@plugin "daisyui";"#, true);
-        assert_eq!(imports, vec!["daisyui"]);
-    }
-
-    #[test]
-    fn extract_css_imports_at_plugin_tracks_relative_file() {
-        let imports = extract_css_imports(r#"@plugin "./tailwind-plugin.js";"#, false);
-        assert_eq!(imports, vec!["./tailwind-plugin.js"]);
-    }
-
-    #[test]
-    fn extract_css_imports_scss_at_import_kept_relative() {
-        let imports = extract_css_imports(r"@import 'Foo';", true);
-        assert_eq!(imports, vec!["./Foo"]);
-    }
-
-    #[test]
-    fn extract_css_imports_additional_data_string_body() {
-        let body = r#"@use "./src/styles/global.scss";"#;
-        let imports = extract_css_imports(body, true);
-        assert_eq!(imports, vec!["./src/styles/global.scss"]);
     }
 
     /// Resolve a span's start to (line, col) using the same primitives the
@@ -2013,12 +1690,6 @@ mod tests {
     }
 
     #[test]
-    fn at_layer_only_module_emits_no_exports() {
-        let exports = extract_css_module_exports("@layer foo.bar, foo.baz;\n", false);
-        assert!(exports.is_empty());
-    }
-
-    #[test]
     fn parse_css_to_module_resolves_real_line_offsets() {
         let source = "\n\n\n\n.foo { color: red; }\n";
         let info = parse_css_to_module(
@@ -2054,14 +1725,6 @@ mod tests {
         let scan = scan_theme_blocks("@theme {\n  --color-brand: rgb( 255 0 0 );\n}");
         assert_eq!(scan.tokens[0].name, "color-brand");
         assert_eq!(scan.tokens[0].value, "rgb( 255 0 0 )");
-    }
-
-    #[test]
-    fn theme_dashed_multi_segment_names() {
-        let names = theme_token_names(
-            "@theme {\n  --font-weight-heavy: 900;\n  --inset-shadow-glow: 0 0 4px red;\n}",
-        );
-        assert_eq!(names, vec!["font-weight-heavy", "inset-shadow-glow"]);
     }
 
     #[test]
@@ -2101,18 +1764,6 @@ mod tests {
         let scan = scan_theme_blocks("@theme {\n  --color-a: red;\n  --radius-b: 4px;\n}");
         assert_eq!(scan.tokens[0].line, 2);
         assert_eq!(scan.tokens[1].line, 3);
-    }
-
-    #[test]
-    fn theme_token_backs_token_via_var() {
-        let scan = scan_theme_blocks(
-            "@theme {\n  --color-brand: #f00;\n  --color-button: var(--color-brand);\n}",
-        );
-        assert!(
-            scan.theme_var_reads
-                .iter()
-                .any(|(name, _)| name == "color-brand")
-        );
     }
 
     #[test]

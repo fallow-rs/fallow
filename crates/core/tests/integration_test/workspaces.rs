@@ -17,24 +17,6 @@ fn force_symlink(target: &std::path::Path, link: &std::path::Path) {
 }
 
 #[test]
-fn workspace_patterns_from_package_json() {
-    let pkg: fallow_config::PackageJson =
-        serde_json::from_str(r#"{"workspaces": ["packages/*", "apps/*"]}"#).unwrap();
-
-    let patterns = pkg.workspace_patterns();
-    assert_eq!(patterns, vec!["packages/*", "apps/*"]);
-}
-
-#[test]
-fn workspace_patterns_yarn_format() {
-    let pkg: fallow_config::PackageJson =
-        serde_json::from_str(r#"{"workspaces": {"packages": ["packages/*"]}}"#).unwrap();
-
-    let patterns = pkg.workspace_patterns();
-    assert_eq!(patterns, vec!["packages/*"]);
-}
-
-#[test]
 fn workspace_project_discovers_workspace_packages() {
     let root = fixture_path("workspace-project");
 

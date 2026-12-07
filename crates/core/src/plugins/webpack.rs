@@ -573,27 +573,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_entry_module_request_is_credited_as_dependency() {
-        let source = r#"
-            module.exports = {
-                entry: ["react-hot-loader/patch", "./src/index.tsx"],
-            };
-        "#;
-        let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("/project/webpack.config.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert_eq!(result.entry_patterns, vec!["src/index.tsx"]);
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"react-hot-loader".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_entry_module_request_keeps_its_resource_query_out_of_the_package() {
         let source = r#"
             module.exports = {

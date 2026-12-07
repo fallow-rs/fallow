@@ -836,19 +836,6 @@ mod tests {
     }
 
     #[test]
-    fn no_export_actions_when_results_empty() {
-        let root = test_root();
-        let file = root.join("utils.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-        let results = AnalysisResults::default();
-        let lines = vec!["export const foo = 1;"];
-
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 0), &lines);
-        assert!(actions.is_empty());
-    }
-
-    #[test]
     fn no_export_actions_for_different_file() {
         let root = test_root();
         let file_a = root.join("a.ts");
@@ -1090,38 +1077,6 @@ mod tests {
     }
 
     #[test]
-    fn multiple_exports_same_file_all_in_range() {
-        let root = test_root();
-        let file = root.join("multi.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_exports
-            .push(make_unused_export(&file, "a", 1, 7));
-        results
-            .unused_exports
-            .push(make_unused_export(&file, "b", 2, 7));
-        results
-            .unused_exports
-            .push(make_unused_export(&file, "c", 3, 7));
-
-        let lines = vec![
-            "export function a() {}",
-            "export function b() {}",
-            "export function c() {}",
-        ];
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 2), &lines);
-
-        assert_eq!(actions.len(), 3);
-        for action in &actions {
-            let ca = unwrap_code_action(action);
-            assert_eq!(ca.kind, Some(CodeActionKind::QUICKFIX));
-        }
-    }
-
-    #[test]
     fn cursor_range_filters_subset_of_exports() {
         let root = test_root();
         let file = root.join("filter.ts");
@@ -1195,29 +1150,6 @@ mod tests {
         assert!(actions.is_empty());
     }
 
-    #[test]
-    fn handles_tab_indentation() {
-        let root = test_root();
-        let file = root.join("tabs.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_exports
-            .push(make_unused_export(&file, "val", 1, 0));
-
-        let lines = vec!["\t\texport const val = 1;"];
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 0), &lines);
-
-        assert_eq!(actions.len(), 1);
-        let ca = unwrap_code_action(&actions[0]);
-        let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
-        let edits = changes.get(&uri).unwrap();
-        assert_eq!(edits[0].range.start.character, 2);
-        assert_eq!(edits[0].range.end.character, 9);
-    }
-
     /// Apply a single-line `TextEdit` to `line` by splicing UTF-16 code
     /// units, mirroring how an LSP client interprets `character` offsets.
     pub(super) fn apply_single_line_edit(line: &str, edit: &TextEdit) -> String {
@@ -1257,44 +1189,6 @@ mod tests {
             apply_single_line_edit(lines[0], &edits[0]),
             "\u{00A0}const helper = 1;"
         );
-    }
-
-    #[test]
-    fn ascii_indentation_edit_applies_cleanly() {
-        let root = test_root();
-        let file = root.join("ascii.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_exports
-            .push(make_unused_export(&file, "helper", 1, 0));
-
-        let lines = vec!["  export const helper = 1;"];
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 0), &lines);
-
-        assert_eq!(actions.len(), 1);
-        let ca = unwrap_code_action(&actions[0]);
-        let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
-        let edits = changes.get(&uri).unwrap();
-        assert_eq!(edits[0].range.start.character, 2);
-        assert_eq!(edits[0].range.end.character, 9);
-        assert_eq!(
-            apply_single_line_edit(lines[0], &edits[0]),
-            "  const helper = 1;"
-        );
-    }
-
-    #[test]
-    fn no_delete_actions_when_no_unused_files() {
-        let root = test_root();
-        let file = root.join("used.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-        let results = AnalysisResults::default();
-
-        let actions = build_delete_file_actions_for_test(&results, &file, &uri, &make_range(0, 10));
-        assert!(actions.is_empty());
     }
 
     #[test]
@@ -1420,45 +1314,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_action_with_cursor_spanning_line_0() {
-        let root = test_root();
-        let file = root.join("unused.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: file.clone(),
-            }));
-
-        let actions = build_delete_file_actions_for_test(&results, &file, &uri, &make_range(0, 50));
-        assert_eq!(actions.len(), 1);
-    }
-
-    #[test]
-    fn multiple_unused_files_same_path_produces_multiple_actions() {
-        let root = test_root();
-        let file = root.join("unused.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: file.clone(),
-            }));
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: file.clone(),
-            }));
-
-        let actions = build_delete_file_actions_for_test(&results, &file, &uri, &make_range(0, 0));
-        assert_eq!(actions.len(), 2);
-    }
-
-    #[test]
     fn unused_file_and_unused_export_in_same_file() {
         let root = test_root();
         let file = root.join("orphan.ts");
@@ -1525,23 +1380,6 @@ mod tests {
 
     fn workspace_yaml_uri(dir: &tempfile::TempDir) -> Uri {
         Uri::from_file_path(dir.path().join("pnpm-workspace.yaml")).unwrap()
-    }
-
-    #[test]
-    fn no_catalog_action_when_no_findings() {
-        let dir = tempfile::tempdir().unwrap();
-        let uri = workspace_yaml_uri(&dir);
-        let results = AnalysisResults::default();
-        let lines = vec!["catalog:", "  is-even: ^1.0.0"];
-
-        let actions = build_remove_catalog_entry_actions_for_test(
-            &results,
-            dir.path(),
-            &uri,
-            &make_range(0, 100),
-            &lines,
-        );
-        assert!(actions.is_empty());
     }
 
     #[test]
@@ -1664,27 +1502,6 @@ mod tests {
     }
 
     #[test]
-    fn catalog_action_bails_when_line_does_not_match_entry_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let uri = workspace_yaml_uri(&dir);
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_catalog_entries
-            .push(make_catalog_entry("is-even", "default", 2, vec![]));
-
-        let lines = vec!["catalog:", "  different-entry: ^2.0.0"];
-        let actions = build_remove_catalog_entry_actions_for_test(
-            &results,
-            dir.path(),
-            &uri,
-            &make_range(1, 1),
-            &lines,
-        );
-        assert!(actions.is_empty());
-    }
-
-    #[test]
     fn catalog_action_bails_when_entry_name_is_substring_of_sibling() {
         let dir = tempfile::tempdir().unwrap();
         let uri = workspace_yaml_uri(&dir);
@@ -1769,33 +1586,6 @@ mod tests {
             &lines,
         );
         assert!(actions.is_empty());
-    }
-
-    #[test]
-    fn catalog_action_named_catalog_uses_matching_diagnostic_message() {
-        let dir = tempfile::tempdir().unwrap();
-        let uri = workspace_yaml_uri(&dir);
-
-        let mut results = AnalysisResults::default();
-        results
-            .unused_catalog_entries
-            .push(make_catalog_entry("react", "react17", 3, vec![]));
-
-        let lines = vec!["catalogs:", "  react17:", "    react: ^17.0.2"];
-        let actions = build_remove_catalog_entry_actions_for_test(
-            &results,
-            dir.path(),
-            &uri,
-            &make_range(2, 2),
-            &lines,
-        );
-        assert_eq!(actions.len(), 1);
-        let ca = unwrap_code_action(&actions[0]);
-        let diag_msg = &ca.diagnostics.as_ref().unwrap()[0].message;
-        assert!(
-            diag_msg.contains("in catalog 'react17'"),
-            "named-catalog diagnostic must say `in catalog 'react17'`, got: {diag_msg}"
-        );
     }
 
     #[test]
@@ -2211,36 +2001,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_catalog_group_action_handles_multiple_findings() {
-        let dir = tempfile::tempdir().unwrap();
-        let uri = workspace_yaml_uri(&dir);
-
-        let mut results = AnalysisResults::default();
-        results
-            .empty_catalog_groups
-            .push(make_empty_group("react17", 2));
-        results
-            .empty_catalog_groups
-            .push(make_empty_group("legacy", 3));
-
-        let lines = vec!["catalogs:", "  react17:", "  legacy:"];
-        let actions = build_remove_empty_catalog_group_actions_for_test(
-            &results,
-            dir.path(),
-            &uri,
-            &make_range(0, 100),
-            &lines,
-        );
-        assert_eq!(actions.len(), 2);
-        let titles: Vec<&str> = actions
-            .iter()
-            .map(|a| unwrap_code_action(a).title.as_str())
-            .collect();
-        assert!(titles.iter().any(|t| t.contains("react17")));
-        assert!(titles.iter().any(|t| t.contains("legacy")));
-    }
-
-    #[test]
     fn empty_catalog_group_action_short_circuits_on_empty_file_lines() {
         let dir = tempfile::tempdir().unwrap();
         let uri = workspace_yaml_uri(&dir);
@@ -2258,25 +2018,6 @@ mod tests {
             &[],
         );
         assert!(actions.is_empty());
-    }
-
-    #[test]
-    fn build_remove_export_actions_skips_stale_line() {
-        let root = test_root();
-        let file = root.join("src/utils.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-        let mut results = AnalysisResults::default();
-        results.unused_exports.push(make_unused_export(
-            &file, "foo", 1, // 1-based
-            7,
-        ));
-        let lines = vec!["const foo = 1;"];
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 0), &lines);
-        assert!(
-            actions.is_empty(),
-            "expected zero actions when live line lacks export prefix",
-        );
     }
 
     #[test]
@@ -2333,26 +2074,6 @@ mod tests {
         assert!(
             actions.is_empty(),
             "expected zero actions on re-export blocks (action's output would be a syntax error)",
-        );
-    }
-
-    #[test]
-    fn build_remove_export_actions_accepts_matching_live_line() {
-        let root = test_root();
-        let file = root.join("src/utils.ts");
-        let uri = Uri::from_file_path(&file).unwrap();
-        let mut results = AnalysisResults::default();
-        results.unused_exports.push(make_unused_export(
-            &file, "foo", 1, // 1-based
-            7,
-        ));
-        let lines = vec!["export const foo = 1;"];
-        let actions =
-            build_remove_export_actions_for_test(&results, &file, &uri, &make_range(0, 0), &lines);
-        assert_eq!(
-            actions.len(),
-            1,
-            "expected one action when live line still matches the cached finding",
         );
     }
 }

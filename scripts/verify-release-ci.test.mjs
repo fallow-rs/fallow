@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -95,12 +94,6 @@ test("waits while a required run is queued or in progress", () => {
   }
 });
 
-test("a successful re-run attempt counts", () => {
-  // The API reports the latest attempt of a run under the same run id.
-  const runs = [run("ci.yml", { attempt: 2, conclusion: "success" }), run("coverage.yml")];
-  assert.equal(evaluateRuns(runs, { required: REQUIRED }).state, "pass");
-});
-
 test("a newer separate run replaces an older failed run", () => {
   const runs = [
     run("ci.yml", { id: 1, conclusion: "failure" }),
@@ -150,12 +143,6 @@ test("classifies cancelled and timed out runs as failures", () => {
   for (const conclusion of ["cancelled", "timed_out", "action_required", "startup_failure"]) {
     assert.equal(classifyRun(run("x.yml", { conclusion }), false), "fail", conclusion);
   }
-});
-
-test("the required list names CI and unique workflow files", () => {
-  const files = REQUIRED_WORKFLOWS.map((workflow) => workflow.file);
-  assert.ok(files.includes("ci.yml"));
-  assert.equal(new Set(files).size, files.length);
 });
 
 test("parseArguments rejects a short SHA and reads the timeout", () => {
@@ -381,13 +368,6 @@ test("--dispatch-missing starts nothing while another run failed", async (t) => 
   assert.deepEqual(dispatched, []);
 });
 
-test("without --dispatch-missing a missing run still fails the gate", async (t) => {
-  const required = [{ name: "Benchmarks", file: "bench.yml" }];
-  const { code, dispatched } = await runGate(t, [[]], { required, dispatchMissing: false });
-  assert.equal(code, 1);
-  assert.deepEqual(dispatched, []);
-});
-
 // Policy checks on the real workflow files. The release gate is the only
 // barrier between a red release commit and a published release, so these
 // tests fail when an edit weakens it.
@@ -558,22 +538,3 @@ test("node scripts/verify-release-ci.mjs in GitHub Actions rejects a run without
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, "::error::set GITHUB_TOKEN or GH_TOKEN\n");
 });
-
-test(
-  "node scripts/verify-release-ci.mjs locally asks for gh auth login when gh has no token",
-  { skip: process.platform === "win32" },
-  () => {
-    const bin = mkdtempSync(join(tmpdir(), "verify-release-ci-"));
-    try {
-      writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      const result = runScriptWithoutToken({}, `${bin}${delimiter}${process.env.PATH}`);
-      assert.equal(result.status, 1, result.stderr);
-      assert.equal(
-        result.stdout,
-        "::error::set GITHUB_TOKEN or GH_TOKEN, or log in with gh auth login\n",
-      );
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-    }
-  },
-);

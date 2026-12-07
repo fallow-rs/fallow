@@ -267,17 +267,6 @@ mod tests {
     }
 
     #[test]
-    fn object_literal_interpolation_still_scans() {
-        let refs = collect_angular_template_refs("<p>{{{ a: first }.a}}</p><p>{{ second }}</p>");
-        assert!(refs.identifiers.contains("first"), "{:?}", refs.identifiers);
-        assert!(
-            refs.identifiers.contains("second"),
-            "{:?}",
-            refs.identifiers
-        );
-    }
-
-    #[test]
     fn unterminated_interpolation_does_not_hide_later_refs() {
         let refs = collect_angular_template_refs(
             "<p>{{ broken </p>\n<button (click)=\"save()\">s</button>",

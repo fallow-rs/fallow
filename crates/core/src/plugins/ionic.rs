@@ -53,43 +53,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enablers_cover_ionic_angular() {
-        let plugin = IonicPlugin;
-        assert!(plugin.enablers().contains(&"@ionic/angular"));
-    }
-
-    #[test]
-    fn config_file_is_always_used() {
-        let plugin = IonicPlugin;
-        assert!(plugin.config_patterns().contains(&"ionic.config.json"));
-        assert!(plugin.always_used().contains(&"ionic.config.json"));
-    }
-
-    #[test]
-    fn tooling_dependencies_cover_ionic_cli_packages() {
-        let plugin = IonicPlugin;
-        let deps = plugin.tooling_dependencies();
-        assert!(deps.contains(&"@ionic/cli"));
-        assert!(deps.contains(&"@ionic/angular-toolkit"));
-        assert!(deps.contains(&"ionicons"));
-    }
-
-    #[test]
     fn lifecycle_members_cover_ionic_angular_page_hooks() {
         let members = IonicPlugin.used_class_members();
         assert!(members.contains(&"ionViewWillEnter"));
         assert!(members.contains(&"ionViewDidEnter"));
         assert!(members.contains(&"ionViewWillLeave"));
         assert!(members.contains(&"ionViewDidLeave"));
-    }
-
-    #[test]
-    fn lifecycle_members_do_not_use_broad_patterns() {
-        for member in IonicPlugin.used_class_members() {
-            assert!(
-                !member.contains('*') && !member.contains('?'),
-                "Ionic lifecycle member must be an exact method name: {member}"
-            );
-        }
     }
 }

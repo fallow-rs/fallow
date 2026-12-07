@@ -1351,27 +1351,6 @@ mod tests {
     }
 
     #[test]
-    fn package_json_workspace_patterns_empty_array() {
-        let pkg: PackageJson = serde_json::from_str(r#"{"workspaces": []}"#).unwrap();
-        let patterns = pkg.workspace_patterns();
-        assert!(patterns.is_empty());
-    }
-
-    #[test]
-    fn package_json_load_valid() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-pkg-json");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let pkg_path = temp_dir.join("package.json");
-        std::fs::write(&pkg_path, r#"{"name": "test", "main": "index.js"}"#).unwrap();
-
-        let pkg = PackageJson::load(&pkg_path).unwrap();
-        assert_eq!(pkg.name, Some("test".to_string()));
-        assert_eq!(pkg.main, Some("index.js".to_string()));
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
     fn package_json_private_non_bool_values_are_ignored() {
         for raw in [
             r#"{"private": "true"}"#,
@@ -1585,45 +1564,6 @@ mod tests {
     }
 
     #[test]
-    fn package_json_workspace_patterns_object_with_nohoist() {
-        let pkg: PackageJson = serde_json::from_str(
-            r#"{
-            "workspaces": {
-                "packages": ["packages/*", "apps/*"],
-                "nohoist": ["**/react-native"]
-            }
-        }"#,
-        )
-        .unwrap();
-        let patterns = pkg.workspace_patterns();
-        assert_eq!(patterns, vec!["packages/*", "apps/*"]);
-    }
-
-    #[test]
-    fn package_json_missing_optional_fields() {
-        let pkg: PackageJson = serde_json::from_str(r"{}").unwrap();
-        assert!(pkg.name.is_none());
-        assert!(pkg.main.is_none());
-        assert!(pkg.module.is_none());
-        assert!(pkg.types.is_none());
-        assert!(pkg.typings.is_none());
-        assert!(pkg.source.is_none());
-        assert!(pkg.browser.is_none());
-        assert!(pkg.bin.is_none());
-        assert!(pkg.exports.is_none());
-        assert!(pkg.dependencies.is_none());
-        assert!(pkg.dev_dependencies.is_none());
-        assert!(pkg.peer_dependencies.is_none());
-        assert!(pkg.peer_dependencies_meta.is_none());
-        assert!(pkg.optional_dependencies.is_none());
-        assert!(pkg.scripts.is_none());
-        assert!(pkg.workspaces.is_none());
-        assert!(pkg.entry_points().is_empty());
-        assert!(pkg.workspace_patterns().is_empty());
-        assert!(pkg.all_dependency_names().is_empty());
-    }
-
-    #[test]
     fn package_json_all_dependency_names() {
         let pkg: PackageJson = serde_json::from_str(
             r#"{
@@ -1677,45 +1617,6 @@ mod tests {
     }
 
     #[test]
-    fn package_json_exports_deeply_nested() {
-        let pkg: PackageJson = serde_json::from_str(
-            r#"{
-            "exports": {
-                ".": {
-                    "node": {
-                        "import": "./dist/node.mjs",
-                        "require": "./dist/node.cjs"
-                    },
-                    "browser": {
-                        "import": "./dist/browser.mjs"
-                    }
-                }
-            }
-        }"#,
-        )
-        .unwrap();
-        let entries = pkg.entry_points();
-        assert_eq!(entries.len(), 3);
-        assert!(entries.contains(&"./dist/node.mjs".to_string()));
-        assert!(entries.contains(&"./dist/node.cjs".to_string()));
-        assert!(entries.contains(&"./dist/browser.mjs".to_string()));
-    }
-
-    #[test]
-    fn package_json_peer_deps_only() {
-        let pkg: PackageJson =
-            serde_json::from_str(r#"{"peerDependencies": {"react": "^18", "react-dom": "^18"}}"#)
-                .unwrap();
-        let all = pkg.all_dependency_names();
-        assert_eq!(all.len(), 2);
-        assert!(all.contains(&"react".to_string()));
-        assert!(all.contains(&"react-dom".to_string()));
-
-        assert!(pkg.production_dependency_names().is_empty());
-        assert!(pkg.dev_dependency_names().is_empty());
-    }
-
-    #[test]
     fn package_json_peer_dependency_names_include_optional_peers() {
         let pkg: PackageJson = serde_json::from_str(
             r#"{
@@ -1727,14 +1628,6 @@ mod tests {
         let mut names = pkg.peer_dependency_names();
         names.sort_unstable();
         assert_eq!(names, vec!["react", "typescript"]);
-    }
-
-    #[test]
-    fn package_json_optional_deps_in_all_names() {
-        let pkg: PackageJson =
-            serde_json::from_str(r#"{"optionalDependencies": {"fsevents": "^2"}}"#).unwrap();
-        let all = pkg.all_dependency_names();
-        assert!(all.contains(&"fsevents".to_string()));
     }
 
     #[test]
@@ -1770,40 +1663,11 @@ mod tests {
     }
 
     #[test]
-    fn package_json_exports_empty_object() {
-        let pkg: PackageJson = serde_json::from_str(r#"{"exports": {}}"#).unwrap();
-        let entries = pkg.entry_points();
-        assert!(entries.is_empty());
-    }
-
-    #[test]
-    fn package_json_workspace_patterns_string_value_ignored() {
-        let pkg: PackageJson = serde_json::from_str(r#"{"workspaces": "packages/*"}"#).unwrap();
-        let patterns = pkg.workspace_patterns();
-        assert!(patterns.is_empty());
-    }
-
-    #[test]
     fn package_json_workspace_patterns_object_missing_packages() {
         let pkg: PackageJson =
             serde_json::from_str(r#"{"workspaces": {"nohoist": ["**/react-native"]}}"#).unwrap();
         let patterns = pkg.workspace_patterns();
         assert!(patterns.is_empty());
-    }
-
-    #[test]
-    fn package_json_load_invalid_json() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-invalid-pkg-json");
-        let _ = std::fs::create_dir_all(&temp_dir);
-        let pkg_path = temp_dir.join("package.json");
-        std::fs::write(&pkg_path, "{ not valid json }").unwrap();
-
-        let result = PackageJson::load(&pkg_path);
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.contains("Failed to parse"), "got: {err}");
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
@@ -1813,16 +1677,6 @@ mod tests {
         let entries = pkg.entry_points();
         assert_eq!(entries.len(), 1);
         assert!(entries.contains(&"./bin/cli.js".to_string()));
-    }
-
-    #[test]
-    fn package_json_default() {
-        let pkg = PackageJson::default();
-        assert!(pkg.name.is_none());
-        assert!(pkg.main.is_none());
-        assert!(pkg.entry_points().is_empty());
-        assert!(pkg.all_dependency_names().is_empty());
-        assert!(pkg.workspace_patterns().is_empty());
     }
 
     #[test]

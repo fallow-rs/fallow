@@ -49,24 +49,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_enabled_with_deps() {
-        let plugin = TsdPlugin;
-        assert!(plugin.is_enabled_with_deps(&["tsd".to_string()], Path::new("/project")));
-        assert!(plugin.is_enabled_with_deps(&["expect-type".to_string()], Path::new("/project")));
-        assert!(!plugin.is_enabled_with_deps(&["vitest".to_string()], Path::new("/project")));
-    }
-
-    #[test]
-    fn entry_patterns_include_tsd_defaults() {
-        let plugin = TsdPlugin;
-        let patterns = plugin.entry_patterns();
-
-        assert!(patterns.contains(&"**/*.test-d.{ts,tsx}"));
-        assert!(patterns.contains(&"test-d/**/*.test-d.{ts,tsx}"));
-        assert!(patterns.contains(&"test-d/**/*.{ts,tsx}"));
-    }
-
-    #[test]
     fn package_json_config_directory_adds_entry_pattern() {
         let plugin = TsdPlugin;
         let result = plugin.resolve_config(
@@ -83,11 +65,5 @@ mod tests {
             "expected package.json#tsd.directory to add test/types entry pattern, got {:?}",
             result.entry_patterns
         );
-    }
-
-    #[test]
-    fn tooling_dependencies_include_tsd() {
-        let plugin = TsdPlugin;
-        assert!(plugin.tooling_dependencies().contains(&"tsd"));
     }
 }

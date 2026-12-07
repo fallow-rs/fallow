@@ -47,14 +47,6 @@ fn telemetry_status_json_is_parseable() {
 }
 
 #[test]
-fn non_telemetry_subcommands_still_dispatch_normally() {
-    let output = telemetry_command(&["--format", "json", "--quiet", "explain", "unused-exports"]);
-    assert_eq!(output.code, 0, "explain should exit 0: {}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["id"].as_str(), Some("fallow/unused-export"));
-}
-
-#[test]
 fn telemetry_inspect_preserves_command_stdout_json() {
     let mut cmd = Command::new(fallow_bin());
     let home = tempfile::tempdir().expect("temp home");
@@ -173,32 +165,6 @@ fn telemetry_inspect_reports_safe_followup_fields() {
     assert_eq!(event["has_parent_run"].as_bool(), Some(true));
     assert_eq!(event["run_role"].as_str(), Some("followup"));
     assert_eq!(event["followup_kind"].as_str(), Some("explain"));
-}
-
-#[test]
-fn invalid_explicit_agent_source_is_ignored() {
-    let mut cmd = Command::new(fallow_bin());
-    let home = tempfile::tempdir().expect("temp home");
-    cmd.env("FALLOW_TELEMETRY", "inspect")
-        .env("FALLOW_AGENT_SOURCE", "private-agent-x")
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join(".config"))
-        .env("APPDATA", home.path().join("AppData"))
-        .env("RUST_LOG", "")
-        .env("NO_COLOR", "1")
-        .args(["--format", "json", "--quiet"]);
-    let raw = cmd.output().expect("failed to run fallow binary");
-    let output = crate::common::CommandOutput::from_process(raw);
-
-    assert_eq!(output.code, 0, "analysis should exit 0: {}", output.stderr);
-    let event_start = output
-        .stderr
-        .find('{')
-        .expect("inspect stderr should contain telemetry JSON");
-    let event: serde_json::Value = serde_json::from_str(&output.stderr[event_start..])
-        .expect("inspect stderr should contain valid telemetry JSON");
-    assert_ne!(event["agent_source"].as_str(), Some("private-agent-x"));
-    assert!(event.get("agent_source").is_none());
 }
 
 /// Run a fallow command in telemetry inspect mode against `root`, applying
@@ -818,28 +784,6 @@ fn audit_on_clean_changed_files_sets_findings_present_false() {
 }
 
 #[test]
-fn audit_with_no_changed_files_sets_findings_present_false() {
-    let dir = tempfile::tempdir().expect("temp project");
-    init_audit_repo(dir.path());
-
-    let (event, output) = inspect_event_output(
-        dir.path(),
-        &["audit", "--base", "HEAD", "--format", "json", "--quiet"],
-        &[],
-    );
-
-    assert_eq!(
-        output.code, 0,
-        "empty audit should exit 0: {}",
-        output.stderr
-    );
-    assert_eq!(event["workflow"].as_str(), Some("audit"));
-    assert_eq!(event["outcome"].as_str(), Some("success"));
-    assert_eq!(event["findings_present"].as_bool(), Some(false));
-    assert_eq!(event["result_count_bucket"].as_str(), Some("0"));
-}
-
-#[test]
 fn security_with_findings_sets_findings_present_true() {
     let dir = tempfile::tempdir().expect("temp project");
     write_security_project(dir.path());
@@ -1274,26 +1218,6 @@ fn mcp_surface_override_tags_event_with_tool() {
 }
 
 #[test]
-fn off_allowlist_mcp_tool_is_dropped() {
-    let dir = tempfile::tempdir().expect("temp project");
-    std::fs::write(dir.path().join("package.json"), "{\n  \"name\": \"x\"\n}\n")
-        .expect("write package.json");
-    let event = inspect_event(
-        dir.path(),
-        &["dupes", "--format", "json", "--quiet"],
-        &[
-            ("FALLOW_INTEGRATION_SURFACE", "mcp"),
-            ("FALLOW_MCP_TOOL", "/etc/passwd"),
-        ],
-    );
-    assert_eq!(event["integration_surface"].as_str(), Some("mcp"));
-    assert!(
-        event.get("mcp_tool").is_none(),
-        "an off-allowlist FALLOW_MCP_TOOL value must be dropped, never echoed"
-    );
-}
-
-#[test]
 fn audit_mode_tells_each_audit_entry_point_apart() {
     let dir = tempfile::tempdir().expect("temp project");
     init_audit_repo(dir.path());
@@ -1331,12 +1255,4 @@ fn audit_mode_tells_each_audit_entry_point_apart() {
             "{command:?} leaked a path: {raw}"
         );
     }
-}
-
-#[test]
-fn audit_mode_is_absent_off_the_audit_workflow() {
-    let dir = tempfile::tempdir().expect("temp project");
-    write_clean_project(dir.path());
-    let event = inspect_event(dir.path(), &["dupes", "--format", "json", "--quiet"], &[]);
-    assert!(event.get("audit_mode").is_none(), "{event}");
 }

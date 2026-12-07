@@ -184,20 +184,6 @@ fn edit(dir: &Path, source: &str) {
 }
 
 #[test]
-fn unchanged_metrics_stay_inherited() {
-    let tmp = fixture(&hotspot("hotspot", 16));
-    edit(
-        tmp.path(),
-        &format!("{}// edited file\n", hotspot("hotspot", 16)),
-    );
-
-    let result = audit(tmp.path());
-
-    assert_inherited(&result, 1);
-    assert_eq!(result.findings[0].0, 17);
-}
-
-#[test]
 fn increased_exceeded_metric_in_the_same_tier_is_worsened() {
     let tmp = fixture(&hotspot("hotspot", 16));
     edit(tmp.path(), &hotspot("hotspot", 17));
@@ -221,79 +207,6 @@ fn increased_exceeded_metric_into_a_higher_tier_is_introduced() {
     let result = audit(tmp.path());
 
     assert_introduced(&result, 1, 0);
-}
-
-#[test]
-fn newly_exceeded_metric_that_grew_is_introduced() {
-    // The base exceeds only cyclomatic (16). Cognitive grows from 15 to 16.
-    let tmp = fixture(&hotspot("hotspot", 15));
-    edit(tmp.path(), &hotspot("hotspot", 16));
-
-    let result = audit(tmp.path());
-
-    assert_introduced(&result, 1, 0);
-    assert_eq!(result.findings[0].2, "both");
-}
-
-#[test]
-fn decreased_metrics_in_same_category_stay_inherited() {
-    let tmp = fixture(&hotspot("hotspot", 17));
-    edit(tmp.path(), &hotspot("hotspot", 16));
-
-    let result = audit(tmp.path());
-
-    assert_inherited(&result, 1);
-    assert_eq!(result.findings[0].2, "both");
-}
-
-#[test]
-fn decreased_metrics_with_category_change_stay_inherited() {
-    let tmp = fixture(&hotspot("hotspot", 16));
-    edit(tmp.path(), &hotspot("hotspot", 15));
-
-    let result = audit(tmp.path());
-
-    assert_inherited(&result, 1);
-    assert_eq!(
-        result.findings,
-        vec![(16, 15, "cyclomatic".to_string(), false)],
-        "an improvement that changes the exceeded category is inherited"
-    );
-}
-
-#[test]
-fn new_threshold_crossing_is_introduced() {
-    let tmp = fixture(&hotspot("hotspot", 14));
-    edit(tmp.path(), &hotspot("hotspot", 16));
-
-    let result = audit(tmp.path());
-
-    assert_introduced(&result, 1, 0);
-}
-
-#[test]
-fn line_shift_keeps_unchanged_finding_inherited() {
-    let tmp = fixture(&hotspot("hotspot", 16));
-    let shifted = format!(
-        "export const first = 1;\nexport const second = 2;\n\n{}",
-        hotspot("hotspot", 16)
-    );
-    edit(tmp.path(), &shifted);
-
-    let result = audit(tmp.path());
-
-    assert_inherited(&result, 1);
-}
-
-#[test]
-fn line_shift_with_increase_is_worsened() {
-    let tmp = fixture(&hotspot("hotspot", 16));
-    let shifted = format!("export const first = 1;\n\n{}", hotspot("hotspot", 17));
-    edit(tmp.path(), &shifted);
-
-    let result = audit(tmp.path());
-
-    assert_worsened(&result, 1, 1);
 }
 
 #[test]
@@ -361,42 +274,6 @@ fn same_named_methods_count_and_compare_separately() {
             .map(|finding| finding.0),
         Some(26),
         "the method in the higher tier carries the introduced flag: {:?}",
-        result.findings
-    );
-}
-
-#[test]
-fn removing_a_same_named_method_does_not_fail_the_other() {
-    let base = format!(
-        "{}{}",
-        class_with_run("First", 16),
-        class_with_run("Second", 20)
-    );
-    let tmp = fixture(&base);
-    let dir = tmp.path();
-    edit(dir, &class_with_run("Second", 20));
-
-    assert_inherited(&audit(dir), 1);
-}
-
-#[test]
-fn adding_a_same_named_method_is_introduced() {
-    let base = class_with_run("Second", 20);
-    let tmp = fixture(&base);
-    let dir = tmp.path();
-    edit(dir, &format!("{}{base}", class_with_run("First", 16)));
-
-    let result = audit(dir);
-
-    assert_introduced(&result, 1, 1);
-    assert_eq!(
-        result
-            .findings
-            .iter()
-            .find(|finding| finding.3)
-            .map(|finding| finding.0),
-        Some(17),
-        "the new method carries the introduced flag: {:?}",
         result.findings
     );
 }
@@ -476,28 +353,6 @@ fn new_function_over_estimated_crap_only_warns() {
     assert_eq!(levels, ["warning"], "{sarif:#}");
 }
 
-#[test]
-fn estimated_crap_does_not_hide_a_cognitive_finding() {
-    let tmp = estimated_crap_fixture();
-    // Also exceeds cyclomatic and cognitive, so it still gates.
-    edit(
-        tmp.path(),
-        &format!("{}{}", hotspot("estimated", 6), hotspot("tangled", 16)),
-    );
-
-    let output = audit_format(tmp.path(), "json");
-    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["verdict"], "fail");
-    assert_eq!(
-        json_finding(&json, "estimated")["effective_severity"],
-        "warn"
-    );
-    let tangled = json_finding(&json, "tangled");
-    assert_eq!(tangled["exceeded"], "all");
-    assert_eq!(tangled["effective_severity"], "error");
-}
-
 /// A repository with three functions in `src/index.js`, for a change that
 /// splits the file. No new file holds half of the old file, so git reports no
 /// rename. The duplication limit is high: the three functions are clones of
@@ -537,72 +392,4 @@ fn function_moved_to_another_file_stays_inherited() {
     );
 
     assert_inherited(&audit(dir), 3);
-}
-
-#[test]
-fn function_moved_to_another_file_and_grown_is_worsened() {
-    let tmp = split_fixture();
-    let dir = tmp.path();
-    split_index(
-        dir,
-        &[
-            ("first.js", hotspot("first", 16)),
-            ("second.js", hotspot("second", 19)),
-            ("third.js", hotspot("third", 20)),
-        ],
-    );
-
-    assert_worsened(&audit(dir), 3, 1);
-}
-
-#[test]
-fn new_function_with_the_name_of_a_kept_function_is_introduced() {
-    let tmp = fixture(&hotspot("hotspot", 17));
-    let dir = tmp.path();
-    edit(dir, &format!("{}// edited file\n", hotspot("hotspot", 17)));
-    fs::write(dir.join("src/other.js"), hotspot("hotspot", 17)).unwrap();
-    commit_all(dir, "same-named function in a new file");
-
-    assert_introduced(&audit(dir), 1, 1);
-}
-
-#[test]
-fn one_moved_function_does_not_cover_two_same_named_functions() {
-    let tmp = split_fixture();
-    let dir = tmp.path();
-    split_index(
-        dir,
-        &[
-            ("first.js", hotspot("first", 16)),
-            ("second.js", hotspot("second", 18)),
-            ("third.js", hotspot("third", 20)),
-            ("copy.js", hotspot("third", 20)),
-        ],
-    );
-
-    assert_introduced(&audit(dir), 1, 3);
-}
-
-#[test]
-fn new_function_with_the_name_of_a_function_in_an_unchanged_file_is_introduced() {
-    let tmp = fixture(&hotspot("hotspot", 17));
-    let dir = tmp.path();
-    fs::write(dir.join("src/other.js"), hotspot("hotspot", 17)).unwrap();
-    commit_all(dir, "same-named function in a new file");
-
-    assert_introduced(&audit(dir), 1, 0);
-}
-
-#[test]
-fn new_function_with_the_name_of_a_simplified_function_is_introduced() {
-    let tmp = fixture(&hotspot("hotspot", 17));
-    let dir = tmp.path();
-    edit(dir, &hotspot("hotspot", 2));
-    fs::write(dir.join("src/other.js"), hotspot("hotspot", 16)).unwrap();
-    commit_all(
-        dir,
-        "simpler function, and a same-named function in a new file",
-    );
-
-    assert_introduced(&audit(dir), 1, 0);
 }

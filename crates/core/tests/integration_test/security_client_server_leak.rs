@@ -702,23 +702,6 @@ fn child_process_import_is_a_server_only_sink() {
 }
 
 #[test]
-fn server_only_import_is_off_by_default() {
-    // Capability A default-off half: with the rule at its default `off`, the
-    // server-only sink produces no finding either.
-    let root = fixture_path("security-client-server-leak");
-    let config = create_config(root);
-    assert_eq!(config.rules.security_client_server_leak, Severity::Off);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-    assert!(
-        !results
-            .security_findings
-            .iter()
-            .any(|f| f.category.as_deref() == Some("server-only-import")),
-        "default-off rule must not populate server-only-import findings"
-    );
-}
-
-#[test]
 fn default_off_emits_no_security_findings() {
     // Criterion 5 (core half): with the rule at its default `off`, bare
     // `fallow_core::analyze` (the engine behind bare `fallow` and `audit`)

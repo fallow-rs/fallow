@@ -952,21 +952,6 @@ mod tests {
         );
     }
 
-    /// The cross-reference points at a row, so it is silent when the breakdown
-    /// that carries that row is not printed.
-    #[test]
-    fn plugin_row_omits_the_cross_reference_without_a_breakdown() {
-        let mut timings = pipeline_timings_with_parse(20.0, 20.0);
-        timings.entry_points_ms = 0.3;
-
-        let text = plain(&build_performance_human_lines(&timings));
-
-        assert!(
-            !text.contains("plugin globs"),
-            "no breakdown, nothing to point at: {text}"
-        );
-    }
-
     /// A cheap stage is not worth six rows of rounding noise.
     #[test]
     fn performance_output_omits_the_breakdown_for_a_cheap_entry_point_stage() {

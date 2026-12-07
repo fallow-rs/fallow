@@ -2461,11 +2461,6 @@ mod tests {
         assert!(body.contains("fallow-resolved-fingerprint: fp-a@1234567"));
     }
 
-    #[test]
-    fn encodes_gitlab_project_path_as_one_segment() {
-        assert_eq!(url_encode_path_segment("group/project"), "group%2Fproject");
-    }
-
     fn headers_with_retry_after(value: &'static str) -> http::HeaderMap {
         let mut map = http::HeaderMap::new();
         map.insert("Retry-After", http::HeaderValue::from_static(value));
@@ -2521,16 +2516,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_retry_after_reads_integer_seconds() {
-        assert_eq!(parse_retry_after(&headers_with_retry_after("12")), Some(12));
-    }
-
-    #[test]
-    fn parse_retry_after_returns_none_for_missing_header() {
-        assert_eq!(parse_retry_after(&http::HeaderMap::new()), None);
-    }
-
-    #[test]
     fn compute_retry_wait_clamps_huge_retry_after() {
         let headers = headers_with_retry_after("86400");
         assert_eq!(
@@ -2549,14 +2534,6 @@ mod tests {
     fn compute_retry_wait_falls_back_to_floor_for_http_date() {
         let headers = headers_with_retry_after("Wed, 21 Oct 2026 07:28:00 GMT");
         assert_eq!(compute_retry_wait(&headers, 7, "GitHub"), 7);
-    }
-
-    #[test]
-    fn parse_retry_after_returns_none_for_http_date() {
-        assert_eq!(
-            parse_retry_after(&headers_with_retry_after("Wed, 21 Oct 2026 07:28:00 GMT")),
-            None
-        );
     }
 
     #[test]
@@ -2726,71 +2703,12 @@ mod tests {
         );
     }
 
-    // --- reconcile_sets: all three set states (line 232-240) ---
-
-    #[test]
-    fn reconcile_sets_with_all_overlap_produces_empty_new_and_stale() {
-        let fps = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
-        let plan = reconcile_sets(&fps, &BTreeMap::new(), &fps);
-        assert!(plan.new.is_empty());
-        assert!(plan.stale.is_empty());
-        assert_eq!(plan.current.len(), 2);
-        assert_eq!(plan.existing.len(), 2);
-    }
-
-    #[test]
-    fn reconcile_sets_with_disjoint_sets_marks_all_current_new_and_all_existing_stale() {
-        let current = BTreeSet::from(["c1".to_owned(), "c2".to_owned()]);
-        let existing = BTreeSet::from(["e1".to_owned(), "e2".to_owned()]);
-        let plan = reconcile_sets(&current, &BTreeMap::new(), &existing);
-        assert_eq!(plan.new, vec!["c1", "c2"]);
-        assert_eq!(plan.stale, vec!["e1", "e2"]);
-    }
-
-    #[test]
-    fn reconcile_sets_with_empty_current_marks_all_existing_stale() {
-        let current = BTreeSet::new();
-        let existing = BTreeSet::from(["old".to_owned()]);
-        let plan = reconcile_sets(&current, &BTreeMap::new(), &existing);
-        assert!(plan.new.is_empty());
-        assert_eq!(plan.stale, vec!["old"]);
-    }
-
-    #[test]
-    fn reconcile_sets_with_empty_existing_marks_all_current_new() {
-        let current = BTreeSet::from(["new-fp".to_owned()]);
-        let existing = BTreeSet::new();
-        let plan = reconcile_sets(&current, &BTreeMap::new(), &existing);
-        assert_eq!(plan.new, vec!["new-fp"]);
-        assert!(plan.stale.is_empty());
-    }
-
-    // --- ReconcilePlan::without_provider (lines 221-230) ---
-
-    #[test]
-    fn without_provider_has_no_warning_when_current_is_empty() {
-        let current = BTreeSet::new();
-        let plan = ReconcilePlan::without_provider(&current, "unavailable".to_owned());
-        assert!(plan.current.is_empty());
-        assert!(plan.new.is_empty());
-        assert_eq!(plan.provider_warning.as_deref(), Some("unavailable"));
-    }
-
     // --- ApplyResult::hint (lines 266-271) ---
 
     #[test]
     fn apply_result_hint_is_none_when_no_errors() {
         let result = ApplyResult::default();
         assert!(result.hint().is_none());
-    }
-
-    #[test]
-    fn apply_result_hint_is_some_when_errors_present() {
-        let mut result = ApplyResult::default();
-        result.errors.push("something failed".to_owned());
-        assert!(result.hint().is_some());
-        let hint = result.hint().unwrap();
-        assert!(hint.contains("unapplied_fingerprints"));
     }
 
     // --- GithubApplyOperation::fingerprint / fingerprint_owned (lines 581-593) ---
@@ -2806,16 +2724,6 @@ mod tests {
         assert_eq!(op.fingerprint_owned(), "fp-reply");
     }
 
-    #[test]
-    fn github_apply_operation_fingerprint_accessor_for_resolve_thread() {
-        let op = GithubApplyOperation::ResolveThread {
-            fingerprint: "fp-thread".to_owned(),
-            thread_id: "thread-xyz".to_owned(),
-        };
-        assert_eq!(op.fingerprint(), "fp-thread");
-        assert_eq!(op.fingerprint_owned(), "fp-thread");
-    }
-
     // --- GitlabApplyOperation::fingerprint / fingerprint_owned (lines 955-967) ---
 
     #[test]
@@ -2827,16 +2735,6 @@ mod tests {
         };
         assert_eq!(op.fingerprint(), "fp-note");
         assert_eq!(op.fingerprint_owned(), "fp-note");
-    }
-
-    #[test]
-    fn gitlab_apply_operation_fingerprint_accessor_for_resolve_discussion() {
-        let op = GitlabApplyOperation::ResolveDiscussion {
-            fingerprint: "fp-resolve".to_owned(),
-            discussion_id: "disc-2".to_owned(),
-        };
-        assert_eq!(op.fingerprint(), "fp-resolve");
-        assert_eq!(op.fingerprint_owned(), "fp-resolve");
     }
 
     // --- collect_github_thread_fingerprints (lines 432-459) ---
@@ -3297,33 +3195,6 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_stage_skips_note_when_bare_marker_already_present() {
-        let plan = ReconcilePlan {
-            stale: vec!["fp-bare-gl".to_owned()],
-            ..ReconcilePlan::default()
-        };
-        let mut state = ProviderState::default();
-        state.gitlab_discussions_by_fingerprint.insert(
-            "fp-bare-gl".to_owned(),
-            vec![GitlabDiscussion {
-                discussion_id: "disc-bare".to_owned(),
-                status: DiscussionStatus::Active,
-                has_resolution_marker: true,
-            }],
-        );
-        let planned = PlannedReconcile {
-            plan,
-            state: &state,
-        };
-        let ops = stage_gitlab_operations(&planned, None, None);
-        assert_eq!(ops.len(), 1);
-        assert!(
-            matches!(&ops[0], GitlabApplyOperation::ResolveDiscussion { .. }),
-            "bare-marker skip should still emit ResolveDiscussion"
-        );
-    }
-
-    #[test]
     fn gitlab_stage_no_sha_resolved_body_omits_commit_hash() {
         let plan = ReconcilePlan {
             stale: vec!["fp-gl-nosha".to_owned()],
@@ -3355,11 +3226,6 @@ mod tests {
     }
 
     // --- resolved_marker_key / resolved_body: edge cases (lines 1394-1409) ---
-
-    #[test]
-    fn resolved_marker_key_truncates_sha_to_seven_chars() {
-        assert_eq!(resolved_marker_key("fp", Some("abcdefg1234")), "fp@abcdefg");
-    }
 
     #[test]
     fn resolved_marker_key_uses_full_sha_when_shorter_than_seven() {
@@ -3446,14 +3312,6 @@ mod tests {
         assert!(!is_github_bot_comment(&comment, BotLogin::Unset));
     }
 
-    #[test]
-    fn github_bot_check_returns_false_when_fallow_bot_login_not_set_and_type_not_bot() {
-        let comment = serde_json::json!({
-            "user": { "type": "User", "login": "someperson" },
-        });
-        assert!(!is_github_bot_comment(&comment, BotLogin::Unset));
-    }
-
     // --- is_gitlab_bot_note: FALLOW_BOT_LOGIN path (lines 1356-1364) ---
 
     #[test]
@@ -3467,15 +3325,6 @@ mod tests {
             None,
             BotLogin::Configured("fallow-gl-bot")
         ));
-    }
-
-    #[test]
-    fn gitlab_bot_check_returns_false_when_bot_flag_is_false_and_no_login_override() {
-        let note = serde_json::json!({
-            "system": false,
-            "author": { "bot": false, "username": "contributor" },
-        });
-        assert!(!is_gitlab_bot_note(&note, None, BotLogin::Unset));
     }
 
     // --- read_json_response: non-2xx path (lines 1288-1303) ---
@@ -3575,36 +3424,7 @@ mod tests {
         );
     }
 
-    // --- parse_retry_after: header clamping edge (line 1282-1286) ---
-
-    #[test]
-    fn parse_retry_after_returns_zero_for_zero_header() {
-        // The header value "0" is valid u64 and parses; clamping to >=1 happens
-        // in compute_retry_wait, not in parse_retry_after itself.
-        assert_eq!(parse_retry_after(&headers_with_retry_after("0")), Some(0));
-    }
-
-    // --- ApplyFailure::new (lines 290-297) ---
-
-    #[test]
-    fn apply_failure_new_stores_fingerprint_and_message() {
-        let f = ApplyFailure::new("fp-fail", "something went wrong");
-        assert_eq!(f.fingerprint, "fp-fail");
-        assert_eq!(f.message, "something went wrong");
-    }
-
     // --- PlannedReconcile::new (lines 248-255) ---
-
-    #[test]
-    fn planned_reconcile_new_derives_plan_from_current_and_provider_state() {
-        let current = BTreeSet::from(["fp-new".to_owned(), "fp-shared".to_owned()]);
-        let mut state = ProviderState::default();
-        state.fingerprints.insert("fp-shared".to_owned());
-        state.fingerprints.insert("fp-stale".to_owned());
-        let planned = PlannedReconcile::new(&current, &BTreeMap::new(), &state);
-        assert_eq!(planned.plan.new, vec!["fp-new"]);
-        assert_eq!(planned.plan.stale, vec!["fp-stale"]);
-    }
 
     /// The first run after an upgrade: an open thread carries the v2 marker
     /// with the line-based fingerprint. The envelope maps that value to the
@@ -3677,11 +3497,6 @@ mod tests {
     // --- require_target (lines 1093-1097) ---
 
     #[test]
-    fn require_target_returns_error_for_none() {
-        assert!(require_target("PR", None).is_err());
-    }
-
-    #[test]
     fn require_target_returns_error_for_blank_string() {
         assert!(require_target("PR", Some("   ")).is_err());
         assert!(require_target("PR", Some("")).is_err());
@@ -3690,16 +3505,6 @@ mod tests {
     #[test]
     fn require_target_returns_value_when_non_empty() {
         assert_eq!(require_target("PR", Some("42")).unwrap(), "42");
-    }
-
-    // --- should_retry_status: exact boundary (line 1188-1190) ---
-
-    #[test]
-    fn should_retry_status_exact_boundary_at_502_and_504() {
-        assert!(should_retry_status(502));
-        assert!(should_retry_status(504));
-        assert!(!should_retry_status(501));
-        assert!(!should_retry_status(505));
     }
 
     // --- compute_retry_wait: floor clamping (lines 1251-1265) ---

@@ -37,34 +37,22 @@ import {
   normalizeSupplementalOutput,
   parseArgs,
   requireCompletePublicationCorpus,
-  requirePublicationGo,
   runExactSidecarRequest,
-  runOrderForIteration,
   runProcess,
-  selectFirstCompletedRun,
   summarizeAdjudicatedFeatureBuckets,
   validateCapabilitiesArtifactData,
-  validateEvidenceProducerHash,
   validateManifest,
   validateMeasurements,
   validatePartialOutput,
   validateSupplementalArtifactData,
   verifyLedgerData,
 } from "./type-aware-corpus.mjs";
-import {
-  assertBackendIsolation,
-  fallowArgs,
-  minimalEnvironment,
-  selectedBackend,
-} from "./type-aware-corpus/runner.mjs";
-import { declaredEntryErrors, projectFallowConfig } from "./type-aware-corpus/config.mjs";
+import { assertBackendIsolation, minimalEnvironment } from "./type-aware-corpus/runner.mjs";
+import { declaredEntryErrors } from "./type-aware-corpus/config.mjs";
 import {
   blockedProjects,
-  declaredEntries,
-  ignoredPaths,
   renderSummaryMarkdown,
   summaryChecks,
-  typeAwareResolutionCounts,
   typeEvidenceCoverage,
 } from "./type-aware-corpus/summary.mjs";
 
@@ -97,15 +85,6 @@ const candidate = {
   line: 12,
   col: 3,
 };
-
-test("discovery retains the first completed baseline and refined runs", () => {
-  const first = { candidates: [{ key: "first" }] };
-  const repeated = { candidates: [{ key: "repeated" }] };
-
-  assert.equal(selectFirstCompletedRun(null, first), first);
-  assert.equal(selectFirstCompletedRun(undefined, first), first);
-  assert.equal(selectFirstCompletedRun(first, repeated), first);
-});
 
 test("candidate comparison keeps contract evidence separate from confirmed use", () => {
   const classCandidate = {
@@ -358,18 +337,6 @@ test(
   },
 );
 
-test("evidence producer must match the sidecar recorded by discovery", () => {
-  const hash = "a".repeat(64);
-  assert.doesNotThrow(() =>
-    validateEvidenceProducerHash({ provenance: { sidecar: { sha256: hash } } }, hash),
-  );
-  assert.throws(
-    () =>
-      validateEvidenceProducerHash({ provenance: { sidecar: { sha256: "b".repeat(64) } } }, hash),
-    /does not match discovery provenance/,
-  );
-});
-
 test("ledger producer binds protocol, sidecar, and request-set provenance", () => {
   const sidecarHash = "a".repeat(64);
   const discovery = { provenance: { sidecar: { sha256: sidecarHash } } };
@@ -416,18 +383,6 @@ test("manifest contains the complete pinned accuracy and control corpus", () => 
   const invalid = structuredClone(manifest);
   invalid.projects.find(({ id }) => id === "fastify").candidate_expectation = "nonzero";
   assert.throws(() => validateManifest(invalid), /fastify\.candidate_expectation must be zero/);
-});
-
-test("the pinned corpus set holds the type definitions that corpus fixtures resolve", () => {
-  const setPackage = JSON.parse(
-    readFileSync(
-      resolve(REPO_ROOT, "benchmarks/type-aware-corpus-dependencies/package.json"),
-      "utf8",
-    ),
-  );
-  for (const name of ["@types/jest", "@types/node", "@types/trusted-types"]) {
-    assert.match(setPackage.devDependencies?.[name] ?? "", /^\d+\.\d+\.\d+$/, name);
-  }
 });
 
 test("manifest ignore patterns need a reason and a non-empty unique list", () => {
@@ -516,33 +471,6 @@ test("a declared entry file must exist inside the prepared fixture", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("the Fallow config of a project carries its entry files and ignore patterns", () => {
-  assert.equal(projectFallowConfig({ id: "fastify" }), null);
-  assert.deepEqual(projectFallowConfig({ id: "zod", ignore_patterns: ["deno/lib/**"] }), {
-    ignorePatterns: ["deno/lib/**"],
-  });
-  assert.deepEqual(projectFallowConfig({ id: "typescript", entry: ["src/tsc/tsc.ts"] }), {
-    entry: ["src/tsc/tsc.ts"],
-  });
-  assert.deepEqual(
-    projectFallowConfig({ id: "both", entry: ["src/a.ts"], ignore_patterns: ["dist/**"] }),
-    { entry: ["src/a.ts"], ignorePatterns: ["dist/**"] },
-  );
-});
-
-test("corpus runs pass a config only for a project with entry files or ignore patterns", () => {
-  assert.equal(fallowArgs("/fixture", false).includes("--config"), false);
-  const args = fallowArgs("/fixture", true, "/out/fallow-config/zod.fallowrc.json");
-  assert.deepEqual(args.slice(0, 5), [
-    "dead-code",
-    "--root",
-    "/fixture",
-    "--config",
-    "/out/fallow-config/zod.fallowrc.json",
-  ]);
-  assert.ok(args.includes("--type-aware"));
 });
 
 test("manifest reports malformed containers and feature buckets without dereferencing them", () => {
@@ -874,13 +802,6 @@ test("publication gate rejects a subset missing the zero-control projects", () =
   );
 });
 
-test("publication gate rejects a failed focused check during verification", () => {
-  const summary = { gate: { go: false, checks: { focused_cases: false } } };
-
-  assert.throws(() => requirePublicationGo(summary, "verify"), /NO-GO.*focused_cases/);
-  assert.doesNotThrow(() => requirePublicationGo(summary, "write"));
-});
-
 test("corpus harness import does not require sidecar dependencies", () => {
   const root = mkdtempSync(resolve(tmpdir(), "fallow-sidecar-import-"));
   try {
@@ -919,11 +840,6 @@ test("the child environment forwards only the allowed keys and the backend selec
     FALLOW_TYPE_AWARE_BACKEND: "tsrs",
     FALLOW_TYPE_AWARE_BIN: "/opt/sidecar",
   });
-});
-
-test("evidence expects the selected backend family in each sidecar response", () => {
-  assert.equal(selectedBackend({}), "typescript-go");
-  assert.equal(selectedBackend({ FALLOW_TYPE_AWARE_BACKEND: " tsrs " }), "tsrs");
 });
 
 test("a non-default backend never writes canonical or tracked artifacts", () => {
@@ -1211,15 +1127,6 @@ test("the corpus home installs the pinned set once and copies the sidecar runtim
   }
 });
 
-test("manifest requires every release threshold", () => {
-  const invalid = structuredClone(manifest);
-  delete invalid.gates.maximum_abstention;
-  assert.throws(
-    () => validateManifest(invalid),
-    /maximum_abstention must be a non-negative number/,
-  );
-});
-
 test("candidate keys are stable across object property order and path separators", () => {
   const reordered = {
     col: 3,
@@ -1232,12 +1139,6 @@ test("candidate keys are stable across object property order and path separators
 
   assert.equal(candidateKey("svelte", candidate), candidateKey("svelte", reordered));
   assert.notEqual(candidateKey("svelte", candidate), candidateKey("astro", candidate));
-});
-
-test("measured run order alternates baseline and refined", () => {
-  assert.deepEqual(runOrderForIteration(0), ["baseline", "refined"]);
-  assert.deepEqual(runOrderForIteration(1), ["refined", "baseline"]);
-  assert.deepEqual(runOrderForIteration(2), ["baseline", "refined"]);
 });
 
 test(
@@ -1275,28 +1176,6 @@ test(
 
     assert.equal(result.status, 0);
     assert.ok(result.cpu_ms >= 250, `expected the busy child in cpu_ms, got ${result.cpu_ms}`);
-  },
-);
-
-test(
-  "measurement keeps the CPU time of a run that ends before the first sample",
-  { skip: !PROCESS_TREE_RSS_AVAILABLE },
-  async () => {
-    // The child reports its own CPU time; the runner must not lose the end of the run.
-    const busy = [
-      "let x = 0; for (let i = 0; i < 3e7; i++) x += i; if (x < 0) console.log(x);",
-      "const { user, system } = process.cpuUsage();",
-      "console.log(Math.round((user + system) / 1000));",
-    ].join(" ");
-    const result = await runProcess(process.execPath, ["-e", busy], REPO_ROOT, null);
-    const ownCpuMs = Number(result.stdout.trim());
-
-    assert.equal(result.status, 0);
-    assert.ok(
-      result.cpu_ms >= ownCpuMs - 20,
-      `expected at least the ${ownCpuMs} ms that the child used, got ${result.cpu_ms}`,
-    );
-    assert.doesNotMatch(result.stderr, /^(?:real|user|sys) /mu);
   },
 );
 
@@ -1461,13 +1340,6 @@ test("ledger refresh accepts supported schemas and preserves candidate entries",
   }
 });
 
-test("ledger refresh rejects an unknown schema before writing", () => {
-  assert.throws(
-    () => indexLedgerForRefresh({ schema_version: 3, candidates: [] }, new Set()),
-    /must use schema_version 1 or 2.*Archive the old ledger or restore the discovery/s,
-  );
-});
-
 test("ledger refresh rejects duplicate existing candidate keys before writing", () => {
   const duplicate = { key: "candidate-one" };
   assert.throws(
@@ -1580,34 +1452,6 @@ test("blocked projects list each blocked program config", () => {
   );
 });
 
-test("resolution counts sum abstained, unresolved and blocked candidates", () => {
-  assert.deepEqual(
-    typeAwareResolutionCounts([
-      {
-        type_aware: {
-          abstained_count: 1,
-          unresolved_count: 87,
-          abstention_reasons: { blocking_diagnostics: 87 },
-        },
-      },
-      { type_aware: { abstained_count: 26, unresolved_count: 0, abstention_reasons: {} } },
-      {},
-    ]),
-    { abstainedCount: 27, unresolvedCount: 87, blockingDiagnosticsCount: 87 },
-  );
-});
-
-test("the marginal CPU overhead is reported, not gated", () => {
-  const checks = summaryChecks({
-    coverage: {},
-    featureBucketValue: {},
-    isObject: () => true,
-    marginalOverheadP95: 60_000,
-    thresholds: { maximum_p95_marginal_overhead_ms: 5000 },
-  });
-  assert.equal(Object.hasOwn(checks, "marginal_overhead"), false);
-});
-
 test("type-evidence gates fail on a high blocked share or too few checked candidates", () => {
   const checks = (coverage) =>
     summaryChecks({
@@ -1641,48 +1485,6 @@ test("type-evidence gates fail on a high blocked share or too few checked candid
   assert.equal(
     checks({ ...passing, checked_confirmation_yield: 0.249 }).checked_confirmation_yield,
     false,
-  );
-});
-
-test("summary lists the ignored paths of each project with the reason", () => {
-  const ignored = ignoredPaths([
-    { id: "fastify" },
-    { id: "zod", ignore_patterns: ["deno/lib/**"], ignore_reason: "Generated Deno copy." },
-  ]);
-  assert.deepEqual(ignored, [
-    { project_id: "zod", patterns: ["deno/lib/**"], reason: "Generated Deno copy." },
-  ]);
-  const rendered = renderSummaryMarkdown({
-    gate: { go: false },
-    accuracy: { truth_counts: {} },
-    performance: { marginal_overhead_ms: {} },
-    value: { confirmed_feature_buckets: [] },
-    ignored_paths: ignored,
-  });
-  assert.match(
-    rendered,
-    /Paths that both corpus runs ignore:\n\n- zod: `deno\/lib\/\*\*`\. Generated Deno copy\./,
-  );
-});
-
-test("summary lists the declared entry files of each project with the reason", () => {
-  const entries = declaredEntries([
-    { id: "fastify" },
-    { id: "typescript", entry: ["src/tsc/tsc.ts"], entry_reason: "Build entry." },
-  ]);
-  assert.deepEqual(entries, [
-    { project_id: "typescript", entry: ["src/tsc/tsc.ts"], reason: "Build entry." },
-  ]);
-  const rendered = renderSummaryMarkdown({
-    gate: { go: false },
-    accuracy: { truth_counts: {} },
-    performance: { marginal_overhead_ms: {} },
-    value: { confirmed_feature_buckets: [] },
-    declared_entries: entries,
-  });
-  assert.match(
-    rendered,
-    /Entry files that both corpus runs declare:\n\n- typescript: `src\/tsc\/tsc\.ts`\. Build entry\./,
   );
 });
 

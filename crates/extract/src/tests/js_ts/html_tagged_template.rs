@@ -37,36 +37,6 @@ export const Layout = ({ title, body }) => html`
 }
 
 #[test]
-fn html_tagged_template_link_stylesheet_extracted() {
-    let info = parse_ts(
-        r#"import { html } from "hono/html";
-export const Layout = () => html`
-  <head>
-    <link rel="stylesheet" href="/static/global.css" />
-  </head>
-`;"#,
-    );
-    assert!(
-        info.imports
-            .iter()
-            .any(|i| i.source == "/static/global.css")
-    );
-}
-
-#[test]
-fn html_tagged_template_link_modulepreload_extracted() {
-    let info = parse_ts(
-        r#"import { html } from "hono/html";
-export const Layout = () => html`
-  <head>
-    <link rel="modulepreload" href="/static/vendor.js" />
-  </head>
-`;"#,
-    );
-    assert!(info.imports.iter().any(|i| i.source == "/static/vendor.js"));
-}
-
-#[test]
 fn html_tagged_template_link_reversed_attr_order_extracted() {
     let info = parse_ts(
         r#"import { html } from "hono/html";

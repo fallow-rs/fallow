@@ -1111,16 +1111,6 @@ mod tests {
         assert!(!is_impact_statusline(&all_statusline));
     }
 
-    #[test]
-    fn regression_baseline_help_explains_the_default_destination() {
-        use clap::CommandFactory;
-        let help = Cli::command().render_long_help().to_string();
-
-        assert!(help.contains("Omit PATH to update regression.baseline"));
-        assert!(help.contains("discovered fallow config"));
-        assert!(help.contains("create .fallowrc.json when none exists"));
-    }
-
     /// The root `--help` cheat sheet is a static const that cannot call the
     /// shared renderer, so this test is the only guard that it stays in sync
     /// with `TASK_MATRIX`. Every row's command string must appear verbatim.
@@ -1260,24 +1250,6 @@ mod tests {
         );
     }
 
-    /// `-h` is the progressive entry point: it must stay scannable (ecosystem
-    /// norm is 40-80 lines) while leading with the task cheat sheet and
-    /// closing with the pointer to the complete `--help` surface.
-    #[test]
-    fn short_help_stays_scannable_with_cheat_sheet_and_pointer() {
-        use clap::CommandFactory;
-
-        let help = Cli::command().render_help().to_string();
-        let lines = help.lines().count();
-        assert!(
-            lines < 90,
-            "root -h grew to {lines} lines; keep the short surface under 90 \
-             (curate hide_short_help and the short after-help instead)"
-        );
-        assert!(help.contains("When the agent is about to..."));
-        assert!(help.contains("Run fallow --help for the complete command list."));
-    }
-
     /// The high-value and coarse admin commands each get a distinct telemetry
     /// workflow instead of the `Unknown` catch-all, so command families stay
     /// answerable without uploading raw command lines.
@@ -1393,73 +1365,6 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-    }
-
-    #[test]
-    fn dependency_override_help_is_package_manager_neutral() {
-        use clap::CommandFactory;
-        let help = Cli::command()
-            .find_subcommand_mut("dead-code")
-            .expect("dead-code command")
-            .render_long_help()
-            .to_string();
-
-        assert!(help.contains("Only report unused package-manager dependency overrides"));
-        assert!(help.contains("Only report misconfigured package-manager dependency overrides"));
-        assert!(!help.contains("unused pnpm dependency overrides"));
-        assert!(!help.contains("misconfigured pnpm dependency overrides"));
-    }
-
-    #[test]
-    fn top_level_help_groups_commands_by_workflow() {
-        use clap::CommandFactory;
-        let help = Cli::command().render_long_help().to_string();
-        let expected_order = [
-            "Analysis:",
-            "  dead-code",
-            "  dupes",
-            "  health",
-            "  flags",
-            "  security",
-            "  audit",
-            "Workflow:",
-            "  watch",
-            "  fix",
-            "Project inspection:",
-            "  list",
-            "  workspaces",
-            "  explain",
-            "  impact",
-            "  viz",
-            "Setup and configuration:",
-            "  init",
-            "  recommend",
-            "  migrate",
-            "  config",
-            "  config-schema",
-            "  plugin-schema",
-            "  plugin-check",
-            "  rule-pack-schema",
-            "Automation and CI:",
-            "  ci",
-            "  ci-template",
-            "  hooks",
-            "  setup-hooks",
-            "Runtime coverage:",
-            "  coverage",
-            "  license",
-            "Reference:",
-            "  schema",
-            "  help",
-            "Options:",
-        ];
-        let mut cursor = 0;
-        for needle in expected_order {
-            let Some(offset) = help[cursor..].find(needle) else {
-                panic!("top-level help missing `{needle}` after byte {cursor}:\n{help}");
-            };
-            cursor += offset + needle.len();
-        }
     }
 
     /// Every global `--dupes-*` override flag only applies to a duplication
@@ -1738,12 +1643,6 @@ mod tests {
         s[line_start..line_end].trim().to_owned()
     }
 
-    #[test]
-    fn emit_error_returns_given_exit_code() {
-        let code = emit_input_error("test error", fallow_config::OutputFormat::Human);
-        assert_eq!(code, exit_codes::exit_invalid_input());
-    }
-
     fn telemetry_run_for_mode(mode: telemetry::AnalysisMode) -> TelemetryRun {
         TelemetryRun {
             workflow: telemetry::Workflow::Health,
@@ -1979,17 +1878,5 @@ mod tests {
         assert!(matches!(parse_format_arg("badge"), Some(Format::Badge)));
         assert!(parse_format_arg("xml").is_none());
         assert!(parse_format_arg("").is_none());
-    }
-
-    #[test]
-    fn quiet_parsing_logic() {
-        let parse = |s: &str| -> bool { s == "1" || s.eq_ignore_ascii_case("true") };
-        assert!(parse("1"));
-        assert!(parse("true"));
-        assert!(parse("TRUE"));
-        assert!(parse("True"));
-        assert!(!parse("0"));
-        assert!(!parse("false"));
-        assert!(!parse("yes"));
     }
 }

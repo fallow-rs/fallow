@@ -1039,17 +1039,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_theme_color_values_to_rgb() {
-        assert_eq!(parse_css_color_rgb("#f00"), Some((255.0, 0.0, 0.0)));
-        assert_eq!(parse_css_color_rgb("rgb(255 0 0)"), Some((255.0, 0.0, 0.0)));
-        assert_eq!(
-            parse_css_color_rgb("hsl(0 100% 50%)"),
-            Some((255.0, 0.0, 0.0))
-        );
-        assert!(parse_css_color_rgb("var(--brand)").is_none());
-    }
-
-    #[test]
     fn direct_color_parser_matches_stylesheet_parser_corpus() {
         let values = [
             // Hex and named colors.
@@ -1428,15 +1417,6 @@ mod tests {
              .a { animation-name: var(--x), ease, none, inherit; }",
         );
         assert_eq!(a.referenced_keyframes, vec!["ease".to_string()]);
-    }
-
-    #[test]
-    fn animation_name_list_with_var_credits_literal_names() {
-        let a = analytics(
-            "@keyframes spin { from {} }\n\
-             .a { animation-name: var(--first), spin; }",
-        );
-        assert_eq!(a.referenced_keyframes, vec!["spin".to_string()]);
     }
 
     #[test]

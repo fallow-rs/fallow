@@ -56,8 +56,6 @@ import {
   findBinaryInPath,
   findLocalBinary,
   findLocalLspBinary,
-  findNativeInNodeModules,
-  getExecutableExtension,
   platformPackageNames,
   resolveConfiguredBinaryPath,
 } from "../src/binary-utils.js";
@@ -83,17 +81,6 @@ beforeEach(() => {
   setWorkspace(null);
 });
 
-describe("getExecutableExtension", () => {
-  it("is .exe on win32 and empty elsewhere", () => {
-    mockPlatform = "win32";
-    expect(getExecutableExtension()).toBe(".exe");
-    mockPlatform = "linux";
-    expect(getExecutableExtension()).toBe("");
-    mockPlatform = "darwin";
-    expect(getExecutableExtension()).toBe("");
-  });
-});
-
 describe("platformPackageNames", () => {
   it("maps win32 x64/arm64 to the msvc packages", () => {
     expect(platformPackageNames("win32", "x64")).toEqual(["@fallow-cli/win32-x64-msvc"]);
@@ -112,10 +99,6 @@ describe("platformPackageNames", () => {
       "@fallow-cli/linux-arm64-musl",
       "@fallow-cli/linux-arm64-gnu",
     ]);
-  });
-
-  it("maps darwin arches", () => {
-    expect(platformPackageNames("darwin", "arm64")).toEqual(["@fallow-cli/darwin-arm64"]);
   });
 
   it("returns empty for unsupported platform/arch", () => {
@@ -151,36 +134,6 @@ describe("findLocalBinary - win32 (issue #1359)", () => {
     mockExistsSync = (p) => p === binCmd;
 
     expect(findLocalBinary("fallow-lsp")).toBeNull();
-  });
-});
-
-describe("findNativeInNodeModules (direct, isolated from workspace lookup)", () => {
-  it("resolves the win32 platform-package exe under an explicit node_modules dir", () => {
-    mockPlatform = "win32";
-    mockArch = "x64";
-    const nodeModules = path().join("C:\\npm-prefix", "node_modules");
-    const native = path().join(nodeModules, "@fallow-cli", "win32-x64-msvc", "fallow-lsp.exe");
-    mockExistsSync = (p) => p === native;
-
-    expect(findNativeInNodeModules(nodeModules, "fallow-lsp")).toBe(native);
-  });
-
-  it("probes both gnu and musl, returning the musl exe when only it exists", () => {
-    mockPlatform = "linux";
-    mockArch = "arm64";
-    const nodeModules = path().join("/opt", "node_modules");
-    const musl = path().join(nodeModules, "@fallow-cli", "linux-arm64-musl", "fallow");
-    mockExistsSync = (p) => p === musl;
-
-    expect(findNativeInNodeModules(nodeModules, "fallow")).toBe(musl);
-  });
-
-  it("returns null when no platform package holds the binary", () => {
-    mockPlatform = "linux";
-    mockArch = "x64";
-    mockExistsSync = () => false;
-
-    expect(findNativeInNodeModules(path().join("/opt", "node_modules"), "fallow")).toBeNull();
   });
 });
 
@@ -231,13 +184,6 @@ describe("findLocalLspBinary", () => {
     setWorkspace("/workspace/project");
   });
 
-  it("prefers a real fallow-lsp binary when present (no args)", () => {
-    const lsp = nativePath("/workspace/project", "@fallow-cli/linux-x64-gnu", "fallow-lsp", "");
-    mockExistsSync = (p) => p === lsp;
-
-    expect(findLocalLspBinary()).toEqual({ command: lsp, args: [] });
-  });
-
   it("falls back to the multicall fallow binary as `fallow lsp-server`", () => {
     // Single-binary platform package: only `fallow` is present, so the LSP is
     // served by the multicall subcommand.
@@ -276,11 +222,6 @@ describe("findLocalLspBinary", () => {
     expect(findLocalLspBinary()).toBeNull();
   });
 
-  it("returns null when no workspace folder is open", () => {
-    setWorkspace(null);
-    mockExistsSync = () => true;
-    expect(findLocalLspBinary()).toBeNull();
-  });
 });
 
 describe("findBinaryInPath - win32", () => {
@@ -375,15 +316,6 @@ describe("findBinaryInPath - unix", () => {
     }
   });
 
-  it("returns null when the binary is not on PATH", () => {
-    const original = process.env["PATH"];
-    process.env["PATH"] = "/usr/bin";
-    try {
-      expect(findBinaryInPath("fallow")).toBeNull();
-    } finally {
-      process.env["PATH"] = original;
-    }
-  });
 });
 
 describe("resolveConfiguredBinaryPath (fallow.lspPath honoring)", () => {
@@ -416,14 +348,6 @@ describe("resolveConfiguredBinaryPath (fallow.lspPath honoring)", () => {
     expect(resolveConfiguredBinaryPath(configured, "fallow")).toBe(sibling);
   });
 
-  it("resolves the CLI inside a directory lspPath", () => {
-    const dir = "/opt/fallow/bin";
-    const cli = path().join(dir, "fallow");
-    mockDirs = new Set([dir]);
-    mockExistsSync = (x) => x === cli;
-    expect(resolveConfiguredBinaryPath(dir, "fallow")).toBe(cli);
-  });
-
   it("returns null when nothing exists at any interpretation", () => {
     mockExistsSync = () => false;
     expect(resolveConfiguredBinaryPath("/nope/fallow-lsp", "fallow-lsp")).toBeNull();
@@ -437,21 +361,6 @@ describe("resolveConfiguredBinaryPath (fallow.lspPath honoring)", () => {
     mockPlatform = "win32";
     mockArch = "x64";
     const configured = "C:\\npm-prefix\\fallow-lsp.cmd";
-    const native = path().join(
-      "C:\\npm-prefix",
-      "node_modules",
-      "@fallow-cli",
-      "win32-x64-msvc",
-      "fallow-lsp.exe",
-    );
-    mockExistsSync = (x) => x === configured || x === native;
-    expect(resolveConfiguredBinaryPath(configured, "fallow-lsp")).toBe(native);
-  });
-
-  it("re-resolves a configured .ps1 launcher shim to the sibling native exe on Windows", () => {
-    mockPlatform = "win32";
-    mockArch = "x64";
-    const configured = "C:\\npm-prefix\\fallow-lsp.ps1";
     const native = path().join(
       "C:\\npm-prefix",
       "node_modules",

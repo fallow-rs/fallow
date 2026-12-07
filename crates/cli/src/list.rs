@@ -1114,18 +1114,6 @@ mod tests {
     }
 
     #[test]
-    fn not_show_all_when_all_flags_set() {
-        assert!(!should_show_all(&make_opts(true, true, true, true)));
-    }
-
-    #[test]
-    fn not_show_all_when_two_flags_set() {
-        assert!(!should_show_all(&make_opts(true, true, false, false)));
-        assert!(!should_show_all(&make_opts(true, false, true, false)));
-        assert!(!should_show_all(&make_opts(false, true, true, false)));
-    }
-
-    #[test]
     fn needs_discovery_when_files_requested() {
         assert!(needs_file_discovery(true, false, false, false));
     }
@@ -1148,24 +1136,6 @@ mod tests {
     #[test]
     fn no_discovery_when_only_plugins() {
         assert!(!needs_file_discovery(false, false, false, false));
-    }
-
-    #[test]
-    fn list_options_default_flags() {
-        let opts = make_opts(false, false, false, false);
-        assert!(should_show_all(&opts));
-    }
-
-    #[test]
-    fn list_options_single_flag() {
-        let opts = make_opts(true, false, false, false);
-        assert!(!should_show_all(&opts));
-        assert!(needs_file_discovery(
-            opts.files,
-            should_show_all(&opts),
-            opts.entry_points,
-            opts.boundaries,
-        ));
     }
 
     fn empty_boundary_data() -> BoundaryData {

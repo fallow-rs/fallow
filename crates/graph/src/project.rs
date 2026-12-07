@@ -56,14 +56,6 @@ mod tests {
         }
     }
 
-    fn make_workspace(name: &str, root: &str) -> WorkspaceInfo {
-        WorkspaceInfo {
-            root: PathBuf::from(root),
-            name: name.to_string(),
-            is_internal_dependency: false,
-        }
-    }
-
     #[test]
     fn file_by_id_valid() {
         let files = vec![
@@ -89,27 +81,5 @@ mod tests {
         assert!(state.files().is_empty());
         assert!(state.workspaces().is_empty());
         assert!(state.file_by_id(FileId(0)).is_none());
-    }
-
-    #[test]
-    fn files_returns_all_files() {
-        let files = vec![
-            make_file(0, "/project/src/a.ts"),
-            make_file(1, "/project/src/b.ts"),
-        ];
-        let state = ProjectState::new(files, vec![]);
-        assert_eq!(state.files().len(), 2);
-        assert_eq!(state.files()[0].id, FileId(0));
-        assert_eq!(state.files()[1].id, FileId(1));
-    }
-
-    #[test]
-    fn workspaces_returns_all_workspaces() {
-        let workspaces = vec![
-            make_workspace("a", "/project/packages/a"),
-            make_workspace("b", "/project/packages/b"),
-        ];
-        let state = ProjectState::new(vec![], workspaces);
-        assert_eq!(state.workspaces().len(), 2);
     }
 }

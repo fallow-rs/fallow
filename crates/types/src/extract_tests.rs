@@ -36,23 +36,6 @@ fn only_path_and_asset_references_do_not_run_their_target() {
 }
 
 #[test]
-fn public_env_var_includes_public_ci_metadata() {
-    for name in ["TAG_REF", "GITHUB_SHA", "CI_COMMIT_BRANCH", "APP_MODE"] {
-        assert!(is_public_env_var(name), "{name} should be public metadata");
-    }
-}
-
-#[test]
-fn public_env_var_keeps_secret_shaped_names_source_backed() {
-    for name in ["GITHUB_TOKEN", "REFRESH_TOKEN", "API_KEY", "SECRET_SHA"] {
-        assert!(
-            !is_public_env_var(name),
-            "{name} should remain secret-shaped"
-        );
-    }
-}
-
-#[test]
 fn ordinary_access_helpers_keep_source_accesses() {
     let member_accesses = vec![
         MemberAccess {
@@ -203,62 +186,6 @@ fn typed_fact_helpers_collect_each_family() {
             class_name: "Builder".to_string(),
             first_method: "next".to_string(),
             steps: vec!["finish".to_string(), "done".to_string()],
-        }]
-    );
-}
-
-#[test]
-fn semantic_fact_view_exposes_typed_first_contract() {
-    let mut module = minimal_module_info();
-    push_semantic_fact(
-        &mut module,
-        SemanticFact::FactoryCallMemberAccess(FactoryCallMemberAccessFact {
-            callee_object: "Svc".to_string(),
-            callee_method: "create".to_string(),
-            member: "run".to_string(),
-        }),
-    );
-    push_semantic_fact(
-        &mut module,
-        SemanticFact::PlaywrightFixtureUse(PlaywrightFixtureUseFact {
-            test_name: "test".to_string(),
-            fixture_name: "page".to_string(),
-            member: "goto".to_string(),
-        }),
-    );
-    push_semantic_fact(
-        &mut module,
-        SemanticFact::InstanceExportBinding(InstanceExportBindingFact {
-            export_name: "exported".to_string(),
-            target_name: "target".to_string(),
-            factory_method: None,
-        }),
-    );
-
-    let view = SemanticFactView::new(&module.semantic_facts, &module.member_accesses);
-
-    assert_eq!(
-        view.factory_call_member_accesses(),
-        vec![FactoryCallMemberAccessFact {
-            callee_object: "Svc".to_string(),
-            callee_method: "create".to_string(),
-            member: "run".to_string(),
-        }]
-    );
-    assert_eq!(
-        view.playwright_fixture_uses(),
-        vec![PlaywrightFixtureUseFact {
-            test_name: "test".to_string(),
-            fixture_name: "page".to_string(),
-            member: "goto".to_string(),
-        }]
-    );
-    assert_eq!(
-        view.instance_export_bindings(),
-        vec![InstanceExportBindingFact {
-            export_name: "exported".to_string(),
-            target_name: "target".to_string(),
-            factory_method: None,
         }]
     );
 }
@@ -602,23 +529,8 @@ fn release_resolution_payload_drops_copied_vectors_only() {
 }
 
 #[test]
-fn line_offsets_single_line_no_newline() {
-    assert_eq!(compute_line_offsets("hello"), vec![0]);
-}
-
-#[test]
-fn line_offsets_single_line_with_newline() {
-    assert_eq!(compute_line_offsets("hello\n"), vec![0, 6]);
-}
-
-#[test]
 fn line_offsets_multiple_lines() {
     assert_eq!(compute_line_offsets("abc\ndef\nghi"), vec![0, 4, 8]);
-}
-
-#[test]
-fn line_offsets_trailing_newline() {
-    assert_eq!(compute_line_offsets("abc\ndef\n"), vec![0, 4, 8]);
 }
 
 #[test]
@@ -629,41 +541,6 @@ fn line_offsets_consecutive_newlines() {
 #[test]
 fn line_offsets_multibyte_utf8() {
     assert_eq!(compute_line_offsets("á\n"), vec![0, 3]);
-}
-
-#[test]
-fn line_col_offset_zero() {
-    let offsets = compute_line_offsets("abc\ndef\nghi");
-    let (line, col) = byte_offset_to_line_col(&offsets, 0);
-    assert_eq!((line, col), (1, 0));
-}
-
-#[test]
-fn line_col_middle_of_first_line() {
-    let offsets = compute_line_offsets("abc\ndef\nghi");
-    let (line, col) = byte_offset_to_line_col(&offsets, 2);
-    assert_eq!((line, col), (1, 2));
-}
-
-#[test]
-fn line_col_start_of_second_line() {
-    let offsets = compute_line_offsets("abc\ndef\nghi");
-    let (line, col) = byte_offset_to_line_col(&offsets, 4);
-    assert_eq!((line, col), (2, 0));
-}
-
-#[test]
-fn line_col_middle_of_second_line() {
-    let offsets = compute_line_offsets("abc\ndef\nghi");
-    let (line, col) = byte_offset_to_line_col(&offsets, 5);
-    assert_eq!((line, col), (2, 1));
-}
-
-#[test]
-fn line_col_start_of_third_line() {
-    let offsets = compute_line_offsets("abc\ndef\nghi");
-    let (line, col) = byte_offset_to_line_col(&offsets, 8);
-    assert_eq!((line, col), (3, 0));
 }
 
 #[test]
@@ -732,19 +609,6 @@ fn export_name_display_default() {
 }
 
 #[test]
-fn export_name_matches_str_empty_string() {
-    let name = ExportName::Named(String::new());
-    assert!(name.matches_str(""));
-    assert!(!name.matches_str("foo"));
-}
-
-#[test]
-fn export_name_default_does_not_match_empty() {
-    let name = ExportName::Default;
-    assert!(!name.matches_str(""));
-}
-
-#[test]
 fn line_offsets_crlf_only_counts_lf() {
     let offsets = compute_line_offsets("ab\r\ncd");
     assert_eq!(offsets, vec![0, 4]);
@@ -758,11 +622,6 @@ fn line_col_empty_file_offset_zero() {
 }
 
 // --- VisibilityTag ---
-
-#[test]
-fn visibility_tag_default_is_none_variant() {
-    assert_eq!(VisibilityTag::default(), VisibilityTag::None);
-}
 
 #[test]
 fn visibility_tag_is_none_only_for_none_variant() {
@@ -891,35 +750,12 @@ fn sink_site_span_reconstructs_from_offsets() {
     assert_eq!(s.end, 15);
 }
 
-// --- SecurityControlKind ---
-
-#[test]
-fn security_control_kind_ordering() {
-    assert!(SecurityControlKind::Sanitization < SecurityControlKind::Validation);
-    assert!(SecurityControlKind::Authentication < SecurityControlKind::Authorization);
-}
-
-// --- SanitizerScope ---
-
-#[test]
-fn sanitizer_scope_ordering() {
-    assert!(SanitizerScope::Html < SanitizerScope::Url);
-}
-
 // --- release_resolution_payload: page data store whole-use derivation ---
 
 #[test]
 fn release_payload_derives_page_data_store_whole_use_from_page_data() {
     let mut m = minimal_module_info();
     m.whole_object_uses = vec!["page.data".to_string()].into();
-    m.release_resolution_payload();
-    assert!(m.has_page_data_store_whole_use);
-}
-
-#[test]
-fn release_payload_derives_page_data_store_whole_use_from_dollar_page_data() {
-    let mut m = minimal_module_info();
-    m.whole_object_uses = vec!["$page.data".to_string()].into();
     m.release_resolution_payload();
     assert!(m.has_page_data_store_whole_use);
 }

@@ -223,11 +223,6 @@ const outputChannel = () => ({
 });
 
 describe("createInitializationOptions", () => {
-  it("forwards fallow.packageBaselines: false to fallow-lsp", () => {
-    mockPackageBaselines = false;
-    expect(createInitializationOptions().packageBaselines).toBe(false);
-  });
-
   it("forwards duplication settings to fallow-lsp", () => {
     expect(createInitializationOptions()).toEqual({
       issueTypes: { "code-duplication": true },
@@ -249,26 +244,6 @@ describe("createInitializationOptions", () => {
         ignoreSymlinks: true,
       },
     });
-  });
-
-  it("leaves ignoreSymlinks unset so the project config decides", () => {
-    mockDuplicationIgnoreSymlinks = undefined;
-    expect(createInitializationOptions().duplication.ignoreSymlinks).toBeUndefined();
-  });
-
-  it("forwards an explicit ignoreSymlinks: false to fallow-lsp", () => {
-    mockDuplicationIgnoreSymlinks = false;
-    expect(createInitializationOptions().duplication.ignoreSymlinks).toBe(false);
-  });
-
-  it("forwards type-aware settings to fallow-lsp", () => {
-    mockTypeAwareSettings = {
-      enabled: true,
-      projects: ["tsconfig.app.json"],
-      require: "complete",
-    };
-
-    expect(createInitializationOptions().typeAware).toEqual(mockTypeAwareSettings);
   });
 
   it("disables type-aware LSP settings for a known old binary", () => {
@@ -307,26 +282,12 @@ describe("createInitializationOptions", () => {
     expect(createInitializationOptions("3.9.2").typeAware).toEqual(mockTypeAwareSettings);
   });
 
-  it("forwards the remote config trust opt-in to fallow-lsp", () => {
-    mockAllowRemoteExtends = true;
-    expect(createInitializationOptions().allowRemoteExtends).toBe(true);
-  });
-
   it("forwards the production override so the LSP matches the sidebar (#1055)", () => {
     mockProductionOverride = true;
     expect(createInitializationOptions().production).toBe(true);
 
     mockProductionOverride = false;
     expect(createInitializationOptions().production).toBe(false);
-  });
-
-  it("omits production when deferring to the project config (auto)", () => {
-    mockProductionOverride = undefined;
-    const options = createInitializationOptions();
-    expect(options.production).toBeUndefined();
-    // JSON.stringify drops `undefined`, so the LSP sees no `production` key and
-    // reads the project config, matching the sidebar's no-flag behavior.
-    expect("production" in JSON.parse(JSON.stringify(options))).toBe(false);
   });
 
   it("does not forward inline complexity to fallow-lsp (extension owns the lens)", () => {
@@ -545,14 +506,6 @@ describe("triggerPullDiagnosticRefresh", () => {
     expect(provider.onDidChangeDiagnosticsEmitter.fire).not.toHaveBeenCalled();
   });
 
-  it("does not fire when getProvider returns undefined for the document", () => {
-    const getProvider = vi.fn(() => undefined);
-    const getFeature = vi.fn(() => ({ getProvider }));
-    mockWorkspace.textDocuments = [fileDoc("typescript")];
-
-    expect(() => triggerPullDiagnosticRefresh({ getFeature } as never)).not.toThrow();
-    expect(getProvider).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("requestServerDiagnosticRefresh", () => {

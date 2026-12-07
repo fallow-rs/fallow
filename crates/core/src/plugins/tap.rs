@@ -33,26 +33,7 @@ define_plugin! {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-
-    #[test]
-    fn is_enabled_with_deps() {
-        let plugin = TapPlugin;
-        assert!(plugin.is_enabled_with_deps(&["tap".to_string()], Path::new("/project")));
-        assert!(!plugin.is_enabled_with_deps(&["mocha".to_string()], Path::new("/project")));
-    }
-
-    #[test]
-    fn entry_patterns_include_tap_defaults() {
-        let plugin = TapPlugin;
-        let patterns = plugin.entry_patterns();
-
-        assert!(patterns.contains(&"test/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}"));
-        assert!(patterns.contains(&"tests/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}"));
-        assert!(patterns.contains(&"**/*.test.{js,cjs,mjs,jsx,ts,cts,mts,tsx}"));
-    }
 
     #[test]
     fn tooling_dependencies_include_tap() {

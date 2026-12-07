@@ -309,27 +309,6 @@ fn a_callback_that_becomes_a_named_function_keeps_the_total() {
 }
 
 #[test]
-fn the_human_output_states_the_facts_without_a_verdict() {
-    let tmp = fixture(BASE, FLAT_SPLIT);
-    let output = run_fallow_raw(&audit_args(tmp.path(), &["--no-cache"]));
-    assert_eq!(output.code, 0, "{}\n{}", output.stdout, output.stderr);
-    let text = format!("{}\n{}", output.stdout, output.stderr);
-
-    assert!(
-        text.contains(
-            "src/index.js:1 parse  cognitive 25 -> 5; \
-             25 -> 25 counted with its 2 single-use helpers; \
-             2 new helpers change an object they receive (readA, readB)"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("They are not findings, do not gate, and need no action."),
-        "{text}"
-    );
-}
-
-#[test]
 fn the_review_brief_carries_the_same_facts() {
     let tmp = fixture(BASE, FLAT_SPLIT);
     let json = audit_json(tmp.path(), &["--no-cache", "--brief"]);

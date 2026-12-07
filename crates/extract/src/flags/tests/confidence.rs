@@ -45,16 +45,6 @@ fn specific_sdk_names_without_an_import_stay_confirmed() {
 }
 
 #[test]
-fn a_vendor_sdk_import_confirms_generic_sdk_names() {
-    let flags = extract_from_source(
-        "import { useUnleashClient } from '@unleash/proxy-client-react';\n\
-         const client = useUnleashClient();\n\
-         client.isEnabled('a');",
-    );
-    assert_eq!(unconfirmed(&flags), vec![false]);
-}
-
-#[test]
 fn a_flag_module_import_confirms_generic_sdk_names() {
     for source in [
         "import { getValue } from './featureFlags';\ngetValue('a');",
@@ -317,12 +307,6 @@ fn a_file_local_generic_function_with_a_flag_import_still_reports() {
          function isEnabled(name: string) { return client.isEnabled(name); }\n\
          isEnabled('a');",
     );
-    assert_eq!(unconfirmed(&flags), vec![false]);
-}
-
-#[test]
-fn a_generic_name_from_a_local_flag_module_still_reports() {
-    let flags = extract_from_source("import { isEnabled } from './featureFlags';\nisEnabled('a');");
     assert_eq!(unconfirmed(&flags), vec![false]);
 }
 

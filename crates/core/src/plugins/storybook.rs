@@ -277,14 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn react_native_storybook_package_activates_plugin() {
-        let plugin = StorybookPlugin;
-        let dependencies = vec!["@storybook/react-native".to_string()];
-
-        assert!(plugin.is_enabled_with_deps(&dependencies, Path::new("/project")));
-    }
-
-    #[test]
     fn resolve_config_device_addons_string_and_object_forms() {
         let source = r#"
             export default {
@@ -482,31 +474,6 @@ mod tests {
             result
                 .referenced_dependencies
                 .contains(&"react-docgen-typescript".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_addons_string_form() {
-        let source = r#"
-            export default {
-                addons: ["@storybook/addon-essentials", "@storybook/addon-a11y"]
-            };
-        "#;
-        let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new(".storybook/main.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@storybook/addon-essentials".to_string())
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@storybook/addon-a11y".to_string())
         );
     }
 

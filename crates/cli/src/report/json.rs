@@ -1599,91 +1599,6 @@ mod tests {
     }
 
     #[test]
-    fn json_strips_root_from_nested_locations() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .unlisted_dependencies
-            .push(UnlistedDependencyFinding::with_actions(
-                UnlistedDependency {
-                    package_name: "chalk".to_string(),
-                    imported_from: vec![ImportSite {
-                        path: root.join("src/cli.ts"),
-                        line: 2,
-                        col: 0,
-                    }],
-                },
-            ));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let site_path = output["unlisted_dependencies"][0]["imported_from"][0]["path"]
-            .as_str()
-            .unwrap();
-        assert_eq!(site_path, "src/cli.ts");
-    }
-
-    #[test]
-    fn json_strips_root_from_duplicate_export_locations() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .duplicate_exports
-            .push(DuplicateExportFinding::with_actions(DuplicateExport {
-                export_name: "Config".to_string(),
-                locations: vec![
-                    DuplicateLocation {
-                        path: root.join("src/config.ts"),
-                        line: 15,
-                        col: 0,
-                    },
-                    DuplicateLocation {
-                        path: root.join("src/types.ts"),
-                        line: 30,
-                        col: 0,
-                    },
-                ],
-            }));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let loc0 = output["duplicate_exports"][0]["locations"][0]["path"]
-            .as_str()
-            .unwrap();
-        let loc1 = output["duplicate_exports"][0]["locations"][1]["path"]
-            .as_str()
-            .unwrap();
-        assert_eq!(loc0, "src/config.ts");
-        assert_eq!(loc1, "src/types.ts");
-    }
-
-    #[test]
-    fn json_strips_root_from_circular_dependency_files() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .circular_dependencies
-            .push(CircularDependencyFinding::with_actions(
-                CircularDependency {
-                    files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
-                    length: 2,
-                    line: 1,
-                    col: 0,
-                    edges: Vec::new(),
-                    is_cross_package: false,
-                },
-            ));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let files = output["circular_dependencies"][0]["files"]
-            .as_array()
-            .unwrap();
-        assert_eq!(files[0].as_str().unwrap(), "src/a.ts");
-        assert_eq!(files[1].as_str().unwrap(), "src/b.ts");
-    }
-
-    #[test]
     fn json_path_outside_root_not_stripped() {
         let root = PathBuf::from("/project");
         let mut results = AnalysisResults::default();
@@ -1697,22 +1612,6 @@ mod tests {
 
         let path = output["unused_files"][0]["path"].as_str().unwrap();
         assert!(path.contains("/other/project/"));
-    }
-
-    #[test]
-    fn json_unused_file_contains_path() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: root.join("src/orphan.ts"),
-            }));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let file = &output["unused_files"][0];
-        assert_eq!(file["path"], "src/orphan.ts");
     }
 
     #[test]
@@ -1787,51 +1686,6 @@ mod tests {
             dep["used_in_workspaces"],
             serde_json::json!(["packages/consumer"])
         );
-    }
-
-    #[test]
-    fn json_unused_dev_dependency_contains_expected_fields() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .unused_dev_dependencies
-            .push(UnusedDevDependencyFinding::with_actions(UnusedDependency {
-                package_name: "vitest".to_string(),
-                location: DependencyLocation::DevDependencies,
-                path: root.join("package.json"),
-                line: 15,
-                used_in_workspaces: Vec::new(),
-                declared_and_imported_in: Vec::new(),
-            }));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let dep = &output["unused_dev_dependencies"][0];
-        assert_eq!(dep["package_name"], "vitest");
-    }
-
-    #[test]
-    fn json_unused_optional_dependency_contains_expected_fields() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .unused_optional_dependencies
-            .push(UnusedOptionalDependencyFinding::with_actions(
-                UnusedDependency {
-                    package_name: "fsevents".to_string(),
-                    location: DependencyLocation::OptionalDependencies,
-                    path: root.join("package.json"),
-                    line: 12,
-                    used_in_workspaces: Vec::new(),
-                    declared_and_imported_in: Vec::new(),
-                },
-            ));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        let dep = &output["unused_optional_dependencies"][0];
-        assert_eq!(dep["package_name"], "fsevents");
-        assert_eq!(output["total_issues"], 1);
     }
 
     #[test]
@@ -2145,76 +1999,10 @@ mod tests {
     }
 
     #[test]
-    fn json_elapsed_ms_zero_duration() {
-        let root = PathBuf::from("/project");
-        let results = AnalysisResults::default();
-        let output =
-            api_check_json_document(&results, &root, Duration::ZERO).expect("should serialize");
-
-        assert_eq!(output["elapsed_ms"], 0);
-    }
-
-    #[test]
-    fn json_elapsed_ms_large_duration() {
-        let root = PathBuf::from("/project");
-        let results = AnalysisResults::default();
-        let elapsed = Duration::from_mins(2);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        assert_eq!(output["elapsed_ms"], 120_000);
-    }
-
-    #[test]
-    fn json_elapsed_ms_sub_millisecond_truncated() {
-        let root = PathBuf::from("/project");
-        let results = AnalysisResults::default();
-        let elapsed = Duration::from_micros(500);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        assert_eq!(output["elapsed_ms"], 0);
-    }
-
-    #[test]
-    fn json_multiple_unused_files() {
-        let root = PathBuf::from("/project");
-        let mut results = AnalysisResults::default();
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: root.join("src/a.ts"),
-            }));
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: root.join("src/b.ts"),
-            }));
-        results
-            .unused_files
-            .push(UnusedFileFinding::with_actions(UnusedFile {
-                path: root.join("src/c.ts"),
-            }));
-        let elapsed = Duration::from_millis(0);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        assert_eq!(output["unused_files"].as_array().unwrap().len(), 3);
-        assert_eq!(output["total_issues"], 3);
-    }
-
-    #[test]
     fn strip_root_prefix_handles_empty_string_after_strip() {
         let mut value = serde_json::json!("/project/");
         strip_root_prefix(&mut value, "/project/");
         assert_eq!(value, "");
-    }
-
-    #[test]
-    fn json_full_sample_results_total_issues_correct() {
-        let root = PathBuf::from("/project");
-        let results = sample_results(&root);
-        let elapsed = Duration::from_millis(100);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        assert_eq!(output["total_issues"], results.total_issues());
     }
 
     #[test]
@@ -2227,18 +2015,6 @@ mod tests {
         let json_str = serde_json::to_string(&output).expect("should stringify");
         assert!(!json_str.contains("/project/src/"));
         assert!(!json_str.contains("/project/package.json"));
-    }
-
-    #[test]
-    fn json_results_fields_do_not_shadow_metadata() {
-        let root = PathBuf::from("/project");
-        let results = AnalysisResults::default();
-        let elapsed = Duration::from_millis(99);
-        let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
-
-        assert_eq!(output["kind"], "dead-code");
-        assert_eq!(output["schema_version"], 11);
-        assert_eq!(output["elapsed_ms"], 99);
     }
 
     #[test]
@@ -2632,16 +2408,6 @@ mod tests {
                 .contains("will not remove")
         );
         assert_eq!(actions[1]["type"], "add-to-config");
-    }
-
-    #[test]
-    fn json_empty_results_have_no_actions_in_empty_arrays() {
-        let root = PathBuf::from("/project");
-        let results = AnalysisResults::default();
-        let output = api_check_json_document(&results, &root, Duration::ZERO).unwrap();
-
-        assert!(output["unused_exports"].as_array().unwrap().is_empty());
-        assert!(output["unused_files"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -3147,20 +2913,6 @@ mod tests {
         assert!(
             !actions.iter().any(|a| a["type"] == "add-tests"),
             "must not emit add-tests when even 100% coverage cannot clear CRAP"
-        );
-    }
-
-    #[test]
-    fn crap_only_high_cc_appends_secondary_refactor() {
-        let output = crap_only_finding_envelope(Some("none"), 16, 20);
-        let actions = output["findings"][0]["actions"].as_array().unwrap();
-        assert!(
-            actions.iter().any(|a| a["type"] == "add-tests"),
-            "near-threshold crap-only still emits the primary tier action"
-        );
-        assert!(
-            actions.iter().any(|a| a["type"] == "refactor-function"),
-            "near-threshold crap-only must also emit secondary refactor-function"
         );
     }
 

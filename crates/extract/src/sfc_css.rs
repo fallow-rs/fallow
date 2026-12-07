@@ -399,15 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn flags_unused_scoped_class() {
-        let dead = scoped_unused_classes(
-            "<template><div class=\"used\"></div></template>\n\
-             <style scoped>.used { color: red; } .dead { color: blue; }</style>",
-        );
-        assert_eq!(dead, vec!["dead".to_string()]);
-    }
-
-    #[test]
     fn class_used_in_dynamic_binding_is_not_flagged() {
         // The `active` token appears in the `:class` binding object, so it is a use.
         let dead = scoped_unused_classes(

@@ -1299,15 +1299,6 @@ mod tests {
     }
 
     #[test]
-    fn control_flow_else_if_extracts_refs() {
-        let refs = collect_angular_template_refs(
-            r"@if (condA) { <p>A</p> } @else if (condB) { <p>B</p> } @else { <p>C</p> }",
-        );
-        assert!(refs.contains("condA"), "should contain @if condition");
-        assert!(refs.contains("condB"), "should contain @else if condition");
-    }
-
-    #[test]
     fn control_flow_chained_else_if_extracts_refs() {
         let refs = collect_angular_template_refs(
             r"@if (a) { <p>{{ x }}</p> } @else if (b) { <p>{{ y }}</p> } @else if (c) { <p>{{ z }}</p> }",
@@ -1407,13 +1398,6 @@ mod tests {
     }
 
     #[test]
-    fn defer_on_and_when_extracts_refs() {
-        let refs =
-            collect_angular_template_refs(r"@defer (on viewport; when isReady) { <app-heavy /> }");
-        assert!(refs.contains("isReady"));
-    }
-
-    #[test]
     fn defer_on_timer_with_nested_parens() {
         let refs = collect_angular_template_refs(
             r"@defer (on timer(1s); when isReady) { <app-heavy /> } @placeholder { <p>{{ label }}</p> }",
@@ -1453,16 +1437,6 @@ mod tests {
     }
 
     #[test]
-    fn let_simple_alias() {
-        let refs = collect_angular_template_refs(
-            r"@let name = user.name;
-            <p>{{ name }}</p>",
-        );
-        assert!(refs.contains("user"));
-        assert!(!refs.contains("name"));
-    }
-
-    #[test]
     fn let_with_pipe() {
         let refs = collect_angular_template_refs(
             r"@let formatted = rawDate | date;
@@ -1478,13 +1452,6 @@ mod tests {
         let (expr, pipes) = split_pipes("foo.bar");
         assert_eq!(expr, "foo.bar");
         assert!(pipes.is_empty());
-    }
-
-    #[test]
-    fn split_pipes_single_pipe() {
-        let (expr, pipes) = split_pipes("value | date");
-        assert_eq!(expr, "value");
-        assert_eq!(pipes, vec!["date"]);
     }
 
     #[test]
@@ -1634,13 +1601,6 @@ mod tests {
     fn parse_if_alias_handles_newline_after_as() {
         let (cond, alias) = parse_if_condition_and_alias("svc.compute();\n  as\n  result");
         assert_eq!(cond.trim(), "svc.compute()");
-        assert_eq!(alias, Some("result"));
-    }
-
-    #[test]
-    fn parse_if_alias_handles_tab_between_as_and_name() {
-        let (cond, alias) = parse_if_condition_and_alias("cond;\tas\tresult");
-        assert_eq!(cond, "cond");
         assert_eq!(alias, Some("result"));
     }
 

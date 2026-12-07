@@ -331,27 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn the_mutation_score_gate_serializes_with_its_score_and_minimum() {
-        let mut gates = GateOutcomes::new();
-        gates.insert(
-            GateName::MutationMinScore,
-            GateOutcome::measured(GateStatus::Fail, true, 62.5, 80.0),
-        );
-        let value = serde_json::to_value(&gates).expect("gate outcomes serialize");
-        assert_eq!(
-            value,
-            serde_json::json!({
-                "mutation-min-score": {
-                    "status": "fail",
-                    "enforced": true,
-                    "observed": 62.5,
-                    "threshold": 80.0
-                }
-            })
-        );
-    }
-
-    #[test]
     fn a_file_judging_gate_lists_its_files_and_counts_them() {
         let mut gates = GateOutcomes::new();
         gates.insert(

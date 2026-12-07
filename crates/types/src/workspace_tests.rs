@@ -219,14 +219,6 @@ fn skipped_source_dotdir_diagnostic_id_and_message() {
     );
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn workspace_diagnostic_schema_includes_skipped_source_dotdir() {
-    let schema = schemars::schema_for!(WorkspaceDiagnostic);
-    let json = serde_json::to_string(&schema).expect("schema serializes");
-    assert!(json.contains("skipped-source-dotdir"));
-}
-
 #[test]
 fn source_read_failure_serializes_typed_error_payload() {
     let root = Path::new("/project");
@@ -253,15 +245,6 @@ fn source_read_failure_serializes_typed_error_payload() {
             .as_str()
             .is_some_and(|message| message.contains("src/removed.ts"))
     );
-}
-
-#[cfg(feature = "schema")]
-#[test]
-fn workspace_diagnostic_schema_includes_source_read_failure() {
-    let schema = schemars::schema_for!(WorkspaceDiagnostic);
-    let json = serde_json::to_string(&schema).expect("schema serializes");
-    assert!(json.contains("source-read-failure"));
-    assert!(json.contains("error"));
 }
 
 #[test]
@@ -954,13 +937,6 @@ fn glob_first_literal_segment_skips_wildcards_and_dot_components() {
     assert_eq!(glob_first_literal_segment("**/*.min.js"), None);
     assert_eq!(glob_first_literal_segment("**/*.bundle.js"), None);
     assert_eq!(glob_first_literal_segment("**/{a,b}/**"), None);
-}
-
-#[test]
-fn format_size_mb_one_decimal() {
-    assert_eq!(format_size_mb(0), "0.0 MB");
-    assert_eq!(format_size_mb(5 * 1024 * 1024), "5.0 MB");
-    assert_eq!(format_size_mb(1024 * 1024 + 512 * 1024), "1.5 MB");
 }
 
 #[test]

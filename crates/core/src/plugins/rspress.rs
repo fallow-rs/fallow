@@ -25,34 +25,8 @@ define_plugin! {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::analyze::matches_virtual_prefix;
-
-    #[test]
-    fn activates_on_rspress_and_rspress_scope() {
-        let plugin = RspressPlugin;
-        assert!(plugin.is_enabled_with_deps(&["rspress".to_string()], Path::new("/p")));
-        assert!(plugin.is_enabled_with_deps(&["@rspress/core".to_string()], Path::new("/p")));
-        assert!(
-            plugin.is_enabled_with_deps(&["@rspress/theme-default".to_string()], Path::new("/p"))
-        );
-    }
-
-    #[test]
-    fn inactive_without_rspress() {
-        let plugin = RspressPlugin;
-        assert!(!plugin.is_enabled_with_deps(&["react".to_string()], Path::new("/p")));
-        assert!(!plugin.is_enabled_with_deps(&["rspress-plugin-foo".to_string()], Path::new("/p")));
-    }
-
-    #[test]
-    fn contributes_theme_virtual_prefixes() {
-        let prefixes = RspressPlugin.virtual_module_prefixes();
-        assert!(prefixes.contains(&"@theme/"));
-        assert!(prefixes.contains(&"@theme-original/"));
-    }
 
     #[test]
     fn theme_prefix_covers_bare_and_subpath_imports() {

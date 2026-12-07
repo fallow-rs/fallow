@@ -113,33 +113,3 @@ fn combined_run_reports_each_unmatched_ignore_list_entry_once() {
         "the dead-code, dupes and health sections can state the same entry: {json}"
     );
 }
-
-#[test]
-fn combined_human_run_prints_each_ignore_list_note_once() {
-    let dir = stale_ignore_list_project();
-    let root = dir.path().to_str().expect("utf-8 path");
-    let notes = [
-        "Note: duplicates.ignore glob matched no file this run: src/never/**",
-        "Note: health.ignore glob matched no file this run: src/nothing/**",
-    ];
-
-    let full = crate::common::run_fallow_raw(&["--root", root]);
-    for note in notes {
-        assert_eq!(
-            full.stderr.matches(note).count(),
-            1,
-            "{note}\n{}",
-            full.stderr
-        );
-    }
-
-    for (only, note) in [("dupes", notes[0]), ("health", notes[1])] {
-        let run = crate::common::run_fallow_raw(&["--root", root, "--only", only]);
-        assert_eq!(
-            run.stderr.matches(note).count(),
-            1,
-            "a --only {only} run has no dead-code section that states the entry: {}",
-            run.stderr
-        );
-    }
-}

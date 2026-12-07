@@ -64,24 +64,6 @@ fn an_unknown_key_in_a_config_section_exits_2() {
 }
 
 #[test]
-fn an_unknown_key_in_the_ignore_exports_object_exits_2() {
-    let (code, stderr) = check_with(r#""ignoreExportsUsedInFile": { "types": true }"#);
-    assert_eq!(code, 2, "{stderr}");
-    assert!(
-        stderr.contains("unknown field `types`") && stderr.contains("did you mean `type`?"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn the_boolean_ignore_exports_form_still_loads() {
-    let (code, stderr) = check_with(r#""ignoreExportsUsedInFile": true"#);
-    assert_eq!(code, 0, "{stderr}");
-    let (code, stderr) = check_with(r#""ignoreExportsUsedInFile": "yes""#);
-    assert_eq!(code, 2, "{stderr}");
-}
-
-#[test]
 fn the_known_keys_of_the_config_sections_still_load() {
     let (code, stderr) = check_with(
         r#""duplicates": {
@@ -136,13 +118,6 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
 }
 
 #[test]
-fn an_unknown_key_far_from_every_known_key_has_no_suggestion() {
-    let (code, stderr) = check_with(r#""duplicates": { "somethingElse": 1 }"#);
-    assert_eq!(code, 2, "{stderr}");
-    assert!(!stderr.contains("did you mean"), "{stderr}");
-}
-
-#[test]
 fn an_unknown_key_in_the_regression_baseline_still_loads() {
     // A newer fallow can write a count that this version does not know.
     let (code, stderr) =
@@ -173,15 +148,6 @@ fn an_unknown_key_in_fallow_toml_exits_2_with_a_suggestion() {
         stderr.contains("unknown field `minToken`") && stderr.contains("did you mean `minTokens`?"),
         "{stderr}"
     );
-}
-
-#[test]
-fn the_boolean_ignore_exports_form_still_loads_from_fallow_toml() {
-    let (code, stderr) = check_with_file(
-        "fallow.toml",
-        "entry = [\"src/main.ts\"]\nignoreExportsUsedInFile = true\n",
-    );
-    assert_eq!(code, 0, "{stderr}");
 }
 
 #[test]

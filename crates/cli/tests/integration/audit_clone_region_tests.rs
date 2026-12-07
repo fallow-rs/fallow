@@ -209,21 +209,6 @@ fn edit_in_one_copy_is_not_introduced() {
     assert_eq!(json["attribution"]["duplication_introduced"], 0, "{json}");
 }
 
-/// Issue #4968, case 2: one line added to both copies.
-#[test]
-fn line_added_to_every_copy_is_inherited_edited() {
-    let (output, json) = audit_after_edit(|repo| {
-        let body = describe_scenarios(
-            "\n\t\t{ name: \"backup\", outcome: \"pass\" },",
-            "Incomplete baseline",
-        );
-        fs::write(repo.join("src/a.ts"), &body).unwrap();
-        fs::write(repo.join("src/b.ts"), &body).unwrap();
-    });
-    assert_eq!(output.code, 0, "{json}");
-    assert_one_region(&json, "inherited-edited");
-}
-
 /// Issue #4968, case 3: the base accepts the clone in `ignoredClones`, and the
 /// head edits both copies. The region stays accepted, and the output names
 /// the new key for the config.

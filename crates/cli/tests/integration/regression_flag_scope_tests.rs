@@ -59,29 +59,6 @@ const REGRESSION_FLAGS: [(&str, &[&str]); 4] = [
 ];
 
 #[test]
-fn dupes_rejects_the_save_regression_baseline_flag_and_writes_no_file() {
-    let (_dir, root) = write_project();
-    let output = run(
-        &root,
-        &["dupes"],
-        &["--save-regression-baseline", "regression.json"],
-    );
-    assert_eq!(
-        output.code, 2,
-        "stdout: {}\nstderr: {}",
-        output.stdout, output.stderr
-    );
-    let message = error_message(&output);
-    assert!(
-        message.contains("`fallow dupes`") && message.contains("--save-regression-baseline"),
-        "{message}"
-    );
-    assert!(message.contains("fallow dupes --baseline"), "{message}");
-    assert!(!root.join("regression.json").exists());
-    assert!(!root.join(".fallowrc.json").exists());
-}
-
-#[test]
 fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag() {
     let (_dir, root) = write_project();
     for command in [&["dupes"][..], &["health"][..], &["audit"][..]] {

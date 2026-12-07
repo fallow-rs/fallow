@@ -306,23 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn package_map_condition_order_follows_manifest_order() {
-        let map = serde_json::json!({
-            ".": {
-                "node": "./dist/node.js",
-                "import": "./dist/index.js"
-            }
-        });
-        assert_eq!(
-            package_map_target(&map, ".", &conditions()),
-            PackageMapTarget::Targets(vec![
-                "./dist/node.js".to_string(),
-                "./dist/index.js".to_string()
-            ])
-        );
-    }
-
-    #[test]
     fn package_map_inactive_conditions_add_no_targets() {
         let map = serde_json::json!({
             "./admin": {

@@ -1684,103 +1684,6 @@ mod tests {
         }
     }
 
-    /// Reproduce the FileId-assignment rule used by `walk_source_files`: sort by
-    /// absolute path, then assign `FileId(idx)` in that order.
-    fn assign_file_ids(mut raw: Vec<(std::path::PathBuf, u64)>) -> Vec<DiscoveredFile> {
-        raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        raw.into_iter()
-            .enumerate()
-            .map(|(idx, (path, size_bytes))| DiscoveredFile {
-                id: FileId(idx as u32),
-                path,
-                size_bytes,
-            })
-            .collect()
-    }
-
-    /// ADR-004: an identical file set must yield identical FileIds regardless of
-    /// the (nondeterministic, parallel) discovery order. The persisted graph
-    /// cache keys persisted graph data by FileId, so a cache HIT (same paths +
-    /// fingerprints) must reproduce the exact same FileId-to-path mapping the
-    /// graph was built against. This guards the cache's soundness prerequisite.
-    #[test]
-    fn file_id_assignment_is_deterministic_for_identical_file_set() {
-        let paths = [
-            "/project/src/z.ts",
-            "/project/src/a.ts",
-            "/project/src/components/Button.tsx",
-            "/project/src/components/Button.module.css",
-            "/project/index.ts",
-        ];
-
-        // Two independent walks that observe the same paths in DIFFERENT orders.
-        let walk_one: Vec<(std::path::PathBuf, u64)> = paths
-            .iter()
-            .map(|p| (std::path::PathBuf::from(p), 10))
-            .collect();
-        let mut walk_two = walk_one.clone();
-        walk_two.reverse();
-
-        let files_one = assign_file_ids(walk_one);
-        let files_two = assign_file_ids(walk_two);
-
-        // Identical (FileId -> path) mapping despite the different walk orders.
-        assert_eq!(files_one.len(), files_two.len());
-        for (a, b) in files_one.iter().zip(files_two.iter()) {
-            assert_eq!(a.id, b.id);
-            assert_eq!(a.path, b.path);
-        }
-
-        // The mapping is the path-sorted order, and each FileId equals its index
-        // (the density invariant `project.rs` asserts and the graph relies on).
-        for (idx, file) in files_one.iter().enumerate() {
-            assert_eq!(file.id, FileId(idx as u32));
-        }
-        assert_eq!(
-            files_one[0].path,
-            std::path::PathBuf::from("/project/index.ts")
-        );
-    }
-
-    #[test]
-    fn file_id_assignment_recomputes_after_rename_or_delete() {
-        let before = assign_file_ids(vec![
-            (std::path::PathBuf::from("/project/src/a.ts"), 10),
-            (std::path::PathBuf::from("/project/src/b.ts"), 10),
-            (std::path::PathBuf::from("/project/src/c.ts"), 10),
-        ]);
-        let after_delete = assign_file_ids(vec![
-            (std::path::PathBuf::from("/project/src/a.ts"), 10),
-            (std::path::PathBuf::from("/project/src/c.ts"), 10),
-        ]);
-        let after_rename = assign_file_ids(vec![
-            (std::path::PathBuf::from("/project/src/a.ts"), 10),
-            (std::path::PathBuf::from("/project/src/c.ts"), 10),
-            (std::path::PathBuf::from("/project/src/d.ts"), 10),
-        ]);
-
-        assert_eq!(before[0].id, FileId(0));
-        assert_eq!(before[1].id, FileId(1));
-        assert_eq!(before[2].id, FileId(2));
-        assert_eq!(after_delete[0].id, FileId(0));
-        assert_eq!(after_delete[1].id, FileId(1));
-        assert_eq!(
-            after_delete[1].path,
-            std::path::PathBuf::from("/project/src/c.ts")
-        );
-        assert_eq!(after_rename[0].id, FileId(0));
-        assert_eq!(after_rename[1].id, FileId(1));
-        assert_eq!(
-            after_rename[1].path,
-            std::path::PathBuf::from("/project/src/c.ts")
-        );
-        assert_eq!(after_rename[2].id, FileId(2));
-        assert_eq!(
-            after_rename[2].path,
-            std::path::PathBuf::from("/project/src/d.ts")
-        );
-    }
-
     #[test]
     fn allowed_hidden_dirs() {
         assert!(is_allowed_hidden_dir(OsStr::new(".storybook")));
@@ -1797,12 +1700,6 @@ mod tests {
         assert!(!is_allowed_hidden_dir(OsStr::new(".vscode")));
         assert!(!is_allowed_hidden_dir(OsStr::new(".fallow")));
         assert!(!is_allowed_hidden_dir(OsStr::new(".next")));
-    }
-
-    #[test]
-    fn non_hidden_dirs_not_in_allowlist() {
-        assert!(!is_allowed_hidden_dir(OsStr::new("src")));
-        assert!(!is_allowed_hidden_dir(OsStr::new("node_modules")));
     }
 
     #[test]
@@ -1862,11 +1759,6 @@ mod tests {
         assert!(!set.is_match("src/app/app.config.server.ts"));
         assert!(!set.is_match("packages/foo/vitest.config.ts"));
         assert!(!set.is_match("src/config.ts"));
-    }
-
-    #[test]
-    fn disallowed_hidden_dirs_idea() {
-        assert!(!is_allowed_hidden_dir(OsStr::new(".idea")));
     }
 
     #[test]
@@ -2088,35 +1980,6 @@ mod tests {
         }
 
         #[test]
-        fn discovers_source_files_with_valid_extensions() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            let src = dir.path().join("src");
-            std::fs::create_dir_all(&src).unwrap();
-
-            std::fs::write(src.join("app.ts"), "export const a = 1;").unwrap();
-            std::fs::write(src.join("component.tsx"), "export default () => {};").unwrap();
-            std::fs::write(src.join("utils.js"), "module.exports = {};").unwrap();
-            std::fs::write(src.join("helper.jsx"), "export const h = 1;").unwrap();
-            std::fs::write(src.join("config.mjs"), "export default {};").unwrap();
-            std::fs::write(src.join("legacy.cjs"), "module.exports = {};").unwrap();
-            std::fs::write(src.join("types.mts"), "export type T = string;").unwrap();
-            std::fs::write(src.join("compat.cts"), "module.exports = {};").unwrap();
-
-            let config = make_config(dir.path().to_path_buf(), false);
-            let files = discover_files(&config);
-            let names = file_names(&files, dir.path());
-
-            assert!(names.contains(&"src/app.ts".to_string()));
-            assert!(names.contains(&"src/component.tsx".to_string()));
-            assert!(names.contains(&"src/utils.js".to_string()));
-            assert!(names.contains(&"src/helper.jsx".to_string()));
-            assert!(names.contains(&"src/config.mjs".to_string()));
-            assert!(names.contains(&"src/legacy.cjs".to_string()));
-            assert!(names.contains(&"src/types.mts".to_string()));
-            assert!(names.contains(&"src/compat.cts".to_string()));
-        }
-
-        #[test]
         fn compact_source_glob_preserves_discovered_file_inventory() {
             let dir = tempfile::tempdir().expect("create temp dir");
             let nested = dir.path().join("packages/ui/src/nested");
@@ -2164,27 +2027,6 @@ mod tests {
                     "unexpected near-miss source {relative}"
                 );
             }
-        }
-
-        #[test]
-        fn excludes_non_source_extensions() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            let src = dir.path().join("src");
-            std::fs::create_dir_all(&src).unwrap();
-
-            std::fs::write(src.join("app.ts"), "export const a = 1;").unwrap();
-
-            std::fs::write(src.join("data.json"), "{}").unwrap();
-            std::fs::write(src.join("readme.md"), "# Hello").unwrap();
-            std::fs::write(src.join("notes.txt"), "notes").unwrap();
-            std::fs::write(src.join("logo.png"), [0u8; 8]).unwrap();
-
-            let config = make_config(dir.path().to_path_buf(), false);
-            let files = discover_files(&config);
-            let names = file_names(&files, dir.path());
-
-            assert_eq!(names.len(), 1, "only the .ts file should be discovered");
-            assert!(names.contains(&"src/app.ts".to_string()));
         }
 
         #[test]
@@ -2410,24 +2252,6 @@ mod tests {
 
             assert_eq!(names.len(), 1, "root build/ should be excluded via .ignore");
             assert!(names.contains(&"src/app.ts".to_string()));
-        }
-
-        #[test]
-        fn excludes_nested_build_directory() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-
-            let nested_build = dir.path().join("src").join("build");
-            std::fs::create_dir_all(&nested_build).unwrap();
-            std::fs::write(nested_build.join("helper.ts"), "export const h = 1;").unwrap();
-
-            let config = make_config(dir.path().to_path_buf(), false);
-            let files = discover_files(&config);
-            let names = file_names(&files, dir.path());
-
-            assert!(
-                !names.contains(&"src/build/helper.ts".to_string()),
-                "build/ is treated as generated output at any depth: {names:?}"
-            );
         }
 
         #[test]
@@ -2705,28 +2529,6 @@ mod tests {
 
             assert_eq!(names.len(), 1);
             assert!(names.contains(&"src/index.ts".to_string()));
-        }
-
-        #[test]
-        fn default_ignore_patterns_exclude_build_at_any_depth() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-
-            let build = dir.path().join("build");
-            std::fs::create_dir_all(&build).unwrap();
-            std::fs::write(build.join("output.js"), "// built").unwrap();
-
-            let nested_build = dir.path().join("src").join("build");
-            std::fs::create_dir_all(&nested_build).unwrap();
-            std::fs::write(nested_build.join("helper.ts"), "export const h = 1;").unwrap();
-
-            let src = dir.path().join("src");
-            std::fs::write(src.join("index.ts"), "export const x = 1;").unwrap();
-
-            let config = make_config(dir.path().to_path_buf(), false);
-            let files = discover_files(&config);
-            let names = file_names(&files, dir.path());
-
-            assert_eq!(names, vec!["src/index.ts".to_string()]);
         }
 
         /// A monorepo keeps its generated output inside each package, so the

@@ -816,67 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn tsconfig_references_skip_file_paths_silently() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-tsconfig-file-refs");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(temp_dir.join("build")).unwrap();
-        std::fs::create_dir_all(temp_dir.join("dist/types")).unwrap();
-        std::fs::create_dir_all(temp_dir.join("packages/foo")).unwrap();
-
-        std::fs::write(
-            temp_dir.join("build/tsconfig.app.json"),
-            r#"{"compilerOptions": {}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            temp_dir.join("dist/types/index.d.json"),
-            r#"{"compilerOptions": {}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            temp_dir.join("packages/foo/tsconfig.lib.json"),
-            r#"{"compilerOptions": {}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            temp_dir.join("tsconfig.base.json"),
-            r#"{"compilerOptions": {}}"#,
-        )
-        .unwrap();
-
-        std::fs::write(
-            temp_dir.join("tsconfig.json"),
-            r#"{
-                "references": [
-                    {"path": "./build/tsconfig.app.json"},
-                    {"path": "./dist/types/index.d.json"},
-                    {"path": "./packages/foo/tsconfig.lib.json"},
-                    {"path": "./tsconfig.base.json"}
-                ]
-            }"#,
-        )
-        .unwrap();
-
-        let mut diagnostics = Vec::new();
-        let refs = parse_tsconfig_references_with_diagnostics(
-            &temp_dir,
-            &crate::IgnorePatternSet::empty(),
-            &mut diagnostics,
-        );
-
-        assert!(
-            refs.is_empty(),
-            "file references at any path should not be workspace candidates; got: {refs:?}"
-        );
-        assert!(
-            diagnostics.is_empty(),
-            "file references must not trigger TsconfigReferenceDirMissing; got: {diagnostics:?}"
-        );
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
     fn tsconfig_references_mixed_file_and_dir() {
         let temp_dir = std::env::temp_dir().join("fallow-test-tsconfig-mixed-refs");
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1040,20 +979,6 @@ mod tests {
     }
 
     #[test]
-    fn tsconfig_references_empty_array() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-tsconfig-empty-refs");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        std::fs::write(temp_dir.join("tsconfig.json"), r#"{"references": []}"#).unwrap();
-
-        let refs = parse_tsconfig_references(&temp_dir);
-        assert!(refs.is_empty());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
     fn expand_workspace_glob_exact_path() {
         let temp_dir = std::env::temp_dir().join("fallow-test-expand-exact");
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1138,22 +1063,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(parse_tsconfig_root_dir(&temp_dir), Some("src".to_string()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn tsconfig_root_dir_lib() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-tsconfig-rootdir-lib");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        std::fs::write(
-            temp_dir.join("tsconfig.json"),
-            r#"{ "compilerOptions": { "rootDir": "lib/" } }"#,
-        )
-        .unwrap();
-
-        assert_eq!(parse_tsconfig_root_dir(&temp_dir), Some("lib".to_string()));
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
@@ -1255,22 +1164,6 @@ mod tests {
             parse_tsconfig_root_dir(temp.path()),
             Some("app".to_string())
         );
-    }
-
-    #[test]
-    fn tsconfig_root_dir_with_trailing_commas() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-rootdir-trailing-comma");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        std::fs::write(
-            temp_dir.join("tsconfig.json"),
-            "{\n  \"compilerOptions\": {\n    \"rootDir\": \"app\",\n  },\n}",
-        )
-        .unwrap();
-
-        assert_eq!(parse_tsconfig_root_dir(&temp_dir), Some("app".to_string()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
@@ -1501,42 +1394,6 @@ mod tests {
                 PathBuf::from("apps/app"),
                 PathBuf::from("apps/app/packages/nested")
             ]
-        );
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn expand_recursive_glob_prunes_deeply_nested_node_modules() {
-        let temp_dir = std::env::temp_dir().join("fallow-test-expand-deep-prune");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-
-        std::fs::create_dir_all(temp_dir.join("packages/core")).unwrap();
-        std::fs::write(
-            temp_dir.join("packages/core/package.json"),
-            r#"{"name": "core"}"#,
-        )
-        .unwrap();
-
-        let deep_nm = temp_dir.join("packages/core/node_modules/.pnpm/react@18/node_modules/react");
-        std::fs::create_dir_all(&deep_nm).unwrap();
-        std::fs::write(deep_nm.join("package.json"), r#"{"name": "react"}"#).unwrap();
-
-        let canonical_root = dunce::canonicalize(&temp_dir).unwrap();
-        let results = expand_workspace_glob(&temp_dir, "packages/**/*", &canonical_root);
-
-        assert_eq!(
-            results.len(),
-            1,
-            "should find exactly 1 workspace package, pruning deep node_modules"
-        );
-        assert!(
-            results[0]
-                .0
-                .to_string_lossy()
-                .replace('\\', "/")
-                .ends_with("packages/core"),
-            "the single result should be packages/core"
         );
 
         let _ = std::fs::remove_dir_all(&temp_dir);

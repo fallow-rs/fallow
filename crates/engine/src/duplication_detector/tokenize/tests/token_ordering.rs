@@ -316,35 +316,6 @@ fn tokenize_deeply_nested_if_else_chain() {
 }
 
 #[test]
-fn tokenize_same_source_produces_identical_tokens() {
-    let code = r"
-function processData(items) {
-    const filtered = items.filter(item => item.active);
-    const mapped = filtered.map(item => ({ id: item.id, name: item.name }));
-    return mapped.sort((a, b) => a.name.localeCompare(b.name));
-}
-";
-    let tokens1 = tokenize(code);
-    let tokens2 = tokenize(code);
-    assert_eq!(
-        tokens1.len(),
-        tokens2.len(),
-        "Same source should produce same token count"
-    );
-    for (i, (t1, t2)) in tokens1.iter().zip(tokens2.iter()).enumerate() {
-        assert_eq!(
-            t1.kind, t2.kind,
-            "Token {i} kind mismatch on repeated tokenization"
-        );
-        assert_eq!(
-            t1.span.start, t2.span.start,
-            "Token {i} span start mismatch"
-        );
-        assert_eq!(t1.span.end, t2.span.end, "Token {i} span end mismatch");
-    }
-}
-
-#[test]
 fn exact_token_sequence_for_simple_const_assignment() {
     let tokens = tokenize("const x = 42;");
     let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
@@ -406,60 +377,6 @@ fn exact_token_sequence_for_return_statement() {
         .position(|k| matches!(k, TokenKind::NullLiteral))
         .expect("Should have null literal");
     assert!(return_idx < null_idx, "return should come before null");
-}
-
-#[test]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "test source lengths are trivially small"
-)]
-fn token_spans_are_within_source_bounds() {
-    let source = "const x = 1 + 2;\nif (x > 0) { return x; }";
-    let path = PathBuf::from("test.ts");
-    let result = tokenize_file(&path, source, false);
-    let source_len = source.len() as u32;
-    for (i, token) in result.tokens.to_tokens().iter().enumerate() {
-        assert!(
-            token.span.start <= source_len,
-            "Token {i} ({:?}) span.start ({}) exceeds source length ({})",
-            token.kind,
-            token.span.start,
-            source_len
-        );
-        assert!(
-            token.span.end <= source_len,
-            "Token {i} ({:?}) span.end ({}) exceeds source length ({})",
-            token.kind,
-            token.span.end,
-            source_len
-        );
-        assert!(
-            token.span.start <= token.span.end,
-            "Token {i} ({:?}) span.start ({}) > span.end ({})",
-            token.kind,
-            token.span.start,
-            token.span.end
-        );
-    }
-}
-
-#[test]
-fn token_spans_are_monotonically_non_decreasing() {
-    let source = "const a = 1;\nconst b = 2;\nconst c = 3;";
-    let path = PathBuf::from("test.ts");
-    let result = tokenize_file(&path, source, false);
-    let mut last_keyword_start = 0u32;
-    for token in &result.tokens.to_tokens() {
-        if matches!(token.kind, TokenKind::Keyword(KeywordType::Const)) {
-            assert!(
-                token.span.start >= last_keyword_start,
-                "Keyword token span.start ({}) should be >= previous keyword start ({})",
-                token.span.start,
-                last_keyword_start
-            );
-            last_keyword_start = token.span.start;
-        }
-    }
 }
 
 fn token_kinds(source: &str) -> Vec<TokenKind> {

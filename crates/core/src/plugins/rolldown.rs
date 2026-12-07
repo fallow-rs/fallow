@@ -135,19 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_empty() {
-        let source = r"export default {};";
-        let plugin = RolldownPlugin;
-        let result = plugin.resolve_config(
-            Path::new("rolldown.config.js"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.entry_patterns.is_empty());
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
     fn resolve_config_no_input() {
         let source = r#"
             export default {

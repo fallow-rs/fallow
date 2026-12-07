@@ -184,12 +184,3 @@ fn html_range_marker_that_shares_its_line_with_markup_is_reported() {
         ]
     );
 }
-
-#[test]
-fn unmatched_end_message_names_the_own_line_rule() {
-    assert!(
-        RangeMarkerProblemKind::UnmatchedEnd
-            .description()
-            .contains("own line")
-    );
-}

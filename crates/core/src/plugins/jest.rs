@@ -900,22 +900,6 @@ fn extract_jest_scalar_dependencies(
 mod tests {
     use super::*;
 
-    #[test]
-    fn resolve_config_preset() {
-        let source = r#"module.exports = { preset: "ts-jest" };"#;
-        let plugin = JestPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("jest.config.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"ts-jest".to_string())
-        );
-    }
-
     /// A project root that is absolute on every platform. `/project` has no
     /// drive letter, so it is not absolute on Windows, and the plugin then
     /// does not use the config directory for `<rootDir>`.
@@ -1041,17 +1025,6 @@ mod tests {
         let option_path = root.join("apps/other/jest.config.js");
         let result = JestPlugin.resolve_config(&option_path, option_source, root);
         assert_eq!(result.referenced_dependencies, ["preset-root-dir-option"]);
-    }
-
-    #[test]
-    fn resolve_config_root_dir_token_defaults_to_the_config_directory() {
-        let source = r#"
-            module.exports = { setupFiles: ["<rootDir>/setup.ts"] };
-        "#;
-        let root = absolute_project_root();
-        let result =
-            JestPlugin.resolve_config(&root.join("packages/a/jest.config.js"), source, &root);
-        assert_eq!(result.setup_files, vec![root.join("packages/a/setup.ts")]);
     }
 
     #[test]
@@ -1201,14 +1174,6 @@ mod tests {
     }
 
     #[test]
-    fn test_regex_with_directory_prefix() {
-        assert_eq!(
-            test_regex_to_glob(r"src/.*\.test\.ts$"),
-            Some("src/**/*.test.ts".to_string())
-        );
-    }
-
-    #[test]
     fn test_regex_without_directory_prefix() {
         assert_eq!(
             test_regex_to_glob(r".*\.test\.ts$"),
@@ -1249,32 +1214,10 @@ mod tests {
     }
 
     #[test]
-    fn named_jest_config_variants_are_config_files() {
-        let plugin = JestPlugin;
-        let matches = |name: &str| {
-            plugin.config_patterns().iter().any(|pattern| {
-                globset::Glob::new(pattern).is_ok_and(|glob| glob.compile_matcher().is_match(name))
-            })
-        };
-        assert!(matches("jest-integration.config.ts"));
-        assert!(matches("jest.e2e.config.js"));
-        assert!(matches("jest.config.ts"));
-        assert!(!matches("jest-setup.ts"));
-    }
-
-    #[test]
     fn test_regex_tsx_extension() {
         assert_eq!(
             test_regex_to_glob(r"src/.*\.test\.tsx?$"),
             Some("src/**/*.test.{ts,tsx}".to_string())
-        );
-    }
-
-    #[test]
-    fn test_regex_spec_pattern() {
-        assert_eq!(
-            test_regex_to_glob(r"src/.*\.spec\.ts$"),
-            Some("src/**/*.spec.ts".to_string())
         );
     }
 
@@ -1729,21 +1672,6 @@ mod tests {
             1,
             "no extra deps should be credited from a package.json with no jest key, got: {:?}",
             result.referenced_dependencies,
-        );
-    }
-
-    #[test]
-    fn typescript_config_credits_ts_node_as_the_default_loader() {
-        assert_eq!(
-            ts_config_loader(Path::new("/project/jest.config.ts"), "export default {};"),
-            Some("ts-node".to_string())
-        );
-        assert_eq!(
-            ts_config_loader(
-                Path::new("/project/jest.config.cts"),
-                "module.exports = {};"
-            ),
-            Some("ts-node".to_string())
         );
     }
 

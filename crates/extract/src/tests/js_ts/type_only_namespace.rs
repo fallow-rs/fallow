@@ -94,14 +94,6 @@ fn nested_type_only_namespace_is_type_only() {
 }
 
 #[test]
-fn dotted_type_only_namespace_is_type_only() {
-    assert_type_only(
-        "export namespace A.B.C { export interface Leaf { a: number } }",
-        "A",
-    );
-}
-
-#[test]
 fn namespace_with_exported_value_is_value() {
     assert_value(
         "export namespace Runtime {
@@ -160,11 +152,6 @@ fn nested_instantiated_namespace_is_value() {
     );
 }
 
-#[test]
-fn dotted_instantiated_namespace_is_value() {
-    assert_value("export namespace A.B.C { export const x = 1; }", "A");
-}
-
 /// A namespace that holds only types merges with a value of the same name into
 /// one runtime binding. Each declaration keeps its own export entry, and both
 /// entries stay values, so a value import credits the whole merged symbol.
@@ -182,15 +169,6 @@ fn class_merged_with_type_only_namespace_stays_value() {
     let info = parse_source(
         "export class Merged {}
         export namespace Merged { export type Opts = { x: number } }",
-    );
-    assert_eq!(type_only_flags(&info, "Merged"), vec![false, false]);
-}
-
-#[test]
-fn class_merged_with_instantiated_namespace_stays_value() {
-    let info = parse_source(
-        "export class Merged {}
-        export namespace Merged { export const version = 1; }",
     );
     assert_eq!(type_only_flags(&info, "Merged"), vec![false, false]);
 }

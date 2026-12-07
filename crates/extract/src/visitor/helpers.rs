@@ -27,7 +27,7 @@ use heritage_root::heritage_root_name;
 pub(super) use heritage_root::is_object_literal_initializer;
 use host_refs::extract_host_member_refs;
 #[cfg(test)]
-use host_refs::{extract_identifiers_from_host_expr, is_valid_member_identifier};
+use host_refs::extract_identifiers_from_host_expr;
 use return_bindings::{
     collect_getter_binding, collect_method_return_binding, is_self_returning_instance_method,
     mark_builder_chain_statics, push_array_element_binding, returns_named_class_type,

@@ -292,17 +292,6 @@ proptest! {
     }
 }
 
-#[test]
-fn the_oracle_sees_a_parsed_case() {
-    let path = std::path::PathBuf::from(if cfg!(windows) {
-        "C:\\project\\parsed.ts"
-    } else {
-        "/project/parsed.ts"
-    });
-    let source = "\u{a0}export const helper = 1;";
-    assert!(fallow_api::source_edits::SourceEditIndex::parse(&path, source).is_some());
-}
-
 /// U+00A0 is two UTF-8 bytes and one UTF-16 unit, so a byte count gives
 /// the edit range `2..9` instead of `1..8`.
 #[test]

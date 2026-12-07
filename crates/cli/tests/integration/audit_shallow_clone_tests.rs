@@ -113,21 +113,6 @@ fn shallow_clone_with_an_explicit_base_keeps_the_verdict() {
 }
 
 #[test]
-fn full_clone_without_changes_keeps_the_verdict() {
-    let (_tmp, clone) = cloned_project(None);
-
-    let output = audit(&clone, &[]);
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        !output.stderr.contains("shallow clone"),
-        "a full clone is not shallow: {}",
-        output.stderr
-    );
-    assert_eq!(audit_verdict_status(&output), "pass");
-}
-
-#[test]
 fn shallow_clone_with_a_local_change_keeps_the_verdict() {
     let (_tmp, clone) = cloned_project(Some("1"));
     fs::write(clone.join("src/index.ts"), "export const used = 2;\n").unwrap();

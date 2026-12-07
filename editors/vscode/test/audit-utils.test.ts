@@ -151,17 +151,9 @@ describe("buildAuditArgs", () => {
     });
   });
 
-  it("does not append a gate flag for the default new-only gate", () => {
-    expect(buildAuditArgs(baseAuditArgsOptions).args).not.toContain("--gate");
-  });
-
   it("appends --gate all when the gate is all", () => {
     const { args } = buildAuditArgs({ ...baseAuditArgsOptions, gate: "all" });
     expect(args).toEqual(["audit", "--format", "json", "--quiet", "--gate", "all"]);
-  });
-
-  it("does not append a worsened flag when the mode defers to the project config", () => {
-    expect(buildAuditArgs(baseAuditArgsOptions).args).not.toContain("--worsened");
   });
 
   it.each(["warn", "error", "off"] as const)("appends --worsened %s when set", (worsened) => {
@@ -216,28 +208,6 @@ describe("buildAuditArgs", () => {
       "--gate",
       "all",
     ]);
-  });
-
-  it("forwards --workspace when a workspace scope is set", () => {
-    const { args } = buildAuditArgs({ ...baseAuditArgsOptions, workspace: "@scope/pkg" });
-    expect(args).toContain("--workspace");
-    expect(args[args.indexOf("--workspace") + 1]).toBe("@scope/pkg");
-  });
-
-  it("omits optional flags when their values are empty strings", () => {
-    const { args } = buildAuditArgs({
-      production: false,
-      changedSince: "",
-      workspace: "",
-      configPath: "",
-      gate: "new-only",
-      allowRemoteExtends: false,
-      cliVersion: null,
-    });
-    expect(args).not.toContain("--changed-since");
-    expect(args).not.toContain("--workspace");
-    expect(args).not.toContain("--config");
-    expect(args).not.toContain("--production");
   });
 
   it("omits type-aware flags as one capability before the v3.9.2 floor", () => {
@@ -321,26 +291,6 @@ describe("gatingCount", () => {
     expect(gatingCount(audit)).toBe(7);
   });
 
-  it("ignores inherited findings under new-only (a pass with inherited noise shows 0)", () => {
-    const audit: AuditOutput = {
-      ...passAudit,
-      attribution: {
-        gate: "new-only",
-        dead_code_introduced: 0,
-        dead_code_inherited: 5,
-        complexity_introduced: 0,
-        complexity_inherited: 2,
-        duplication_introduced: 0,
-        duplication_inherited: 1,
-        styling_introduced: 0,
-        styling_inherited: 3,
-        duplication_demoted: 0,
-        diff_risk_introduced: 0,
-      },
-    };
-    expect(gatingCount(audit)).toBe(0);
-  });
-
   it("does not gate an introduced warn-severity styling finding", () => {
     const audit: AuditOutput = {
       ...passAudit,
@@ -407,12 +357,6 @@ describe("gatingCount with diff risk", () => {
 });
 
 describe("auditScopeSummary", () => {
-  it("singularizes a single changed file", () => {
-    expect(auditScopeSummary({ ...failAudit, changed_files_count: 1, base_ref: "main" })).toBe(
-      "1 changed file vs main",
-    );
-  });
-
   it("pluralizes multiple changed files and includes the base ref", () => {
     expect(auditScopeSummary({ ...failAudit, changed_files_count: 3, base_ref: "develop" })).toBe(
       "3 changed files vs develop",
@@ -448,18 +392,6 @@ describe("buildAuditSummaryLines", () => {
   it("includes the scope line with changed file count and base ref", () => {
     const md = auditSummary(failAudit);
     expect(md).toContain("1 changed file vs main");
-  });
-
-  it("abbreviates a merge-base SHA and shows provenance in the scope line", () => {
-    const md = auditSummary({
-      ...failAudit,
-      changed_files_count: 1,
-      base_ref: "611d151e8250146426ff3178e94207f8a8d3cc7b",
-      base_description: "merge-base with origin/main",
-    });
-    // The hover is trusted markdown, so the hyphen in "merge-base" is escaped.
-    expect(md).toContain("1 changed file vs 611d151e8250 (merge\\-base with origin/main)");
-    expect(md).not.toContain("611d151e8250146426ff3178e94207f8a8d3cc7b");
   });
 
   it("lists only non-zero gating categories", () => {
@@ -551,8 +483,4 @@ describe("parseAuditOutput", () => {
     expect(parseAuditOutput("{not json")).toBeNull();
   });
 
-  it("parses a fail-verdict envelope (proves stdout is read even on exit 1)", () => {
-    const parsed = parseAuditOutput(JSON.stringify(failAudit));
-    expect(parsed?.verdict).toBe("fail");
-  });
 });

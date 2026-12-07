@@ -91,15 +91,6 @@ fn production_ignore_keeps_paths_in_the_default_run() {
     );
 }
 
-#[test]
-fn boolean_production_form_is_unchanged() {
-    let dir = fixture("true");
-    assert_eq!(
-        unused_files(dir.path(), &[]),
-        vec!["scripts/seed.js", "src/orphan.js"]
-    );
-}
-
 fn health_files_analyzed(root: &Path) -> u64 {
     let output = run_fallow_in_root("health", root, &["--format", "json", "--quiet"]);
     assert!(

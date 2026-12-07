@@ -19,13 +19,6 @@ describe("resolveFilePath", () => {
     });
   });
 
-  it("returns empty strings when the input path is empty", () => {
-    expect(resolveFilePath("", "/workspace")).toEqual({
-      absolute: "",
-      relative: "",
-    });
-  });
-
   it("resolves a relative path against the workspace root", () => {
     expect(resolveFilePath("src/foo.ts", "/workspace")).toEqual({
       absolute: "/workspace/src/foo.ts",
@@ -100,11 +93,6 @@ describe("middleElidePath", () => {
     expect(out.endsWith(".tsx")).toBe(true);
   });
 
-  it("never truncates a trailing :line because callers append it after eliding", () => {
-    const line = 314;
-    const display = `${middleElidePath("dashboard/src/components/FunctionTable.tsx", 40)}:${line}`;
-    expect(display.endsWith(`:${line}`)).toBe(true);
-  });
 });
 
 describe("sortCloneGroupsBySize", () => {

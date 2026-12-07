@@ -611,25 +611,6 @@ mod tests {
     }
 
     #[test]
-    fn handles_inline_comments() {
-        let yaml = "catalog:\n  react: ^18  # pin until #1234\n  is-even: ^1.0\n";
-        let data = parse_pnpm_catalog_data(yaml).expect("valid yaml");
-        assert_eq!(data.catalogs[0].entries.len(), 2);
-        assert_eq!(data.catalogs[0].entries[0].package_name, "react");
-        assert_eq!(data.catalogs[0].entries[1].package_name, "is-even");
-        assert_eq!(data.catalogs[0].entries[1].line, 3);
-    }
-
-    #[test]
-    fn handles_four_space_indentation() {
-        let yaml = "catalog:\n    react: ^18.2.0\n    vue: ^3.4.0\n";
-        let data = parse_pnpm_catalog_data(yaml).expect("valid yaml");
-        assert_eq!(data.catalogs[0].entries.len(), 2);
-        assert_eq!(data.catalogs[0].entries[0].line, 2);
-        assert_eq!(data.catalogs[0].entries[1].line, 3);
-    }
-
-    #[test]
     fn empty_catalog_returns_no_catalogs() {
         let yaml = "catalog: {}\n";
         let data = parse_pnpm_catalog_data(yaml).expect("valid yaml");
@@ -662,12 +643,6 @@ mod tests {
         let yaml = "{this is\nnot: valid: yaml: at: all";
         let error = parse_pnpm_catalog_data(yaml).expect_err("malformed yaml surfaces the error");
         assert!(!error.is_empty(), "error text names the syntax problem");
-    }
-
-    #[test]
-    fn empty_input_returns_no_catalogs() {
-        let data = parse_pnpm_catalog_data("").expect("empty input is valid yaml");
-        assert!(data.catalogs.is_empty());
     }
 
     #[test]

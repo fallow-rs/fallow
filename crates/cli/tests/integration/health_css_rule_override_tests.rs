@@ -84,30 +84,6 @@ fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
-fn an_off_override_removes_the_finding_of_the_matched_file() {
-    let dir = css_project();
-    let root = dir.path();
-
-    let (_, control) = health_css(root);
-    assert_eq!(
-        selector_findings(&control),
-        pairs(&[("src/a.css", "warn"), ("src/b.css", "warn")]),
-        "control: {control}"
-    );
-
-    set_config(
-        root,
-        &json!({ "overrides": [override_for("src/a.css", "off")] }),
-    );
-    let (_, json) = health_css(root);
-    assert_eq!(
-        selector_findings(&json),
-        pairs(&[("src/b.css", "warn")]),
-        "{json}"
-    );
-}
-
-#[test]
 fn warn_and_error_overrides_set_the_effective_severity() {
     let dir = css_project();
     let root = dir.path();

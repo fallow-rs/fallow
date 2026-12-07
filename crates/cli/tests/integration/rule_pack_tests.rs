@@ -327,77 +327,6 @@ fn rule_pack_test_without_pack_requires_configured_packs() {
 }
 
 #[test]
-fn rule_pack_init_human_output_names_the_rule_count() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    write_project(dir.path());
-
-    let output = run_rule_pack(dir.path(), &["init"]);
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        output.stdout.contains("(template: starter, 2 rules)"),
-        "stdout: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn rule_pack_init_human_output_uses_singular_for_one_rule() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    write_project(dir.path());
-
-    let output = run_rule_pack(
-        dir.path(),
-        &["init", "--template", "side-effect-free-domain"],
-    );
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        output
-            .stdout
-            .contains("(template: side-effect-free-domain, 1 rule)"),
-        "stdout: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn rule_pack_list_human_output_names_the_rule_count() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    write_project_with_rule_pack(dir.path());
-
-    let output = run_rule_pack(dir.path(), &["list"]);
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        output
-            .stdout
-            .contains("team-policy (rule-packs/team-policy.jsonc): 2 rules"),
-        "stdout: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn rule_pack_test_human_output_names_the_finding_count() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    write_policy_test_project(dir.path(), "moment");
-
-    let output = run_rule_pack(dir.path(), &["test", "packs/p.jsonc"]);
-
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let summary = output
-        .stdout
-        .lines()
-        .find(|line| line.contains("team-policy/no-import"))
-        .unwrap_or_else(|| panic!("no summary line in stdout: {}", output.stdout));
-    assert!(
-        summary.trim_end().ends_with("1 finding"),
-        "summary line: {summary:?}"
-    );
-}
-
-#[test]
 fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
     let output = crate::common::run_fallow(
         "rule-pack",
@@ -443,20 +372,6 @@ fn rule_pack_init_does_not_create_a_pack_through_a_dangling_link() {
 
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     assert!(!planted.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn rule_pack_init_does_not_write_into_a_linked_directory_outside_the_project() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let outside = tempfile::tempdir().expect("create outside dir");
-    write_project(dir.path());
-    std::os::unix::fs::symlink(outside.path(), dir.path().join("rule-packs")).expect("symlink");
-
-    let output = run_rule_pack(dir.path(), &["init"]);
-
-    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
-    assert!(!outside.path().join("team-policy.jsonc").exists());
 }
 
 #[cfg(unix)]

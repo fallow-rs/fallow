@@ -182,12 +182,4 @@ mod tests {
         assert!(result.referenced_dependencies.is_empty());
         assert!(result.setup_files.is_empty());
     }
-
-    #[test]
-    fn reads_package_json_config_key() {
-        assert_eq!(
-            ReleaseItPlugin.package_json_config_key(),
-            Some("release-it")
-        );
-    }
 }

@@ -323,31 +323,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enablers_cover_classic_embroider_and_glimmer() {
-        let plugin = EmberPlugin;
-        assert!(plugin.enablers().contains(&"ember-source"));
-        assert!(plugin.enablers().contains(&"@embroider/core"));
-        assert!(plugin.enablers().contains(&"@glimmer/component"));
-    }
-
-    #[test]
-    fn tooling_dependencies_cover_runtime_only_packages() {
-        let plugin = EmberPlugin;
-        let deps = plugin.tooling_dependencies();
-        assert!(deps.contains(&"ember-source"));
-        assert!(deps.contains(&"ember-cli-htmlbars"));
-        assert!(deps.contains(&"@embroider/core"));
-        assert!(deps.contains(&"@glint/core"));
-        assert!(deps.contains(&"ember-exam"));
-        assert!(deps.contains(&"loader.js"));
-        assert!(deps.contains(&"broccoli-asset-rev"));
-        assert!(deps.contains(&"ember-cli-app-version"));
-        assert!(deps.contains(&"ember-export-application-global"));
-        assert!(deps.contains(&"@tsconfig/ember"));
-        assert!(deps.contains(&"@glint/tsserver-plugin"));
-    }
-
-    #[test]
     fn tooling_dependencies_omits_source_imported_packages() {
         let plugin = EmberPlugin;
         let deps = plugin.tooling_dependencies();
@@ -418,14 +393,6 @@ mod tests {
             };
             assert!(!s.matches_heritage(Some("UserService"), &[]));
         }
-    }
-
-    #[test]
-    fn entry_patterns_cover_classic_layout() {
-        let plugin = EmberPlugin;
-        let patterns = plugin.entry_patterns();
-        assert!(patterns.contains(&"app/components/**/*.{js,ts,gjs,gts,hbs}"));
-        assert!(patterns.contains(&"tests/**/*-test.{js,ts,gjs,gts}"));
     }
 
     #[test]

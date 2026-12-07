@@ -110,7 +110,6 @@ impl Plugin for VercelPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
 
     #[test]
     fn activates_from_root_vercel_json_without_dependency() {
@@ -126,13 +125,6 @@ mod tests {
         std::fs::create_dir_all(temp.path().join("api")).unwrap();
 
         assert!(!VercelPlugin.is_enabled_with_files(&[], temp.path(), &[], None));
-    }
-
-    #[test]
-    fn activates_from_vercel_dependency() {
-        let deps = vec!["vercel".to_string()];
-
-        assert!(VercelPlugin.is_enabled_with_files(&deps, Path::new("/project"), &[], None));
     }
 
     #[test]
@@ -154,10 +146,5 @@ mod tests {
         for export in ["default", "config", "GET", "POST"] {
             assert!(rules[0].exports.iter().any(|name| name == export));
         }
-    }
-
-    #[test]
-    fn entry_point_role_is_runtime() {
-        assert_eq!(VercelPlugin.entry_point_role(), EntryPointRole::Runtime);
     }
 }

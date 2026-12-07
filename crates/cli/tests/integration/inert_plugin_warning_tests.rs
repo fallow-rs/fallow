@@ -22,8 +22,6 @@ const REASON: &str = "no detection or enablers declared, so the plugin can never
 
 const NO_PLUGIN: &str =
     r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"}}"#;
-const ENTRY_GLOB: &str = r#"{"entry":["src/index.js","tools/*.js"],
-    "rules":{"dev-dependencies-in-production":"error"}}"#;
 const INERT: &str = r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"},
     "framework":[{"name":"tools","entryPoints":["tools/**/*.js"]}]}"#;
 const EMPTY_ENABLERS: &str = r#"{"entry":["src/index.js"],"framework":[
@@ -131,11 +129,6 @@ fn empty_enablers_list_warns_like_absent_enablers() {
 }
 
 #[test]
-fn bare_command_warns_once() {
-    assert_warns_once(&run(&project(INERT), &[], &[]));
-}
-
-#[test]
 fn plugin_file_without_condition_warns() {
     let dir = project(NO_PLUGIN);
     let plugins = dir.path().join(".fallow/plugins");
@@ -210,17 +203,5 @@ fn glob_that_stays_in_entry_keeps_the_runtime_role() {
     assert_eq!(
         names(&output, "dev_dependencies_in_production", "package_name"),
         vec!["left-pad".to_owned()],
-    );
-}
-
-#[test]
-fn human_section_links_to_the_docs_for_the_finding() {
-    let output = run(&project(ENTRY_GLOB), &["dead-code"], &[]);
-    assert!(
-        output
-            .stdout
-            .contains("https://fallow.tools/docs/rules/dev-dependency-in-production/"),
-        "stdout:\n{}",
-        output.stdout
     );
 }

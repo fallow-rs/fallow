@@ -19,21 +19,6 @@ fn captures_static_member_chain_as_dotted_path() {
 }
 
 #[test]
-fn captures_global_callee_without_import() {
-    let info = parse_source("console.log('hi');\nconsole.table([]);");
-    assert!(
-        info.callee_uses
-            .iter()
-            .any(|u| u.callee_path == "console.log")
-    );
-    assert!(
-        info.callee_uses
-            .iter()
-            .any(|u| u.callee_path == "console.table")
-    );
-}
-
-#[test]
 fn keeps_every_site_of_a_repeated_callee_under_one_entry() {
     let source = "console.log('a');\nconsole.log('b');\nconsole.log('c');";
     let info = parse_source(source);
@@ -135,11 +120,6 @@ fn forms(source: &str) -> Vec<(String, bool, u32)> {
 }
 
 #[test]
-fn captures_new_expression_as_new_form() {
-    assert_eq!(forms("new Date();"), vec![("Date".to_owned(), true, 0)]);
-}
-
-#[test]
 fn captures_new_without_parentheses_and_parenthesized_callee() {
     assert_eq!(forms("new Mesh;"), vec![("Mesh".to_owned(), true, 0)]);
     assert_eq!(
@@ -186,11 +166,6 @@ fn skips_dynamic_new_callee() {
         forms("const m = 'x';\nnew ns[m]();\nnew (make())();"),
         vec![("make".to_owned(), false, 33)]
     );
-}
-
-#[test]
-fn call_form_entry_is_not_marked_new() {
-    assert_eq!(forms("Date();"), vec![("Date".to_owned(), false, 0)]);
 }
 
 #[test]

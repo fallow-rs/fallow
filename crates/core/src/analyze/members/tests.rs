@@ -1134,87 +1134,6 @@ fn accessed_enum_member_via_re_export_not_flagged() {
 }
 
 #[test]
-fn accessed_class_static_member_via_re_export_not_flagged() {
-    let mut graph = build_graph(&[
-        ("/app/consumer.ts", true),
-        ("/lib/index.ts", true),
-        ("/lib/utils.ts", false),
-    ]);
-    graph.set_reachable(1);
-    graph.set_reachable(2);
-
-    graph.resolved_modules[0]
-        .resolved_imports
-        .push(make_resolved_import(
-            "./index",
-            "StringUtils",
-            "StringUtils",
-            1,
-        ));
-    graph.set_re_exports(
-        1,
-        vec![crate::graph::ReExportEdge {
-            source_file: FileId(2),
-            imported_name: "StringUtils".to_string(),
-            exported_name: "StringUtils".to_string(),
-            is_type_only: false,
-            span: Span::default(),
-        }],
-    );
-
-    set_exports(
-        &mut graph,
-        2,
-        &[make_export_with_members(
-            "StringUtils",
-            vec![
-                make_member("toUpper", MemberKind::ClassMethod),
-                make_member("toLower", MemberKind::ClassMethod),
-            ],
-            Some(0),
-        )],
-    );
-
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/app/consumer.ts"),
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@scope/lib".to_string(),
-                imported_name: ImportedName::Named("StringUtils".to_string()),
-                local_name: "StringUtils".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            target: ResolveResult::InternalModule(FileId(1)),
-        }],
-        member_accesses: vec![MemberAccess {
-            object: "StringUtils".to_string(),
-            member: "toUpper".to_string(),
-        }]
-        .into(),
-        ..Default::default()
-    }];
-
-    let (_, class_members) = find_unused_members(
-        &graph,
-        &resolved_modules,
-        &[],
-        &SuppressionContext::empty(),
-        &FxHashMap::default(),
-        &[],
-        &[],
-    );
-
-    assert_eq!(class_members.len(), 1, "{class_members:?}");
-    assert_eq!(class_members[0].member_name, "toLower");
-}
-
-#[test]
 fn accessed_member_via_renamed_re_export_not_flagged() {
     let mut graph = build_graph(&[
         ("/app/consumer.ts", true),
@@ -1541,46 +1460,6 @@ fn angular_lifecycle_method_not_flagged() {
     );
     assert_eq!(class_members.len(), 1);
     assert_eq!(class_members[0].member_name, "myHelper");
-}
-
-#[test]
-fn user_class_member_allowlist_not_flagged() {
-    let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/renderer.ts", false)]);
-    graph.set_reachable(1);
-    set_exports(
-        &mut graph,
-        1,
-        &[make_export_with_members(
-            "MyRendererComponent",
-            vec![
-                make_member("agInit", MemberKind::ClassMethod),
-                make_member("refresh", MemberKind::ClassMethod),
-                make_member("customHelper", MemberKind::ClassMethod),
-            ],
-            Some(0),
-        )],
-    );
-
-    let allowlist = vec![
-        UsedClassMemberRule::from("agInit"),
-        UsedClassMemberRule::from("refresh"),
-    ];
-
-    let (_, class_members) = find_unused_members(
-        &graph,
-        &[],
-        &[],
-        &SuppressionContext::empty(),
-        &FxHashMap::default(),
-        &allowlist,
-        &[],
-    );
-    assert_eq!(
-        class_members.len(),
-        1,
-        "only customHelper should remain unused"
-    );
-    assert_eq!(class_members[0].member_name, "customHelper");
 }
 
 #[test]

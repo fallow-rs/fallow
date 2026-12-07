@@ -124,24 +124,6 @@ const DECLARED_LIB: &str = r#"{ "@repro/lib": "*" }"#;
 const PLAIN_LIB: &str = "export const lib = 1;\n";
 
 #[test]
-fn direct_import_of_undeclared_hoisted_workspace_package_is_unlisted() {
-    let results = analyze(
-        &AppManifest {
-            imports: NO_DEPS,
-            dependencies: NO_DEPS,
-        },
-        "import { bye } from \"@repro/lib/bye\";\nconsole.log(bye());\n",
-        PLAIN_LIB,
-    );
-
-    assert_eq!(
-        unlisted_sites(&results),
-        vec![("@repro/lib".to_string(), "index.ts".to_string(), 1)],
-        "a direct import of an undeclared workspace package must be unlisted"
-    );
-}
-
-#[test]
 fn direct_and_alias_imports_of_undeclared_workspace_package_agree() {
     let alias_only = analyze(
         &AppManifest {

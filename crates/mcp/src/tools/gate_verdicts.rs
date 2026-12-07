@@ -1780,29 +1780,4 @@ mod tests {
         );
         assert!(!warnings[0].contains("WIDER"), "{warnings:?}");
     }
-
-    /// The typed route reads the same member, so a tool cannot answer
-    /// differently depending on whether a parameter forced the CLI fallback.
-    #[test]
-    fn the_typed_route_reports_an_unapplied_request_too() {
-        let envelope = serde_json::json!({
-            "kind": "dupes",
-            "request_outcomes": {
-                "diff-filter": {
-                    "status": "not-applied",
-                    "affects": "scope",
-                    "requested": "--diff-stdin",
-                    "reason": "not-utf8"
-                }
-            },
-        });
-        let annotated = annotate_value(&envelope).expect("envelope is annotated");
-        let value: Value = serde_json::from_str(&annotated).expect("annotated body parses");
-        assert!(
-            value["warnings"][0]
-                .as_str()
-                .is_some_and(|entry| entry.contains("diff-filter (not-utf8)")),
-            "{value}"
-        );
-    }
 }

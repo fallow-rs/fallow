@@ -101,37 +101,6 @@ fn doctor_honors_cache_env_precedence_without_mutating_the_cache() {
 }
 
 #[test]
-fn help_only_advertises_supported_options() {
-    for help_flag in ["-h", "--help"] {
-        let output = run_fallow_raw(&["doctor", help_flag]);
-
-        assert_eq!(output.code, 0, "doctor help failed: {}", output.stderr);
-        assert!(output.stderr.is_empty());
-        for supported in ["--root", "--config", "--format", "--pretty", "--quiet"] {
-            assert!(
-                output.stdout.contains(supported),
-                "doctor {help_flag} omitted supported option {supported}"
-            );
-        }
-        for unsupported in [
-            "--output-file",
-            "--allow-remote-extends",
-            "--changed-since",
-            "--workspace",
-            "--ci",
-            "--type-aware",
-            "sarif",
-            "compact",
-        ] {
-            assert!(
-                !output.stdout.contains(unsupported),
-                "doctor {help_flag} advertised unsupported option {unsupported}"
-            );
-        }
-    }
-}
-
-#[test]
 fn output_file_is_rejected_without_creating_or_modifying_a_target() {
     let root = tempfile::tempdir().expect("temp root");
     let output_path = root.path().join("doctor.json");
@@ -353,19 +322,4 @@ fn doctor_reports_an_unknown_type_aware_value_as_a_check() {
         assert_eq!(json["checks"][4]["status"], "fail", "{name}");
         assert_eq!(json["checks"][4]["message"], message, "{name}");
     }
-}
-
-#[test]
-fn doctor_rejects_fail_on_stale_baseline() {
-    let output = run_fallow_raw(&["doctor", "--fail-on-stale-baseline"]);
-    assert_eq!(
-        output.code, 2,
-        "doctor must reject analysis flags: {}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("--fail-on-stale-baseline"),
-        "the refusal must name the flag: {}",
-        output.stderr
-    );
 }

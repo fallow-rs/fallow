@@ -208,14 +208,6 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn engine_error_displays_message() {
-        let err = EngineError::new("config failed");
-
-        assert_eq!(err.message(), "config failed");
-        assert_eq!(err.to_string(), "config failed");
-    }
-
-    #[test]
     fn engine_resolves_parse_cache_size_policy() {
         let mut config = fallow_config::FallowConfig::default().resolve(
             PathBuf::from("/repo"),

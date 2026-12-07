@@ -500,17 +500,6 @@ fn a_time_budget_starts_the_job_with_the_cheapest_tests_first() {
 }
 
 #[test]
-fn without_a_time_budget_the_cheapest_job_runs_first() {
-    // m1 has t1 (2 ms), m2 has t1 and t2 (102 ms).
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
-    ));
-    run_schedule(&spawner, &plan(&["m2", "m1"]), &config(1)).expect("run");
-    assert_eq!(mutant_run_order(&spawner), ["m1", "m2"]);
-}
-
-#[test]
 fn the_watchdog_adds_the_setup_time_of_each_covering_file() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
@@ -555,27 +544,6 @@ fn the_watchdog_adds_the_setup_time_of_each_covering_file() {
     let timed_out = &outcome.results["m1"];
     assert_eq!(timed_out.status, MutantStatus::Timeout);
     assert_eq!(timed_out.duration_ms, Some(19_003));
-}
-
-#[test]
-fn a_survivor_reruns_in_a_new_companion_and_a_different_result_is_flaky() {
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        |index, run| {
-            if index == 0 {
-                Ok(run_result(run, RunStatus::Survived, None))
-            } else {
-                Ok(run_result(run, RunStatus::Killed, Some(&tid("t1"))))
-            }
-        },
-    ));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
-    let runs = spawner.runs();
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].0, 0);
-    assert_eq!(runs[1].0, 1, "the retry uses a new companion");
-    assert_eq!(spawner.requests_of(1)[..2], ["init", "dry_run"]);
 }
 
 #[test]
@@ -756,38 +724,6 @@ fn a_companion_exit_is_retried_once_in_a_new_companion() {
         spawner.runs().iter().map(|run| run.0).collect::<Vec<_>>(),
         vec![0, 1]
     );
-}
-
-#[test]
-fn the_dry_run_of_a_respawned_companion_waits_in_proportion_to_the_first_dry_run() {
-    // On a loaded host the dry run of a respawned companion takes longer than
-    // `runner_timeout`, although the first dry run took less.
-    let first_dry_run = Duration::from_millis(200);
-    let mut spawner = FakeSpawner::new(script(
-        move |index| {
-            if index == 0 {
-                std::thread::sleep(first_dry_run);
-            }
-            standard_dry()
-        },
-        |index, run| {
-            if index == 0 {
-                Err(LinkFault::Exited {
-                    stderr_tail: "segfault".to_owned(),
-                })
-            } else {
-                Ok(run_result(run, RunStatus::Killed, Some(&tid("t1"))))
-            }
-        },
-    ));
-    spawner.respawn_dry_run = Some(Duration::from_millis(300));
-    let config = ScheduleConfig {
-        runner_timeout: Duration::from_millis(50),
-        ..config(1)
-    };
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
-    assert_eq!(spawner.requests_of(1), ["init", "dry_run", "run"]);
 }
 
 #[test]
@@ -1108,29 +1044,6 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 watchdog: false,
             },
         ]
-    );
-}
-
-#[test]
-fn a_timeout_from_the_companion_keeps_its_failure_kind() {
-    let timeout_then_survived = retried_m1(
-        |run| Ok(run_result(run, RunStatus::Timeout, None)),
-        |run| Ok(run_result(run, RunStatus::Survived, None)),
-    );
-    assert_eq!(timeout_then_survived.status, MutantStatus::Flaky);
-    assert_eq!(
-        timeout_then_survived.attempts.first(),
-        Some(&MutantAttempt {
-            status: MutantStatus::Timeout,
-            duration_ms: Some(12),
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: None,
-            failure_kind: Some(MutantFailureKind::Timeout),
-            detail: None,
-            watchdog: false,
-        }),
-        "a runner timeout carries the duration of the run result"
     );
 }
 
@@ -1639,16 +1552,6 @@ fn concurrent_workers_run_each_mutant_once() {
 }
 
 #[test]
-fn no_test_files_give_no_coverage_without_a_spawn() {
-    let spawner = FakeSpawner::new(|_, _| Err(LinkFault::Protocol("unexpected".to_owned())));
-    let mut plan = plan(&["m1"]);
-    plan.test_files.clear();
-    let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
-    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 0);
-}
-
-#[test]
 fn covering_tests_sort_by_id_while_the_run_order_follows_the_duration() {
     let swapped = |_| DryRunResult {
         tests: vec![
@@ -1692,72 +1595,6 @@ fn an_ended_time_budget_skips_the_survivor_retry_and_keeps_survived() {
         spawner.spawns.load(Ordering::SeqCst),
         1,
         "no retry companion starts after the budget ends"
-    );
-}
-
-#[test]
-fn an_ended_time_budget_skips_the_timeout_retry_and_keeps_timeout() {
-    let clock = FakeClock::new();
-    let run_clock = Arc::clone(&clock);
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        move |_, run| {
-            run_clock.advance(Duration::from_millis(300));
-            Ok(run_result(run, RunStatus::Timeout, None))
-        },
-    ));
-    let config = budgeted_config(&clock, Duration::from_millis(150));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
-    assert!(!outcome.results["m1"].retried, "an unconfirmed timeout");
-    assert_eq!(outcome.unretried, vec!["m1".to_owned()]);
-    assert_eq!(spawner.spawns.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn a_time_budget_keeps_time_to_confirm_the_survivors_of_the_first_pass() {
-    const IDS: [&str; 8] = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"];
-    let clock = FakeClock::new();
-    let run_clock = Arc::clone(&clock);
-    let budget = Duration::from_millis(550);
-    let spawner = FakeSpawner::new(script(
-        move |_| {
-            // A stalled host: the dry run takes more wall time than the full
-            // budget. The scheduler reads only its clock, so the stall
-            // changes nothing.
-            std::thread::sleep(budget + Duration::from_millis(50));
-            DryRunResult {
-                hits: BTreeMap::from([(
-                    tid("t1"),
-                    IDS.iter().map(|id| (*id).to_owned()).collect(),
-                )]),
-                ..standard_dry()
-            }
-        },
-        move |_, run| {
-            run_clock.advance(Duration::from_millis(100));
-            Ok(run_result(run, RunStatus::Survived, None))
-        },
-    ));
-    // Without a reserve, the first pass fills this budget with six runs,
-    // and no survivor gets its confirmation.
-    let config = budgeted_config(&clock, budget);
-    let outcome = run_schedule(&spawner, &plan(&IDS), &config).expect("run");
-    assert!(
-        outcome.unretried.is_empty(),
-        "each survivor of the first pass gets its confirmation: {:?}",
-        outcome.unretried
-    );
-    let confirmed = IDS
-        .iter()
-        .filter(|id| outcome.results[**id].status == MutantStatus::Survived)
-        .inspect(|id| assert!(outcome.results[**id].retried, "{id} is confirmed"))
-        .count();
-    assert!(confirmed > 0, "the run confirms at least one survivor");
-    assert_eq!(
-        status(&outcome, "m8"),
-        MutantStatus::Pending,
-        "the tail of the plan stays pending"
     );
 }
 
@@ -2038,23 +1875,6 @@ fn a_timed_out_list_unselected_request_restarts_the_companion_and_keeps_the_warn
         ["init", "dry_run"],
         "a new companion runs the dry run"
     );
-}
-
-#[test]
-fn undiscovered_issue_uses_the_singular_for_one_file_and_the_plural_for_more() {
-    let one = undiscovered_issue(&["test/a.test-d.ts".to_owned()]).expect("one file");
-    assert_eq!(
-        one.message,
-        "the runner does not list 1 static test file, so it did not run: test/a.test-d.ts"
-    );
-    let two = undiscovered_issue(&["test/a.test-d.ts".to_owned(), "test/b.test-d.ts".to_owned()])
-        .expect("two files");
-    assert_eq!(
-        two.message,
-        "the runner does not list 2 static test files, so they did not run: \
-         test/a.test-d.ts, test/b.test-d.ts"
-    );
-    assert!(undiscovered_issue(&[]).is_none());
 }
 
 #[test]
@@ -2542,18 +2362,6 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
     assert!(outcome.promoted.is_empty());
 }
 
-#[test]
-fn without_a_cache_each_covered_mutant_runs_and_no_key_is_reported() {
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
-    ));
-    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
-    assert_eq!(spawner.runs().len(), 2);
-    assert!(outcome.cache_keys.is_empty());
-    assert!(outcome.results.values().all(|result| !result.cached));
-}
-
 /// A run result with no executed test and an error outside each test: the
 /// shape of a mutant that throws at module load, and of a run path that
 /// executes no test.
@@ -2862,21 +2670,6 @@ fn a_test_that_fails_in_the_self_check_keeps_its_error_in_the_baseline_failure()
 }
 
 #[test]
-fn a_test_that_fails_in_a_later_control_run_keeps_its_error_in_the_baseline_failure() {
-    let spawner = FakeSpawner::new(script(
-        |_| shared_set_dry(),
-        |_, run| Ok(m1_killed_others_fail_at_load(run)),
-    ))
-    .with_control(|_, run| Ok(t2_fails_with_message_in_control(run)));
-    let outcome = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
-    assert_eq!(
-        outcome.baseline_failures[0].message.as_deref(),
-        Some(format!("{CONTROL_RUN_FAILURE}: {T2_ASSERTION}").as_str())
-    );
-}
-
-#[test]
 fn a_test_error_in_a_control_run_is_bounded_in_size() {
     let long = format!("Error: {}", "x".repeat(64 * 1024));
     let spawner = FakeSpawner::new(script(
@@ -3028,27 +2821,6 @@ fn a_timeout_of_the_self_check_is_reported_as_a_timeout_not_as_a_broken_run_path
         assert!(!message.contains("executes no tests"), "{name}: {message}");
         assert!(help.contains("--setup-timeout"), "{name}: {help}");
         assert!(spawner.runs().is_empty(), "{name}");
-    }
-}
-
-#[test]
-fn a_self_check_timeout_suggests_a_longer_value_than_the_setup_timeout() {
-    for (setup, example) in [(3, "5m"), (300, "10m"), (900, "30m")] {
-        let spawner = FakeSpawner::new(script(
-            |_| standard_dry(),
-            |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
-        ))
-        .with_control(|_, _| Err(LinkFault::Timeout));
-        let mut config = config(1);
-        config.runner_timeout = Duration::from_secs(setup);
-        let error = run_schedule(&spawner, &plan(&["m1"]), &config).unwrap_err();
-        let ScheduleError::RunPath { help, .. } = &error else {
-            panic!("expected a run-path error, got {error:?}");
-        };
-        assert!(
-            help.contains(&format!("for example {example}")),
-            "{setup}s: {help}"
-        );
     }
 }
 

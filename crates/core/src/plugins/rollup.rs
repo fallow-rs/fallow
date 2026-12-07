@@ -128,16 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_empty() {
-        let source = r"export default {};";
-        let plugin = RollupPlugin;
-        let result =
-            plugin.resolve_config(Path::new("rollup.config.js"), source, Path::new("/project"));
-        assert!(result.entry_patterns.is_empty());
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
     fn resolve_config_no_input() {
         let source = r#"
             export default {

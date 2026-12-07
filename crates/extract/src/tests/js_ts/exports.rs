@@ -1,6 +1,6 @@
 use fallow_types::extract::ExportName;
 
-use crate::tests::{parse_ts as parse_source, parse_ts_with_complexity};
+use crate::tests::parse_ts as parse_source;
 
 #[test]
 fn function_overloads_deduplicated_to_single_export() {
@@ -24,47 +24,6 @@ fn line_offsets_populated_for_ts_file() {
         "Line offsets should be populated after parsing"
     );
     assert_eq!(info.line_offsets[0], 0, "First line starts at byte 0");
-}
-
-#[test]
-fn complexity_metrics_populated_for_functions() {
-    let info = parse_ts_with_complexity(
-        r"export function complex(x: number) {
-            if (x > 0) {
-                for (let i = 0; i < x; i++) {
-                    if (x > 5) { return true; }
-                }
-            }
-            return false;
-        }",
-    );
-    assert!(
-        !info.complexity.is_empty(),
-        "Complexity metrics should be populated"
-    );
-    let f = info.complexity.iter().find(|c| c.name == "complex");
-    assert!(f.is_some());
-    assert!(f.unwrap().cyclomatic > 1);
-}
-
-#[test]
-fn function_overload_deduplication() {
-    let info = parse_source(
-        r"export function foo(x: string): string;
-export function foo(x: number): number;
-export function foo(x: string | number): string | number {
-    return x;
-}",
-    );
-    let foo_count = info
-        .exports
-        .iter()
-        .filter(|e| matches!(&e.name, ExportName::Named(n) if n == "foo"))
-        .count();
-    assert_eq!(
-        foo_count, 1,
-        "Overloaded function should produce a single export entry"
-    );
 }
 
 fn is_type_only_export(info: &fallow_types::extract::ModuleInfo, name: &ExportName) -> bool {

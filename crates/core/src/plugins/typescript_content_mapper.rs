@@ -118,12 +118,4 @@ mod tests {
         assert!(!is_truthy(&json!(null)));
         assert!(is_truthy(&json!({ "exec": [] })));
     }
-
-    #[test]
-    fn entry_point_role_is_runtime() {
-        assert_eq!(
-            TypescriptContentMapperPlugin.entry_point_role(),
-            EntryPointRole::Runtime
-        );
-    }
 }

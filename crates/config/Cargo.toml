@@ -50,7 +50,6 @@ permutation-hook = []
 testing = []
 
 [dev-dependencies]
-proptest = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [lints]

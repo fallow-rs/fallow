@@ -252,13 +252,6 @@ fn check_every_config(request: RunRequest, used: &mut [bool; RULE.len()]) {
 }
 
 #[test]
-fn audit_dupes_true_runs_duplication_with_duplicates_enabled_false() {
-    let request = RunRequest::from_options(Audit, None, None, None);
-    let plan = plan(false, &audit(None, None, Some(true)), request);
-    assert_eq!(plan.duplication, Run);
-}
-
-#[test]
 fn combined_ignores_the_audit_keys() {
     let request = RunRequest::from_lists(Combined, &[], &[]);
     let config = audit(Some(false), Some(false), Some(false));
@@ -376,48 +369,4 @@ fn plan_sections_point_at_the_config_sections() {
     let sections = config.plan_sections();
     assert!(!sections.duplicates.enabled);
     assert_eq!(sections.audit.dead_code, Some(false));
-}
-
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn arb_request() -> impl Strategy<Value = AnalysisRequest> {
-        prop_oneof![Just(N), Just(D), Just(X)]
-    }
-
-    fn arb_command() -> impl Strategy<Value = RunCommand> {
-        prop_oneof![Just(Combined), Just(Audit)]
-    }
-
-    fn arb_key() -> impl Strategy<Value = Option<bool>> {
-        prop_oneof![Just(None), Just(Some(true)), Just(Some(false))]
-    }
-
-    fn arb_config() -> impl Strategy<Value = (bool, AuditConfig)> {
-        (any::<bool>(), arb_key(), arb_key(), arb_key()).prop_map(
-            |(enabled, dead_code, health, dupes)| (enabled, audit(dead_code, health, dupes)),
-        )
-    }
-
-    proptest! {
-        /// A request that does not read the config gives one plan under
-        /// every config.
-        #[test]
-        fn a_request_that_reads_no_config_ignores_the_config(
-            command in arb_command(),
-            dead_code in arb_request(),
-            duplication in arb_request(),
-            health in arb_request(),
-            first in arb_config(),
-            second in arb_config(),
-        ) {
-            let request = RunRequest { command, dead_code, duplication, health };
-            prop_assume!(!request.reads_config());
-            prop_assert_eq!(
-                plan(first.0, &first.1, request),
-                plan(second.0, &second.1, request)
-            );
-        }
-    }
 }

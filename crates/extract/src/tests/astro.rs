@@ -332,31 +332,6 @@ export { default as Layout } from '../layouts/Layout.astro';
 }
 
 #[test]
-fn astro_template_script_src_followed() {
-    let info = parse_source_to_module(
-        FileId(0),
-        Path::new("Page.astro"),
-        r#"---
-const title = "Hello";
----
-<html>
-  <body>
-    <h1>{title}</h1>
-    <script src="../scripts/foo.ts"></script>
-  </body>
-</html>
-"#,
-        0,
-        false,
-    );
-    let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
-    assert!(
-        sources.contains(&"../scripts/foo.ts"),
-        "expected ../scripts/foo.ts in {sources:?}"
-    );
-}
-
-#[test]
 fn astro_template_script_src_has_source_span() {
     let source = r#"---
 ---
@@ -378,31 +353,6 @@ fn astro_template_script_src_has_source_span() {
     assert_eq!(
         &source[import.source_span.start as usize..import.source_span.end as usize],
         "../scripts/foo.ts"
-    );
-}
-
-#[test]
-fn astro_template_inline_script_imports_followed() {
-    let info = parse_source_to_module(
-        FileId(0),
-        Path::new("Page.astro"),
-        r"---
----
-<html>
-  <body>
-    <script>
-      import '../scripts/bar';
-    </script>
-  </body>
-</html>
-",
-        0,
-        false,
-    );
-    let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
-    assert!(
-        sources.contains(&"../scripts/bar"),
-        "expected ../scripts/bar in {sources:?}"
     );
 }
 

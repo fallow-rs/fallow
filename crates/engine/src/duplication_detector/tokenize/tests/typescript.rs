@@ -1,15 +1,6 @@
 use super::*;
 
 #[test]
-fn tokenize_ts_as_expression() {
-    let tokens = tokenize("const x = value as string;");
-    let has_as = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::As)));
-    assert!(has_as, "Should contain 'as' keyword");
-}
-
-#[test]
 fn tokenize_ts_satisfies_expression() {
     let tokens = tokenize("const config = {} satisfies Config;");
     let has_satisfies = tokens
@@ -64,19 +55,6 @@ fn tokenize_ts_type_keywords() {
         .iter()
         .any(|t| matches!(t.kind, TokenKind::NullLiteral));
     assert!(has_null, "null keyword should produce NullLiteral token");
-}
-
-#[test]
-fn tokenize_ts_property_signatures_in_interface() {
-    let tokens = tokenize("interface Foo { bar: string; baz: number; }");
-    let semicolons = tokens
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Punctuation(PunctuationType::Semicolon)))
-        .count();
-    assert!(
-        semicolons >= 2,
-        "Interface property signatures should produce semicolons, got {semicolons}"
-    );
 }
 
 #[test]

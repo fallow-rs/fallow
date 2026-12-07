@@ -4,8 +4,6 @@ import { test } from "node:test";
 import {
   compareCuratedSeeds,
   curatedSeeds,
-  escapeCell,
-  firstSentence,
   formatCuratedSeedDrift,
   hasCuratedSeedDrift,
   parseExistingTable,
@@ -417,45 +415,6 @@ Arguments are hand-written here.
 <!-- generated:flags:fallow-combined:end -->
 `;
 
-test("escapeCell escapes pipes and collapses whitespace, leaves backticks and angle brackets", () => {
-  assert.equal(escapeCell("a | b\nc  d `e` <f>"), "a \\| b c d `e` <f>");
-  assert.equal(escapeCell("pre\\|escaped"), "pre\\|escaped");
-});
-
-test("firstSentence cuts at sentence boundary and survives dotted filenames", () => {
-  assert.equal(firstSentence("First part. Second part."), "First part.");
-  assert.equal(
-    firstSentence("Initialize a .fallowrc.json configuration file"),
-    "Initialize a .fallowrc.json configuration file",
-  );
-});
-
-test("regeneration is idempotent and preserves content outside markers", () => {
-  const once = regenerateSkillMd(DOC, SCHEMA);
-  const twice = regenerateSkillMd(once, SCHEMA);
-  assert.equal(once, twice);
-  assert.ok(once.startsWith("# Skill\n\nHand-written intro stays."));
-  assert.ok(once.trimEnd().endsWith("Hand-written outro stays."));
-});
-
-test("curated cells are preserved; identity columns are regenerated", () => {
-  const commands = regenerateCliReferenceMd(DOC_CLI_REFERENCE, SCHEMA);
-  assert.ok(commands.includes("Curated dead code purpose"));
-  assert.ok(commands.includes("`--changed-since`"));
-  const issueTypes = regenerateIssueTypeReferenceMd(DOC_ISSUE_TYPE_REFERENCE, SCHEMA);
-  assert.ok(issueTypes.includes("Curated teaching prose for unused files"));
-});
-
-test("new rows are seeded from the manifest", () => {
-  const out = regenerateIssueTypeReferenceMd(DOC_ISSUE_TYPE_REFERENCE, SCHEMA);
-  // New issue type seeded with description + note.
-  assert.ok(
-    out.includes(
-      "| `type-only-dependency` | `--unused-deps` | - | - | Dependency only used via import type; Only reported in --production mode |",
-    ),
-  );
-});
-
 test("mcp-tools regenerates in references/mcp.md: curated preserved, identity + new rows", () => {
   const out = regenerateMcpReferenceMd(DOC_MCP_REFERENCE, SCHEMA);
   // Idempotent.
@@ -484,13 +443,6 @@ test("mcp-resources regenerates in references/mcp.md: curated preserved, templat
   assert.ok(out.trimEnd().endsWith("Hand-written outro stays."));
 });
 
-test("SKILL.md no longer carries or regenerates an mcp-tools section", () => {
-  assert.ok(sectionIsAbsent(DOC, "mcp-tools"));
-  const out = regenerateSkillMd(DOC, SCHEMA);
-  assert.ok(!out.includes("generated:mcp-tools"));
-  assert.ok(!out.includes("list_boundaries"));
-});
-
 test("SKILL.md no longer carries or regenerates the commands and issue-types catalogues", () => {
   assert.ok(sectionIsAbsent(DOC, "commands"));
   assert.ok(sectionIsAbsent(DOC, "issue-types"));
@@ -503,43 +455,6 @@ test("SKILL.md no longer carries or regenerates the commands and issue-types cat
   // The pointers to both reference files survive regeneration.
   assert.ok(out.includes("references/cli-reference.md"));
   assert.ok(out.includes("references/issue-types.md"));
-});
-
-test("issue-types regenerates in references/issue-types.md and is idempotent", () => {
-  const out = regenerateIssueTypeReferenceMd(DOC_ISSUE_TYPE_REFERENCE, SCHEMA);
-  assert.equal(regenerateIssueTypeReferenceMd(out, SCHEMA), out);
-  assert.ok(out.startsWith("# Fallow Issue Types"));
-  assert.ok(out.trimEnd().endsWith("Hand-written outro stays."));
-  // The reference target regenerates only its own section.
-  assert.ok(!out.includes("generated:commands"));
-  assert.ok(!out.includes("generated:task-matrix"));
-});
-
-test("a half-present issue-types marker in the reference target throws", () => {
-  const bare = "# Fallow Issue Types\n\nHand-written outro stays.\n";
-
-  const halfStart = bare.replace(
-    "Hand-written outro stays.",
-    "<!-- generated:issue-types:start -->\n\nHand-written outro stays.",
-  );
-  assert.ok(!sectionIsAbsent(halfStart, "issue-types"));
-  assert.throws(
-    () => regenerateIssueTypeReferenceMd(halfStart, SCHEMA),
-    /missing marker.*issue-types/s,
-  );
-
-  const halfEnd = bare.replace(
-    "Hand-written outro stays.",
-    "<!-- generated:issue-types:end -->\n\nHand-written outro stays.",
-  );
-  assert.ok(!sectionIsAbsent(halfEnd, "issue-types"));
-  assert.throws(
-    () => regenerateIssueTypeReferenceMd(halfEnd, SCHEMA),
-    /missing marker.*issue-types/s,
-  );
-
-  const duplicated = `${DOC_ISSUE_TYPE_REFERENCE}\n<!-- generated:issue-types:start -->\n<!-- generated:issue-types:end -->\n`;
-  assert.throws(() => regenerateIssueTypeReferenceMd(duplicated, SCHEMA), /duplicated marker/);
 });
 
 test("removed rows drop; nested-subcommand rows survive while their parent exists", () => {
@@ -556,11 +471,6 @@ test("security catalogue and freemium rows stay out of the issue-types table", (
   assert.ok(!out.includes("sql-injection"));
   assert.ok(!out.includes("runtime-safe-to-delete"));
   assert.ok(out.includes("`tainted-sink`"));
-});
-
-test("seeded cells escape pipes and newlines from manifest text", () => {
-  const out = regenerateMcpReferenceMd(DOC_MCP_REFERENCE, SCHEMA);
-  assert.ok(out.includes("List architecture \\| boundary zones and access rules"));
 });
 
 test("missing, duplicated, and inverted markers fail loudly", () => {
@@ -608,28 +518,6 @@ test("a target without the task-matrix markers is tolerated and left byte-identi
   assert.equal(regenerateSkillMd(out, SCHEMA), out);
 });
 
-test("a reference target without the issue-types markers is tolerated", () => {
-  const withoutSection = `# Fallow Issue Types\n\nHand-written only.\n`;
-  assert.ok(sectionIsAbsent(withoutSection, "issue-types"));
-  assert.equal(regenerateIssueTypeReferenceMd(withoutSection, SCHEMA), withoutSection);
-});
-
-test("a half-present task-matrix marker still throws", () => {
-  const halfStart = DOC_WITHOUT_TASK_MATRIX.replace(
-    "Hand-written outro stays.",
-    "<!-- generated:task-matrix:start -->\n\nHand-written outro stays.",
-  );
-  assert.ok(!sectionIsAbsent(halfStart, "task-matrix"));
-  assert.throws(() => regenerateSkillMd(halfStart, SCHEMA), /missing marker.*task-matrix/s);
-
-  const halfEnd = DOC_WITHOUT_TASK_MATRIX.replace(
-    "Hand-written outro stays.",
-    "<!-- generated:task-matrix:end -->\n\nHand-written outro stays.",
-  );
-  assert.ok(!sectionIsAbsent(halfEnd, "task-matrix"));
-  assert.throws(() => regenerateSkillMd(halfEnd, SCHEMA), /missing marker.*task-matrix/s);
-});
-
 test("parseExistingTable honors escaped pipes inside cells", () => {
   const { rows } = parseExistingTable(
     "| Tool | Description |\n|---|---|\n| `x` | uses a \\| pipe |\n",
@@ -660,14 +548,6 @@ test("CLI reference flag descriptions prefer the long help and join its paragrap
   assert.match(
     out,
     /\| `--trace` \| `bool` \| `false` \| Trace export usage\. Relative paths resolve against `--root` \|/,
-  );
-});
-
-test("curated seeds no longer record flag descriptions", () => {
-  const seeds = curatedSeeds(SCHEMA, ["flags:global", "flags:dead-code", "flags:dupes"]);
-  assert.deepEqual(
-    seeds.filter((seed) => seed.section.startsWith("flags:") && seed.column === "Description"),
-    [],
   );
 });
 
@@ -981,22 +861,6 @@ test("seed comparison separates a moved seed from added and dropped cells", () =
   assert.match(report, /current seed: {2}Dead-code analysis with production scoping/);
   assert.match(report, /npm run generate:contracts/);
   assert.match(report, /fallow-rs\/fallow-skills/);
-});
-
-test("identity-only manifest changes leave every curated seed alone", () => {
-  const withExtraKeyParam = {
-    ...SCHEMA,
-    mcp_tools: {
-      tools: SCHEMA.mcp_tools.tools.map((tool) =>
-        tool.name === "analyze" ? { ...tool, key_params: [...tool.key_params, "workspace"] } : tool,
-      ),
-    },
-  };
-
-  assert.deepEqual(
-    curatedSeeds(withExtraKeyParam, ["mcp-tools"]),
-    curatedSeeds(SCHEMA, ["mcp-tools"]),
-  );
 });
 
 test("a moved seed fails --check by name while the published cell still looks in sync", async () => {

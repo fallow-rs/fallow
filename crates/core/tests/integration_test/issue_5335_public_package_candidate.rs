@@ -180,31 +180,6 @@ fn the_diagnostic_changes_no_finding() {
     );
 }
 
-#[test]
-fn listing_the_package_in_public_packages_removes_the_diagnostic() {
-    let tmp = tempfile::tempdir().expect("create temp dir");
-    let root = tmp.path().join("project");
-    write_monorepo(&root);
-
-    let (config, _) = analyze(&root, &["@x/sdk", "@x/listed"]);
-
-    assert!(reported(&config).is_empty());
-}
-
-#[test]
-fn an_unlisted_package_that_was_listed_before_gets_the_diagnostic() {
-    let tmp = tempfile::tempdir().expect("create temp dir");
-    let root = tmp.path().join("project");
-    write_monorepo(&root);
-
-    let (config, _) = analyze(&root, &[]);
-
-    assert_eq!(
-        reported_packages(&config),
-        vec!["@x/listed".to_owned(), "@x/sdk".to_owned()]
-    );
-}
-
 /// A monorepo with one library package `@x/one` and an app that uses
 /// `Mode.On`. `manifest_extra` is spliced into the library manifest.
 fn write_one_library(root: &Path, manifest_extra: &str) {

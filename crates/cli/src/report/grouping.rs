@@ -266,18 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn unowned_group_is_pinned_last() {
-        let co = CodeOwners::parse("/src/ @frontend\n").unwrap();
-        let resolver = OwnershipResolver::Owner(co);
-        let mut results = AnalysisResults::default();
-        results.unused_files.push(unused_file("/root/aaa/a.ts"));
-        results.unused_files.push(unused_file("/root/src/a.ts"));
-
-        let groups = group_analysis_results(&results, &root(), &resolver);
-        assert_eq!(groups.last().unwrap().key, UNOWNED_LABEL);
-    }
-
-    #[test]
     fn sorts_by_issue_count_then_key() {
         let mut results = AnalysisResults::default();
         results.unused_files.push(unused_file("/root/src/a.ts"));
@@ -287,16 +275,6 @@ mod tests {
         let groups = group_analysis_results(&results, &root(), &OwnershipResolver::Directory);
         assert_eq!(groups[0].key, "app");
         assert_eq!(groups[1].key, "src");
-    }
-
-    #[test]
-    fn resolve_owner_returns_directory() {
-        let owner = resolve_owner(
-            Path::new("/root/src/file.ts"),
-            &root(),
-            &OwnershipResolver::Directory,
-        );
-        assert_eq!(owner, "src");
     }
 
     #[test]

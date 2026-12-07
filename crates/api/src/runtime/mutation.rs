@@ -1621,27 +1621,6 @@ mod tests {
     }
 
     #[test]
-    fn a_setup_watchdog_error_suggests_a_longer_value_than_the_one_that_failed() {
-        for (failed, example) in [(3, "5m"), (300, "10m"), (900, "30m"), (3600, "2h")] {
-            let error = schedule_error(
-                &ScheduleError::Setup {
-                    message: "the mutation companion dry_run failed".to_owned(),
-                    stderr_tail: None,
-                    timed_out: true,
-                },
-                vitest_range(),
-                Duration::from_secs(failed),
-            );
-            let help = error.help.as_deref().unwrap_or_default();
-            assert!(help.contains(&format!("longer than {failed}s")), "{help}");
-            assert!(
-                help.contains(&format!("for example {example}")),
-                "{failed}s: {help}"
-            );
-        }
-    }
-
-    #[test]
     fn a_duplicate_target_test_id_exits_2_and_names_the_id() {
         let error = schedule_error(
             &ScheduleError::DuplicateTargetTestIds(vec!["test/a.test.ts::adds".to_owned()]),

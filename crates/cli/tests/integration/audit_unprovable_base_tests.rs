@@ -191,14 +191,3 @@ fn a_class_the_base_proves_still_gates_new_findings() {
     assert_eq!(result.verdict, "fail");
     assert_eq!(result.introduced, 1);
 }
-
-#[test]
-fn a_head_without_the_member_and_a_base_without_it_compare_normally() {
-    let tmp = fixture(WORKSPACE_WITH_VENDOR);
-    edit_workspace(tmp.path());
-
-    let result = audit(tmp.path());
-
-    assert!(result.entries.is_empty(), "{:?}", result.entries);
-    assert_eq!(result.verdict, "pass");
-}

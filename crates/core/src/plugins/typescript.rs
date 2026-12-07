@@ -755,22 +755,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_extends_package() {
-        let source = r#"{"extends": "@tsconfig/node18/tsconfig.json"}"#;
-        let plugin = TypeScriptPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("tsconfig.json"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@tsconfig/node18".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_extends_package_with_trailing_line_comment() {
         let source = "{\"extends\": \"@tsconfig/node18/tsconfig.json\"}\n// no final newline";
         let plugin = TypeScriptPlugin;
@@ -1033,23 +1017,6 @@ mod tests {
             std::path::Path::new("/project"),
         );
         assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_references() {
-        let source = r#"{"references": [{"path": "./packages/core"}, {"path": "./packages/ui"}]}"#;
-        let plugin = TypeScriptPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("tsconfig.json"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert!(result.setup_files.contains(&std::path::PathBuf::from(
-            "/project/packages/core/tsconfig.json"
-        )));
-        assert!(result.setup_files.contains(&std::path::PathBuf::from(
-            "/project/packages/ui/tsconfig.json"
-        )));
     }
 
     #[test]

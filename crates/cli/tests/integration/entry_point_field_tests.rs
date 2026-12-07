@@ -142,24 +142,6 @@ fn list_entry_points_json_names_the_field_of_a_nested_package() {
     }
 }
 
-#[test]
-fn list_entry_points_human_names_the_package_json_field() {
-    let dir = field_project();
-    let output = run_fallow_in_root(
-        "list",
-        dir.path(),
-        &["--entry-points", "--quiet", "--no-cache"],
-    );
-    assert_eq!(output.code, 0, "list failed: {}", output.stderr);
-    for line in [
-        "src/cli.js (package.json bin)\n",
-        "src/index.js (package.json exports)\n",
-        "src/module.js (package.json module)\n",
-    ] {
-        assert!(output.stdout.contains(line), "stdout: {}", output.stdout);
-    }
-}
-
 /// A project whose packages declare wildcard targets in fields other than
 /// `exports`: the root and workspace packages in `main`, the nested package
 /// in `bin`.

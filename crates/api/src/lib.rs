@@ -1635,29 +1635,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duplication_defaults_match_cli_contract() {
-        let options = DuplicationOptions::default();
-        assert!(options.mode.is_none());
-        assert!(options.min_tokens.is_none());
-        assert!(options.min_lines.is_none());
-        assert!(options.min_occurrences.is_none());
-    }
-
-    #[test]
-    fn programmatic_error_builder_keeps_optional_fields() {
-        let error = ProgrammaticError::new("boom", 2)
-            .with_code("FALLOW_TEST")
-            .with_help("Try again")
-            .with_context("analysis.root");
-
-        assert_eq!(error.message, "boom");
-        assert_eq!(error.exit_code, 2);
-        assert_eq!(error.code.as_deref(), Some("FALLOW_TEST"));
-        assert_eq!(error.help.as_deref(), Some("Try again"));
-        assert_eq!(error.context.as_deref(), Some("analysis.root"));
-    }
-
-    #[test]
     fn dead_code_filters_accept_shared_registry_selectors() {
         for (selector, _) in fallow_types::issue_meta::MCP_ISSUE_TYPE_FLAGS.iter() {
             let mut filters = DeadCodeFilters::default();

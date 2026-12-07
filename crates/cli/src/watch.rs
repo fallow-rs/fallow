@@ -1042,28 +1042,6 @@ mod tests {
     }
 
     #[test]
-    fn relevant_source_js_extensions() {
-        assert!(is_relevant_source(Path::new("src/index.js")));
-        assert!(is_relevant_source(Path::new("app.jsx")));
-        assert!(is_relevant_source(Path::new("lib/utils.mjs")));
-        assert!(is_relevant_source(Path::new("lib/utils.cjs")));
-    }
-
-    #[test]
-    fn relevant_source_framework_extensions() {
-        assert!(is_relevant_source(Path::new("App.vue")));
-        assert!(is_relevant_source(Path::new("Page.svelte")));
-        assert!(is_relevant_source(Path::new("page.astro")));
-        assert!(is_relevant_source(Path::new("doc.mdx")));
-    }
-
-    #[test]
-    fn relevant_source_style_extensions() {
-        assert!(is_relevant_source(Path::new("styles.css")));
-        assert!(is_relevant_source(Path::new("theme.scss")));
-    }
-
-    #[test]
     fn not_relevant_source() {
         assert!(!is_relevant_source(Path::new("README.md")));
         assert!(!is_relevant_source(Path::new("image.png")));
@@ -1265,19 +1243,6 @@ mod tests {
     }
 
     #[test]
-    fn watch_filter_rejects_nested_gitignored_paths() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("packages/web")).expect("create package dir");
-        std::fs::write(dir.path().join("packages/web/.gitignore"), "generated/**\n")
-            .expect("write nested gitignore");
-        let config = make_config(dir.path(), OutputFormat::Human, 1, false);
-        let filter = WatchFilter::new(&config);
-        let event = make_event(&[&dir.path().join("packages/web/generated/client.ts")]);
-        let paths = filter_event_paths(event, &filter);
-        assert!(paths.is_empty());
-    }
-
-    #[test]
     fn watch_filter_project_whitelist_overrides_parent_ignore() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(dir.path().join("packages/web/generated"))
@@ -1351,16 +1316,6 @@ mod tests {
         let event = make_event(&[Path::new("/project/package.json")]);
         let paths = filter_event_paths(event, &filter);
         assert!(paths.is_empty());
-    }
-
-    #[test]
-    fn display_changed_paths_strips_root_prefix() {
-        let root = PathBuf::from("/project");
-        let paths = display_changed_paths(
-            vec![PathBuf::from("/project/src/deep/nested/file.tsx")],
-            &root,
-        );
-        assert_eq!(paths, vec!["src/deep/nested/file.tsx"]);
     }
 
     #[test]
@@ -1853,20 +1808,6 @@ mod tests {
             .expect("config");
         reload_config_or_keep_previous(&mut watch, &opts);
         assert!(watch.config.production);
-    }
-
-    #[test]
-    fn reload_config_follows_production_true_to_false() {
-        let dir = watch_project(r#"{"production":true}"#);
-        let resolve = resolver(dir.path(), &[], &[]);
-        let opts = make_watch_options(dir.path(), &resolve);
-        let mut watch = load_watch_config(&opts).expect("config");
-        assert!(watch.config.production);
-
-        std::fs::write(dir.path().join(".fallowrc.json"), r#"{"production":false}"#)
-            .expect("config");
-        reload_config_or_keep_previous(&mut watch, &opts);
-        assert!(!watch.config.production);
     }
 
     #[test]

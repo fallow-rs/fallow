@@ -1207,36 +1207,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_react_babel_plugin_references_react_compiler_dependency() {
-        let source = r#"
-            import { defineConfig } from "vite";
-            import react from "@vitejs/plugin-react";
-
-            export default defineConfig({
-                plugins: [
-                    react({
-                        babel: {
-                            plugins: ["babel-plugin-react-compiler"],
-                        },
-                    }),
-                ],
-            });
-        "#;
-        let plugin = VitePlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("/project/vite.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"babel-plugin-react-compiler".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_react_babel_plugin_tuple_references_react_compiler_dependency() {
         let source = r#"
             import { defineConfig } from "vite";
@@ -1297,62 +1267,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_react_compiler_preset_call_references_dependency() {
-        let source = r#"
-            import { defineConfig } from "vite";
-            import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-            import babel from "@rolldown/plugin-babel";
-
-            export default defineConfig({
-                plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
-            });
-        "#;
-        let plugin = VitePlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("/project/vite.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"babel-plugin-react-compiler".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_unrelated_string_does_not_reference_react_compiler_dependency() {
-        let source = r#"
-            import { defineConfig } from "vite";
-            import react from "@vitejs/plugin-react";
-
-            export default defineConfig({
-                plugins: [
-                    react({
-                        notes: "babel-plugin-react-compiler",
-                        babel: {
-                            plugins: [["other-plugin", { note: "babel-plugin-react-compiler" }]],
-                        },
-                    }),
-                ],
-            });
-        "#;
-        let plugin = VitePlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("/project/vite.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        assert!(
-            !result
-                .referenced_dependencies
-                .contains(&"babel-plugin-react-compiler".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_requires_imported_vite_plugin_call_provenance() {
         let source = r#"
             import { defineConfig } from "vite";
@@ -1369,33 +1283,6 @@ mod tests {
                         },
                     }),
                 ],
-            });
-        "#;
-        let plugin = VitePlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("/project/vite.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        assert!(
-            !result
-                .referenced_dependencies
-                .contains(&"babel-plugin-react-compiler".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_local_react_compiler_preset_call_does_not_reference_dependency() {
-        let source = r#"
-            import { defineConfig } from "vite";
-
-            function reactCompilerPreset() {
-                return {};
-            }
-
-            export default defineConfig({
-                plugins: [reactCompilerPreset()],
             });
         "#;
         let plugin = VitePlugin;

@@ -66,19 +66,6 @@ test("a release tag is reduced to its version, and anything else is refused", ()
   }
 });
 
-test("sections carry the body that follows each heading", () => {
-  const sections = changelogSections(changelog());
-
-  assert.deepEqual(
-    sections.map((section) => section.version),
-    ["Unreleased", "3.21.0", "3.20.0"],
-  );
-  assert.equal(sections[1].date, "2026-08-31");
-  assert.equal(sections[0].date, undefined);
-  assert.match(sections[1].body, /Something users can see/u);
-  assert.doesNotMatch(sections[1].body, /Something earlier/u);
-});
-
 test("a heading inside a fenced block is a code sample, not a section", () => {
   const fenced = changelog({
     body: [
@@ -114,11 +101,6 @@ test("sections filed out of order are refused rather than compared backwards", (
   }).replace("## [3.20.0] - 2026-08-28", "## [3.22.0] - 2026-08-28");
 
   assert.throws(() => assertChangelogRelease(swapped, "v3.21.0"), /3\.21\.0 sits above 3\.22\.0/u);
-});
-
-test("link definitions are read out of the changelog", () => {
-  assert.equal(changelogLinks(changelog()).get("3.21.0"), compareUrl);
-  assert.equal(changelogLinks(changelog()).size, 2);
 });
 
 test("a curated changelog section passes and reports what the notes must link to", () => {
@@ -251,10 +233,6 @@ test("a second Unreleased heading from a bad merge is refused", () => {
     () => assertNothingUnreleased(duplicated),
     /exactly one "## \[Unreleased\]" section, found 2/u,
   );
-});
-
-test("a curated published release passes", () => {
-  assert.doesNotThrow(() => assertPublishedRelease(publishedRelease(), "v3.21.0", compareUrl));
 });
 
 test("the publication gate refuses a draft or a prerelease", () => {

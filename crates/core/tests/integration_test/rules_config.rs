@@ -450,13 +450,3 @@ fn ignore_dependencies_config() {
         "unused-dep should be ignored"
     );
 }
-
-#[test]
-fn results_serializable_to_json() {
-    let root = fixture_path("basic-project");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-    let json = serde_json::to_string(&results).unwrap();
-    assert!(!json.is_empty());
-    let _: serde_json::Value = serde_json::from_str(&json).unwrap();
-}

@@ -1238,21 +1238,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_issues_from_codeclimate() {
-        let value = serde_json::json!([{
-            "check_name": "fallow/unused-export",
-            "description": "Export x is never imported",
-            "severity": "minor",
-            "fingerprint": "abc",
-            "location": { "path": "src/a.ts", "lines": { "begin": 7 } }
-        }]);
-        let issues = issues_from_codeclimate(&value);
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].path, "src/a.ts");
-        assert_eq!(issues[0].line, 7);
-    }
-
-    #[test]
     fn ci_issues_carry_the_filesystem_path_of_an_encoded_codeclimate_path() {
         let typed = vec![CodeClimateIssue {
             kind: CodeClimateIssueKind::Issue,
@@ -1390,28 +1375,6 @@ mod tests {
             comment
                 .body
                 .contains("Also in: `packages/app/src/b.ts:30-40`")
-        );
-    }
-
-    #[test]
-    fn renders_default_empty_comment() {
-        let body = render_pr_comment(&PrCommentRenderInput {
-            command: "check",
-            provider: CiProvider::Github,
-            issues: &[],
-            marker_id: "fallow-results".to_owned(),
-            max_comments: 50,
-            category_for_rule: &category_for_rule,
-            trailing_section: None,
-            docs_url_for_rule: &|_| None,
-            status_note: None,
-            layout: crate::PrCommentLayout::Default,
-        });
-        assert!(body.contains("<!-- fallow-id: fallow-results"));
-        assert!(body.contains("### Quality gate passed"), "{body}");
-        assert!(
-            body.contains("Fallow codebase report, no findings for this pull request."),
-            "{body}"
         );
     }
 

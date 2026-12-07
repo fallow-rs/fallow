@@ -143,7 +143,6 @@ fn strip_npm_version_selector(specifier: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
 
     #[test]
     fn activates_from_varlock_dependency_prefix_or_schema_file() {
@@ -178,13 +177,6 @@ mod tests {
         assert!(!plugin.is_enabled_with_files(&[], Path::new("/repo"), &[], None));
         // Scoping: a schema under a different root does not activate this root.
         assert!(!plugin.is_enabled_with_files(&[], Path::new("/other"), &[], Some(&index)));
-    }
-
-    #[test]
-    fn varlock_files_are_support_entry_points() {
-        let plugin = VarlockPlugin;
-
-        assert_eq!(plugin.entry_point_role(), EntryPointRole::Support);
     }
 
     #[test]

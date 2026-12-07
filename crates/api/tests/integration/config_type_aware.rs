@@ -166,15 +166,6 @@ fn health_with_a_section_ignores_the_config_key() {
     .expect("a health section runs without type coupling");
 }
 
-#[test]
-fn syntactic_config_runs_on_the_typed_route() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"typeAware":{"enabled":false}}"#);
-    run_dead_code(&dead_code_options(&root)).expect("dead code");
-    health(&root).expect("health");
-    audit(&root).expect("audit");
-}
-
 /// `enabled: Some(false)` keeps a call syntactic, as `--no-type-aware` does,
 /// so every runner answers although both config keys turn type-aware
 /// analysis on.

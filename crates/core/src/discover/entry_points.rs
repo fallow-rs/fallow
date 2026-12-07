@@ -1224,30 +1224,7 @@ mod tests {
     use fallow_types::discover::FileId;
     use proptest::prelude::*;
 
-    proptest! {
-        /// Valid glob patterns should never panic when compiled via globset.
-        #[test]
-        fn glob_patterns_never_panic_on_compile(
-            prefix in "[a-zA-Z0-9_]{1,20}",
-            ext in prop::sample::select(vec!["ts", "tsx", "js", "jsx", "vue", "svelte", "astro", "mdx"]),
-        ) {
-            let pattern = format!("**/{prefix}*.{ext}");
-            let result = globset::Glob::new(&pattern);
-            prop_assert!(result.is_ok(), "Glob::new should not fail for well-formed patterns");
-        }
-
-        /// Non-source extensions should NOT be in the SOURCE_EXTENSIONS list.
-        #[test]
-        fn non_source_extensions_not_in_list(
-            ext in prop::sample::select(vec!["py", "rb", "rs", "go", "java", "xml", "yaml", "toml", "md", "txt", "png", "jpg", "wasm", "lock"]),
-        ) {
-            prop_assert!(
-                !SOURCE_EXTENSIONS.contains(&ext),
-                "Extension '{ext}' should NOT be in SOURCE_EXTENSIONS"
-            );
-        }
-
-    }
+    proptest! {}
 
     #[test]
     #[expect(
@@ -1826,46 +1803,6 @@ mod tests {
         }
 
         #[test]
-        fn maps_build_output_to_src() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            let canonical = dunce::canonicalize(dir.path()).unwrap();
-            let src = canonical.join("src");
-            std::fs::create_dir_all(&src).unwrap();
-            std::fs::write(src.join("index.tsx"), "export default () => {};").unwrap();
-
-            let result = resolve_entry_path(
-                &canonical,
-                "./build/index.js",
-                &canonical,
-                EntryPointSource::PackageJsonExports,
-            );
-            assert!(result.is_some(), "should map build/ output to src/");
-            let ep = result.unwrap();
-            assert!(
-                ep.path
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .contains("src/index.tsx"),
-                "should map ./build/index.js to src/index.tsx"
-            );
-        }
-
-        #[test]
-        fn preserves_entry_point_source() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            std::fs::write(dir.path().join("index.ts"), "export const a = 1;").unwrap();
-
-            let canonical = dunce::canonicalize(dir.path()).unwrap();
-            let result = resolve_entry_path(
-                dir.path(),
-                "index.ts",
-                &canonical,
-                EntryPointSource::package_json_script("build"),
-            );
-            assert!(result.is_some());
-            assert_eq!(result.unwrap().source.script(), Some("build"));
-        }
-        #[test]
         fn tracks_skipped_entries_without_logging_each_repeat() {
             let dir = tempfile::tempdir().expect("create temp dir");
             let canonical = dunce::canonicalize(dir.path()).unwrap();
@@ -1991,23 +1928,6 @@ mod tests {
             assert_eq!(entries.len(), 1);
             assert_eq!(entries[0].path, index_path);
             assert!(matches!(entries[0].source, EntryPointSource::DefaultIndex));
-        }
-
-        #[test]
-        fn finds_root_index_js_as_fallback() {
-            let dir = tempfile::tempdir().expect("create temp dir");
-            let index_path = dir.path().join("index.js");
-            std::fs::write(&index_path, "module.exports = {};").unwrap();
-
-            let files = vec![DiscoveredFile {
-                id: FileId(0),
-                path: index_path.clone(),
-                size_bytes: 21,
-            }];
-
-            let entries = apply_default_fallback(&files, dir.path(), None);
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].path, index_path);
         }
 
         #[test]

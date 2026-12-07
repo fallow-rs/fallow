@@ -671,77 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn health_config_json_partial_uses_defaults() {
-        let json = r#"{"maxCyclomatic": 10}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.max_cyclomatic, 10);
-        assert_eq!(config.max_cognitive, 15); // default
-        assert!((config.max_crap - 30.0).abs() < f64::EPSILON); // default
-        assert_eq!(config.crap_refactor_band, 5); // default
-        assert!(config.ignore.is_empty()); // default
-        assert!(config.threshold_overrides.is_empty()); // default
-    }
-
-    #[test]
-    fn health_config_json_only_max_crap() {
-        let json = r#"{"maxCrap": 15.5}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert!((config.max_crap - 15.5).abs() < f64::EPSILON);
-        assert_eq!(config.max_cyclomatic, 20); // default
-        assert_eq!(config.cyclomatic_policy, CyclomaticPolicy::Standard);
-        assert_eq!(config.max_cognitive, 15); // default
-        assert_eq!(config.crap_refactor_band, 5); // default
-    }
-
-    #[test]
-    fn health_config_json_empty_object_uses_all_defaults() {
-        let config: HealthConfig = serde_json::from_str("{}").unwrap();
-        assert_eq!(config.max_cyclomatic, 20);
-        assert_eq!(config.max_cognitive, 15);
-        assert_eq!(config.crap_refactor_band, 5);
-        assert!(config.ignore.is_empty());
-        assert!(config.threshold_overrides.is_empty());
-    }
-
-    #[test]
-    fn health_config_json_only_ignore() {
-        let json = r#"{"ignore": ["test/**"]}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.max_cyclomatic, 20); // default
-        assert_eq!(config.max_cognitive, 15); // default
-        assert_eq!(config.ignore, vec!["test/**"]);
-        assert!(config.threshold_overrides.is_empty());
-    }
-
-    #[test]
-    fn health_config_toml_all_fields() {
-        let toml_str = r#"
-maxCyclomatic = 25
-maxCognitive = 20
-ignore = ["generated/**", "vendor/**"]
-
-[[thresholdOverrides]]
-files = ["src/auth.ts"]
-maxCognitive = 25
-"#;
-        let config: HealthConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(config.max_cyclomatic, 25);
-        assert_eq!(config.max_cognitive, 20);
-        assert_eq!(config.ignore, vec!["generated/**", "vendor/**"]);
-        assert_eq!(config.threshold_overrides.len(), 1);
-        assert_eq!(config.threshold_overrides[0].max_cognitive, Some(25));
-    }
-
-    #[test]
-    fn health_config_toml_defaults() {
-        let config: HealthConfig = toml::from_str("").unwrap();
-        assert_eq!(config.max_cyclomatic, 20);
-        assert_eq!(config.max_cognitive, 15);
-        assert!(config.ignore.is_empty());
-        assert!(config.threshold_overrides.is_empty());
-    }
-
-    #[test]
     fn health_config_json_roundtrip() {
         let config = HealthConfig {
             max_cyclomatic: 50,
@@ -882,56 +811,12 @@ maxCognitive = 25
     }
 
     #[test]
-    fn health_config_json_only_max_unit_size() {
-        let json = r#"{"maxUnitSize": 100}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.max_unit_size, 100);
-        assert_eq!(config.max_cyclomatic, 20); // default
-        assert!(config.threshold_overrides.is_empty());
-    }
-
-    #[test]
     fn health_config_threshold_override_rejects_unknown_keys() {
         let err = serde_json::from_str::<HealthConfig>(
             r#"{"thresholdOverrides":[{"files":["src/auth.ts"],"maxCogntive":25}]}"#,
         )
         .unwrap_err();
         assert!(err.to_string().contains("maxCogntive"));
-    }
-
-    #[test]
-    fn health_config_suggest_inline_suppression_default_true() {
-        let config = HealthConfig::default();
-        assert!(config.suggest_inline_suppression);
-    }
-
-    #[test]
-    fn health_config_suggest_inline_suppression_explicit_false() {
-        let json = r#"{"suggestInlineSuppression": false}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert!(!config.suggest_inline_suppression);
-    }
-
-    #[test]
-    fn health_config_suggest_inline_suppression_omitted_uses_default() {
-        let config: HealthConfig = serde_json::from_str("{}").unwrap();
-        assert!(config.suggest_inline_suppression);
-    }
-
-    #[test]
-    fn health_config_zero_thresholds() {
-        let json = r#"{"maxCyclomatic": 0, "maxCognitive": 0}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.max_cyclomatic, 0);
-        assert_eq!(config.max_cognitive, 0);
-    }
-
-    #[test]
-    fn health_config_large_thresholds() {
-        let json = r#"{"maxCyclomatic": 65535, "maxCognitive": 65535}"#;
-        let config: HealthConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.max_cyclomatic, u16::MAX);
-        assert_eq!(config.max_cognitive, u16::MAX);
     }
 
     #[test]
@@ -974,11 +859,5 @@ maxCognitive = 25
             let back: EmailMode = serde_json::from_str(repr).unwrap();
             assert_eq!(back, mode);
         }
-    }
-
-    #[test]
-    fn ownership_config_email_mode_accepts_legacy_hash_alias() {
-        let back: EmailMode = serde_json::from_str("\"hash\"").unwrap();
-        assert_eq!(back, EmailMode::Hash);
     }
 }

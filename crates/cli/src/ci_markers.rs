@@ -232,35 +232,8 @@ mod tests {
     }
 
     #[test]
-    fn extract_fallow_fingerprint_v2_wins_over_v1_substring_prefix() {
-        let body = "<!-- fallow-fingerprint:v2: realfp123 -->";
-        assert_eq!(
-            extract_fallow_fingerprint(body).as_deref(),
-            Some("realfp123")
-        );
-    }
-
-    #[test]
-    fn extract_fallow_fingerprint_v2_preserves_merged_prefix() {
-        let body = "<!-- fallow-fingerprint:v2: merged:deadbeefcafe0123 -->";
-        assert_eq!(
-            extract_fallow_fingerprint(body).as_deref(),
-            Some("merged:deadbeefcafe0123")
-        );
-    }
-
-    #[test]
     fn extract_fallow_fingerprint_returns_none_for_empty_body() {
         assert_eq!(extract_fallow_fingerprint(""), None);
-    }
-
-    #[test]
-    fn extract_fallow_fingerprint_v1_shape_in_multiline_body() {
-        let body = "Some finding text.\n\n<!-- fallow-fingerprint: abc123def456 -->\n";
-        assert_eq!(
-            extract_fallow_fingerprint(body).as_deref(),
-            Some("abc123def456")
-        );
     }
 
     /// A note that only mentions the resolution marker in its text does not

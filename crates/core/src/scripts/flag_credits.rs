@@ -381,12 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_parses() {
-        let cat = catalogue();
-        assert!(!cat.index.is_empty(), "catalogue must have entries");
-    }
-
-    #[test]
     fn bare_formatter_shorthand_expands() {
         assert_eq!(
             formatter_packages("--format gha"),

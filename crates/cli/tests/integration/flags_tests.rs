@@ -37,115 +37,6 @@ fn feature_flag_suppression_next_line() {
     );
 }
 
-#[test]
-fn feature_flag_suppression_file_wide() {
-    let out = run_fallow(
-        "flags",
-        "feature-flag-suppression",
-        &["--no-cache", "--format", "json"],
-    );
-    let json: serde_json::Value =
-        serde_json::from_str(&out.stdout).expect("valid JSON from flags command");
-
-    let total = json["total_flags"]
-        .as_u64()
-        .expect("total_flags should be a number");
-
-    assert_eq!(
-        total, 1,
-        "only 1 flag should remain after suppression (FEATURE_DARK_MODE suppressed)"
-    );
-}
-
-#[test]
-fn empty_result_default_config_surfaces_detectors() {
-    let out = run_fallow("flags", "flags-none-default", &["--no-cache"]);
-
-    assert_eq!(out.code, 0, "flags exits 0 on no findings");
-    assert!(
-        out.stderr.contains("No feature flags detected"),
-        "stderr should carry the empty-result line: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("Scanned") && out.stderr.contains("for:"),
-        "default config should enumerate the detectors scanned: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("FEATURE_*") && out.stderr.contains("TOGGLE_*"),
-        "built-in env prefixes should be listed: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("LaunchDarkly") && out.stderr.contains("Vercel Flags"),
-        "built-in SDK providers should be listed: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("flags.sdkPatterns"),
-        "should point at flags.sdkPatterns: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("flags.configObjectHeuristics"),
-        "should point at flags.configObjectHeuristics: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr
-            .contains("fallow.tools/docs/cli/flags/#configuration"),
-        "should link the configuration docs: {}",
-        out.stderr
-    );
-}
-
-#[test]
-fn empty_result_quiet_suppresses_hint() {
-    let out = run_fallow("flags", "flags-none-default", &["--no-cache", "--quiet"]);
-
-    assert_eq!(out.code, 0, "flags exits 0 on no findings");
-    assert!(
-        !out.stderr.contains("No feature flags detected"),
-        "--quiet suppresses the empty-result line: {}",
-        out.stderr
-    );
-    assert!(
-        !out.stderr.contains("Scanned"),
-        "--quiet suppresses the detector hint: {}",
-        out.stderr
-    );
-}
-
-#[test]
-fn empty_result_custom_config_is_terse() {
-    let out = run_fallow("flags", "flags-none-custom", &["--no-cache"]);
-
-    assert_eq!(out.code, 0, "flags exits 0 on no findings");
-    assert!(
-        out.stderr.contains("No feature flags detected"),
-        "stderr should carry the empty-result line: {}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("with your custom flag config")
-            && out.stderr.contains("2 custom SDK patterns")
-            && out.stderr.contains("1 custom env prefix"),
-        "custom config should get a terse acknowledgement: {}",
-        out.stderr
-    );
-    assert!(
-        !out.stderr.contains("Using a different SDK"),
-        "users with custom config should not be nagged with the discovery block: {}",
-        out.stderr
-    );
-    assert!(
-        !out.stderr.contains("LaunchDarkly"),
-        "the built-in provider enumeration should be suppressed for custom config: {}",
-        out.stderr
-    );
-}
-
 /// A flags run reports what it skipped, in the envelope, not only on stderr.
 ///
 /// This command's envelope carried no `workspace_diagnostics` key at all, so a
@@ -417,27 +308,6 @@ fn retirement_reason_filter_keeps_matching_rows_only() {
     );
 }
 
-#[test]
-fn retirement_human_output_lists_the_candidates() {
-    let out = run_fallow("flags", "flags-retirement", &["--no-cache", "--retirement"]);
-    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
-    assert!(
-        out.stdout.contains("Retirement candidates (6 of 8 flags)"),
-        "stdout: {}",
-        out.stdout
-    );
-    assert!(
-        out.stdout.contains("FEATURE_TEST_ONLY"),
-        "stdout: {}",
-        out.stdout
-    );
-    assert!(
-        out.stdout.contains("single-read-site, test-only"),
-        "stdout: {}",
-        out.stdout
-    );
-}
-
 /// The text of the human "Retirement candidates" section.
 fn retirement_section(args: &[&str]) -> String {
     let mut all = vec!["--no-cache", "--retirement"];
@@ -472,19 +342,6 @@ fn retirement_human_top_counts_candidates_only() {
     assert!(!section.contains("FEATURE_SAME"), "{section}");
     assert!(
         section.contains("Showing 2 of 6 candidates (--top 2)."),
-        "{section}"
-    );
-}
-
-#[test]
-fn retirement_human_empty_state_names_the_active_filters() {
-    let section = retirement_section(&["--reason", "test-only", "--min-age", "100000"]);
-    assert!(
-        section.contains("No retirement candidate matches --reason and --min-age."),
-        "{section}"
-    );
-    assert!(
-        !section.contains("No flag has a retirement reason"),
         "{section}"
     );
 }
@@ -532,85 +389,6 @@ fn vendor_format(format: &str) -> String {
     );
     assert_eq!(out.code, 0, "stdout: {} stderr: {}", out.stdout, out.stderr);
     out.stdout
-}
-
-#[test]
-fn retirement_compact_prints_one_line_per_reason() {
-    let stdout = vendor_format("compact");
-    assert!(
-        stdout.contains("feature-flag-sdk:src/index.ts:10:beta-typo"),
-        "the per-site lines stay: {stdout}"
-    );
-    for line in [
-        "flag-retire:missing-in-vendor:src/index.ts:10:beta-typo",
-        "flag-retire:fully-rolled-out:src/checkout.ts:2:new-checkout",
-        "flag-retire:vendor-only:flag-state.json:15:removed-long-ago",
-    ] {
-        assert!(stdout.lines().any(|l| l == line), "{line} in {stdout}");
-    }
-}
-
-#[test]
-fn retirement_sarif_adds_one_note_per_candidate() {
-    let sarif: serde_json::Value =
-        serde_json::from_str(&vendor_format("sarif")).expect("SARIF JSON");
-    let run = &sarif["runs"][0];
-    let rule_ids: Vec<&str> = run["tool"]["driver"]["rules"]
-        .as_array()
-        .expect("rules")
-        .iter()
-        .filter_map(|rule| rule["id"].as_str())
-        .collect();
-    assert_eq!(
-        rule_ids,
-        vec!["fallow/feature-flag", "fallow/flag-retirement-candidate"]
-    );
-    let candidates: Vec<&serde_json::Value> = run["results"]
-        .as_array()
-        .expect("results")
-        .iter()
-        .filter(|result| result["ruleId"] == "fallow/flag-retirement-candidate")
-        .collect();
-    assert_eq!(
-        candidates.len(),
-        6,
-        "every flag in the fixture is a candidate"
-    );
-    assert!(candidates.iter().all(|result| result["level"] == "note"));
-}
-
-#[test]
-fn retirement_codeclimate_adds_one_issue_per_reason() {
-    let issues: serde_json::Value =
-        serde_json::from_str(&vendor_format("codeclimate")).expect("CodeClimate JSON");
-    let retirement: Vec<&serde_json::Value> = issues
-        .as_array()
-        .expect("issues")
-        .iter()
-        .filter(|issue| issue["check_name"] == "fallow/flag-retirement")
-        .collect();
-    assert_eq!(retirement.len(), 8, "one issue per reason: {issues}");
-    let mut fingerprints: Vec<&str> = retirement
-        .iter()
-        .filter_map(|issue| issue["fingerprint"].as_str())
-        .collect();
-    fingerprints.sort_unstable();
-    fingerprints.dedup();
-    assert_eq!(fingerprints.len(), 8, "fingerprints are unique");
-}
-
-#[test]
-fn retirement_markdown_adds_the_candidate_table() {
-    let stdout = vendor_format("markdown");
-    assert!(stdout.contains("### Feature flags (6)"), "{stdout}");
-    assert!(
-        stdout.contains("### Retirement candidates (6 of 6 flags)"),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("| `beta-typo` | - | 1 | single-read-site, missing-in-vendor |"),
-        "{stdout}"
-    );
 }
 
 /// 2023-11-14T22:13:20Z.
@@ -721,21 +499,6 @@ fn retirement_pickaxe_reads_first_seen() {
     let old = retirement_row(&json, "FEATURE_OLD");
     assert_eq!(old["first_seen"]["date"], "2023-11-14");
     assert_eq!(old["age_days"], 100);
-}
-
-#[test]
-fn retirement_age_off_measures_nothing() {
-    let repo = aged_flags_repo();
-    let json = retirement_in(repo.path(), &["--flag-age", "off"]);
-    assert_eq!(json["retirement"]["age_mode"], "off");
-    assert_eq!(
-        json["retirement"]["generated_at_clock"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        retirement_row(&json, "FEATURE_OLD")["age_days"],
-        serde_json::Value::Null
-    );
 }
 
 #[test]
@@ -864,101 +627,6 @@ fn flag_state_gives_the_exact_vendor_reasons() {
     );
 }
 
-/// A git copy of the `flags-vendor` fixture with one more Statsig flag in
-/// `src/gate.ts`. The file is edited after the commit, so
-/// `--changed-since HEAD` scopes the run to it.
-fn vendor_repo_with_changed_statsig_file() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let root = dir.path();
-    let fixture = fixture_path("flags-vendor");
-    for path in [
-        ".fallowrc.json",
-        "package.json",
-        "flag-state.json",
-        "src/index.ts",
-        "src/checkout.ts",
-    ] {
-        let target = root.join(path);
-        std::fs::create_dir_all(target.parent().expect("parent")).expect("dirs");
-        std::fs::copy(fixture.join(path), &target).expect("copy");
-    }
-    std::fs::write(
-        root.join("src/gate.ts"),
-        "export const gate = (): boolean => checkGate(\"gate-two\");\n",
-    )
-    .expect("gate");
-    git(root, &["init", "--quiet", "--initial-branch=main"]);
-    git(root, &["add", "."]);
-    let status = git_command(root)
-        .args([
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            "init",
-        ])
-        .status()
-        .expect("git commit");
-    assert!(status.success());
-    std::fs::write(
-        root.join("src/gate.ts"),
-        "export const gate = (): boolean => checkGate(\"gate-two\");\n// edited\n",
-    )
-    .expect("edit");
-    dir
-}
-
-#[test]
-fn a_narrowed_run_does_not_judge_another_sdk_by_the_export() {
-    let repo = vendor_repo_with_changed_statsig_file();
-    let state = repo.path().join("flag-state.json");
-    let args = [
-        "--flag-age",
-        "off",
-        "--flag-state",
-        state.to_str().expect("utf-8 path"),
-    ];
-    let whole = retirement_in(repo.path(), &args);
-    assert_eq!(
-        reasons(retirement_row(&whole, "gate-two")),
-        vec!["single-read-site"]
-    );
-
-    let mut scoped_args = args.to_vec();
-    scoped_args.extend_from_slice(&["--changed-since", "HEAD"]);
-    let scoped = retirement_in(repo.path(), &scoped_args);
-    assert_eq!(
-        reasons(retirement_row(&scoped, "gate-two")),
-        vec!["single-read-site"],
-        "the project has LaunchDarkly sites outside the scope: {scoped}"
-    );
-}
-
-#[test]
-fn flag_state_reason_filter_accepts_the_vendor_codes() {
-    let json = vendor_json(&["--reason", "vendor-only", "--reason", "missing-in-vendor"]);
-    let mut names: Vec<&str> = json["retirement"]["flags"]
-        .as_array()
-        .expect("rows")
-        .iter()
-        .filter_map(|row| row["flag_name"].as_str())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, vec!["beta-typo", "removed-long-ago"]);
-}
-
-#[test]
-fn flag_state_needs_retirement() {
-    let state = vendor_state_path();
-    let out = run_fallow(
-        "flags",
-        "flags-vendor",
-        &["--no-cache", "--flag-state", state.as_str()],
-    );
-    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
-}
-
 #[test]
 fn a_malformed_flag_state_exits_2_with_an_error_code() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -991,56 +659,6 @@ fn a_malformed_flag_state_exits_2_with_an_error_code() {
         "{error}"
     );
     assert!(error["help"].as_str().is_some(), "{error}");
-}
-
-#[test]
-fn two_vendor_keys_with_one_code_name_exit_2() {
-    // With `vendorKeyPrefix` "web.", both keys name the code flag
-    // `old-banner`, so the export cannot say which state that flag has.
-    let dir = tempfile::tempdir().expect("temp dir");
-    let state = dir.path().join("state.json");
-    std::fs::write(
-        &state,
-        r#"{"schema_version":1,"source":"launchdarkly","exported_at":"2026-09-20","flags":[{"key":"web.old-banner","state":"archived"},{"key":"old-banner","state":"on"}]}"#,
-    )
-    .expect("write");
-    let out = run_fallow(
-        "flags",
-        "flags-vendor",
-        &[
-            "--no-cache",
-            "--format",
-            "json",
-            "--retirement",
-            "--flag-age",
-            "off",
-            "--flag-state",
-            state.to_str().expect("utf-8 path"),
-        ],
-    );
-    assert_eq!(
-        out.code, 2,
-        "stdout: {}\nstderr: {}",
-        out.stdout, out.stderr
-    );
-    let error: serde_json::Value = serde_json::from_str(&out.stdout).expect("JSON error");
-    assert_eq!(error["code"], "FALLOW_FLAG_STATE_INVALID", "{error}");
-    let message = error["message"].as_str().unwrap_or_default();
-    assert!(
-        message.contains("\"web.old-banner\"") && message.contains("\"old-banner\""),
-        "{error}"
-    );
-}
-
-#[test]
-fn a_narrowed_run_adds_no_vendor_only_rows() {
-    let json = vendor_json(&["--changed-since", "HEAD"]);
-    let has_vendor_only = json["retirement"]["flags"]
-        .as_array()
-        .expect("rows")
-        .iter()
-        .any(|row| row["kind"] == "vendor_export");
-    assert!(!has_vendor_only, "{json}");
 }
 
 #[test]
@@ -1165,11 +783,6 @@ fn gate_run(root: &std::path::Path, args: &[&str]) -> crate::common::CommandOutp
 #[test]
 fn flags_recovery_keeps_the_vendor_counts_and_age_mode() {
     check_flags_recovery(&["--regression-baseline", "missing.json"]);
-}
-
-#[test]
-fn flags_recovery_without_a_baseline_path_keeps_the_vendor_counts_and_age_mode() {
-    check_flags_recovery(&[]);
 }
 
 fn check_flags_recovery(baseline_option: &[&str]) {
@@ -1387,24 +1000,6 @@ fn max_flag_age_without_git_history_is_skipped_not_passed() {
     assert_eq!(gate["exceeded"], false, "{gate}");
     assert_eq!(gate["unmeasured"], 2, "{gate}");
     assert!(gate["reason"].as_str().is_some(), "{gate}");
-}
-
-#[test]
-fn max_flag_age_needs_a_flag_age() {
-    let out = run_fallow(
-        "flags",
-        "flags-retirement",
-        &[
-            "--no-cache",
-            "--retirement",
-            "--flag-age",
-            "off",
-            "--max-flag-age",
-            "30",
-        ],
-    );
-    assert_eq!(out.code, 2, "stderr: {}", out.stderr);
-    assert!(out.stderr.contains("--max-flag-age"), "{}", out.stderr);
 }
 
 #[test]

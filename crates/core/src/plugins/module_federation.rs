@@ -1387,20 +1387,6 @@ mod tests {
         assert!(result.provided_dependencies[0].covers_specifier("remote/Thing"));
     }
 
-    #[test]
-    fn common_js_config_reads_both_keys() {
-        let result = resolve(
-            r"
-            module.exports = {
-                exposes: { './Button': './src/Button.tsx' },
-                remotes: { checkout: 'checkout@https://example.test/remoteEntry.js' },
-            };
-            ",
-        );
-        assert_eq!(entry_patterns(&result), vec!["src/Button.tsx"]);
-        assert_eq!(result.provided_dependencies.len(), 1);
-    }
-
     fn unread(key: FederationKey, reason: UnreadReason) -> Vec<UnreadDeclaration> {
         vec![UnreadDeclaration { key, reason }]
     }

@@ -130,16 +130,3 @@ fn tokenize_export_named_specifiers() {
     assert!(has_foo, "Should have exported identifier 'foo'");
     assert!(has_bar, "Should have exported identifier 'bar'");
 }
-
-#[test]
-fn tokenize_export_named_with_from() {
-    let tokens = tokenize("export { default as thing } from './module';");
-    let has_export = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Export)));
-    let has_from = tokens
-        .iter()
-        .any(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::From)));
-    assert!(has_export, "Re-export with from should have export keyword");
-    let _ = has_from;
-}

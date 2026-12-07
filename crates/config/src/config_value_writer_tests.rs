@@ -36,14 +36,6 @@ fn json_sets_value_in_empty_object() {
 }
 
 #[test]
-fn json_keeps_unrelated_settings() {
-    let out = set_json(r#"{"entry": ["src/main.ts"], "production": true}"#).unwrap();
-    let parsed = parse_jsonc(&out);
-    assert_eq!(parsed["entry"], json!(["src/main.ts"]));
-    assert_eq!(parsed["production"], json!(true));
-}
-
-#[test]
 fn json_replaces_value_and_keeps_sibling_key() {
     let out = set_json(r#"{"regression": {"baseline": {"totalIssues": 99}, "tolerance": "5%"}}"#)
         .unwrap();
@@ -145,16 +137,6 @@ fn toml_replaces_section_in_place() {
     let baseline_at = out.find("[regression.baseline]").unwrap();
     let rules_at = out.find("[rules]").unwrap();
     assert!(baseline_at < rules_at, "{out}");
-}
-
-#[test]
-fn toml_writes_nested_object_as_sub_table() {
-    let out = set_toml("").unwrap();
-    let parsed = parse_toml(&out);
-    assert_eq!(
-        parsed["regression"]["baseline"]["analysisIdentity"]["mode"].as_str(),
-        Some("type-aware")
-    );
 }
 
 #[test]

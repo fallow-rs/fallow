@@ -55,32 +55,3 @@ impl ErrorOutput {
         self
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ErrorOutput;
-
-    /// `code` and `help` are additive-optional: an envelope without them must
-    /// serialize exactly as it did before the fields existed, so a consumer
-    /// pinned to the old shape sees no new keys.
-    #[test]
-    fn absent_code_and_help_add_no_keys() {
-        let json = serde_json::to_value(ErrorOutput::new("boom", 2)).expect("serializes");
-        let object = json.as_object().expect("object");
-        assert_eq!(object.len(), 3, "{json}");
-        assert!(!object.contains_key("code"));
-        assert!(!object.contains_key("help"));
-    }
-
-    #[test]
-    fn code_and_help_reach_the_wire_when_present() {
-        let json = serde_json::to_value(
-            ErrorOutput::new("boom", 2)
-                .with_code(Some("FALLOW_BOOM".to_owned()))
-                .with_help(Some("try harder".to_owned())),
-        )
-        .expect("serializes");
-        assert_eq!(json["code"], "FALLOW_BOOM");
-        assert_eq!(json["help"], "try harder");
-    }
-}

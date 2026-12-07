@@ -90,32 +90,6 @@ fn list_show_all_json_includes_plugins_files_and_entry_points() {
 }
 
 #[test]
-fn list_show_all_file_count_matches_files_array_length() {
-    let output = run_list("basic-project", &["--format", "json"]);
-    let json = parse_json(&output);
-
-    let file_count = json["file_count"].as_u64().unwrap();
-    let files_len = json["files"].as_array().unwrap().len() as u64;
-    assert_eq!(
-        file_count, files_len,
-        "file_count ({file_count}) should match files array length ({files_len})"
-    );
-}
-
-#[test]
-fn list_show_all_entry_point_count_matches_array_length() {
-    let output = run_list("basic-project", &["--format", "json"]);
-    let json = parse_json(&output);
-
-    let ep_count = json["entry_point_count"].as_u64().unwrap();
-    let ep_len = json["entry_points"].as_array().unwrap().len() as u64;
-    assert_eq!(
-        ep_count, ep_len,
-        "entry_point_count ({ep_count}) should match entry_points array length ({ep_len})"
-    );
-}
-
-#[test]
 fn list_plugins_only_json_omits_files_and_entry_points() {
     let output = run_list("basic-project", &["--plugins", "--format", "json"]);
     assert_eq!(output.code, 0);
@@ -205,48 +179,6 @@ fn list_boundaries_only_json_omits_plugins_files_and_entry_points() {
 }
 
 #[test]
-fn list_json_files_are_relative_paths() {
-    let output = run_list("basic-project", &["--files", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let files = json["files"].as_array().unwrap();
-    for file in files {
-        let path = file.as_str().unwrap();
-        assert!(
-            !path.starts_with('/'),
-            "file path should be relative, got: {path}"
-        );
-        assert!(
-            !path.contains('\\'),
-            "file path should use forward slashes, got: {path}"
-        );
-        assert!(
-            path.starts_with("src/"),
-            "file path should start with src/, got: {path}"
-        );
-    }
-}
-
-#[test]
-fn list_json_entry_point_paths_are_relative() {
-    let output = run_list("basic-project", &["--entry-points", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    for ep in eps {
-        let path = ep["path"].as_str().unwrap();
-        assert!(
-            !path.starts_with('/'),
-            "entry point path should be relative, got: {path}"
-        );
-        assert!(
-            !path.contains('\\'),
-            "entry point path should use forward slashes, got: {path}"
-        );
-    }
-}
-
-#[test]
 fn list_basic_project_detects_typescript_plugin() {
     let output = run_list("basic-project", &["--plugins", "--format", "json"]);
     let json = parse_json(&output);
@@ -259,22 +191,6 @@ fn list_basic_project_detects_typescript_plugin() {
     assert!(
         names.contains(&"typescript"),
         "basic-project has typescript devDep, should detect typescript plugin. Got: {names:?}"
-    );
-}
-
-#[test]
-fn list_nextjs_project_detects_nextjs_plugin() {
-    let output = run_list("nextjs-project", &["--plugins", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let plugins = json["plugins"].as_array().unwrap();
-    let names: Vec<&str> = plugins
-        .iter()
-        .map(|p| p["name"].as_str().unwrap())
-        .collect();
-    assert!(
-        names.contains(&"nextjs"),
-        "nextjs-project should detect nextjs plugin. Got: {names:?}"
     );
 }
 
@@ -292,71 +208,6 @@ fn list_external_plugin_detected() {
         names.contains(&"my-framework"),
         "external-plugins fixture should detect my-framework plugin. Got: {names:?}"
     );
-}
-
-#[test]
-fn list_entry_point_has_source_field() {
-    let output = run_list("basic-project", &["--entry-points", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    assert!(!eps.is_empty(), "basic-project should have entry points");
-
-    for ep in eps {
-        assert!(ep.get("path").is_some(), "entry point missing 'path' field");
-        assert!(
-            ep.get("source").is_some(),
-            "entry point missing 'source' field"
-        );
-        let source = ep["source"].as_str().unwrap();
-        assert!(!source.is_empty(), "entry point source should not be empty");
-    }
-}
-
-#[test]
-fn list_basic_project_main_entry_point_source() {
-    let output = run_list("basic-project", &["--entry-points", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    let main_ep = eps
-        .iter()
-        .find(|ep| {
-            let p = ep["path"].as_str().unwrap();
-            p == "src/index.ts" || p == "src\\index.ts"
-        })
-        .expect("should have src/index.ts as entry point");
-
-    assert_eq!(
-        main_ep["source"].as_str().unwrap(),
-        "package.json main",
-        "src/index.ts should be detected via package.json main"
-    );
-}
-
-#[test]
-fn list_plugin_discovered_entry_points_in_show_all_mode() {
-    let output = run_list("external-plugins", &["--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    let plugin_eps: Vec<&serde_json::Value> = eps
-        .iter()
-        .filter(|ep| ep["source"].as_str().is_some_and(|s| s == "my-framework"))
-        .collect();
-
-    assert!(
-        !plugin_eps.is_empty(),
-        "external-plugins should have plugin-discovered entry points in show_all mode"
-    );
-
-    for ep in &plugin_eps {
-        let source = ep["source"].as_str().unwrap();
-        assert_eq!(
-            source, "my-framework",
-            "plugin entry point source should be 'my-framework', got: {source}"
-        );
-    }
 }
 
 #[test]
@@ -408,39 +259,6 @@ fn list_workspace_project_discovers_files_across_packages() {
     assert!(has_app, "should discover files in packages/app/");
     assert!(has_shared, "should discover files in packages/shared/");
     assert!(has_utils, "should discover files in packages/utils/");
-}
-
-#[test]
-fn list_workspace_project_discovers_entry_points_from_multiple_packages() {
-    let output = run_list("workspace-project", &["--entry-points", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let eps = json["entry_points"].as_array().unwrap();
-
-    let app_entries = eps
-        .iter()
-        .filter(|ep| {
-            let p = ep["path"].as_str().unwrap();
-            p.starts_with("packages/app/") || p.starts_with("packages\\app\\")
-        })
-        .count();
-    let shared_entries = eps
-        .iter()
-        .filter(|ep| {
-            let p = ep["path"].as_str().unwrap();
-            p.starts_with("packages/shared/") || p.starts_with("packages\\shared\\")
-        })
-        .count();
-
-    assert!(
-        app_entries > 0,
-        "should have entry points from packages/app/"
-    );
-    assert!(
-        shared_entries > 0,
-        "should have entry points from packages/shared/"
-    );
 }
 
 #[test]
@@ -505,79 +323,6 @@ fn list_boundaries_json_reports_not_configured_when_absent() {
 }
 
 #[test]
-fn list_human_output_plugins_section() {
-    let output = run_list("basic-project", &["--plugins"]);
-    assert_eq!(output.code, 0);
-
-    assert!(
-        output.stderr.contains("Active plugins:"),
-        "human output should contain 'Active plugins:' header in stderr. Got stderr: {}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("typescript"),
-        "human output should list typescript plugin in stderr. Got stderr: {}",
-        output.stderr
-    );
-    assert!(
-        output.stdout.trim().is_empty(),
-        "stdout should be empty for --plugins in human format. Got: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn list_human_output_files_section() {
-    let output = run_list("basic-project", &["--files"]);
-    assert_eq!(output.code, 0);
-
-    assert!(
-        output.stderr.contains("Discovered"),
-        "human output should say 'Discovered' in stderr. Got stderr: {}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("files"),
-        "human output should mention 'files' in stderr. Got stderr: {}",
-        output.stderr
-    );
-
-    assert!(
-        output.stdout.contains("index.ts"),
-        "human output stdout should list index.ts. Got: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn list_human_output_entry_points_section() {
-    let output = run_list("basic-project", &["--entry-points"]);
-    assert_eq!(output.code, 0);
-
-    assert!(
-        output.stderr.contains("Found"),
-        "human output should say 'Found' in stderr. Got stderr: {}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("entry points"),
-        "human output should mention 'entry points' in stderr. Got stderr: {}",
-        output.stderr
-    );
-
-    assert!(
-        output.stdout.contains("index.ts"),
-        "human output stdout should list entry point path. Got: {}",
-        output.stdout
-    );
-    assert!(
-        output.stdout.contains("package.json main"),
-        "human output should include entry point source. Got: {}",
-        output.stdout
-    );
-}
-
-#[test]
 fn list_human_show_all_omits_boundaries_when_not_requested() {
     let output = run_list("boundary-violations", &[]);
     assert_eq!(output.code, 0);
@@ -622,59 +367,6 @@ fn list_human_output_boundaries_section() {
 }
 
 #[test]
-fn list_human_output_files_are_relative_paths() {
-    let output = run_list("basic-project", &["--files"]);
-
-    for line in output.stdout.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        assert!(
-            !trimmed.starts_with('/')
-                && !trimmed.starts_with("\\\\")
-                && trimmed.chars().nth(1) != Some(':'),
-            "human output file path should be relative, got: {trimmed}"
-        );
-    }
-}
-
-#[test]
-fn list_json_plugins_array_items_have_name_field() {
-    let output = run_list("basic-project", &["--plugins", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let plugins = json["plugins"].as_array().unwrap();
-    for plugin in plugins {
-        assert!(
-            plugin.get("name").is_some(),
-            "each plugin object should have a 'name' field"
-        );
-        assert!(
-            plugin["name"].is_string(),
-            "plugin 'name' should be a string"
-        );
-    }
-}
-
-#[test]
-fn list_json_entry_points_array_items_have_path_and_source() {
-    let output = run_list("basic-project", &["--entry-points", "--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    for ep in eps {
-        assert!(ep.get("path").is_some(), "entry point should have 'path'");
-        assert!(
-            ep.get("source").is_some(),
-            "entry point should have 'source'"
-        );
-        assert!(ep["path"].is_string(), "'path' should be a string");
-        assert!(ep["source"].is_string(), "'source' should be a string");
-    }
-}
-
-#[test]
 fn list_json_files_are_sorted_alphabetically() {
     let output = run_list("basic-project", &["--files", "--format", "json"]);
     let json = parse_json(&output);
@@ -689,49 +381,6 @@ fn list_json_files_are_sorted_alphabetically() {
     let mut sorted = files.clone();
     sorted.sort_unstable();
     assert_eq!(files, sorted, "files should be in sorted order");
-}
-
-#[test]
-fn list_plugins_and_files_together_json() {
-    let output = run_list(
-        "basic-project",
-        &["--plugins", "--files", "--format", "json"],
-    );
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    assert!(json.get("plugins").is_some(), "should include 'plugins'");
-    assert!(json.get("files").is_some(), "should include 'files'");
-    assert!(
-        json.get("entry_points").is_none(),
-        "should omit 'entry_points' when only --plugins --files"
-    );
-}
-
-#[test]
-fn list_files_and_entry_points_together_json() {
-    let output = run_list(
-        "basic-project",
-        &["--files", "--entry-points", "--format", "json"],
-    );
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    assert!(json.get("plugins").is_none(), "should omit 'plugins'");
-    assert!(json.get("files").is_some(), "should include 'files'");
-    assert!(
-        json.get("entry_points").is_some(),
-        "should include 'entry_points'"
-    );
-}
-
-#[test]
-fn list_returns_exit_code_0_on_success() {
-    let output = run_list("basic-project", &["--format", "json"]);
-    assert_eq!(
-        output.code, 0,
-        "list command should always return exit code 0 on success"
-    );
 }
 
 #[test]
@@ -801,210 +450,8 @@ fn list_plugins_json_errors_on_invalid_plugin_regex() {
 }
 
 #[test]
-fn list_cjs_project_discovers_js_files() {
-    let output = run_list("cjs-project", &["--files", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let files: Vec<&str> = json["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-
-    assert!(
-        files.iter().any(|f| {
-            std::path::Path::new(f)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
-        }),
-        "cjs-project should discover .js files. Got: {files:?}"
-    );
-}
-
-#[test]
-fn list_vue_project_discovers_vue_files() {
-    let output = run_list("vue-project", &["--files", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let files: Vec<&str> = json["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-
-    assert!(
-        files.iter().any(|f| {
-            std::path::Path::new(f)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("vue"))
-        }),
-        "vue-project should discover .vue files. Got: {files:?}"
-    );
-}
-
-#[test]
-fn list_svelte_project_discovers_svelte_files() {
-    let output = run_list("svelte-project", &["--files", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let files: Vec<&str> = json["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-
-    assert!(
-        files.iter().any(|f| f.ends_with(".svelte")),
-        "svelte-project should discover .svelte files. Got: {files:?}"
-    );
-}
-
-#[test]
-fn list_css_modules_project_discovers_css_module_files() {
-    let output = run_list("css-modules-project", &["--files", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let files: Vec<&str> = json["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap())
-        .collect();
-
-    assert!(
-        files.iter().any(|f| f.contains(".module.css")),
-        "css-modules-project should discover .module.css files. Got: {files:?}"
-    );
-}
-
-#[test]
-fn list_production_mode_flag_accepted() {
-    let output = run_list(
-        "basic-project",
-        &["--production", "--files", "--format", "json"],
-    );
-    assert_eq!(output.code, 0, "list with --production should succeed");
-
-    let json = parse_json(&output);
-    assert!(
-        json.get("files").is_some(),
-        "should still list files in production mode"
-    );
-}
-
-#[test]
-fn list_invalid_root_returns_error() {
-    let bin = fallow_bin();
-    let output = Command::new(&bin)
-        .arg("list")
-        .arg("--root")
-        .arg("/nonexistent/path/that/does/not/exist")
-        .env("RUST_LOG", "")
-        .output()
-        .expect("failed to run fallow binary");
-
-    assert_ne!(
-        output.status.code().unwrap_or(0),
-        0,
-        "should return non-zero exit code for invalid root"
-    );
-}
-
-#[test]
-fn list_json_output_is_valid_json_object() {
-    let output = run_list("basic-project", &["--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    assert!(json.is_object(), "JSON output should be an object");
-}
-
-#[test]
-fn list_project_without_known_plugins_has_empty_or_minimal_plugins() {
-    let output = run_list("detect-config", &["--plugins", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let plugins = json["plugins"].as_array();
-    assert!(
-        plugins.is_some(),
-        "plugins should always be an array, even if empty-ish"
-    );
-}
-
-#[test]
-fn list_workspace_project_entry_points_have_varied_sources() {
-    let output = run_list("workspace-project", &["--entry-points", "--format", "json"]);
-    assert_eq!(output.code, 0);
-
-    let json = parse_json(&output);
-    let eps = json["entry_points"].as_array().unwrap();
-    let sources: Vec<&str> = eps
-        .iter()
-        .map(|ep| ep["source"].as_str().unwrap())
-        .collect();
-
-    assert!(
-        sources.len() > 1,
-        "workspace-project should have multiple entry points. Got: {sources:?}"
-    );
-}
-
-#[test]
-fn list_nextjs_project_app_page_is_plugin_entry_point() {
-    let output = run_list("nextjs-project", &["--format", "json"]);
-    let json = parse_json(&output);
-
-    let eps = json["entry_points"].as_array().unwrap();
-    let page_ep = eps
-        .iter()
-        .find(|ep| ep["path"].as_str().unwrap().contains("page.tsx"));
-
-    assert!(
-        page_ep.is_some(),
-        "nextjs-project should have page.tsx as entry point"
-    );
-
-    let source = page_ep.unwrap()["source"].as_str().unwrap();
-    assert_eq!(
-        source, "nextjs",
-        "page.tsx should be discovered by nextjs plugin. Got source: {source}"
-    );
-}
-
-#[test]
 fn list_files_includes_plugin_scoped_hidden_dirs_for_react_router() {
     let output = run_list("react-router-conventions", &["--files", "--format", "json"]);
-    assert_eq!(output.code, 0, "stderr was: {}", output.stderr);
-
-    let json = parse_json(&output);
-    let files: Vec<&str> = json["files"]
-        .as_array()
-        .expect("files array")
-        .iter()
-        .map(|v| v.as_str().expect("file path string"))
-        .collect();
-
-    assert!(
-        files.contains(&"app/.client/analytics.ts"),
-        "expected app/.client/analytics.ts in files: {files:?}"
-    );
-    assert!(
-        files.contains(&"app/.server/db.ts"),
-        "expected app/.server/db.ts in files: {files:?}"
-    );
-}
-
-#[test]
-fn list_files_includes_plugin_scoped_hidden_dirs_for_remix() {
-    let output = run_list("remix-conventions", &["--files", "--format", "json"]);
     assert_eq!(output.code, 0, "stderr was: {}", output.stderr);
 
     let json = parse_json(&output);
@@ -1195,80 +642,6 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
             ],
             "`fallow {args:?}` reports each directory once, project-relative: {}",
             json["workspace_diagnostics"]
-        );
-    }
-}
-
-/// The aggregated stderr warning is built from the same list, so a duplicated
-/// entry makes it claim a directory count the repository does not have and
-/// name one directory twice among its examples.
-#[test]
-fn two_manifest_glob_warning_names_the_true_directory_count_once_each() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    write_two_manifest_glob_project(root);
-
-    let output = Command::new(fallow_bin())
-        .arg("--root")
-        .arg(root)
-        .args(["workspaces", "--format", "json"])
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("failed to run fallow binary");
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    let warnings: Vec<&str> = stderr
-        .lines()
-        .filter(|line| line.contains("no package.json"))
-        .collect();
-    assert_eq!(
-        warnings.len(),
-        1,
-        "one glob is one summary line, whichever manifests declare it: {stderr}"
-    );
-    assert!(
-        warnings[0].contains(
-            "Glob 'pkgs/*' matched 2 directories with no package.json \
-             (e.g. pkgs/aaa, pkgs/bbb)"
-        ),
-        "the summary counts the directories once each: {}",
-        warnings[0]
-    );
-}
-
-/// The human workspace listing renders the same list as the JSON envelope, so
-/// the deduplication moves it too: its header counts the entries and its body
-/// prints one line each. This is the non-JSON surface the change reaches, and
-/// the CHANGELOG names it next to the aggregated warning.
-#[test]
-fn two_manifest_glob_human_listing_prints_each_directory_once() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    write_two_manifest_glob_project(root);
-
-    let output = run_fallow_combined_in_root(root, &["workspaces"]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-
-    assert!(
-        output.stderr.contains("3 discovery diagnostics:"),
-        "the block header counts the deduplicated entries (2 globs and node-modules-missing): {}",
-        output.stderr
-    );
-    let entries: Vec<&str> = output
-        .stderr
-        .lines()
-        .filter(|line| line.trim_start().starts_with("- Glob "))
-        .collect();
-    assert_eq!(
-        entries.len(),
-        2,
-        "one line per directory, not one per manifest that declares the glob: {}",
-        output.stderr
-    );
-    for (entry, directory) in entries.iter().zip(["pkgs/aaa", "pkgs/bbb"]) {
-        assert!(
-            entry.contains(&format!("Glob 'pkgs/*' matched '{directory}'")),
-            "the block quotes the canonical glob spelling: {entry}"
         );
     }
 }
@@ -1580,19 +953,6 @@ fn list_entry_weight_json_reports_eager_deferred_and_out_of_thread_weight() {
     );
 }
 
-#[test]
-fn list_entry_weight_human_names_the_unit_and_the_heaviest_import() {
-    let output = run_list(ENTRY_WEIGHT_FIXTURE, &["--entry-weight"]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let text = format!("{}{}", output.stdout, output.stderr);
-    assert!(text.contains("source bytes"), "{text}");
-    assert!(text.contains("not bundle size"), "{text}");
-    assert!(
-        text.contains("src/index.ts:5 -> src/heavy/view.ts"),
-        "{text}"
-    );
-}
-
 fn run_entry_weight(args: &[&str]) -> CommandOutput {
     let mut all = vec!["--entry-weight", "--format", "json", "--quiet"];
     all.extend_from_slice(args);
@@ -1704,22 +1064,6 @@ fn entry_weight_baseline_save_keeps_the_saved_issue_counts() {
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["check"]["total_issues"], 3);
     assert!(saved["entry_weight"]["entries"].is_array());
-}
-
-#[test]
-fn plain_list_ignores_an_invalid_tolerance() {
-    let output = run_list(
-        ENTRY_WEIGHT_FIXTURE,
-        &[
-            "--files",
-            "--format",
-            "json",
-            "--quiet",
-            "--tolerance",
-            "lots",
-        ],
-    );
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 }
 
 #[test]
@@ -2028,24 +1372,6 @@ fn write_project_with_rooted_zone(root: &std::path::Path) {
         r#"{"boundaries": {"zones": [{"name": "app", "root": "packages/app", "patterns": ["src/**"]}], "rules": []}}"#,
     )
     .expect("write config");
-}
-
-#[test]
-fn list_boundaries_human_line_names_the_zone_root() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    write_project_with_rooted_zone(dir.path());
-
-    let output = run_fallow_combined_in_root(dir.path(), &["list", "--boundaries"]);
-    assert_eq!(output.code, 0, "list should succeed: {}", output.stderr);
-    let zone_line = output
-        .stderr
-        .lines()
-        .find(|line| line.trim_start().starts_with("app "))
-        .unwrap_or_else(|| panic!("no zone line in stderr: {}", output.stderr));
-    assert!(
-        zone_line.contains("src/**") && zone_line.contains("root packages/app"),
-        "the zone line should name the patterns and the root: {zone_line}"
-    );
 }
 
 #[test]

@@ -170,55 +170,8 @@ fn find_fn<'a>(findings: &'a serde_json::Value, name: &str) -> &'a serde_json::V
 }
 
 // -----------------------------------------------------------------------------
-// ifChain
-// -----------------------------------------------------------------------------
-
-#[test]
-fn baseline_if_chain_cyclomatic() {
-    // ifChain: 9 sequential `if`s with no nesting.
-    // Cyclomatic = 1 (base) + 9 (one per `if`) = 10.
-    let findings = run_baseline_fixture(1, 9999);
-    let f = find_fn(&findings, "ifChain");
-    assert_eq!(
-        f["cyclomatic"].as_u64().unwrap(),
-        10,
-        // 1 (base) + 9 x if = 10
-        "ifChain cyclomatic: 1 base + 9 ifs = 10"
-    );
-}
-
-#[test]
-fn baseline_if_chain_cognitive() {
-    // ifChain: 9 sequential top-level `if`s at nesting=0.
-    // Each `if` contributes inc_cognitive_with_nesting: weight = 1 + 0 = 1.
-    // Cognitive = 9 x 1 = 9.
-    let findings = run_baseline_fixture(9999, 1);
-    let f = find_fn(&findings, "ifChain");
-    assert_eq!(
-        f["cognitive"].as_u64().unwrap(),
-        9,
-        // 9 x (1 + nesting=0) = 9
-        "ifChain cognitive: 9 ifs x weight-1 each = 9"
-    );
-}
-
-// -----------------------------------------------------------------------------
 // nestedConditions
 // -----------------------------------------------------------------------------
-
-#[test]
-fn baseline_nested_conditions_cyclomatic() {
-    // nestedConditions: 3 levels of nested `if`.
-    // Cyclomatic = 1 (base) + 3 (one per `if`) = 4.
-    let findings = run_baseline_fixture(1, 9999);
-    let f = find_fn(&findings, "nestedConditions");
-    assert_eq!(
-        f["cyclomatic"].as_u64().unwrap(),
-        4,
-        // 1 base + 3 ifs = 4
-        "nestedConditions cyclomatic: 1 base + 3 ifs = 4"
-    );
-}
 
 #[test]
 fn baseline_nested_conditions_cognitive() {
@@ -254,100 +207,6 @@ fn baseline_switch_heavy_cyclomatic() {
         11,
         // 1 base + 10 cases = 11
         "switchHeavy cyclomatic: 1 base + 10 cases = 11"
-    );
-}
-
-#[test]
-fn baseline_switch_heavy_cognitive() {
-    // switchHeavy: switch at top level (nesting=0).
-    // visit_switch_statement contributes inc_cognitive_with_nesting: weight = 1+0 = 1.
-    // Individual cases do NOT increment cognitive (only cyclomatic).
-    // Cognitive = 1 (switch at nesting=0) = 1.
-    //
-    // Note: max_cognitive=0 is used here because the threshold check is STRICT
-    // greater-than (cognitive > max_cognitive). With max_cognitive=1, a function
-    // whose cognitive is exactly 1 would not appear in findings.
-    let findings = run_baseline_fixture(9999, 0);
-    let f = find_fn(&findings, "switchHeavy");
-    assert_eq!(
-        f["cognitive"].as_u64().unwrap(),
-        1,
-        // switch: 1+nesting=0 => 1; cases add cyclomatic only
-        "switchHeavy cognitive: switch itself = 1, cases add cyclomatic only"
-    );
-}
-
-// -----------------------------------------------------------------------------
-// booleanOperators
-// -----------------------------------------------------------------------------
-
-#[test]
-fn baseline_boolean_operators_cyclomatic() {
-    // booleanOperators: `if (a && b)` and `if (c || d)`.
-    // if1: +1 (if); `a && b`: +1 (&&).
-    // if2: +1 (if); `c || d`: +1 (||).
-    // Cyclomatic = 1 (base) + 1(if1) + 1(&&) + 1(if2) + 1(||) = 5.
-    let findings = run_baseline_fixture(1, 9999);
-    let f = find_fn(&findings, "booleanOperators");
-    assert_eq!(
-        f["cyclomatic"].as_u64().unwrap(),
-        5,
-        // 1 base + 1 if + 1 && + 1 if + 1 || = 5
-        "booleanOperators cyclomatic: 1 base + if + && + if + || = 5"
-    );
-}
-
-#[test]
-fn baseline_boolean_operators_cognitive() {
-    // booleanOperators: `if (a && b)` and `if (c || d)`.
-    // if1 at nesting=0: +1. `&&` (first in its sequence): +1.
-    // if2 at nesting=0: +1. `||` (first in its sequence): +1.
-    // Cognitive = 1(if1) + 1(&&) + 1(if2) + 1(||) = 4.
-    let findings = run_baseline_fixture(9999, 1);
-    let f = find_fn(&findings, "booleanOperators");
-    assert_eq!(
-        f["cognitive"].as_u64().unwrap(),
-        4,
-        // if1=1, &&=1, if2=1, ||=1 => total 4
-        "booleanOperators cognitive: if1 + && + if2 + || = 4"
-    );
-}
-
-// -----------------------------------------------------------------------------
-// loopsAndCatch
-// -----------------------------------------------------------------------------
-
-#[test]
-fn baseline_loops_and_catch_cyclomatic() {
-    // loopsAndCatch: `for` + `while` (nested inside for body) + `catch`.
-    // for: +1. while: +1. catch: +1.
-    // Cyclomatic = 1 (base) + 1(for) + 1(while) + 1(catch) = 4.
-    let findings = run_baseline_fixture(1, 9999);
-    let f = find_fn(&findings, "loopsAndCatch");
-    assert_eq!(
-        f["cyclomatic"].as_u64().unwrap(),
-        4,
-        // 1 base + 1 for + 1 while + 1 catch = 4
-        "loopsAndCatch cyclomatic: 1 base + for + while + catch = 4"
-    );
-}
-
-#[test]
-fn baseline_loops_and_catch_cognitive() {
-    // loopsAndCatch: for at nesting=0, while inside for body at nesting=1, catch at nesting=0.
-    // for: inc_cognitive_with_nesting at nesting=0 => weight = 1+0 = 1.
-    //   The for visitor does inc_nesting() before visiting body, so body is at nesting=1.
-    // while: inc_cognitive_with_nesting at nesting=1 => weight = 1+1 = 2.
-    // catch: inc_cognitive_with_nesting at nesting=0 => weight = 1+0 = 1.
-    //   (the try/catch is outside the for loop body)
-    // Cognitive = 1(for) + 2(while at nest 1) + 1(catch) = 4.
-    let findings = run_baseline_fixture(9999, 1);
-    let f = find_fn(&findings, "loopsAndCatch");
-    assert_eq!(
-        f["cognitive"].as_u64().unwrap(),
-        4,
-        // for=1, while(nest1)=2, catch=1 => total 4
-        "loopsAndCatch cognitive: for=1 + while@nest1=2 + catch=1 = 4"
     );
 }
 

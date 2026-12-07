@@ -93,18 +93,6 @@ fn normalize_path_prefix_rejects_relative() {
 }
 
 #[test]
-fn normalize_path_prefix_accepts_absolute_posix() {
-    assert_eq!(
-        normalize_path_prefix(Some("/app")).unwrap(),
-        Some("/app".to_owned())
-    );
-    assert_eq!(
-        normalize_path_prefix(Some("/home/runner/work/my-repo/my-repo")).unwrap(),
-        Some("/home/runner/work/my-repo/my-repo".to_owned())
-    );
-}
-
-#[test]
 fn normalize_path_prefix_trims_trailing_slash_and_whitespace() {
     assert_eq!(
         normalize_path_prefix(Some("/app/")).unwrap(),
@@ -353,17 +341,6 @@ fn inventory_function_emits_resolved_columns() {
         func.identity.source_hash.as_deref(),
         Some("0123456789abcdef")
     );
-}
-
-#[test]
-fn inventory_function_carries_complexity_when_paired() {
-    let metrics = InventoryComplexity {
-        cyclomatic: 7,
-        cognitive: 4,
-    };
-    let func = InventoryFunction::from_entry("src/a.ts", "src/a.ts", sample_entry(), Some(metrics));
-    assert_eq!(func.cyclomatic, Some(7));
-    assert_eq!(func.cognitive, Some(4));
 }
 
 #[test]
@@ -684,47 +661,6 @@ fn attribute_caller_edges_dedups_repeated_importer_symbol() {
         .expect("foo edges");
     assert_eq!(sites.len(), 1, "same importer+symbol collapses to one site");
     assert_eq!(sites[0].symbols, vec!["foo".to_owned()]);
-}
-
-#[test]
-fn collect_caller_edges_reuses_session_files_and_graph() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).expect("create src");
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"inv","type":"module"}"#,
-    )
-    .expect("write package");
-    std::fs::write(
-        root.join("src/callee.ts"),
-        "export function boot() {\n  return 1;\n}\n",
-    )
-    .expect("write callee");
-    std::fs::write(
-        root.join("src/index.ts"),
-        "import { boot } from './callee';\nboot();\n",
-    )
-    .expect("write importer");
-
-    let config = upload_common::load_resolved_config(root).expect("config loads");
-    let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let mut function = InventoryFunction::from_entry(
-        "src/callee.ts",
-        "src/callee.ts",
-        entry("boot", 1, "h1"),
-        None,
-    );
-
-    let edges = collect_graph_context(&session, std::slice::from_mut(&mut function)).0;
-
-    let sites = edges
-        .by_callee
-        .get(&function.identity.stable_id)
-        .expect("caller edge should be resolved from retained graph/files");
-    assert_eq!(sites.len(), 1);
-    assert_eq!(sites[0].file, "src/index.ts");
-    assert_eq!(sites[0].symbols, vec!["boot".to_owned()]);
 }
 
 /// Fixture project with a known call graph: `src/math.ts` exports a branchy

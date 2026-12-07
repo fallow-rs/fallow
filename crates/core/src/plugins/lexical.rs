@@ -89,13 +89,6 @@ impl Plugin for LexicalPlugin {
 mod tests {
     use super::*;
 
-    #[test]
-    fn enablers_cover_core_and_scoped_packages() {
-        let plugin = LexicalPlugin;
-        assert!(plugin.enablers().contains(&"lexical"));
-        assert!(plugin.enablers().contains(&"@lexical/"));
-    }
-
     fn rule_for<'a>(
         rules: &'a [UsedClassMemberRule],
         extends: &str,

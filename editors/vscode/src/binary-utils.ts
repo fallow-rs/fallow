@@ -54,7 +54,7 @@ export const platformPackageNames = (
  * `@fallow-cli/<target>` platform package the shim execs into, so resolving it
  * directly yields a path that spawns cleanly on every platform.
  */
-export const findNativeInNodeModules = (nodeModulesDir: string, name: string): string | null => {
+const findNativeInNodeModules = (nodeModulesDir: string, name: string): string | null => {
   const executableName = `${name}${getExecutableExtension()}`;
   for (const pkg of platformPackageNames()) {
     // `pkg` is a scoped name (`@scope/target`); join its segments onto the

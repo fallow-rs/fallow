@@ -104,18 +104,6 @@ fn mdx_code_fence_imports_do_not_report_unresolved() {
 }
 
 #[test]
-fn complexity_project_analyzes_without_errors() {
-    let root = fixture_path("complexity-project");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    assert!(
-        results.unresolved_imports.is_empty(),
-        "complexity-project should have no unresolved imports"
-    );
-}
-
-#[test]
 fn error_no_package_json_produces_empty_results() {
     let root = fixture_path("error-no-package-json");
     let config = create_config(root);

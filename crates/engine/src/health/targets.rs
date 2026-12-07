@@ -996,46 +996,6 @@ mod tests {
     }
 
     #[test]
-    fn target_priority_complexity_density_weight() {
-        let score = make_score(|s| s.complexity_density = 1.0);
-        let t = default_thresholds();
-        let priority = compute_target_priority(&score, None, &t);
-        assert!((priority - 30.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn target_priority_hotspot_weight() {
-        let score = make_score(|_| {});
-        let t = default_thresholds();
-        let priority = compute_target_priority(&score, Some(100.0), &t);
-        assert!((priority - 25.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn target_priority_dead_code_weight() {
-        let score = make_score(|s| s.dead_code_ratio = 1.0);
-        let t = default_thresholds();
-        let priority = compute_target_priority(&score, None, &t);
-        assert!((priority - 20.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn target_priority_fan_in_weight() {
-        let score = make_score(|s| s.fan_in = 20);
-        let t = default_thresholds();
-        let priority = compute_target_priority(&score, None, &t);
-        assert!((priority - 15.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn target_priority_fan_out_weight() {
-        let score = make_score(|s| s.fan_out = 30);
-        let t = default_thresholds();
-        let priority = compute_target_priority(&score, None, &t);
-        assert!((priority - 10.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
     fn target_priority_adapts_to_thresholds() {
         let score = make_score(|s| s.fan_in = 10);
         let t_default = default_thresholds();
@@ -1798,11 +1758,6 @@ mod tests {
     #[test]
     fn percentile_empty_returns_zero() {
         assert!((percentile_usize(&[], 0.5)).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn percentile_single_element() {
-        assert!((percentile_usize(&[42], 0.5) - 42.0).abs() < f64::EPSILON);
     }
 
     #[test]

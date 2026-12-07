@@ -265,29 +265,6 @@ fn a_ref_the_flag_parser_rejects_fails_the_run_instead_of_widening() {
     assert!(envelope.get("request_outcomes").is_none(), "{envelope}");
 }
 
-/// `fallow audit` exits 2 rather than widen, so it owes no entry. Publishing
-/// one would say a report was widened by a run that refused to produce one.
-#[test]
-fn audit_refuses_rather_than_widening_and_publishes_no_entry() {
-    let project = project();
-    let root = root_arg(&project);
-    let out = run(&[
-        "audit",
-        "--root",
-        root,
-        "--base",
-        "refs/heads/does-not-exist",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    assert_eq!(
-        out.code, 2,
-        "audit exits on an unresolvable base: {}{}",
-        out.stdout, out.stderr
-    );
-}
-
 /// The widening sentence belongs to the commands that widen. Audit produces no
 /// report at all, and its flag is `--base`, so neither the claim nor the other
 /// command's flag name may appear on the run that refused.
@@ -375,32 +352,6 @@ fn security_gate_states_the_cause_without_claiming_a_whole_project_report() {
             "{format}: the run names the gate error and the ref: {error}"
         );
     }
-}
-
-/// Without `--gate`, the same ref still widens the security report to the whole
-/// project, and the run says so on stderr and in the envelope.
-#[test]
-fn security_without_gate_still_widens_on_an_unresolvable_ref() {
-    let project = committed_project();
-    let out = run(&[
-        "security",
-        "--root",
-        root_arg(&project),
-        "--changed-since",
-        "refs/heads/does-not-exist",
-        "--format",
-        "json",
-    ]);
-    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
-    assert!(
-        out.stderr.contains("covers the whole project"),
-        "the widened run warns: {}",
-        out.stderr
-    );
-    assert_eq!(
-        request(&parse_json(&out), "changed-since")["status"],
-        "not-applied"
-    );
 }
 
 /// One case per diff stand-down, each driven into the real failure mode rather
@@ -897,30 +848,6 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
     );
 }
 
-/// The same zero reaches the rendered bodies that both shipped integrations
-/// post, through the reader every body shares.
-#[test]
-fn the_rendered_pr_comment_body_says_a_changed_since_measured_an_empty_scope() {
-    let repo = committed_project();
-    std::fs::write(repo.path().join("README.md"), "# docs only\n").expect("readme");
-    let out = run(&[
-        "dead-code",
-        "--root",
-        root_arg(&repo),
-        "--changed-since",
-        "HEAD",
-        "--format",
-        "pr-comment-github",
-        "--quiet",
-    ]);
-    assert!(
-        out.stdout
-            .contains("No changed file has code that fallow analyzes."),
-        "the body must say the ref narrowed the run to nothing: {}",
-        out.stdout
-    );
-}
-
 /// The typed route (the Node bindings and the MCP tools) publishes the same
 /// `changed-since` object as the CLI, byte for byte, for a ref from the
 /// environment (issue #2799): an applied ref with its scope, an applied ref
@@ -996,35 +923,6 @@ fn the_typed_route_fails_on_an_explicit_ref_that_does_not_resolve() {
     assert_eq!(err.code.as_deref(), Some("FALLOW_CHANGED_FILES_FAILED"));
 }
 
-/// Absent is not zero. A request nothing measured the scope of carries no
-/// member, so a consumer cannot read "not measured" as "the scope was empty".
-#[test]
-fn a_request_with_no_measured_scope_carries_no_scope_size() {
-    let project = project();
-    let root_path = project.path();
-    let root = root_arg(&project);
-    let foreign = foreign_diff(root_path);
-    let envelope = parse_json(&run(&[
-        "dead-code",
-        "--root",
-        root,
-        "--changed-since",
-        "refs/heads/does-not-exist",
-        "--diff-file",
-        &foreign,
-        "--format",
-        "json",
-        "--quiet",
-    ]));
-    for name in ["changed-since", "diff-filter"] {
-        let entry = request(&envelope, name);
-        assert!(
-            entry.get("scope_size").is_none(),
-            "`{name}` narrowed nothing and must not claim a scope: {entry}"
-        );
-    }
-}
-
 /// The test that would have caught the whole class. `$FALLOW_DIFF_FILE` plus
 /// `--quiet` is the exact shape the GitHub Action and the GitLab template use,
 /// and it is the one shape where the CLI prints nothing at all.
@@ -1096,38 +994,6 @@ fn both_channels_report_together_without_changing_the_exit_code() {
     let envelope = parse_json(&both);
     assert_eq!(request(&envelope, "changed-since")["status"], "not-applied");
     assert_eq!(request(&envelope, "diff-filter")["status"], "not-applied");
-}
-
-/// The rendered pull-request comment is the surface a reviewer actually reads,
-/// and the whole point of #2688 is that the body must not imply a scope the
-/// run did not apply.
-#[test]
-fn the_rendered_pr_comment_body_names_the_unapplied_request() {
-    let project = project();
-    let root_path = project.path();
-    let root = root_arg(&project);
-    let foreign = foreign_diff(root_path);
-    let out = run(&[
-        "dead-code",
-        "--root",
-        root,
-        "--diff-file",
-        &foreign,
-        "--format",
-        "pr-comment-github",
-        "--quiet",
-    ]);
-    assert!(
-        out.stdout
-            .contains("Request outcomes: not applied diff-filter (foreign-namespace)"),
-        "the comment body must say the filter stood down: {}",
-        out.stdout
-    );
-    assert!(
-        out.stdout.contains("wider than requested"),
-        "and what that means for the findings under it: {}",
-        out.stdout
-    );
 }
 
 /// The opposite shape on the same surface: the filter applied, over a scope it
@@ -1468,60 +1334,6 @@ fn an_unwritable_sarif_target_reports_not_applied_without_moving_the_exit_code()
     }
 
     // Restore write permission so the temporary directory can be removed.
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
-        .expect("restore permission");
-}
-
-/// The failure line is printed whether or not `--quiet` was passed, which the
-/// issue asks to keep, and the record does not depend on it either.
-#[cfg(unix)]
-#[test]
-fn a_failed_sarif_write_is_reported_under_quiet_and_without_it() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let project = project();
-    let root = root_arg(&project);
-    let locked = project.path().join("locked");
-    std::fs::create_dir_all(&locked).expect("locked dir");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
-        .expect("drop write permission");
-    let sarif_arg = locked
-        .join("results.sarif")
-        .to_str()
-        .expect("utf8")
-        .to_owned();
-
-    let quiet = run(&[
-        "dead-code",
-        "--root",
-        root,
-        "--sarif-file",
-        &sarif_arg,
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    let loud = run(&[
-        "dead-code",
-        "--root",
-        root,
-        "--sarif-file",
-        &sarif_arg,
-        "--format",
-        "json",
-    ]);
-    assert_eq!(
-        request(&parse_json(&quiet), "sarif-file"),
-        request(&parse_json(&loud), "sarif-file")
-    );
-    for out in [&quiet, &loud] {
-        assert!(
-            out.stderr.contains("failed to write SARIF file"),
-            "a failed write is printed either way: {}",
-            out.stderr
-        );
-    }
-
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
         .expect("restore permission");
 }

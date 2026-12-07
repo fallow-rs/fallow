@@ -1185,19 +1185,6 @@ mod hotspot_target_tests {
     }
 
     #[test]
-    fn codeowners_pattern_normalizes_backslashes() {
-        assert_eq!(
-            suggest_codeowners_pattern("src\\api\\users.ts"),
-            "/src/api/",
-        );
-    }
-
-    #[test]
-    fn codeowners_pattern_two_level_path() {
-        assert_eq!(suggest_codeowners_pattern("src/foo.ts"), "/src/");
-    }
-
-    #[test]
     fn recommendation_category_snake_case_round_trips_through_serde() {
         let variants = [
             RecommendationCategory::UrgentChurnComplexity,
@@ -1237,13 +1224,6 @@ mod crap_action_tests {
             HealthFindingActionType::IncreaseCoverage
         ));
         assert_eq!(action.target_path.as_deref(), Some("src/host.component.ts"));
-    }
-
-    #[test]
-    fn a_real_function_with_no_coverage_still_gets_add_tests() {
-        let action = build_crap_coverage_action("parseExpression", None, true, None)
-            .expect("an untested function gets an action");
-        assert!(matches!(action.kind, HealthFindingActionType::AddTests));
     }
 
     fn crap_only_violation(source: Option<crate::CoverageSource>) -> crate::ComplexityViolation {

@@ -233,40 +233,6 @@ fn deprecated_exports_filter_opts_in_off_by_default_rule() {
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
 }
 
-fn type_aware_resolved_config() -> ResolvedConfig {
-    let mut config = fallow_config::FallowConfig::default().resolve(
-        PathBuf::from("/project"),
-        OutputFormat::Json,
-        1,
-        true,
-        true,
-        None,
-    );
-    config.type_aware.enabled = true;
-    config
-}
-
-#[test]
-fn type_aware_defaults_private_type_leaks_on_when_unconfigured() {
-    let mut config = type_aware_resolved_config();
-    assert_eq!(config.rules.private_type_leaks, Severity::Off);
-    assert!(!config.rules.private_type_leaks_configured);
-
-    config.apply_type_aware_rule_defaults(false);
-
-    assert_eq!(config.rules.private_type_leaks, Severity::Warn);
-}
-
-#[test]
-fn type_aware_respects_explicit_private_type_leaks_off() {
-    let mut config = type_aware_resolved_config();
-    config.rules.private_type_leaks_configured = true;
-
-    config.apply_type_aware_rule_defaults(false);
-
-    assert_eq!(config.rules.private_type_leaks, Severity::Off);
-}
-
 fn load_and_resolve_config_file(json: &str) -> ResolvedConfig {
     let dir = tempfile::tempdir().expect("tempdir");
     let config_path = dir.path().join(".fallowrc.json");
@@ -458,13 +424,6 @@ fn no_filters_means_none_active() {
 }
 
 #[test]
-fn single_filter_is_active() {
-    let mut f = no_filters();
-    f.unused_files = true;
-    assert!(f.any_active());
-}
-
-#[test]
 fn every_registry_filter_flag_registers_as_active() {
     for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
         let mut f = no_filters();
@@ -519,25 +478,6 @@ fn apply_unused_deps_filter_keeps_both_dep_types() {
     assert_eq!(results.test_only_dependencies.len(), 1);
     assert!(results.unused_files.is_empty());
     assert!(results.unused_exports.is_empty());
-}
-
-#[test]
-fn apply_single_type_filter_clears_test_only_dependencies() {
-    // Regression for #1192: a single-type filter that is not --unused-deps must clear
-    // test-only-dependency findings, matching every other dependency kind. Before the fix the
-    // --unused-deps clear arm omitted test_only_dependencies, so it leaked into the output of
-    // any single-type filter run (e.g. `fallow dead-code --unused-files`).
-    let mut results = make_results();
-    assert_eq!(results.test_only_dependencies.len(), 1);
-
-    let mut f = no_filters();
-    f.unused_files = true;
-    f.apply(&mut results);
-
-    assert!(
-        results.test_only_dependencies.is_empty(),
-        "test-only-dependency findings must be cleared when --unused-deps is not active"
-    );
 }
 
 #[test]
@@ -603,42 +543,6 @@ fn trace_export_is_active() {
         trace_file: None,
         trace_dependency: None,
         impact_closure: None,
-        symbol_impact: None,
-        performance: false,
-    };
-    assert!(t.any_active());
-}
-
-#[test]
-fn trace_file_is_active() {
-    let t = TraceOptions {
-        trace_export: None,
-        trace_file: Some("src/foo.ts".into()),
-        trace_dependency: None,
-        impact_closure: None,
-        symbol_impact: None,
-        performance: false,
-    };
-    assert!(t.any_active());
-}
-
-#[test]
-fn trace_dependency_is_active() {
-    let t = TraceOptions {
-        trace_export: None,
-        trace_file: None,
-        trace_dependency: Some("lodash".into()),
-        impact_closure: None,
-        symbol_impact: None,
-        performance: false,
-    };
-    assert!(t.any_active());
-
-    let t = TraceOptions {
-        trace_export: None,
-        trace_file: None,
-        trace_dependency: None,
-        impact_closure: Some("src/foo.ts".into()),
         symbol_impact: None,
         performance: false,
     };

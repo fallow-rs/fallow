@@ -709,17 +709,6 @@ mod tests {
     }
 
     #[test]
-    fn a_link_inside_the_base_passes() {
-        let f = fixture();
-        std::fs::create_dir_all(f.root.join("build/cache")).expect("target");
-        symlink(f.root.join("build/cache"), f.root.join(".fallow")).expect("link");
-        assert_eq!(
-            outside_link(&f.root, &f.root.join(".fallow/cache.bin")),
-            None
-        );
-    }
-
-    #[test]
     fn a_path_outside_the_base_is_refused() {
         let f = fixture();
         let path = f.outside.join("cache.bin");

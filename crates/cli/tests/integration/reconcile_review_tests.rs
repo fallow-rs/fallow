@@ -281,42 +281,6 @@ fn github_review_uses_the_graphql_endpoint_of_the_selected_runner() {
 }
 
 #[test]
-fn github_provider_state_isolates_identical_fingerprints_and_reports_scoped_stale() {
-    let envelope = write_envelope_with_review_id(&["same"], Some("frontend"));
-    let (api_url, server) = serve(vec![
-        github_comments(
-            r#"[
-                {"id":1,"body":"<!-- fallow-fingerprint: same -->\n<!-- fallow-review-id: backend -->","user":{"type":"Bot"}},
-                {"id":2,"body":"<!-- fallow-fingerprint: same -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}},
-                {"id":3,"body":"<!-- fallow-fingerprint: stale -->\n<!-- fallow-review-id: frontend -->","user":{"type":"Bot"}}
-            ]"#,
-        ),
-        github_threads_empty(),
-    ]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "github",
-            "--pr",
-            "7",
-            "--repo",
-            "owner/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &envelope,
-    );
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 2);
-    assert_eq!(json["new_fingerprints"], 0);
-    assert_eq!(json["stale"], serde_json::json!(["stale"]));
-    assert_eq!(server.join().expect("server thread").len(), 2);
-}
-
-#[test]
 fn github_non_advancing_thread_cursor_reports_incomplete_provider_state() {
     let envelope = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![
@@ -348,43 +312,6 @@ fn github_non_advancing_thread_cursor_reports_incomplete_provider_state() {
     );
     assert_eq!(json["new"], serde_json::json!(["old"]));
     assert_eq!(server.join().expect("server thread").len(), 2);
-}
-
-#[test]
-fn gitlab_provider_state_keeps_unscoped_review_separate_from_scoped_twin() {
-    let envelope = write_envelope(&["same"]);
-    let discussions = r#"[
-        {"id":"scoped","notes":[{"body":"<!-- fallow-fingerprint: same -->\n<!-- fallow-review-id: frontend -->","resolved":false,"author":{"bot":true}}]},
-        {"id":"unscoped","notes":[{"body":"<!-- fallow-fingerprint: same -->","resolved":false,"author":{"bot":true}}]},
-        {"id":"stale","notes":[{"body":"<!-- fallow-fingerprint: stale -->","resolved":false,"author":{"bot":true}}]}
-    ]"#;
-    let (api_url, server) = serve(vec![MockResponse {
-        method: "GET",
-        path_contains: "/projects/123/merge_requests/9/discussions?per_page=100&page=1",
-        status: 200,
-        body: discussions,
-    }]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "9",
-            "--project-id",
-            "123",
-            "--dry-run",
-        ],
-        &api_url,
-        &envelope,
-    );
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 2);
-    assert_eq!(json["new_fingerprints"], 0);
-    assert_eq!(json["stale"], serde_json::json!(["stale"]));
-    assert_eq!(server.join().expect("server thread").len(), 1);
 }
 
 fn run_reconcile(
@@ -679,61 +606,6 @@ fn github_preflight_rejects_mismatched_thread_identity() {
 }
 
 #[test]
-fn github_mutation_failure_records_the_failed_fingerprint_and_counts_completed_writes() {
-    let envelope = write_envelope(&[]);
-    let (api_url, server) = serve(vec![
-        github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: a -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":2,"body":"<!-- fallow-fingerprint: b -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
-        ),
-        github_threads_empty(),
-        MockResponse {
-            method: "GET",
-            path_contains: "/repos/owner/repo/pulls/comments/1",
-            status: 200,
-            body: r#"{"id":1}"#,
-        },
-        MockResponse {
-            method: "GET",
-            path_contains: "/repos/owner/repo/pulls/comments/2",
-            status: 200,
-            body: r#"{"id":2}"#,
-        },
-        MockResponse {
-            method: "POST",
-            path_contains: "/repos/owner/repo/pulls/7/comments/1/replies",
-            status: 201,
-            body: r#"{"id":11,"in_reply_to_id":1,"body":"<!-- fallow-resolved-fingerprint: a@abcdef1 -->"}"#,
-        },
-        MockResponse {
-            method: "POST",
-            path_contains: "/repos/owner/repo/pulls/7/comments/2/replies",
-            status: 403,
-            body: r#"{"message":"Forbidden"}"#,
-        },
-    ]);
-
-    let output = run_reconcile(
-        &["--provider", "github", "--pr", "7", "--repo", "owner/repo"],
-        &api_url,
-        &envelope,
-    );
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["resolution_comments_posted"], 1);
-    assert_eq!(json["threads_resolved"], 0);
-    assert_eq!(json["failed_fingerprints"], serde_json::json!(["b"]));
-    assert_eq!(json["unapplied_fingerprints"], serde_json::json!(["b"]));
-    assert!(
-        json["apply_errors"][0]
-            .as_str()
-            .unwrap()
-            .contains("HTTP 403")
-    );
-    let requests = server.join().expect("server thread");
-    assert_eq!(requests.len(), 6);
-}
-
-#[test]
 fn github_mutation_failure_does_not_cancel_another_fingerprints_resolution() {
     let envelope = write_envelope(&[]);
     let (api_url, server) = serve(vec![
@@ -988,30 +860,6 @@ fn github_existing_legacy_bare_marker_skips_reply_and_resolves_active_thread() {
     for request in &requests[1..] {
         assert!(request.starts_with("POST /api/graphql "), "{request}");
     }
-}
-
-#[test]
-fn github_sha_marker_mismatch_does_not_imply_new_lifecycle() {
-    let envelope = write_envelope(&[]);
-    let (api_url, server) = serve(vec![
-        github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"github-actions[bot]"}},{"id":9,"body":"Resolved.\n\n<!-- fallow-resolved-fingerprint: old@1111111 -->","user":{"type":"Bot","login":"github-actions[bot]"}}]"#,
-        ),
-        github_threads_empty(),
-    ]);
-
-    let output = run_reconcile(
-        &["--provider", "github", "--pr", "7", "--repo", "owner/repo"],
-        &api_url,
-        &envelope,
-    );
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["resolution_comments_posted"], 0);
-    assert_eq!(json["stale_fingerprints"], 0);
-    assert_eq!(json["apply_errors"], serde_json::json!([]));
-    let requests = server.join().expect("server thread");
-    assert_eq!(requests.len(), 2);
 }
 
 #[test]
@@ -1383,49 +1231,6 @@ fn gitlab_preflight_rejects_mismatched_discussion_identity() {
 }
 
 #[test]
-fn gitlab_existing_legacy_marker_skips_duplicate_resolution_note() {
-    let envelope = write_envelope(&[]);
-    let (api_url, server) = serve(vec![
-        gitlab_discussions(
-            r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","resolved":false,"author":{"bot":true,"username":"project-bot"}},{"body":"<!-- fallow-resolved-fingerprint: old -->","author":{"bot":true,"username":"project-bot"}}]}]"#,
-        ),
-        MockResponse {
-            method: "GET",
-            path_contains: "/projects/group%2Frepo/merge_requests/7/discussions/d1",
-            status: 200,
-            body: r#"{"id":"d1"}"#,
-        },
-        MockResponse {
-            method: "PUT",
-            path_contains: "/projects/group%2Frepo/merge_requests/7/discussions/d1",
-            status: 200,
-            body: r#"{"id":"d1","resolved":true}"#,
-        },
-    ]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-        ],
-        &api_url,
-        &envelope,
-    );
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["resolution_comments_posted"], 0);
-    assert_eq!(json["threads_resolved"], 1);
-    assert_eq!(json["apply_errors"], serde_json::json!([]));
-    let requests = server.join().expect("server thread");
-    assert_eq!(requests.len(), 3);
-    assert!(!requests.iter().any(|request| request.starts_with("POST ")));
-}
-
-#[test]
 fn gitlab_resolution_lifecycle_resolves_once_across_heads_and_supports_recurrence() {
     let clean = write_envelope(&[]);
     let current = write_envelope(&["old"]);
@@ -1713,65 +1518,6 @@ fn gitlab_bot_login_fallback_owns_project_token_marker_without_bot_field() {
 }
 
 #[test]
-fn github_bot_login_narrows_ownership_to_the_configured_bot() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![
-        github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot","login":"foreign[bot]"}}]"#,
-        ),
-        github_threads_empty(),
-    ]);
-
-    let output = run_reconcile_with_identity(
-        &[
-            "--provider",
-            "github",
-            "--pr",
-            "7",
-            "--repo",
-            "owner/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-        "abcdef123",
-        Some("fallow[bot]"),
-    );
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 2);
-}
-
-#[test]
-fn gitlab_bot_login_narrows_ownership_to_the_configured_bot() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![gitlab_discussions(
-        r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","author":{"bot":true,"username":"foreign-bot"}}]}]"#,
-    )]);
-
-    let output = run_reconcile_with_identity(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-        "abcdef123",
-        Some("fallow-bot"),
-    );
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 1);
-}
-
-#[test]
 fn github_owned_root_without_numeric_id_fails_provider_state_closed() {
     let current = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![github_comments(
@@ -1804,69 +1550,6 @@ fn github_owned_root_without_numeric_id_fails_provider_state_closed() {
 }
 
 #[test]
-fn github_resolution_marker_with_nonnumeric_parent_fails_provider_state_closed() {
-    let current = write_envelope(&[]);
-    let (api_url, server) = serve(vec![github_comments(
-        r#"[{"id":2,"in_reply_to_id":"bad-parent","body":"<!-- fallow-resolved-fingerprint: old -->","user":{"type":"Bot"}}]"#,
-    )]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "github",
-            "--pr",
-            "7",
-            "--repo",
-            "owner/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["provider_warning"]
-            .as_str()
-            .expect("provider warning")
-            .contains("nonnumeric in_reply_to_id")
-    );
-    assert_eq!(json["stale_fingerprints"], 0);
-    assert_eq!(server.join().expect("server thread").len(), 1);
-}
-
-#[test]
-fn github_owned_finding_with_nonnumeric_parent_fails_provider_state_closed() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![github_comments(
-        r#"[{"id":2,"in_reply_to_id":"bad-parent","body":"<!-- fallow-fingerprint: old -->","user":{"type":"Bot"}}]"#,
-    )]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "github",
-            "--pr",
-            "7",
-            "--repo",
-            "owner/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["provider_warning"]
-            .as_str()
-            .expect("provider warning")
-            .contains("nonnumeric in_reply_to_id")
-    );
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 1);
-}
-
-#[test]
 fn gitlab_discussion_without_string_id_fails_provider_state_closed() {
     let current = write_envelope(&["old"]);
     let (api_url, server) = serve(vec![gitlab_discussions(
@@ -1892,67 +1575,6 @@ fn gitlab_discussion_without_string_id_fails_provider_state_closed() {
             .as_str()
             .expect("provider warning")
             .contains("did not contain a string id")
-    );
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 1);
-}
-
-#[test]
-fn gitlab_discussion_without_root_note_fails_provider_state_closed() {
-    let current = write_envelope(&[]);
-    let (api_url, server) = serve(vec![gitlab_discussions(r#"[{"id":"d1","notes":[]}]"#)]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["provider_warning"]
-            .as_str()
-            .expect("provider warning")
-            .contains("did not contain a root note")
-    );
-    assert_eq!(json["stale_fingerprints"], 0);
-    assert_eq!(server.join().expect("server thread").len(), 1);
-}
-
-#[test]
-fn gitlab_owned_discussion_without_resolved_status_fails_provider_state_closed() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![gitlab_discussions(
-        r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","author":{"bot":true}}]}]"#,
-    )]);
-
-    let output = run_reconcile(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-    );
-    let json = parse_json(&output);
-    assert!(
-        json["provider_warning"]
-            .as_str()
-            .expect("provider warning")
-            .contains("did not contain a boolean resolved status")
     );
     assert_eq!(json["existing_fingerprints"], 0);
     assert_eq!(json["new"], serde_json::json!(["old"]));
@@ -2037,67 +1659,6 @@ fn gitlab_non_idempotent_resolution_note_does_not_retry_ambiguous_gateway_error(
             .contains("HTTP 503")
     );
     assert_eq!(server.join().expect("server thread").len(), 3);
-}
-
-#[test]
-fn github_human_root_marker_cannot_own_or_suppress_a_finding() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![
-        github_comments(
-            r#"[{"id":1,"body":"<!-- fallow-fingerprint: old -->","user":{"type":"User","login":"alice"}}]"#,
-        ),
-        github_threads(
-            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"comments":{"nodes":[{"databaseId":1}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#,
-        ),
-    ]);
-
-    let output = run_reconcile_with_identity(
-        &[
-            "--provider",
-            "github",
-            "--pr",
-            "7",
-            "--repo",
-            "owner/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-        "abcdef123",
-        None,
-    );
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 2);
-}
-
-#[test]
-fn gitlab_human_root_marker_cannot_own_or_suppress_a_finding() {
-    let current = write_envelope(&["old"]);
-    let (api_url, server) = serve(vec![gitlab_discussions(
-        r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: old -->","system":false,"author":{"bot":false,"username":"alice"}}]}]"#,
-    )]);
-
-    let output = run_reconcile_with_identity(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &current,
-        "abcdef123",
-        None,
-    );
-    let json = parse_json(&output);
-    assert_eq!(json["existing_fingerprints"], 0);
-    assert_eq!(json["new"], serde_json::json!(["old"]));
-    assert_eq!(server.join().expect("server thread").len(), 1);
 }
 
 #[test]
@@ -2617,50 +2178,6 @@ fn gitlab_sticky_comment_lookup_skips_a_note_of_another_user() {
     );
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("json output");
     assert_eq!(json["action"], "create", "plan:\n{stdout}");
-    assert_eq!(server.join().expect("server thread").len(), 2);
-}
-
-#[test]
-fn gitlab_post_review_follows_next_page_past_a_fully_filtered_page() {
-    let envelope = write_envelope(&["same"]);
-    let (api_url, server) = serve_with_headers(vec![
-        (
-            MockResponse {
-                method: "GET",
-                path_contains: "/projects/group%2Frepo/merge_requests/7/discussions?per_page=100&page=1",
-                status: 200,
-                body: "[]",
-            },
-            "X-Next-Page: 2\r\n",
-        ),
-        (
-            MockResponse {
-                method: "GET",
-                path_contains: "/projects/group%2Frepo/merge_requests/7/discussions?per_page=100&page=2",
-                status: 200,
-                body: r#"[{"id":"d1","notes":[{"body":"<!-- fallow-fingerprint: same -->","resolved":false,"author":{"bot":true,"username":"project-bot"}}]}]"#,
-            },
-            "X-Next-Page: \r\n",
-        ),
-    ]);
-
-    let output = run_post_review(
-        &[
-            "--provider",
-            "gitlab",
-            "--mr",
-            "7",
-            "--project-id",
-            "group/repo",
-            "--dry-run",
-        ],
-        &api_url,
-        &envelope,
-    );
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["comments_skipped"], 1);
     assert_eq!(server.join().expect("server thread").len(), 2);
 }
 

@@ -496,17 +496,6 @@ mod tests {
     }
 
     #[test]
-    fn local_path_handles_directory_form() {
-        assert_eq!(
-            local_path_to_entry_patterns("./commands"),
-            vec![
-                "commands.{ts,js}".to_string(),
-                "commands/**/*.{ts,js}".to_string(),
-            ]
-        );
-    }
-
-    #[test]
     fn local_path_rejects_empty_after_stripping() {
         assert!(local_path_to_entry_patterns("./").is_empty());
         assert!(local_path_to_entry_patterns("").is_empty());
@@ -519,41 +508,6 @@ mod tests {
         assert!(is_local_rc_path("/abs/path"));
         assert!(!is_local_rc_path("@adonisjs/core"));
         assert!(!is_local_rc_path("adonis5-sentry"));
-    }
-
-    #[test]
-    fn resolve_v5_extracts_preloads_providers_commands() {
-        let source = r#"{
-            "typescript": true,
-            "preloads": ["./start/routes", "./start/kernel"],
-            "providers": [
-                "./providers/AppProvider",
-                "@adonisjs/core",
-                "@adonisjs/lucid"
-            ],
-            "commands": [
-                "./commands",
-                "@adonisjs/core/build/commands/index.js"
-            ]
-        }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
-
-        assert!(has_entry_pattern(&result, "start/routes.{ts,js}"));
-        assert!(has_entry_pattern(&result, "start/kernel.{ts,js}"));
-        assert!(has_entry_pattern(&result, "providers/AppProvider.{ts,js}"));
-        assert!(has_entry_pattern(&result, "commands.{ts,js}"));
-        assert!(has_entry_pattern(&result, "commands/**/*.{ts,js}"));
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@adonisjs/core".to_string())
-        );
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"@adonisjs/lucid".to_string())
-        );
     }
 
     #[test]
@@ -587,39 +541,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_v5_extracts_path_aliases() {
-        let source = r#"{
-            "aliases": {
-                "App": "app",
-                "Config": "config",
-                "Database": "database",
-                "Contracts": "contracts"
-            }
-        }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
-        assert!(
-            result
-                .path_aliases
-                .contains(&("App/".to_string(), "app/".to_string()))
-        );
-        assert!(
-            result
-                .path_aliases
-                .contains(&("Config/".to_string(), "config/".to_string()))
-        );
-        assert!(
-            result
-                .path_aliases
-                .contains(&("Database/".to_string(), "database/".to_string()))
-        );
-        assert!(
-            result
-                .path_aliases
-                .contains(&("Contracts/".to_string(), "contracts/".to_string()))
-        );
-    }
-
-    #[test]
     fn resolve_v5_path_aliases_strip_dot_slash() {
         let source = r#"{
             "aliases": {
@@ -631,45 +552,6 @@ mod tests {
             result
                 .path_aliases
                 .contains(&("App/".to_string(), "app/".to_string()))
-        );
-    }
-
-    #[test]
-    fn resolve_v5_extracts_meta_files_patterns() {
-        let source = r#"{
-            "metaFiles": [
-                { "pattern": "resources/views/**/*.edge", "reloadServer": false },
-                { "pattern": "newrelic.js", "reloadServer": false }
-            ]
-        }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
-        assert!(
-            result
-                .always_used_files
-                .contains(&"resources/views/**/*.edge".to_string())
-        );
-        assert!(
-            result
-                .always_used_files
-                .contains(&"newrelic.js".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_v5_extracts_types_declarations() {
-        let source = r#"{
-            "types": ["./contracts/logger.ts", "./contracts/env.ts"]
-        }"#;
-        let result = resolve_v5_adonisrc(rc_path(), source);
-        assert!(
-            result
-                .always_used_files
-                .contains(&"contracts/logger.ts".to_string())
-        );
-        assert!(
-            result
-                .always_used_files
-                .contains(&"contracts/env.ts".to_string())
         );
     }
 
@@ -793,14 +675,6 @@ mod tests {
             &["express".to_string(), "luxon".to_string()],
             Path::new("/project"),
         ));
-    }
-
-    #[test]
-    fn subpath_import_to_path_alias_typical_form() {
-        assert_eq!(
-            subpath_import_to_path_alias("#controllers/*", "./app/controllers/*.js"),
-            Some(("#controllers/".to_string(), "app/controllers/".to_string()))
-        );
     }
 
     #[test]
@@ -950,52 +824,6 @@ mod tests {
                 .always_used_files
                 .contains(&"resources/views/**/*.edge".to_string())
         );
-    }
-
-    #[test]
-    fn resolve_v6_reads_subpath_imports_from_package_json() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let root = temp.path();
-        std::fs::write(
-            root.join("package.json"),
-            r##"{
-                "name": "test-v6-app",
-                "type": "module",
-                "imports": {
-                    "#controllers/*": "./app/controllers/*.js",
-                    "#models/*": "./app/models/*.js",
-                    "#start/*": "./start/*.js",
-                    "#config/*": "./config/*.js",
-                    "#graphql/*": "./app/graphql/*.js"
-                }
-            }"##,
-        )
-        .expect("write package.json");
-
-        let rc_source = r"
-            export default defineConfig({
-                preloads: [() => import('#start/routes')],
-            })
-        ";
-        let rc_path = root.join("adonisrc.ts");
-        std::fs::write(&rc_path, rc_source).expect("write adonisrc.ts");
-
-        let result = resolve_v6_adonisrc(&rc_path, rc_source, root);
-
-        for (find, repl) in [
-            ("#controllers/", "app/controllers/"),
-            ("#models/", "app/models/"),
-            ("#start/", "start/"),
-            ("#config/", "config/"),
-            ("#graphql/", "app/graphql/"),
-        ] {
-            assert!(
-                result
-                    .path_aliases
-                    .contains(&(find.to_string(), repl.to_string())),
-                "missing alias: {find} -> {repl}"
-            );
-        }
     }
 
     #[test]

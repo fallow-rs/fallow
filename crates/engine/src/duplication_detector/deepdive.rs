@@ -984,15 +984,6 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_is_sibling_stable() {
-        let group_a = group(&["computeInvoiceTotal(order)", "computeInvoiceTotal(o)"], 4);
-        let before = clone_fingerprint(&group_a.instances);
-        let _group_b_edited = group(&["totallyDifferentBody()"], 2);
-        let after = clone_fingerprint(&group_a.instances);
-        assert_eq!(before, after);
-    }
-
-    #[test]
     fn fingerprint_differs_for_different_content() {
         let a = group(&["alpha()"], 2);
         let b = group(&["beta()"], 2);

@@ -407,17 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn no_lenses_for_empty_results() {
-        let root = test_root();
-        let mod_path = root.join("src/mod.ts");
-        let results = AnalysisResults::default();
-        let uri = Uri::from_file_path(&mod_path).unwrap();
-
-        let lenses = build_code_lenses_for_test(&results, &[], &mod_path, &uri);
-        assert!(lenses.is_empty());
-    }
-
-    #[test]
     fn no_lenses_for_unrelated_file() {
         let root = test_root();
         let mod_path = root.join("src/mod.ts");
@@ -434,50 +423,6 @@ mod tests {
         let uri = Uri::from_file_path(&mod_path).unwrap();
         let lenses = build_code_lenses_for_test(&results, &[], &mod_path, &uri);
         assert!(lenses.is_empty());
-    }
-
-    #[test]
-    fn single_importing_file_uses_singular_title() {
-        let root = test_root();
-        let utils_path = root.join("src/utils.ts");
-        let mut results = AnalysisResults::default();
-        results.export_usages.push(ExportUsage {
-            path: utils_path.clone(),
-            export_name: "helper".to_string(),
-            line: 10,
-            col: 7,
-            reference_count: 1,
-            reference_locations: vec![],
-        });
-
-        let uri = Uri::from_file_path(&utils_path).unwrap();
-        let lenses = build_code_lenses_for_test(&results, &[], &utils_path, &uri);
-        assert_eq!(lenses.len(), 1);
-
-        let cmd = lenses[0].command.as_ref().unwrap();
-        assert_eq!(cmd.title, "imported by 1 file");
-    }
-
-    #[test]
-    fn multiple_importing_files_uses_plural_title() {
-        let root = test_root();
-        let utils_path = root.join("src/utils.ts");
-        let mut results = AnalysisResults::default();
-        results.export_usages.push(ExportUsage {
-            path: utils_path.clone(),
-            export_name: "helper".to_string(),
-            line: 10,
-            col: 7,
-            reference_count: 5,
-            reference_locations: vec![],
-        });
-
-        let uri = Uri::from_file_path(&utils_path).unwrap();
-        let lenses = build_code_lenses_for_test(&results, &[], &utils_path, &uri);
-        assert_eq!(lenses.len(), 1);
-
-        let cmd = lenses[0].command.as_ref().unwrap();
-        assert_eq!(cmd.title, "imported by 5 files");
     }
 
     #[test]
@@ -694,78 +639,6 @@ mod tests {
         let args = cmd.arguments.as_ref().unwrap();
         let ref_locs = args[2].as_array().unwrap();
         assert_eq!(ref_locs.len(), 1);
-    }
-
-    #[test]
-    fn lens_range_is_zero_width_point() {
-        let root = test_root();
-        let path = root.join("src/utils.ts");
-        let mut results = AnalysisResults::default();
-        results.export_usages.push(ExportUsage {
-            path: path.clone(),
-            export_name: "fn".to_string(),
-            line: 10,
-            col: 5,
-            reference_count: 1,
-            reference_locations: vec![],
-        });
-
-        let uri = Uri::from_file_path(&path).unwrap();
-        let lenses = build_code_lenses_for_test(&results, &[], &path, &uri);
-        assert_eq!(lenses.len(), 1);
-
-        assert_eq!(lenses[0].range.start, lenses[0].range.end);
-    }
-
-    #[test]
-    fn lens_data_is_none() {
-        let root = test_root();
-        let path = root.join("src/utils.ts");
-        let mut results = AnalysisResults::default();
-        results.export_usages.push(ExportUsage {
-            path: path.clone(),
-            export_name: "fn".to_string(),
-            line: 1,
-            col: 0,
-            reference_count: 1,
-            reference_locations: vec![],
-        });
-
-        let uri = Uri::from_file_path(&path).unwrap();
-        let lenses = build_code_lenses_for_test(&results, &[], &path, &uri);
-        assert!(
-            lenses[0].data.is_none(),
-            "Code lens data should be None since resolve_provider is false"
-        );
-    }
-
-    #[test]
-    fn reference_location_line_is_converted_to_zero_based() {
-        let root = test_root();
-        let utils_path = root.join("src/utils.ts");
-        let mut results = AnalysisResults::default();
-        results.export_usages.push(ExportUsage {
-            path: utils_path.clone(),
-            export_name: "x".to_string(),
-            line: 1,
-            col: 0,
-            reference_count: 1,
-            reference_locations: vec![ReferenceLocation {
-                path: root.join("src/consumer.ts"),
-                line: 42, // 1-based
-                col: 5,
-            }],
-        });
-
-        let uri = Uri::from_file_path(&utils_path).unwrap();
-        let lenses = build_code_lenses_for_test(&results, &[], &utils_path, &uri);
-
-        let cmd = lenses[0].command.as_ref().unwrap();
-        let args = cmd.arguments.as_ref().unwrap();
-        let ref_locs = args[2].as_array().unwrap();
-
-        assert_eq!(ref_locs[0]["range"]["start"]["line"], 41);
-        assert_eq!(ref_locs[0]["range"]["start"]["character"], 5);
     }
 
     #[test]

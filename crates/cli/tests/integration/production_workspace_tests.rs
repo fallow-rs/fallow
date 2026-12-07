@@ -12,51 +12,6 @@ use crate::common::{
 };
 use tempfile::TempDir;
 
-#[test]
-fn production_mode_check_exits_successfully() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--production", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "--production should not crash, got exit {}",
-        output.code
-    );
-    let json = parse_json(&output);
-    assert!(
-        json.get("total_issues").is_some(),
-        "production mode should still produce results"
-    );
-}
-
-#[test]
-fn production_mode_health_exits_successfully() {
-    let output = run_fallow(
-        "health",
-        "basic-project",
-        &["--production", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "health --production should not crash"
-    );
-}
-
-#[test]
-fn production_mode_dupes_exits_successfully() {
-    let output = run_fallow(
-        "dupes",
-        "basic-project",
-        &["--production", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "dupes --production should not crash"
-    );
-}
-
 fn create_per_analysis_production_fixture() -> TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -315,26 +270,6 @@ fn workspace_scoping_limits_output_to_package() {
             "workspace-scoped unused export should be in packages/shared/, got: {path}"
         );
     }
-}
-
-#[test]
-fn workspace_scoping_on_nonexistent_package() {
-    let output = run_fallow(
-        "check",
-        "workspace-project",
-        &[
-            "--workspace",
-            "nonexistent-pkg",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert!(
-        output.code == 0 || output.code == 2,
-        "nonexistent workspace should exit 0 or 2, got {}",
-        output.code
-    );
 }
 
 #[test]

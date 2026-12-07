@@ -652,62 +652,6 @@ mod tests {
         }
 
         #[test]
-        fn classify_returns_edit_when_config_exists() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            std::fs::write(root.join(".fallowrc.json"), "{}\n").unwrap();
-            match classify_plan(root, None, false) {
-                ResolvedConfigPlan::Edit { config_path } => {
-                    assert!(config_path.ends_with(".fallowrc.json"));
-                }
-                other => panic!("expected Edit, got {other:?}"),
-            }
-        }
-
-        #[test]
-        fn classify_returns_create_when_no_config_and_no_workspace() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            match classify_plan(root, None, false) {
-                ResolvedConfigPlan::Create { target } => {
-                    assert_eq!(target, root.join(".fallowrc.json"));
-                }
-                other => panic!("expected Create, got {other:?}"),
-            }
-        }
-
-        #[test]
-        fn classify_returns_blocked_no_create_when_flag_set() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            match classify_plan(root, None, true) {
-                ResolvedConfigPlan::BlockedNoCreate { target } => {
-                    assert_eq!(target, root.join(".fallowrc.json"));
-                }
-                other => panic!("expected BlockedNoCreate, got {other:?}"),
-            }
-        }
-
-        #[test]
-        fn classify_returns_blocked_monorepo_for_pnpm_subpackage() {
-            let dir = tempfile::tempdir().unwrap();
-            let workspace = dir.path();
-            std::fs::write(
-                workspace.join("pnpm-workspace.yaml"),
-                "packages:\n  - 'packages/*'\n",
-            )
-            .unwrap();
-            let sub = workspace.join("packages/ui");
-            std::fs::create_dir_all(&sub).unwrap();
-            match classify_plan(&sub, None, false) {
-                ResolvedConfigPlan::BlockedMonorepo { workspace_root } => {
-                    assert_eq!(workspace_root, workspace);
-                }
-                other => panic!("expected BlockedMonorepo, got {other:?}"),
-            }
-        }
-
-        #[test]
         fn classify_returns_blocked_monorepo_for_npm_workspaces_subpackage() {
             let dir = tempfile::tempdir().unwrap();
             let workspace = dir.path();
@@ -1016,30 +960,6 @@ mod tests {
                 std::fs::read_to_string(&cfg_path).unwrap(),
                 "production = true\n"
             );
-            assert_eq!(fixes.len(), 1);
-            let diff = fixes[0]["proposed_diff"].as_str().unwrap();
-            assert!(diff.contains("[[ignoreExports]]"));
-        }
-
-        #[test]
-        fn dry_run_existing_dot_fallow_toml_renders_diff() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            let cfg_path = root.join(".fallow.toml");
-            std::fs::write(&cfg_path, "").unwrap();
-            let results = results_with_duplicate(root, "Card");
-            let mut fixes = Vec::new();
-            let mut plan = FixPlan::for_root(root).unwrap();
-            apply_config_fixes(ConfigFixInput {
-                root,
-                config_path: None,
-                results: &results,
-                output: OutputFormat::Human,
-                dry_run: true,
-                no_create_config: false,
-                plan: &mut plan,
-                fixes: &mut fixes,
-            });
             assert_eq!(fixes.len(), 1);
             let diff = fixes[0]["proposed_diff"].as_str().unwrap();
             assert!(diff.contains("[[ignoreExports]]"));

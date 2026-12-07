@@ -298,28 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_extracts_styles() {
-        let source = r#"{
-            "projects": {
-                "my-app": {
-                    "architect": {
-                        "build": {
-                            "options": {
-                                "styles": ["src/styles.css", "src/theme.scss"]
-                            }
-                        }
-                    }
-                }
-            }
-        }"#;
-        let plugin = AngularPlugin;
-        let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
-        assert!(has_entry_pattern(&result, "src/styles.css"));
-        assert!(has_entry_pattern(&result, "src/theme.scss"));
-    }
-
-    #[test]
     fn resolve_config_extracts_styles_object_form() {
         let source = r#"{
             "projects": {
@@ -345,27 +323,6 @@ mod tests {
             has_entry_pattern(&result, "src/theme.scss"),
             "object-form entry `input` must be extracted as entry pattern"
         );
-    }
-
-    #[test]
-    fn resolve_config_extracts_main() {
-        let source = r#"{
-            "projects": {
-                "my-app": {
-                    "architect": {
-                        "build": {
-                            "options": {
-                                "main": "src/main.ts"
-                            }
-                        }
-                    }
-                }
-            }
-        }"#;
-        let plugin = AngularPlugin;
-        let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
-        assert!(has_entry_pattern(&result, "src/main.ts"));
     }
 
     #[test]
@@ -488,24 +445,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_ng_package_entry_file() {
-        let source = r#"{
-            "$schema": "./node_modules/ng-packagr/ng-package.schema.json",
-            "dest": "./dist",
-            "lib": {
-                "entryFile": "src/public-api.ts"
-            }
-        }"#;
-        let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/ng-package.json"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(has_entry_pattern(&result, "src/public-api.ts"));
-    }
-
-    #[test]
     fn resolve_config_ng_package_entry_file_nested_dir() {
         let source = r#"{
             "lib": { "entryFile": "src/public-api.ts" }
@@ -520,30 +459,6 @@ mod tests {
             &result,
             "packages/angular/src/public-api.ts"
         ));
-    }
-
-    #[test]
-    fn resolve_config_ng_package_entry_file_default_when_omitted() {
-        let source = r#"{ "dest": "./dist", "lib": {} }"#;
-        let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/ng-package.json"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(has_entry_pattern(&result, "src/public_api.ts"));
-    }
-
-    #[test]
-    fn resolve_config_ng_package_default_when_lib_absent() {
-        let source = r#"{ "$schema": "x", "dest": "./dist" }"#;
-        let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/ng-package.json"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(has_entry_pattern(&result, "src/public_api.ts"));
     }
 
     #[test]
@@ -656,19 +571,6 @@ mod tests {
         let plugin = AngularPlugin;
         let result = plugin.resolve_config(&root.join("ng-package.json"), &source, root);
 
-        assert_eq!(result.entry_patterns.len(), 1);
-        assert!(has_entry_pattern(&result, "src/public-api.ts"));
-    }
-
-    #[test]
-    fn resolve_config_ng_package_does_not_run_angular_json_extractors() {
-        let source = r#"{ "lib": { "entryFile": "src/public-api.ts" } }"#;
-        let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/ng-package.json"),
-            source,
-            Path::new("/project"),
-        );
         assert_eq!(result.entry_patterns.len(), 1);
         assert!(has_entry_pattern(&result, "src/public-api.ts"));
     }

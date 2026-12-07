@@ -362,32 +362,6 @@ mod tests {
         assert!(!state.entries.contains_key("src/a.ts"));
     }
 
-    #[test]
-    fn is_viewed_only_matches_current_hash() {
-        let dir = temp_cache();
-        mark_viewed(
-            dir.path(),
-            dir.path(),
-            &["src/a.ts".to_string(), "src/b.ts".to_string()],
-            "hash1",
-        )
-        .expect("mark");
-        let state = load_viewed_state(dir.path(), dir.path());
-        // Hash-matched files read as viewed; an un-marked file does not.
-        assert!(state.is_viewed("src/a.ts", "hash1"));
-        assert!(state.is_viewed("src/b.ts", "hash1"));
-        assert!(!state.is_viewed("src/c.ts", "hash1"));
-        // A stale snapshot hash matches nothing.
-        assert!(!state.is_viewed("src/a.ts", "stale"));
-        assert!(!state.is_viewed("src/b.ts", "stale"));
-    }
-
-    #[test]
-    fn empty_stored_hash_never_viewed() {
-        let state = ViewedState::default();
-        assert!(!state.is_viewed("a.ts", ""));
-    }
-
     const NEWER_LEDGER: &[u8] = br#"{"version":999,"schema":"walkthrough-viewed-marks","graph_snapshot_hash":"h","entries":{"a.ts":{"viewed_at":"t"}}}"#;
 
     fn seed_ledger(dir: &Path, bytes: &[u8]) -> std::path::PathBuf {

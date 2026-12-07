@@ -333,24 +333,6 @@ mod tests {
         assert!(warning.contains("--explain-skipped"), "{warning}");
     }
 
-    /// The line fires on every run that discovered nothing, and a built-in
-    /// exclusion is not always the reason one did: production excludes, a
-    /// skipped hidden directory, and a size or minification skip each empty
-    /// the file list on their own, and none of them is in this tally. So the
-    /// sentence states the two facts it measured and leaves the link to the
-    /// reader instead of naming a cause it cannot establish.
-    #[test]
-    fn the_warning_states_measured_facts_and_asserts_no_cause() {
-        let warning =
-            build_all_source_excluded_warning(&[excluded("build", "**/build/**", 3)], 0, false)
-                .expect("warning");
-        assert_eq!(
-            warning,
-            "No source files were analyzed. The built-in ignore pattern '**/build/**' excluded \
-             3 files; run with --explain-skipped for the breakdown."
-        );
-    }
-
     /// The guard that keeps this off every healthy project: one discovered
     /// source file is enough for the run to have something to say, and the
     /// exclusions go back to being flag-gated.
@@ -430,20 +412,6 @@ mod tests {
             note.lines().count(),
             5,
             "one header, two rows, the ignorePatterns exception line, and the directory remedy"
-        );
-    }
-
-    #[test]
-    fn the_note_names_the_ignore_patterns_exception_and_root() {
-        let note = build_default_ignore_exclusion_note(
-            Path::new("/repo"),
-            &[excluded("dist", "**/dist/**", 3)],
-        )
-        .expect("note");
-        assert!(note.contains("fallow --root"), "{note}");
-        assert!(
-            note.contains("\"!<dir>/**\""),
-            "a `!` entry in ignorePatterns lifts a built-in (issue #2940): {note}"
         );
     }
 

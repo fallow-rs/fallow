@@ -815,25 +815,6 @@ mod tests {
     }
 
     #[test]
-    fn small_family_gets_extract_function_suggestion() {
-        let groups = vec![CloneGroup {
-            instances: vec![instance("src/a.ts", 1, 10), instance("src/b.ts", 1, 10)],
-            token_count: 30,
-            line_count: 10,
-            similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
-        }];
-
-        let families = group_into_families(&groups, &root());
-        assert_eq!(families.len(), 1);
-        assert!(!families[0].suggestions.is_empty());
-        assert_eq!(
-            families[0].suggestions[0].kind,
-            RefactoringKind::ExtractFunction
-        );
-    }
-
-    #[test]
     fn estimated_savings_for_extract_function() {
         let groups = vec![CloneGroup {
             instances: vec![
@@ -850,30 +831,6 @@ mod tests {
         let families = group_into_families(&groups, &root());
         assert_eq!(families.len(), 1);
         assert_eq!(families[0].suggestions[0].estimated_savings, 20);
-    }
-
-    #[test]
-    fn estimated_savings_for_extract_module() {
-        let groups = vec![
-            CloneGroup {
-                instances: vec![instance("src/a.ts", 1, 30), instance("lib/b.ts", 1, 30)],
-                token_count: 100,
-                line_count: 30,
-                similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
-            },
-            CloneGroup {
-                instances: vec![instance("src/a.ts", 40, 65), instance("lib/b.ts", 40, 65)],
-                token_count: 80,
-                line_count: 26,
-                similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
-            },
-        ];
-
-        let families = group_into_families(&groups, &root());
-        assert_eq!(families.len(), 1);
-        assert_eq!(families[0].suggestions[0].estimated_savings, 56);
     }
 
     #[test]

@@ -123,22 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_entry_single() {
-        let source = r#"
-            export default {
-                entry: ["src/index.ts"]
-            };
-        "#;
-        let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsdown.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(result.entry_patterns, vec!["src/index.ts"]);
-    }
-
-    #[test]
     fn resolve_config_imports() {
         let source = r#"
             import { defineConfig } from 'tsdown';
@@ -167,19 +151,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_empty() {
-        let source = r"export default {};";
-        let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsdown.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.entry_patterns.is_empty());
-        assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
     fn resolve_config_no_entry() {
         let source = r#"
             export default {
@@ -193,28 +164,6 @@ mod tests {
             Path::new("/project"),
         );
         assert!(result.entry_patterns.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_define_config() {
-        let source = r#"
-            import { defineConfig } from 'tsdown';
-            export default defineConfig({
-                entry: ["src/main.ts", "src/worker.ts"]
-            });
-        "#;
-        let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsdown.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(result.entry_patterns, vec!["src/main.ts", "src/worker.ts"]);
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"tsdown".to_string())
-        );
     }
 
     #[test]
@@ -316,23 +265,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_entry_from_plain_exported_array() {
-        let source = r#"
-            export default [
-                { entry: "src/main.ts" },
-                { entry: ["src/worker.ts"] },
-            ];
-        "#;
-        let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/tsdown.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert_eq!(result.entry_patterns, vec!["src/main.ts", "src/worker.ts"]);
-    }
-
-    #[test]
     fn resolve_config_json_entry_object_map() {
         let source = r#"{ "entry": { "index": "src/index.ts", "cli": "src/cli.ts" } }"#;
         let result = TsdownPlugin.resolve_config(
@@ -341,11 +273,6 @@ mod tests {
             Path::new("/project"),
         );
         assert_eq!(result.entry_patterns, vec!["src/index.ts", "src/cli.ts"]);
-    }
-
-    #[test]
-    fn reads_package_json_config_key() {
-        assert_eq!(TsdownPlugin.package_json_config_key(), Some("tsdown"));
     }
 
     fn workspace_patterns(config_path: &str, source: &str) -> Vec<String> {

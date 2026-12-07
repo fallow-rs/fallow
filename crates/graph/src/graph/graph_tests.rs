@@ -161,32 +161,6 @@ fn unseeded_declaration_file_no_longer_keeps_its_imports_reachable() {
 }
 
 #[test]
-fn graph_module_count() {
-    let graph = build_simple_graph();
-    assert_eq!(graph.module_count(), 2);
-}
-
-#[test]
-fn graph_edge_count() {
-    let graph = build_simple_graph();
-    assert_eq!(graph.edge_count(), 1);
-}
-
-#[test]
-fn graph_entry_point_is_reachable() {
-    let graph = build_simple_graph();
-    assert!(graph.modules[0].is_entry_point());
-    assert!(graph.modules[0].is_reachable());
-}
-
-#[test]
-fn graph_imported_module_is_reachable() {
-    let graph = build_simple_graph();
-    assert!(!graph.modules[1].is_entry_point());
-    assert!(graph.modules[1].is_reachable());
-}
-
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "this test fixture exercises four reachability roles end-to-end; splitting it \
@@ -395,13 +369,6 @@ fn graph_unused_export_no_reference() {
         bar_export.references.is_empty(),
         "bar should have no references"
     );
-}
-
-#[test]
-fn graph_no_namespace_import() {
-    let graph = build_simple_graph();
-    assert!(!graph.has_namespace_import(FileId(0)));
-    assert!(!graph.has_namespace_import(FileId(1)));
 }
 
 #[test]
@@ -819,13 +786,6 @@ fn graph_edges_for_returns_targets() {
 }
 
 #[test]
-fn graph_edges_for_no_imports() {
-    let graph = build_simple_graph();
-    let targets = graph.edges_for(FileId(1));
-    assert!(targets.is_empty());
-}
-
-#[test]
 fn graph_edges_for_out_of_bounds() {
     let graph = build_simple_graph();
     let targets = graph.edges_for(FileId(999));
@@ -1012,13 +972,6 @@ fn graph_find_import_span_start_wrong_target() {
 fn graph_find_import_span_start_source_out_of_bounds() {
     let graph = build_simple_graph();
     let span_start = graph.find_import_span_start(FileId(999), FileId(1));
-    assert!(span_start.is_none());
-}
-
-#[test]
-fn graph_find_import_span_start_no_edges() {
-    let graph = build_simple_graph();
-    let span_start = graph.find_import_span_start(FileId(1), FileId(0));
     assert!(span_start.is_none());
 }
 

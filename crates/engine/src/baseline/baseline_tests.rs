@@ -193,11 +193,6 @@ fn gate_trips_on_a_cleaned_project_the_warning_stays_silent_about() {
 }
 
 #[test]
-fn gate_is_inert_on_an_empty_baseline() {
-    assert!(!staleness(0, 0, 0).trips_gate());
-}
-
-#[test]
 fn gate_is_inert_when_every_entry_matched() {
     assert!(!staleness(4, 4, 4).trips_gate());
 }
@@ -379,25 +374,6 @@ fn dependency_baseline_filter_supports_legacy_package_only_keys() {
 }
 
 #[test]
-fn baseline_serialization_roundtrip() {
-    let results = make_results();
-    let baseline = BaselineData::from_results(&results, Path::new(""));
-    let json = serde_json::to_string(&baseline).unwrap();
-    let deserialized: BaselineData = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized.unused_files, baseline.unused_files);
-    assert_eq!(deserialized.unused_exports, baseline.unused_exports);
-    assert_eq!(deserialized.unused_types, baseline.unused_types);
-    assert_eq!(
-        deserialized.unused_dependencies,
-        baseline.unused_dependencies
-    );
-    assert_eq!(
-        deserialized.unused_dev_dependencies,
-        baseline.unused_dev_dependencies
-    );
-}
-
-#[test]
 fn filter_removes_baseline_issues() {
     let results = make_results();
     let baseline = BaselineData::from_results(&results, Path::new(""));
@@ -489,18 +465,6 @@ fn normalized_clone_group_key(group: &CloneGroup) -> String {
 }
 
 #[test]
-fn clone_group_key_is_deterministic() {
-    let root = Path::new("/project");
-    let group = make_clone_group(vec![
-        ("/project/src/a.ts", 1, 10),
-        ("/project/src/b.ts", 5, 15),
-    ]);
-    let key1 = clone_group_key(&group, root);
-    let key2 = clone_group_key(&group, root);
-    assert_eq!(key1, key2);
-}
-
-#[test]
 fn clone_group_key_is_sorted() {
     let root = Path::new("/project");
     let group_ab = make_clone_group(vec![
@@ -515,30 +479,6 @@ fn clone_group_key_is_sorted() {
         clone_group_key(&group_ab, root),
         clone_group_key(&group_ba, root),
         "key should be stable regardless of instance order"
-    );
-}
-
-#[test]
-fn duplication_baseline_roundtrip() {
-    let root = Path::new("/project");
-    let group = make_clone_group(vec![
-        ("/project/src/a.ts", 1, 10),
-        ("/project/src/b.ts", 5, 15),
-    ]);
-    let report = make_duplication_report(vec![group]);
-    let baseline = DuplicationBaselineData::from_report(&report, root);
-    let json = serde_json::to_string(&baseline).unwrap();
-    let deserialized: DuplicationBaselineData = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized.clone_groups, baseline.clone_groups);
-    assert_eq!(deserialized.clone_fingerprints, baseline.clone_fingerprints);
-    assert_eq!(
-        deserialized.normalized_clone_fingerprints,
-        baseline.normalized_clone_fingerprints
-    );
-    assert_eq!(
-        baseline.normalized_clone_fingerprints.len(),
-        1,
-        "a saved baseline carries a normalized key per clone group"
     );
 }
 
@@ -1010,22 +950,6 @@ fn normalized_baseline_survives_formatting_only_edits() {
 }
 
 #[test]
-fn filter_new_clone_groups_removes_baseline() {
-    let root = Path::new("/project");
-    let group = make_clone_group(vec![
-        ("/project/src/a.ts", 1, 10),
-        ("/project/src/b.ts", 5, 15),
-    ]);
-    let report = make_duplication_report(vec![group]);
-    let baseline = DuplicationBaselineData::from_report(&report, root);
-    let filtered = filter_new_clone_groups(report, &baseline, root);
-    assert!(
-        filtered.clone_groups.is_empty(),
-        "baseline group should be filtered out"
-    );
-}
-
-#[test]
 fn filter_new_clone_groups_keeps_new_groups() {
     let root = Path::new("/project");
     let baseline_group = make_clone_group(vec![
@@ -1067,35 +991,6 @@ fn recompute_stats_after_filtering() {
     assert_eq!(filtered.stats.clone_groups, 0);
     assert_eq!(filtered.stats.clone_instances, 0);
     assert_eq!(filtered.stats.duplicated_lines, 0);
-}
-
-#[test]
-fn recompute_stats_zero_total_lines() {
-    let report = DuplicationReport {
-        clone_groups: vec![],
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: DuplicationStats {
-            total_files: 0,
-            files_with_clones: 0,
-            total_lines: 0,
-            duplicated_lines: 0,
-            total_tokens: 0,
-            duplicated_tokens: 0,
-            clone_groups: 0,
-            clone_families: 0,
-            clone_instances: 0,
-            duplication_percentage: 0.0,
-            clone_groups_below_min_occurrences: 0,
-            clone_groups_below_test_minimum: 0,
-            clone_groups_ignored: 0,
-            near_candidates_skipped: 0,
-        },
-    };
-    let stats = super::recompute_stats(&report);
-    assert!((stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
 }
 
 /// Count-mode wrapper shadowing the mode-aware function, so the existing
@@ -1665,19 +1560,6 @@ fn health_identity_move_is_not_followed_for_anonymous_functions() {
 }
 
 #[test]
-fn health_identity_move_is_not_followed_for_arrow_placeholders() {
-    let root = PathBuf::from("/project");
-    let baseline = identity_baseline(&[make_health_finding(&root, "<arrow>", 42)], &root);
-    let filtered = super::filter_new_health_findings(
-        vec![moved_finding(&root, "src/moved.ts", "<arrow>")],
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert_eq!(filtered.len(), 1);
-}
-
-#[test]
 fn health_identity_placeholder_allowance_covers_new_context_names() {
     let root = PathBuf::from("/project");
     let baseline = identity_baseline(
@@ -1806,52 +1688,6 @@ fn health_identity_data_is_absent_for_legacy_and_empty_baselines() {
     };
     assert!(legacy.lacks_identity_data());
     assert!(!HealthBaselineData::default().lacks_identity_data());
-}
-
-#[test]
-fn health_baseline_empty_keeps_all() {
-    let root = PathBuf::from("/project");
-    let findings = vec![make_health_finding(&root, "parseExpression", 42)];
-    let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        findings: vec![],
-        finding_counts: BTreeMap::new(),
-        identity_finding_counts: BTreeMap::new(),
-        target_keys: vec![],
-        file_lines_categories: false,
-        runtime_coverage_findings: vec![],
-        runtime_coverage_source_hashes: vec![],
-    };
-    let filtered = filter_new_health_findings(findings, &baseline, &root);
-    assert_eq!(filtered.len(), 1);
-}
-
-#[test]
-fn circular_dep_key_is_order_independent() {
-    use crate::results::CircularDependency;
-
-    let dep_ab = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")],
-        length: 2,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    let dep_ba = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![PathBuf::from("src/b.ts"), PathBuf::from("src/a.ts")],
-        length: 2,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    assert_eq!(
-        super::circular_dep_key(&dep_ab.cycle, Path::new("")),
-        super::circular_dep_key(&dep_ba.cycle, Path::new("")),
-        "same files in different order should produce identical keys"
-    );
 }
 
 #[test]

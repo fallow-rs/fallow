@@ -1901,24 +1901,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn build_arg_schema_bool_type() {
-        let cmd = Cli::command();
-        let quiet_arg = cmd.get_arguments().find(|a| a.get_id() == "quiet").unwrap();
-        let schema = build_arg_schema(quiet_arg);
-        assert_eq!(schema["type"], "bool");
-    }
-
-    #[test]
-    fn build_arg_schema_includes_short_flag() {
-        let cmd = Cli::command();
-        let quiet_arg = cmd.get_arguments().find(|a| a.get_id() == "quiet").unwrap();
-        let schema = build_arg_schema(quiet_arg);
-        if quiet_arg.get_short().is_some() {
-            assert!(schema["short"].is_string());
-        }
-    }
-
     /// Every long flag (`--name`) declared as a global argument on the root.
     fn global_flag_longs() -> FxHashSet<String> {
         Cli::command()

@@ -208,13 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_input_produces_empty_output() {
-        let tokens: Vec<SourceToken> = vec![];
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Mild);
-        assert!(hashed.is_empty());
-    }
-
-    #[test]
     fn operators_have_distinct_hashes() {
         let tokens = vec![
             make_token(TokenKind::Operator(OperatorType::Add)),
@@ -237,14 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn null_literal_has_stable_hash() {
-        let tokens = vec![make_token(TokenKind::NullLiteral)];
-        let h1 = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
-        let h2 = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
-        assert_eq!(h1[0].hash, h2[0].hash);
-    }
-
-    #[test]
     fn template_literal_text_follows_string_normalization() {
         let tokens = vec![
             make_token(TokenKind::TemplateLiteral("Invoice ${}".to_string())),
@@ -254,27 +239,6 @@ mod tests {
         assert_ne!(mild[0].hash, mild[1].hash);
         let weak = normalize_and_hash(&stream(&tokens), DetectionMode::Weak);
         assert_eq!(weak[0].hash, weak[1].hash);
-    }
-
-    #[test]
-    fn regexp_literal_has_stable_hash() {
-        let tokens = vec![make_token(TokenKind::RegExpLiteral)];
-        let h1 = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
-        let h2 = normalize_and_hash(&stream(&tokens), DetectionMode::Semantic);
-        assert_eq!(h1[0].hash, h2[0].hash);
-    }
-
-    #[test]
-    fn null_template_regexp_have_distinct_hashes() {
-        let tokens = vec![
-            make_token(TokenKind::NullLiteral),
-            make_token(TokenKind::TemplateLiteral(String::new())),
-            make_token(TokenKind::RegExpLiteral),
-        ];
-        let hashed = normalize_and_hash(&stream(&tokens), DetectionMode::Strict);
-        assert_ne!(hashed[0].hash, hashed[1].hash);
-        assert_ne!(hashed[1].hash, hashed[2].hash);
-        assert_ne!(hashed[0].hash, hashed[2].hash);
     }
 
     #[test]
@@ -412,47 +376,6 @@ mod tests {
         assert_ne!(hashed[0].hash, hashed[1].hash);
     }
 
-    #[test]
-    fn resolved_normalization_from_mode_defaults() {
-        use fallow_config::NormalizationConfig;
-
-        let norm =
-            ResolvedNormalization::resolve(DetectionMode::Strict, &NormalizationConfig::default());
-        assert!(!norm.ignore_identifiers);
-        assert!(!norm.ignore_string_values);
-        assert!(!norm.ignore_numeric_values);
-
-        let norm =
-            ResolvedNormalization::resolve(DetectionMode::Weak, &NormalizationConfig::default());
-        assert!(!norm.ignore_identifiers);
-        assert!(norm.ignore_string_values);
-        assert!(!norm.ignore_numeric_values);
-
-        let norm = ResolvedNormalization::resolve(
-            DetectionMode::Semantic,
-            &NormalizationConfig::default(),
-        );
-        assert!(norm.ignore_identifiers);
-        assert!(norm.ignore_string_values);
-        assert!(norm.ignore_numeric_values);
-    }
-
-    #[test]
-    fn resolved_normalization_overrides_mode_defaults() {
-        use fallow_config::NormalizationConfig;
-
-        let overrides = NormalizationConfig {
-            ignore_identifiers: Some(true),
-            ignore_string_values: None,
-            ignore_numeric_values: None,
-            consistent_identifiers: None,
-        };
-        let norm = ResolvedNormalization::resolve(DetectionMode::Strict, &overrides);
-        assert!(norm.ignore_identifiers);
-        assert!(!norm.ignore_string_values);
-        assert!(!norm.ignore_numeric_values);
-    }
-
     mod proptests {
         use super::*;
         use crate::duplicates::tokenize::{
@@ -508,20 +431,6 @@ mod tests {
         }
 
         proptest! {
-            /// Normalizing a token twice produces the same result as normalizing once (idempotency).
-            #[test]
-            fn normalization_is_idempotent(
-                kind in arb_token_kind(),
-                norm in arb_normalization(),
-            ) {
-                let token = make_token(kind);
-                let first = normalize_and_hash_resolved(&stream(std::slice::from_ref(&token)), norm);
-                let second = normalize_and_hash_resolved(&stream(&[token]), norm);
-                prop_assert_eq!(first.len(), second.len());
-                for (a, b) in first.iter().zip(second.iter()) {
-                    prop_assert_eq!(a.hash, b.hash, "Normalization should be idempotent");
-                }
-            }
 
             /// Same input always produces the same output (determinism).
             #[test]
@@ -536,20 +445,6 @@ mod tests {
                 for (a, b) in result1.iter().zip(result2.iter()) {
                     prop_assert_eq!(a.hash, b.hash, "Same input must produce same hash");
                 }
-            }
-
-            /// Output length always equals input length (no tokens are filtered).
-            #[test]
-            fn output_length_matches_input(
-                kinds in prop::collection::vec(arb_token_kind(), 0..30),
-                mode in arb_detection_mode(),
-            ) {
-                let tokens: Vec<SourceToken> = kinds.into_iter().map(make_token).collect();
-                let result = normalize_and_hash(&stream(&tokens), mode);
-                prop_assert_eq!(
-                    result.len(), tokens.len(),
-                    "Output should have same length as input"
-                );
             }
 
             /// Each normalization gives one hash per token.

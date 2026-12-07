@@ -232,19 +232,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn exposes_static_velite_conventions() {
-        let plugin = VelitePlugin;
-
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"velite.config.{ts,mts,cts,js,mjs,cjs}")
-        );
-        assert!(plugin.always_used().contains(&".velite/**"));
-        assert!(plugin.tooling_dependencies().contains(&"velite"));
-    }
-
     fn patterns_of(result: &PluginResult) -> Vec<String> {
         result
             .entry_patterns

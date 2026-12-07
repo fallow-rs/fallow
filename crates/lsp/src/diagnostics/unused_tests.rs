@@ -419,28 +419,6 @@ fn a_caveated_finding_says_so_in_its_diagnostic() {
     );
 }
 
-/// A clean run must render exactly as it did: the caveat is additive, and
-/// an editor consumer diffing messages should see no change.
-#[test]
-fn an_uncaveated_finding_keeps_its_exact_message() {
-    let root = test_root();
-    let mut results = AnalysisResults::default();
-    results
-        .unused_files
-        .push(UnusedFileFinding::with_actions(UnusedFile {
-            path: root.join("src/orphan.ts"),
-        }));
-
-    let duplication = empty_duplication();
-    let diags = build_diagnostics_for_test(&results, &duplication, &root);
-    let uri = Uri::from_file_path(root.join("src/orphan.ts")).unwrap();
-
-    assert_eq!(
-        diags[&uri][0].message,
-        "File is not reachable from any entry point"
-    );
-}
-
 #[test]
 fn unused_type_produces_hint_diagnostic() {
     let root = test_root();

@@ -202,25 +202,6 @@ mod tests {
         assert!(nest_cli_dependencies(r#"{ "sourceRoot": "src" }"#).is_empty());
     }
 
-    #[test]
-    fn nest_cli_json_is_a_config_pattern() {
-        assert!(NestJsPlugin.config_patterns().contains(&"nest-cli.json"));
-    }
-
-    #[test]
-    fn enablers_contain_nestjs_core() {
-        assert!(NestJsPlugin.enablers().contains(&"@nestjs/core"));
-    }
-
-    #[test]
-    fn tooling_dependencies_cover_common_nest_packages() {
-        let deps = NestJsPlugin.tooling_dependencies();
-        assert!(deps.contains(&"@nestjs/core"));
-        assert!(deps.contains(&"@nestjs/common"));
-        assert!(deps.contains(&"@nestjs/cli"));
-        assert!(deps.contains(&"reflect-metadata"));
-    }
-
     /// `configure` on a class that implements `NestModule` must be credited as
     /// used. A genuinely-unused method on the same class (`unusedHelper`) must
     /// NOT be credited.

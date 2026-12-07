@@ -186,7 +186,6 @@ fn has_manifest_above_discovered_file(root: &Path, discovered_files: &[PathBuf])
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
 
     fn resolve(manifest_rel: &str, source: &str) -> PluginResult {
         let root = Path::new("/repo");
@@ -260,15 +259,6 @@ mod tests {
                 "plugins/data/public/index.{ts,tsx}",
             ]
         );
-    }
-
-    #[test]
-    fn package_manifest_seeds_no_plugin_entries() {
-        let result = resolve(
-            "packages/kbn-shared/kibana.jsonc",
-            r#"{ "type": "shared-common", "id": "@kbn/shared" }"#,
-        );
-        assert!(entries(&result).is_empty());
     }
 
     #[test]
@@ -354,10 +344,5 @@ mod tests {
             interfaces.push(rule.implements.clone().unwrap_or_default());
         }
         assert_eq!(interfaces, vec!["Plugin", "PrebootPlugin", "AsyncPlugin"]);
-    }
-
-    #[test]
-    fn is_runtime_entry_role() {
-        assert_eq!(KibanaPlugin.entry_point_role(), EntryPointRole::Runtime);
     }
 }

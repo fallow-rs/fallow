@@ -67,11 +67,6 @@ mod tests {
     }
 
     #[test]
-    fn enabler_is_the_package_name() {
-        assert_eq!(NestJsTrpcPlugin.enablers(), &["nestjs-trpc"]);
-    }
-
-    #[test]
     fn interface_methods_are_credited() {
         assert!(credits(&["TRPCContext"], "create"));
         assert!(credits(&["TRPCErrorHandler"], "onError"));

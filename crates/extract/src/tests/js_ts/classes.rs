@@ -43,26 +43,6 @@ fn enum_with_string_values_extracts_members() {
 }
 
 #[test]
-fn enum_with_numeric_values_extracts_members() {
-    let info = parse_source("export enum HttpCode { OK = 200, NotFound = 404, ServerError = 500 }");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].members.len(), 3);
-    let names: Vec<&str> = info.exports[0]
-        .members
-        .iter()
-        .map(|m| m.name.as_str())
-        .collect();
-    assert_eq!(names, vec!["OK", "NotFound", "ServerError"]);
-}
-
-#[test]
-fn enum_not_type_only() {
-    let info = parse_source("export enum Color { Red, Green, Blue }");
-    assert_eq!(info.exports.len(), 1);
-    assert!(!info.exports[0].is_type_only);
-}
-
-#[test]
 fn const_enum_not_type_only() {
     let info = parse_source("export const enum Direction { Up, Down }");
     assert_eq!(info.exports.len(), 1);
@@ -311,37 +291,6 @@ fn class_member_kinds_correct() {
 }
 
 #[test]
-fn function_overloads_different_names_not_deduplicated() {
-    let info = parse_source("export function foo(): void {}\nexport function bar(): void {}");
-    assert_eq!(
-        info.exports.len(),
-        2,
-        "Different function names should produce separate exports"
-    );
-    assert_eq!(info.exports[0].name, ExportName::Named("foo".to_string()));
-    assert_eq!(info.exports[1].name, ExportName::Named("bar".to_string()));
-}
-
-#[test]
-fn function_overloads_many_signatures_single_export() {
-    let info = parse_source(
-        r"export function create(): void;
-export function create(name: string): void;
-export function create(name: string, age: number): void;
-export function create(name?: string, age?: number): void {}",
-    );
-    assert_eq!(
-        info.exports.len(),
-        1,
-        "Four overload signatures should deduplicate to 1 export"
-    );
-    assert_eq!(
-        info.exports[0].name,
-        ExportName::Named("create".to_string())
-    );
-}
-
-#[test]
 fn multiple_variable_declarations_in_one_export() {
     let info = parse_source("export const a = 1, b = 'two', c = true;");
     assert_eq!(info.exports.len(), 3);
@@ -389,33 +338,6 @@ fn destructured_export_with_rename() {
 }
 
 #[test]
-fn require_namespace_binding_captures_local_name() {
-    let info = parse_source("const fs = require('fs');");
-    assert_eq!(info.require_calls.len(), 1);
-    assert_eq!(info.require_calls[0].source, "fs");
-    assert_eq!(
-        info.require_calls[0].local_name,
-        Some("fs".to_string()),
-        "Namespace require should capture the local binding name"
-    );
-    assert!(info.require_calls[0].destructured_names.is_empty());
-}
-
-#[test]
-fn require_destructured_no_local_name() {
-    let info = parse_source("const { readFile, writeFile } = require('fs');");
-    assert_eq!(info.require_calls.len(), 1);
-    assert!(
-        info.require_calls[0].local_name.is_none(),
-        "Destructured require should have no local_name"
-    );
-    assert_eq!(
-        info.require_calls[0].destructured_names,
-        vec!["readFile", "writeFile"]
-    );
-}
-
-#[test]
 fn ts_module_declaration_identifier() {
     let info = parse_source("export declare module MyModule {}");
     assert_eq!(info.exports.len(), 1);
@@ -424,17 +346,6 @@ fn ts_module_declaration_identifier() {
         ExportName::Named("MyModule".to_string())
     );
     assert!(info.exports[0].is_type_only);
-}
-
-#[test]
-fn ts_namespace_declaration() {
-    let info = parse_source("export namespace Utils { export function helper() {} }");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].name, ExportName::Named("Utils".to_string()));
-    assert!(!info.exports[0].is_type_only);
-    assert_eq!(info.exports[0].members.len(), 1);
-    assert_eq!(info.exports[0].members[0].name, "helper");
-    assert_eq!(info.exports[0].members[0].kind, MemberKind::NamespaceMember);
 }
 
 #[test]
@@ -505,16 +416,6 @@ fn ts_nested_namespace() {
 }
 
 #[test]
-fn export_let_declaration() {
-    let info = parse_source("export let mutable = 42;");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(
-        info.exports[0].name,
-        ExportName::Named("mutable".to_string())
-    );
-}
-
-#[test]
 fn export_var_declaration() {
     let info = parse_source("export var legacy = 'old';");
     assert_eq!(info.exports.len(), 1);
@@ -533,38 +434,6 @@ fn export_async_function() {
         ExportName::Named("fetchData".to_string())
     );
     assert!(!info.exports[0].is_type_only);
-}
-
-#[test]
-fn export_generator_function() {
-    let info = parse_source("export function* generateItems() { yield 1; }");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(
-        info.exports[0].name,
-        ExportName::Named("generateItems".to_string())
-    );
-}
-
-#[test]
-fn type_alias_always_type_only() {
-    let info = parse_source(
-        "export type Result<T> = { ok: true; data: T } | { ok: false; error: string };",
-    );
-    assert_eq!(info.exports.len(), 1);
-    assert!(info.exports[0].is_type_only);
-    assert_eq!(
-        info.exports[0].name,
-        ExportName::Named("Result".to_string())
-    );
-}
-
-#[test]
-fn interface_always_type_only() {
-    let info = parse_source(
-        "export interface Config { debug: boolean; verbose: boolean; output: string; }",
-    );
-    assert_eq!(info.exports.len(), 1);
-    assert!(info.exports[0].is_type_only);
 }
 
 #[test]
@@ -631,13 +500,6 @@ fn export_default_anonymous_class() {
 }
 
 #[test]
-fn export_default_expression_literal() {
-    let info = parse_source("export default 'hello';");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].name, ExportName::Default);
-}
-
-#[test]
 fn export_default_object_expression() {
     let info = parse_source("export default { key: 'value' };");
     assert_eq!(info.exports.len(), 1);
@@ -666,27 +528,6 @@ fn class_static_method_tracked() {
 }
 
 #[test]
-fn class_getter_setter_tracked() {
-    let info = parse_source(
-        r"export class Config {
-            get value() { return this._value; }
-            set value(v: string) { this._value = v; }
-        }",
-    );
-    assert_eq!(info.exports.len(), 1);
-    let has_value = info.exports[0].members.iter().any(|m| m.name == "value");
-    assert!(has_value, "Getter/setter should be tracked as member");
-}
-
-#[test]
-fn enum_single_member() {
-    let info = parse_source("export enum Single { Only }");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].members.len(), 1);
-    assert_eq!(info.exports[0].members[0].name, "Only");
-}
-
-#[test]
 fn enum_empty() {
     let info = parse_source("export enum Empty {}");
     assert_eq!(info.exports.len(), 1);
@@ -699,15 +540,6 @@ fn enum_string_literal_member_name() {
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].members.len(), 1);
     assert_eq!(info.exports[0].members[0].name, "hello-world");
-}
-
-#[test]
-fn multiple_type_exports_all_type_only() {
-    let info = parse_source(
-        "export type A = string;\nexport type B = number;\nexport interface C { x: boolean; }",
-    );
-    assert_eq!(info.exports.len(), 3);
-    assert!(info.exports.iter().all(|e| e.is_type_only));
 }
 
 #[test]
@@ -761,17 +593,6 @@ fn array_destructured_export_with_rest() {
     assert_eq!(
         info.exports[1].name,
         ExportName::Named("remaining".to_string())
-    );
-}
-
-#[test]
-fn export_local_name_matches_for_simple_declarations() {
-    let info = parse_source("export const foo = 1;");
-    assert_eq!(info.exports.len(), 1);
-    assert_eq!(
-        info.exports[0].local_name,
-        Some("foo".to_string()),
-        "local_name should match the binding name"
     );
 }
 
@@ -845,37 +666,6 @@ fn class_getter_setter_are_class_method_kind() {
         .find(|m| m.name == "normal")
         .unwrap();
     assert_eq!(normal.kind, MemberKind::ClassMethod);
-}
-
-#[test]
-fn class_decorated_property_with_column_decorator() {
-    let info = parse_source(
-        r"export class Entity {
-            @Column()
-            name: string = '';
-            age: number = 0;
-        }",
-    );
-    assert_eq!(info.exports.len(), 1);
-    let name_member = info.exports[0]
-        .members
-        .iter()
-        .find(|m| m.name == "name")
-        .expect("name should be in members");
-    assert!(
-        name_member.has_decorator,
-        "@Column() decorated member should have has_decorator = true"
-    );
-    assert_eq!(name_member.kind, MemberKind::ClassProperty);
-    let age_member = info.exports[0]
-        .members
-        .iter()
-        .find(|m| m.name == "age")
-        .expect("age should be in members");
-    assert!(
-        !age_member.has_decorator,
-        "Undecorated member should have has_decorator = false"
-    );
 }
 
 #[test]

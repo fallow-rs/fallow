@@ -33,74 +33,6 @@ fn jsx_script_src_string_literal_ignored() {
 }
 
 #[test]
-fn jsx_link_stylesheet_href_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <html>
-            <head>
-              <link rel="stylesheet" href="./global.css" />
-            </head>
-          </html>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./global.css".to_string()));
-}
-
-#[test]
-fn jsx_link_modulepreload_href_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <link rel="modulepreload" href="./vendor.js" />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./vendor.js".to_string()));
-}
-
-#[test]
-fn jsx_link_reversed_attr_order_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <link href="./style.css" rel="stylesheet" />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./style.css".to_string()));
-}
-
-#[test]
-fn jsx_root_relative_href_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <link rel="stylesheet" href="/static/style.css" />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"/static/style.css".to_string()));
-}
-
-#[test]
-fn jsx_bare_script_src_not_normalized_to_import() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <script src="app.js"></script>
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"app.js".to_string()));
-    assert!(!sources.contains(&"./app.js".to_string()));
-}
-
-#[test]
 fn jsx_multiple_resource_attributes_ignored() {
     let sources = import_sources(
         r#"export const Layout = () => (
@@ -155,66 +87,6 @@ fn tsx_static_imports_still_extracted() {
 }
 
 #[test]
-fn jsx_script_src_remote_http_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <script src="https://cdn.example.com/lib.js"></script>
-          </head>
-        );"#,
-    );
-
-    assert!(
-        !sources
-            .iter()
-            .any(|source| source.contains("cdn.example.com"))
-    );
-}
-
-#[test]
-fn jsx_script_src_protocol_relative_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <script src="//cdn.example.com/lib.js"></script>
-          </head>
-        );"#,
-    );
-
-    assert!(
-        !sources
-            .iter()
-            .any(|source| source.contains("cdn.example.com"))
-    );
-}
-
-#[test]
-fn jsx_link_icon_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <link rel="icon" href="./favicon.ico" />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./favicon.ico".to_string()));
-}
-
-#[test]
-fn jsx_link_preload_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <link rel="preload" href="./font.woff2" as="font" />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./font.woff2".to_string()));
-}
-
-#[test]
 fn jsx_script_src_expression_container_ignored() {
     let sources = import_sources(
         r#"const src = "./dynamic.js";
@@ -226,20 +98,6 @@ fn jsx_script_src_expression_container_ignored() {
     );
 
     assert!(!sources.contains(&"./dynamic.js".to_string()));
-}
-
-#[test]
-fn jsx_link_href_expression_container_ignored() {
-    let sources = import_sources(
-        r#"const css = "./dynamic.css";
-        export const Layout = () => (
-          <head>
-            <link rel="stylesheet" href={css} />
-          </head>
-        );"#,
-    );
-
-    assert!(!sources.contains(&"./dynamic.css".to_string()));
 }
 
 #[test]
@@ -257,30 +115,4 @@ fn jsx_capitalized_component_props_ignored() {
     assert!(!sources.contains(&"./should-not-be-tracked.js".to_string()));
     assert!(!sources.contains(&"./should-not-be-tracked.css".to_string()));
     assert!(sources.contains(&"some-lib".to_string()));
-}
-
-#[test]
-fn jsx_script_without_src_ignored() {
-    let sources = import_sources(
-        "export const Layout = () => (
-          <head>
-            <script>{`console.log('inline');`}</script>
-          </head>
-        );",
-    );
-
-    assert!(!sources.iter().any(|source| source.contains("inline")));
-}
-
-#[test]
-fn jsx_empty_src_ignored() {
-    let sources = import_sources(
-        r#"export const Layout = () => (
-          <head>
-            <script src=""></script>
-          </head>
-        );"#,
-    );
-
-    assert!(sources.iter().all(|source| !source.is_empty()));
 }

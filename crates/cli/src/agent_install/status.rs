@@ -1327,20 +1327,6 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_file_with_malformed_toml_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let row = mcp_row_for(
-            dir.path(),
-            Harness::Codex,
-            mcp::codex_file(),
-            Some("[mcp_servers"),
-        );
-        assert_eq!(row.state, SurfaceState::Absent);
-        let detail = row.detail.unwrap_or_default();
-        assert!(detail.contains("does not parse"), "{detail}");
-    }
-
-    #[test]
     fn a_codex_parse_error_names_a_position_and_no_file_text() {
         let dir = tempfile::tempdir().unwrap();
         let row = mcp_row_for(

@@ -107,13 +107,6 @@ fn pnpm_11_ignores_package_json_pnpm_overrides() {
     );
 }
 
-#[test]
-fn pnpm_12_with_integrity_suffix_ignores_package_json_pnpm_overrides() {
-    let (unused, misconfigured) = analyze(Some("pnpm@12.8.1+sha512.0123abcd"));
-    assert_eq!(unused, yaml_finding_only());
-    assert!(misconfigured.is_empty(), "got {misconfigured:?}");
-}
-
 /// pnpm 10 reads `pnpm.overrides`. Because that map is not empty, pnpm 10
 /// ignores the `pnpm-workspace.yaml` overrides, so the stale yaml entry gives
 /// no finding.

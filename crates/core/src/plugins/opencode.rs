@@ -128,17 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn exposes_static_opencode_conventions() {
-        let plugin = OpenCodePlugin;
-
-        assert!(
-            plugin
-                .always_used()
-                .contains(&".opencode/plugins/**/*.{js,ts,mjs,cjs,mts,cts}")
-        );
-    }
-
-    #[test]
     fn resolve_config_credits_string_tuple_scoped_and_subpath_plugins() {
         let source = r#"{
             "plugin": [

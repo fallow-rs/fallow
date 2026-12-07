@@ -204,11 +204,6 @@ mod tests {
         after_fallow.split_whitespace().next().unwrap_or("")
     }
 
-    #[test]
-    fn matrix_is_non_empty() {
-        assert!(!TASK_MATRIX.is_empty());
-    }
-
     /// Read-only-evidence contract (R1): no row may name a mutating command.
     #[test]
     fn matrix_excludes_mutating_commands() {

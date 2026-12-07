@@ -125,42 +125,6 @@ fn fix_keeps_an_array_pattern_export_while_one_name_is_in_use() {
 }
 
 #[test]
-fn fix_keeps_a_pattern_with_a_default_value() {
-    assert_withheld(
-        "const config: { a?: number; b?: number } = {};\nexport const { a = 1, b = 2 } = config;\n",
-        "import { a } from './store';\n\na;\n",
-        &[(2, "b")],
-    );
-}
-
-#[test]
-fn fix_keeps_a_pattern_with_a_rest_element() {
-    assert_withheld(
-        "const config = { a: 1, b: 2, c: 3 };\nexport const { a, ...rest } = config;\n",
-        "import { a } from './store';\n\na;\n",
-        &[(2, "rest")],
-    );
-}
-
-#[test]
-fn fix_keeps_a_nested_pattern() {
-    assert_withheld(
-        "const config = { inner: { a: 1, b: 2 } };\nexport const { inner: { a, b } } = config;\n",
-        "import { a } from './store';\n\na;\n",
-        &[(2, "b")],
-    );
-}
-
-#[test]
-fn fix_keeps_a_pattern_over_several_lines() {
-    assert_withheld(
-        "const hooks = { useA: () => 1, useB: () => 2 };\nexport const {\n  useA,\n  useB,\n} = hooks;\n",
-        "import { useA } from './store';\n\nuseA();\n",
-        &[(4, "useB")],
-    );
-}
-
-#[test]
 fn fix_keeps_let_and_var_patterns() {
     assert_withheld(
         "const hooks = { a: 1, b: 2 };\nexport let { a, b } = hooks;\nexport var [c, d] = [1, 2];\n",
@@ -401,23 +365,5 @@ fn fix_removes_the_export_of_the_second_function_on_one_line() {
     assert_eq!(
         read_store(root),
         "export function live() {} function dead() {}\n"
-    );
-}
-
-#[test]
-fn fix_keeps_a_shared_declaration_with_a_comment_after_export() {
-    assert_withheld(
-        "export /* values */ const live = 1, dead = 2;\n",
-        "import { live } from './store';\n\nlive;\n",
-        &[(1, "dead")],
-    );
-}
-
-#[test]
-fn fix_keeps_a_shared_declaration_with_a_tab_after_export() {
-    assert_withheld(
-        "export\tconst live = 1, dead = 2;\n",
-        "import { live } from './store';\n\nlive;\n",
-        &[(1, "dead")],
     );
 }

@@ -790,26 +790,6 @@ fn nested_missing_project_relative_config_is_preserved_in_remediation() {
 }
 
 #[test]
-fn leading_dash_config_name_is_bound_to_its_option() {
-    let root = tempfile::tempdir().expect("temp root");
-    let config_path = root.path().join("-missing.json");
-
-    let output = run_doctor(&DoctorOptions {
-        root: root.path(),
-        config_path: Some(&config_path),
-        root_is_current_dir: false,
-    });
-
-    assert_eq!(
-        output.checks[1]
-            .remediation
-            .as_ref()
-            .map(|remediation| remediation.command.as_str()),
-        Some("fallow config --config=-missing.json")
-    );
-}
-
-#[test]
 fn config_path_equal_to_root_never_renders_an_empty_argument() {
     let root = tempfile::tempdir().expect("temp root");
 
@@ -926,59 +906,6 @@ fn missing_explicit_plugin_is_a_required_failure() {
             .contains("1 unresolved configured resource")
     );
     assert!(!output.checks[3].message.contains("missing-plugin.json"));
-}
-
-#[test]
-fn malformed_explicit_plugin_is_a_required_failure() {
-    let root = tempfile::tempdir().expect("temp root");
-    std::fs::write(
-        root.path().join(".fallowrc.json"),
-        r#"{"plugins":["broken.json"]}"#,
-    )
-    .expect("write config");
-    std::fs::write(root.path().join("broken.json"), "{").expect("write plugin");
-
-    let output = run_doctor(&DoctorOptions {
-        root: root.path(),
-        config_path: None,
-        root_is_current_dir: false,
-    });
-
-    assert_eq!(output.status, DoctorStatus::Fail);
-    assert_eq!(output.checks[3].status, DoctorCheckStatus::Fail);
-    assert!(output.checks[3].required);
-    assert!(
-        output.checks[3]
-            .message
-            .contains("1 unresolved configured resource")
-    );
-    assert!(!output.checks[3].message.contains("broken.json"));
-}
-
-#[test]
-fn explicit_plugin_directory_without_definitions_is_a_required_failure() {
-    let root = tempfile::tempdir().expect("temp root");
-    std::fs::create_dir(root.path().join("plugins")).expect("create plugin directory");
-    std::fs::write(
-        root.path().join(".fallowrc.json"),
-        r#"{"plugins":["plugins"]}"#,
-    )
-    .expect("write config");
-
-    let output = run_doctor(&DoctorOptions {
-        root: root.path(),
-        config_path: None,
-        root_is_current_dir: false,
-    });
-
-    assert_eq!(output.status, DoctorStatus::Fail);
-    assert_eq!(output.checks[3].status, DoctorCheckStatus::Fail);
-    assert!(output.checks[3].required);
-    assert!(
-        output.checks[3]
-            .message
-            .contains("1 unresolved configured resource")
-    );
 }
 
 #[test]

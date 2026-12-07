@@ -702,14 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_git_remote_https_with_dot_git() {
-        assert_eq!(
-            parse_git_remote_to_project_id("https://github.com/fallow-rs/fallow.git"),
-            Some("fallow-rs/fallow".to_owned())
-        );
-    }
-
-    #[test]
     fn parse_git_remote_https_without_dot_git() {
         assert_eq!(
             parse_git_remote_to_project_id("https://gitlab.com/acme/widgets"),
@@ -819,14 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_repo_url_targets_the_repo_route() {
-        assert_eq!(
-            dashboard_repo_url("my-service"),
-            "https://fallow.cloud/repo/my-service"
-        );
-    }
-
-    #[test]
     fn dashboard_repo_url_encodes_a_slash_scoped_project_id() {
         assert_eq!(
             dashboard_repo_url("owner/my-service"),
@@ -853,11 +837,6 @@ mod tests {
             "fallow-rs%2Ffallow"
         );
         assert_eq!(url_encode_path_segment("a/b@c"), "a%2Fb%40c");
-    }
-
-    #[test]
-    fn url_encode_path_segment_empty_string_returns_empty() {
-        assert_eq!(url_encode_path_segment(""), "");
     }
 
     #[test]

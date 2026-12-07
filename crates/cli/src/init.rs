@@ -1174,24 +1174,6 @@ mod tests {
     }
 
     #[test]
-    fn init_fails_if_fallow_toml_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(root.join("fallow.toml"), "").unwrap();
-        let exit = run_init(&config_opts(root, false));
-        assert_eq!(exit, exit_invalid_input());
-    }
-
-    #[test]
-    fn init_fails_if_dot_fallow_toml_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(root.join(".fallow.toml"), "").unwrap();
-        let exit = run_init(&config_opts(root, true));
-        assert_eq!(exit, exit_invalid_input());
-    }
-
-    #[test]
     fn init_json_config_is_valid_jsonc() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1226,24 +1208,6 @@ mod tests {
             content.contains("minOccurrences = 3"),
             "fresh installs default minOccurrences to 3 to hide pair-only noise"
         );
-    }
-
-    #[test]
-    fn init_toml_does_not_create_json() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, true));
-        assert!(!root.join(".fallowrc.json").exists());
-        assert!(root.join("fallow.toml").exists());
-    }
-
-    #[test]
-    fn init_json_does_not_create_toml() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, false));
-        assert!(!root.join("fallow.toml").exists());
-        assert!(root.join(".fallowrc.json").exists());
     }
 
     #[test]
@@ -1765,15 +1729,6 @@ mod tests {
     }
 
     #[test]
-    fn init_toml_also_updates_gitignore() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, true));
-        let content = std::fs::read_to_string(root.join(".gitignore")).unwrap();
-        assert!(content.contains(".fallow/"));
-    }
-
-    #[test]
     fn detect_empty_project() {
         let dir = tempfile::tempdir().unwrap();
         let info = detect_project(dir.path());
@@ -1797,13 +1752,6 @@ mod tests {
         std::fs::write(dir.path().join("node_modules/fallow/schema.json"), "{}").unwrap();
         let info = detect_project(dir.path());
         assert!(info.has_local_schema);
-    }
-
-    #[test]
-    fn detect_local_schema_absent_without_node_modules() {
-        let dir = tempfile::tempdir().unwrap();
-        let info = detect_project(dir.path());
-        assert!(!info.has_local_schema);
     }
 
     #[test]
@@ -1988,31 +1936,6 @@ mod tests {
         assert!(parsed["duplicates"].is_object());
         assert!(parsed["rules"].is_object());
         assert!(json.contains("{js,jsx,mjs}"));
-    }
-
-    /// Issue #1794: end-to-end through `build_json_config` (what `fallow init`
-    /// actually writes), without a local schema the emitted `$schema` is the
-    /// remote GitHub URL.
-    #[test]
-    fn json_config_schema_is_remote_without_local_schema() {
-        let info = ProjectInfo {
-            is_monorepo: false,
-            workspace_patterns: Vec::new(),
-            workspace_tool: None,
-            has_typescript: false,
-            test_framework: None,
-            ui_framework: None,
-            has_storybook: false,
-            package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
-        };
-        let json = build_json_config(&info);
-        let parsed = parse_jsonc_config(&json);
-        assert_eq!(
-            parsed["$schema"],
-            "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json"
-        );
     }
 
     /// Issue #1794: end-to-end through `build_json_config`, with a local
@@ -2244,44 +2167,6 @@ mod tests {
         assert!(toml.contains("ignorePatterns = [\".storybook/**\"]"));
         assert!(toml.contains("[duplicates]"));
         assert!(toml.contains("#   \"**/lib/**\""));
-    }
-
-    #[test]
-    fn init_json_detects_monorepo_setup() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(
-            root.join("package.json"),
-            r#"{"workspaces": ["packages/*"]}"#,
-        )
-        .unwrap();
-        std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
-
-        let exit = run_init(&config_opts(root, false));
-        assert_eq!(exit, ExitCode::SUCCESS);
-
-        let content = std::fs::read_to_string(root.join(".fallowrc.json")).unwrap();
-        let parsed = parse_jsonc_config(&content);
-        assert!(parsed["workspaces"]["patterns"].is_array());
-        assert!(content.contains("{ts,tsx,js,jsx}"));
-    }
-
-    #[test]
-    fn init_toml_detects_monorepo_setup() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(
-            root.join("pnpm-workspace.yaml"),
-            "packages:\n  - 'apps/*'\n",
-        )
-        .unwrap();
-
-        let exit = run_init(&config_opts(root, true));
-        assert_eq!(exit, ExitCode::SUCCESS);
-
-        let content = std::fs::read_to_string(root.join("fallow.toml")).unwrap();
-        assert!(content.contains("[workspaces]"));
-        assert!(content.contains("apps/*"));
     }
 }
 

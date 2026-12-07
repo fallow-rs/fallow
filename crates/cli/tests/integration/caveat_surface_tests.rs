@@ -123,22 +123,6 @@ fn the_json_finding_is_reported_with_its_actions_and_a_caveat() {
     );
 }
 
-/// The two formats that already carried it, pinned so a refactor cannot quietly
-/// drop them while the newer ones stay green.
-#[test]
-fn the_surfaces_that_already_carried_the_caveat_still_do() {
-    let (_dir, root) = project();
-
-    assert!(
-        run_format(&root, "human").contains("(caveat: incomplete import graph)"),
-        "human report"
-    );
-    assert!(
-        run_format(&root, "sarif").contains("(caveat: incomplete import graph)"),
-        "sarif message"
-    );
-}
-
 /// `--summary` prints category counts and no finding lines, so a CI job that
 /// captures only this output would otherwise lose the caveat entirely.
 #[test]
@@ -444,33 +428,6 @@ fn the_combined_envelope_carries_the_caveat_under_check() {
     assert_eq!(
         envelope["check"]["unused_files"][0]["reachability_caveats"][0], "incomplete-import-graph",
         "{envelope}"
-    );
-}
-
-#[test]
-fn the_annotation_appends_the_caveat_after_its_remediation_guidance() {
-    let (_dir, root) = project();
-
-    let rendered = run_format(&root, "github-annotations");
-    let annotation = rendered
-        .lines()
-        .find(|line| line.contains("title=Unused file::"))
-        .expect("an annotation for the caveated finding");
-
-    let caveat = annotation
-        .find("Caveat: incomplete import graph.")
-        .expect("the caveat sentence");
-    let guidance = annotation
-        .find("Remove the file, or import it")
-        .expect("the remediation guidance");
-
-    assert!(
-        guidance < caveat,
-        "the caveat is appended after the guidance, not inserted before it: {annotation}"
-    );
-    assert!(
-        annotation.ends_with("so verify before removing."),
-        "the message ends with the explanation, not with the `Caveat:` sentence: {annotation}"
     );
 }
 

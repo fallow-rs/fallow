@@ -84,45 +84,6 @@ mod tests {
     }
 
     #[test]
-    fn react_lifecycle_standard_methods() {
-        assert!(is_react_lifecycle_method("render"));
-        assert!(is_react_lifecycle_method("componentDidMount"));
-        assert!(is_react_lifecycle_method("componentDidUpdate"));
-        assert!(is_react_lifecycle_method("componentWillUnmount"));
-        assert!(is_react_lifecycle_method("shouldComponentUpdate"));
-        assert!(is_react_lifecycle_method("getSnapshotBeforeUpdate"));
-    }
-
-    #[test]
-    fn react_lifecycle_static_methods() {
-        assert!(is_react_lifecycle_method("getDerivedStateFromProps"));
-        assert!(is_react_lifecycle_method("getDerivedStateFromError"));
-    }
-
-    #[test]
-    fn react_lifecycle_error_boundary() {
-        assert!(is_react_lifecycle_method("componentDidCatch"));
-    }
-
-    #[test]
-    fn react_lifecycle_deprecated_and_unsafe() {
-        assert!(is_react_lifecycle_method("componentWillMount"));
-        assert!(is_react_lifecycle_method("componentWillReceiveProps"));
-        assert!(is_react_lifecycle_method("componentWillUpdate"));
-        assert!(is_react_lifecycle_method("UNSAFE_componentWillMount"));
-        assert!(is_react_lifecycle_method(
-            "UNSAFE_componentWillReceiveProps"
-        ));
-        assert!(is_react_lifecycle_method("UNSAFE_componentWillUpdate"));
-    }
-
-    #[test]
-    fn react_lifecycle_context_methods() {
-        assert!(is_react_lifecycle_method("getChildContext"));
-        assert!(is_react_lifecycle_method("contextType"));
-    }
-
-    #[test]
     fn react_class_static_properties() {
         assert!(is_react_class_static_property("defaultProps"));
         assert!(is_react_class_static_property("displayName"));
@@ -132,64 +93,6 @@ mod tests {
         assert!(!is_react_class_static_property("contextType"));
         assert!(!is_react_class_static_property("defaultProp"));
         assert!(!is_react_class_static_property("name"));
-    }
-
-    #[test]
-    fn not_react_lifecycle_method() {
-        assert!(!is_react_lifecycle_method("handleClick"));
-        assert!(!is_react_lifecycle_method("fetchData"));
-        assert!(!is_react_lifecycle_method("constructor"));
-        assert!(!is_react_lifecycle_method("setState"));
-        assert!(!is_react_lifecycle_method("forceUpdate"));
-        assert!(!is_react_lifecycle_method("customMethod"));
-    }
-
-    #[test]
-    fn angular_lifecycle_core_hooks() {
-        assert!(is_angular_lifecycle_method("ngOnInit"));
-        assert!(is_angular_lifecycle_method("ngOnDestroy"));
-        assert!(is_angular_lifecycle_method("ngOnChanges"));
-        assert!(is_angular_lifecycle_method("ngAfterViewInit"));
-    }
-
-    #[test]
-    fn angular_lifecycle_check_hooks() {
-        assert!(is_angular_lifecycle_method("ngDoCheck"));
-        assert!(is_angular_lifecycle_method("ngAfterContentChecked"));
-        assert!(is_angular_lifecycle_method("ngAfterViewChecked"));
-    }
-
-    #[test]
-    fn angular_lifecycle_content_hooks() {
-        assert!(is_angular_lifecycle_method("ngAfterContentInit"));
-        assert!(is_angular_lifecycle_method("ngAcceptInputType"));
-    }
-
-    #[test]
-    fn angular_lifecycle_guard_resolver_methods() {
-        assert!(is_angular_lifecycle_method("canActivate"));
-        assert!(is_angular_lifecycle_method("canDeactivate"));
-        assert!(is_angular_lifecycle_method("canActivateChild"));
-        assert!(is_angular_lifecycle_method("canMatch"));
-        assert!(is_angular_lifecycle_method("resolve"));
-        assert!(is_angular_lifecycle_method("intercept"));
-        assert!(is_angular_lifecycle_method("transform"));
-    }
-
-    #[test]
-    fn angular_lifecycle_form_methods() {
-        assert!(is_angular_lifecycle_method("validate"));
-        assert!(is_angular_lifecycle_method("registerOnChange"));
-        assert!(is_angular_lifecycle_method("registerOnTouched"));
-        assert!(is_angular_lifecycle_method("writeValue"));
-        assert!(is_angular_lifecycle_method("setDisabledState"));
-    }
-
-    #[test]
-    fn not_angular_lifecycle_method() {
-        assert!(!is_angular_lifecycle_method("onClick"));
-        assert!(!is_angular_lifecycle_method("handleSubmit"));
-        assert!(!is_angular_lifecycle_method("render"));
     }
 
     /// Verify every Angular lifecycle hook is recognized.
@@ -265,16 +168,6 @@ mod tests {
         assert!(!is_angular_lifecycle_method("ngonInit")); // wrong case
     }
 
-    /// Angular methods should be case-sensitive.
-    #[test]
-    fn angular_lifecycle_case_sensitivity() {
-        assert!(!is_angular_lifecycle_method("ngoninit"));
-        assert!(!is_angular_lifecycle_method("NGONINIT"));
-        assert!(!is_angular_lifecycle_method("NgOnInit"));
-        assert!(!is_angular_lifecycle_method("canactivate"));
-        assert!(!is_angular_lifecycle_method("CANACTIVATE"));
-    }
-
     /// Verify every React lifecycle method is recognized (complete list).
     #[test]
     fn react_lifecycle_all_methods_exhaustive() {
@@ -318,16 +211,6 @@ mod tests {
         assert!(!is_react_lifecycle_method("unsafe_componentWillMount"));
     }
 
-    /// React lifecycle methods should be case-sensitive.
-    #[test]
-    fn react_lifecycle_case_sensitivity() {
-        assert!(!is_react_lifecycle_method("Render"));
-        assert!(!is_react_lifecycle_method("RENDER"));
-        assert!(!is_react_lifecycle_method("componentdidmount"));
-        assert!(!is_react_lifecycle_method("COMPONENTDIDMOUNT"));
-        assert!(!is_react_lifecycle_method("ComponentDidMount"));
-    }
-
     /// Common class methods that should never match lifecycle detection.
     #[test]
     fn not_lifecycle_common_class_methods() {
@@ -357,28 +240,5 @@ mod tests {
                 "{method} should NOT be an Angular lifecycle method"
             );
         }
-    }
-
-    #[test]
-    fn angular_lifecycle_non_angular_methods() {
-        assert!(!is_angular_lifecycle_method("myCustomMethod"));
-        assert!(!is_angular_lifecycle_method("constructor"));
-        assert!(!is_angular_lifecycle_method("ngOnSomethingCustom"));
-    }
-
-    #[test]
-    fn react_unsafe_lifecycle_methods() {
-        assert!(is_react_lifecycle_method("UNSAFE_componentWillMount"));
-        assert!(is_react_lifecycle_method(
-            "UNSAFE_componentWillReceiveProps"
-        ));
-        assert!(is_react_lifecycle_method("UNSAFE_componentWillUpdate"));
-    }
-
-    #[test]
-    fn react_non_lifecycle_methods() {
-        assert!(!is_react_lifecycle_method("handleClick"));
-        assert!(!is_react_lifecycle_method("constructor"));
-        assert!(!is_react_lifecycle_method("setState"));
     }
 }

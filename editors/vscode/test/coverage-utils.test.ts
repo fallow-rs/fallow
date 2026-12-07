@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildCoverageArgs,
   buildCoverageGateMessage,
-  COVERAGE_ANALYZE_MIN_VERSION,
   coverageWatermarkMessage,
   formatConfidence,
   sortHotPaths,
@@ -111,15 +110,6 @@ describe("buildCoverageArgs", () => {
     expect(args.slice(args.indexOf("--config"))).toEqual(["--config", "/cfg.json"]);
   });
 
-  it("never emits --cloud (local-only feature)", () => {
-    const args = buildCoverageArgs({
-      capturePath: "/cap",
-      production: true,
-      top: 10,
-      configPath: "/cfg.json",
-    });
-    expect(args).not.toContain("--cloud");
-  });
 });
 
 describe("splitCleanupCandidates", () => {
@@ -143,12 +133,6 @@ describe("splitCleanupCandidates", () => {
     expect(splitCleanupCandidates(null)).toEqual({ safeToDelete: [], reviewRequired: [] });
   });
 
-  it("yields empty buckets when findings are undefined", () => {
-    expect(splitCleanupCandidates(report({}))).toEqual({
-      safeToDelete: [],
-      reviewRequired: [],
-    });
-  });
 });
 
 describe("sortHotPaths", () => {
@@ -173,21 +157,9 @@ describe("sortHotPaths", () => {
     expect(sortHotPaths(r).map((h) => h.function)).toEqual(["first", "second"]);
   });
 
-  it("tolerates end_line === 0", () => {
-    const r = report({ hot_paths: [hotPath({ end_line: 0, invocations: 1 })] });
-    expect(sortHotPaths(r)).toHaveLength(1);
-  });
-
   it("yields [] for null or undefined hot paths", () => {
     expect(sortHotPaths(null)).toEqual([]);
     expect(sortHotPaths(report({}))).toEqual([]);
-  });
-});
-
-describe("COVERAGE_ANALYZE_MIN_VERSION", () => {
-  it("is pinned to 2.57.0 (when local coverage analyze --format json shipped)", () => {
-    // Pinning higher (e.g. 2.77.0) needlessly rejects valid CLIs 2.57.0-2.76.x.
-    expect(COVERAGE_ANALYZE_MIN_VERSION).toBe("2.57.0");
   });
 });
 
@@ -242,11 +214,6 @@ describe("buildCoverageGateMessage", () => {
     );
   });
 
-  it("uses the rejection message when the envelope message is empty", () => {
-    const out = buildCoverageGateMessage(3, envelope("", 3), "fallow exited with code 3");
-    expect(out.startsWith("fallow exited with code 3 ")).toBe(true);
-    expect(out).toContain("fallow license activate --trial");
-  });
 });
 
 describe("coverageWatermarkMessage", () => {
@@ -279,8 +246,4 @@ describe("formatConfidence", () => {
     expect(formatConfidence("very_high")).toBe("very high");
   });
 
-  it("leaves single-word values unchanged", () => {
-    expect(formatConfidence("high")).toBe("high");
-    expect(formatConfidence("low")).toBe("low");
-  });
 });

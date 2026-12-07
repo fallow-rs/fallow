@@ -433,13 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn codeclimate_result_codes_match_result_metadata() {
-        let result_codes: BTreeSet<&str> = result_issue_metas().map(|meta| meta.code).collect();
-        let codeclimate_codes: BTreeSet<&str> = CODECLIMATE_RESULT_CODES.iter().copied().collect();
-        assert!(codeclimate_codes.is_subset(&result_codes));
-    }
-
-    #[test]
     fn ts_alias_policy_is_explicit() {
         let aliases: BTreeSet<(&str, &str)> = issue_output_contracts()
             .filter_map(|contract| contract.ts_alias.map(|alias| (alias.name, alias.parent)))

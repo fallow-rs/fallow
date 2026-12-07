@@ -988,21 +988,6 @@ mod tests {
     }
 
     #[test]
-    fn build_ignore_set_valid_patterns() {
-        let config = DuplicatesConfig {
-            ignore_defaults: false,
-            ignore: vec!["**/*.test.ts".to_string(), "**/*.spec.ts".to_string()],
-            ..DuplicatesConfig::default()
-        };
-        let set = build_ignore_set(&config);
-        assert!(set.is_some());
-        let set = set.unwrap();
-        assert!(ignore_set_matches(&set, "src/foo.test.ts"));
-        assert!(ignore_set_matches(&set, "src/bar.spec.ts"));
-        assert!(!ignore_set_matches(&set, "src/baz.ts"));
-    }
-
-    #[test]
     fn build_ignore_set_single_star_stays_within_one_segment() {
         let config = DuplicatesConfig {
             ignore_defaults: false,

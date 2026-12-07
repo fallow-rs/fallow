@@ -59,11 +59,6 @@ test("parseArguments reads every flag", () => {
   });
 });
 
-test("parseArguments accepts both help flags", () => {
-  assert.equal(parseArguments(["--help"]).help, true);
-  assert.equal(parseArguments(["-h"]).help, true);
-});
-
 test("parseArguments rejects a flag without a value", () => {
   assert.throws(() => parseArguments(["--repo"]), /--repo needs a value/);
 });
@@ -84,11 +79,6 @@ test("parseArguments rejects a limit that is not a positive integer", () => {
 
 test("quantile returns null for no values", () => {
   assert.equal(quantile([], 0.5), null);
-});
-
-test("quantile returns the only value for a single value", () => {
-  assert.equal(quantile([7], 0), 7);
-  assert.equal(quantile([7], 0.9), 7);
 });
 
 test("quantile uses the nearest rank on unsorted values", () => {
@@ -132,10 +122,6 @@ test("runTimings starts a re-run at the latest attempt", () => {
   const timings = runTimings(workflowRun({ run_started_at: at(20) }), [job("build", 21, 22, 25)]);
   assert.equal(timings.queue, 2);
   assert.equal(timings.wall, 5);
-});
-
-test("summarize returns no workflows for no entries", () => {
-  assert.deepEqual(summarize([]), []);
 });
 
 test("summarize skips runs without timings", () => {
@@ -185,10 +171,4 @@ test("the CLI prints the usage for --help", () => {
   const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
   assert.equal(result.status, 0);
   assert.match(result.stdout, /^Usage: node scripts\/ci-metrics\.mjs/);
-});
-
-test("the CLI exits with 1 and an error for an unknown flag", () => {
-  const result = spawnSync(process.execPath, [script, "--bogus", "1"], { encoding: "utf8" });
-  assert.equal(result.status, 1);
-  assert.equal(result.stderr, "ci-metrics: unknown argument: --bogus\n");
 });

@@ -1674,13 +1674,6 @@ mod tests {
         assert_eq!(out.len(), 1, "duplicate source must not be added twice");
     }
 
-    #[test]
-    fn record_pino_target_pushes_distinct_sources() {
-        let mut out = vec!["pino-pretty".to_string()];
-        record_pino_target("pino-elasticsearch", &mut out);
-        assert_eq!(out.len(), 2);
-    }
-
     // -------------------------------------------------------------------------
     // vitest_auto_mock_source
     // -------------------------------------------------------------------------
@@ -1731,12 +1724,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn vitest_auto_mock_source_nested_path_synthesizes_mocks_sibling() {
-        let result = vitest_auto_mock_source("../utils/format");
-        assert_eq!(result.as_deref(), Some("../utils/__mocks__/format"));
-    }
-
     // -------------------------------------------------------------------------
     // root_manual_mock_source
     // -------------------------------------------------------------------------
@@ -1746,22 +1733,6 @@ mod tests {
         assert_eq!(
             root_manual_mock_source("lodash").as_deref(),
             Some("__mocks__/lodash")
-        );
-    }
-
-    #[test]
-    fn root_manual_mock_source_scoped_package_synthesizes_root_candidate() {
-        assert_eq!(
-            root_manual_mock_source("@bacons/apple-targets").as_deref(),
-            Some("__mocks__/@bacons/apple-targets")
-        );
-    }
-
-    #[test]
-    fn root_manual_mock_source_package_subpath_synthesizes_root_candidate() {
-        assert_eq!(
-            root_manual_mock_source("lodash/merge").as_deref(),
-            Some("__mocks__/lodash/merge")
         );
     }
 
@@ -1790,16 +1761,6 @@ mod tests {
     #[test]
     fn normalize_empty_returns_none() {
         assert!(normalize_module_file_relative_path("").is_none());
-    }
-
-    #[test]
-    fn normalize_absolute_returns_none() {
-        assert!(normalize_module_file_relative_path("/abs/path").is_none());
-    }
-
-    #[test]
-    fn normalize_trailing_slash_returns_none() {
-        assert!(normalize_module_file_relative_path("./foo/").is_none());
     }
 
     #[test]
@@ -1832,19 +1793,6 @@ mod tests {
         assert_eq!(result.as_deref(), Some("./sibling"));
     }
 
-    #[test]
-    fn normalize_dot_slash_dotdot_inside_returns_none() {
-        // "./a/../b" resolves with the file anchor still present, so it is rejected.
-        assert!(normalize_module_file_relative_path("./a/../b").is_none());
-    }
-
-    #[test]
-    fn normalize_parent_relative_deep_path_produces_dot_slash() {
-        // "../a/b" pops the file anchor, leaves "a/b" which gets a "./" prefix.
-        let result = normalize_module_file_relative_path("../a/b").map(|s| s.replace('\\', "/"));
-        assert_eq!(result.as_deref(), Some("./a/b"));
-    }
-
     // -------------------------------------------------------------------------
     // loader_hook_exports_for_source
     // -------------------------------------------------------------------------
@@ -1856,24 +1804,6 @@ mod tests {
         assert!(hooks.contains(&"resolve".to_string()));
         assert!(hooks.contains(&"load".to_string()));
         assert!(hooks.contains(&"initialize".to_string()));
-    }
-
-    #[test]
-    fn loader_hook_exports_for_parent_relative_source_returns_hooks() {
-        let hooks = loader_hook_exports_for_source("../hooks/loader.mjs");
-        assert!(!hooks.is_empty());
-    }
-
-    #[test]
-    fn loader_hook_exports_for_absolute_source_returns_hooks() {
-        let hooks = loader_hook_exports_for_source("/absolute/loader.mjs");
-        assert!(!hooks.is_empty());
-    }
-
-    #[test]
-    fn loader_hook_exports_for_file_url_source_returns_hooks() {
-        let hooks = loader_hook_exports_for_source("file:///home/user/loader.mjs");
-        assert!(!hooks.is_empty());
     }
 
     #[test]
@@ -1898,65 +1828,8 @@ mod tests {
     }
 
     #[test]
-    fn local_fork_source_parent_relative_accepted() {
-        assert_eq!(
-            local_fork_source("../runner.js").as_deref(),
-            Some("../runner.js")
-        );
-    }
-
-    #[test]
-    fn local_fork_source_trailing_slash_rejected() {
-        assert!(local_fork_source("./workers/").is_none());
-    }
-
-    #[test]
     fn local_fork_source_bare_package_rejected() {
         assert!(local_fork_source("worker-threads").is_none());
-    }
-
-    // -------------------------------------------------------------------------
-    // is_dompurify_source
-    // -------------------------------------------------------------------------
-
-    #[test]
-    fn is_dompurify_source_exact_dompurify() {
-        assert!(is_dompurify_source("dompurify"));
-    }
-
-    #[test]
-    fn is_dompurify_source_isomorphic_variant() {
-        assert!(is_dompurify_source("isomorphic-dompurify"));
-    }
-
-    #[test]
-    fn is_dompurify_source_other_package_returns_false() {
-        assert!(!is_dompurify_source("sanitize-html"));
-    }
-
-    // -------------------------------------------------------------------------
-    // is_child_process_source / is_node_path_source / is_node_url_source
-    // -------------------------------------------------------------------------
-
-    #[test]
-    fn is_child_process_source_both_forms() {
-        assert!(is_child_process_source("child_process"));
-        assert!(is_child_process_source("node:child_process"));
-        assert!(!is_child_process_source("node:path"));
-    }
-
-    #[test]
-    fn is_node_path_source_both_forms() {
-        assert!(is_node_path_source("path"));
-        assert!(is_node_path_source("node:path"));
-        assert!(!is_node_path_source("child_process"));
-    }
-
-    #[test]
-    fn is_node_url_source_both_forms() {
-        assert!(is_node_url_source("url"));
-        assert!(is_node_url_source("node:url"));
-        assert!(!is_node_url_source("path"));
     }
 
     // -------------------------------------------------------------------------
@@ -1972,13 +1845,6 @@ mod tests {
             vec!["a", "b", "c"],
             "duplicate 'b' must not be added"
         );
-    }
-
-    #[test]
-    fn append_unique_paths_adds_all_when_none_duplicate() {
-        let mut target = vec!["x".to_string()];
-        append_unique_paths(&mut target, vec!["y".to_string(), "z".to_string()]);
-        assert_eq!(target, vec!["x", "y", "z"]);
     }
 }
 

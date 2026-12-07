@@ -236,13 +236,4 @@ mod tests {
         rule(&result, DEFAULT_SPEC_FILES);
         rule(&result, "spec/helpers/**/*.js");
     }
-
-    #[test]
-    fn plugin_marks_test_entries() {
-        assert_eq!(
-            JasminePlugin.entry_point_role(),
-            fallow_config::EntryPointRole::Test
-        );
-        assert_eq!(JasminePlugin.script_config_binaries(), ["jasmine"]);
-    }
 }

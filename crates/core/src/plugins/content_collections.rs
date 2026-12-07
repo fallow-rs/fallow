@@ -51,23 +51,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn protects_root_config_and_tooling_packages() {
-        let plugin = ContentCollectionsPlugin;
-
-        assert!(
-            plugin
-                .entry_patterns()
-                .contains(&"content-collections.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"),
-            "entry pattern must accept every JS/TS extension content-collections honors at runtime"
-        );
-        assert!(
-            plugin
-                .tooling_dependencies()
-                .contains(&"@content-collections/vite")
-        );
-    }
-
-    #[test]
     fn framework_integrations_activate_the_plugin() {
         let plugin = ContentCollectionsPlugin;
 

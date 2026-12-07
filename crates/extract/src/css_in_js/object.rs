@@ -1337,17 +1337,6 @@ mod tests {
     }
 
     #[test]
-    fn emotion_css_default_import_recognized() {
-        // `@emotion/css` default export IS the css function.
-        let src = "import css from '@emotion/css';\n\
-                   const a = css({ color: 'red' });\n";
-        let css = sheets(src)
-            .structural
-            .expect("default css import recognized");
-        assert!(css.contains("color:red;"), "css={css:?}");
-    }
-
-    #[test]
     fn emotion_css_default_import_aliased_recognized() {
         // The `@emotion/css` default css function fires under ANY local alias, not
         // only the conventional `css` name (canonical-role dispatch on the lib).

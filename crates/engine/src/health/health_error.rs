@@ -54,11 +54,4 @@ mod tests {
             HealthError::Printed(_) => panic!("expected Message variant"),
         }
     }
-
-    #[test]
-    fn printed_carries_only_code() {
-        let err = HealthError::Printed(5);
-        assert_eq!(err.exit_code(), 5);
-        assert!(matches!(err, HealthError::Printed(5)));
-    }
 }

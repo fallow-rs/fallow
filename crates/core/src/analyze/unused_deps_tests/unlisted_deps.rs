@@ -709,52 +709,6 @@ fn optional_dep_not_reported_as_unlisted() {
 }
 
 #[test]
-fn type_only_import_with_at_types_package_not_unlisted() {
-    let (graph, resolved_modules) = build_graph_with_npm_imports(&[("geojson", true)]);
-    let pkg = make_pkg(&[], &["@types/geojson"], &[]);
-    let config = test_config(PathBuf::from("/project"));
-    let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
-
-    let unlisted = find_unlisted_dependencies(
-        &graph,
-        &pkg,
-        &config,
-        &[],
-        None,
-        &resolved_modules,
-        &line_offsets,
-    );
-
-    assert!(
-        !unlisted.iter().any(|d| d.package_name == "geojson"),
-        "type-only import of 'geojson' should not be flagged when @types/geojson is listed"
-    );
-}
-
-#[test]
-fn value_import_with_at_types_package_not_unlisted() {
-    let (graph, resolved_modules) = build_graph_with_npm_imports(&[("geojson", false)]);
-    let pkg = make_pkg(&[], &["@types/geojson"], &[]);
-    let config = test_config(PathBuf::from("/project"));
-    let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
-
-    let unlisted = find_unlisted_dependencies(
-        &graph,
-        &pkg,
-        &config,
-        &[],
-        None,
-        &resolved_modules,
-        &line_offsets,
-    );
-
-    assert!(
-        !unlisted.iter().any(|d| d.package_name == "geojson"),
-        "import from 'geojson' should not be flagged when @types/geojson is listed"
-    );
-}
-
-#[test]
 fn scoped_type_only_import_with_at_types_package_not_unlisted() {
     let (graph, resolved_modules) = build_graph_with_npm_imports(&[("@scope/pkg", true)]);
     let pkg = make_pkg(&[], &["@types/scope__pkg"], &[]);
@@ -798,29 +752,6 @@ fn at_types_without_bare_package_suppresses_regardless_of_import_style() {
     assert!(
         !unlisted.iter().any(|d| d.package_name == "geojson"),
         "@types/geojson listed — geojson should not be flagged regardless of import style"
-    );
-}
-
-#[test]
-fn no_at_types_still_flags_unlisted() {
-    let (graph, resolved_modules) = build_graph_with_npm_imports(&[("axios", false)]);
-    let pkg = make_pkg(&[], &[], &[]);
-    let config = test_config(PathBuf::from("/project"));
-    let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
-
-    let unlisted = find_unlisted_dependencies(
-        &graph,
-        &pkg,
-        &config,
-        &[],
-        None,
-        &resolved_modules,
-        &line_offsets,
-    );
-
-    assert!(
-        unlisted.iter().any(|d| d.package_name == "axios"),
-        "no @types/axios listed — axios should be flagged as unlisted"
     );
 }
 

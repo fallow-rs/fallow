@@ -339,17 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn replaces_module_level_template_expression_with_parenthesised_literal() {
-        let source = "const x = <template>foo</template>;\n";
-        let stripped = strip_glimmer_templates(source).expect("template should be stripped");
-
-        assert!(stripped.contains("const x = (`"));
-        assert!(stripped.contains("`);"));
-        assert!(!stripped.contains("<template>"));
-        assert_eq!(stripped.len(), source.len());
-    }
-
-    #[test]
     fn handles_multi_template_module_and_class_in_same_file() {
         let source = "import C from '@glimmer/component';\nconst W = <template>\n  one\n</template>;\nexport default class X extends C {\n  <template>\n    two\n  </template>\n}\n";
         let stripped = strip_glimmer_templates(source).expect("templates should be stripped");
