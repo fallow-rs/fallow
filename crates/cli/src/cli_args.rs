@@ -1343,6 +1343,19 @@ pub enum Command {
         #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
         no_fail_on_warnings: bool,
 
+        /// Gate complexity findings in test files like findings in other
+        /// files. Overrides `audit.gateTestFiles` in the config file.
+        ///
+        /// A complexity finding in a test file then has no `gate_exemption`,
+        /// and the gate rules for findings in other files apply to it.
+        #[arg(long, help_heading = "Gates")]
+        gate_test_files: bool,
+
+        /// Keep complexity findings in test files out of the gate for this
+        /// run, also when the config sets `audit.gateTestFiles`.
+        #[arg(long, help_heading = "Gates", conflicts_with = "gate_test_files")]
+        no_gate_test_files: bool,
+
         /// Path to runtime coverage input (a V8 directory, a single V8 JSON
         /// file, or an Istanbul `coverage-final.json`). Adds an informational
         /// `hot-path-touched` signal alongside audit findings without changing

@@ -71,10 +71,20 @@ fn write(dir: &Path, path: &str, source: &str) {
 }
 
 fn run_audit(dir: &Path, gate: &str, format: &str) -> crate::common::CommandOutput {
-    run_fallow_raw(&[
+    run_audit_with(dir, gate, format, &[])
+}
+
+fn run_audit_with(
+    dir: &Path,
+    gate: &str,
+    format: &str,
+    extra: &[&str],
+) -> crate::common::CommandOutput {
+    let root = dir.to_str().unwrap();
+    let mut args = vec![
         "audit",
         "--root",
-        dir.to_str().unwrap(),
+        root,
         "--base",
         "main",
         "--gate",
@@ -84,7 +94,9 @@ fn run_audit(dir: &Path, gate: &str, format: &str) -> crate::common::CommandOutp
         "--quiet",
         "--no-cache",
         "--no-css",
-    ])
+    ];
+    args.extend_from_slice(extra);
+    run_fallow_raw(&args)
 }
 
 fn audit_json(dir: &Path, gate: &str) -> (i32, Value) {
@@ -278,4 +290,30 @@ fn gate_test_files_config_keeps_an_inherited_test_file_finding_ungated() {
     let item = finding(&json, TEST_FILE);
     assert_eq!(item["introduced"], false, "{item:#}");
     assert!(item.get("gate_exemption").is_none(), "{item:#}");
+}
+
+#[test]
+fn gate_test_files_flags_override_the_config() {
+    let tmp = fixture();
+    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
+    commit_all(tmp.path(), "head");
+    let gated = run_audit_with(tmp.path(), "new-only", "json", &["--gate-test-files"]);
+    assert_eq!(gated.code, 1, "stdout: {}", gated.stdout);
+    assert!(
+        finding(&parse_json(&gated), TEST_FILE)
+            .get("gate_exemption")
+            .is_none()
+    );
+
+    let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
+    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
+    commit_all(tmp.path(), "head");
+    let exempt = run_audit_with(tmp.path(), "new-only", "json", &["--no-gate-test-files"]);
+    assert_eq!(exempt.code, 0, "stdout: {}", exempt.stdout);
+    let json = parse_json(&exempt);
+    assert_eq!(
+        finding(&json, TEST_FILE)["gate_exemption"],
+        "test-file",
+        "{json:#}"
+    );
 }

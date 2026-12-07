@@ -552,8 +552,8 @@ line states exit code 0.
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base
   config (`crates/api/src/runtime/audit_own_config.rs`).
-- Audit test-file complexity: under every gate, unless `audit.gateTestFiles`
-  is `true`, `audit_run::attribute` calls
+- Audit test-file complexity: under every gate, unless the test-file gate is
+  on, `audit_run::attribute` calls
   `exempt_test_file_gates` (`crates/api/src/audit_complexity.rs`) before the
   comparison. It reuses `fallow_engine::test_paths::is_test_path` on the path
   below the project root, so specs, test directories, end-to-end suites, mocks
@@ -565,6 +565,9 @@ line states exit code 0.
   views list the test-file findings that would otherwise take part in the
   gate (`crates/cli/src/audit_complexity_notes.rs`). `fallow health` does not
   call this function.
+  The test-file gate is on when `--gate-test-files` is set, or when
+  `audit.gateTestFiles` is `true` and `--no-gate-test-files` is not set
+  (`audit_gate_test_files` in `crates/cli/src/dispatch_audit_inputs.rs`).
 - New-only growth of an exceeded metric: `ComplexityClass::of_match`
   (`crates/api/src/audit_complexity.rs`) makes a matched finding introduced
   only in two cases. In the first case, the head finding exceeds a metric that

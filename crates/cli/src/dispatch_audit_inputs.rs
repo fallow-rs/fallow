@@ -181,6 +181,22 @@ pub(super) fn audit_fail_on_warnings(
     }
 }
 
+/// `--gate-test-files` and `--no-gate-test-files` override
+/// `audit.gateTestFiles`.
+pub(super) fn audit_gate_test_files(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> bool {
+    args.gate_test_files
+        .or(config.gate_test_files)
+        .unwrap_or(false)
+}
+
+/// The audit renders the review brief: `--brief` or a walkthrough flag.
+pub(super) const fn audit_renders_brief(args: &AuditDispatchArgs) -> bool {
+    args.brief || args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some()
+}
+
 /// Deep CSS analysis runs only when styling analytics run.
 pub(super) fn audit_css_deep_enabled(
     config: &fallow_config::AuditConfig,

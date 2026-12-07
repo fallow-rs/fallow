@@ -168,6 +168,11 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
         Some(false) => args.push("--no-fail-on-warnings".to_string()),
         None => {}
     }
+    match params.gate_test_files {
+        Some(true) => args.push("--gate-test-files".to_string()),
+        Some(false) => args.push("--no-gate-test-files".to_string()),
+        None => {}
+    }
     push_audit_baseline_flags(&mut args, params);
     if params.explain_skipped == Some(true) {
         args.push("--explain-skipped".to_string());
@@ -381,8 +386,7 @@ pub(super) fn audit_options_from_params(
         gate,
         worsened,
         fail_on_warnings: params.fail_on_warnings,
-        // `fallow audit` has no flag for this key, so the config decides.
-        gate_test_files: None,
+        gate_test_files: params.gate_test_files,
         max_crap: params.max_crap,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),
