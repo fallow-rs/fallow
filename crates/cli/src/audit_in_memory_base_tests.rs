@@ -268,6 +268,7 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    opts.no_cache = false;
     opts.brief = true;
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, false);
@@ -326,7 +327,8 @@ fn in_memory_base_uses_base_size_and_bom_for_max_file_lines() {
         .collect();
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
-    let opts = test_audit_options(&root, &config_path, &cache_dir);
+    let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    opts.no_cache = false;
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, true);
     let Some(InMemoryBaseOutcome::Computed {
@@ -677,6 +679,7 @@ fn in_memory_base_replay_full_excludes_added_markdown_and_respects_filters() {
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    opts.no_cache = false;
     // `css_deep = false` exercises the ReplayFull branch.
     opts.css_deep = false;
     let (outcome, worktree_snapshot) =
@@ -727,7 +730,8 @@ fn in_memory_base_replay_fast_keeps_unchanged_content_changed_tsx() {
         .collect();
     let config_path = None;
     let cache_dir = root.join(".fallow-cache");
-    let opts = test_audit_options(&root, &config_path, &cache_dir);
+    let mut opts = test_audit_options(&root, &config_path, &cache_dir);
+    opts.no_cache = false;
     let (outcome, worktree_snapshot) =
         run_in_memory_check(&opts, &root, &cache_dir, "HEAD~1", &changed_files, false);
     let Some(InMemoryBaseOutcome::Computed {
@@ -916,8 +920,8 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
 fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     let (_tmp, root) = init_sample_repo();
 
-    // Edit only a TS file so HEAD has zero styling findings under default `--css`
-    // (without `--css-deep`), while the base stylesheet has an unreferenced class.
+    // Edit only a TS file so HEAD has zero styling findings even with default
+    // `--css-deep`, while the base stylesheet has an unreferenced class.
     std::fs::write(
         root.join("src/helper.ts"),
         "export function usedFn(x: number): number { return x + 2; }\n\
@@ -930,7 +934,7 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     let cache_dir = root.join(".fallow");
     let config_path = None;
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
-    opts.css_deep = false;
+    opts.css_deep = true;
     opts.no_cache = true;
 
     let head = runs::options_run(&opts).expect("resolved run should load");
@@ -983,4 +987,265 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     assert_eq!(snapshot.dead_code, worktree.dead_code);
     assert_eq!(snapshot.health, worktree.health);
     assert_eq!(snapshot.dupes, worktree.dupes);
+}
+
+fn assert_no_cache_in_memory_matches_worktree_attribution(
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+    compare_line_counts: bool,
+) -> (
+    crate::audit::HeadAnalyses,
+    AuditKeySnapshot,
+    AuditKeySnapshot,
+) {
+    let cache_dir = root.join(".fallow");
+    let config_path = None;
+    let mut opts = test_audit_options(root, &config_path, &cache_dir);
+    opts.css_deep = true;
+    opts.no_cache = true;
+
+    let head = runs::options_run(&opts).expect("resolved run should load");
+    let backend = CliAuditBackend {
+        opts: &opts,
+        head: &head,
+        host_root: root,
+        type_aware: AuditTypeAwareOptions::default(),
+        base_ref: "HEAD",
+        workspace_patterns: OnceLock::new(),
+        base_run: OnceLock::new(),
+    };
+    let input = AuditRunInput {
+        root,
+        gate: AuditGate::NewOnly,
+        worsened: AuditWorsened::Warn,
+        fail_on_warnings: false,
+        gate_test_files: false,
+        base_ref: "HEAD",
+        cache_dir: None,
+        changed_files: changed_files.clone(),
+        inherited_base_refs: &[],
+        compare_line_counts,
+    };
+    let InMemoryBaseOutcome::Computed {
+        mut analyses,
+        snapshot: in_memory_snapshot,
+        ..
+    } = run_head_with_in_memory_base(&backend, &input)
+        .expect("in-memory base should succeed")
+        .expect("in-memory base should run")
+    else {
+        panic!("expected Computed in-memory outcome");
+    };
+    let worktree_snapshot = run_worktree_snapshot(&backend, root, "HEAD", changed_files);
+    let mut worktree_analyses = super::run_audit_head_analyses_with_delta(
+        &opts,
+        &head,
+        AuditTypeAwareOptions::default(),
+        Some("HEAD"),
+        changed_files,
+        None,
+    )
+    .expect("second head run should succeed");
+    let attr_in_memory = fallow_api::audit_run::attribute(
+        &mut analyses,
+        fallow_api::audit_run::AuditAttributionInput {
+            root,
+            gate: AuditGate::NewOnly,
+            worsened: AuditWorsened::Warn,
+            fail_on_warnings: false,
+            gate_test_files: false,
+            base_ref: "HEAD",
+            base: fallow_api::audit_run::AuditBase {
+                snapshot: Some(in_memory_snapshot.clone()),
+                skipped: false,
+                inherited: Vec::new(),
+            },
+            renames: &[],
+            changed_files,
+            shared_diff: super::shared_diff(),
+        },
+    );
+    let attr_worktree = fallow_api::audit_run::attribute(
+        &mut worktree_analyses,
+        fallow_api::audit_run::AuditAttributionInput {
+            root,
+            gate: AuditGate::NewOnly,
+            worsened: AuditWorsened::Warn,
+            fail_on_warnings: false,
+            gate_test_files: false,
+            base_ref: "HEAD",
+            base: fallow_api::audit_run::AuditBase {
+                snapshot: Some(worktree_snapshot.clone()),
+                skipped: false,
+                inherited: Vec::new(),
+            },
+            renames: &[],
+            changed_files,
+            shared_diff: super::shared_diff(),
+        },
+    );
+    assert_eq!(attr_in_memory.verdict, attr_worktree.verdict);
+    assert_eq!(
+        serde_json::to_value(&attr_in_memory.summary).expect("serialize summary"),
+        serde_json::to_value(&attr_worktree.summary).expect("serialize summary"),
+    );
+    assert_eq!(
+        serde_json::to_value(&attr_in_memory.attribution).expect("serialize attribution"),
+        serde_json::to_value(&attr_worktree.attribution).expect("serialize attribution"),
+    );
+    (analyses, in_memory_snapshot, worktree_snapshot)
+}
+
+#[test]
+fn no_cache_pruned_in_memory_base_matches_worktree_attribution() {
+    let (_tmp, root) = init_sample_repo();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"health":{"maxCyclomatic":3,"maxCognitive":3,"maxFileLines":4}}"#,
+    )
+    .expect("config should write");
+    std::fs::write(
+        root.join("src/unchanged.ts"),
+        "export class UnchangedBox {\n\
+           usedMethod() { return 1; }\n\
+           unusedMember() { return 2; }\n\
+         }\n\
+         export function makeBox() { return new UnchangedBox().usedMethod(); }\n",
+    )
+    .expect("unchanged.ts should write");
+    std::fs::write(
+        root.join("src/helper.ts"),
+        "export function usedFn(x: number): number {\n\
+           if (x > 10) { return 1; }\n\
+           if (x > 5) { return 2; }\n\
+           if (x > 2) { return 3; }\n\
+           return 0;\n\
+         }\n\
+         export function clearedFn(x: number): number {\n\
+           if (x > 10) { return 1; }\n\
+           if (x > 5) { return 2; }\n\
+           if (x > 2) { return 3; }\n\
+           return 0;\n\
+         }\n\
+         export function oldUnused(): number { return 42; }\n",
+    )
+    .expect("helper.ts should write");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { usedFn, clearedFn } from './helper';\n\
+         import { makeBox } from './unchanged';\n\
+         export const view = '<div class=\"used-cls\">' + usedFn(1) + clearedFn(1) + makeBox() + '</div>';\n",
+    )
+    .expect("index.ts should write");
+    run_git(&root, &["add", "."]);
+    run_git(
+        &root,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "base with complexity and unchanged class",
+        ],
+    );
+
+    // Simplify `clearedFn`, keep `usedFn` complex, and add one new unused export.
+    std::fs::write(
+        root.join("src/helper.ts"),
+        "export function usedFn(x: number): number {\n\
+           if (x > 10) { return 1; }\n\
+           if (x > 5) { return 2; }\n\
+           if (x > 2) { return 3; }\n\
+           return 0;\n\
+         }\n\
+         export function clearedFn(x: number): number { return x; }\n\
+         export function oldUnused(): number { return 42; }\n\
+         export const introducedUnused = 7;\n",
+    )
+    .expect("helper.ts edit should write");
+
+    let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join("src/helper.ts")).collect();
+    let (analyses, in_memory_snapshot, worktree_snapshot) =
+        assert_no_cache_in_memory_matches_worktree_attribution(&root, &changed_files, true);
+
+    assert!(in_memory_snapshot.styling.is_empty());
+    assert!(
+        in_memory_snapshot
+            .health
+            .keys()
+            .all(|k| k.contains("src/helper.ts")),
+        "uncached base health should scope to focus files"
+    );
+    assert!(
+        worktree_snapshot
+            .health
+            .keys()
+            .any(|k| k.contains("src/unchanged.ts")),
+        "fixture should have an unchanged file over maxFileLines"
+    );
+
+    let head_split = analyses
+        .health
+        .as_ref()
+        .expect("head health present")
+        .split_facts_by_file
+        .clone();
+    let cleared_in_memory =
+        fallow_api::audit_run::cleared_complexity(Some(&in_memory_snapshot), &head_split, &root);
+    let cleared_worktree =
+        fallow_api::audit_run::cleared_complexity(Some(&worktree_snapshot), &head_split, &root);
+    assert_eq!(cleared_in_memory, cleared_worktree);
+    assert!(
+        cleared_in_memory
+            .as_ref()
+            .is_some_and(|report| report.functions.iter().any(|f| f.name == "clearedFn")),
+        "clearedFn should appear in cleared complexity"
+    );
+}
+
+#[test]
+fn no_cache_in_memory_base_preserves_namespace_escape_hiding_only_types() {
+    let (_tmp, root) = init_sample_repo();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"namespace-escapes":"error"}}"#,
+    )
+    .expect("config should write");
+    std::fs::write(
+        root.join("src/types.ts"),
+        "export interface HiddenType { id: string }\nexport const liveValue = 1;\n",
+    )
+    .expect("types.ts should write");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import * as TypesNs from './types';\n\
+         import { usedFn } from './helper';\n\
+         export const view = Object.keys(TypesNs).length + usedFn(1);\n",
+    )
+    .expect("index.ts should write");
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-q", "-m", "base namespace escape"]);
+
+    // Edit `index.ts` while keeping the same namespace escape that hides only
+    // `HiddenType` (`liveValue` is used via whole-object escape, zero unused
+    // types on HEAD).
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import * as TypesNs from './types';\n\
+         import { usedFn } from './helper';\n\
+         export const view = Object.keys(TypesNs).length + usedFn(2);\n",
+    )
+    .expect("index.ts edit should write");
+
+    let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join("src/index.ts")).collect();
+    let (analyses, _, _) =
+        assert_no_cache_in_memory_matches_worktree_attribution(&root, &changed_files, false);
+    let head_check = analyses.check.as_ref().expect("head check present");
+    assert!(
+        !head_check.results.namespace_escapes.is_empty(),
+        "fixture must report the namespace escape on HEAD"
+    );
+    assert!(
+        head_check.results.unused_types.is_empty(),
+        "fixture must have no unused_types findings on HEAD"
+    );
 }
