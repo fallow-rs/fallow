@@ -1135,8 +1135,10 @@ mod tests {
             let pid_file = dir.path().join(format!("pid-{attempt}"));
             let started_file = dir.path().join(format!("started-{attempt}"));
             let marker = dir.path().join(format!("saw-the-close-{attempt}"));
+            // Only a process that gets a snippet writes its pid. The idle
+            // replacement process runs the same script and must not overwrite it.
             let script = format!(
-                "echo $$ > '{}'; printf '%s\\n' '{ready}'; read start; : > '{}'; \
+                "printf '%s\\n' '{ready}'; read start; echo $$ > '{}'; : > '{}'; \
                  while read line; do :; done; : > '{}'",
                 pid_file.display(),
                 started_file.display(),
@@ -1162,6 +1164,18 @@ mod tests {
             .expect_err("the cancel must stop the snippet");
             canceller.join().expect("canceller");
             assert_eq!(error_of(&output), CANCELLED_BY_CLIENT);
+
+            // The stop starts a replacement process with the same script. Wait
+            // for it, so that a pid file it can overwrite fails at once and
+            // not only on a slow host (#5916).
+            let waited = Instant::now();
+            while worker.idle_pid().is_none() {
+                assert!(
+                    waited.elapsed() < Duration::from_secs(10),
+                    "the replacement process did not start"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
 
             let pid = std::fs::read_to_string(&pid_file).expect("pid file");
             let started = Instant::now();
