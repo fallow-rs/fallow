@@ -290,6 +290,10 @@ pub struct CheckOptions<'a> {
     pub fail_on_issues: bool,
     pub filters: &'a IssueFilters,
     pub changed_since: Option<&'a str>,
+    /// Pre-resolved changed files for `changed_since`, supplied by callers such
+    /// as `audit` to avoid repeating the Git scan. Consulted only when
+    /// `changed_since` is `Some`.
+    pub changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     /// Who owns the change scope. `audit` owns it, so its runs never read
     /// `workspaces.changedSince`.
     pub change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner,
@@ -1026,12 +1030,21 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     let ws_roots =
         fallow_engine::workspace_scope::WorkspaceScope::with_root(ws_roots, opts.scope.as_ref());
 
-    let changed_files: Option<rustc_hash::FxHashSet<std::path::PathBuf>> =
-        opts.changed_since.and_then(|git_ref| {
-            process_clock::time(ProcessSpan::Git, || {
-                crate::requests::resolve_changed_since(opts.root, git_ref)
-            })
-        });
+    let resolved_changed_files: Option<rustc_hash::FxHashSet<std::path::PathBuf>>;
+    let changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>> =
+        if let Some(git_ref) = opts.changed_since {
+            if let Some(files) = opts.changed_files {
+                crate::requests::record_changed_since_applied(git_ref, files);
+                Some(files)
+            } else {
+                resolved_changed_files = process_clock::time(ProcessSpan::Git, || {
+                    crate::requests::resolve_changed_since(opts.root, git_ref)
+                });
+                resolved_changed_files.as_ref()
+            }
+        } else {
+            None
+        };
 
     let mut data =
         process_clock::time(ProcessSpan::Analysis, || run_check_analysis(opts, &config))?;
@@ -1059,7 +1072,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             fallow_engine::change_scope::ChangeScopeRequest {
                 owner: opts.change_scope_owner,
                 global_ref: opts.changed_since.is_some(),
-                files: changed_files.as_ref(),
+                files: changed_files,
                 cache: Some(crate::requests::package_baseline_cache()),
                 no_package_baselines: opts.no_package_baselines,
             },

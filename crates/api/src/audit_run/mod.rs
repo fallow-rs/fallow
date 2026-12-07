@@ -235,6 +235,16 @@ pub trait AuditBackend: Sync {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
     }
+
+    /// Rule severities for the diff-risk scan when known before `run_head`.
+    ///
+    /// Returning `Some` lets [`run`] overlap the diff-risk scan with `run_head`
+    /// whenever no base clone groups are compared. Implementations must return
+    /// the same effective rules and overrides that [`AuditAnalyses::view`]
+    /// exposes to `diff_risk_of`.
+    fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
+        None
+    }
 }
 
 /// Inputs of one audit run.
@@ -401,8 +411,11 @@ fn needs_real_base(input: &AuditRunInput<'_>) -> bool {
 enum ResolvedBasePass<B: AuditBackend> {
     AllGate {
         renames: Vec<RenamedFile>,
+        precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
     },
-    ReusedHead,
+    ReusedHead {
+        precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
+    },
     Cached {
         renames: Vec<RenamedFile>,
         focus: FxHashSet<PathBuf>,
@@ -417,13 +430,33 @@ enum ResolvedBasePass<B: AuditBackend> {
     },
 }
 
+fn early_diff_risk<B: AuditBackend>(
+    backend: &B,
+    input: &AuditRunInput<'_>,
+    renames: &[RenamedFile],
+) -> Option<fallow_output::DiffRiskReport> {
+    let rules = backend.early_diff_risk_rules()?;
+    Some(crate::diff_risk::detect(&crate::diff_risk::DiffRiskInput {
+        root: input.root,
+        base_ref: input.base_ref,
+        changed_files: &input.changed_files,
+        renames,
+        rules,
+        base_clone_groups: None,
+        head_clone_groups: Vec::new(),
+    }))
+}
+
 fn resolve_and_run_base<B: AuditBackend>(
     backend: &B,
     input: &AuditRunInput<'_>,
 ) -> Result<ResolvedBasePass<B>, B::Error> {
     if !matches!(input.gate, AuditGate::NewOnly) {
+        let renames = renamed_files(input.root, input.base_ref);
+        let precomputed_diff_risk = early_diff_risk(backend, input, &renames);
         return Ok(ResolvedBasePass::AllGate {
-            renames: renamed_files(input.root, input.base_ref),
+            renames,
+            precomputed_diff_risk,
         });
     }
     let (needs_base, renames) = rayon::join(
@@ -431,7 +464,10 @@ fn resolve_and_run_base<B: AuditBackend>(
         || renamed_files(input.root, input.base_ref),
     );
     if !needs_base {
-        return Ok(ResolvedBasePass::ReusedHead);
+        let precomputed_diff_risk = early_diff_risk(backend, input, &[]);
+        return Ok(ResolvedBasePass::ReusedHead {
+            precomputed_diff_risk,
+        });
     }
     let focus = base_focus_files(&input.changed_files, &renames);
     let cache_key = backend.base_cache_key(input.base_ref, &focus)?;
@@ -460,37 +496,56 @@ fn resolve_and_run_base<B: AuditBackend>(
     })
 }
 
+struct BuiltAuditBase<C> {
+    renames: Vec<RenamedFile>,
+    base: AuditBase,
+    checkout: Option<C>,
+    precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
+}
+
 fn build_audit_base<B: AuditBackend>(
     backend: &B,
     root: &Path,
     inherited_base_refs: &[String],
     analyses: &B::Analyses,
     resolved_base: ResolvedBasePass<B>,
-) -> (Vec<RenamedFile>, AuditBase, Option<B::Checkout>) {
+) -> BuiltAuditBase<B::Checkout> {
     match resolved_base {
-        ResolvedBasePass::AllGate { renames } => (renames, AuditBase::default(), None),
-        ResolvedBasePass::ReusedHead => (
-            Vec::new(),
-            AuditBase {
+        ResolvedBasePass::AllGate {
+            renames,
+            precomputed_diff_risk,
+        } => BuiltAuditBase {
+            renames,
+            base: AuditBase::default(),
+            checkout: None,
+            precomputed_diff_risk,
+        },
+        ResolvedBasePass::ReusedHead {
+            precomputed_diff_risk,
+        } => BuiltAuditBase {
+            renames: Vec::new(),
+            base: AuditBase {
                 snapshot: Some(AuditKeySnapshot::from_view(&analyses.view())),
                 skipped: true,
                 inherited: Vec::new(),
             },
-            None,
-        ),
+            checkout: None,
+            precomputed_diff_risk,
+        },
         ResolvedBasePass::Cached {
             renames,
             focus,
             snapshot,
-        } => (
+        } => BuiltAuditBase {
             renames,
-            AuditBase {
+            base: AuditBase {
                 snapshot: Some(snapshot),
                 skipped: false,
                 inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
             },
-            None,
-        ),
+            checkout: None,
+            precomputed_diff_risk: None,
+        },
         ResolvedBasePass::Fresh {
             renames,
             focus,
@@ -506,15 +561,16 @@ fn build_audit_base<B: AuditBackend>(
             if !inherited_base_refs.is_empty() {
                 drop(checkout.take());
             }
-            (
+            BuiltAuditBase {
                 renames,
-                AuditBase {
+                base: AuditBase {
                     snapshot: Some(snapshot),
                     skipped: false,
                     inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
                 },
                 checkout,
-            )
+                precomputed_diff_risk: None,
+            }
         }
     }
 }
@@ -554,8 +610,12 @@ pub fn run<B: AuditBackend>(
     // the reused base snapshot matches the scoped head keys.
     scope_dependency_findings_of(&mut analyses, &changed_files);
     let resolved_base = base_res?;
-    let (renames, base, deferred_checkout) =
-        build_audit_base(backend, root, inherited_base_refs, &analyses, resolved_base);
+    let BuiltAuditBase {
+        renames,
+        base,
+        checkout: deferred_checkout,
+        precomputed_diff_risk,
+    } = build_audit_base(backend, root, inherited_base_refs, &analyses, resolved_base);
 
     let ((), outcome) = rayon::join(
         || drop(deferred_checkout),
@@ -575,14 +635,16 @@ pub fn run<B: AuditBackend>(
                     shared_diff: backend.shared_diff(),
                 },
             );
-            let diff_risk = diff_risk_of(
-                &analyses,
-                &outcome,
-                root,
-                base_ref,
-                &changed_files,
-                &renames,
-            );
+            let diff_risk = precomputed_diff_risk.unwrap_or_else(|| {
+                diff_risk_of(
+                    &analyses,
+                    &outcome,
+                    root,
+                    base_ref,
+                    &changed_files,
+                    &renames,
+                )
+            });
             outcome.apply_diff_risk(diff_risk);
             outcome
         },

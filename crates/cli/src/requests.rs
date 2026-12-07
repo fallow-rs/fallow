@@ -90,13 +90,7 @@ pub fn warn_if_package_baselines_stood_down(scope: &ChangeScope) {
 pub fn resolve_changed_since(root: &Path, git_ref: &str) -> Option<FxHashSet<PathBuf>> {
     match fallow_engine::changed_files::changed_files(root, git_ref) {
         Ok(files) => {
-            record_changed_since(RequestOutcome::applied(RequestName::ChangedSince, git_ref));
-            let _ = CHANGED_SINCE_FILES.set(
-                files
-                    .iter()
-                    .map(|path| dunce::simplified(path).to_path_buf())
-                    .collect(),
-            );
+            record_changed_since_applied(git_ref, &files);
             Some(files)
         }
         Err(err) => {
@@ -111,6 +105,17 @@ pub fn resolve_changed_since(root: &Path, git_ref: &str) -> Option<FxHashSet<Pat
             None
         }
     }
+}
+
+/// Record a `--changed-since` request whose file set the caller already resolved.
+pub fn record_changed_since_applied(git_ref: &str, files: &FxHashSet<PathBuf>) {
+    record_changed_since(RequestOutcome::applied(RequestName::ChangedSince, git_ref));
+    let _ = CHANGED_SINCE_FILES.set(
+        files
+            .iter()
+            .map(|path| dunce::simplified(path).to_path_buf())
+            .collect(),
+    );
 }
 
 fn record_changed_since(outcome: RequestOutcome) {

@@ -1261,3 +1261,107 @@ fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
         "all checkouts must be dropped before run returns"
     );
 }
+
+struct EarlyDiffRiskBackend {
+    root: PathBuf,
+    config: ResolvedConfig,
+    use_early_rules: bool,
+}
+
+impl AuditBackend for EarlyDiffRiskBackend {
+    type Analyses = StubAnalyses;
+    type Checkout = TrackedCheckout;
+    type CacheKey = ();
+    type Error = ();
+
+    fn run_head(&self, _changed_files: &FxHashSet<PathBuf>) -> Result<StubAnalyses, ()> {
+        Ok(StubAnalyses::new(&self.root))
+    }
+
+    fn create_base_checkout(&self, _: &str, _: Option<&str>) -> Result<TrackedCheckout, ()> {
+        Ok(TrackedCheckout {
+            path: self.root.clone(),
+            active: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        })
+    }
+
+    fn run_base(&self, _: &Path, _: Option<&FxHashSet<PathBuf>>) -> Result<StubAnalyses, ()> {
+        Ok(StubAnalyses::new(&self.root))
+    }
+
+    fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
+        self.use_early_rules
+            .then_some(crate::diff_risk::DiffRiskRules::Config(&self.config))
+    }
+}
+
+#[test]
+fn early_diff_risk_matches_deferred_diff_risk_on_all_gate_and_reused_head() {
+    let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+    let repo = dunce::canonicalize(seeded_repo(tmp.path())).expect("canonical repo root");
+    fs::create_dir_all(repo.join("src")).expect("src dir should be created");
+    fs::write(repo.join("src/util.ts"), "export const a = 1;\n").expect("write util");
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "util"],
+    );
+    // Comment-only edit with a suppression triggers both ReusedHead (tokens
+    // unchanged) and an added-suppression diff-risk finding.
+    fs::write(
+        repo.join("src/util.ts"),
+        "// @ts-ignore\nexport const a = 1;\n",
+    )
+    .expect("edit util");
+    let changed: FxHashSet<PathBuf> = std::iter::once(repo.join("src/util.ts")).collect();
+
+    for gate in [AuditGate::All, AuditGate::NewOnly] {
+        let make_config = || {
+            fallow_config::FallowConfig::default().resolve(
+                repo.clone(),
+                fallow_types::output_format::OutputFormat::Json,
+                1,
+                true,
+                true,
+                None,
+            )
+        };
+        let early_backend = EarlyDiffRiskBackend {
+            root: repo.clone(),
+            config: make_config(),
+            use_early_rules: true,
+        };
+        let deferred_backend = EarlyDiffRiskBackend {
+            root: repo.clone(),
+            config: make_config(),
+            use_early_rules: false,
+        };
+        let make_input = || AuditRunInput {
+            root: &repo,
+            gate,
+            worsened: fallow_config::AuditWorsened::Warn,
+            fail_on_warnings: false,
+            gate_test_files: false,
+            base_ref: "HEAD",
+            cache_dir: None,
+            changed_files: changed.clone(),
+            inherited_base_refs: &[],
+            compare_line_counts: false,
+        };
+        let early = run(&early_backend, make_input())
+            .expect("early run succeeds")
+            .expect("early run has changes");
+        let deferred = run(&deferred_backend, make_input())
+            .expect("deferred run succeeds")
+            .expect("deferred run has changes");
+        if matches!(gate, AuditGate::NewOnly) {
+            assert!(
+                early.outcome.base_snapshot_skipped,
+                "comment-only change exercises the ReusedHead path"
+            );
+        }
+        assert!(!early.outcome.diff_risk.is_empty());
+        assert_eq!(early.outcome.diff_risk, deferred.outcome.diff_risk);
+        assert_eq!(early.outcome.verdict, deferred.outcome.verdict);
+    }
+}

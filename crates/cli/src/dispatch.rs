@@ -1456,21 +1456,20 @@ fn dispatch_check_run(
     baseline: Option<&Path>,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let (output, quiet, fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
-    let dead_code = match crate::cli_production::dead_code_runnable(run, output) {
+    let dead_code = match crate::cli_production::dead_code_runnable(run, dispatch.output) {
         Ok(dead_code) => dead_code,
         Err(code) => return code,
     };
     check::run_check(&CheckOptions {
         root: dispatch.root,
         config_path: &cli.config,
-        output,
+        output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet,
-        fail_on_issues,
+        quiet: dispatch.quiet,
+        fail_on_issues: dispatch.fail_on_issues,
         filters: &args.filters,
         changed_since: cli.changed_since.as_deref(),
+        changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
         no_package_baselines: cli.no_package_baselines,
         diff_index: None,
@@ -2124,6 +2123,7 @@ fn run_health_dispatch(
             production_override: Some(production),
             allow_remote_extends: cli.allow_remote_extends,
             changed_since: cli.changed_since.as_deref(),
+            changed_files: None,
             diff_index: None,
             use_shared_diff_index: true,
             workspace: cli.workspace.as_deref(),

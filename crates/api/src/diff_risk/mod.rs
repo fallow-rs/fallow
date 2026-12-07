@@ -136,16 +136,28 @@ struct RawFinding {
 /// as an empty base file.
 #[must_use]
 pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
-    let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(input.root) else {
+    let (git_root, commit, reader) = std::thread::scope(|scope| {
+        let commit = scope.spawn(|| merge_base(input.root, input.base_ref));
+        let reader = scope.spawn(|| BaseFileReader::spawn(input.root));
+        let git_root = fallow_engine::changed_files::resolve_git_toplevel(input.root);
+        let commit = commit
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        let reader = reader
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        (git_root, commit, reader)
+    });
+    let Ok(git_root) = git_root else {
         return DiffRiskReport::default();
     };
-    let Some(reader) = BaseFileReader::spawn(input.root) else {
+    let Some(reader) = reader else {
         return DiffRiskReport::default();
     };
     let mut base = BaseSource {
         git_root: dunce::canonicalize(&git_root).unwrap_or(git_root),
         reader,
-        commit: merge_base(input.root, input.base_ref),
+        commit,
     };
     let files = read_files(input, &mut base);
 

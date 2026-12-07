@@ -105,6 +105,7 @@ fn local_health_options<'a>(
         production_override: Some(args.production),
         allow_remote_extends: ctx.allow_remote_extends,
         changed_since: None,
+        changed_files: None,
         diff_index: None,
         use_shared_diff_index: true,
         workspace: None,

@@ -259,6 +259,16 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             own_config_unused_code,
         })
     }
+
+    fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
+        if self.options.dead_code != Some(false) {
+            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
+        }
+        if self.options.health != Some(false) {
+            return Some(crate::diff_risk::DiffRiskRules::Rules(&self.config.rules));
+        }
+        None
+    }
 }
 
 /// The typed analyses of one audit side. `config` is the head config, which

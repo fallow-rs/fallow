@@ -174,9 +174,14 @@ fn build_health_scope_inputs<'a>(
     config: &fallow_config::ResolvedConfig,
     files: &[fallow_types::discover::DiscoveredFile],
 ) -> Result<HealthScopeInputs<'a, OwnershipResolver>, ExitCode> {
-    let changed_files = opts
-        .changed_since
-        .and_then(|git_ref| crate::requests::resolve_changed_since(opts.root, git_ref));
+    let changed_files = opts.changed_since.and_then(|git_ref| {
+        if let Some(files) = opts.changed_files {
+            crate::requests::record_changed_since_applied(git_ref, files);
+            Some(files.clone())
+        } else {
+            crate::requests::resolve_changed_since(opts.root, git_ref)
+        }
+    });
     crate::requests::measure_changed_since_scope(files);
     let diff_index = health_diff_index(opts);
     let ws_roots = resolve_workspace_scope(

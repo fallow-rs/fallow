@@ -433,14 +433,40 @@ impl<'a> ChangedFilesBatch<'a> {
     }
 }
 
+const WORKING_TREE_DIFF_ARGS: &[&str] = &["diff", "--name-only", "-z", "HEAD", "--"];
+const UNTRACKED_FILES_ARGS: &[&str] = &[
+    "ls-files",
+    "--full-name",
+    "--others",
+    "--exclude-standard",
+    "-z",
+];
+const STAGED_RENAMES_ARGS: &[&str] = &[
+    "diff",
+    "--name-status",
+    "-z",
+    "--find-renames",
+    "HEAD",
+    "--",
+];
+
 /// Get changed files and the git toplevel used to resolve them.
 pub fn try_get_changed_files_with_toplevel(
     cwd: &Path,
     toplevel: &Path,
     git_ref: &str,
 ) -> Result<FxHashSet<PathBuf>, ChangedFilesError> {
-    let mut files = committed_changed_files(cwd, toplevel, git_ref)?;
-    files.extend(working_tree_changed_files(cwd, toplevel)?);
+    validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
+    let (committed, working_tree) = std::thread::scope(|scope| {
+        let working_tree = scope.spawn(|| working_tree_changed_files(cwd, toplevel));
+        let committed = committed_changed_files_validated(cwd, toplevel, git_ref);
+        let working_tree = working_tree
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        (committed, working_tree)
+    });
+    let mut files = committed?;
+    files.extend(working_tree?);
     Ok(files)
 }
 
@@ -450,6 +476,14 @@ fn committed_changed_files(
     git_ref: &str,
 ) -> Result<FxHashSet<PathBuf>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
+    committed_changed_files_validated(cwd, toplevel, git_ref)
+}
+
+fn committed_changed_files_validated(
+    cwd: &Path,
+    toplevel: &Path,
+    git_ref: &str,
+) -> Result<FxHashSet<PathBuf>, ChangedFilesError> {
     collect_git_paths(
         cwd,
         toplevel,
@@ -468,21 +502,19 @@ fn working_tree_changed_files(
     cwd: &Path,
     toplevel: &Path,
 ) -> Result<FxHashSet<PathBuf>, ChangedFilesError> {
-    let mut files = collect_git_paths(cwd, toplevel, &["diff", "--name-only", "-z", "HEAD", "--"])?;
     if untracked_files_excluded() {
-        return Ok(files);
+        return collect_git_paths(cwd, toplevel, WORKING_TREE_DIFF_ARGS);
     }
-    files.extend(collect_git_paths(
-        cwd,
-        toplevel,
-        &[
-            "ls-files",
-            "--full-name",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?);
+    let (tracked, untracked) = std::thread::scope(|scope| {
+        let untracked = scope.spawn(|| collect_git_paths(cwd, toplevel, UNTRACKED_FILES_ARGS));
+        let tracked = collect_git_paths(cwd, toplevel, WORKING_TREE_DIFF_ARGS);
+        let untracked = untracked
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        (tracked, untracked)
+    });
+    let mut files = tracked?;
+    files.extend(untracked?);
     Ok(files)
 }
 
@@ -513,32 +545,29 @@ pub fn try_get_renamed_files(
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let mut renames = collect_git_rename_pairs(
-        root,
-        &toplevel,
-        &[
-            "diff",
-            "--name-status",
-            "-z",
-            "--find-renames",
-            "--end-of-options",
-            &format!("{git_ref}...HEAD"),
-            "--",
-        ],
-    )?;
-    let staged = collect_git_rename_pairs(
-        root,
-        &toplevel,
-        &[
-            "diff",
-            "--name-status",
-            "-z",
-            "--find-renames",
-            "HEAD",
-            "--",
-        ],
-    )?;
-    for pair in staged {
+    let range = format!("{git_ref}...HEAD");
+    let (committed, staged) = std::thread::scope(|scope| {
+        let staged = scope.spawn(|| collect_git_rename_pairs(root, &toplevel, STAGED_RENAMES_ARGS));
+        let committed = collect_git_rename_pairs(
+            root,
+            &toplevel,
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--find-renames",
+                "--end-of-options",
+                &range,
+                "--",
+            ],
+        );
+        let staged = staged
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        (committed, staged)
+    });
+    let mut renames = committed?;
+    for pair in staged? {
         if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
             chained.to = pair.to;
         } else {
@@ -1695,5 +1724,45 @@ mod tests {
         // Fallow Git commands pass safe.bareRepository=explicit, so the single
         // probe also refuses a bare repository that Git finds on its own.
         assert!(resolve_git_common_dir(repo.path()).is_err());
+    }
+
+    #[test]
+    fn parallel_changed_files_merges_committed_tracked_and_untracked_and_keeps_error_order() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        run_git(repo.path(), &["init", "--quiet", "-b", "main"]);
+        run_git(repo.path(), &["config", "user.name", "Test"]);
+        run_git(repo.path(), &["config", "user.email", "test@example.com"]);
+
+        std::fs::write(repo.path().join("base.ts"), "export const base = 1;\n").expect("write");
+        std::fs::write(repo.path().join("tracked.ts"), "export const t = 1;\n").expect("write");
+        run_git(repo.path(), &["add", "."]);
+        run_git(
+            repo.path(),
+            &["-c", "commit.gpgsign=false", "commit", "-m", "base"],
+        );
+
+        std::fs::write(repo.path().join("committed.ts"), "export const c = 1;\n").expect("write");
+        run_git(repo.path(), &["add", "committed.ts"]);
+        run_git(
+            repo.path(),
+            &["-c", "commit.gpgsign=false", "commit", "-m", "committed"],
+        );
+
+        std::fs::write(repo.path().join("tracked.ts"), "export const t = 2;\n").expect("write");
+        std::fs::write(repo.path().join("untracked.ts"), "export const u = 1;\n").expect("write");
+
+        let toplevel = resolve_git_toplevel(repo.path()).expect("toplevel");
+        let files =
+            try_get_changed_files_with_toplevel(repo.path(), &toplevel, "HEAD~1").expect("files");
+        assert!(files.contains(&toplevel.join("committed.ts")));
+        assert!(files.contains(&toplevel.join("tracked.ts")));
+        assert!(files.contains(&toplevel.join("untracked.ts")));
+        assert!(!files.contains(&toplevel.join("base.ts")));
+
+        // An unknown ref fails with the committed-diff GitFailed error rather
+        // than masking it behind working-tree queries.
+        let err = try_get_changed_files_with_toplevel(repo.path(), &toplevel, "nonexistent-ref")
+            .expect_err("unknown ref must fail");
+        assert!(matches!(err, ChangedFilesError::GitFailed(_)));
     }
 }

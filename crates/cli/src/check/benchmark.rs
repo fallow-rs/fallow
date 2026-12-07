@@ -28,6 +28,7 @@ pub fn benchmark_dead_code_json(
         fail_on_issues: false,
         filters: &filters,
         changed_since: None,
+        changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
         no_package_baselines: false,
         diff_index: None,

@@ -758,6 +758,7 @@ fn warm_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_
         production_override: None,
         allow_remote_extends: false,
         changed_since: None,
+        changed_files: None,
         diff_index: None,
         use_shared_diff_index: false,
         workspace: None,

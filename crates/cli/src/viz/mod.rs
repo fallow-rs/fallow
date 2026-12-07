@@ -249,6 +249,7 @@ fn viz_health_options<'a>(
         production_override: None,
         allow_remote_extends: opts.allow_remote_extends,
         changed_since: None,
+        changed_files: None,
         diff_index: None,
         use_shared_diff_index: false,
         workspace: None,

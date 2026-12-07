@@ -139,6 +139,9 @@ fn run_audit_check<'a>(
         fail_on_issues: false,
         filters: &filters,
         changed_since: pass.changed_since,
+        changed_files: (opts.scope.is_none() && opts.walkthrough_file.is_none())
+            .then_some(pass.changed_files)
+            .flatten(),
         // Audit compares head and base against its own changed files. The
         // scope keeps the unused code that the change made unused outside the
         // changed files.
