@@ -8,14 +8,16 @@
 //! (`--filter=blob:none`) never trigger lazy promisor fetches for them.
 
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+
+use rayon::prelude::*;
 
 use crate::{EngineError, EngineResult};
 
-use super::{git_command, materialization_error};
+use super::{git_command, materialization_error, unsafe_tree_path};
 
 /// How committed regular blobs are written into a materialized tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,59 +271,357 @@ fn is_protected_text_or_source_path(path: &Path) -> bool {
             .is_ok()
 }
 
-/// Copy `size` bytes from a `git cat-file --batch` stream into `target`, or
-/// drain to sink and leave `target` at 0 bytes when `mode` is
-/// [`BlobMaterializationMode::StubBinaries`] and the blob is a large
-/// unknown-extension binary (size > 1 MiB, not protected text/source, and a
-/// NUL byte appears in the first 8 KiB).
-fn copy_blob_body(
+/// Reusable buffer size for streaming blobs from `git cat-file --batch`.
+const BLOB_COPY_BUF_BYTES: usize = 64 * 1024;
+
+/// Maximum parallel `git cat-file --batch` workers for tree materialization.
+const MAX_MATERIALIZE_WORKERS: usize = 4;
+
+/// Minimum blob count before fanning out across multiple git workers.
+const PARALLEL_MATERIALIZE_THRESHOLD: usize = 64;
+
+/// One committed regular or executable blob to materialize under a worktree.
+pub(super) struct BlobMaterializeEntry<'a> {
+    pub(super) object_id: &'a str,
+    pub(super) path: &'a Path,
+    pub(super) executable: bool,
+}
+
+/// Create parent directories for `relative` under `root`. Verified prefixes
+/// stay in `verified` so repeated siblings skip ancestor metadata lookups.
+pub(super) fn create_safe_parent_directories_cached(
+    root: &Path,
+    relative: &Path,
+    verified: &mut rustc_hash::FxHashSet<PathBuf>,
+) -> EngineResult<()> {
+    let Some(parent) = relative.parent() else {
+        return Ok(());
+    };
+    if parent.as_os_str().is_empty() || verified.contains(parent) {
+        return Ok(());
+    }
+    let mut current = root.to_path_buf();
+    let mut rel_prefix = PathBuf::new();
+    for component in parent.components() {
+        let Component::Normal(segment) = component else {
+            return Err(unsafe_tree_path(relative));
+        };
+        current.push(segment);
+        rel_prefix.push(segment);
+        if verified.contains(&rel_prefix) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(EngineError::new(format!(
+                    "refusing to materialize through non-directory path `{}`",
+                    current.display()
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&current)
+                    .map_err(|error| materialization_error(relative, error))?;
+            }
+            Err(error) => return Err(materialization_error(relative, error)),
+        }
+        verified.insert(rel_prefix.clone());
+    }
+    Ok(())
+}
+
+/// Create a new file at `path` with owner-appropriate mode.
+///
+/// Sets `0o644` or `0o755` at creation time on Unix. Executable files also
+/// apply `0o755` on the open descriptor so restrictive umasks keep the execute
+/// bit.
+fn create_materialized_regular_file(path: &Path, executable: bool) -> EngineResult<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(if executable { 0o755 } else { 0o644 });
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    let file = options
+        .open(path)
+        .map_err(|error| materialization_error(path, error))?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt as _;
+        let permissions = std::fs::Permissions::from_mode(0o755);
+        file.set_permissions(permissions)
+            .map_err(|error| materialization_error(path, error))?;
+    }
+    Ok(file)
+}
+
+/// Materialize regular blobs in parallel using pipelined `git cat-file --batch`
+/// workers and pre-verified parent directories.
+pub(super) fn materialize_blob_entries(
+    repo_root: &Path,
+    destination: &Path,
+    stubs: &[BlobMaterializeEntry<'_>],
+    blobs: &[BlobMaterializeEntry<'_>],
+    mode: BlobMaterializationMode,
+) -> EngineResult<()> {
+    if !stubs.is_empty() {
+        stubs.par_iter().try_for_each(|entry| {
+            let output_path = destination.join(entry.path);
+            let _ = create_materialized_regular_file(&output_path, entry.executable)?;
+            Ok::<(), EngineError>(())
+        })?;
+    }
+    if blobs.is_empty() {
+        return Ok(());
+    }
+    let workers = if blobs.len() < PARALLEL_MATERIALIZE_THRESHOLD {
+        1
+    } else {
+        rayon::current_num_threads().clamp(1, MAX_MATERIALIZE_WORKERS)
+    };
+    if workers == 1 {
+        return materialize_blob_chunk(repo_root, destination, blobs, mode);
+    }
+    let chunk_size = blobs.len().div_ceil(workers);
+    blobs
+        .par_chunks(chunk_size)
+        .try_for_each(|chunk| materialize_blob_chunk(repo_root, destination, chunk, mode))
+}
+
+struct ChildKillGuard(Option<Child>);
+
+impl ChildKillGuard {
+    fn kill_and_wait(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn wait_checked(mut self) -> EngineResult<()> {
+        let status = self
+            .0
+            .take()
+            .ok_or_else(|| EngineError::new("Git object reader is already closed"))?
+            .wait()
+            .map_err(|error| {
+                EngineError::new(format!("could not wait for Git object reader: {error}"))
+            })?;
+        if !status.success() {
+            return Err(EngineError::new(format!(
+                "Git object reader exited with status {status}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ChildKillGuard {
+    fn drop(&mut self) {
+        self.kill_and_wait();
+    }
+}
+
+fn materialize_blob_chunk(
+    repo_root: &Path,
+    destination: &Path,
+    chunk: &[BlobMaterializeEntry<'_>],
+    mode: BlobMaterializationMode,
+) -> EngineResult<()> {
+    let mut command = git_command(repo_root);
+    command
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let child = command
+        .spawn()
+        .map_err(|error| EngineError::new(format!("could not start Git object reader: {error}")))?;
+    let mut guard = ChildKillGuard(Some(child));
+    let stdin = guard
+        .0
+        .as_mut()
+        .and_then(|child| child.stdin.take())
+        .ok_or_else(|| EngineError::new("Git object reader has no stdin pipe"))?;
+    let stdout = guard
+        .0
+        .as_mut()
+        .and_then(|child| child.stdout.take())
+        .ok_or_else(|| EngineError::new("Git object reader has no stdout pipe"))?;
+
+    let read_result = std::thread::scope(|scope| {
+        // Feeder only writes OIDs to the git pipe and never touches Rayon.
+        let feeder = std::thread::Builder::new()
+            .name("fallow-git-blob-feeder".to_owned())
+            .spawn_scoped(scope, move || -> std::io::Result<()> {
+                let mut writer = BufWriter::with_capacity(64 * 1024, stdin);
+                for entry in chunk {
+                    writer.write_all(entry.object_id.as_bytes())?;
+                    writer.write_all(b"\n")?;
+                }
+                writer.flush()
+            })
+            .map_err(|error| {
+                guard.kill_and_wait();
+                EngineError::new(format!("could not spawn Git object feeder thread: {error}"))
+            })?;
+        let result = stream_blob_chunk_stdout(stdout, destination, chunk, mode);
+        if result.is_err() {
+            // Kill the child before joining the feeder so a full stdin pipe
+            // returns BrokenPipe immediately instead of blocking.
+            guard.kill_and_wait();
+        }
+        let feeder_res = feeder.join();
+        if result.is_ok() {
+            match feeder_res {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    return Err(EngineError::new(format!(
+                        "could not feed Git object reader: {error}"
+                    )));
+                }
+                Err(_) => {
+                    return Err(EngineError::new("Git object feeder thread panicked"));
+                }
+            }
+        }
+        result
+    });
+    read_result?;
+    guard.wait_checked()
+}
+
+fn stream_blob_chunk_stdout(
+    stdout: ChildStdout,
+    destination: &Path,
+    chunk: &[BlobMaterializeEntry<'_>],
+    mode: BlobMaterializationMode,
+) -> EngineResult<()> {
+    let mut reader = BufReader::with_capacity(256 * 1024, stdout);
+    let mut header = Vec::with_capacity(96);
+    let mut copy_buf = vec![0u8; BLOB_COPY_BUF_BYTES];
+
+    for entry in chunk {
+        header.clear();
+        reader
+            .read_until(b'\n', &mut header)
+            .map_err(|error| materialization_error(entry.path, error))?;
+        let size = parse_blob_header(&header, entry.object_id, entry.path)?;
+        let output_path = destination.join(entry.path);
+        let mut file = create_materialized_regular_file(&output_path, entry.executable)?;
+        copy_blob_body_buffered(
+            &mut reader,
+            entry.path,
+            size,
+            &mut file,
+            mode,
+            &mut copy_buf,
+        )?;
+        consume_terminator(&mut reader, entry.path)?;
+    }
+    Ok(())
+}
+
+fn parse_blob_header(header: &[u8], object_id: &str, path: &Path) -> EngineResult<u64> {
+    let header = std::str::from_utf8(header)
+        .map_err(|error| materialization_error(path, error))?
+        .trim_end();
+    let mut fields = header.split_ascii_whitespace();
+    let returned_id = fields.next().unwrap_or_default();
+    let object_type = fields.next().unwrap_or_default();
+    let size = fields.next().unwrap_or_default();
+    if returned_id != object_id || object_type != "blob" || fields.next().is_some() {
+        return Err(EngineError::new(format!(
+            "unexpected Git object response `{header}` for `{}`",
+            path.display()
+        )));
+    }
+    size.parse::<u64>()
+        .map_err(|error| materialization_error(path, error))
+}
+
+fn consume_terminator(stdout: &mut BufReader<ChildStdout>, path: &Path) -> EngineResult<()> {
+    let mut terminator = [0; 1];
+    stdout
+        .read_exact(&mut terminator)
+        .map_err(|error| materialization_error(path, error))?;
+    if terminator != *b"\n" {
+        return Err(EngineError::new(format!(
+            "Git object response for `{}` had no terminator",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Copy `size` bytes from `stdout` into `target` with `copy_buf`.
+///
+/// Under [`BlobMaterializationMode::StubBinaries`], large unknown-extension
+/// blobs with a NUL byte in the first 8 KiB drain to sink and stay 0 bytes.
+fn copy_blob_body_buffered(
     stdout: &mut BufReader<ChildStdout>,
     path: &Path,
     size: u64,
     target: &mut File,
     mode: BlobMaterializationMode,
+    copy_buf: &mut [u8],
 ) -> EngineResult<()> {
     if mode == BlobMaterializationMode::StubBinaries
         && size > UNKNOWN_BINARY_SNIFF_MIN_BYTES
         && !is_protected_text_or_source_path(path)
     {
-        let mut prefix = [0u8; UNKNOWN_BINARY_SNIFF_PREFIX_BYTES];
+        return copy_or_stub_large_unknown_blob(stdout, path, size, target);
+    }
+    let mut remaining = size;
+    while remaining > 0 {
+        let to_read =
+            usize::try_from(remaining.min(copy_buf.len() as u64)).unwrap_or(copy_buf.len());
         stdout
-            .read_exact(&mut prefix)
+            .read_exact(&mut copy_buf[..to_read])
             .map_err(|error| materialization_error(path, error))?;
-        let remaining = size - u64::try_from(prefix.len()).unwrap_or(0);
-        if prefix.contains(&0) {
-            let drained = std::io::copy(&mut stdout.by_ref().take(remaining), &mut std::io::sink())
-                .map_err(|error| materialization_error(path, error))?;
-            if drained != remaining {
-                return Err(EngineError::new(format!(
-                    "Git object reader returned {} of {size} bytes for `{}`",
-                    drained + u64::try_from(prefix.len()).unwrap_or(0),
-                    path.display()
-                )));
-            }
-            return Ok(());
-        }
         target
-            .write_all(&prefix)
+            .write_all(&copy_buf[..to_read])
             .map_err(|error| materialization_error(path, error))?;
-        let copied = std::io::copy(&mut stdout.by_ref().take(remaining), target)
+        remaining -= to_read as u64;
+    }
+    Ok(())
+}
+
+fn copy_or_stub_large_unknown_blob(
+    stdout: &mut BufReader<ChildStdout>,
+    path: &Path,
+    size: u64,
+    target: &mut File,
+) -> EngineResult<()> {
+    let mut prefix = [0u8; UNKNOWN_BINARY_SNIFF_PREFIX_BYTES];
+    stdout
+        .read_exact(&mut prefix)
+        .map_err(|error| materialization_error(path, error))?;
+    let remaining = size - u64::try_from(prefix.len()).unwrap_or(0);
+    if prefix.contains(&0) {
+        let drained = std::io::copy(&mut stdout.by_ref().take(remaining), &mut std::io::sink())
             .map_err(|error| materialization_error(path, error))?;
-        if copied != remaining {
+        if drained != remaining {
             return Err(EngineError::new(format!(
                 "Git object reader returned {} of {size} bytes for `{}`",
-                copied + u64::try_from(prefix.len()).unwrap_or(0),
+                drained + u64::try_from(prefix.len()).unwrap_or(0),
                 path.display()
             )));
         }
         return Ok(());
     }
-
-    let copied = std::io::copy(&mut stdout.by_ref().take(size), target)
+    target
+        .write_all(&prefix)
         .map_err(|error| materialization_error(path, error))?;
-    if copied != size {
+    let copied = std::io::copy(&mut stdout.by_ref().take(remaining), target)
+        .map_err(|error| materialization_error(path, error))?;
+    if copied != remaining {
         return Err(EngineError::new(format!(
-            "Git object reader returned {copied} of {size} bytes for `{}`",
+            "Git object reader returned {} of {size} bytes for `{}`",
+            copied + u64::try_from(prefix.len()).unwrap_or(0),
             path.display()
         )));
     }
@@ -360,18 +660,6 @@ impl BatchBlobReader {
         })
     }
 
-    pub(super) fn copy_blob(
-        &mut self,
-        object_id: &str,
-        path: &Path,
-        target: &mut File,
-        mode: BlobMaterializationMode,
-    ) -> EngineResult<()> {
-        let size = self.request_blob(object_id, path)?;
-        copy_blob_body(&mut self.stdout, path, size, target, mode)?;
-        self.consume_blob_terminator(path)
-    }
-
     pub(super) fn read_blob(&mut self, object_id: &str, path: &Path) -> EngineResult<Vec<u8>> {
         let size = self.request_blob(object_id, path)?;
         let size = usize::try_from(size).map_err(|error| materialization_error(path, error))?;
@@ -379,7 +667,7 @@ impl BatchBlobReader {
         self.stdout
             .read_exact(&mut bytes)
             .map_err(|error| materialization_error(path, error))?;
-        self.consume_blob_terminator(path)?;
+        consume_terminator(&mut self.stdout, path)?;
         Ok(bytes)
     }
 
@@ -397,35 +685,7 @@ impl BatchBlobReader {
         self.stdout
             .read_until(b'\n', &mut header)
             .map_err(|error| materialization_error(path, error))?;
-        let header = std::str::from_utf8(&header)
-            .map_err(|error| materialization_error(path, error))?
-            .trim_end();
-        let mut fields = header.split_ascii_whitespace();
-        let returned_id = fields.next().unwrap_or_default();
-        let object_type = fields.next().unwrap_or_default();
-        let size = fields.next().unwrap_or_default();
-        if returned_id != object_id || object_type != "blob" || fields.next().is_some() {
-            return Err(EngineError::new(format!(
-                "unexpected Git object response `{header}` for `{}`",
-                path.display()
-            )));
-        }
-        size.parse::<u64>()
-            .map_err(|error| materialization_error(path, error))
-    }
-
-    fn consume_blob_terminator(&mut self, path: &Path) -> EngineResult<()> {
-        let mut terminator = [0; 1];
-        self.stdout
-            .read_exact(&mut terminator)
-            .map_err(|error| materialization_error(path, error))?;
-        if terminator != *b"\n" {
-            return Err(EngineError::new(format!(
-                "Git object response for `{}` had no terminator",
-                path.display()
-            )));
-        }
-        Ok(())
+        parse_blob_header(&header, object_id, path)
     }
 
     pub(super) fn finish(mut self) -> EngineResult<()> {
@@ -653,5 +913,84 @@ mod tests {
             fs::read_to_string(dest.join("src/index.ts")).unwrap(),
             "export const x = 1;\n"
         );
+    }
+
+    #[test]
+    fn parallel_blob_materialization_preserves_contents_and_stubs() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = temp.path().join("repo");
+        for idx in 0..80usize {
+            let dir = repo.join(format!("packages/pkg-{}/src", idx % 8));
+            fs::create_dir_all(&dir).expect("create package dir");
+            fs::write(
+                dir.join(format!("mod_{idx}.ts")),
+                format!("export const value_{idx} = {idx};\n"),
+            )
+            .expect("write source");
+        }
+        fs::create_dir_all(repo.join("assets")).expect("assets dir");
+        fs::write(repo.join("assets/icon.png"), b"\x89PNG\r\n\x1a\ndata").expect("write png");
+        fs::write(repo.join("empty.txt"), b"").expect("write empty");
+        fs::write(repo.join("tool.sh"), "#!/bin/sh\necho ok\n").expect("write script");
+
+        fixture_git(&repo, &["init", "-q", "-b", "main"]);
+        fixture_git(&repo, &["add", "."]);
+        fixture_git(&repo, &["update-index", "--chmod=+x", "tool.sh"]);
+        fixture_git(&repo, &["commit", "-q", "-m", "seed"]);
+
+        let dest = temp.path().join("base-parallel");
+        create_detached_base_worktree(&repo, &dest, "HEAD")
+            .expect("parallel materialization succeeds");
+
+        for idx in 0..80usize {
+            let rel = format!("packages/pkg-{}/src/mod_{idx}.ts", idx % 8);
+            assert_eq!(
+                fs::read_to_string(dest.join(&rel)).expect("read materialized file"),
+                format!("export const value_{idx} = {idx};\n")
+            );
+        }
+        assert_eq!(
+            fs::metadata(dest.join("assets/icon.png"))
+                .expect("png stub")
+                .len(),
+            0
+        );
+        assert_eq!(fs::read(dest.join("empty.txt")).expect("empty file"), b"");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_ne!(
+                fs::metadata(dest.join("tool.sh"))
+                    .expect("script meta")
+                    .permissions()
+                    .mode()
+                    & 0o111,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn pipelined_blob_chunk_cleans_up_on_missing_object() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).expect("repo dir");
+        fs::write(repo.join("a.txt"), "hello\n").expect("write");
+        fixture_git(&repo, &["init", "-q", "-b", "main"]);
+        fixture_git(&repo, &["add", "."]);
+        fixture_git(&repo, &["commit", "-q", "-m", "seed"]);
+
+        let dest = temp.path().join("out");
+        fs::create_dir_all(&dest).expect("dest dir");
+        let missing_oid = "0".repeat(40);
+        let path = Path::new("missing.txt");
+        let entries = vec![BlobMaterializeEntry {
+            object_id: &missing_oid,
+            path,
+            executable: false,
+        }];
+        let err = materialize_blob_chunk(&repo, &dest, &entries, BlobMaterializationMode::Full)
+            .expect_err("missing object must return an error without hanging");
+        assert!(err.to_string().contains("unexpected Git object response"));
     }
 }
