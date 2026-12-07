@@ -16,10 +16,18 @@ const SEPARATOR = "\0";
 const FIELDS = 3;
 const DEPENDENCY_DIR = "node_modules";
 
-/** Encodes the `[realPath, { source, target }]` pairs of `overlay`. */
+/**
+ * Encodes the `[realPath, { source, target }]` pairs of `overlay`. An entry
+ * with a NUL in a field names no file that a load can give, and it would
+ * move the fields of each later entry, so it is left out.
+ */
 export const encodeOverlay = (overlay) => {
   const parts = [];
-  for (const [path, { source, target }] of overlay) parts.push(path, source, target);
+  for (const [path, { source, target }] of overlay) {
+    const fields = [path, source, target];
+    if (fields.some((field) => field.includes(SEPARATOR))) continue;
+    parts.push(...fields);
+  }
   return parts.join(SEPARATOR);
 };
 

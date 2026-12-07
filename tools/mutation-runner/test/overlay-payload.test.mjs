@@ -36,6 +36,18 @@ test("the lookup gives the entry of a real path", () => {
   assert.equal(lookup("/repo/src/other.ts"), undefined);
 });
 
+test("an entry with a NUL in a path does not move the fields of the next entry", () => {
+  const overlay = new Map([
+    ["/repo/bad\0path", { source: "src/b.ts", target: "/run/files/src/b.ts" }],
+    ["/repo/src/a.ts", { source: "src/a.ts", target: "/run/files/src/a.ts" }],
+  ]);
+  const lookup = overlayLookup(encodeOverlay(overlay));
+  assert.deepEqual(lookup("/repo/src/a.ts"), {
+    source: "src/a.ts",
+    target: "/run/files/src/a.ts",
+  });
+});
+
 test("an entry under node_modules is found", () => {
   const overlay = new Map([
     ["/repo/node_modules/lib/x.js", { source: "node_modules/lib/x.js", target: "/run/x.js" }],
