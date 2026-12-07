@@ -4653,3 +4653,70 @@ test("every Linux release target turns off the eager arena commit of mimalloc", 
     );
   }
 });
+
+const listRustFiles = (dir) => {
+  if (!existsSync(dir)) return [];
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listRustFiles(path));
+    else if (entry.isFile() && entry.name.endsWith(".rs")) files.push(path);
+  }
+  return files;
+};
+
+const crateDirByPackage = () => {
+  const dirs = new Map();
+  for (const entry of readdirSync("crates", { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifest = join("crates", entry.name, "Cargo.toml");
+    if (!existsSync(manifest)) continue;
+    const name = readFileSync(manifest, "utf8").match(/^name\s*=\s*"([^"]+)"/mu)?.[1];
+    if (name) dirs.set(name, join("crates", entry.name));
+  }
+  return dirs;
+};
+
+test("every --exact Rust test in release-validation.yml exists in its crate", () => {
+  // Rust's test harness exits 0 with 0 passed tests when an --exact filter
+  // misses. Release-only Windows lifecycle tests must stay wired to real
+  // functions so a rename or cleanup PR cannot silently disable them.
+  const workflow = readWorkflow(".github/workflows/release-validation.yml");
+  const crateDirs = crateDirByPackage();
+  const steps = workflow.split(/\n {6}- /u).slice(1);
+  let checked = 0;
+
+  for (const step of steps) {
+    if (!/cargo test\b/u.test(step) || !/--exact\b/u.test(step)) continue;
+    const pkg = step.match(/(?:-p|--package)\s+([\w-]+)/u)?.[1];
+    assert.ok(pkg, `release-validation.yml --exact step must select a crate with -p:\n${step}`);
+    const crateDir = crateDirs.get(pkg);
+    assert.ok(crateDir, `unknown crate ${pkg} in release-validation.yml`);
+    const rustSource = [
+      ...listRustFiles(join(crateDir, "src")),
+      ...listRustFiles(join(crateDir, "tests")),
+    ]
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    const filters = [...step.matchAll(/\b[a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+\b/gu)].map(
+      (match) => match[0],
+    );
+    assert.ok(
+      filters.length > 0,
+      `release-validation.yml --exact step for ${pkg} must name at least one test`,
+    );
+    for (const filter of filters) {
+      const fnName = filter.split("::").at(-1);
+      assert.ok(
+        new RegExp(`\\bfn\\s+${fnName}\\s*\\(`, "u").test(rustSource),
+        `${filter} in release-validation.yml has no matching fn ${fnName}() in ${crateDir}`,
+      );
+      checked += 1;
+    }
+  }
+
+  assert.ok(
+    checked >= 4,
+    `expected at least 4 --exact tests in release-validation.yml, checked ${checked}`,
+  );
+});
