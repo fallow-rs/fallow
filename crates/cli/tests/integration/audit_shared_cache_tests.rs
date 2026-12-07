@@ -146,9 +146,17 @@ fn linked_worktrees_share_cache_isolate_fallow_dir_and_stub_binaries_with_resolu
              import wasm from '../assets/mod.wasm';\n\
              import map from '../assets/map.tri';\n\
              import icon from '../assets/icon.svg';\n\
-             export const assets = [logo, wasm, map, icon, '{tag}'];\n"
+             import {{ extraTag }} from './extra';\n\
+             export const assets = [logo, wasm, map, icon, extraTag, '{tag}'];\n"
         )
     };
+    // Adding a new file requires materializing the reusable base worktree,
+    // exercising shared cache storage and binary asset stubbing.
+    fs::write(
+        main_wt.join("src/extra.ts"),
+        "export const extraTag = 'main';\n",
+    )
+    .unwrap();
     fs::write(main_wt.join("src/index.ts"), changed_entry("changed-main")).unwrap();
 
     let (code_main, json_main, stderr_main) =
@@ -176,6 +184,11 @@ fn linked_worktrees_share_cache_isolate_fallow_dir_and_stub_binaries_with_resolu
     let sibling_cache = fallow_engine::repo_refs::reusable_worktree_cache_dir(shared_dir);
     assert!(sibling_cache.is_dir(), "{}", sibling_cache.display());
 
+    fs::write(
+        linked_wt.join("src/extra.ts"),
+        "export const extraTag = 'linked';\n",
+    )
+    .unwrap();
     fs::write(
         linked_wt.join("src/index.ts"),
         changed_entry("changed-linked"),

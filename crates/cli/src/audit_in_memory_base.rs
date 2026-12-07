@@ -14,8 +14,8 @@ use std::process::ExitCode;
 use fallow_api::audit_run::{
     AuditAnalysesView, AuditBackend, AuditKeySnapshot, AuditRunInput, DeadCodeView,
     DuplicationView, InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, base_focus_files,
-    inspect_base_files_for_in_memory, is_in_memory_base_path_candidate, renamed_files,
-    scope_dependency_findings,
+    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
+    renamed_files, scope_dependency_findings,
 };
 use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
@@ -205,15 +205,6 @@ fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>
         && opts.changed_workspaces.is_none()
         && shared_diff().is_none()
         && is_in_memory_base_path_candidate(&input.changed_files, input.cache_dir)
-}
-
-fn is_git_ancestor(root: &Path, base_ref: &str) -> bool {
-    fallow_engine::changed_files::git_command_in(root)
-        .args(["merge-base", "--is-ancestor", base_ref, "HEAD"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 fn prepare_base_git_inputs(

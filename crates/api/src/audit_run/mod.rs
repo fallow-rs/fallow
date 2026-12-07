@@ -40,7 +40,7 @@ use rustc_hash::FxHashSet;
 
 pub use base_files::{
     BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
-    inspect_base_files_for_in_memory, is_in_memory_base_path_candidate,
+    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
 pub use base_ref::{
     AuditBaseError, AuditBaseOrigin, audit_base_override, parse_audit_base_override,

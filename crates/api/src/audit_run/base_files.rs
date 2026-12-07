@@ -127,6 +127,17 @@ pub fn is_in_memory_base_path_candidate(
     })
 }
 
+/// Whether `base_ref` is an ancestor of `HEAD` in the repository at `root`.
+#[must_use]
+pub fn is_git_ancestor(root: &Path, base_ref: &str) -> bool {
+    fallow_engine::changed_files::git_command_in(root)
+        .args(["merge-base", "--is-ancestor", base_ref, "HEAD"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// Inspect changed files against `base_ref` in a single batched `git cat-file`
 /// pass, returning either [`InMemoryBaseFiles::ReuseHead`], the in-memory base
 /// sources for delta replay, or [`InMemoryBaseFiles::Ineligible`].
