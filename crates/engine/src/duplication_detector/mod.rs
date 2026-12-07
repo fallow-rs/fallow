@@ -325,6 +325,18 @@ fn detect_and_postprocess(
     detect_and_postprocess_with_plan(root, config, corpus, focus_files, symlinks, normalization)
 }
 
+struct PreparedDetectionInput<'a> {
+    root: &'a Path,
+    config: &'a DuplicatesConfig,
+    file_data: Vec<TokenizedFile>,
+    corpus_totals: crate::duplicates::CorpusTotals,
+    stale_check: stale_markers::StaleMarkerCheck,
+    focus_files: Option<&'a FxHashSet<PathBuf>>,
+    symlinks: &'a SymlinkMemo<'a>,
+    normalization: NormalizationPlan,
+    already_focus_filtered: bool,
+}
+
 fn detect_and_postprocess_with_plan(
     root: &Path,
     config: &DuplicatesConfig,
@@ -342,6 +354,33 @@ fn detect_and_postprocess_with_plan(
     let stale_check =
         stale_markers::StaleMarkerCheck::prepare(&file_data, &small_files, focus_files, config);
     file_data.retain(|file| !file.file_suppressed);
+    detect_and_postprocess_prepared(PreparedDetectionInput {
+        root,
+        config,
+        file_data,
+        corpus_totals,
+        stale_check,
+        focus_files,
+        symlinks,
+        normalization,
+        already_focus_filtered: false,
+    })
+}
+
+fn detect_and_postprocess_prepared(
+    input: PreparedDetectionInput<'_>,
+) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
+    let PreparedDetectionInput {
+        root,
+        config,
+        mut file_data,
+        corpus_totals,
+        stale_check,
+        focus_files,
+        symlinks,
+        normalization,
+        already_focus_filtered,
+    } = input;
     let suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>> = file_data
         .iter()
         .filter(|file| !file.suppressions.is_empty())
@@ -368,11 +407,13 @@ fn detect_and_postprocess_with_plan(
 
     if file_data.len() >= config.min_corpus_size_for_shingle_filter {
         if let Some(focus_files) = focus_files {
-            shingle_filter::filter_to_focus_candidates(
-                &mut file_data,
-                focus_files,
-                config.min_tokens,
-            );
+            if !already_focus_filtered || !ranges_by_file.is_empty() {
+                shingle_filter::filter_to_focus_candidates(
+                    &mut file_data,
+                    focus_files,
+                    config.min_tokens,
+                );
+            }
         } else {
             shingle_filter::filter_to_duplicate_candidates(&mut file_data, config.min_tokens);
         }
@@ -567,18 +608,26 @@ pub fn detect_duplicates_sharing_parse_with_delta(
         shared_parse,
         symlinks: &symlinks,
     });
-    if let Some(slot) = delta_slot
-        && let Ok(mut guard) = slot.lock()
-    {
-        let mut captured = corpus.clone();
-        for file in &mut captured.files {
-            file.metadata = None;
-        }
-        *guard = Some(AuditDupeDeltaState { corpus: captured });
-    }
-
-    let (report, ignored_clone_groups) =
-        detect_and_postprocess(root, config, corpus, focus_files, &symlinks);
+    let (report, ignored_clone_groups) = if let Some(slot) = delta_slot {
+        let captured = delta::capture_corpus_for_delta(corpus, slot, focus_files, config);
+        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ));
+        detect_and_postprocess_prepared(PreparedDetectionInput {
+            root,
+            config,
+            file_data: captured.file_data,
+            corpus_totals: captured.corpus_totals,
+            stale_check: captured.stale_check,
+            focus_files,
+            symlinks: &symlinks,
+            normalization,
+            already_focus_filtered: captured.already_focus_filtered,
+        })
+    } else {
+        detect_and_postprocess(root, config, corpus, focus_files, &symlinks)
+    };
 
     let default_ignore_skips =
         build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);

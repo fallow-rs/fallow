@@ -193,7 +193,7 @@
         "crossLanguage": false,
         "ignoreImports": true,
         "normalization": {},
-        "minCorpusSizeForShingleFilter": 1024,
+        "minCorpusSizeForShingleFilter": 64,
         "minCorpusSizeForTokenCache": 5000
       }
     },
@@ -1145,11 +1145,11 @@
           "default": {}
         },
         "minCorpusSizeForShingleFilter": {
-          "description": "Minimum number of tokenized files before focused duplication analysis\nprefilters unchanged files using k-token shingles (default: `1024`).",
+          "description": "Minimum number of tokenized files before duplication analysis\nprefilters files using k-token shingles (default: `64`).",
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "default": 1024
+          "default": 64
         },
         "minCorpusSizeForTokenCache": {
           "description": "Minimum source file count before the persistent duplication token cache\nactivates (default: `5000`). Below this threshold, loading and saving\nthe cache costs more than re-tokenizing, so the cache stays disabled\neven without `--no-cache`.",
