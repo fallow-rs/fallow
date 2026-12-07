@@ -395,8 +395,8 @@ fn finish_in_memory_base(
         base_is_ancestor,
         inspected,
     } = need;
-    let need_base_styling = cache_key.is_some()
-        || backend.opts.css_deep
+    let uncached = cache_key.is_none();
+    let need_base_styling = !uncached
         || analyses
             .health
             .as_ref()
@@ -408,6 +408,7 @@ fn finish_in_memory_base(
         &renames,
         &focus,
         base_is_ancestor,
+        uncached,
         need_base_styling,
         inspected,
         deltas,
@@ -440,6 +441,7 @@ fn try_compute_in_memory_base(
     renames: &[RenamedFile],
     focus: &FxHashSet<PathBuf>,
     base_is_ancestor: bool,
+    uncached: bool,
     need_base_styling: bool,
     inspected: InMemoryBaseFiles,
     deltas: CapturedBaseDeltas,
@@ -460,17 +462,21 @@ fn try_compute_in_memory_base(
     {
         return Ok(None);
     }
-    let (Some(dead_code_delta), Some(head_config)) =
-        (deltas.dead_code, analyses.check.as_ref().map(|c| &c.config))
+    let (Some(dead_code_delta), Some(head_check)) = (deltas.dead_code, analyses.check.as_ref())
     else {
         return Ok(None);
     };
+    // `--brief` compares base `boundary_edges` and `cycles` in
+    // `compute_review_deltas`, so keep full base rules when brief is active.
+    let head_results_for_pruning = (uncached && !backend.opts.brief).then_some(&head_check.results);
     compute_in_memory_base_snapshot(
         backend,
-        head_config,
+        &head_check.config,
+        head_results_for_pruning,
         *dead_code_delta,
         deltas.dupes,
         deltas.css,
+        uncached,
         need_base_styling,
         &input.changed_files,
         &sources,
@@ -487,9 +493,11 @@ fn try_compute_in_memory_base(
 fn compute_in_memory_base_snapshot(
     backend: &CliAuditBackend<'_>,
     head_config: &fallow_config::ResolvedConfig,
+    head_results_for_pruning: Option<&fallow_types::results::AnalysisResults>,
     dead_code_delta: AuditDeadCodeDeltaState,
     dupe_delta: Option<AuditDupeDeltaState>,
     css_delta: Option<Box<AuditCssDeltaState>>,
+    uncached: bool,
     need_base_styling: bool,
     changed_files: &FxHashSet<PathBuf>,
     base_sources: &FxHashMap<PathBuf, String>,
@@ -510,7 +518,14 @@ fn compute_in_memory_base_snapshot(
         .is_some()
         .then(|| dead_code_delta.files().to_vec());
     let (base_dead_code, base_dupes) = rayon::join(
-        || dead_code_delta.run_base_delta(base_sources, added_docs, opts.analyses.health),
+        || {
+            dead_code_delta.run_base_delta(
+                base_sources,
+                added_docs,
+                opts.analyses.health,
+                head_results_for_pruning,
+            )
+        },
         || {
             run_base_dupes_delta(
                 dupe_delta,
@@ -531,8 +546,8 @@ fn compute_in_memory_base_snapshot(
         &backend.base_run().config_path,
         opts.cache_dir,
     );
-    // When base snapshot caching is off, `--css-deep` is off, and HEAD produced
-    // no styling findings, no consumer reads base styling keys.
+    // When base snapshot caching is off and HEAD produced no styling findings,
+    // no consumer reads base styling keys.
     if !need_base_styling {
         base_opts.css = false;
     }
@@ -543,11 +558,14 @@ fn compute_in_memory_base_snapshot(
         shared_parse,
     } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
 
+    // When caching and base styling are both off, HEAD only reads base
+    // complexity, branching, and split facts for files in `focus`.
+    let base_health_changed_files = (uncached && !need_base_styling).then_some(focus);
     let base_health = run_audit_health_with_delta(AuditHealthPass {
         opts: &base_opts,
         run: backend.head,
         changed_since: None,
-        changed_files: None,
+        changed_files: base_health_changed_files,
         shared_parse,
         coverage_relocated: true,
         delta_mode: Some(HealthDeltaMode::Replay {

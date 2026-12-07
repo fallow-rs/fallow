@@ -552,9 +552,10 @@ pub struct HealthExecutionOptions<'a> {
     pub allow_remote_extends: bool,
     /// Git ref limiting findings to files changed since it.
     pub changed_since: Option<&'a str>,
-    /// Pre-resolved changed files for `changed_since`, supplied by callers such
-    /// as `audit` to avoid repeating the Git scan. Consulted only when
-    /// `changed_since` is `Some`.
+    /// Explicit changed-file scope supplied by callers such as `audit`.
+    /// When `changed_since` is `Some`, this avoids repeating the Git scan;
+    /// when `changed_since` is `None`, callers still scope health to these
+    /// files without recording `--changed-since` telemetry.
     pub changed_files: Option<&'a FxHashSet<PathBuf>>,
     /// Pre-built diff index scoping findings to changed lines.
     pub diff_index: Option<&'a DiffIndex>,
