@@ -5,10 +5,51 @@ use super::*;
 /// JS/TS className strings / `clsx` args / CSS-in-JS, preprocessor stylesheets)
 /// but deliberately EXCLUDES plain `.css`, which would re-read the `@theme`
 /// DEFINITION and self-credit every token.
-pub(super) const THEME_USAGE_SOURCE_EXTS: &[&str] = &[
+const THEME_USAGE_SOURCE_EXTS: &[&str] = &[
     "scss", "sass", "less", "js", "jsx", "ts", "tsx", "mjs", "cjs", "vue", "svelte", "astro",
     "html", "mdx",
 ];
+
+/// Visit every Tailwind-utility-shaped token in `source` as `(token, line)`.
+///
+/// The scan visits each byte once and counts newlines when `track_lines` is
+/// true, so cost stays linear in source length. Returning `false` from `visit`
+/// stops the scan early.
+fn for_each_class_shaped_token<'a, F>(source: &'a str, track_lines: bool, mut visit: F)
+where
+    F: FnMut(&'a str, u32) -> bool,
+{
+    let bytes = source.as_bytes();
+    let mut line = 1u32;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit() || bytes[i] == b'-')
+            {
+                i += 1;
+            }
+            let tok = source[start..i].trim_matches('-');
+            if tok.contains('-')
+                && tok.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && !visit(tok, line)
+            {
+                return;
+            }
+        } else {
+            if track_lines {
+                #[cfg(test)]
+                tests::note_line_byte();
+                if b == b'\n' {
+                    line = line.saturating_add(1);
+                }
+            }
+            i += 1;
+        }
+    }
+}
 
 /// Collect every Tailwind-utility-shaped token from `source` into `out`: a
 /// maximal run of `[a-z0-9-]` that, with leading/trailing `-` trimmed, still
@@ -19,73 +60,27 @@ pub(super) const THEME_USAGE_SOURCE_EXTS: &[&str] = &[
 /// (`brand`/`card`/`muted`) is credited only by a real `-<name>` utility suffix,
 /// not by the word appearing anywhere in source.
 fn collect_class_shaped_tokens(source: &str, out: &mut rustc_hash::FxHashSet<String>) {
-    let bytes = source.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' {
-            let start = i;
-            while i < bytes.len() {
-                let c = bytes[i];
-                if c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            let tok = source[start..i].trim_matches('-');
-            if tok.contains('-')
-                && tok.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                && !out.contains(tok)
-            {
-                out.insert(tok.to_owned());
-            }
-        } else {
-            i += 1;
+    for_each_class_shaped_token(source, false, |tok, _| {
+        if !out.contains(tok) {
+            out.insert(tok.to_owned());
         }
-    }
+        true
+    });
 }
 
 /// Location-aware sibling of [`collect_class_shaped_tokens`]: appends every
 /// Tailwind-utility-shaped token in `source` to `out` as `(token, rel, line)`.
-///
-/// The scan visits each byte once and counts newlines as it passes them, so
-/// the cost is linear in the source length. All tokens of the file share one
-/// path allocation.
-pub(super) fn collect_class_shaped_tokens_located(
+#[cfg(test)]
+fn collect_class_shaped_tokens_located(
     source: &str,
     rel: &str,
     out: &mut Vec<(String, std::sync::Arc<str>, u32)>,
 ) {
     let rel: std::sync::Arc<str> = std::sync::Arc::from(rel);
-    let bytes = source.as_bytes();
-    let mut line = 1u32;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' {
-            let start = i;
-            while i < bytes.len() {
-                let c = bytes[i];
-                if c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            let tok = source[start..i].trim_matches('-');
-            if tok.contains('-') && tok.as_bytes().first().is_some_and(u8::is_ascii_lowercase) {
-                out.push((tok.to_owned(), std::sync::Arc::clone(&rel), line));
-            }
-        } else {
-            #[cfg(test)]
-            tests::note_line_byte();
-            if b == b'\n' {
-                line = line.saturating_add(1);
-            }
-            i += 1;
-        }
-    }
+    for_each_class_shaped_token(source, true, |tok, line| {
+        out.push((tok.to_owned(), std::sync::Arc::clone(&rel), line));
+        true
+    });
 }
 
 /// Tailwind v4 `@theme` design tokens (`--color-brand`, `--radius-card`) defined
@@ -111,9 +106,7 @@ pub(super) fn collect_class_shaped_tokens_located(
 /// so a genuinely-dead token is missed before a live one is flagged.
 pub(super) struct UnusedThemeTokenScanInput<'a> {
     pub(super) tokens: &'a CssTokenSets,
-    pub(super) files: &'a [fallow_types::discover::DiscoveredFile],
     pub(super) config: &'a ResolvedConfig,
-    pub(super) ignore_set: &'a globset::GlobSet,
     pub(super) changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     pub(super) output_changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
@@ -122,6 +115,7 @@ pub(super) struct UnusedThemeTokenScanInput<'a> {
 
 /// A classified `@theme` token candidate (namespace + name + definition site)
 /// surviving the variant / published-library / unknown-namespace filters.
+#[derive(Clone)]
 pub(super) struct ThemeTokenCandidate {
     pub(super) token: String,
     pub(super) namespace: String,
@@ -131,19 +125,18 @@ pub(super) struct ThemeTokenCandidate {
     pub(super) line: u32,
 }
 
-/// Classify the project's `@theme` token definers, dropping variant namespaces,
-/// published-library stylesheets, and anything outside a known namespace.
-pub(super) fn classify_theme_token_candidates(
-    input: &UnusedThemeTokenScanInput<'_>,
-) -> Vec<ThemeTokenCandidate> {
-    classify_theme_token_candidates_from_tokens(input.tokens, input.config)
-}
-
 pub(super) fn classify_theme_token_candidates_from_tokens(
     tokens: &CssTokenSets,
     config: &ResolvedConfig,
 ) -> Vec<ThemeTokenCandidate> {
     let published = published_css_paths(config);
+    classify_theme_token_candidates_with_published(tokens, &published)
+}
+
+fn classify_theme_token_candidates_with_published(
+    tokens: &CssTokenSets,
+    published: &rustc_hash::FxHashSet<String>,
+) -> Vec<ThemeTokenCandidate> {
     let mut candidates: Vec<ThemeTokenCandidate> = Vec::new();
     for (raw, definition) in &tokens.theme_token_definers {
         if published.contains(&definition.path) {
@@ -167,39 +160,6 @@ pub(super) fn classify_theme_token_candidates_from_tokens(
     candidates
 }
 
-/// Build the utility-shaped usage surface: every class-shaped token from `@apply`
-/// bodies plus non-CSS source (markup class attributes, `clsx` args, CSS-in-JS).
-fn collect_theme_usage_tokens(
-    input: &UnusedThemeTokenScanInput<'_>,
-) -> rustc_hash::FxHashSet<String> {
-    let mut utility_tokens: rustc_hash::FxHashSet<String> = input
-        .files
-        .par_iter()
-        .fold(rustc_hash::FxHashSet::default, |mut acc, file| {
-            let path = &file.path;
-            let extension = path.extension().and_then(|ext| ext.to_str());
-            if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
-                return acc;
-            }
-            let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
-            if input.ignore_set.is_match(relative) {
-                return acc;
-            }
-            if let Ok(source) = std::fs::read_to_string(path) {
-                collect_class_shaped_tokens(&source, &mut acc);
-            }
-            acc
-        })
-        .reduce(rustc_hash::FxHashSet::default, |mut a, b| {
-            a.extend(b);
-            a
-        });
-    for apply in &input.tokens.apply_tokens {
-        collect_class_shaped_tokens(apply, &mut utility_tokens);
-    }
-    utility_tokens
-}
-
 /// The `var()` read surface: CSS-side `@theme` reads plus referenced custom
 /// properties (leading dashes trimmed to the property key form).
 fn collect_theme_var_reads(tokens: &CssTokenSets) -> rustc_hash::FxHashSet<String> {
@@ -210,65 +170,176 @@ fn collect_theme_var_reads(tokens: &CssTokenSets) -> rustc_hash::FxHashSet<Strin
     var_reads
 }
 
-pub(super) fn scan_unused_theme_tokens(
-    input: &mut UnusedThemeTokenScanInput<'_>,
-) -> Vec<fallow_output::UnusedThemeToken> {
-    use fallow_output::{CssCandidateAction, UnusedThemeToken};
+/// Shared scan plan for unused `@theme` tokens and located `@theme` token
+/// consumers, executed inside the single fused source scan pass.
+pub(super) struct ThemeUsageScanPlan {
+    unused_candidates: Vec<(ThemeTokenCandidate, String)>,
+    unused_found: Vec<std::sync::atomic::AtomicBool>,
+    unused_found_count: std::sync::atomic::AtomicUsize,
+    consumer_candidates: Vec<ThemeTokenCandidate>,
+    consumer_dash_names: Vec<String>,
+}
 
-    // Partial scope cannot prove a token dead.
-    if input.changed_files.is_some() || input.ws_roots.is_some() {
-        return Vec::new();
-    }
-    // v4 gate: a Tailwind dependency AND at least one @theme token present.
-    if input.tokens.theme_token_definers.is_empty() || !project_uses_tailwind(&input.config.root) {
-        return Vec::new();
-    }
-    // Tailwind-plugin abstain (DI blind spot).
-    if project_uses_tailwind_plugin(input.tokens.any_plugin_directive, &input.config.root) {
-        return Vec::new();
-    }
-
-    let candidates = classify_theme_token_candidates(input);
-    if candidates.is_empty() {
-        input.summary.unused_theme_tokens = 0;
-        return Vec::new();
-    }
-
-    let utility_tokens = collect_theme_usage_tokens(input);
-    let var_reads = collect_theme_var_reads(input.tokens);
-
-    let mut out: Vec<UnusedThemeToken> = Vec::new();
-    for candidate in candidates {
-        let dash_name = format!("-{}", candidate.name);
-        // The token's own custom-property key, used by the var() read test.
-        let raw = candidate.token.trim_start_matches('-');
-        let used = var_reads.contains(raw)
-            || utility_tokens
-                .iter()
-                .any(|t| t.len() > dash_name.len() && t.ends_with(&dash_name));
-        if used {
-            continue;
+impl ThemeUsageScanPlan {
+    pub(super) fn new(
+        tokens: &CssTokenSets,
+        config: &ResolvedConfig,
+        published: &rustc_hash::FxHashSet<String>,
+        output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    ) -> Self {
+        let all_candidates = classify_theme_token_candidates_with_published(tokens, published);
+        let var_reads = collect_theme_var_reads(tokens);
+        let mut apply_tokens = rustc_hash::FxHashSet::default();
+        for apply in &tokens.apply_tokens {
+            collect_class_shaped_tokens(apply, &mut apply_tokens);
         }
-        out.push(UnusedThemeToken {
-            actions: vec![CssCandidateAction::verify_unused_theme_token(
-                &candidate.token,
-                &candidate.namespace,
-                &candidate.name,
-            )],
-            token: candidate.token,
-            namespace: candidate.namespace,
-            path: candidate.path,
-            line: candidate.line,
-        });
+
+        let mut unused_candidates = Vec::new();
+        let mut consumer_candidates = Vec::new();
+        let mut seen_consumer_suffixes = rustc_hash::FxHashSet::default();
+        let mut consumer_dash_names = Vec::new();
+
+        for candidate in all_candidates {
+            let dash_name = format!("-{}", candidate.name);
+            let raw = candidate.token.trim_start_matches('-');
+            let already_used = var_reads.contains(raw)
+                || apply_tokens
+                    .iter()
+                    .any(|t| t.len() > dash_name.len() && t.ends_with(dash_name.as_str()));
+            let in_consumer_scope = output_changed_files.is_none_or(|changed| {
+                css_output_path_in_changed_scope(&candidate.path, config, changed)
+            });
+            if in_consumer_scope {
+                if seen_consumer_suffixes.insert(dash_name.clone()) {
+                    consumer_dash_names.push(dash_name.clone());
+                }
+                if !already_used {
+                    unused_candidates.push((candidate.clone(), dash_name));
+                }
+                consumer_candidates.push(candidate);
+            } else if !already_used {
+                unused_candidates.push((candidate, dash_name));
+            }
+        }
+
+        let unused_found = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+            .take(unused_candidates.len())
+            .collect();
+        Self {
+            unused_candidates,
+            unused_found,
+            unused_found_count: std::sync::atomic::AtomicUsize::new(0),
+            consumer_candidates,
+            consumer_dash_names,
+        }
     }
-    out.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.token.cmp(&b.token))
-    });
-    input.summary.unused_theme_tokens = saturate_len(out.len());
-    out
+
+    fn needs_unused_scan(&self) -> bool {
+        self.unused_found_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < self.unused_candidates.len()
+    }
+
+    pub(super) const fn needs_consumer_scan(&self) -> bool {
+        !self.consumer_dash_names.is_empty()
+    }
+
+    pub(super) fn needs_source_scan(&self) -> bool {
+        self.needs_unused_scan() || self.needs_consumer_scan()
+    }
+
+    pub(super) fn is_target_extension(extension: Option<&str>) -> bool {
+        extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext))
+    }
+
+    fn mark_unused_token(&self, tok: &str) {
+        for (idx, (_, dash_name)) in self.unused_candidates.iter().enumerate() {
+            if !self.unused_found[idx].load(std::sync::atomic::Ordering::Relaxed)
+                && tok.len() > dash_name.len()
+                && tok.ends_with(dash_name.as_str())
+                && !self.unused_found[idx].swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                self.unused_found_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn scan_source(
+        &self,
+        source: &str,
+        rel: &str,
+        located_out: &mut Vec<(String, std::sync::Arc<str>, u32)>,
+    ) {
+        let mut seen_for_unused: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+        if self.needs_consumer_scan() {
+            let rel: std::sync::Arc<str> = std::sync::Arc::from(rel);
+            for_each_class_shaped_token(source, true, |tok, line| {
+                if self.needs_unused_scan() && seen_for_unused.insert(tok) {
+                    self.mark_unused_token(tok);
+                }
+                if self
+                    .consumer_dash_names
+                    .iter()
+                    .any(|s| tok.len() > s.len() && tok.ends_with(s.as_str()))
+                {
+                    located_out.push((tok.to_owned(), std::sync::Arc::clone(&rel), line));
+                }
+                true
+            });
+        } else if self.needs_unused_scan() {
+            for_each_class_shaped_token(source, false, |tok, _| {
+                if seen_for_unused.insert(tok) {
+                    self.mark_unused_token(tok);
+                }
+                self.needs_unused_scan()
+            });
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        tokens: &CssTokenSets,
+        utility_located: &[(String, std::sync::Arc<str>, u32)],
+        summary: &mut fallow_output::CssAnalyticsSummary,
+    ) -> (
+        Vec<fallow_output::UnusedThemeToken>,
+        Vec<fallow_output::TokenConsumers>,
+    ) {
+        use fallow_output::{CssCandidateAction, UnusedThemeToken};
+
+        let mut unused: Vec<UnusedThemeToken> = self
+            .unused_candidates
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, (candidate, _))| {
+                (!self.unused_found[idx].load(std::sync::atomic::Ordering::Relaxed)).then(|| {
+                    UnusedThemeToken {
+                        actions: vec![CssCandidateAction::verify_unused_theme_token(
+                            &candidate.token,
+                            &candidate.namespace,
+                            &candidate.name,
+                        )],
+                        token: candidate.token,
+                        namespace: candidate.namespace,
+                        path: candidate.path,
+                        line: candidate.line,
+                    }
+                })
+            })
+            .collect();
+        unused.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.token.cmp(&b.token))
+        });
+        summary.unused_theme_tokens = saturate_len(unused.len());
+
+        let consumers =
+            build_token_consumers_from_located(tokens, self.consumer_candidates, utility_located);
+        (unused, consumers)
+    }
 }
 
 #[cfg(test)]
@@ -358,5 +429,77 @@ mod tests {
         assert!(got.iter().all(|(_, rel, _)| &**rel == "src/a.html"));
         assert_eq!(got_pairs.first(), Some(&("bg-brand".to_owned(), 1)));
         assert_eq!(got_pairs.last(), Some(&("mt-2".to_owned(), 5)));
+    }
+
+    #[test]
+    fn theme_usage_scan_plan_tracks_unused_tokens_and_scopes_consumers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            2,
+            true,
+            true,
+            None,
+        );
+        let mut tokens = CssTokenSets::default();
+        tokens.theme_token_definers.insert(
+            "color-used".to_owned(),
+            ThemeTokenDefinition {
+                path: "src/theme.css".to_owned(),
+                line: 2,
+                value: "#111111".to_owned(),
+            },
+        );
+        tokens.theme_token_definers.insert(
+            "color-dead".to_owned(),
+            ThemeTokenDefinition {
+                path: "src/theme.css".to_owned(),
+                line: 3,
+                value: "#222222".to_owned(),
+            },
+        );
+        let published = rustc_hash::FxHashSet::default();
+
+        // When the theme file is out of output scope, consumer scanning is skipped
+        // while unused-token detection still scans source and credits `--color-used`.
+        let mut changed = rustc_hash::FxHashSet::default();
+        changed.insert(root.join("src/App.tsx"));
+        let plan = ThemeUsageScanPlan::new(&tokens, &config, &published, Some(&changed));
+        assert!(!plan.needs_consumer_scan());
+        assert!(plan.needs_unused_scan());
+        let mut located = Vec::new();
+        plan.scan_source("<div className=\"bg-used\" />", "src/App.tsx", &mut located);
+        assert!(located.is_empty());
+        let mut summary = fallow_output::CssAnalyticsSummary::default();
+        let (unused, consumers) = plan.finish(&tokens, &located, &mut summary);
+        assert_eq!(unused.len(), 1);
+        assert_eq!(unused[0].token, "--color-dead");
+        assert_eq!(summary.unused_theme_tokens, 1);
+        assert!(consumers.is_empty());
+
+        // When the theme file is in output scope, matching consumer uses are collected.
+        changed.insert(root.join("src/theme.css"));
+        let plan = ThemeUsageScanPlan::new(&tokens, &config, &published, Some(&changed));
+        assert!(plan.needs_consumer_scan());
+        let mut located = Vec::new();
+        plan.scan_source(
+            "export const A = () => <div className=\"bg-used text-unrelated\" />;",
+            "src/App.tsx",
+            &mut located,
+        );
+        assert_eq!(located.len(), 1);
+        assert_eq!(located[0].0, "bg-used");
+        let mut summary = fallow_output::CssAnalyticsSummary::default();
+        let (unused, consumers) = plan.finish(&tokens, &located, &mut summary);
+        assert_eq!(unused.len(), 1);
+        assert_eq!(consumers.len(), 2);
+        let used_consumer = consumers
+            .iter()
+            .find(|c| c.token == "--color-used")
+            .unwrap();
+        assert_eq!(used_consumer.consumer_count, 1);
+        assert_eq!(used_consumer.consumers[0].path, "src/App.tsx");
     }
 }

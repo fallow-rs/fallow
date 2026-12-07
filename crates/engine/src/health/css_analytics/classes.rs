@@ -171,41 +171,40 @@ fn mask_font_face_blocks(lower_source: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| lower_source.to_owned())
 }
 
-/// Of the candidate unused `@font-face` families, the subset whose name appears
-/// as a substring in some other source file (`.css`/`.scss`/`.sass`/`.less`,
-/// JS/TS, or markup), OUTSIDE its own `@font-face` block. Such a family is
-/// applied somewhere the structural `font-family` reference set cannot see (a
-/// Tailwind v4 `--font-*` theme token in a `@theme` block lightningcss skips, a
-/// `.scss` theme, a canvas/JS `fontFamily` assignment, an inline style), so it
-/// is NOT dead.
-pub(super) fn font_families_referenced_in_source(
-    candidates: &[fallow_output::UnusedFontFace],
-    files: &[fallow_types::discover::DiscoveredFile],
-    config: &ResolvedConfig,
-    ignore_set: &globset::GlobSet,
-) -> rustc_hash::FxHashSet<String> {
-    // `(original-case family, lowercase family)`; the lowercase form drives the
-    // substring test because CSS font-family names are case-insensitive, while the
-    // original case is what gets returned for the caller's retain.
-    let pairs: Vec<(String, String)> = candidates
-        .iter()
-        .map(|c| (c.family.clone(), c.family.to_ascii_lowercase()))
-        .collect();
-    if pairs.is_empty() {
-        return rustc_hash::FxHashSet::default();
-    }
-    let found_flags: Vec<std::sync::atomic::AtomicBool> =
-        std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+/// Plan for checking whether candidate unused `@font-face` families appear in
+/// source files outside their own `@font-face` blocks.
+///
+/// The CSS-only set difference misses font families applied from JavaScript or
+/// canvas code and families referenced from `.scss` or `.sass` themes that the
+/// CSS parser skips.
+pub(super) struct FontFaceScanPlan {
+    pairs: Vec<(String, String)>,
+    found_flags: Vec<std::sync::atomic::AtomicBool>,
+    found_count: std::sync::atomic::AtomicUsize,
+}
+
+impl FontFaceScanPlan {
+    pub(super) fn new(candidates: &[fallow_output::UnusedFontFace]) -> Self {
+        let pairs: Vec<(String, String)> = candidates
+            .iter()
+            .map(|c| (c.family.clone(), c.family.to_ascii_lowercase()))
+            .collect();
+        let found_flags = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
             .take(pairs.len())
             .collect();
-    let found_count = std::sync::atomic::AtomicUsize::new(0);
-    files.par_iter().for_each(|file| {
-        if found_count.load(std::sync::atomic::Ordering::Relaxed) >= pairs.len() {
-            return;
+        Self {
+            pairs,
+            found_flags,
+            found_count: std::sync::atomic::AtomicUsize::new(0),
         }
-        let path = &file.path;
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        if !matches!(
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.found_count.load(std::sync::atomic::Ordering::Relaxed) >= self.pairs.len()
+    }
+
+    pub(super) fn is_target_extension(extension: Option<&str>) -> bool {
+        matches!(
             extension,
             Some(
                 "css"
@@ -224,35 +223,74 @@ pub(super) fn font_families_referenced_in_source(
                     | "html"
                     | "mdx"
             )
-        ) {
+        )
+    }
+
+    pub(super) fn scan_source(&self, source: &str) {
+        if self.is_done() {
+            return;
+        }
+        let source_lower = mask_font_face_blocks(&source.to_ascii_lowercase());
+        for (idx, (_, family_lower)) in self.pairs.iter().enumerate() {
+            if !self.found_flags[idx].load(std::sync::atomic::Ordering::Relaxed)
+                && source_lower.contains(family_lower.as_str())
+                && !self.found_flags[idx].swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                self.found_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn finish(self) -> rustc_hash::FxHashSet<String> {
+        self.pairs
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, (family, _))| {
+                self.found_flags[idx]
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .then_some(family)
+            })
+            .collect()
+    }
+}
+
+/// Of the candidate unused `@font-face` families, the subset whose name appears
+/// as a substring in some other source file (`.css`/`.scss`/`.sass`/`.less`,
+/// JS/TS, or markup), OUTSIDE its own `@font-face` block. Such a family is
+/// applied somewhere the structural `font-family` reference set cannot see (a
+/// Tailwind v4 `--font-*` theme token in a `@theme` block lightningcss skips, a
+/// `.scss` theme, a canvas/JS `fontFamily` assignment, an inline style), so it
+/// is NOT dead.
+#[cfg(test)]
+fn font_families_referenced_in_source(
+    candidates: &[fallow_output::UnusedFontFace],
+    files: &[fallow_types::discover::DiscoveredFile],
+    config: &ResolvedConfig,
+    ignore_set: &globset::GlobSet,
+) -> rustc_hash::FxHashSet<String> {
+    let plan = FontFaceScanPlan::new(candidates);
+    if plan.is_done() {
+        return rustc_hash::FxHashSet::default();
+    }
+    files.par_iter().for_each(|file| {
+        if plan.is_done() {
+            return;
+        }
+        let path = &file.path;
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        if !FontFaceScanPlan::is_target_extension(extension) {
             return;
         }
         let relative = path.strip_prefix(&config.root).unwrap_or(path);
         if ignore_set.is_match(relative) {
             return;
         }
-        let Ok(source) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let source_lower = mask_font_face_blocks(&source.to_ascii_lowercase());
-        for (idx, (_, family_lower)) in pairs.iter().enumerate() {
-            if !found_flags[idx].load(std::sync::atomic::Ordering::Relaxed)
-                && source_lower.contains(family_lower.as_str())
-                && !found_flags[idx].swap(true, std::sync::atomic::Ordering::Relaxed)
-            {
-                found_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+        if let Ok(source) = std::fs::read_to_string(path) {
+            plan.scan_source(&source);
         }
     });
-    pairs
-        .into_iter()
-        .enumerate()
-        .filter_map(|(idx, (family, _))| {
-            found_flags[idx]
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .then_some(family)
-        })
-        .collect()
+    plan.finish()
 }
 
 /// Shortest global class worth reporting as unreferenced. Shorter names are
@@ -501,21 +539,18 @@ pub(super) struct CssClassInventory {
 /// The typo-target surface is not narrowed by `changed_files` or workspace
 /// roots. A definition in an unchanged file must still suppress an unresolved
 /// reference. Only the health ignore filter applies.
-struct FileClassInventory {
+#[derive(Clone, Copy)]
+pub(super) struct ClassInventoryTarget {
     is_css: bool,
     is_preprocessor: bool,
-    loads_tailwind: bool,
-    typo_classes: Vec<String>,
-    defined: Option<(String, Vec<(String, u32)>)>,
+    has_style_blocks: bool,
 }
 
-fn scan_file_class_inventory(
-    file: &fallow_types::discover::DiscoveredFile,
+pub(super) fn class_inventory_target<'a>(
+    file: &'a fallow_types::discover::DiscoveredFile,
     config: &ResolvedConfig,
     ignore_set: &globset::GlobSet,
-) -> Option<FileClassInventory> {
-    use fallow_types::extract::ExportName;
-
+) -> Option<(&'a std::path::Path, ClassInventoryTarget)> {
     let path = &file.path;
     let extension = path.extension().and_then(|ext| ext.to_str());
     let is_preprocessor = matches!(extension, Some("scss" | "sass" | "less"));
@@ -528,19 +563,44 @@ fn scan_file_class_inventory(
     if ignore_set.is_match(relative) {
         return None;
     }
+    Some((
+        relative,
+        ClassInventoryTarget {
+            is_css,
+            is_preprocessor,
+            has_style_blocks,
+        },
+    ))
+}
+
+pub(super) struct FileClassInventory {
+    is_css: bool,
+    is_preprocessor: bool,
+    loads_tailwind: bool,
+    typo_classes: Vec<String>,
+    defined: Option<(String, Vec<(String, u32)>)>,
+}
+
+pub(super) fn scan_file_class_inventory_source(
+    relative: &std::path::Path,
+    target: ClassInventoryTarget,
+    source: Option<&str>,
+) -> FileClassInventory {
+    use fallow_types::extract::ExportName;
+
     let mut item = FileClassInventory {
-        is_css,
-        is_preprocessor,
+        is_css: target.is_css,
+        is_preprocessor: target.is_preprocessor,
         loads_tailwind: false,
         typo_classes: Vec::new(),
         defined: None,
     };
-    let Ok(source) = std::fs::read_to_string(path) else {
-        return Some(item);
+    let Some(source) = source else {
+        return item;
     };
-    if has_style_blocks {
+    if target.has_style_blocks {
         let mut global_scoped = rustc_hash::FxHashSet::default();
-        for style in fallow_extract::sfc::extract_sfc_styles(&source) {
+        for style in fallow_extract::sfc::extract_sfc_styles(source) {
             item.loads_tailwind |= tailwind_utilities::stylesheet_loads_tailwind(&style.body);
             collect_global_scoped_classes(&style.body, &mut global_scoped);
             let is_style_scss = style
@@ -556,15 +616,15 @@ fn scan_file_class_inventory(
             }
         }
         item.typo_classes.extend(global_scoped);
-        return Some(item);
+        return item;
     }
-    item.loads_tailwind = tailwind_utilities::stylesheet_loads_tailwind(&source);
+    item.loads_tailwind = tailwind_utilities::stylesheet_loads_tailwind(source);
     let mut global_scoped: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-    collect_global_scoped_classes(&source, &mut global_scoped);
+    collect_global_scoped_classes(source, &mut global_scoped);
     item.typo_classes.extend(global_scoped.iter().cloned());
     let mut seen: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
     let mut classes: Vec<(String, u32)> = Vec::new();
-    for export in fallow_extract::css::extract_css_module_exports(&source, is_preprocessor) {
+    for export in fallow_extract::css::extract_css_module_exports(source, target.is_preprocessor) {
         let ExportName::Named(name) = export.name else {
             continue;
         };
@@ -581,7 +641,37 @@ fn scan_file_class_inventory(
     if !classes.is_empty() {
         item.defined = Some((relative.to_string_lossy().replace('\\', "/"), classes));
     }
-    Some(item)
+    item
+}
+
+pub(super) fn fold_file_class_inventory(
+    item: FileClassInventory,
+    inventory: &mut CssClassInventory,
+) {
+    if item.is_css {
+        inventory.css_files += 1;
+    } else if item.is_preprocessor {
+        inventory.preprocessor_files += 1;
+    }
+    inventory.loads_tailwind |= item.loads_tailwind;
+    inventory.typo_target_classes.extend(item.typo_classes);
+    if let Some(defined) = item.defined {
+        inventory.defined_classes.push(defined);
+    }
+}
+
+fn scan_file_class_inventory(
+    file: &fallow_types::discover::DiscoveredFile,
+    config: &ResolvedConfig,
+    ignore_set: &globset::GlobSet,
+) -> Option<FileClassInventory> {
+    let (relative, target) = class_inventory_target(file, config, ignore_set)?;
+    let source = std::fs::read_to_string(&file.path).ok();
+    Some(scan_file_class_inventory_source(
+        relative,
+        target,
+        source.as_deref(),
+    ))
 }
 
 pub(super) fn css_class_inventory(
@@ -596,16 +686,7 @@ pub(super) fn css_class_inventory(
 
     let mut inventory = CssClassInventory::default();
     for item in per_file {
-        if item.is_css {
-            inventory.css_files += 1;
-        } else if item.is_preprocessor {
-            inventory.preprocessor_files += 1;
-        }
-        inventory.loads_tailwind |= item.loads_tailwind;
-        inventory.typo_target_classes.extend(item.typo_classes);
-        if let Some(defined) = item.defined {
-            inventory.defined_classes.push(defined);
-        }
+        fold_file_class_inventory(item, &mut inventory);
     }
     inventory
 }

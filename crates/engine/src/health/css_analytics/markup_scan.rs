@@ -13,12 +13,6 @@ pub(super) struct MarkupCssCandidates {
     pub(super) near_duplicate_css_in_js_tokens: Vec<fallow_output::NearDuplicateThemeToken>,
 }
 
-struct ThemeTokenCandidates {
-    unused: Vec<fallow_output::UnusedThemeToken>,
-    near_duplicates: Vec<fallow_output::NearDuplicateThemeToken>,
-    css_in_js_near_duplicates: Vec<fallow_output::NearDuplicateThemeToken>,
-}
-
 /// Run the markup / source-scanning CSS candidates (Tailwind arbitrary values,
 /// likely class typos, unreferenced global classes, unused `@theme` tokens),
 /// each honoring the same ignore / changed / workspace filters and setting its
@@ -34,8 +28,20 @@ pub(super) struct MarkupCssCandidateInput<'a> {
     pub(super) css_deep: bool,
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     pub(super) styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
+    pub(super) walked_class_inventory: Option<&'a CssClassInventory>,
+    pub(super) uses_tailwind: bool,
+    pub(super) published: &'a std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
+    pub(super) unresolved_keyframes: &'a rustc_hash::FxHashSet<&'a str>,
+    pub(super) font_face_plan: Option<&'a FontFaceScanPlan>,
+    pub(super) theme_plan: Option<&'a ThemeUsageScanPlan>,
     pub(super) token_candidates: &'a StylingTokenCandidateCache<'a>,
     pub(super) summary: &'a mut fallow_output::CssAnalyticsSummary,
+}
+
+pub(super) struct MarkupCssScanOutput {
+    pub(super) candidates: MarkupCssCandidates,
+    pub(super) referenced_keyframes: rustc_hash::FxHashSet<String>,
+    pub(super) theme_utility_located: Vec<(String, std::sync::Arc<str>, u32)>,
 }
 
 #[derive(Default)]
@@ -45,6 +51,8 @@ struct FusedChunk {
     unresolved_refs: Vec<fallow_output::UnresolvedClassReference>,
     seen_unresolved: rustc_hash::FxHashSet<(String, u32, String)>,
     ref_surface: CssReferenceSurfacePartial,
+    referenced_keyframes: rustc_hash::FxHashSet<String>,
+    theme_utility_located: Vec<(String, std::sync::Arc<str>, u32)>,
 }
 
 struct FusedScanPlan<'a> {
@@ -54,14 +62,24 @@ struct FusedScanPlan<'a> {
     typo_targets: Option<&'a TypoTargets<'a>>,
     cva_token_candidates: Option<&'a [ComparableThemeTokenCandidate]>,
     target_filter: Option<&'a CssReferenceTargetFilter<'a>>,
+    unresolved_keyframes: &'a rustc_hash::FxHashSet<&'a str>,
+    font_face_plan: Option<&'a FontFaceScanPlan>,
+    theme_plan: Option<&'a ThemeUsageScanPlan>,
 }
 
-fn scan_fused_file(
-    chunk: &mut FusedChunk,
-    file_idx: usize,
-    file: &fallow_types::discover::DiscoveredFile,
+struct FusedFileTargets<'a> {
+    markup_rel: Option<String>,
+    cva_rel: Option<String>,
+    ref_ext: Option<&'a str>,
+    scan_keyframes: bool,
+    scan_fonts: bool,
+    theme_rel: Option<String>,
+}
+
+fn classify_fused_file_targets<'a>(
+    file: &'a fallow_types::discover::DiscoveredFile,
     plan: &FusedScanPlan<'_>,
-) {
+) -> Option<FusedFileTargets<'a>> {
     let markup_rel = if plan.uses_tailwind || plan.typo_targets.is_some() {
         markup_scan_target_rel(file, plan.ctx)
     } else {
@@ -73,15 +91,75 @@ fn scan_fused_file(
     } else {
         None
     };
-    if markup_rel.is_none() && cva_rel.is_none() && ref_ext.is_none() {
-        return;
+
+    let ext = file.path.extension().and_then(|e| e.to_str());
+    let want_keyframes = !plan.unresolved_keyframes.is_empty() && is_keyframe_markup_extension(ext);
+    let want_fonts = plan
+        .font_face_plan
+        .is_some_and(|p| !p.is_done() && FontFaceScanPlan::is_target_extension(ext));
+    let want_theme = plan
+        .theme_plan
+        .is_some_and(|p| p.needs_source_scan() && ThemeUsageScanPlan::is_target_extension(ext));
+
+    let (scan_keyframes, scan_fonts, theme_rel) = if want_keyframes || want_fonts || want_theme {
+        let relative = file
+            .path
+            .strip_prefix(&plan.ctx.config.root)
+            .unwrap_or(&file.path);
+        if plan.ctx.ignore_set.is_match(relative) {
+            (false, false, None)
+        } else {
+            let theme_rel = want_theme.then(|| {
+                if plan
+                    .theme_plan
+                    .is_some_and(ThemeUsageScanPlan::needs_consumer_scan)
+                {
+                    relative.to_string_lossy().replace('\\', "/")
+                } else {
+                    String::new()
+                }
+            });
+            (want_keyframes, want_fonts, theme_rel)
+        }
+    } else {
+        (false, false, None)
+    };
+
+    if markup_rel.is_none()
+        && cva_rel.is_none()
+        && ref_ext.is_none()
+        && !scan_keyframes
+        && !scan_fonts
+        && theme_rel.is_none()
+    {
+        return None;
     }
+
+    Some(FusedFileTargets {
+        markup_rel,
+        cva_rel,
+        ref_ext,
+        scan_keyframes,
+        scan_fonts,
+        theme_rel,
+    })
+}
+
+fn scan_fused_file(
+    chunk: &mut FusedChunk,
+    file_idx: usize,
+    file: &fallow_types::discover::DiscoveredFile,
+    plan: &FusedScanPlan<'_>,
+) {
+    let Some(targets) = classify_fused_file_targets(file, plan) else {
+        return;
+    };
     let Ok(source) = std::fs::read_to_string(&file.path) else {
         return;
     };
 
     let mut pre_scanned_markup: Option<fallow_extract::css_classes::MarkupClassScan> = None;
-    if let Some(ref rel) = markup_rel {
+    if let Some(ref rel) = targets.markup_rel {
         if plan.uses_tailwind {
             let uses = scan_tailwind_arbitrary_values(&source, plan.ctx.config);
             if !uses.is_empty() {
@@ -96,12 +174,12 @@ fn scan_fused_file(
                 });
             }
         }
-        if let Some(targets) = plan.typo_targets {
+        if let Some(typo_targets) = plan.typo_targets {
             let scan = fallow_extract::css_classes::scan_markup_class_tokens(&source);
             collect_unresolved_class_refs_from_tokens(
                 &scan.static_tokens,
                 rel,
-                targets,
+                typo_targets,
                 &mut chunk.seen_unresolved,
                 &mut chunk.unresolved_refs,
             );
@@ -109,7 +187,7 @@ fn scan_fused_file(
         }
     }
 
-    if let Some(ref rel) = cva_rel {
+    if let Some(ref rel) = targets.cva_rel {
         collect_cva_for_source(
             rel,
             &source,
@@ -119,7 +197,7 @@ fn scan_fused_file(
         );
     }
 
-    if let Some(ext) = ref_ext {
+    if let Some(ext) = targets.ref_ext {
         chunk.ref_surface.add_source_file(
             file_idx,
             ext,
@@ -127,6 +205,26 @@ fn scan_fused_file(
             pre_scanned_markup.as_ref(),
             plan.target_filter,
         );
+    }
+
+    if targets.scan_keyframes {
+        scan_source_keyframe_references(
+            &source,
+            plan.unresolved_keyframes,
+            &mut chunk.referenced_keyframes,
+        );
+    }
+
+    if targets.scan_fonts
+        && let Some(font_plan) = plan.font_face_plan
+    {
+        font_plan.scan_source(&source);
+    }
+
+    if let Some(ref rel) = targets.theme_rel
+        && let Some(theme_plan) = plan.theme_plan
+    {
+        theme_plan.scan_source(&source, rel, &mut chunk.theme_utility_located);
     }
 }
 
@@ -153,16 +251,48 @@ fn merge_fused_chunks(mut a: FusedChunk, b: FusedChunk) -> FusedChunk {
         }
     }
     a.ref_surface = a.ref_surface.merge(b.ref_surface);
+    a.referenced_keyframes.extend(b.referenced_keyframes);
+    a.theme_utility_located.extend(b.theme_utility_located);
     a
+}
+
+fn run_fused_markup_scan(
+    files: &[fallow_types::discover::DiscoveredFile],
+    plan: &FusedScanPlan<'_>,
+) -> (FusedChunk, Option<CssReferenceSurfacePartial>) {
+    rayon::join(
+        || {
+            files
+                .par_iter()
+                .enumerate()
+                .fold(FusedChunk::default, |mut chunk, (file_idx, file)| {
+                    scan_fused_file(&mut chunk, file_idx, file, plan);
+                    chunk
+                })
+                .reduce(FusedChunk::default, merge_fused_chunks)
+        },
+        || {
+            plan.target_filter.map(|filter| {
+                collect_markdown_reference_surface_partial(
+                    files.len(),
+                    plan.ctx.config,
+                    plan.ctx.ignore_set,
+                    Some(filter),
+                )
+            })
+        },
+    )
 }
 
 pub(super) fn scan_markup_css_candidates(
     input: &mut MarkupCssCandidateInput<'_>,
-) -> MarkupCssCandidates {
+) -> MarkupCssScanOutput {
     let ctx = markup_scan_ctx(input);
     let fallback_class_inventory;
     let class_inventory = if let Some(artifacts) = input.styling_artifacts {
         &artifacts.class_inventory
+    } else if let Some(walked) = input.walked_class_inventory {
+        walked
     } else {
         fallback_class_inventory = css_class_inventory(input.files, input.config, input.ignore_set);
         &fallback_class_inventory
@@ -174,7 +304,7 @@ pub(super) fn scan_markup_css_candidates(
         input.summary.preprocessor_reachability_abstained = true;
     }
 
-    let uses_tailwind = project_uses_tailwind(&input.config.root);
+    let uses_tailwind = input.uses_tailwind;
     let typo_targets = (!abstain_preprocessor && !class_inventory.typo_target_classes.is_empty())
         .then(|| {
             build_typo_targets(
@@ -187,8 +317,12 @@ pub(super) fn scan_markup_css_candidates(
         && ctx.ws_roots.is_none()
         && !abstain_preprocessor
         && !class_inventory.defined_classes.is_empty();
-    let published = run_unreferenced.then(|| published_css_paths(input.config));
-    let target_filter = match (&published, input.styling_artifacts) {
+    let published = run_unreferenced.then(|| {
+        input
+            .published
+            .get_or_init(|| published_css_paths(input.config))
+    });
+    let target_filter = match (published, input.styling_artifacts) {
         (Some(published), None) => {
             let filter = CssReferenceTargetFilter::from_inventory(class_inventory, published);
             (!filter.is_empty()).then_some(filter)
@@ -211,30 +345,11 @@ pub(super) fn scan_markup_css_candidates(
         typo_targets: typo_targets.as_ref(),
         cva_token_candidates,
         target_filter: target_filter.as_ref(),
+        unresolved_keyframes: input.unresolved_keyframes,
+        font_face_plan: input.font_face_plan,
+        theme_plan: input.theme_plan,
     };
-    let files = input.files;
-    let (fused, markdown_partial) = rayon::join(
-        || {
-            files
-                .par_iter()
-                .enumerate()
-                .fold(FusedChunk::default, |mut chunk, (file_idx, file)| {
-                    scan_fused_file(&mut chunk, file_idx, file, &plan);
-                    chunk
-                })
-                .reduce(FusedChunk::default, merge_fused_chunks)
-        },
-        || {
-            target_filter.as_ref().map(|filter| {
-                collect_markdown_reference_surface_partial(
-                    files.len(),
-                    ctx.config,
-                    ctx.ignore_set,
-                    Some(filter),
-                )
-            })
-        },
-    );
+    let (fused, markdown_partial) = run_fused_markup_scan(input.files, &plan);
 
     let tailwind_arbitrary_values =
         finalize_tailwind_arbitrary_values(fused.tailwind_hits, input.summary);
@@ -247,24 +362,29 @@ pub(super) fn scan_markup_css_candidates(
     input.summary.unresolved_class_references = saturate_len(unresolved_class_references.len());
 
     let unreferenced_css_classes = resolve_unreferenced_css_classes(
-        published.as_ref(),
+        published,
         class_inventory,
         fused.ref_surface,
         markdown_partial,
         input,
     );
 
-    let theme = scan_theme_token_candidates(input);
+    let (near_duplicate_theme_tokens, near_duplicate_css_in_js_tokens) =
+        scan_near_duplicate_candidates(input);
 
-    MarkupCssCandidates {
-        tailwind_arbitrary_values,
-        cva_duplicate_variant_blocks,
-        cva_variant_token_drifts,
-        unresolved_class_references,
-        unreferenced_css_classes,
-        unused_theme_tokens: theme.unused,
-        near_duplicate_theme_tokens: theme.near_duplicates,
-        near_duplicate_css_in_js_tokens: theme.css_in_js_near_duplicates,
+    MarkupCssScanOutput {
+        candidates: MarkupCssCandidates {
+            tailwind_arbitrary_values,
+            cva_duplicate_variant_blocks,
+            cva_variant_token_drifts,
+            unresolved_class_references,
+            unreferenced_css_classes,
+            unused_theme_tokens: Vec::new(),
+            near_duplicate_theme_tokens,
+            near_duplicate_css_in_js_tokens,
+        },
+        referenced_keyframes: fused.referenced_keyframes,
+        theme_utility_located: fused.theme_utility_located,
     }
 }
 
@@ -296,32 +416,25 @@ fn resolve_unreferenced_css_classes(
     )
 }
 
-fn scan_theme_token_candidates(input: &mut MarkupCssCandidateInput<'_>) -> ThemeTokenCandidates {
-    let unused_theme_tokens = scan_unused_theme_tokens(&mut UnusedThemeTokenScanInput {
-        tokens: input.tokens,
-        files: input.files,
-        config: input.config,
-        ignore_set: input.ignore_set,
-        changed_files: input.changed_files,
-        output_changed_files: input.output_changed_files,
-        ws_roots: input.ws_roots,
-        summary: input.summary,
-    });
-    let near_duplicate_theme_tokens = if input.css_deep {
+fn scan_near_duplicate_candidates(
+    input: &mut MarkupCssCandidateInput<'_>,
+) -> (
+    Vec<fallow_output::NearDuplicateThemeToken>,
+    Vec<fallow_output::NearDuplicateThemeToken>,
+) {
+    if !input.css_deep {
+        return (Vec::new(), Vec::new());
+    }
+    let near_duplicate_theme_tokens =
         scan_near_duplicate_theme_tokens(&mut UnusedThemeTokenScanInput {
             tokens: input.tokens,
-            files: input.files,
             config: input.config,
-            ignore_set: input.ignore_set,
             changed_files: input.changed_files,
             output_changed_files: input.output_changed_files,
             ws_roots: input.ws_roots,
             summary: input.summary,
-        })
-    } else {
-        Vec::new()
-    };
-    let near_duplicate_css_in_js_tokens = if input.css_deep {
+        });
+    let near_duplicate_css_in_js_tokens =
         scan_near_duplicate_css_in_js_tokens(&mut NearDuplicateCssInJsTokenScanInput {
             config: input.config,
             changed_files: input.changed_files,
@@ -329,16 +442,8 @@ fn scan_theme_token_candidates(input: &mut MarkupCssCandidateInput<'_>) -> Theme
             ws_roots: input.ws_roots,
             summary: input.summary,
             css_in_js_definers: input.css_in_js_definers,
-        })
-    } else {
-        Vec::new()
-    };
-
-    ThemeTokenCandidates {
-        unused: unused_theme_tokens,
-        near_duplicates: near_duplicate_theme_tokens,
-        css_in_js_near_duplicates: near_duplicate_css_in_js_tokens,
-    }
+        });
+    (near_duplicate_theme_tokens, near_duplicate_css_in_js_tokens)
 }
 
 fn markup_scan_ctx<'a>(input: &MarkupCssCandidateInput<'a>) -> HealthScanCtx<'a> {

@@ -54,7 +54,7 @@ fn separate_plain_css_file_var_read_registers_css_var_consumer() {
     );
     let files = vec![theme_file, consumer_file];
     let config = config_at(root);
-    let walk = walk_css_files(
+    let (walk, _) = walk_css_files(
         &files,
         HealthScanCtx {
             config: &config,
@@ -64,8 +64,8 @@ fn separate_plain_css_file_var_read_registers_css_var_consumer() {
             ws_roots: None,
         },
         false,
+        false,
     );
-
     let out = build_token_consumers(&TokenConsumersInput {
         tokens: &walk.tokens,
         files: &files,
