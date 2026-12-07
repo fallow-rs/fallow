@@ -16,7 +16,7 @@ use crate::check::CheckResult;
 use crate::dupes::DupesResult;
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
-use crate::health::{HealthOptions, HealthResult};
+use crate::health::HealthResult;
 
 pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branching_keys};
 
@@ -557,6 +557,28 @@ impl AuditBackend for CliAuditBackend<'_> {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         shared_diff()
     }
+
+    fn early_diff_risk_rules(&self) -> Option<fallow_api::diff_risk::DiffRiskRules<'_>> {
+        if let Some(dead_code) = runs::sub_analysis(
+            self.head,
+            PlannedAnalysis::DeadCode,
+            self.opts.analyses.dead_code,
+        ) {
+            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+                dead_code.config(),
+            ));
+        }
+        if let Some(health) = runs::sub_analysis(
+            self.head,
+            PlannedAnalysis::Health,
+            self.opts.analyses.health,
+        ) {
+            return Some(fallow_api::diff_risk::DiffRiskRules::Rules(
+                &health.config().rules,
+            ));
+        }
+        None
+    }
 }
 
 /// The opt-in shared diff (`--diff-file`, `--diff-stdin`, `$FALLOW_DIFF_FILE`)
@@ -619,7 +641,7 @@ fn run_audit_base_analyses(
     } else {
         None
     };
-    let health = run_audit_health(&base_opts, &run, None, shared_parse, true)?;
+    let health = run_audit_health(&base_opts, &run, None, None, shared_parse, true)?;
     if let Some(check) = check.as_mut() {
         check.shared_parse = None;
     }
@@ -805,7 +827,16 @@ fn run_audit_head_analyses(
     } else {
         None
     };
-    let health = run_audit_health(opts, run, changed_since, shared_parse, false)?;
+    let reusable_changed_files =
+        (opts.scope.is_none() && opts.walkthrough_file.is_none()).then_some(changed_files);
+    let health = run_audit_health(
+        opts,
+        run,
+        changed_since,
+        reusable_changed_files,
+        shared_parse,
+        false,
+    )?;
     // The brief facts above hold what the review needs from the graph, so a
     // graph that health did not consume is released here.
     if let Some(check) = check.as_mut() {
@@ -2167,143 +2198,9 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
     }
 }
 
-/// Run complexity analysis for the audit pipeline (findings only, no scores/hotspots/targets).
-///
-/// `coverage_relocated` marks the base-worktree pass, whose Istanbul map was
-/// recorded against the HEAD checkout; see `base_worktree_coverage_root`.
-fn run_audit_health<'a>(
-    opts: &'a AuditOptions<'a>,
-    run: &'a ResolvedRun,
-    changed_since: Option<&'a str>,
-    shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
-    coverage_relocated: bool,
-) -> Result<Option<HealthResult>, ExitCode> {
-    let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Health, opts.analyses.health)
-    else {
-        return Ok(None);
-    };
-    let runtime_coverage = match opts.runtime_coverage {
-        Some(path) => Some(crate::health::coverage::prepare_options(
-            path,
-            opts.min_invocations_hot,
-            None,
-            None,
-            opts.output,
-        )?),
-        None => None,
-    };
-
-    let mut health_opts =
-        build_audit_health_options(opts, changed_since, runtime_coverage, coverage_relocated);
-    health_opts.production = *runnable.production().value();
-    health_opts.production_override = Some(health_opts.production);
-    let health_run = if let Some(shared) = shared_parse {
-        crate::health::execute_health_with_shared_parse_in(&health_opts, shared, None, runnable)
-    } else {
-        crate::health::execute_health_in(&health_opts, runnable)
-    };
-    match health_run {
-        Ok(mut r) => {
-            // The standalone command says this at its own print site, which
-            // audit never reaches, so an audit pointed at another command's
-            // health baseline was the one of its three that stayed silent about
-            // it. The dead-code and duplication notes come from the load sites
-            // audit shares.
-            crate::health::annotate_loaded_health_baseline(
-                &mut r,
-                opts.health_baseline,
-                "--health-baseline",
-            );
-            Ok(Some(r))
-        }
-        Err(code) => Err(code),
-    }
-}
-
-/// Build the findings-only `HealthOptions` for an audit run (no scores, hotspots,
-/// ownership, or targets; `--churn-file` is health-only).
-fn build_audit_health_options<'a>(
-    opts: &'a AuditOptions<'a>,
-    changed_since: Option<&'a str>,
-    runtime_coverage: Option<fallow_engine::health::RuntimeCoverageOptions>,
-    coverage_relocated: bool,
-) -> HealthOptions<'a> {
-    HealthOptions {
-        root: opts.root,
-        config_path: opts.config_path,
-        output: opts.output,
-        no_cache: opts.no_cache,
-        threads: opts.threads,
-        quiet: opts.quiet,
-        thresholds: fallow_engine::health::HealthThresholdOverrides {
-            max_cyclomatic: None,
-            max_cognitive: None,
-            max_crap: opts.max_crap,
-            max_file_lines: None,
-        },
-        top: None,
-        sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: false,
-        production_override: None,
-        allow_remote_extends: opts.allow_remote_extends,
-        changed_since,
-        diff_index: None,
-        use_shared_diff_index: true,
-        workspace: opts.workspace,
-        changed_workspaces: opts.changed_workspaces,
-        baseline: opts.health_baseline,
-        save_baseline: None,
-        baseline_mode: opts.health_baseline_mode,
-        baseline_mode_explicit: false,
-        complexity: true,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
-        ownership_emails: None,
-        targets: false,
-        // Styling analytics are in `fallow audit` next to dead code and complexity.
-        // They read the changed files only, need the styling dependencies, and
-        // never change the verdict.
-        css: opts.css,
-        css_deep: opts.css_deep,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
-        effort: None,
-        score: false,
-        // The flag reaches the health config here; the audit applies the
-        // parse-error gate itself, so the health print never does.
-        gates: fallow_engine::health::HealthGateOptions {
-            fail_on_parse_error: opts.fail_on_parse_error,
-            ..fallow_engine::health::HealthGateOptions::default()
-        },
-        since: None,
-        min_commits: None,
-        explain: opts.explain,
-        summary: false,
-        save_snapshot: None,
-        trend: false,
-        coverage_inputs: fallow_engine::health::HealthCoverageInputs {
-            coverage: opts.coverage,
-            coverage_root: opts.coverage_root,
-            coverage_relocated,
-        },
-        performance: opts.performance,
-        runtime_coverage,
-        churn_file: None,
-        analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
-        group_by: opts.group_by.map(Into::into),
-        group_filter: None,
-        trend_from: None,
-        // Scope travels with the changed set (already intersected at the
-        // audit prelude); the sub-passes stay unscoped.
-        scope: None,
-    }
-}
+#[path = "audit_health.rs"]
+mod audit_health;
+use audit_health::run_audit_health;
 
 #[path = "audit_impact_record.rs"]
 mod impact_record;

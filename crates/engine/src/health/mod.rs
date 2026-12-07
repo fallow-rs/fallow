@@ -548,6 +548,10 @@ pub struct HealthExecutionOptions<'a> {
     pub allow_remote_extends: bool,
     /// Git ref limiting findings to files changed since it.
     pub changed_since: Option<&'a str>,
+    /// Pre-resolved changed files for `changed_since`, supplied by callers such
+    /// as `audit` to avoid repeating the Git scan. Consulted only when
+    /// `changed_since` is `Some`.
+    pub changed_files: Option<&'a FxHashSet<PathBuf>>,
     /// Pre-built diff index scoping findings to changed lines.
     pub diff_index: Option<&'a DiffIndex>,
     /// True when `diff_index` came from the process-shared diff source rather
@@ -857,6 +861,7 @@ mod tests {
                 production_override: None,
                 allow_remote_extends: false,
                 changed_since: None,
+                changed_files: None,
                 diff_index: None,
                 use_shared_diff_index: false,
                 workspace: None,

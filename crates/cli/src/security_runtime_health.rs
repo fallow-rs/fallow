@@ -85,6 +85,7 @@ fn security_runtime_health_options<'a>(
         production_override: Some(production),
         allow_remote_extends: opts.allow_remote_extends,
         changed_since: opts.changed_since,
+        changed_files: None,
         diff_index: None,
         use_shared_diff_index: opts.use_shared_diff_index,
         workspace: opts.workspace,

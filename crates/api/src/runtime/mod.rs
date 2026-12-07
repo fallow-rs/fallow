@@ -485,6 +485,7 @@ fn derive_programmatic_health_execution_options<'a>(
         production_override: resolved.production_override(),
         allow_remote_extends: resolved.allow_remote_extends(),
         changed_since: resolved.changed_since(),
+        changed_files: None,
         diff_index: resolved.diff_index(),
         use_shared_diff_index: false,
         workspace: resolved.workspace(),
