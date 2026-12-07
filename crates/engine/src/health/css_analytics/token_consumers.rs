@@ -2,6 +2,7 @@ use super::*;
 
 /// Input for the location-aware reverse index of Tailwind v4 `@theme` token
 /// consumers. The index is descriptive only and sets no summary count.
+#[cfg(test)]
 pub(super) struct TokenConsumersInput<'a> {
     pub(super) tokens: &'a CssTokenSets,
     pub(super) files: &'a [fallow_types::discover::DiscoveredFile],
@@ -11,16 +12,25 @@ pub(super) struct TokenConsumersInput<'a> {
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
 }
 
-fn collect_located_utility_consumers(
+#[cfg(test)]
+pub(super) fn build_token_consumers(
     input: &TokenConsumersInput<'_>,
-) -> Vec<(String, std::sync::Arc<str>, u32)> {
-    input
+) -> Vec<fallow_output::TokenConsumers> {
+    if !should_build_token_consumers(input) {
+        return Vec::new();
+    }
+    let published = published_css_paths(input.config);
+    let plan = ThemeUsageScanPlan::new(input.tokens, input.config, &published, None);
+    if !plan.needs_consumer_scan() {
+        return Vec::new();
+    }
+    let utility_located: Vec<(String, std::sync::Arc<str>, u32)> = input
         .files
         .par_iter()
         .fold(Vec::new, |mut located, file| {
             let path = &file.path;
             let extension = path.extension().and_then(|ext| ext.to_str());
-            if !extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext)) {
+            if !ThemeUsageScanPlan::is_target_extension(extension) {
                 return located;
             }
             let relative = path.strip_prefix(&input.config.root).unwrap_or(path);
@@ -29,39 +39,36 @@ fn collect_located_utility_consumers(
             }
             let rel = relative.to_string_lossy().replace('\\', "/");
             if let Ok(source) = std::fs::read_to_string(path) {
-                collect_class_shaped_tokens_located(&source, &rel, &mut located);
+                plan.scan_source(&source, &rel, &mut located);
             }
             located
         })
         .reduce(Vec::new, |mut a, b| {
             a.extend(b);
             a
-        })
+        });
+    let mut summary = fallow_output::CssAnalyticsSummary::default();
+    plan.finish(input.tokens, &utility_located, &mut summary).1
 }
 
-pub(super) fn build_token_consumers(
-    input: &TokenConsumersInput<'_>,
+pub(super) fn build_token_consumers_from_located(
+    tokens: &CssTokenSets,
+    candidates: Vec<ThemeTokenCandidate>,
+    utility_located: &[(String, std::sync::Arc<str>, u32)],
 ) -> Vec<fallow_output::TokenConsumers> {
-    if !should_build_token_consumers(input) {
-        return Vec::new();
-    }
-
-    let candidates = token_consumer_candidates(input);
     if candidates.is_empty() {
         return Vec::new();
     }
-
-    let utility_located = collect_located_utility_consumers(input);
-
     let mut out: Vec<fallow_output::TokenConsumers> = candidates
         .into_iter()
-        .map(|candidate| build_token_consumer(input, candidate, &utility_located))
+        .map(|candidate| build_token_consumer(tokens, candidate, utility_located))
         .collect();
 
     out.sort_by(|a, b| a.token.cmp(&b.token));
     out
 }
 
+#[cfg(test)]
 fn should_build_token_consumers(input: &TokenConsumersInput<'_>) -> bool {
     if input.changed_files.is_some() || input.ws_roots.is_some() {
         return false;
@@ -72,28 +79,14 @@ fn should_build_token_consumers(input: &TokenConsumersInput<'_>) -> bool {
     !project_uses_tailwind_plugin(input.tokens.any_plugin_directive, &input.config.root)
 }
 
-fn token_consumer_candidates(input: &TokenConsumersInput<'_>) -> Vec<ThemeTokenCandidate> {
-    let mut summary = fallow_output::CssAnalyticsSummary::default();
-    classify_theme_token_candidates(&UnusedThemeTokenScanInput {
-        tokens: input.tokens,
-        files: input.files,
-        config: input.config,
-        ignore_set: input.ignore_set,
-        changed_files: input.changed_files,
-        output_changed_files: None,
-        ws_roots: input.ws_roots,
-        summary: &mut summary,
-    })
-}
-
 fn build_token_consumer(
-    input: &TokenConsumersInput<'_>,
+    tokens: &CssTokenSets,
     candidate: ThemeTokenCandidate,
     utility_located: &[(String, std::sync::Arc<str>, u32)],
 ) -> fallow_output::TokenConsumers {
     use fallow_output::TOKEN_CONSUMER_SAMPLE_CAP;
 
-    let mut consumers = token_consumer_locations(input, &candidate, utility_located);
+    let mut consumers = token_consumer_locations(tokens, &candidate, utility_located);
     let consumer_count = saturate_len(consumers.len());
     consumers.truncate(TOKEN_CONSUMER_SAMPLE_CAP);
 
@@ -108,7 +101,7 @@ fn build_token_consumer(
 }
 
 fn token_consumer_locations(
-    input: &TokenConsumersInput<'_>,
+    tokens: &CssTokenSets,
     candidate: &ThemeTokenCandidate,
     utility_located: &[(String, std::sync::Arc<str>, u32)],
 ) -> Vec<fallow_output::TokenConsumerLocation> {
@@ -118,19 +111,19 @@ fn token_consumer_locations(
 
     append_exact_token_consumers(
         &mut consumers,
-        &input.tokens.theme_var_reads_located,
+        &tokens.theme_var_reads_located,
         raw,
         fallow_output::ConsumerKind::ThemeVar,
     );
     append_exact_token_consumers(
         &mut consumers,
-        &input.tokens.css_var_reads_located,
+        &tokens.css_var_reads_located,
         raw,
         fallow_output::ConsumerKind::CssVar,
     );
     append_suffix_token_consumers(
         &mut consumers,
-        &input.tokens.apply_uses_located,
+        &tokens.apply_uses_located,
         &dash_name,
         fallow_output::ConsumerKind::Apply,
     );
@@ -743,6 +736,7 @@ pub(super) fn build_css_in_js_token_consumers(
     modules: &[fallow_types::extract::ModuleInfo],
     config: &ResolvedConfig,
     definers: Option<&CssInJsDefiners>,
+    output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> Vec<fallow_output::TokenConsumers> {
     use fallow_output::{TOKEN_CONSUMER_SAMPLE_CAP, TokenConsumerLocation, TokenConsumers};
 
@@ -750,6 +744,14 @@ pub(super) fn build_css_in_js_token_consumers(
         return Vec::new();
     };
     if definers.entries.is_empty() {
+        return Vec::new();
+    }
+    if let Some(changed) = output_changed_files
+        && !definers
+            .entries
+            .iter()
+            .any(|entry| css_output_path_in_changed_scope(&entry.rel_path, config, changed))
+    {
         return Vec::new();
     }
     let path_by_id: rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path> =

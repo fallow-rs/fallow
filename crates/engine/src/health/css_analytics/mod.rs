@@ -80,20 +80,22 @@ pub(super) fn build_styling_analysis_artifacts(
 ) -> StylingAnalysisArtifacts {
     let ignore_set = super::ignore::build_ignore_set(&config.health.ignore);
     let scan_css_in_js_sources = modules_use_css_in_js(modules);
+    let (whole_scope_walk, walked_inventory) = walk_css_files(
+        files,
+        HealthScanCtx {
+            config,
+            ignore_set: &ignore_set,
+            changed_files: None,
+            output_changed_files: None,
+            ws_roots: None,
+        },
+        scan_css_in_js_sources,
+        true,
+    );
     StylingAnalysisArtifacts {
         reference_surface: css_reference_surface(files, config, &ignore_set),
-        class_inventory: css_class_inventory(files, config, &ignore_set),
-        whole_scope_walk: walk_css_files(
-            files,
-            HealthScanCtx {
-                config,
-                ignore_set: &ignore_set,
-                changed_files: None,
-                output_changed_files: None,
-                ws_roots: None,
-            },
-            scan_css_in_js_sources,
-        ),
+        class_inventory: walked_inventory.unwrap_or_default(),
+        whole_scope_walk,
     }
 }
 
@@ -1032,18 +1034,40 @@ struct ParsedCssFile {
     scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
     keyframe_hints: Option<KeyframeHints>,
     items: Vec<ParsedCssItem>,
+    class_inventory: Option<FileClassInventory>,
 }
 
 fn parse_css_file(
     file: &fallow_types::discover::DiscoveredFile,
     ctx: HealthScanCtx<'_>,
     scan_css_in_js_sources: bool,
+    collect_class_inventory: bool,
 ) -> Option<ParsedCssFile> {
-    let (relative, kind) = css_report_scan_target(file, ctx)?;
-    if kind == CssScanKind::CssInJs && !scan_css_in_js_sources {
+    let css_target = css_report_scan_target(file, ctx)
+        .filter(|(_, kind)| *kind != CssScanKind::CssInJs || scan_css_in_js_sources);
+    let inv_target = collect_class_inventory
+        .then(|| class_inventory_target(file, ctx.config, ctx.ignore_set))
+        .flatten();
+    if css_target.is_none() && inv_target.is_none() {
         return None;
     }
-    let source = std::fs::read_to_string(&file.path).ok()?;
+
+    let source = std::fs::read_to_string(&file.path).ok();
+    let class_inventory = inv_target.map(|(relative, target)| {
+        scan_file_class_inventory_source(relative, target, source.as_deref())
+    });
+
+    let (Some((relative, kind)), Some(source)) = (css_target, source) else {
+        return class_inventory.map(|inv| ParsedCssFile {
+            rel: String::new(),
+            reported: false,
+            scoped_unused: None,
+            keyframe_hints: None,
+            items: Vec::new(),
+            class_inventory: Some(inv),
+        });
+    };
+
     let scoped_unused = (kind == CssScanKind::Sfc)
         .then(|| fallow_extract::sfc_css::scoped_unused_classes_at(&source))
         .flatten();
@@ -1082,6 +1106,7 @@ fn parse_css_file(
         scoped_unused,
         keyframe_hints,
         items,
+        class_inventory,
     })
 }
 
@@ -1155,15 +1180,19 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
 }
 
 /// Walk every in-scope stylesheet and SFC in parallel, then fold per-file
-/// results in deterministic file order.
+/// results in deterministic file order. When `collect_class_inventory` is true,
+/// extracts the project-wide class inventory during the same file read.
 fn walk_css_files(
     files: &[fallow_types::discover::DiscoveredFile],
     ctx: HealthScanCtx<'_>,
     scan_css_in_js_sources: bool,
-) -> CssWalkAccum {
+    collect_class_inventory: bool,
+) -> (CssWalkAccum, Option<CssClassInventory>) {
     let parsed_files: Vec<ParsedCssFile> = files
         .par_iter()
-        .filter_map(|file| parse_css_file(file, ctx, scan_css_in_js_sources))
+        .filter_map(|file| {
+            parse_css_file(file, ctx, scan_css_in_js_sources, collect_class_inventory)
+        })
         .collect();
 
     let mut accum = CssWalkAccum {
@@ -1176,27 +1205,31 @@ fn walk_css_files(
         },
         scoring: CssGradeScoring::default(),
     };
-    for parsed in parsed_files {
+    let mut class_inventory = collect_class_inventory.then(CssClassInventory::default);
+    for mut parsed in parsed_files {
+        if let (Some(item), Some(inv)) = (parsed.class_inventory.take(), class_inventory.as_mut()) {
+            fold_file_class_inventory(item, inv);
+        }
         fold_parsed_css_file(parsed, &mut accum);
     }
-    accum
+    (accum, class_inventory)
 }
 
-/// Credit Tailwind-markup-applied keyframes, then finalize the whole-project
-/// token metrics and prune unused `@font-face` families referenced elsewhere.
-fn finalize_css_token_metrics(
+struct PreparedTokenMetrics {
+    referenced_keyframes: rustc_hash::FxHashSet<String>,
+    opaque_reference: bool,
+    unused_font_faces: Vec<fallow_output::UnusedFontFace>,
+}
+
+/// Collect initial keyframe and `@font-face` sets before the fused source scan.
+///
+/// Preprocessor hints and markup references credit only `@keyframes` names that
+/// a stylesheet defines, so a stray `animate-*` utility or mixin argument never
+/// produces a false `undefined_keyframes` entry.
+fn prepare_css_token_metrics(
     tokens: &CssTokenSets,
     summary: &mut fallow_output::CssAnalyticsSummary,
-    files: &[fallow_types::discover::DiscoveredFile],
-    config: &ResolvedConfig,
-    ignore_set: &globset::GlobSet,
-) -> CssTokenMetrics {
-    // Credit @keyframes applied via Tailwind markup (`animate-[name_...]` /
-    // `animate-name`) and named in Sass/Less source that the lowering drops
-    // (`@include animate(spin)`, `%pulse { animation-name: pulsate; }`), not
-    // just CSS `animation:` declarations, before the unreferenced diff.
-    // Filtered to actually-defined keyframes so a stray `animate-*` suffix or
-    // a mixin argument never manufactures a false `undefined_keyframes`.
+) -> PreparedTokenMetrics {
     let mut referenced_keyframes = tokens.referenced_keyframes.clone();
     let (preprocessor_names, opaque_reference) = tokens.resolve_keyframe_hints();
     for name in preprocessor_names {
@@ -1204,48 +1237,48 @@ fn finalize_css_token_metrics(
             referenced_keyframes.insert(name);
         }
     }
-    let unresolved_keyframes: rustc_hash::FxHashSet<&str> = tokens
-        .defined_keyframes
-        .iter()
-        .filter(|name| !referenced_keyframes.contains(*name))
-        .map(String::as_str)
-        .collect();
-    if !unresolved_keyframes.is_empty() {
-        referenced_keyframes.extend(collect_markup_keyframe_references_for(
-            files,
-            config,
-            ignore_set,
-            &unresolved_keyframes,
-        ));
+    let unused_font_faces = tokens.unused_font_faces(summary);
+    PreparedTokenMetrics {
+        referenced_keyframes,
+        opaque_reference,
+        unused_font_faces,
     }
+}
+
+/// Credit Tailwind-markup-applied keyframes and source-referenced font faces
+/// gathered during the fused pass, then finalize the whole-project token metrics.
+fn finalize_css_token_metrics(
+    tokens: &CssTokenSets,
+    mut prepared: PreparedTokenMetrics,
+    markup_keyframes: rustc_hash::FxHashSet<String>,
+    referenced_font_families: &rustc_hash::FxHashSet<String>,
+    summary: &mut fallow_output::CssAnalyticsSummary,
+) -> CssTokenMetrics {
+    prepared.referenced_keyframes.extend(markup_keyframes);
     // A Sass/Less animation value that the scan cannot resolve can name any
     // `@keyframes` of a Sass/Less source, so the unreferenced check skips
     // those. A `@keyframes` block in plain CSS stays checked.
-    let unchecked_keyframes: rustc_hash::FxHashSet<String> = if opaque_reference {
+    let unchecked_keyframes: rustc_hash::FxHashSet<String> = if prepared.opaque_reference {
         tokens
             .preprocessor_keyframes
-            .difference(&referenced_keyframes)
+            .difference(&prepared.referenced_keyframes)
             .cloned()
             .collect()
     } else {
         rustc_hash::FxHashSet::default()
     };
 
-    let (unreferenced_keyframes, undefined_keyframes) =
-        tokens.finalize(&referenced_keyframes, &unchecked_keyframes, summary);
+    let (unreferenced_keyframes, undefined_keyframes) = tokens.finalize(
+        &prepared.referenced_keyframes,
+        &unchecked_keyframes,
+        summary,
+    );
     let duplicate_declaration_blocks = tokens.group_duplicate_blocks(summary);
     let unused_at_rules = tokens.group_unused_at_rules(summary);
     let font_size_unit_mix = tokens.font_size_unit_mix(summary);
-    let mut unused_font_faces = tokens.unused_font_faces(summary);
-    // The CSS-only set difference cannot see a font family applied from
-    // JavaScript / canvas (Excalidraw) or referenced from a `.scss`/`.sass`
-    // theme the parser never reads (reveal.js). Drop any candidate whose family
-    // name appears as a substring in ANY non-CSS source file, so only a font
-    // declared and used nowhere at all survives. (Real-world smoke.)
+    let mut unused_font_faces = prepared.unused_font_faces;
     if !unused_font_faces.is_empty() {
-        let referenced =
-            font_families_referenced_in_source(&unused_font_faces, files, config, ignore_set);
-        unused_font_faces.retain(|ff| !referenced.contains(&ff.family));
+        unused_font_faces.retain(|ff| !referenced_font_families.contains(&ff.family));
         summary.unused_font_faces = saturate_len(unused_font_faces.len());
     }
 
@@ -1268,6 +1301,94 @@ fn compute_css_analytics_report(
     compute_css_analytics_report_with_artifacts(files, modules, ctx, None)
 }
 
+fn collect_css_in_js_definers_for_run(
+    files: &[fallow_types::discover::DiscoveredFile],
+    modules: &[fallow_types::extract::ModuleInfo],
+    config: &ResolvedConfig,
+) -> Option<CssInJsDefiners> {
+    let has_css_in_js_definer_source = modules.iter().any(|module| {
+        module.imports.iter().any(|import| {
+            !import.is_type_only
+                && (is_css_in_js_token_lib(&import.source)
+                    || is_theme_provider_source(&import.source))
+        })
+    });
+    has_css_in_js_definer_source.then(|| {
+        let path_by_id: rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path> =
+            files.iter().map(|f| (f.id, f.path.as_path())).collect();
+        collect_css_in_js_definers(modules, &path_by_id, config)
+    })
+}
+
+fn build_report_token_consumers(
+    files: &[fallow_types::discover::DiscoveredFile],
+    modules: &[fallow_types::extract::ModuleInfo],
+    config: &ResolvedConfig,
+    css_in_js_definers: Option<&CssInJsDefiners>,
+    output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    mut consumers: Vec<fallow_output::TokenConsumers>,
+) -> Vec<fallow_output::TokenConsumers> {
+    consumers.extend(build_css_in_js_token_consumers(
+        files,
+        modules,
+        config,
+        css_in_js_definers,
+        output_changed_files,
+    ));
+    consumers.sort_by(|a, b| {
+        a.token
+            .cmp(&b.token)
+            .then_with(|| a.definition_path.cmp(&b.definition_path))
+    });
+    consumers
+}
+
+fn build_theme_usage_plan(
+    tokens: &CssTokenSets,
+    ctx: HealthScanCtx<'_>,
+    uses_tailwind: bool,
+    published: &std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
+) -> Option<ThemeUsageScanPlan> {
+    (ctx.changed_files.is_none()
+        && ctx.ws_roots.is_none()
+        && !tokens.theme_token_definers.is_empty()
+        && uses_tailwind
+        && !project_uses_tailwind_plugin(tokens.any_plugin_directive, &ctx.config.root))
+    .then(|| {
+        let published = published.get_or_init(|| published_css_paths(ctx.config));
+        ThemeUsageScanPlan::new(tokens, ctx.config, published, ctx.output_changed_files)
+    })
+}
+
+fn unresolved_keyframe_names<'a>(
+    tokens: &'a CssTokenSets,
+    referenced_keyframes: &rustc_hash::FxHashSet<String>,
+) -> rustc_hash::FxHashSet<&'a str> {
+    tokens
+        .defined_keyframes
+        .iter()
+        .filter(|name| !referenced_keyframes.contains(*name))
+        .map(String::as_str)
+        .collect()
+}
+
+fn annotated_raw_style_values(
+    tokens: &CssTokenSets,
+    styling_token_candidates: &StylingTokenCandidateCache<'_>,
+) -> Vec<fallow_output::RawStyleValue> {
+    let mut raw_style_values = tokens
+        .reported_raw_style_values
+        .clone()
+        .unwrap_or_else(|| tokens.raw_style_values.clone());
+    if !raw_style_values.is_empty() {
+        annotate_raw_style_value_nearest_tokens(
+            &mut raw_style_values,
+            styling_token_candidates.get(),
+        );
+    }
+    raw_style_values
+}
+
 pub(super) fn compute_css_analytics_report_with_artifacts(
     files: &[fallow_types::discover::DiscoveredFile],
     modules: &[fallow_types::extract::ModuleInfo],
@@ -1282,43 +1403,30 @@ pub(super) fn compute_css_analytics_report_with_artifacts(
         ws_roots,
     } = ctx;
     let css_deep = output_changed_files.is_some();
-
-    // Collect CSS-in-JS token definers ONCE per run (parsing every candidate
-    // definer file from disk). Both the comparable-token candidate pass and the
-    // consumer blast-radius pass borrow this, instead of each recomputing it.
-    let has_css_in_js_definer_source = modules.iter().any(|module| {
-        module.imports.iter().any(|import| {
-            !import.is_type_only
-                && (is_css_in_js_token_lib(&import.source)
-                    || is_theme_provider_source(&import.source))
-        })
-    });
-    let css_in_js_definers = has_css_in_js_definer_source.then(|| {
-        let path_by_id: rustc_hash::FxHashMap<fallow_types::discover::FileId, &std::path::Path> =
-            files.iter().map(|f| (f.id, f.path.as_path())).collect();
-        collect_css_in_js_definers(modules, &path_by_id, config)
-    });
-
+    let css_in_js_definers = collect_css_in_js_definers_for_run(files, modules, config);
+    let uses_tailwind = project_uses_tailwind(&config.root);
+    let published = std::cell::OnceCell::new();
     let scan_css_in_js_sources = modules_use_css_in_js(modules);
-    let walk = css_report_walk(files, ctx, styling_artifacts, scan_css_in_js_sources);
+    let (walk, walked_class_inventory) =
+        css_report_walk(files, ctx, styling_artifacts, scan_css_in_js_sources);
     let walk_ref = walk.as_ref();
     let mut summary = walk_ref.summary.clone();
-    let mut raw_style_values = walk_ref
-        .tokens
-        .reported_raw_style_values
-        .clone()
-        .unwrap_or_else(|| walk_ref.tokens.raw_style_values.clone());
     let styling_token_candidates =
         StylingTokenCandidateCache::new(&walk_ref.tokens, config, css_in_js_definers.as_ref());
-    if !raw_style_values.is_empty() {
-        annotate_raw_style_value_nearest_tokens(
-            &mut raw_style_values,
-            styling_token_candidates.get(),
-        );
-    }
-    let metrics =
-        finalize_css_token_metrics(&walk_ref.tokens, &mut summary, files, config, ignore_set);
-    let candidates = scan_markup_css_candidates(&mut MarkupCssCandidateInput {
+    let raw_style_values = annotated_raw_style_values(&walk_ref.tokens, &styling_token_candidates);
+
+    let prepared_metrics = prepare_css_token_metrics(&walk_ref.tokens, &mut summary);
+    let unresolved_keyframes =
+        unresolved_keyframe_names(&walk_ref.tokens, &prepared_metrics.referenced_keyframes);
+    let font_face_plan = (!prepared_metrics.unused_font_faces.is_empty())
+        .then(|| FontFaceScanPlan::new(&prepared_metrics.unused_font_faces));
+    let theme_plan = build_theme_usage_plan(&walk_ref.tokens, ctx, uses_tailwind, &published);
+
+    let MarkupCssScanOutput {
+        mut candidates,
+        referenced_keyframes: markup_keyframes,
+        theme_utility_located,
+    } = scan_markup_css_candidates(&mut MarkupCssCandidateInput {
         tokens: &walk_ref.tokens,
         files,
         css_in_js_definers: css_in_js_definers.as_ref(),
@@ -1329,20 +1437,41 @@ pub(super) fn compute_css_analytics_report_with_artifacts(
         css_deep,
         ws_roots,
         styling_artifacts,
+        walked_class_inventory: walked_class_inventory.as_ref(),
+        uses_tailwind,
+        published: &published,
+        unresolved_keyframes: &unresolved_keyframes,
+        font_face_plan: font_face_plan.as_ref(),
+        theme_plan: theme_plan.as_ref(),
         token_candidates: &styling_token_candidates,
         summary: &mut summary,
     });
-    let token_consumers = css_report_token_consumers(
-        &TokenConsumersInput {
-            tokens: &walk_ref.tokens,
-            files,
-            config,
-            ignore_set,
-            changed_files,
-            ws_roots,
-        },
+
+    let referenced_fonts = font_face_plan
+        .map(FontFaceScanPlan::finish)
+        .unwrap_or_default();
+    let metrics = finalize_css_token_metrics(
+        &walk_ref.tokens,
+        prepared_metrics,
+        markup_keyframes,
+        &referenced_fonts,
+        &mut summary,
+    );
+    let tailwind_consumers = if let Some(plan) = theme_plan {
+        let (unused_theme_tokens, consumers) =
+            plan.finish(&walk_ref.tokens, &theme_utility_located, &mut summary);
+        candidates.unused_theme_tokens = unused_theme_tokens;
+        consumers
+    } else {
+        Vec::new()
+    };
+    let token_consumers = build_report_token_consumers(
+        files,
         modules,
+        config,
         css_in_js_definers.as_ref(),
+        output_changed_files,
+        tailwind_consumers,
     );
     let scoring_inputs = css_report_scoring_inputs(walk_ref);
     let output = walk.into_output(summary, raw_style_values);
@@ -1365,7 +1494,7 @@ fn css_report_walk<'a>(
     ctx: HealthScanCtx<'_>,
     styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
     scan_css_in_js_sources: bool,
-) -> CssReportWalk<'a> {
+) -> (CssReportWalk<'a>, Option<CssClassInventory>) {
     let HealthScanCtx {
         changed_files,
         output_changed_files,
@@ -1376,9 +1505,13 @@ fn css_report_walk<'a>(
     if let Some(artifacts) = styling_artifacts
         .filter(|_| changed_files.is_none() && output_changed_files.is_none() && ws_roots.is_none())
     {
-        CssReportWalk::Cached(&artifacts.whole_scope_walk)
+        (CssReportWalk::Cached(&artifacts.whole_scope_walk), None)
     } else {
-        CssReportWalk::Fresh(Box::new(walk_css_files(files, ctx, scan_css_in_js_sources)))
+        let collect_inventory =
+            styling_artifacts.is_none() && changed_files.is_none() && ws_roots.is_none();
+        let (accum, inventory) =
+            walk_css_files(files, ctx, scan_css_in_js_sources, collect_inventory);
+        (CssReportWalk::Fresh(Box::new(accum)), inventory)
     }
 }
 
@@ -1443,26 +1576,6 @@ impl<'a> StylingTokenCandidateCache<'a> {
                 .css_in_js_definers
                 .is_none_or(|definers| definers.entries.iter().all(|entry| entry.leaves.is_empty()))
     }
-}
-
-fn css_report_token_consumers(
-    input: &TokenConsumersInput<'_>,
-    modules: &[fallow_types::extract::ModuleInfo],
-    css_in_js_definers: Option<&CssInJsDefiners>,
-) -> Vec<fallow_output::TokenConsumers> {
-    let mut consumers = build_token_consumers(input);
-    consumers.extend(build_css_in_js_token_consumers(
-        input.files,
-        modules,
-        input.config,
-        css_in_js_definers,
-    ));
-    consumers.sort_by(|a, b| {
-        a.token
-            .cmp(&b.token)
-            .then_with(|| a.definition_path.cmp(&b.definition_path))
-    });
-    consumers
 }
 
 /// Assemble the final CSS analytics report from the walk accumulator, finalized

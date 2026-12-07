@@ -421,9 +421,23 @@ fn collect_animate_keyframe_names_matching(
     }
 }
 
-/// Collect `@keyframes` names in `target_keyframes` that appear via Tailwind
-/// markup utilities (`animate-[name_...]` / `animate-name`) or quoted strings
-/// across the project's markup and JS.
+pub(super) fn is_keyframe_markup_extension(extension: Option<&str>) -> bool {
+    matches!(
+        extension,
+        Some("jsx" | "tsx" | "html" | "astro" | "vue" | "svelte" | "js" | "ts" | "mjs" | "cjs")
+    )
+}
+
+pub(super) fn scan_source_keyframe_references(
+    source: &str,
+    target_keyframes: &rustc_hash::FxHashSet<&str>,
+    out: &mut rustc_hash::FxHashSet<String>,
+) {
+    collect_animate_keyframe_names_matching(source, target_keyframes, out);
+    collect_quoted_class_tokens_filtered(source, out, false, Some(target_keyframes));
+}
+
+#[cfg(test)]
 pub(super) fn collect_markup_keyframe_references_for(
     files: &[fallow_types::discover::DiscoveredFile],
     config: &ResolvedConfig,
@@ -438,21 +452,7 @@ pub(super) fn collect_markup_keyframe_references_for(
         .fold(rustc_hash::FxHashSet::default, |mut out, file| {
             let path = &file.path;
             let extension = path.extension().and_then(|ext| ext.to_str());
-            if !matches!(
-                extension,
-                Some(
-                    "jsx"
-                        | "tsx"
-                        | "html"
-                        | "astro"
-                        | "vue"
-                        | "svelte"
-                        | "js"
-                        | "ts"
-                        | "mjs"
-                        | "cjs"
-                )
-            ) {
+            if !is_keyframe_markup_extension(extension) {
                 return out;
             }
             let relative = path.strip_prefix(&config.root).unwrap_or(path);
@@ -460,13 +460,7 @@ pub(super) fn collect_markup_keyframe_references_for(
                 return out;
             }
             if let Ok(source) = std::fs::read_to_string(path) {
-                collect_animate_keyframe_names_matching(&source, target_keyframes, &mut out);
-                collect_quoted_class_tokens_filtered(
-                    &source,
-                    &mut out,
-                    false,
-                    Some(target_keyframes),
-                );
+                scan_source_keyframe_references(&source, target_keyframes, &mut out);
             }
             out
         })
