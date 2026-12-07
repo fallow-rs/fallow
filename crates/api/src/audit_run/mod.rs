@@ -160,13 +160,17 @@ pub trait AuditBackend: Sync {
     type Analyses: AuditAnalyses + Send;
     /// A checkout of the base commit. The base pass keeps it until the base
     /// analyses complete.
-    type Checkout: BaseCheckout;
+    type Checkout: BaseCheckout + Send;
     /// Key of a cached base snapshot.
-    type CacheKey: Sync;
+    type CacheKey: Send + Sync;
     /// The error of the surface.
     type Error: Send;
 
-    /// Called once when the run has changed files, before any base work.
+    /// Called when the run needs a real base snapshot for best-effort
+    /// housekeeping (such as reclaiming stale base caches). Skipped under
+    /// `--gate all` and when the head run stands in for the base. May run
+    /// concurrently with head or base analyses, after `create_base_checkout`
+    /// on an uncached base pass.
     fn prepare(&self) {}
 
     /// Run the head analyses, scoped to `changed_files`.
@@ -389,6 +393,127 @@ fn needs_real_base(input: &AuditRunInput<'_>) -> bool {
         )
 }
 
+enum ResolvedBasePass<B: AuditBackend> {
+    AllGate {
+        renames: Vec<RenamedFile>,
+    },
+    ReusedHead,
+    Cached {
+        renames: Vec<RenamedFile>,
+        focus: FxHashSet<PathBuf>,
+        snapshot: AuditKeySnapshot,
+    },
+    Fresh {
+        renames: Vec<RenamedFile>,
+        focus: FxHashSet<PathBuf>,
+        cache_key: Option<B::CacheKey>,
+        snapshot: AuditKeySnapshot,
+        checkout: Option<B::Checkout>,
+    },
+}
+
+fn resolve_and_run_base<B: AuditBackend>(
+    backend: &B,
+    input: &AuditRunInput<'_>,
+) -> Result<ResolvedBasePass<B>, B::Error> {
+    if !matches!(input.gate, AuditGate::NewOnly) {
+        return Ok(ResolvedBasePass::AllGate {
+            renames: renamed_files(input.root, input.base_ref),
+        });
+    }
+    let (needs_base, renames) = rayon::join(
+        || needs_real_base(input),
+        || renamed_files(input.root, input.base_ref),
+    );
+    if !needs_base {
+        return Ok(ResolvedBasePass::ReusedHead);
+    }
+    let focus = base_focus_files(&input.changed_files, &renames);
+    let cache_key = backend.base_cache_key(input.base_ref, &focus)?;
+    if let Some(snapshot) = cache_key
+        .as_ref()
+        .and_then(|key| backend.load_cached_base(key))
+    {
+        backend.prepare();
+        return Ok(ResolvedBasePass::Cached {
+            renames,
+            focus,
+            snapshot,
+        });
+    }
+    let base_sha = cache_key
+        .as_ref()
+        .and_then(|key| backend.cached_base_sha(key));
+    let (snapshot, checkout) =
+        base_snapshot_with_checkout(backend, input.root, input.base_ref, &focus, base_sha, true)?;
+    Ok(ResolvedBasePass::Fresh {
+        renames,
+        focus,
+        cache_key,
+        snapshot,
+        checkout,
+    })
+}
+
+fn build_audit_base<B: AuditBackend>(
+    backend: &B,
+    root: &Path,
+    inherited_base_refs: &[String],
+    analyses: &B::Analyses,
+    resolved_base: ResolvedBasePass<B>,
+) -> (Vec<RenamedFile>, AuditBase, Option<B::Checkout>) {
+    match resolved_base {
+        ResolvedBasePass::AllGate { renames } => (renames, AuditBase::default(), None),
+        ResolvedBasePass::ReusedHead => (
+            Vec::new(),
+            AuditBase {
+                snapshot: Some(AuditKeySnapshot::from_view(&analyses.view())),
+                skipped: true,
+                inherited: Vec::new(),
+            },
+            None,
+        ),
+        ResolvedBasePass::Cached {
+            renames,
+            focus,
+            snapshot,
+        } => (
+            renames,
+            AuditBase {
+                snapshot: Some(snapshot),
+                skipped: false,
+                inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
+            },
+            None,
+        ),
+        ResolvedBasePass::Fresh {
+            renames,
+            focus,
+            cache_key,
+            snapshot,
+            mut checkout,
+        } => {
+            if let Some(key) = cache_key.as_ref() {
+                backend.save_cached_base(key, &snapshot);
+            }
+            // Drop the primary checkout before running inherited base passes so
+            // they never contend on the same per-repository reusable worktree lock.
+            if !inherited_base_refs.is_empty() {
+                drop(checkout.take());
+            }
+            (
+                renames,
+                AuditBase {
+                    snapshot: Some(snapshot),
+                    skipped: false,
+                    inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
+                },
+                checkout,
+            )
+        }
+    }
+}
+
 /// Run one audit. Returns `None` when the run has no changed files.
 ///
 /// # Errors
@@ -402,8 +527,10 @@ pub fn run<B: AuditBackend>(
     if input.changed_files.is_empty() {
         return Ok(None);
     }
-    backend.prepare();
-    let needs_real_base = needs_real_base(&input);
+    let (head_res, base_res) = rayon::join(
+        || backend.run_head(&input.changed_files),
+        || resolve_and_run_base(backend, &input),
+    );
     let AuditRunInput {
         root,
         gate,
@@ -415,87 +542,44 @@ pub fn run<B: AuditBackend>(
         inherited_base_refs,
         compare_line_counts: _,
     } = input;
-    // The diff-risk pass also needs the renames under `--gate all`, so a moved
-    // test file does not read as removed tests.
-    let renames = if needs_real_base || !matches!(gate, AuditGate::NewOnly) {
-        renamed_files(root, base_ref)
-    } else {
-        Vec::new()
-    };
-    let focus = base_focus_files(&changed_files, &renames);
-    let cache_key = if needs_real_base {
-        backend.base_cache_key(base_ref, &focus)?
-    } else {
-        None
-    };
-    let cached = cache_key
-        .as_ref()
-        .and_then(|key| backend.load_cached_base(key));
 
-    let (head, fresh_base) = if needs_real_base && cached.is_none() {
-        let base_sha = cache_key
-            .as_ref()
-            .and_then(|key| backend.cached_base_sha(key));
-        let (head, base) = rayon::join(
-            || backend.run_head(&changed_files),
-            || base_snapshot(backend, root, base_ref, &focus, base_sha),
-        );
-        (head, Some(base))
-    } else {
-        (backend.run_head(&changed_files), None)
-    };
-    let mut analyses = head?;
+    let mut analyses = head_res?;
+    // Scope head dependency findings before `ReusedHead` takes its snapshot so
+    // the reused base snapshot matches the scoped head keys.
     scope_dependency_findings_of(&mut analyses, &changed_files);
+    let resolved_base = base_res?;
+    let (renames, base, deferred_checkout) =
+        build_audit_base(backend, root, inherited_base_refs, &analyses, resolved_base);
 
-    let base = if !matches!(gate, AuditGate::NewOnly) {
-        AuditBase::default()
-    } else if let Some(snapshot) = cached {
-        AuditBase {
-            snapshot: Some(snapshot),
-            skipped: false,
-            inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
-        }
-    } else if let Some(fresh) = fresh_base {
-        let snapshot = fresh?;
-        if let Some(key) = cache_key.as_ref() {
-            backend.save_cached_base(key, &snapshot);
-        }
-        AuditBase {
-            snapshot: Some(snapshot),
-            skipped: false,
-            inherited: inherited_snapshots(backend, root, inherited_base_refs, &focus),
-        }
-    } else {
-        AuditBase {
-            snapshot: Some(AuditKeySnapshot::from_view(&analyses.view())),
-            skipped: true,
-            inherited: Vec::new(),
-        }
-    };
-
-    let mut outcome = attribute(
-        &mut analyses,
-        AuditAttributionInput {
-            root,
-            gate,
-            worsened,
-            fail_on_warnings,
-            base_ref,
-            base,
-            renames: &renames,
-            changed_files: &changed_files,
-            shared_diff: backend.shared_diff(),
+    let ((), outcome) = rayon::join(
+        || drop(deferred_checkout),
+        || {
+            let mut outcome = attribute(
+                &mut analyses,
+                AuditAttributionInput {
+                    root,
+                    gate,
+                    worsened,
+                    fail_on_warnings,
+                    base_ref,
+                    base,
+                    renames: &renames,
+                    changed_files: &changed_files,
+                    shared_diff: backend.shared_diff(),
+                },
+            );
+            let diff_risk = diff_risk_of(
+                &analyses,
+                &outcome,
+                root,
+                base_ref,
+                &changed_files,
+                &renames,
+            );
+            outcome.apply_diff_risk(diff_risk);
+            outcome
         },
     );
-    let diff_risk = diff_risk_of(
-        &analyses,
-        &outcome,
-        root,
-        base_ref,
-        &changed_files,
-        &renames,
-    );
-    outcome.apply_diff_risk(diff_risk);
     Ok(Some(AuditRun {
         analyses,
         changed_files,
@@ -758,6 +842,20 @@ fn base_snapshot<B: AuditBackend>(
     focus: &FxHashSet<PathBuf>,
     base_sha: Option<&str>,
 ) -> Result<AuditKeySnapshot, B::Error> {
+    let (snapshot, checkout) =
+        base_snapshot_with_checkout(backend, root, base_ref, focus, base_sha, false)?;
+    drop(checkout);
+    Ok(snapshot)
+}
+
+fn base_snapshot_with_checkout<B: AuditBackend>(
+    backend: &B,
+    root: &Path,
+    base_ref: &str,
+    focus: &FxHashSet<PathBuf>,
+    base_sha: Option<&str>,
+    run_prepare: bool,
+) -> Result<(AuditKeySnapshot, Option<B::Checkout>), B::Error> {
     let checkout = backend.create_base_checkout(base_ref, base_sha)?;
     let base_root = match resolve_base_analysis_root(root, checkout.path()) {
         // The canonical spelling: an analysis session canonicalizes its root,
@@ -769,16 +867,29 @@ fn base_snapshot<B: AuditBackend>(
         // A root that the base commit does not contain (a package added on
         // the branch) has an empty base snapshot, so every finding under it
         // is introduced.
-        BaseAnalysisRoot::NewInHead(_) => return Ok(AuditKeySnapshot::default()),
+        BaseAnalysisRoot::NewInHead(_) => {
+            if run_prepare {
+                backend.prepare();
+            }
+            return Ok((AuditKeySnapshot::default(), Some(checkout)));
+        }
     };
     let base_focus = remap_focus_files(focus, root, &base_root);
-    let mut base = backend.run_base(&base_root, base_focus.as_ref())?;
+    let base_res = if run_prepare {
+        let ((), base_res) = rayon::join(
+            || backend.prepare(),
+            || backend.run_base(&base_root, base_focus.as_ref()),
+        );
+        base_res
+    } else {
+        backend.run_base(&base_root, base_focus.as_ref())
+    };
+    let mut base = base_res?;
     if let Some(focus) = base_focus.as_ref() {
         scope_dependency_findings_of(&mut base, focus);
     }
     let snapshot = AuditKeySnapshot::from_view(&base.view());
-    drop(checkout);
-    Ok(snapshot)
+    Ok((snapshot, Some(checkout)))
 }
 
 /// Apply [`scope_unchanged_unused_code`] to the dead-code findings of the

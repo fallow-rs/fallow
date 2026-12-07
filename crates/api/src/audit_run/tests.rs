@@ -1047,3 +1047,212 @@ fn a_reused_head_run_keeps_the_head_keys_as_the_base_snapshot() {
         typed.dead_code
     );
 }
+
+#[test]
+fn reused_head_scopes_dependency_findings_before_taking_base_snapshot() {
+    let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+    let repo = dunce::canonicalize(seeded_repo(tmp.path())).expect("canonical repo root");
+    let util = "export const unusedValue = 1;\n";
+    fs::create_dir_all(repo.join("src")).expect("src dir should be created");
+    fs::write(repo.join("src/util.ts"), util).expect("write util");
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "util"],
+    );
+    fs::write(repo.join("src/util.ts"), format!("{util}\n\n")).expect("edit util");
+    let changed: FxHashSet<PathBuf> = std::iter::once(repo.join("src/util.ts")).collect();
+
+    struct DepBackend {
+        root: PathBuf,
+    }
+    impl AuditBackend for DepBackend {
+        type Analyses = StubAnalyses;
+        type Checkout = StubCheckout;
+        type CacheKey = ();
+        type Error = ();
+
+        fn run_head(&self, _changed_files: &FxHashSet<PathBuf>) -> Result<StubAnalyses, ()> {
+            let mut analyses = StubAnalyses::new(&self.root);
+            analyses.results.unused_dependencies.push(unused_dependency(
+                "stale-pkg",
+                &self.root.join("package.json"),
+            ));
+            Ok(analyses)
+        }
+
+        fn create_base_checkout(&self, _: &str, _: Option<&str>) -> Result<StubCheckout, ()> {
+            unreachable!("reused head must not create a base checkout")
+        }
+
+        fn run_base(&self, _: &Path, _: Option<&FxHashSet<PathBuf>>) -> Result<StubAnalyses, ()> {
+            unreachable!("reused head must not run base analyses")
+        }
+    }
+
+    let result = run(
+        &DepBackend { root: repo.clone() },
+        AuditRunInput {
+            root: &repo,
+            gate: AuditGate::NewOnly,
+            worsened: fallow_config::AuditWorsened::Warn,
+            fail_on_warnings: false,
+            base_ref: "HEAD",
+            cache_dir: None,
+            changed_files: changed,
+            inherited_base_refs: &[],
+            compare_line_counts: false,
+        },
+    )
+    .expect("stub backend succeeds")
+    .expect("changed files present");
+
+    assert!(result.outcome.base_snapshot_skipped);
+    let head_keys = AuditKeySnapshot::from_view(&result.analyses.view()).dead_code;
+    let base_keys = result
+        .outcome
+        .base_snapshot
+        .as_ref()
+        .expect("reused base snapshot")
+        .dead_code
+        .clone();
+    assert_eq!(base_keys, head_keys);
+    assert!(
+        !base_keys.iter().any(|k| k.contains("stale-pkg")),
+        "unchanged package.json dependency must be scoped out before snapshot: {base_keys:?}"
+    );
+}
+
+struct TrackedCheckout {
+    path: PathBuf,
+    active: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl BaseCheckout for TrackedCheckout {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TrackedCheckout {
+    fn drop(&mut self) {
+        self.active
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+struct TrackingBackend {
+    root: PathBuf,
+    prepare_calls: std::sync::atomic::AtomicUsize,
+    active_checkouts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    max_concurrent_checkouts: std::sync::atomic::AtomicUsize,
+}
+
+impl TrackingBackend {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            prepare_calls: std::sync::atomic::AtomicUsize::new(0),
+            active_checkouts: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            max_concurrent_checkouts: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl AuditBackend for TrackingBackend {
+    type Analyses = StubAnalyses;
+    type Checkout = TrackedCheckout;
+    type CacheKey = ();
+    type Error = ();
+
+    fn prepare(&self) {
+        self.prepare_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn run_head(&self, _changed_files: &FxHashSet<PathBuf>) -> Result<StubAnalyses, ()> {
+        Ok(StubAnalyses::new(&self.root))
+    }
+
+    fn create_base_checkout(&self, _: &str, _: Option<&str>) -> Result<TrackedCheckout, ()> {
+        let now = self
+            .active_checkouts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.max_concurrent_checkouts
+            .fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+        Ok(TrackedCheckout {
+            path: self.root.clone(),
+            active: std::sync::Arc::clone(&self.active_checkouts),
+        })
+    }
+
+    fn run_base(&self, _: &Path, _: Option<&FxHashSet<PathBuf>>) -> Result<StubAnalyses, ()> {
+        Ok(StubAnalyses::new(&self.root))
+    }
+}
+
+#[test]
+fn gate_all_skips_prepare_and_inherited_base_waits_for_primary_checkout_drop() {
+    use std::sync::atomic::Ordering;
+
+    let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+    let repo = dunce::canonicalize(seeded_repo(tmp.path())).expect("canonical repo root");
+    fs::create_dir_all(repo.join("src")).expect("src dir should be created");
+    fs::write(repo.join("src/util.ts"), "export const a = 1;\n").expect("write util");
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "util"],
+    );
+    fs::write(repo.join("src/util.ts"), "export const a = 2;\n").expect("edit util");
+    let changed: FxHashSet<PathBuf> = std::iter::once(repo.join("src/util.ts")).collect();
+
+    let all_backend = TrackingBackend::new(repo.clone());
+    run(
+        &all_backend,
+        AuditRunInput {
+            root: &repo,
+            gate: AuditGate::All,
+            worsened: fallow_config::AuditWorsened::Warn,
+            fail_on_warnings: false,
+            base_ref: "HEAD",
+            cache_dir: None,
+            changed_files: changed.clone(),
+            inherited_base_refs: &[],
+            compare_line_counts: false,
+        },
+    )
+    .expect("gate all succeeds");
+    assert_eq!(all_backend.prepare_calls.load(Ordering::SeqCst), 0);
+
+    let inherited_backend = TrackingBackend::new(repo.clone());
+    let inherited = ["HEAD".to_owned()];
+    run(
+        &inherited_backend,
+        AuditRunInput {
+            root: &repo,
+            gate: AuditGate::NewOnly,
+            worsened: fallow_config::AuditWorsened::Warn,
+            fail_on_warnings: false,
+            base_ref: "HEAD",
+            cache_dir: None,
+            changed_files: changed,
+            inherited_base_refs: &inherited,
+            compare_line_counts: false,
+        },
+    )
+    .expect("inherited base run succeeds");
+    assert_eq!(
+        inherited_backend
+            .max_concurrent_checkouts
+            .load(Ordering::SeqCst),
+        1,
+        "primary checkout must drop before inherited base checkout starts"
+    );
+    assert_eq!(
+        inherited_backend.active_checkouts.load(Ordering::SeqCst),
+        0,
+        "all checkouts must be dropped before run returns"
+    );
+}

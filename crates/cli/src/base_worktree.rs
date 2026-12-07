@@ -31,7 +31,7 @@ pub use scan::SweepScope;
 #[cfg(test)]
 pub use scan::full_sweep_marker_path;
 use scan::{
-    SameRepoScopeMatcher, claim_full_sweep, scan_all_reusable_cache_paths,
+    SameRepoScopeMatcher, claim_full_sweep, remove_dir_all_parallel, scan_all_reusable_cache_paths,
     scan_cache_paths_with_hex_suffix,
 };
 
@@ -1957,7 +1957,7 @@ impl Drop for BaseWorktree {
         // The non-reusable worktree was deregistered right after creation, so
         // cleanup is a plain directory removal: no `git` subprocess runs, and
         // a SIGKILL before this Drop can never leave an admin entry behind.
-        let _ = std::fs::remove_dir_all(&self.path);
+        remove_dir_all_parallel(&self.path);
     }
 }
 

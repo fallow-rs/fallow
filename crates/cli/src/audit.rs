@@ -13,7 +13,7 @@ pub use fallow_api::{AuditAttribution, AuditSummary, AuditVerdict};
 use crate::base_worktree::git_rev_parse;
 use crate::base_worktree::{BaseWorktree, git_toplevel, sweep_reusable_caches_for_audit};
 use crate::check::CheckResult;
-use crate::dupes::{DupesMode, DupesOptions, DupesOverrides, DupesResult};
+use crate::dupes::DupesResult;
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
 use crate::health::{HealthOptions, HealthResult};
@@ -346,7 +346,7 @@ mod base_run;
 use base_run::BaseRunInputs;
 #[path = "audit_dead_code.rs"]
 mod dead_code;
-use dead_code::{CheckPass, run_audit_check};
+use dead_code::{CheckPass, run_audit_check_and_dupes};
 #[path = "audit_runs.rs"]
 mod runs;
 
@@ -603,13 +603,9 @@ fn run_audit_base_analyses(
         changed_files: focus,
         retain_modules_for_health: share_dead_code_parse_with_health || opts.brief,
         snapshot: fallow_config::AnalysisSnapshot::Base,
+        handover: crate::check::RunHandover::default(),
     };
-    let (check_res, dupes_res) = rayon::join(
-        || run_audit_check(&base_opts, type_aware, pass),
-        || run_audit_dupes(&base_opts, &run, None, focus, None),
-    );
-    let mut check = check_res?;
-    let dupes = dupes_res?;
+    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass, true)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
     if opts.brief
@@ -732,11 +728,9 @@ pub struct AuditReviewBenchmarkResult {
 }
 
 /// Run the three HEAD-side analyses with intra-pipeline sharing intact:
-/// check first (so its parsed modules are available), then dupes (which can
-/// reuse check's discovered file list when production settings match), then
-/// health (which can reuse check's parsed modules when production settings
-/// match). The audit runs it inside `rayon::join` alongside
-/// [`run_audit_base_analyses`], which operates on an isolated worktree.
+/// dead-code parses first and hands Oxc parse tokens to duplication beside the
+/// module graph, and hands parsed modules to health when production modes match.
+/// The audit runs this inside `rayon::join` alongside [`run_audit_base_analyses`].
 fn run_audit_head_analyses(
     opts: &AuditOptions<'_>,
     run: &ResolvedRun,
@@ -744,26 +738,17 @@ fn run_audit_head_analyses(
     changed_since: Option<&str>,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Result<HeadAnalyses, ExitCode> {
-    let modes = run.production_modes();
     let share_dead_code_parse_with_health =
-        opts.analyses.health && modes.dead_code_matches_health();
-    let share_dead_code_files_with_dupes = opts.analyses.dupes && modes.all_match();
+        opts.analyses.health && run.production_modes().dead_code_matches_health();
     let pass = CheckPass {
         run,
         changed_since,
         changed_files: Some(changed_files),
         retain_modules_for_health: share_dead_code_parse_with_health,
         snapshot: fallow_config::AnalysisSnapshot::Current,
+        handover: crate::check::RunHandover::default(),
     };
-    let mut check = run_audit_check(opts, type_aware, pass)?;
-    let dupes_files = if share_dead_code_files_with_dupes {
-        check
-            .as_ref()
-            .and_then(|r| r.shared_parse.as_ref().map(|sp| sp.files.clone()))
-    } else {
-        None
-    };
-    let dupes = run_audit_dupes(opts, run, changed_since, Some(changed_files), dupes_files)?;
+    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass, false)?;
     let mut brief_diff_evidence = None;
     // Compute the impact closure AND the exports-aware public-export key
     // set for the review brief BEFORE health consumes the shared parse (which
@@ -1197,6 +1182,14 @@ fn execute_audit_for_host(
     }
     let changed_files_count = changed_files.len();
 
+    if changed_files.is_empty() {
+        return Ok(empty_audit_result(
+            base_ref,
+            base_description,
+            opts,
+            start.elapsed(),
+        ));
+    }
     let staged = (host_root != opts.root)
         .then(|| runs::staged_run(head, opts.root, opts))
         .transpose()?;
@@ -1209,21 +1202,29 @@ fn execute_audit_for_host(
         workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
-    let run = fallow_api::audit_run::run(
-        &backend,
-        AuditRunInput {
-            root: opts.root,
-            gate: opts.gate,
-            worsened: opts.worsened,
-            fail_on_warnings: opts.fail_on_warnings.is_on(),
-            base_ref: &base_ref,
-            cache_dir: Some(opts.cache_dir),
-            changed_files,
-            inherited_base_refs: &inherited_refs,
-            compare_line_counts: opts.file_lines_check,
-        },
-    )?;
-    let Some(run) = run else {
+    let (run, (base_sha, head_sha)) = std::thread::scope(|scope| {
+        let base_sha_handle =
+            scope.spawn(|| crate::base_worktree::git_short_merge_base(opts.root, &base_ref));
+        let head_sha_handle = scope.spawn(|| short_head_sha(opts.root));
+        let run = fallow_api::audit_run::run(
+            &backend,
+            AuditRunInput {
+                root: opts.root,
+                gate: opts.gate,
+                worsened: opts.worsened,
+                fail_on_warnings: opts.fail_on_warnings.is_on(),
+                base_ref: &base_ref,
+                cache_dir: Some(opts.cache_dir),
+                changed_files,
+                inherited_base_refs: &inherited_refs,
+                compare_line_counts: opts.file_lines_check,
+            },
+        );
+        let base_sha = base_sha_handle.join().unwrap_or(None);
+        let head_sha = head_sha_handle.join().unwrap_or(None);
+        (run, (base_sha, head_sha))
+    });
+    let Some(run) = run? else {
         return Ok(empty_audit_result(
             base_ref,
             base_description,
@@ -1237,7 +1238,7 @@ fn execute_audit_for_host(
             changed_files_count,
             base_ref,
             base_description,
-            head_sha: AuditHeadSha::Production,
+            shas: AuditShas { base_sha, head_sha },
             start,
         },
         run,
@@ -1251,13 +1252,13 @@ struct AuditFinishInput<'a> {
     changed_files_count: usize,
     base_ref: String,
     base_description: Option<String>,
-    head_sha: AuditHeadSha,
+    shas: AuditShas,
     start: Instant,
 }
 
-enum AuditHeadSha {
-    Production,
-    Preloaded(Option<String>),
+struct AuditShas {
+    base_sha: Option<String>,
+    head_sha: Option<String>,
 }
 
 /// Build the final `AuditResult` from a completed audit run: report a degraded
@@ -1290,13 +1291,7 @@ fn finish_audit_result(
     crate::telemetry::note_final_result_count(
         summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups,
     );
-    let (base_sha, head_sha) = match input.head_sha {
-        AuditHeadSha::Production => (
-            crate::base_worktree::git_short_merge_base(opts.root, &input.base_ref),
-            short_head_sha(opts.root),
-        ),
-        AuditHeadSha::Preloaded(head_sha) => (None, head_sha),
-    };
+    let AuditShas { base_sha, head_sha } = input.shas;
     let HeadAnalyses {
         check,
         dupes,
@@ -1646,7 +1641,10 @@ fn benchmark_audit_review_brief_started_at(
             changed_files_count,
             base_ref: "benchmark-base".to_owned(),
             base_description: None,
-            head_sha: AuditHeadSha::Preloaded(Some("benchmark-head".to_owned())),
+            shas: AuditShas {
+                base_sha: None,
+                head_sha: Some("benchmark-head".to_owned()),
+            },
             start,
         },
         run,
@@ -2209,92 +2207,6 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         graph_snapshot_hash: parts.graph_snapshot_hash,
         change_anchors: parts.change_anchors,
         diff_index: parts.diff_index,
-    }
-}
-
-/// Run duplication analysis for the audit pipeline.
-///
-/// Reads the duplication settings of the duplication analysis of `run`, so
-/// that user options like `ignoreImports`, `crossLanguage`, and `skipLocal`
-/// are respected (same as combined mode).
-fn run_audit_dupes<'a>(
-    opts: &'a AuditOptions<'a>,
-    run: &'a ResolvedRun,
-    changed_since: Option<&'a str>,
-    changed_files: Option<&'a FxHashSet<PathBuf>>,
-    pre_discovered: Option<Vec<fallow_types::discover::DiscoveredFile>>,
-) -> Result<Option<DupesResult>, ExitCode> {
-    let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Duplication, opts.analyses.dupes)
-    else {
-        return Ok(None);
-    };
-    let dupes_opts = build_audit_dupes_options(opts, changed_since, changed_files, runnable);
-    let dupes_run = if let Some(files) = pre_discovered {
-        crate::dupes::execute_dupes_with_files(&dupes_opts, files)
-    } else {
-        crate::dupes::execute_dupes(&dupes_opts)
-    };
-    match dupes_run {
-        Ok(r) => Ok(Some(r)),
-        Err(code) => Err(code),
-    }
-}
-
-/// Build the `DupesOptions` for an audit run from project config + audit options.
-fn build_audit_dupes_options<'a>(
-    opts: &'a AuditOptions<'a>,
-    changed_since: Option<&'a str>,
-    changed_files: Option<&'a FxHashSet<PathBuf>>,
-    runnable: fallow_engine::resolved_run::Runnable<'a>,
-) -> DupesOptions<'a> {
-    let dupes_cfg = &runnable.config().duplicates;
-    DupesOptions {
-        root: opts.root,
-        output: opts.output,
-        json_style: opts.json_style,
-        no_cache: opts.no_cache,
-        quiet: opts.quiet,
-        overrides: DupesOverrides {
-            mode: Some(DupesMode::from(dupes_cfg.mode)),
-            near: dupes_cfg.near,
-            min_tokens: Some(dupes_cfg.min_tokens),
-            min_lines: Some(dupes_cfg.min_lines),
-            min_occurrences: Some(dupes_cfg.min_occurrences),
-            threshold: Some(dupes_cfg.threshold),
-            skip_local: dupes_cfg.skip_local,
-            ignore_symlinks: Some(dupes_cfg.ignore_symlinks),
-            cross_language: dupes_cfg.cross_language,
-            ignore_imports: Some(dupes_cfg.ignore_imports),
-        },
-        top: None,
-        baseline_path: opts.dupes_baseline,
-        baseline_flag: "--dupes-baseline",
-        save_baseline_path: None,
-        // See the dead-code sub-pass: audit answers the flag once itself.
-        fail_on_stale_baseline: false,
-        // Audit ignores `--fail-on-issues`; its own verdict gates clone groups.
-        fail_on_issues: false,
-        run: runnable,
-        trace: None,
-        changed_since,
-        diff_index: None,
-        use_shared_diff_index: true,
-        changed_files,
-        // Audit compares head and base against its own changed files.
-        change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Caller,
-        no_package_baselines: false,
-        workspace: opts.workspace,
-        changed_workspaces: opts.changed_workspaces,
-        explain: opts.explain,
-        explain_skipped: opts.explain_skipped,
-        summary: false,
-        group_by: opts.group_by,
-        performance: false,
-        include_fragments: true,
-        retain_unfiltered_report: false,
-        // Scope travels with the changed set (already intersected at the
-        // audit prelude); the sub-passes stay unscoped.
-        scope: None,
     }
 }
 
