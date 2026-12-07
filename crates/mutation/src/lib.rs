@@ -425,12 +425,6 @@ fn instrument_text(
     let probed = input
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
-    let mut insertions = header_insertions(&parsed.program, source, input.prelude, record);
-    if let Some((_, key)) = probed
-        && input.prelude
-    {
-        add_probe_prelude(&mut insertions, key);
-    }
     let line_starts = line_starts(source);
 
     let mut mutants = Vec::new();
@@ -477,6 +471,13 @@ fn instrument_text(
         });
     }
     mutants.sort_by_key(|mutant| mutant.span);
+    let insertions = text_header(
+        &parsed.program,
+        input,
+        probed.as_ref(),
+        record,
+        emit_sites.is_empty(),
+    );
     let top_level = if record {
         let mutant_spans: Vec<(u32, u32)> = mutants.iter().map(|mutant| mutant.span).collect();
         let site_spans: Vec<(u32, u32)> = emit_sites.iter().map(|site| site.span).collect();
@@ -531,34 +532,19 @@ fn parse_input<'a>(
         let messages = parsed.diagnostics.iter().map(ToString::to_string).collect();
         return Err(MutationError::Parse { messages });
     }
-    if let Some(name) = reserved_binding(&parsed.program, input.probe.is_some()) {
+    if let Some(name) = reserved_binding(&parsed.program, input.probe) {
         return Err(MutationError::ReservedName { name });
     }
     Ok(parsed)
 }
 
-/// Adds the probe prelude function and the module probe to the end of the
-/// prelude insertion, before its line break, so the first source line keeps
-/// its columns.
-fn add_probe_prelude(insertions: &mut [emit::Insertion], key: &str) {
-    let Some(last) = insertions.last_mut() else {
-        return;
-    };
-    let at = last
-        .text
-        .strip_suffix('\n')
-        .map_or(last.text.len(), str::len);
-    let probe_prelude = format!("{}{}", reach::PROBE_PRELUDE, reach::module_statement(key));
-    last.text.insert_str(at, &probe_prelude);
-}
-
 /// The first binding in `program` with the name of a prelude function.
-fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probes: bool) -> Option<String> {
+fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) -> Option<String> {
     use oxc_ast_visit::Visit;
 
     struct Finder {
         found: Option<String>,
-        probes: bool,
+        probe_names: [String; 2],
     }
     impl<'a> Visit<'a> for Finder {
         fn visit_binding_identifier(&mut self, it: &oxc_ast::ast::BindingIdentifier<'a>) {
@@ -567,16 +553,19 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probes: bool) -> Option
                 && (name == ACTIVE_FUNCTION
                     || name == HIT_FUNCTION
                     || name == RECORD_FUNCTION
-                    || (self.probes && name == PROBE_FUNCTION))
+                    || self.probe_names.iter().any(|probe| probe == name))
             {
                 self.found = Some(name.to_owned());
             }
         }
     }
 
+    let probe_names = probe.map_or_else(Default::default, |key| {
+        [PROBE_FUNCTION.to_owned(), reach::probe_slots(key)]
+    });
     let mut finder = Finder {
         found: None,
-        probes,
+        probe_names,
     };
     finder.visit_program(program);
     finder.found
@@ -615,13 +604,14 @@ const TS_NOCHECK: &str = "// @ts-nocheck";
 fn header_insertions(
     program: &oxc_ast::ast::Program<'_>,
     source: &str,
-    prelude: bool,
-    record: bool,
+    header: Header,
+    probe_prelude: &str,
 ) -> Vec<emit::Insertion> {
-    let prelude_text = if record {
-        format!("{PRELUDE}{RECORD_PRELUDE}")
-    } else {
-        PRELUDE.to_owned()
+    let prelude_text = match header {
+        Header::Comment => String::new(),
+        Header::ProbesOnly => probe_prelude.to_owned(),
+        Header::Prelude { record: true } => format!("{PRELUDE}{RECORD_PRELUDE}{probe_prelude}"),
+        Header::Prelude { record: false } => format!("{PRELUDE}{probe_prelude}"),
     };
     let offset = leading_end(program, source);
     let line_break_follows = source
@@ -634,7 +624,7 @@ fn header_insertions(
     } else {
         format!("\n{TS_NOCHECK}\n")
     };
-    if !prelude {
+    if matches!(header, Header::Comment) {
         return vec![emit::Insertion {
             offset,
             text: nocheck,
@@ -663,6 +653,44 @@ fn header_insertions(
             text: format!("{separator}{prelude_text}"),
         },
     ]
+}
+
+/// The header insertions of `input`: the comment, the prelude with the
+/// record wrap when `record` is true, and the probe prelude of `probed`.
+///
+/// A probed text with no mutant site (`no_sites`) and no wrap calls no
+/// mutant prelude function. Each worker compiles each probed copy that it
+/// loads, so the copy leaves them out.
+fn text_header(
+    program: &oxc_ast::ast::Program<'_>,
+    input: &TextInput<'_>,
+    probed: Option<&((Vec<reach::Probe>, Outline), &str)>,
+    record: bool,
+    no_sites: bool,
+) -> Vec<emit::Insertion> {
+    let header = match (input.prelude, probed.is_some() && no_sites && !record) {
+        (false, _) => Header::Comment,
+        (true, true) => Header::ProbesOnly,
+        (true, false) => Header::Prelude { record },
+    };
+    // The probe prelude follows the other prelude functions on the prelude
+    // line, so the first source line keeps its columns.
+    let probe_prelude = probed.map_or_else(String::new, |((_, outline), key)| {
+        reach::probe_prelude(key, outline.bodies.len())
+    });
+    header_insertions(program, input.source, header, &probe_prelude)
+}
+
+/// The header of an instrumented text.
+#[derive(Debug, Clone, Copy)]
+enum Header {
+    /// Only the `// @ts-nocheck` comment.
+    Comment,
+    /// The comment and the probe prelude, with no mutant prelude functions.
+    ProbesOnly,
+    /// The comment and the prelude functions, with the record wrap when
+    /// `record` is true.
+    Prelude { record: bool },
 }
 
 /// The end of the hashbang and of the comments before the first token.

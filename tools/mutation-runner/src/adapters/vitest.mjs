@@ -230,6 +230,13 @@ const servedEntry = (overlay, id) => {
  * run would miss the loaded path of the file, and a cache entry of an
  * earlier run directory would replace the copy. A Vitest version without the
  * cache key hook stops the init, so that no run serves a cached copy.
+ *
+ * A file of `probeOnly` is the exception: its copy has only the entry probes
+ * of a reach selection, and the API reads no loaded path of it. Its cache
+ * key holds a hash of the copy, so an entry never stands for another copy.
+ * A run with reach selection serves a copy of each file that a test file
+ * reaches. Without the cache, each worker gets each of those copies
+ * transformed again and sent over IPC.
  */
 /**
  * The capabilities of the adapter in `ready`. A test run of the project
@@ -249,8 +256,20 @@ const vitestCapabilities = (freshModulesPerRun) => ({
   worker_check: freshModulesPerRun,
 });
 
-const overlayPlugin = (overlay, loaded, cacheOptions) => {
+const overlayPlugin = (overlay, loaded, cacheOptions, probeOnly = new Set()) => {
   const servedIds = new Set();
+  // The cache key part of the copy of each entry: a hash of its text. Vitest
+  // 4 calls the key hook of each project that has this plugin, and a copy
+  // does not change in its run directory, so each copy is hashed once.
+  const copyKeys = new Map();
+  const copyKey = (entry) => {
+    let key = copyKeys.get(entry.target);
+    if (key === undefined) {
+      key = createHash("sha256").update(readFileSync(entry.target)).digest("hex");
+      copyKeys.set(entry.target, key);
+    }
+    return key;
+  };
   const serve = (entry) => {
     loaded.add(entry.source);
     return {
@@ -284,7 +303,11 @@ const overlayPlugin = (overlay, loaded, cacheOptions) => {
           "this Vitest version cannot keep the mutated files out of its transform cache",
         );
       }
-      define(({ id }) => (isMappedRequest(overlay, id) ? false : undefined));
+      define(({ id }) => {
+        if (!isMappedRequest(overlay, id)) return undefined;
+        const entry = servedEntry(overlay, id);
+        return entry !== undefined && probeOnly.has(entry.source) ? copyKey(entry) : false;
+      });
     },
     load(id) {
       const entry = servedEntry(overlay, id);
@@ -1075,7 +1098,12 @@ export const createAdapter = async (init) => {
   const vitest = await createVitestInstance({
     createVitest,
     init: { ...init, root },
-    plugin: overlayPlugin(overlay, loaded, cacheOptions),
+    plugin: overlayPlugin(
+      overlay,
+      loaded,
+      cacheOptions,
+      new Set(init.options?.probe_only_files ?? []),
+    ),
     cacheOptions,
   });
   await assertOverlayInEachProject(vitest);

@@ -289,7 +289,7 @@ test(
   },
 );
 
-test("a() and c() never throw", () => {
+test("a() and c() and r() never throw", () => {
   installFallowMutation();
   const runtime = globalThis.__fallowMutation;
   const hostile = {
@@ -301,6 +301,8 @@ test("a() and c() never throw", () => {
   assert.doesNotThrow(() => runtime.c(hostile));
   assert.doesNotThrow(() => runtime.a.call(undefined, "m1"));
   assert.doesNotThrow(() => runtime.c.call(undefined, "m1"));
+  assert.doesNotThrow(() => runtime.r(hostile));
+  assert.doesNotThrow(() => runtime.r.call(undefined, "r1.0"));
 });
 
 test("a second install keeps one runtime object", () => {
@@ -332,4 +334,52 @@ test("takeStaticProbes() takes the probe ids outside each test and keeps the mut
   control.startTest();
   const { hits, staticHits } = control.finishTest();
   assert.deepEqual({ hits, staticHits }, { hits: [], staticHits: ["m9"] });
+});
+
+test("r() records a probe like c() with no active mutant", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startFile();
+  runtime.r("r1.m");
+  control.startTest();
+  runtime.r("r1.0");
+  assert.deepEqual(control.finishTest(), { hits: ["r1.0"], staticHits: ["r1.m"], seen: false });
+});
+
+test("r() records no probe in a mutant run", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.startFile();
+  control.setActive("m1");
+  try {
+    control.startTest();
+    runtime.r("r1.0");
+    runtime.c("m1");
+    assert.deepEqual(control.finishTest(), { hits: ["m1"], staticHits: [], seen: true });
+  } finally {
+    control.setActive(null);
+  }
+});
+
+// The prelude calls r() with a probe id at most once in each epoch. A step
+// that keeps the epoch would lose the probes of the next test or file.
+test("each step that moves or takes the hits starts a new probe epoch", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  const steps = {
+    startFile: () => control.startFile(),
+    startTest: () => control.startTest(),
+    finishTest: () => control.finishTest(),
+    takeStaticProbes: () => control.takeStaticProbes(),
+    setActive: () => control.setActive(null),
+    startCall: () => control.startCall(1_000),
+  };
+  for (const [name, step] of Object.entries(steps)) {
+    const before = runtime.g;
+    step();
+    assert.notEqual(runtime.g, before, name);
+  }
+  control.finishCall();
+  control.finishTest();
 });

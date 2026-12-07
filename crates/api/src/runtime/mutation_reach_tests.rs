@@ -182,3 +182,25 @@ fn the_test_run_step_plans_without_the_default_mode() {
         }
     }
 }
+
+#[test]
+fn the_init_request_names_the_probed_files_with_no_mutant() {
+    let test = "import { expect, test } from \"vitest\";\nimport { add } from \"../src/math\";\nimport { twice } from \"../src/helper\";\n\ntest(\"add\", () => {\n  expect(twice(add(1, 2))).toBe(6);\n});\n";
+    let dir = project(VITEST_MANIFEST, test, Some("vitest"));
+    let root = dir.path();
+    fs::write(
+        root.join("src/helper.ts"),
+        "export function twice(a: number) {\n  return a * 2;\n}\n",
+    )
+    .expect("write");
+    let run_dir = crate::mutation::run_dir::RunDir {
+        dir: root.join(".run"),
+        path_map: std::collections::BTreeMap::new(),
+    };
+    let on = plan(root, ReachSelectionMode::On, ReachSelectionSource::Flag);
+    let init = super::super::mutation::init_request(&on, root, &run_dir);
+    assert_eq!(init.options.probe_only_files, ["src/helper.ts"]);
+    let off = off_plan(root);
+    let init = super::super::mutation::init_request(&off, root, &run_dir);
+    assert!(init.options.probe_only_files.is_empty());
+}

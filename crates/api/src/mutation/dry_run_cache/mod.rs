@@ -438,6 +438,7 @@ fn shared_part(operators: Option<&[String]>, init: &InitRequest) -> String {
     let mut options = init.options.clone();
     options.test_files.clear();
     options.extra_test_files.clear();
+    options.probe_only_files.clear();
     feed(
         &mut hasher,
         &serde_json::to_string(&options).unwrap_or_default(),

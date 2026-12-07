@@ -1104,18 +1104,20 @@ fn settle_journal(
 
 /// The `init` request of each companion of a run.
 pub(super) fn init_request(planned: &Planned, root: &Path, run_dir: &RunDir) -> InitRequest {
+    let mut options = init_options(
+        planned.runner,
+        root,
+        &planned.plan.test_files,
+        &planned.runner_projects,
+    );
+    options.probe_only_files = super::mutation_reach::probe_only_files(&planned.plan);
     InitRequest {
         root: root.to_string_lossy().into_owned(),
         runner: planned.runner.name().to_owned(),
         config_path: planned.runner_config.clone(),
         run_dir: run_dir.dir.to_string_lossy().into_owned(),
         path_map: run_dir.path_map.clone(),
-        options: init_options(
-            planned.runner,
-            root,
-            &planned.plan.test_files,
-            &planned.runner_projects,
-        ),
+        options,
     }
 }
 

@@ -39,7 +39,7 @@ fn probe(ordinal: &str) -> String {
 /// its first hit, then the output of the program. `None` without `node`.
 fn entered(code: &str) -> Option<Vec<String>> {
     let script = format!(
-        "const seen = new Set(); globalThis.__fallowMutation = {{ a: () => false, c: (id) => {{ if (id.startsWith('r') && !seen.has(id)) {{ seen.add(id); console.log('probe ' + id); }} }} }};\n{code}"
+        "const seen = new Set(); const r = (id) => {{ if (!seen.has(id)) {{ seen.add(id); console.log('probe ' + id); }} }}; globalThis.__fallowMutation = {{ g: 1, a: () => false, c: () => {{}}, r }};\n{code}"
     );
     let (out, status) = run_node(&script)?;
     assert_eq!(status, Some(0), "the probed code fails: {out}\n---\n{code}");
@@ -121,7 +121,11 @@ fn each_outer_function_gets_one_probe_and_the_module_one() {
     let (code, outline) = probed(source, SourceKind::Ts, &no_mutants());
     assert_eq!(outline.bodies.len(), 3);
     for ordinal in ["m", "0", "1", "2"] {
-        let call = format!("__fallow_m_r(\"{}\")", probe(ordinal));
+        let call = if ordinal == "m" {
+            format!("m.r(\"{}\")", probe(ordinal))
+        } else {
+            format!("__fallow_m_r({ordinal},\"{}\")", probe_key(PATH))
+        };
         assert_eq!(code.matches(&call).count(), 1, "{ordinal}\n{code}");
     }
     // The directive stays the first statement of the body.
@@ -147,6 +151,144 @@ fn probes_report_the_entered_functions() {
             "2".to_owned(),
         ]
     );
+}
+
+/// Runs the probed code in Node with a runtime that counts the calls of
+/// each probe id, then prints the counts. `epilogue` runs after the code,
+/// and `bump()` starts a new epoch of the runtime.
+fn probe_calls(code: &str, epilogue: &str) -> Option<Vec<String>> {
+    let script = format!(
+        "const calls = new Map(); const count = (id) => calls.set(id, (calls.get(id) ?? 0) + 1); globalThis.__fallowMutation = {{ g: 1, a: () => false, c: count, r: count }}; const bump = () => {{ globalThis.__fallowMutation.g += 1; }};\n{code}\n{epilogue}\nfor (const [id, n] of [...calls].sort()) console.log(id + ' ' + n);"
+    );
+    let (out, status) = run_node(&script)?;
+    assert_eq!(status, Some(0), "the probed code fails: {out}\n---\n{code}");
+    Some(out.lines().map(str::to_owned).collect())
+}
+
+#[test]
+fn a_hot_function_reaches_the_runtime_once_per_epoch() {
+    let source = "export function hot(a) { return a + 1; }\n";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let code = code.replace("export function", "function");
+    let Some(lines) = probe_calls(
+        &code,
+        "for (let i = 0; i < 1000; i++) hot(i); bump(); for (let i = 0; i < 1000; i++) hot(i);",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [format!("{} 2", probe("0")), format!("{} 1", probe("m"))],
+        "{code}"
+    );
+}
+
+#[test]
+fn a_null_runtime_does_not_change_the_program() {
+    let source = "function f(a) { return a + 1; }\nconsole.log(f(1));\n";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let Some((out, status)) = run_node(&format!("globalThis.__fallowMutation = null;\n{code}"))
+    else {
+        return;
+    };
+    assert_eq!((out.trim(), status), ("2", Some(0)), "{code}");
+}
+
+#[test]
+fn a_body_that_another_module_evaluates_keeps_its_probe() {
+    let a_path = "src/a.js";
+    let (a, _) = instrument_with_probes(
+        "function add(x) { return x + 1; }\nglobalThis.addSource = String(add);\n",
+        a_path,
+        SourceKind::Js,
+        &no_mutants(),
+    )
+    .expect("instrument");
+    let (b, _) = instrument_with_probes(
+        "function run(v) { return eval(\"(\" + globalThis.addSource + \")\")(v); }\nglobalThis.run = run;\n",
+        "src/b.js",
+        SourceKind::Js,
+        &no_mutants(),
+    )
+    .expect("instrument");
+    let wrap = |code: &str| format!("(() => {{\n{code}\n}})();");
+    let Some(lines) = entered(&format!(
+        "{}\n{}\nconsole.log(globalThis.run(1));",
+        wrap(&a.code),
+        wrap(&b.code)
+    )) else {
+        return;
+    };
+    let moved = format!("probe r{}.0", probe_key(a_path));
+    assert!(lines.contains(&moved), "{lines:?}");
+}
+
+#[test]
+fn two_classic_scripts_in_one_scope_keep_the_probes_of_each() {
+    let script = |path: &str, name: &str| {
+        let (result, _) = instrument_with_probes(
+            &format!("function {name}(x) {{ return x + 1; }}\n"),
+            path,
+            SourceKind::Js,
+            &no_mutants(),
+        )
+        .expect("instrument");
+        result.code
+    };
+    let a = script("src/a.js", "a");
+    let b = script("src/b.js", "b");
+    let Some(lines) = entered(&format!("{a}\n{b}\nconsole.log(a(1) + b(1));")) else {
+        return;
+    };
+    for path in ["src/a.js", "src/b.js"] {
+        let id = format!("probe r{}.0", probe_key(path));
+        assert!(lines.contains(&id), "{id}: {lines:?}");
+    }
+}
+
+#[test]
+fn a_probed_text_with_no_mutant_has_no_mutant_prelude() {
+    let source = "\"use strict\";\nexport const f = (a) => a + 1;\n";
+    let (plain, _) = probed(source, SourceKind::Js, &no_mutants());
+    assert!(!plain.contains("function __fallow_m_a"), "{plain}");
+    assert!(!plain.contains("function __fallow_m_c"), "{plain}");
+    assert!(
+        plain.starts_with("// @ts-nocheck\n\"use strict\";"),
+        "the directive stays the first statement: {plain}"
+    );
+    let (mutated, _) = probed(source, SourceKind::Js, &MutationOptions::default());
+    assert!(mutated.contains("function __fallow_m_a"), "{mutated}");
+}
+
+#[test]
+fn a_probed_text_with_a_leading_comment_or_hashbang_keeps_its_probes() {
+    for head in [
+        "// license\n",
+        "/** @jsxImportSource preact */\n",
+        "#!/usr/bin/env node\n",
+    ] {
+        let source = format!("{head}function f(a) {{ return a + 1; }}\nconsole.log(f(1));\n");
+        for options in [no_mutants(), MutationOptions::default()] {
+            let (code, _) = probed(&source, SourceKind::Js, &options);
+            // The runtime of `entered` comes first, so a hashbang there would
+            // not be on the first line. A line comment keeps the shape.
+            let runnable = code
+                .strip_prefix("#!")
+                .map_or_else(|| code.clone(), |rest| format!("//{rest}"));
+            let Some(lines) = entered(&runnable) else {
+                return;
+            };
+            assert_eq!(
+                lines,
+                [
+                    format!("probe {}", probe("m")),
+                    format!("probe {}", probe("0")),
+                    "2".to_owned(),
+                ],
+                "{code}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -180,8 +322,8 @@ fn probes_and_mutants_share_one_text() {
         let (plain, _) = probed(source, SourceKind::Js, &no_mutants());
         assert!(code.contains("__fallow_m_a("), "{source}");
         for text in [&code, &plain] {
-            let calls = text.matches("__fallow_m_r(\"r").count();
-            assert!(calls >= 2, "{text}");
+            let calls = text.matches("typeof __fallow_m_r==").count();
+            assert!(calls >= 1, "{text}");
         }
     }
 }
@@ -227,14 +369,17 @@ fn a_mutant_keeps_its_id_with_probes() {
 
 #[test]
 fn a_source_with_the_probe_name_is_refused() {
-    let error = instrument_with_probes(
-        "const __fallow_m_r = 1;\n",
-        PATH,
-        SourceKind::Js,
-        &no_mutants(),
-    )
-    .expect_err("reserved");
-    assert!(error.to_string().contains("__fallow_m_r"), "{error}");
+    let key = probe_key(PATH);
+    for name in ["__fallow_m_r".to_owned(), format!("__fallow_m_s_{key}")] {
+        let error = instrument_with_probes(
+            &format!("const {name} = 1;\n"),
+            PATH,
+            SourceKind::Js,
+            &no_mutants(),
+        )
+        .expect_err("reserved");
+        assert!(error.to_string().contains(&name), "{error}");
+    }
 }
 
 /// Instruments each source file below `FALLOW_PROBE_CORPUS` with probes and
@@ -300,8 +445,17 @@ fn check_corpus_file(path: &std::path::Path, kind: SourceKind) -> Option<bool> {
         assert_eq!(plain, Ok(false), "{}", path.display());
         return Some(false);
     }
-    let probes = result.code.matches("__fallow_m_r(\"r").count();
-    assert_eq!(probes, outline.bodies.len() + 1, "{}", path.display());
+    let probes = result.code.matches("typeof __fallow_m_r==").count();
+    assert_eq!(probes, outline.bodies.len(), "{}", path.display());
+    let prelude_line = result
+        .code
+        .lines()
+        .find(|line| line.contains("function __fallow_m_r("));
+    assert!(
+        prelude_line.is_some_and(|line| !line.trim_start().starts_with("//")),
+        "the probe prelude is outside each comment: {}",
+        path.display()
+    );
     Some(true)
 }
 

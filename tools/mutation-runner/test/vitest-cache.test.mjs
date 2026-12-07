@@ -36,7 +36,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     const fixture = createFixtureProject({ packageName });
     after(() => fixture.cleanup());
 
-    const dryRunWithNewCompanion = async (configPath = "vitest.cache.config.mjs") => {
+    const dryRunWithNewCompanion = async (configPath = "vitest.cache.config.mjs", options = {}) => {
       const companion = startCompanion();
       try {
         const ready = await companion.request({
@@ -48,7 +48,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
           config_path: configPath,
           run_dir: fixture.runDir,
           path_map: fixture.pathMap,
-          options: { test_files: [FILE] },
+          options: { test_files: [FILE], ...options },
         });
         assert.equal(ready.type, "ready", JSON.stringify(ready));
         return await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [FILE] });
@@ -122,6 +122,35 @@ for (const { packageName, version } of VITEST_MAJORS) {
         texts.some((text) => text.includes("adds numbers")),
         "the test file is in the run-dir cache",
       );
+    });
+
+    /** Gives each mutant id of the run-dir files the suffix `suffix`. */
+    const renameAll = (suffix) => {
+      for (const target of Object.values(fixture.pathMap)) {
+        const path = join(fixture.runDir, target);
+        writeFileSync(
+          path,
+          readFileSync(path, "utf8").replace(/"(m\d+)[a-z]*"/gu, `"$1${suffix}"`),
+        );
+      }
+    };
+
+    test("a copy with only entry probes enters the shared cache under a key of its own text", async () => {
+      renameAll("p");
+      const probeOnly = { probe_only_files: ["src/math.ts"] };
+      const first = await dryRunWithNewCompanion("vitest.config.mjs", probeOnly);
+      assert.deepEqual(first.hits[id("add > adds numbers")], ["m1p"], JSON.stringify(first));
+      const texts = cacheFolders(fixture.runDir).flatMap((folder) =>
+        cachedTexts(join(fixture.runDir, folder)),
+      );
+      assert.ok(
+        texts.some((text) => text.includes('__fallow_m_c("m1p")')),
+        "the probe-only copy is in the shared cache",
+      );
+
+      renameAll("q");
+      const second = await dryRunWithNewCompanion("vitest.config.mjs", probeOnly);
+      assert.deepEqual(second.hits[id("add > adds numbers")], ["m1q"], JSON.stringify(second));
     });
   });
 }
