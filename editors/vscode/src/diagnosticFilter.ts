@@ -118,7 +118,7 @@ export const diagnosticCode = (d: vscode.Diagnostic): string | null => {
   return null;
 };
 
-export const severityToDiagnosticSeverity = (
+const severityToDiagnosticSeverity = (
   severity: DiagnosticSeveritySetting,
 ): vscode.DiagnosticSeverity => {
   switch (severity) {
