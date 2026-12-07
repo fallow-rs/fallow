@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -62,6 +62,57 @@ const createProject = (extension, ambiguous) => {
   }
   return { root, runDir, pathMap, workspace };
 };
+
+// A process that cannot read a file, for the check that the copied-source
+// lookup reads only the sources with the size of the copy. Root reads each
+// file, and Windows has no read bit.
+const CAN_HIDE_FILES = process.platform !== "win32" && process.getuid?.() !== 0;
+
+test(
+  "a copied source reads only the planned sources of its size",
+  { skip: !CAN_HIDE_FILES },
+  async (t) => {
+    const project = createProject("mjs", false);
+    const other = "src/other.mjs";
+    const hidden = join(project.root, other);
+    writeFileSync(hidden, "export const other = 'a source of another size';\n");
+    chmodSync(hidden, 0o000);
+    writeFileSync(join(project.runDir, "files", other), `${PRELUDE}\nexport const other = 2;\n`);
+    const pathMap = { ...project.pathMap, [other]: `files/${other}` };
+    const companion = startCompanion();
+    let nextId = 1;
+    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    t.after(async () => {
+      await request({ type: "shutdown" }).catch(() => {});
+      companion.stop();
+      chmodSync(hidden, 0o644);
+      rmSync(project.workspace, { recursive: true, force: true });
+    });
+    const ready = await request({
+      type: "init",
+      root: project.root,
+      runner: "node-test",
+      config_path: null,
+      run_dir: project.runDir,
+      path_map: pathMap,
+      options: { env: {} },
+    });
+    assert.equal(ready.type, "ready", JSON.stringify(ready));
+    const baseline = await request({ type: "dry_run", test_files: [TEST_FILE] });
+    assert.equal(baseline.type, "dry_run_result", JSON.stringify(baseline));
+    assert.deepEqual(baseline.hits[`${TEST_FILE}::cli`], ["c1"], JSON.stringify(baseline));
+    writeFileSync(join(project.root, "copy"), "");
+    const copied = await request({
+      type: "run",
+      mutant_id: "c1",
+      test_ids: [`${TEST_FILE}::cli`],
+      timeout_ms: 10000,
+      bail: true,
+    });
+    assert.equal(copied.status, "killed", JSON.stringify(copied));
+    assert.match(copied.tests[0].message, /2\\n.*1\\n/su);
+  },
+);
 
 for (const extension of ["mjs", "cjs"]) {
   for (const ambiguous of [false, true]) {

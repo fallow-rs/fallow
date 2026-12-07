@@ -1,6 +1,5 @@
 // Generated from tools/mutation-runner/src/runtime/overlay-hook.mjs. Do not edit.
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +16,6 @@ const COMMONJS_PARAMETERS = ["exports", "require", "module", "__filename", "__di
 const HASHBANG = /^#!.*/;
 const IS_NODE_22 = process.versions.node.startsWith("22.");
 const NULL_LOAD_SOURCE = /for the "source" from the "load" hook but got (?:null|undefined)\.?$/u;
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const isNullCommonJsSource = (error, url, format) =>
   IS_NODE_22 &&
@@ -98,17 +96,29 @@ const serveTarget = (entry, format) => {
   }
 };
 
+/**
+ * Indexes the source file of each overlay entry by its size. A run with reach
+ * selection has a copy of each reached file in the overlay, and each Node
+ * child process of a test builds this index. So the index reads no file: a
+ * lookup reads only the sources with the size of the loaded text, once.
+ */
 const indexSources = (overlay) => {
   const index = new Map();
   for (const [path, entry] of overlay) {
-    const bytes = readFileSync(path);
-    const key = digest(bytes);
-    const matches = index.get(key) ?? [];
-    matches.push({ bytes, entry });
-    index.set(key, matches);
+    const size = statSync(path).size;
+    const candidates = index.get(size) ?? [];
+    candidates.push({ path, entry, bytes: null });
+    index.set(size, candidates);
   }
   return index;
 };
+
+/** The overlay entries in `index` whose source has the text `bytes`. */
+const sourceMatches = (index, bytes) =>
+  (index.get(bytes.length) ?? []).filter((candidate) => {
+    candidate.bytes ??= readFileSync(candidate.path);
+    return candidate.bytes.equals(bytes);
+  });
 
 /**
  * Serves the instrumented file of each overlay entry in place of its source
@@ -132,7 +142,7 @@ export const registerOverlayHook = (overlay, onLoad, onIncomplete) => {
     const bytes = ArrayBuffer.isView(result.source)
       ? Buffer.from(result.source.buffer, result.source.byteOffset, result.source.byteLength)
       : Buffer.from(result.source);
-    const matches = (sources.get(digest(bytes)) ?? []).filter((match) => match.bytes.equals(bytes));
+    const matches = sourceMatches(sources, bytes);
     if (matches.length > 1) {
       const candidates = matches.map(({ entry }) => entry.source).join(", ");
       onIncomplete(`Ambiguous copied-source execution at ${path}: matches ${candidates}`);
