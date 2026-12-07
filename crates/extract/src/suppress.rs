@@ -2,7 +2,8 @@
 //!
 //! Parses `fallow-ignore-file`, `fallow-ignore-next-line`, and the
 //! `fallow-ignore-start` / `fallow-ignore-end` range comments from source
-//! files, supporting `//`, `/* */`, JSDoc `/** */`, and `<!-- -->` styles.
+//! files, supporting `//`, `/* */`, JSDoc `/** */`, preserved `/*! */`, and
+//! `<!-- -->` styles.
 
 use oxc_ast::ast::Comment;
 
@@ -372,6 +373,7 @@ pub(crate) fn parse_suppressions(comments: &[Comment], source: &str) -> ParsedSu
             // A block comment may span lines. A next-line marker applies to
             // the line after the comment ENDS, not after the marker line.
             let suppressed_line = byte_offset_to_line(source, comment.span.end) + 1;
+            let text = strip_preserved_bang(text);
             push_block_markers(&mut parsed, &at, text.lines(), first_line, suppressed_line);
         } else if let Some(marker) = match_line_marker(text) {
             push_marker(&mut parsed, &at, marker, first_line, first_line + 1);
@@ -435,6 +437,16 @@ impl<'a> Marker<'a> {
             | Self::ThresholdNextLine(rest) => rest,
         }
     }
+}
+
+/// Strip the `!` of a preserved block comment (`/*! ... */`) from the text
+/// right after `/*`.
+///
+/// Minifiers keep a `/*!` comment, so a marker in it works the same way as in
+/// a `/* */` comment. Only the opener carries the `!`: a later comment line
+/// that starts with `!` is prose.
+fn strip_preserved_bang(after_opener: &str) -> &str {
+    after_opener.strip_prefix('!').unwrap_or(after_opener)
 }
 
 /// Match a marker at the start of the text.
@@ -625,6 +637,7 @@ pub fn scan_suppressions_from_source(source: &str) -> ParsedSuppressions {
                 push_shared_line_range_marker(&mut parsed, &shared_line, trimmed, comment_line);
             }
         } else if let Some(rest) = trimmed.strip_prefix("/*") {
+            let rest = strip_preserved_bang(rest);
             if rest
                 .find("*/")
                 .is_some_and(|end| end + "*/".len() != rest.len())
@@ -656,7 +669,7 @@ fn push_shared_line_range_marker(
         return;
     };
     let before = line[..idx].trim_end();
-    if !["//", "/*", "/**", "<!--"]
+    if !["//", "/*", "/**", "/*!", "<!--"]
         .iter()
         .any(|opener| before.ends_with(opener))
     {
@@ -727,6 +740,10 @@ fn scan_source_block(
 #[cfg(test)]
 #[path = "suppress_range_tests.rs"]
 mod range_tests;
+
+#[cfg(test)]
+#[path = "suppress_preserved_tests.rs"]
+mod preserved_tests;
 
 #[cfg(test)]
 #[path = "suppress_threshold_tests.rs"]
