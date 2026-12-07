@@ -46,7 +46,7 @@ pub(super) fn decision_surface_audit_options<'a>(
         // The brief path always exits 0, so the verdict policy does not
         // reach an exit code here.
         fail_on_warnings: audit::FailOnWarnings::Off,
-        gate_test_files: false,
+        gate_test_files: inputs.audit_cfg.gate_test_files.unwrap_or(false),
         include_entry_exports: cli.include_entry_exports,
         show_cascade: cli.show_cascade,
         fail_on_parse_error: false,

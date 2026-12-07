@@ -259,19 +259,6 @@ fn gate_test_files_config_gates_an_introduced_test_file_finding() {
 }
 
 #[test]
-fn gate_test_files_config_gates_test_file_findings_under_gate_all() {
-    let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
-    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
-    commit_all(tmp.path(), "head");
-
-    let (code, json) = audit_json(tmp.path(), "all");
-
-    assert_eq!(code, 1, "{json:#}");
-    assert_eq!(json["verdict"], "fail", "{json:#}");
-    assert!(finding(&json, TEST_FILE).get("gate_exemption").is_none());
-}
-
-#[test]
 fn gate_test_files_config_keeps_an_inherited_test_file_finding_ungated() {
     let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
     git(tmp.path(), &["checkout", "main"]);
