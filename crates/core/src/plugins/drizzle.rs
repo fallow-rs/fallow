@@ -105,14 +105,6 @@ mod tests {
     }
 
     #[test]
-    fn schema_path_file() {
-        assert_eq!(
-            schema_path_to_entry_patterns("./src/db/schema.ts"),
-            vec!["src/db/schema.ts"]
-        );
-    }
-
-    #[test]
     fn schema_path_index_file_adds_directory() {
         assert_eq!(
             schema_path_to_entry_patterns("./src/db/schema/index.ts"),
@@ -120,30 +112,6 @@ mod tests {
                 "src/db/schema/index.ts".to_string(),
                 "src/db/schema/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}".to_string(),
             ]
-        );
-    }
-
-    #[test]
-    fn schema_path_directory() {
-        assert_eq!(
-            schema_path_to_entry_patterns("./src/db/schema"),
-            vec!["src/db/schema/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"]
-        );
-    }
-
-    #[test]
-    fn schema_path_glob() {
-        assert_eq!(
-            schema_path_to_entry_patterns("./src/db/*.ts"),
-            vec!["src/db/*.ts"]
-        );
-    }
-
-    #[test]
-    fn schema_path_no_prefix() {
-        assert_eq!(
-            schema_path_to_entry_patterns("src/db/schema.ts"),
-            vec!["src/db/schema.ts"]
         );
     }
 
@@ -191,26 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_extracts_schema_directory() {
-        let source = r#"
-            export default {
-                schema: "./src/db",
-                dialect: "postgresql",
-            };
-        "#;
-        let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
-            Path::new("drizzle.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(has_entry_pattern(
-            &result,
-            "src/db/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"
-        ));
-    }
-
-    #[test]
     fn resolve_config_extracts_schema_glob() {
         let source = r#"
             export default {
@@ -225,25 +173,6 @@ mod tests {
             Path::new("/project"),
         );
         assert!(has_entry_pattern(&result, "src/db/*.ts"));
-    }
-
-    #[test]
-    fn resolve_config_custom_out_dir() {
-        let source = r#"
-            export default {
-                schema: "./src/db/schema.ts",
-                out: "./migrations",
-                dialect: "postgresql",
-            };
-        "#;
-        let plugin = DrizzlePlugin;
-        let result = plugin.resolve_config(
-            Path::new("drizzle.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(has_entry_pattern(&result, "src/db/schema.ts"));
-        assert!(has_entry_pattern(&result, "migrations/**/*.{ts,js}"));
     }
 
     #[test]

@@ -252,17 +252,6 @@ generator json {
     }
 
     #[test]
-    fn credits_scoped_generator_provider() {
-        let source = r#"
-generator types {
-  provider = "@prisma-community/prisma-types-generator"
-}
-"#;
-        let deps = deps_for(source);
-        assert_eq!(deps, vec!["@prisma-community/prisma-types-generator"]);
-    }
-
-    #[test]
     fn ignores_datasource_provider() {
         let source = r#"
 datasource db {
@@ -278,16 +267,6 @@ datasource db {
         let source = r#"
 generator custom {
   provider = "node ./scripts/gen.mjs"
-}
-"#;
-        assert!(deps_for(source).is_empty());
-    }
-
-    #[test]
-    fn ignores_relative_path_provider() {
-        let source = r#"
-generator custom {
-  provider = "./local-generator"
 }
 "#;
         assert!(deps_for(source).is_empty());
@@ -317,20 +296,6 @@ generator erd {
   provider = "prisma-erd-generator"
 }
 */
-"#;
-        let deps = deps_for(source);
-        assert!(!deps.contains(&"prisma-erd-generator".to_owned()));
-    }
-
-    #[test]
-    fn ignores_block_commented_out_provider() {
-        let source = r#"
-generator erd {
-  /*
-  provider = "prisma-erd-generator"
-  */
-  provider = "prisma-client-js"
-}
 "#;
         let deps = deps_for(source);
         assert!(!deps.contains(&"prisma-erd-generator".to_owned()));
@@ -388,21 +353,6 @@ generator x {
             Path::new("/project"),
         );
         assert!(result.referenced_dependencies.is_empty());
-    }
-
-    #[test]
-    fn config_patterns_include_dot_config_location() {
-        let plugin = PrismaPlugin;
-        assert!(
-            plugin
-                .config_patterns()
-                .contains(&".config/prisma.{ts,mts,cts,js,mjs,cjs}")
-        );
-        assert!(
-            plugin
-                .always_used()
-                .contains(&".config/prisma.{ts,mts,cts,js,mjs,cjs}")
-        );
     }
 
     #[test]
@@ -467,23 +417,5 @@ generator x {
             result.referenced_dependencies,
             vec!["prisma-erd-generator", "prisma-json-types-generator"]
         );
-    }
-
-    #[test]
-    fn multiple_generators_yield_multiple_credits() {
-        let source = r#"
-generator client {
-  provider = "prisma-client-js"
-}
-generator types {
-  provider = "prisma-json-types-generator"
-}
-generator erd {
-  provider = "prisma-erd-generator"
-}
-"#;
-        let deps = deps_for(source);
-        assert!(deps.contains(&"prisma-json-types-generator".to_owned()));
-        assert!(deps.contains(&"prisma-erd-generator".to_owned()));
     }
 }

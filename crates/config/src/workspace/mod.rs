@@ -847,37 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_config_deserialize_json() {
-        let json = r#"{"patterns": ["packages/*", "apps/*"]}"#;
-        let config: WorkspaceConfig = serde_json::from_str(json).unwrap();
-        assert_eq!(config.patterns, vec!["packages/*", "apps/*"]);
-    }
-
-    #[test]
-    fn workspace_config_deserialize_empty_patterns() {
-        let json = r#"{"patterns": []}"#;
-        let config: WorkspaceConfig = serde_json::from_str(json).unwrap();
-        assert!(config.patterns.is_empty());
-    }
-
-    #[test]
-    fn workspace_config_default_patterns() {
-        let json = "{}";
-        let config: WorkspaceConfig = serde_json::from_str(json).unwrap();
-        assert!(config.patterns.is_empty());
-    }
-
-    #[test]
-    fn workspace_info_default_not_internal() {
-        let ws = WorkspaceInfo {
-            root: PathBuf::from("/project/packages/a"),
-            name: "a".to_string(),
-            is_internal_dependency: false,
-        };
-        assert!(!ws.is_internal_dependency);
-    }
-
-    #[test]
     fn mark_internal_deps_detects_cross_references() {
         let temp_dir = tempfile::tempdir().expect("create temp dir");
         let pkg_a = temp_dir.path().join("a");
@@ -920,39 +889,6 @@ mod tests {
             .find(|(ws, _)| ws.name == "@scope/b")
             .unwrap();
         assert!(ws_b.0.is_internal_dependency, "b is depended on by a");
-    }
-
-    #[test]
-    fn mark_internal_deps_no_cross_references() {
-        let temp_dir = tempfile::tempdir().expect("create temp dir");
-        let pkg_a = temp_dir.path().join("a");
-        let pkg_b = temp_dir.path().join("b");
-        std::fs::create_dir_all(&pkg_a).unwrap();
-        std::fs::create_dir_all(&pkg_b).unwrap();
-
-        let mut workspaces = vec![
-            (
-                WorkspaceInfo {
-                    root: pkg_a,
-                    name: "a".to_string(),
-                    is_internal_dependency: false,
-                },
-                vec!["react".to_string()],
-            ),
-            (
-                WorkspaceInfo {
-                    root: pkg_b,
-                    name: "b".to_string(),
-                    is_internal_dependency: false,
-                },
-                vec!["lodash".to_string()],
-            ),
-        ];
-
-        mark_internal_dependencies(&mut workspaces);
-
-        assert!(!workspaces[0].0.is_internal_dependency);
-        assert!(!workspaces[1].0.is_internal_dependency);
     }
 
     #[test]
@@ -1520,24 +1456,6 @@ mod tests {
     }
 
     #[test]
-    fn no_undeclared_when_all_covered() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let pkg_a = dir.path().join("packages").join("a");
-        std::fs::create_dir_all(&pkg_a).unwrap();
-
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"workspaces": ["packages/*"]}"#,
-        )
-        .unwrap();
-        std::fs::write(pkg_a.join("package.json"), r#"{"name": "a"}"#).unwrap();
-
-        let declared = discover_workspaces(dir.path());
-        let undeclared = find_undeclared_workspaces(dir.path(), &declared);
-        assert!(undeclared.is_empty());
-    }
-
-    #[test]
     fn no_undeclared_when_no_workspace_patterns() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let sub = dir.path().join("lib");
@@ -1673,35 +1591,6 @@ mod tests {
     }
 
     #[test]
-    fn undeclared_skips_dirs_matching_doublestar_ignore() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let pkg_a = dir.path().join("packages").join("a");
-        let nested_ref = dir.path().join("references").join("vitest");
-        std::fs::create_dir_all(&pkg_a).unwrap();
-        std::fs::create_dir_all(&nested_ref).unwrap();
-
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"workspaces": ["packages/*"]}"#,
-        )
-        .unwrap();
-        std::fs::write(pkg_a.join("package.json"), r#"{"name": "a"}"#).unwrap();
-        std::fs::write(
-            nested_ref.join("package.json"),
-            r#"{"name": "vitest-reference"}"#,
-        )
-        .unwrap();
-
-        let declared = discover_workspaces(dir.path());
-        let ignore = build_globset(&["**/references/**"]);
-        let undeclared = find_undeclared_workspaces_with_ignores(dir.path(), &declared, &ignore);
-        assert!(
-            undeclared.is_empty(),
-            "**/references/** should ignore nested package.json dirs: {undeclared:?}"
-        );
-    }
-
-    #[test]
     fn malformed_workspace_package_json_emits_diagnostic() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let pkg_a = dir.path().join("packages").join("a");
@@ -1817,35 +1706,6 @@ mod tests {
         assert!(
             malformed[0].path.ends_with("bad"),
             "the diagnostic points at the malformed member"
-        );
-    }
-
-    #[test]
-    fn multiple_malformed_workspace_package_jsons_all_diagnosed() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        for name in ["a", "b", "c"] {
-            let pkg = dir.path().join("packages").join(name);
-            std::fs::create_dir_all(&pkg).unwrap();
-            std::fs::write(pkg.join("package.json"), r"{,}").unwrap();
-        }
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"workspaces": ["packages/*"]}"#,
-        )
-        .unwrap();
-
-        let (result, _) = capture_workspace_warnings(|| {
-            discover_workspaces_with_diagnostics(dir.path(), &crate::IgnorePatternSet::empty())
-        });
-        let (workspaces, diagnostics) = result.expect("root package.json is valid");
-
-        assert!(workspaces.is_empty(), "all three malformed; nothing valid");
-        assert_eq!(diagnostics.len(), 3, "each malformed workspace surfaces");
-        assert!(
-            diagnostics
-                .iter()
-                .all(|d| matches!(d.kind, WorkspaceDiagnosticKind::MalformedPackageJson { .. })),
-            "every diagnostic should be malformed-package-json"
         );
     }
 

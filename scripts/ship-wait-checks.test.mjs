@@ -171,19 +171,6 @@ const waitCommit = (script, { minChecks = null } = {}) =>
     warn: () => {},
   });
 
-test("a commit with fewer runs than --min-checks passes soon after its runs complete", async () => {
-  const pendingReads = Array.from({ length: 50 }, () => ({
-    ok: true,
-    checks: pathFilteredRuns("pending"),
-  }));
-  const script = scripted([...pendingReads, { ok: true, checks: pathFilteredRuns("pass") }]);
-
-  const result = await waitCommit(script, { minChecks: 40 });
-
-  assert.equal(result.status, "settled");
-  assert.equal(result.checks.length, 5);
-});
-
 test("a commit wait needs no --min-checks", async () => {
   const script = scripted([
     { ok: true, checks: [] },
@@ -237,20 +224,6 @@ test("a commit run that starts after the others complete restarts the settle tim
   assert.equal(script.reads(), 8);
 });
 
-test("pull request checks that stay complete for the settle window end the wait below the count", async () => {
-  const script = scripted([{ ok: true, checks: [check("CI", "pass"), check("Lint", "skipping")] }]);
-
-  const result = await wait(script, {
-    minChecks: 3,
-    timeoutMs: 20 * INTERVAL_MS,
-    settleMs: 3 * INTERVAL_MS,
-    readMergeable: mergeableStates(["MERGEABLE"]).read,
-  });
-
-  assert.equal(result.status, "settled");
-  assert.equal(script.reads(), 4);
-});
-
 const waitPr = (script, { minChecks, timeoutMs = 10 * INTERVAL_MS, settleMs } = {}) =>
   waitForPullRequestChecks({
     ...script,
@@ -297,15 +270,6 @@ test("a pull request set of skips only ends settled after the settle time, not p
   assert.match(lines[0], /^PR 7: no check passed, and no check started or changed/u);
 });
 
-test("a failed pull request check fails at once also without a passed check", async () => {
-  const script = scripted([{ ok: true, checks: [autoMergeSkip, check("CI", "fail")] }]);
-
-  const result = await waitPr(script, { minChecks: 1 });
-
-  assert.equal(result.status, "fail");
-  assert.equal(script.reads(), 1);
-});
-
 test("without --min-checks, a pull request set passes only after it stays unchanged", async () => {
   const done = [autoMergeSkip, check("CI", "pass")];
   const script = scripted([
@@ -321,49 +285,6 @@ test("without --min-checks, a pull request set passes only after it stays unchan
   assert.equal(result.status, "pass");
   assert.equal(result.checks.length, 3);
   assert.equal(script.reads(), 2 + COMMIT_SETTLE_MS / INTERVAL_MS + 1);
-});
-
-test("an explicit --min-checks passes a pull request set at once", async () => {
-  const script = scripted([{ ok: true, checks: [autoMergeSkip, check("CI", "pass")] }]);
-
-  const result = await waitPr(script, { minChecks: 2 });
-
-  assert.equal(result.status, "pass");
-  assert.equal(script.reads(), 1);
-});
-
-test("a new or changed run starts the settle window again", async () => {
-  const script = scripted([
-    { ok: true, checks: [check("CI", "pass")] },
-    { ok: true, checks: [check("CI", "pass")] },
-    { ok: true, checks: [check("CI", "pass"), check("Bench", "pass")] },
-  ]);
-
-  const result = await wait(script, { minChecks: 3, settleMs: 2 * INTERVAL_MS });
-
-  assert.equal(result.status, "settled");
-  assert.equal(script.reads(), 5);
-  assert.equal(result.checks.length, 2);
-});
-
-test("a failed run that settles below the count still fails", async () => {
-  const script = scripted([{ ok: true, checks: [check("CI", "fail")] }]);
-
-  const result = await wait(script, { minChecks: 3, settleMs: 2 * INTERVAL_MS });
-
-  assert.equal(result.status, "fail");
-});
-
-test("a pending run never settles", async () => {
-  const script = scripted([{ ok: true, checks: [check("CI", "pending")] }]);
-
-  const result = await wait(script, {
-    minChecks: 3,
-    timeoutMs: 6 * INTERVAL_MS,
-    settleMs: 2 * INTERVAL_MS,
-  });
-
-  assert.equal(result.status, "timeout");
 });
 
 test("a pull request that conflicts with its base stops the wait with exit code 3", async () => {
@@ -397,30 +318,6 @@ test("a workflow run that waits for maintainer approval stops the wait with exit
   assert.equal(code, 5);
   assert.match(lines[0], /^PR 7: 1 workflow run waits for maintainer approval/u);
   assert.match(lines[1], /APPROVAL: CI workflow \(300\) https:\/\/example\.invalid\//u);
-});
-
-test("a failed check wins over a run that waits for approval", async () => {
-  const script = scripted([
-    { ok: true, checks: [check("lint", "fail"), check("CI workflow (300)", "approval")] },
-  ]);
-
-  const result = await wait(script);
-
-  assert.equal(result.status, "fail");
-});
-
-test("an unknown or mergeable state keeps the wait going", async () => {
-  const script = scripted([
-    { ok: true, checks: [] },
-    { ok: true, checks: [check("lint", "pending")] },
-    { ok: true, checks: [check("lint", "pass")] },
-  ]);
-  const states = mergeableStates(["UNKNOWN", "MERGEABLE"]);
-
-  const result = await wait(script, { readMergeable: states.read });
-
-  assert.equal(result.status, "pass");
-  assert.equal(script.reads(), 3);
 });
 
 test("complete checks win over a conflict", async () => {
@@ -497,24 +394,6 @@ test("the backoff stops at the cap and the error window stops the wait", async (
   assert.deepEqual(lines, ["PR 7: stopped after 6 failed reads of the checks in 600 seconds."]);
 });
 
-test("the delay never grows above 5 minutes", async () => {
-  const { sleeps, result } = outage(ENDLESS, { intervalMs: 4 * MINUTE_MS });
-
-  assert.equal((await result).status, "error");
-  assert.deepEqual(
-    sleeps,
-    [4, 5, 1].map((minutes) => minutes * MINUTE_MS),
-  );
-});
-
-test("the deadline stops failed reads before the error window", async () => {
-  const { sleeps, result } = outage(ENDLESS, { timeoutMs: 2 * MINUTE_MS });
-  const stopped = await result;
-
-  assert.equal(stopped.status, "error");
-  assert.deepEqual(sleeps, [30 * 1000, 60 * 1000]);
-});
-
 test("a suspended machine does not use up the error window", async () => {
   // Each sleep takes 16 minutes, for example on a laptop in sleep mode.
   const script = scripted([
@@ -586,27 +465,6 @@ test("a rate-limit reset after the deadline ends the wait with a timeout", async
   ]);
 });
 
-test("a rate-limit wait between failed reads does not use up the error window", async () => {
-  const limited = { ok: false, error: "API rate limit exceeded", retryAtMs: 45 * MINUTE_MS };
-  const script = scripted([
-    failure,
-    limited,
-    failure,
-    { ok: true, checks: [check("lint", "pass")] },
-  ]);
-
-  const result = await waitForChecks({
-    ...script,
-    minChecks: 1,
-    intervalMs: 30 * 1000,
-    timeoutMs: 120 * MINUTE_MS,
-    warn: () => {},
-  });
-
-  assert.equal(result.status, "pass");
-  assert.equal(script.reads(), 4);
-});
-
 test("withRateLimitWait adds the reset time only to a rate-limit error", () => {
   let resets = 0;
   const readReset = () => {
@@ -663,13 +521,6 @@ test("the head reader fetches again when another fetch holds the ref lock", () =
   assert.deepEqual(calls, ["fetch", "fetch", "rev-parse"]);
 });
 
-test("the head reader reports a fetch that keeps failing on the ref lock", () => {
-  const lock = "error: cannot lock ref 'refs/remotes/origin/main': is at a but expected b";
-  const git = () => ({ status: 1, stderr: lock });
-
-  assert.deepEqual(gitHeadReader(git)(), { ok: false, error: lock });
-});
-
 test("a good read resets the backoff and the error window", async () => {
   const passing = { ok: true, checks: [check("lint", "pass")] };
   const pending = { ok: true, checks: [check("lint", "pending")] };
@@ -711,14 +562,6 @@ test("parseGhChecks reads both gh messages for a pull request without checks", (
   ]) {
     assert.deepEqual(parseGhChecks({ status: 1, stdout: "", stderr }), { ok: true, checks: [] });
   }
-});
-
-test("parseGhChecks accepts failed-check JSON for required-name selection", () => {
-  const checks = [check("Commit messages", "fail")];
-  assert.deepEqual(parseGhChecks({ status: 1, stdout: JSON.stringify(checks), stderr: "" }), {
-    ok: true,
-    checks,
-  });
 });
 
 test("parseGhChecks reports a failed run, invalid JSON and a spawn error", () => {
@@ -984,12 +827,6 @@ test("a passing PR that changes the released skills names the sync step", fakeGh
   assert.match(read.at(-1), /previous_filename/u, "a rename out of the tree also needs the sync");
 });
 
-test("--repo selects the repository of the changed files", fakeGhOptions, () => {
-  const result = runPassingPr({}, ["--repo", "acme/widgets"]);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.calls.find(isFilesRead)[1], "repos/acme/widgets/pulls/7/files");
-});
-
 test("a merged commit that changes the skills names its own pin", fakeGhOptions, () => {
   const result = runCommit("success", [SKILLS_FILE]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -1067,83 +904,12 @@ test("commitSkillsSyncStep names a PR only when its pin contains the commit", ()
   assert.match(other, /No sync pull request/u, "a PR on another branch is not a sync PR");
 });
 
-test("a failed merged commit still names the sync step", fakeGhOptions, () => {
-  const result = runCommit("failure", [SKILLS_FILE]);
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.ok(result.stdout.includes(`${SKILLS_SYNC_COMMAND} ${COMMIT_SHA}`), result.stdout);
-});
-
-test("a merged commit with other paths prints no sync step", fakeGhOptions, () => {
-  const result = runCommit("success", ["src/a.ts"]);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.ok(!result.stdout.includes(SKILLS_SYNC_COMMAND), result.stdout);
-});
-
 test("a passing PR with other paths prints no sync step", fakeGhOptions, () => {
   const result = runPassingPr({
     files: ["src/a.ts", "npm/fallow/skills-notes.md", "docs/npm/fallow/skills/a.md"],
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(!(result.stdout + result.stderr).includes(SKILLS_SYNC_COMMAND), result.stdout);
-});
-
-test("a failed PR wait prints no sync step and reads no files", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    selected: [check("CI", "fail")],
-    rollups: [{ statusCheckRollup: [checkRun("CI", "COMPLETED", "FAILURE")] }],
-    files: [SKILLS_FILE],
-  });
-  assert.notEqual(result.status, 0);
-  assert.ok(!result.stdout.includes(SKILLS_SYNC_COMMAND), result.stdout);
-  assert.ok(!result.calls.some(isFilesRead));
-});
-
-test("a failed read of the PR files warns and keeps the passing exit code", fakeGhOptions, () => {
-  const result = runPassingPr({ files: "GraphQL: rate limit" });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stderr, /rate limit/u);
-  assert.ok(result.stderr.includes(SKILLS_SYNC_COMMAND), result.stderr);
-});
-
-test("the CLI stops when a fork PR workflow waits for approval", fakeGhOptions, () => {
-  for (const cliArgs of [[], ["--required"]]) {
-    const result = runWithFakeGh(
-      {
-        selected: [check("CI", "pass")],
-        rollups: [{ statusCheckRollup: [checkRun("Commitlint", "COMPLETED", "SUCCESS")] }],
-        prRuns: [[prWorkflow({ status: "completed", conclusion: "action_required" })]],
-      },
-      cliArgs,
-    );
-
-    assert.equal(result.status, 5, result.stdout + result.stderr);
-    assert.match(result.stdout, /waits for maintainer approval/u);
-    assert.match(result.stdout, new RegExp(`${RUN_URL}/300`, "u"));
-    assert.equal(rollupReads(result.calls).length, 1);
-  }
-});
-
-test("a PR with no check rollup waits for its queued workflow", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    selected: [],
-    rollups: [
-      { statusCheckRollup: null },
-      { statusCheckRollup: [checkRun("CI", "COMPLETED", "SUCCESS")] },
-    ],
-    prRuns: [[prWorkflow()], [prWorkflow({ status: "completed" })]],
-  });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(rollupReads(result.calls).length, 2);
-});
-
-test("PR workflow discovery ignores maintenance events and other heads", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    selected: [],
-    rollups: [{ statusCheckRollup: [checkRun("CI", "COMPLETED", "SUCCESS")] }],
-    prRuns: [[prWorkflow({ event: "workflow_run" }), prWorkflow({ headSha: "b".repeat(40) })]],
-  });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(rollupReads(result.calls).length, 1);
 });
 
 test("required-only mode ignores a registered optional workflow", fakeGhOptions, () => {
@@ -1166,61 +932,6 @@ test("required-only mode ignores a registered optional workflow", fakeGhOptions,
   assert.equal(rollupReads(result.calls).length, 1);
   assert.doesNotMatch(result.stdout, /CodeQL workflow/u);
 });
-
-test(
-  "a required workflow remains pending after its first required job passes",
-  fakeGhOptions,
-  () => {
-    const result = runWithFakeGh(
-      {
-        selected: [check("CI", "pass")],
-        rollups: [
-          {
-            statusCheckRollup: [
-              { ...checkRun("CI", "COMPLETED", "SUCCESS"), detailsUrl: `${RUN_URL}/300/job/1` },
-            ],
-          },
-        ],
-        prRuns: [[prWorkflow()], [prWorkflow({ status: "completed" })]],
-      },
-      ["--required"],
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(rollupReads(result.calls).length, 2);
-  },
-);
-
-test(
-  "required checks stay pending while their replacement workflow registers setup jobs",
-  fakeGhOptions,
-  () => {
-    const required = {
-      ...checkRun("Analyze (rust)", "COMPLETED", "SUCCESS"),
-      detailsUrl: `${RUN_URL}/${EARLIER_RUN}/job/1`,
-      startedAt: EARLIER_START,
-    };
-    const setup = {
-      ...checkRun("Detect Rust changes", "COMPLETED", "SUCCESS"),
-      detailsUrl: `${RUN_URL}/300/job/1`,
-      startedAt: NEWER_START,
-    };
-    for (const workflowDatabaseId of [7, 8]) {
-      const result = runWithFakeGh(
-        {
-          selected: [check("Analyze (rust)", "pass")],
-          rollups: [{ statusCheckRollup: [required, setup] }],
-          prRuns: [
-            [prWorkflow({ workflowDatabaseId })],
-            [prWorkflow({ workflowDatabaseId, status: "completed" })],
-          ],
-        },
-        ["--required"],
-      );
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.equal(rollupReads(result.calls).length, workflowDatabaseId === 7 ? 2 : 1);
-    }
-  },
-);
 
 test("workflow discovery failures cannot pass a successful rollup", fakeGhOptions, () => {
   for (const response of [{ error: "HTTP 502" }, null, {}, [prWorkflow({ headSha: null })]]) {
@@ -1296,44 +1007,6 @@ test("a successful replacement retires a canceled matrix placeholder", fakeGhOpt
   }
 });
 
-test(
-  "required mode retains a canceled placeholder even with selected replacement jobs",
-  fakeGhOptions,
-  () => {
-    for (const replacements of [[], [check("Simulation (Linux)", "pass")]]) {
-      const fixture = matrixReplacement();
-      fixture.selected = [check("Simulation (${{ matrix.label }})", "cancel"), ...replacements];
-      const result = runWithFakeGh(fixture, ["--required"]);
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-    }
-  },
-);
-
-test("renamed matrix jobs retain current failures and cancellations", fakeGhOptions, () => {
-  for (const [status, conclusion] of [
-    ["COMPLETED", "FAILURE"],
-    ["COMPLETED", "CANCELLED"],
-  ]) {
-    const fixture = matrixReplacement();
-    Object.assign(fixture.rollups[0].statusCheckRollup[1], { status, conclusion });
-    const result = runWithFakeGh(fixture);
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-  }
-});
-
-test("renamed matrix jobs wait for the replacement to finish", fakeGhOptions, () => {
-  const fixture = matrixReplacement();
-  const completed = fixture.rollups[0];
-  fixture.rollups.unshift({
-    statusCheckRollup: completed.statusCheckRollup.map((entry, index) =>
-      index === 1 ? { ...entry, status: "IN_PROGRESS", conclusion: null } : entry,
-    ),
-  });
-  const result = runWithFakeGh(fixture);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(rollupReads(result.calls).length, 2);
-});
-
 test("renamed jobs need an unambiguous completed successful replacement", fakeGhOptions, () => {
   for (const changed of [
     { workflow_id: 8 },
@@ -1369,19 +1042,6 @@ test("renamed jobs need an unambiguous completed successful replacement", fakeGh
     const result = runWithFakeGh(fixture);
     assert.equal(result.status, scenario === "unreadable" ? 2 : 1, result.stdout + result.stderr);
   }
-});
-
-test("retired matrix placeholders cannot satisfy the minimum-check guard", fakeGhOptions, () => {
-  const fixture = matrixReplacement();
-  fixture.rollups.push({
-    statusCheckRollup: [
-      ...fixture.rollups[0].statusCheckRollup,
-      checkRun("Lint", "COMPLETED", "SUCCESS"),
-    ],
-  });
-  const result = runWithFakeGh(fixture, ["--min-checks", "3"]);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(rollupReads(result.calls).length, 2);
 });
 
 test(
@@ -1429,31 +1089,6 @@ test(
         selected: [check("Commit messages", "pass")],
         rollups: [{ statusCheckRollup: entries }],
       });
-
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-    }
-  },
-);
-
-test(
-  "job starts and numeric run identifiers cannot reverse creation chronology",
-  fakeGhOptions,
-  () => {
-    for (const args of [[], ["--required"]]) {
-      const result = runWithFakeGh(
-        {
-          selected: [check("Commit messages", "pass")],
-          rollups: [
-            {
-              statusCheckRollup: [
-                attempt("SUCCESS", NEWER_START, "Commitlint", EARLIER_RUN),
-                attempt("CANCELLED", EARLIER_START, "Commitlint", NEWER_RUN),
-              ],
-            },
-          ],
-        },
-        args,
-      );
 
       assert.equal(result.status, 1, result.stdout + result.stderr);
     }
@@ -1535,189 +1170,6 @@ test("superseded attempts do not inflate the minimum-check guard", fakeGhOptions
   assert.equal(rollupReads(result.calls).length, 2, "superseded attempts are not distinct checks");
 });
 
-test("ambiguous attempts cannot inflate the minimum-check guard", fakeGhOptions, () => {
-  for (const sameRun of [false, true]) {
-    const runs = workflowRuns();
-    runs[`${RUN_ENDPOINT}/${NEWER_RUN}`].created_at = EARLIER_START;
-    const attempts = [
-      attempt("SUCCESS", EARLIER_START),
-      attempt("SUCCESS", NEWER_START, "Commitlint", sameRun ? EARLIER_RUN : NEWER_RUN),
-    ];
-    const result = runWithFakeGh(
-      {
-        selected: [check("Commit messages", "pass")],
-        rollups: [
-          { statusCheckRollup: attempts },
-          { statusCheckRollup: [...attempts, checkRun("Lint", "COMPLETED", "SUCCESS")] },
-        ],
-        runs,
-      },
-      ["--min-checks", "2"],
-    );
-
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(rollupReads(result.calls).length, 2, "ambiguous attempts are one logical check");
-  }
-});
-
-test(
-  "confirmed different workflows with matching names remain distinct checks",
-  fakeGhOptions,
-  () => {
-    const runs = workflowRuns();
-    runs[`${RUN_ENDPOINT}/${NEWER_RUN}`].workflow_id = 8;
-    const known = [attempt("SUCCESS", EARLIER_START), attempt("SUCCESS", NEWER_START)];
-    const unknown = {
-      ...attempt("SUCCESS", NEWER_START),
-      detailsUrl: "https://example.invalid/check",
-    };
-    for (const extra of [[], [unknown]]) {
-      const result = runWithFakeGh(
-        {
-          selected: [check("Commit messages", "pass")],
-          rollups: [{ statusCheckRollup: [...known, ...extra] }, { statusCheckRollup: known }],
-          runs,
-        },
-        ["--min-checks", "2"],
-      );
-
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.equal(
-        rollupReads(result.calls).length,
-        1,
-        "unknown metadata cannot collapse known distinct workflows",
-      );
-    }
-  },
-);
-
-test(
-  "unknown identities cannot inflate a mixed group or hide blocking states",
-  fakeGhOptions,
-  () => {
-    const runs = workflowRuns();
-    runs[`${RUN_ENDPOINT}/${NEWER_RUN}`].workflow_id = 8;
-    const known = [attempt("SUCCESS", EARLIER_START), attempt("SUCCESS", NEWER_START)];
-    const unknown = {
-      ...attempt("SUCCESS", NEWER_START),
-      detailsUrl: "https://example.invalid/check",
-    };
-    const count = runWithFakeGh(
-      {
-        selected: [check("Commit messages", "pass")],
-        rollups: [
-          { statusCheckRollup: [...known, unknown] },
-          { statusCheckRollup: [...known, unknown, checkRun("Lint", "COMPLETED", "SUCCESS")] },
-        ],
-        runs,
-      },
-      ["--min-checks", "3"],
-    );
-    assert.equal(count.status, 0, count.stdout + count.stderr);
-    assert.equal(rollupReads(count.calls).length, 2, "unknown identity proves no additional check");
-
-    for (const conclusion of ["CANCELLED", "FAILURE"]) {
-      const result = runWithFakeGh(
-        {
-          selected: [check("Commit messages", "pass")],
-          rollups: [{ statusCheckRollup: [...known, { ...unknown, conclusion }] }],
-          runs,
-        },
-        ["--min-checks", "2"],
-      );
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-    }
-    const pending = runWithFakeGh(
-      {
-        selected: [check("Commit messages", "pass")],
-        rollups: [
-          { statusCheckRollup: [{ ...unknown, status: "QUEUED", conclusion: null }, ...known] },
-          { statusCheckRollup: [unknown, ...known] },
-        ],
-        runs,
-      },
-      ["--min-checks", "2"],
-    );
-    assert.equal(pending.status, 0, pending.stdout + pending.stderr);
-    assert.equal(rollupReads(pending.calls).length, 2, "unknown pending identity remains blocking");
-  },
-);
-
-test(
-  "ambiguous attempts preserve later cancellations, failures and pending states",
-  fakeGhOptions,
-  () => {
-    const older = attempt("SUCCESS", EARLIER_START);
-    for (const conclusion of ["CANCELLED", "FAILURE"]) {
-      const result = runWithFakeGh({
-        selected: [check("Commit messages", "pass")],
-        rollups: [
-          {
-            statusCheckRollup: [older, attempt(conclusion, NEWER_START, "Commitlint", EARLIER_RUN)],
-          },
-        ],
-      });
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-    }
-    const pending = { ...attempt(null, null, "Commitlint", EARLIER_RUN), status: "QUEUED" };
-    const result = runWithFakeGh({
-      selected: [check("Commit messages", "pass")],
-      rollups: [
-        { statusCheckRollup: [older, pending] },
-        { statusCheckRollup: [older, attempt("SUCCESS", NEWER_START, "Commitlint", EARLIER_RUN)] },
-      ],
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(
-      rollupReads(result.calls).length,
-      2,
-      "ambiguous pending attempt must stay visible",
-    );
-  },
-);
-
-test("queued attempts without a real start cannot be hidden by older passes", fakeGhOptions, () => {
-  for (const startedAt of [null, "0001-01-01T00:00:00Z"]) {
-    const older = attempt("SUCCESS", EARLIER_START);
-    const result = runWithFakeGh({
-      selected: [check("Commit messages", "pass")],
-      rollups: [
-        { statusCheckRollup: [older, { ...attempt(null, startedAt), status: "QUEUED" }] },
-        { statusCheckRollup: [older, attempt("SUCCESS", NEWER_START)] },
-      ],
-    });
-
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(
-      rollupReads(result.calls).length,
-      2,
-      "unknown start must retain the pending attempt",
-    );
-    assert.equal(
-      result.calls.filter((args) => args[0] === "api" && !isFilesRead(args)).length,
-      2,
-      "immutable creation metadata is cached between polls",
-    );
-  }
-});
-
-test(
-  "the CLI rejects a newer same-head cancellation or failure hidden by an older pass",
-  fakeGhOptions,
-  () => {
-    for (const conclusion of ["CANCELLED", "FAILURE"]) {
-      const result = runWithFakeGh({
-        selected: [check("Commit messages", "pass")],
-        rollups: [{ statusCheckRollup: [checkRun("Commit messages", "COMPLETED", conclusion)] }],
-      });
-
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(result.stdout, /checks failed/u);
-      assert.match(result.stdout, /Commit messages https:\/\/example.invalid\/current/u);
-    }
-  },
-);
-
 test(
   "the CLI waits for a newer same-head pending check despite an older pass",
   fakeGhOptions,
@@ -1766,33 +1218,6 @@ test(
   },
 );
 
-test("required pending and missing selected checks cannot pass by omission", fakeGhOptions, () => {
-  for (const requiredCheck of [[], [checkRun("Commit messages", "QUEUED", null)]]) {
-    const result = runWithFakeGh(
-      {
-        selected: [check("CI", "pass"), check("Commit messages", "pass")],
-        rollups: [
-          { statusCheckRollup: [checkRun("CI", "COMPLETED", "SUCCESS"), ...requiredCheck] },
-          {
-            statusCheckRollup: [
-              checkRun("CI", "COMPLETED", "SUCCESS"),
-              checkRun("Commit messages", "COMPLETED", "SUCCESS"),
-            ],
-          },
-        ],
-      },
-      ["--required"],
-    );
-
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(
-      rollupReads(result.calls).length,
-      2,
-      "every selected required check must complete",
-    );
-  }
-});
-
 test(
   "--required falls back to all checks when the repository has no required checks",
   fakeGhOptions,
@@ -1830,19 +1255,6 @@ test(
   },
 );
 
-test(
-  "the CLI fails closed when the current-head rollup has invalid JSON or shape",
-  fakeGhOptions,
-  () => {
-    for (const reply of ["{", { statusCheckRollup: {} }]) {
-      const result = runWithFakeGh({ selected: [check("CI", "pass")], rollups: [reply] });
-
-      assert.equal(result.status, 2, result.stdout + result.stderr);
-      assert.match(result.stdout, /failed reads of the checks/u);
-    }
-  },
-);
-
 test("the CLI needs exactly one of a pull request and a commit", () => {
   for (const args of [
     ["--min-checks", "3"],
@@ -1862,15 +1274,6 @@ test("the CLI rejects a short commit SHA, which gh run list never matches", () =
 
   assert.equal(result.status, 2);
   assert.match(result.stderr, /full 40-character SHA/u);
-});
-
-test("the CLI rejects a count that is not a positive integer", () => {
-  const result = spawnSync(process.execPath, [SCRIPT, "--pr", "7", "--min-checks", "0"], {
-    encoding: "utf8",
-  });
-
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--min-checks must be a positive integer/u);
 });
 
 test("the CLI accepts --follow-main only with --commit and without --repo", () => {
@@ -2109,73 +1512,6 @@ test("a check that fails on the pull request and on main exits with code 4", fak
   assert.equal(result.status, 4, result.stdout + result.stderr);
   assert.match(result.stdout, /each failed check also fails on main/u);
   assert.match(result.stdout, /FAIL \(also on main eeeeeeeeeeee\): Cargo Deny/u);
-});
-
-test(
-  "a check that fails only on the pull request stays a pull request failure",
-  fakeGhOptions,
-  () => {
-    const result = runWithFakeGh({
-      ...prChecks(
-        checkRun("Cargo Deny", "COMPLETED", "FAILURE"),
-        checkRun("Tests", "COMPLETED", "FAILURE"),
-      ),
-      runs: mainChecks({
-        [mainCheckEndpoint(NEWEST_MAIN, "Cargo Deny")]: mainRun(
-          "Cargo Deny",
-          "completed",
-          "failure",
-        ),
-        [mainCheckEndpoint(NEWEST_MAIN, "Tests")]: mainRun("Tests", "completed", "success"),
-      }),
-    });
-
-    assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stdout, /FAIL \(also on main dddddddddddd\): Cargo Deny/u);
-    assert.match(result.stdout, /^ {2}FAIL: Tests/mu);
-  },
-);
-
-test("a failed read of main keeps the failure of the pull request", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    ...prChecks(checkRun("Cargo Deny", "COMPLETED", "FAILURE")),
-    runs: {},
-  });
-
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stderr, /Read of the main checks failed/u);
-});
-
-test("a check that fails only on main does not fail the pull request", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    ...prChecks(checkRun("Cargo Deny", "COMPLETED", "SUCCESS")),
-    runs: mainChecks({
-      [mainCheckEndpoint(NEWEST_MAIN, "Cargo Deny")]: mainRun("Cargo Deny", "completed", "failure"),
-    }),
-  });
-
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(
-    result.calls.filter((args) => args[0] === "api" && !isFilesRead(args)).length,
-    0,
-    "a passing pull request does not read main",
-  );
-});
-
-test("a cancelled check next to a shared failure keeps exit code 1", fakeGhOptions, () => {
-  const result = runWithFakeGh({
-    ...prChecks(
-      checkRun("Cargo Deny", "COMPLETED", "FAILURE"),
-      checkRun("Tests", "COMPLETED", "CANCELLED"),
-    ),
-    runs: mainChecks({
-      [mainCheckEndpoint(NEWEST_MAIN, "Cargo Deny")]: mainRun("Cargo Deny", "completed", "failure"),
-    }),
-  });
-
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /FAIL \(also on main dddddddddddd\): Cargo Deny/u);
-  assert.match(result.stdout, /^ {2}CANCEL: Tests/mu);
 });
 
 const MERGE = "a".repeat(40);

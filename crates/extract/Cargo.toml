@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/analysis/file-types/"
 keywords.workspace = true
 categories.workspace = true
-description = "AST extraction engine for fallow codebase intelligence (parser, complexity, SFC / Astro / MDX / CSS)"
+description = "AST extraction engine for fallow (parser, complexity, SFC / Astro / MDX / CSS)"
 readme = "../../README.md"
 
 [lib]

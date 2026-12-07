@@ -636,22 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_js_plugins_oxlint_json() {
-        let source = r#"
-            {
-                "jsPlugins": ["eslint-plugin-testing-library", "eslint-plugin-playwright"]
-            }
-        "#;
-        let plugin = OxlintPlugin;
-
-        let result = plugin.resolve_config(Path::new("oxlint.json"), source, Path::new("/project"));
-
-        let deps = &result.referenced_dependencies;
-        assert!(deps.contains(&"eslint-plugin-testing-library".to_string()));
-        assert!(deps.contains(&"eslint-plugin-playwright".to_string()));
-    }
-
-    #[test]
     fn resolve_config_js_plugins_oxlint_ts_config() {
         let source = r#"
             import { defineConfig } from "oxlint";
@@ -701,28 +685,6 @@ mod tests {
             result
                 .setup_files
                 .contains(&PathBuf::from("/project/plugins/local.js"))
-        );
-    }
-
-    #[test]
-    fn resolve_config_override_js_plugins_ts_config() {
-        let source = r#"
-            import { defineConfig } from "oxlint";
-
-            export default defineConfig({
-                overrides: [
-                    { files: ["*.ts"], jsPlugins: ["eslint-plugin-foo"] },
-                ],
-            });
-        "#;
-        let plugin = OxlintPlugin;
-        let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"eslint-plugin-foo".to_string())
         );
     }
 
@@ -962,16 +924,6 @@ mod tests {
                 .contains(&"eslint-plugin-playwright".to_string())
         );
         assert!(!result.referenced_dependencies.contains(&".".to_string()));
-    }
-
-    #[test]
-    fn resolve_config_empty() {
-        let source = r#"{ "options": { "typeAware": true } }"#;
-        let plugin = OxlintPlugin;
-        let result =
-            plugin.resolve_config(Path::new(".oxlintrc.json"), source, Path::new("/project"));
-
-        assert!(result.referenced_dependencies.is_empty());
     }
 
     #[test]

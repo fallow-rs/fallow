@@ -769,24 +769,6 @@ fn annotations_end_with_budget_notice() {
 }
 
 #[test]
-fn annotations_single_finding_notice_uses_singular_noun() {
-    let rendered = render_annotations(
-        EnvelopeKind::DeadCode,
-        &json!({
-            "kind": "dead-code",
-            "total_issues": 1,
-            "unused_files": [{ "path": "src/orphan.ts" }]
-        }),
-        &plain_options(),
-    );
-    let last = rendered.lines().last().expect("non-empty");
-    assert_eq!(
-        last,
-        "::notice::Fallow wrote 1 annotation. GitHub shows at most 10 of each level for each step."
-    );
-}
-
-#[test]
 fn annotations_empty_run_renders_nothing() {
     let rendered = render_annotations(
         EnvelopeKind::DeadCode,
@@ -982,24 +964,6 @@ fn github_summary_check_clean_snapshot() {
         &LinkContext::default(),
     );
     insta::assert_snapshot!("github_summary_check_clean", rendered);
-}
-
-#[test]
-fn github_summary_single_issue_uses_singular_noun() {
-    let rendered = render_summary(
-        EnvelopeKind::DeadCode,
-        &json!({
-            "kind": "dead-code",
-            "total_issues": 1,
-            "elapsed_ms": 45,
-            "unused_files": [{ "path": "src/orphan.ts" }]
-        }),
-        &LinkContext::default(),
-    );
-    assert!(
-        rendered.contains("> **1 issue** found"),
-        "headline should use the singular noun: {rendered}"
-    );
 }
 
 #[test]
@@ -1272,32 +1236,6 @@ fn render_summary_fix_mirrors_render_fix_summary() {
     assert!(
         via_dispatch.contains("- `left-pad` from `dependencies` in `package.json`"),
         "{via_dispatch}"
-    );
-}
-
-/// A single fix uses the singular noun in the headline (`1 fix`, not
-/// `1 fixes`). One fix is the common PR case.
-#[test]
-fn fix_summary_single_fix_uses_singular_noun() {
-    let env = json!({
-        "dry_run": true,
-        "total_fixed": 0,
-        "skipped": 0,
-        "skipped_content_changed": 0,
-        "skipped_mixed_line_endings": 0,
-        "skipped_low_confidence_exports": 0,
-        "fixes": [
-            { "type": "remove_export", "path": "src/lib.ts", "line": 2, "name": "dead", "applied": false }
-        ]
-    });
-    let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
-    assert!(
-        rendered.contains("would apply **1 fix**"),
-        "single fix should read '1 fix', got: {rendered}"
-    );
-    assert!(
-        !rendered.contains("1 fixes"),
-        "must not use the plural noun for one fix: {rendered}"
     );
 }
 

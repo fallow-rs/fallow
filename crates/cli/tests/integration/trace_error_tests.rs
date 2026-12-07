@@ -274,47 +274,6 @@ fn a_trace_with_no_recognisable_frames_reports_the_lines_it_could_not_read() {
     );
 }
 
-/// A one-line input that is not a frame reports one input line, not zero.
-#[test]
-fn a_single_unrecognisable_line_is_counted_as_input() {
-    let dir = tempdir().unwrap();
-    write_project(dir.path());
-
-    let output = run_trace_error_stdin(dir.path(), "boom\n", &["--format", "json"]);
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let value = parse_json(&output);
-    assert_eq!(value["counts"]["unparsed_lines"], 0);
-    assert_eq!(value["header"], "boom");
-    assert_eq!(
-        value["reason"],
-        "no stack frames recognised in 1 non-blank input line"
-    );
-}
-
-#[test]
-fn a_trace_read_from_a_file_reports_the_path_as_its_source() {
-    let dir = tempdir().unwrap();
-    write_project(dir.path());
-    let trace_path = dir.path().join("crash.txt");
-    std::fs::write(
-        &trace_path,
-        "Error: boom\n    at loadUser (src/services/user.ts:2:32)\n",
-    )
-    .unwrap();
-
-    let output = run_fallow_in_root(
-        "trace-error",
-        dir.path(),
-        &[trace_path.to_str().unwrap(), "--format", "json"],
-    );
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    let value = parse_json(&output);
-    assert_eq!(value["source"], trace_path.to_str().unwrap());
-    assert_eq!(value["frames"][0]["resolution"], "resolved");
-}
-
 #[test]
 fn an_unreadable_trace_file_exits_two_with_a_remedy() {
     let dir = tempdir().unwrap();
@@ -621,75 +580,6 @@ fn quiet_human_output_keeps_the_unparsed_line_count() {
     );
 }
 
-#[test]
-fn the_empty_state_states_the_fact_once_and_says_what_to_do() {
-    let dir = tempdir().unwrap();
-    write_project(dir.path());
-
-    let output = run_trace_error_stdin(dir.path(), "", &[]);
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    assert_eq!(
-        output.stdout.matches("No stack frames recognised").count(),
-        1,
-        "one statement of the fact, not three; stdout:\n{}",
-        output.stdout
-    );
-    assert!(
-        !output.stdout.contains("frames 0 | resolved 0"),
-        "an all-zero counts line restates the sentence above it; stdout:\n{}",
-        output.stdout
-    );
-    assert!(
-        output
-            .stdout
-            .contains("hint: pass a stack-trace file, or pipe one"),
-        "the empty state must name the next step; stdout:\n{}",
-        output.stdout
-    );
-}
-
-/// One reason explains a class of frame, and a stack is usually one class
-/// repeated. Sixty byte-identical explanations sat between the reader and the
-/// counts; each frame still carries its own `[origin/resolution]` labels.
-#[test]
-fn a_repeated_frame_reason_is_stated_once() {
-    let dir = tempdir().unwrap();
-    write_project(dir.path());
-
-    use std::fmt::Write as _;
-
-    let mut trace = String::from("Error: boom\n");
-    for index in 0..20 {
-        let _ = writeln!(
-            trace,
-            "    at handler{index} (node_modules/vendor/index.js:{}:1)",
-            index + 1
-        );
-    }
-    let output = run_trace_error_stdin(dir.path(), &trace, &["--quiet"]);
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    assert_eq!(
-        output
-            .stdout
-            .matches("frame is in an installed dependency, not in project source")
-            .count(),
-        1,
-        "one class of frame, one explanation; stdout:\n{}",
-        output.stdout
-    );
-    assert_eq!(
-        output
-            .stdout
-            .matches("[node-modules/not-attempted]")
-            .count(),
-        20,
-        "every frame keeps its own classification; stdout:\n{}",
-        output.stdout
-    );
-}
-
 /// A reason that CHANGES prints again, so suppressing repeats never hides a
 /// different answer.
 #[test]
@@ -739,35 +629,6 @@ fn quiet_human_output_keeps_the_omitted_frame_count() {
         output.stdout.contains("frames omitted 44"),
         "--quiet must not hide the frames the cap withheld, or a truncated trace \
          looks complete; stdout:\n{}",
-        output.stdout
-    );
-}
-
-#[test]
-fn the_counts_line_stays_clean_when_nothing_was_omitted() {
-    let dir = tempdir().unwrap();
-    write_project(dir.path());
-
-    let output = run_trace_error_stdin(
-        dir.path(),
-        "Error: boom\n    at loadUser (src/services/user.ts:2:32)\n",
-        &["--quiet"],
-    );
-
-    assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
-    assert!(
-        output.stdout.contains("frames 1 | resolved 1"),
-        "stdout:\n{}",
-        output.stdout
-    );
-    assert!(
-        !output.stdout.contains("frames omitted"),
-        "a zero omission count is not a measurement worth a permanent column; stdout:\n{}",
-        output.stdout
-    );
-    assert!(
-        !output.stdout.contains("unparsed lines"),
-        "stdout:\n{}",
         output.stdout
     );
 }

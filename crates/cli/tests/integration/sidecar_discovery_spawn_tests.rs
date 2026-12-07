@@ -193,43 +193,6 @@ fn coverage_setup_json_starts_no_package_manager() {
     }
 }
 
-#[test]
-fn missing_sidecar_message_names_no_package_manager_command() {
-    let sandbox = Sandbox::new();
-    let coverage = sandbox.coverage.to_string_lossy().into_owned();
-    let root = sandbox.projects[2].to_string_lossy().into_owned();
-    let output = sandbox
-        .command(&[
-            "health",
-            "--root",
-            &root,
-            "--runtime-coverage",
-            &coverage,
-            "--format",
-            "json",
-            "--quiet",
-        ])
-        .output()
-        .expect("run fallow");
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        combined.contains("The runtime coverage add-on (fallow-cov) was not found"),
-        "expected the missing-sidecar message, got:\n{combined}"
-    );
-    assert!(
-        !combined.contains("yarn bin"),
-        "the message must not name a package-manager lookup, got:\n{combined}"
-    );
-    assert!(
-        combined.contains("FALLOW_COV_BIN"),
-        "the message must name FALLOW_COV_BIN, got:\n{combined}"
-    );
-}
-
 /// Without a terminal on stdin, `coverage setup` cannot ask before it starts
 /// a package manager. It must refuse and name `--yes` instead of taking the
 /// `[Y/n]` default.

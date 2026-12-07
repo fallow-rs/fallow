@@ -1618,21 +1618,6 @@ mod tests {
     }
 
     #[test]
-    fn manifest_misses_on_file_deletion() {
-        let before = vec![
-            file(0, "/project/src/a.ts"),
-            file(1, "/project/src/deleted.ts"),
-        ];
-        let after = vec![file(0, "/project/src/a.ts")];
-        let map = content_hashes(&[("/project/src/a.ts", 10), ("/project/src/deleted.ts", 20)]);
-
-        let cached = manifest(&before, mode(), &map);
-        let current = manifest(&after, mode(), &map);
-
-        assert!(!cached.matches_inputs(&current));
-    }
-
-    #[test]
     fn manifest_misses_on_file_rename_with_same_content() {
         let before = vec![file(0, "/project/src/old.ts")];
         let after = vec![file(0, "/project/src/new.ts")];

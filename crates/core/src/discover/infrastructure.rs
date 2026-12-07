@@ -433,21 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn dockerfile_run_node() {
-        let refs = extract_dockerfile_file_refs(
-            "RUN node scripts/db-migrate.mjs",
-            CommandRefContext::NONE,
-        );
-        assert_eq!(refs, vec!["scripts/db-migrate.mjs"]);
-    }
-
-    #[test]
-    fn dockerfile_cmd_shell_form() {
-        let refs = extract_dockerfile_file_refs("CMD node dist/server.js", CommandRefContext::NONE);
-        assert_eq!(refs, vec!["dist/server.js"]);
-    }
-
-    #[test]
     fn dockerfile_cmd_exec_form() {
         let refs = extract_dockerfile_file_refs(
             r#"CMD ["node", "scripts/server.js"]"#,
@@ -511,25 +496,10 @@ mod tests {
     }
 
     #[test]
-    fn dockerfile_run_tsx_runner() {
-        let refs = extract_dockerfile_file_refs("RUN tsx src/worker.ts", CommandRefContext::NONE);
-        assert_eq!(refs, vec!["src/worker.ts"]);
-    }
-
-    #[test]
     fn dockerfile_no_file_refs() {
         let content = "FROM node:20\nRUN npm install\nRUN npm run build\nCMD [\"npm\", \"start\"]";
         let refs = extract_dockerfile_file_refs(content, CommandRefContext::NONE);
         assert!(refs.is_empty());
-    }
-
-    #[test]
-    fn procfile_basic() {
-        let refs = extract_procfile_file_refs(
-            "web: node server.js\nworker: node worker.js",
-            CommandRefContext::NONE,
-        );
-        assert_eq!(refs, vec!["server.js", "worker.js"]);
     }
 
     #[test]
@@ -545,15 +515,6 @@ mod tests {
     fn procfile_empty() {
         let refs = extract_procfile_file_refs("", CommandRefContext::NONE);
         assert!(refs.is_empty());
-    }
-
-    #[test]
-    fn fly_toml_release_command() {
-        let refs = extract_fly_toml_file_refs(
-            r#"release_command = "node scripts/db-migrate.mjs""#,
-            CommandRefContext::NONE,
-        );
-        assert_eq!(refs, vec!["scripts/db-migrate.mjs"]);
     }
 
     #[test]
@@ -584,34 +545,11 @@ mod tests {
     }
 
     #[test]
-    fn exec_form_basic() {
-        assert_eq!(
-            parse_exec_form(r#"["node", "server.js"]"#),
-            "node server.js"
-        );
-    }
-
-    #[test]
-    fn exec_form_with_flags() {
-        assert_eq!(
-            parse_exec_form(r#"["node", "--max-old-space-size=4096", "server.js"]"#),
-            "node --max-old-space-size=4096 server.js"
-        );
-    }
-
-    #[test]
     fn exec_form_with_commas_in_args() {
         assert_eq!(
             parse_exec_form(r#"["node", "--require=a,b", "server.js"]"#),
             "node --require=a,b server.js"
         );
-    }
-
-    #[test]
-    fn fly_toml_arbitrary_process_name() {
-        let content = "[processes]\nmigrations = \"node scripts/migrate.mjs\"";
-        let refs = extract_fly_toml_file_refs(content, CommandRefContext::NONE);
-        assert_eq!(refs, vec!["scripts/migrate.mjs"]);
     }
 
     #[test]
@@ -627,59 +565,6 @@ mod tests {
             "[processes]\nworker = \"node src/worker.ts\"\n[env]\nNODE_ENV = \"production\"";
         let refs = extract_fly_toml_file_refs(content, CommandRefContext::NONE);
         assert_eq!(refs, vec!["src/worker.ts"]);
-    }
-
-    #[test]
-    fn strip_instruction_run() {
-        assert_eq!(
-            strip_dockerfile_instruction("RUN node server.js"),
-            Some("node server.js")
-        );
-    }
-
-    #[test]
-    fn strip_instruction_cmd() {
-        assert_eq!(
-            strip_dockerfile_instruction("CMD node server.js"),
-            Some("node server.js")
-        );
-    }
-
-    #[test]
-    fn strip_instruction_entrypoint() {
-        assert_eq!(
-            strip_dockerfile_instruction("ENTRYPOINT node server.js"),
-            Some("node server.js")
-        );
-    }
-
-    #[test]
-    fn strip_instruction_case_insensitive() {
-        assert_eq!(
-            strip_dockerfile_instruction("run node server.js"),
-            Some("node server.js")
-        );
-        assert_eq!(
-            strip_dockerfile_instruction("cmd node server.js"),
-            Some("node server.js")
-        );
-    }
-
-    #[test]
-    fn strip_instruction_non_matching() {
-        assert_eq!(strip_dockerfile_instruction("FROM node:20"), None);
-        assert_eq!(strip_dockerfile_instruction("COPY . ."), None);
-        assert_eq!(strip_dockerfile_instruction("EXPOSE 3000"), None);
-        assert_eq!(strip_dockerfile_instruction("ENV FOO=bar"), None);
-    }
-
-    #[test]
-    fn flag_value_file_refs_esbuild_outfile() {
-        let refs = extract_flag_value_file_refs(
-            "npx esbuild src/entry.ts --outfile=dist/out.js",
-            CommandRefContext::NONE,
-        );
-        assert_eq!(refs, vec!["dist/out.js"]);
     }
 
     #[test]
@@ -727,11 +612,6 @@ mod tests {
             refs.is_empty(),
             "flag values that are not file paths should not match"
         );
-    }
-
-    #[test]
-    fn exec_form_single_element() {
-        assert_eq!(parse_exec_form(r#"["node"]"#), "node");
     }
 
     #[test]

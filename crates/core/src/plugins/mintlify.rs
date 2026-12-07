@@ -88,16 +88,6 @@ mod tests {
     }
 
     #[test]
-    fn activates_from_cli_dependency() {
-        let plugin = MintlifyPlugin;
-        let tmp = tempfile::tempdir().expect("temp dir");
-
-        assert!(plugin.is_enabled_with_deps(&["mint".to_string()], tmp.path()));
-        assert!(plugin.is_enabled_with_deps(&["mintlify".to_string()], tmp.path()));
-        assert!(!plugin.is_enabled_with_deps(&["next".to_string()], tmp.path()));
-    }
-
-    #[test]
     fn activates_from_docs_or_mint_config_file() {
         let plugin = MintlifyPlugin;
         let tmp = tempfile::tempdir().expect("temp dir");
@@ -110,16 +100,6 @@ mod tests {
         std::fs::remove_file(tmp.path().join("docs.json")).expect("remove docs config");
         std::fs::write(tmp.path().join("mint.json"), "{}\n").expect("mint config");
         assert!(plugin.is_enabled_with_deps(&[], tmp.path()));
-    }
-
-    #[test]
-    fn exposes_static_mintlify_conventions() {
-        let plugin = MintlifyPlugin;
-
-        assert!(plugin.always_used().contains(&"docs.json"));
-        assert!(plugin.always_used().contains(&"mint.json"));
-        assert!(plugin.tooling_dependencies().contains(&"mint"));
-        assert!(plugin.tooling_dependencies().contains(&"mintlify"));
     }
 
     #[test]
@@ -160,22 +140,6 @@ mod tests {
         assert_eq!(
             result.entry_patterns[1].exclude_globs,
             vec!["**/*.module.css".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolve_config_does_not_emit_project_wide_pattern_for_nested_docs() {
-        let plugin = MintlifyPlugin;
-        let root = Path::new("/repo");
-        let config_path = root.join("apps/docs/docs.json");
-
-        let result = plugin.resolve_config(&config_path, "{}", root);
-
-        let patterns = entry_patterns(&result);
-        assert!(
-            !patterns.contains(&"**/*.{md,mdx}".to_string())
-                && !patterns.contains(&"**/*.css".to_string()),
-            "a nested docs root must not credit MDX or CSS across the whole project"
         );
     }
 

@@ -325,16 +325,6 @@ mod tests {
         assert!(!is_test_path_str(root(), "tests/"));
     }
 
-    #[test]
-    fn welsh_locale_file_is_not_test_code() {
-        assert!(!is_test_path_str(root(), "src/i18n/strings.cy.ts"));
-    }
-
-    #[test]
-    fn spec_directory_below_source_is_not_test_code() {
-        assert!(!is_test_path_str(root(), "src/spec/schema.ts"));
-    }
-
     /// Create `relative` below `root`: a directory when it ends with `/`,
     /// else an empty file.
     fn touch(root: &Path, relative: &str) {

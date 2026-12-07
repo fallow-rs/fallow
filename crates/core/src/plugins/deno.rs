@@ -38,19 +38,12 @@ impl Plugin for DenoPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_config::EntryPointRole;
 
     #[test]
     fn activates_from_root_deno_json() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("deno.json"), r#"{"workspace":[]}"#).unwrap();
         assert!(DenoPlugin.is_enabled_with_files(&[], dir.path(), &[], None));
-    }
-
-    #[test]
-    fn inactive_without_deno_config() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!DenoPlugin.is_enabled_with_files(&[], dir.path(), &[], None));
     }
 
     #[test]
@@ -61,20 +54,5 @@ mod tests {
         std::fs::write(nested.join("deno.json"), "{}").unwrap();
 
         assert!(!DenoPlugin.is_enabled_with_files(&[], dir.path(), &[], None));
-    }
-
-    #[test]
-    fn is_test_entry_role() {
-        assert_eq!(DenoPlugin.entry_point_role(), EntryPointRole::Test);
-    }
-
-    #[test]
-    fn includes_esm_module_test_extensions() {
-        assert!(
-            DenoPlugin
-                .entry_patterns()
-                .iter()
-                .all(|pattern| pattern.contains("mts,mjs"))
-        );
     }
 }

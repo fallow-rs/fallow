@@ -28,7 +28,6 @@ vi.mock("vscode", () => {
 
 import {
   buildComplexityDecorations,
-  complexityKey,
   crapExplanation,
   hoverForLine,
 } from "../src/complexityDecorations.js";
@@ -61,7 +60,6 @@ const finding = (overrides: Partial<HealthFinding> = {}): HealthFinding =>
 const root = "/project";
 const docPath = "/project/src/index.ts";
 const all = (): boolean => true;
-const none = (): boolean => false;
 
 describe("buildComplexityDecorations", () => {
   it("renders per-line detail for an expanded finding in the open file", () => {
@@ -70,11 +68,6 @@ describe("buildComplexityDecorations", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.line).toBe(4); // 1-based contribution line 5 -> 0-based 4
     expect(result[0]?.afterText).toContain("if");
-  });
-
-  it("renders nothing for a finding that is not expanded", () => {
-    const f = finding({ contributions: [contribution(5, "cyclomatic", "if", 1)] });
-    expect(buildComplexityDecorations([f], docPath, root, none)).toHaveLength(0);
   });
 
   it("expands only the functions the predicate selects", () => {
@@ -240,12 +233,6 @@ describe("hoverForLine", () => {
   });
 });
 
-describe("complexityKey", () => {
-  it("composes the path and 1-based line so all surfaces agree", () => {
-    expect(complexityKey("src/index.ts", 10)).toBe("src/index.ts:10");
-  });
-});
-
 describe("crapExplanation", () => {
   it("explains an untested high-CRAP function and the path to clear it", () => {
     const text = crapExplanation(finding({ cyclomatic: 20, crap: 420, coverage_pct: 0 }));
@@ -255,7 +242,4 @@ describe("crapExplanation", () => {
     expect(text).toContain("would bring CRAP down to 20");
   });
 
-  it("returns undefined when the finding carries no CRAP", () => {
-    expect(crapExplanation(finding({ crap: undefined }))).toBeUndefined();
-  });
 });

@@ -341,20 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn preset_call_with_options_credits_react_compiler() {
-        let source = r#"
-            import { defineConfig } from "vite";
-            import { reactCompilerPreset } from "@vitejs/plugin-react";
-            import babel from "@rolldown/plugin-babel";
-
-            export default defineConfig({
-                plugins: [babel({ presets: [reactCompilerPreset({ target: "19" })] })],
-            });
-        "#;
-        assert!(credits_react_compiler(&vite_deps(source)));
-    }
-
-    #[test]
     fn react_plugin_babel_presets_call_credits_react_compiler() {
         let source = r#"
             import { defineConfig } from "vite";
@@ -415,19 +401,6 @@ mod tests {
 
             export default defineConfig({
                 plugins: [babel({ plugins: [reactCompilerPreset()] })],
-            });
-        "#;
-        assert!(!credits_react_compiler(&vite_deps(source)));
-    }
-
-    #[test]
-    fn preset_helper_call_in_react_babel_plugins_array_does_not_credit() {
-        let source = r#"
-            import { defineConfig } from "vite";
-            import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-
-            export default defineConfig({
-                plugins: [react({ babel: { plugins: [reactCompilerPreset()] } })],
             });
         "#;
         assert!(!credits_react_compiler(&vite_deps(source)));

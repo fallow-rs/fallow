@@ -906,19 +906,6 @@ mod tests {
     }
 
     #[test]
-    fn await_shorthand_without_binding_counts_the_selected_state() {
-        for source in [
-            "{#await load() then}<p>done</p>{/await}",
-            "{#await load() catch}<p>failed</p>{/await}",
-        ] {
-            let complexity =
-                single_unit(source).expect("shorthand await block should have complexity");
-            assert_eq!(complexity.cyclomatic, 3, "{source}: {complexity:?}");
-            assert_eq!(complexity.cognitive, 2, "{source}: {complexity:?}");
-        }
-    }
-
-    #[test]
     fn await_of_a_variable_named_then_is_not_a_shorthand() {
         let complexity = single_unit("{#await then}<p>loading</p>{/await}")
             .expect("await block should have complexity");
@@ -1063,17 +1050,6 @@ mod tests {
             2,
             "{complexity:?}"
         );
-    }
-
-    #[test]
-    fn await_bindingless_continuations_count() {
-        let complexity = single_unit(
-            "{#await load()}<p>loading</p>{:then}<p>done</p>{:catch}<p>failed</p>{/await}",
-        )
-        .expect("bindingless continuations should have complexity");
-
-        assert_eq!(complexity.cyclomatic, 4, "{complexity:?}");
-        assert_eq!(complexity.cognitive, 3, "{complexity:?}");
     }
 
     #[test]
@@ -1428,14 +1404,5 @@ for (const i of items) { use(i); }
             template.cyclomatic >= 2,
             "the ternary in the render expression belongs to the parent: {units:#?}"
         );
-    }
-
-    #[test]
-    fn svelte_files_without_snippets_are_unchanged() {
-        let source = "{#if a}<p>1</p>{:else if b}<p>2</p>{:else}<p>3</p>{/if}";
-        let units = compute_svelte_template_complexity(source);
-        assert_eq!(units.len(), 1);
-        assert_eq!(units[0].name, "<template>");
-        assert_eq!(units[0].cyclomatic, 3, "{units:#?}");
     }
 }

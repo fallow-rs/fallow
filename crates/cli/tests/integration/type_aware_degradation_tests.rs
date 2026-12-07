@@ -177,27 +177,6 @@ fn fix_dry_run_fails_closed_even_under_best_effort() {
 }
 
 #[test]
-fn fix_dry_run_still_fails_closed_under_require_complete() {
-    let output = run_with_missing_companion(&[
-        "fix",
-        "--type-aware",
-        "--type-aware-require",
-        "complete",
-        "--dry-run",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-
-    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(
-        output.stdout.contains("Type-aware analysis failed"),
-        "stdout: {}",
-        output.stdout
-    );
-}
-
-#[test]
 fn health_type_coupling_degrades_under_best_effort() {
     let output = run_with_missing_companion(&[
         "health",

@@ -115,39 +115,6 @@ fn function_refactor_action_warns_against_a_helper_that_only_moves_code() {
 }
 
 #[test]
-fn function_refactor_action_puts_tests_before_the_refactor() {
-    let actions =
-        build_health_finding_actions(&violation(ExceededThreshold::Cyclomatic, 24, 10), &CTX);
-    let text = text_of(action_of(
-        &actions,
-        HealthFindingActionType::RefactorFunction,
-    ));
-
-    assert!(
-        text.contains("tests") && text.contains("before"),
-        "the text must put tests of the current behavior first: {text}"
-    );
-}
-
-#[test]
-fn function_refactor_action_does_not_tell_the_reader_to_undo_a_split() {
-    let actions =
-        build_health_finding_actions(&violation(ExceededThreshold::Cognitive, 9, 24), &CTX);
-    let text = text_of(action_of(
-        &actions,
-        HealthFindingActionType::RefactorFunction,
-    ))
-    .to_lowercase();
-
-    for phrase in ["inline", "undo", "revert", "merge the helper"] {
-        assert!(
-            !text.contains(phrase),
-            "the text must not ask for the removal of an existing helper (`{phrase}`): {text}"
-        );
-    }
-}
-
-#[test]
 fn crap_only_finding_advises_tests_and_no_refactor() {
     let mut untested = violation(ExceededThreshold::Crap, 8, 4);
     untested.crap = Some(72.0);

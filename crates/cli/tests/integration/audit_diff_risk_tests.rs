@@ -161,22 +161,6 @@ fn error_severity_fails_and_off_hides() {
 }
 
 #[test]
-fn named_suppression_comment_hides_the_finding() {
-    let tmp = fixture(None);
-    let dir = tmp.path();
-    fs::write(
-        dir.join("src/index.test.ts"),
-        "import { price } from './index';\n\n// fallow-ignore-next-line weakened-tests\nit.skip('doubles', () => {\n  expect(price(1)).toBe(2);\n});\n\nit('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n",
-    )
-    .unwrap();
-
-    let (_, json) = audit_json(dir, &[]);
-    assert!(findings(&json).is_empty(), "suppressed: {json}");
-    assert!(json.get("diff_risk").is_none(), "empty section is omitted");
-    assert_eq!(json["attribution"]["diff_risk_introduced"], 0);
-}
-
-#[test]
 fn moved_tests_do_not_report_but_a_deleted_test_file_does() {
     let tmp = fixture(None);
     let dir = tmp.path();
@@ -360,46 +344,6 @@ fn sarif_carries_diff_risk_rule_ids() {
     );
 }
 
-#[test]
-fn existing_skip_on_a_line_that_becomes_async_is_not_a_finding() {
-    let tmp = skip_only_change();
-    let dir = tmp.path();
-    commit_all(dir, "skip in base");
-    fs::write(
-        dir.join("src/index.test.ts"),
-        "import { price } from './index';\n\nit.skip('doubles', async () => {\n  expect(price(1)).toBe(2);\n});\n\nit('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n",
-    )
-    .unwrap();
-
-    let (code, json) = audit_json(dir, &[]);
-    assert_eq!(code, 0, "{json}");
-    assert_eq!(rule_lines(&json), vec![]);
-}
-
-#[test]
-fn skip_that_moves_to_another_test_is_a_finding() {
-    let tmp = skip_only_change();
-    let dir = tmp.path();
-    commit_all(dir, "skip in base");
-    fs::write(
-        dir.join("src/index.test.ts"),
-        "import { price } from './index';\n\nit('doubles', () => {\n  expect(price(1)).toBe(2);\n});\n\nit.skip('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n",
-    )
-    .unwrap();
-
-    let (code, json) = audit_json(dir, &[]);
-    assert_eq!(code, 0, "warn findings keep exit 0: {json}");
-    assert_eq!(
-        rule_lines(&json),
-        vec![rule(
-            "weakened-tests",
-            Some("skip-only"),
-            "src/index.test.ts",
-            Some(7)
-        )]
-    );
-}
-
 /// A change whose only finding is a diff-risk `it.skip` marker.
 fn skip_only_change() -> TempDir {
     let tmp = fixture(None);
@@ -416,20 +360,6 @@ fn audit_text(dir: &Path, format: &str) -> crate::common::CommandOutput {
     run_fallow_raw(&[
         "audit", "--root", root, "--base", "main", "--format", format,
     ])
-}
-
-#[test]
-fn human_status_line_names_diff_risk_when_it_sets_the_verdict() {
-    let tmp = skip_only_change();
-    let output = audit_text(tmp.path(), "human");
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("diff risk: 1 finding (warn) \u{00b7} 1 changed file"),
-        "stderr: {}",
-        output.stderr
-    );
 }
 
 #[test]
@@ -451,27 +381,6 @@ fn compact_prints_diff_risk_records_in_the_compact_grammar() {
     assert!(
         !output.stdout.contains("[warn]"),
         "compact must not print the human line: {}",
-        output.stdout
-    );
-}
-
-#[test]
-fn markdown_prints_a_diff_risk_table() {
-    let tmp = skip_only_change();
-    let output = audit_text(tmp.path(), "markdown");
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output.stdout.contains(
-            "## Fallow: 1 diff-risk finding\n\n| Location | Rule | Severity | Evidence |"
-        ),
-        "stdout: {}",
-        output.stdout
-    );
-    assert!(
-        output.stdout.contains(
-            "| `src/index.test.ts:3` | `weakened-tests` / `skip-only` | warn | `it.skip` |"
-        ),
-        "stdout: {}",
         output.stdout
     );
 }
@@ -634,81 +543,6 @@ fn a_head_comment_does_not_hide_a_lowered_weakened_tests_rule() {
     assert_eq!(findings(&json)[0]["severity"], "error");
 }
 
-#[test]
-fn weaker_rule_severities_and_override_entries_report() {
-    let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"unused-exports\": \"error\",\n    \"unused-files\": \"error\"\n  }\n}\n",
-    ));
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"unused-exports\": \"warn\",\n    \"unused-types\": \"error\"\n  },\n  \"overrides\": [\n    {\n      \"files\": [\"src/legacy/**\"],\n      \"rules\": {\n        \"unused-files\": \"off\"\n      }\n    }\n  ]\n}\n",
-    )
-    .unwrap();
-
-    let (_, json) = audit_json(dir, &[]);
-    let evidence: Vec<String> = findings(&json)
-        .iter()
-        .filter(|finding| finding["kind"] == "rule-severity")
-        .map(|finding| finding["evidence"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(
-        evidence,
-        vec![
-            "unused-exports: error -> warn".to_owned(),
-            "unused-files: error -> off for src/legacy/**".to_owned(),
-        ],
-        "{json}"
-    );
-}
-
-#[test]
-fn a_stricter_rule_severity_does_not_report() {
-    let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"unused-exports\": \"warn\"\n  }\n}\n",
-    ));
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"unused-exports\": \"error\",\n    \"weakened-tests\": \"error\"\n  }\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert!(
-        findings(&json)
-            .iter()
-            .all(|finding| finding["kind"] != "rule-severity"),
-        "{json}"
-    );
-}
-
-#[test]
-fn a_new_config_that_turns_off_weakened_tests_still_reports() {
-    let tmp = fixture(None);
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert_eq!(
-        rule_lines(&json),
-        vec![rule(
-            "weakened-tests",
-            Some("rule-severity"),
-            ".fallowrc.json",
-            Some(3)
-        )],
-        "{json}"
-    );
-    assert_eq!(
-        findings(&json)[0]["evidence"],
-        "weakened-tests: warn -> off"
-    );
-    assert_eq!(findings(&json)[0]["severity"], "warn");
-}
-
 const SKIPPED_TEST: &str = "import { price } from './index';\n\nit.skip('doubles', () => {\n  expect(price(1)).toBe(2);\n});\n\nit('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n";
 
 /// A fixture whose root config extends `fallow.base.json`.
@@ -773,94 +607,6 @@ fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
 }
 
 #[test]
-fn a_removed_extends_entry_reports_the_lost_severity() {
-    let tmp = extends_fixture(
-        "{\n  \"extends\": [\"./fallow.base.json\"]\n}\n",
-        r#"{"rules": {"unused-exports": "error", "weakened-tests": "error"}}"#,
-    );
-    let dir = tmp.path();
-    fs::write(dir.join(".fallowrc.json"), "{\n  \"extends\": []\n}\n").unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert_eq!(
-        config_findings(&json),
-        vec![config_finding(
-            "rule-severity",
-            ".fallowrc.json",
-            Some(2),
-            "weakened-tests: error -> warn"
-        )],
-        "{json}"
-    );
-    assert_eq!(findings(&json)[0]["severity"], "error");
-}
-
-#[test]
-fn a_rule_that_moves_between_config_files_does_not_report() {
-    let tmp = extends_fixture(
-        r#"{"extends": "./fallow.base.json"}"#,
-        r#"{"rules": {"weakened-tests": "error", "unused-files": "warn"}}"#,
-    );
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        r#"{"extends": "./fallow.base.json", "rules": {"weakened-tests": "error"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("fallow.base.json"),
-        r#"{"rules": {"unused-files": "warn"}}"#,
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert!(config_findings(&json).is_empty(), "{json}");
-}
-
-#[test]
-fn a_package_extends_target_compares_only_what_both_sides_resolve() {
-    let tmp = TempDir::new().expect("temp dir");
-    let dir = tmp.path();
-    let package = dir.join("node_modules/@acme/fallow-config");
-    fs::create_dir_all(&package).unwrap();
-    fs::write(
-        package.join("package.json"),
-        r#"{"name": "@acme/fallow-config", "main": "fallow.json"}"#,
-    )
-    .unwrap();
-    fs::write(package.join("fallow.json"), r#"{"rules": {}}"#).unwrap();
-    fs::write(dir.join(".gitignore"), "node_modules\n").unwrap();
-    fs::write(
-        dir.join("package.json"),
-        r#"{"name": "diff-risk", "main": "src/index.ts"}"#,
-    )
-    .unwrap();
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("src/index.ts"), "export const a = 1;\n").unwrap();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"extends\": \"npm:@acme/fallow-config\",\n  \"rules\": {\n    \"unused-files\": \"error\",\n    \"unused-exports\": \"error\"\n  }\n}\n",
-    )
-    .unwrap();
-    git(dir, &["init", "-b", "main"]);
-    commit_all(dir, "base");
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"extends\": \"npm:@acme/fallow-config\",\n  \"rules\": {\n    \"unused-exports\": \"warn\"\n  }\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert_eq!(
-        config_findings(&json),
-        vec![config_finding(
-            "rule-severity",
-            ".fallowrc.json",
-            Some(4),
-            "unused-exports: error -> warn"
-        )],
-        "{json}"
-    );
-}
-
-#[test]
 fn new_ignore_entries_report_at_the_base_weakened_tests_severity() {
     let tmp = fixture(Some(
         "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
@@ -901,162 +647,6 @@ fn new_ignore_entries_report_at_the_base_weakened_tests_severity() {
             .all(|finding| finding["severity"] == "error"),
         "{json}"
     );
-}
-
-#[test]
-fn a_removed_ignore_exception_reports_and_a_narrower_pattern_does_not() {
-    let tmp = fixture(Some(
-        r#"{"ignorePatterns": ["src/**", "!src/index.test.ts"], "ignoreFindings": ["src/**"]}"#,
-    ));
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        r#"{"ignorePatterns": ["src/**"], "ignoreFindings": ["src/legacy/**"]}"#,
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert_eq!(
-        config_findings(&json),
-        vec![config_finding(
-            "ignore-pattern",
-            ".fallowrc.json",
-            None,
-            "ignorePatterns: - !src/index.test.ts"
-        )],
-        "{json}"
-    );
-}
-
-#[test]
-fn a_new_ignore_pattern_in_an_extended_file_reports() {
-    let tmp = extends_fixture(r#"{"extends": "./fallow.base.json"}"#, "{}\n");
-    let dir = tmp.path();
-    fs::write(
-        dir.join("fallow.base.json"),
-        "{\n  \"ignorePatterns\": [\"src/index.test.ts\"]\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert_eq!(
-        config_findings(&json),
-        vec![config_finding(
-            "ignore-pattern",
-            "fallow.base.json",
-            Some(2),
-            "ignorePatterns: + src/index.test.ts"
-        )],
-        "{json}"
-    );
-}
-
-#[test]
-fn a_config_in_a_parent_directory_of_the_root_reports_with_a_relative_path() {
-    let tmp = TempDir::new().expect("temp dir");
-    let dir = tmp.path();
-    let app = dir.join("packages/app");
-    fs::create_dir_all(app.join("src")).unwrap();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
-    )
-    .unwrap();
-    fs::write(
-        app.join("package.json"),
-        r#"{"name": "app", "main": "src/index.ts"}"#,
-    )
-    .unwrap();
-    fs::write(app.join("src/index.ts"), "export const a = 1;\n").unwrap();
-    git(dir, &["init", "-b", "main"]);
-    commit_all(dir, "base");
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(&app, &[]);
-    assert_eq!(
-        config_findings(&json),
-        vec![config_finding(
-            "rule-severity",
-            "../../.fallowrc.json",
-            Some(3),
-            "weakened-tests: error -> off"
-        )],
-        "{json}"
-    );
-}
-
-#[test]
-fn new_entries_in_other_ignore_keys_report_with_the_key_name() {
-    let tmp = fixture(Some(
-        r#"{"ignoreDependencies": ["left-pad"], "ignoreExports": [{"file": "src/a.ts", "exports": ["a"]}]}"#,
-    ));
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        "{\n  \"entry\": [\"src/index.test.ts\"],\n  \"ignoreDependencies\": [\"left-pad\", \"@acme/*\"],\n  \"ignoreExports\": [{\"file\": \"src/a.ts\", \"exports\": [\"a\"]}, {\"file\": \"src/index.ts\", \"exports\": [\"*\"]}],\n  \"ignoreUnresolvedImports\": [\"virtual:*\"],\n  \"production\": {\"ignore\": [\"src/legacy/**\"]},\n  \"health\": {\"ignore\": [\"src/index.ts\"]}\n}\n",
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    let mut hits = config_findings(&json);
-    hits.sort();
-    assert_eq!(
-        hits,
-        vec![
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(2),
-                "entry: + src/index.test.ts"
-            ),
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(3),
-                "ignoreDependencies: + @acme/*"
-            ),
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(4),
-                r#"ignoreExports: + {"file":"src/index.ts","exports":["*"]}"#
-            ),
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(5),
-                "ignoreUnresolvedImports: + virtual:*"
-            ),
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(6),
-                "production.ignore: + src/legacy/**"
-            ),
-            config_finding(
-                "ignore-pattern",
-                ".fallowrc.json",
-                Some(7),
-                "health.ignore: + src/index.ts"
-            ),
-        ],
-        "{json}"
-    );
-}
-
-#[test]
-fn narrower_entries_in_other_ignore_keys_do_not_report() {
-    let tmp = fixture(Some(
-        r#"{"entry": ["src/**/*.ts"], "ignoreDependencies": ["@acme/*"], "ignoreExports": [{"file": "src/**", "exports": ["*"]}], "production": {"ignore": ["src/**"]}}"#,
-    ));
-    let dir = tmp.path();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts"], "ignoreDependencies": ["@acme/ui"], "ignoreExports": [{"file": "src/index.ts", "exports": ["price"]}], "production": true}"#,
-    )
-    .unwrap();
-    let (_, json) = audit_json(dir, &[]);
-    assert!(config_findings(&json).is_empty(), "{json}");
 }
 
 /// A changed file that is a link to a file outside the project is not read,

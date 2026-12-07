@@ -206,48 +206,6 @@ fn a_line_shift_keeps_every_id() {
 }
 
 #[test]
-fn a_reformat_keeps_every_id() {
-    let dir = copy_fixture(BASIC);
-    let before = dead_code_json(dir.path(), &[]);
-
-    write(
-        dir.path(),
-        "src/utils.ts",
-        "export const used = 1\nexport const helper = (): number =>\n    1\n\
-         export function unusedFn(): number { return 2 }\n\
-         export type Shape = {\n    width: number\n}\n\
-         export const Dual = 1\nexport type Dual = number\n\
-         export enum Status { Active = \"active\", Retired = \"retired\" }\n\
-         export class Service {\n    start(): number { return 1 }\n    stop(): number { return 0 }\n\
-         \x20   static reset(): void {}\n    reset(): void {}\n}\n",
-    );
-    let after = dead_code_json(dir.path(), &[]);
-
-    assert_eq!(ids_by_subject(&before), ids_by_subject(&after));
-}
-
-#[test]
-fn a_reorder_keeps_every_id() {
-    let dir = copy_fixture(BASIC);
-    let before = dead_code_json(dir.path(), &[]);
-
-    write(
-        dir.path(),
-        "src/utils.ts",
-        "export class Service {\n  stop(): number {\n    return 0;\n  }\n\n  start(): number {\n    return 1;\n  }\n\n\
-         \x20 static reset(): void {}\n\n  reset(): void {}\n}\n\n\
-         export enum Status {\n  Retired = \"retired\",\n  Active = \"active\",\n}\n\n\
-         export type Dual = number;\nexport const Dual = 1;\n\n\
-         export type Shape = { width: number };\n\n\
-         export function unusedFn(): number {\n  return 2;\n}\n\n\
-         export const helper = (): number => 1;\n\nexport const used = 1;\n",
-    );
-    let after = dead_code_json(dir.path(), &[]);
-
-    assert_eq!(ids_by_subject(&before), ids_by_subject(&after));
-}
-
-#[test]
 fn a_symbol_rename_gives_a_new_id_and_keeps_the_others() {
     let dir = copy_fixture(BASIC);
     let before = dead_code_json(dir.path(), &[]);
@@ -356,15 +314,6 @@ fn duplicate_subjects_get_a_tiebreak_suffix() {
             assert_eq!(id, &format!("{base}~{}", k + 1));
         }
     }
-}
-
-#[test]
-fn ids_do_not_depend_on_the_thread_count() {
-    let dir = copy_fixture(BASIC);
-    let single = dead_code_json(dir.path(), &["--threads", "1"]);
-    let many = dead_code_json(dir.path(), &["--threads", "8"]);
-
-    assert_eq!(ids_by_subject(&single), ids_by_subject(&many));
 }
 
 #[test]

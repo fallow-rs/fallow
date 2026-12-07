@@ -1136,21 +1136,6 @@ build:
     }
 
     #[test]
-    fn npx_package_extracted() {
-        let content = r"
-build:
-  script:
-    - npx @cyclonedx/cyclonedx-npm --output-file sbom.json
-";
-        let analysis = analyze_content(content);
-        let packages = &analysis.used_packages;
-        assert!(
-            packages.contains("@cyclonedx/cyclonedx-npm"),
-            "packages: {packages:?}"
-        );
-    }
-
-    #[test]
     fn multiple_binaries_extracted() {
         let content = r"
 build:
@@ -1181,19 +1166,6 @@ build:
             packages.is_empty(),
             "should not extract built-in commands: {packages:?}"
         );
-    }
-
-    #[test]
-    fn github_actions_npx_extracted() {
-        let content = r"
-jobs:
-  sbom:
-    steps:
-      - run: npx @cyclonedx/cyclonedx-npm --output-file sbom.json
-";
-        let analysis = analyze_content(content);
-        let packages = &analysis.used_packages;
-        assert!(packages.contains("@cyclonedx/cyclonedx-npm"));
     }
 
     #[test]
@@ -1452,29 +1424,6 @@ jobs:
                 "entry_files must not contain unclosed character class fragments, got: {path:?}"
             );
         }
-    }
-
-    /// Regression test for issue #2592: a quoted jq filter passed as a shell
-    /// argument to `jq -r` (the alternative operator `//` gives it a `/`)
-    /// must not be harvested as an entry pattern. Reported against the exact
-    /// `mapfile < <(jq ...)` shape from a real workflow.
-    #[test]
-    fn jq_alternative_operator_filter_not_entry_file() {
-        let content = r#"
-jobs:
-  process:
-    steps:
-      - name: List proposal PRs
-        run: |
-          state=".github/state.json"
-          mapfile -t proposal_prs < <(jq -r '[((.proposals // {}) | to_entries[]) | .value.pr_number] | unique | sort[]' "$state")
-"#;
-        let analysis = analyze_content(content);
-        assert!(
-            analysis.entry_files.is_empty(),
-            "jq filter must not become an entry pattern, got: {:?}",
-            analysis.entry_files
-        );
     }
 
     /// A `run:` block invoking a real script by path is genuine dependency

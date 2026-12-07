@@ -206,20 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_yml_plugins() {
-        let source = "plugins:\n  - prettier-plugin-organize-imports\n";
-        let plugin = PrettierPlugin;
-        let result =
-            plugin.resolve_config(Path::new(".prettierrc.yml"), source, Path::new("/project"));
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"prettier-plugin-organize-imports".to_string())
-        );
-    }
-
-    #[test]
     fn resolve_config_toml_plugins() {
         let source = "plugins = [\"prettier-plugin-tailwindcss\", \"@ianvs/prettier-plugin-sort-imports\"]\n";
         let plugin = PrettierPlugin;

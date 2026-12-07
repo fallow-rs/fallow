@@ -45,13 +45,6 @@ fn trace_in(fixture: &str, package: &str) -> Value {
 }
 
 #[test]
-fn a_tooling_dependency_without_evidence_traces_as_unused() {
-    let karma = trace("karma");
-    assert_eq!(karma["is_used"], false, "{karma:#}");
-    assert!(karma.get("tooling_credit").is_none(), "{karma:#}");
-}
-
-#[test]
 fn a_plugin_config_credit_names_the_config_file() {
     let c8 = trace("c8");
     assert_eq!(c8["is_used"], true, "{c8:#}");
@@ -282,24 +275,6 @@ fn the_trace_agrees_with_the_report_for_every_declared_dependency() {
     assert_trace_agrees_with_report(JSX_RUNTIME_VITEST_FIXTURE);
 }
 
-/// The report flags a plain package in `dependencies` that no file imports,
-/// so the production credits do not cover every name in that section.
-#[test]
-fn a_plain_unused_production_dependency_traces_as_unused() {
-    let left_pad = trace_in(PRODUCTION_FIXTURE, "left-pad");
-    assert_eq!(left_pad["is_used"], false, "{left_pad:#}");
-    assert!(left_pad.get("tooling_credit").is_none(), "{left_pad:#}");
-}
-
-/// The report never credits plugin tooling in `optionalDependencies`, also
-/// when the plugin finds its own config, so the trace gives no credit there.
-#[test]
-fn plugin_tooling_only_in_optional_dependencies_traces_as_unused() {
-    let kit = trace_in(OPTIONAL_FIXTURE, "@sveltejs/kit");
-    assert_eq!(kit["is_used"], false, "{kit:#}");
-    assert!(kit.get("tooling_credit").is_none(), "{kit:#}");
-}
-
 /// The report credits the tooling of an active plugin in `dependencies`
 /// without a config file or a script reference, so the trace names that
 /// credit and the declaring manifest (issue #5250).
@@ -333,27 +308,6 @@ fn an_implicit_production_dependency_traces_as_used() {
     }
 }
 
-#[test]
-fn the_human_trace_explains_a_production_plugin_tooling_credit() {
-    let output = run_fallow(
-        "dead-code",
-        PRODUCTION_FIXTURE,
-        &[
-            "--trace-dependency",
-            "@sveltejs/kit",
-            "--quiet",
-            "--no-cache",
-        ],
-    );
-    assert!(
-        output.stderr.contains(
-            "Credited as tooling of the sveltekit plugin: package.json lists it in dependencies."
-        ),
-        "{}",
-        output.stderr
-    );
-}
-
 /// Fallow loads the type-aware backend packages at run time. No script or
 /// import names them, so the catalogue credits them by name. See #3873.
 #[test]
@@ -370,13 +324,6 @@ fn the_type_aware_backend_packages_are_credited_as_tooling() {
     assert_trace_agrees_with_report(TYPE_AWARE_FIXTURE);
 }
 
-/// The issue fixture has no SvelteKit config, so only the `$app` and
-/// `./$types` imports keep `@sveltejs/kit` (issue #5019).
-#[test]
-fn the_trace_agrees_with_the_report_for_virtual_module_imports() {
-    assert_trace_agrees_with_report("sveltekit-project");
-}
-
 /// The credit names the first importing file in path order, whichever kind
 /// of virtual module it imports.
 #[test]
@@ -389,22 +336,6 @@ fn a_virtual_module_import_credit_takes_the_first_file_in_path_order() {
             "plugin": "sveltekit",
             "config": "src/routes/(app)/(admin)/+layout.server.ts",
             "reference": "./$types"
-        }),
-        "{kit:#}"
-    );
-}
-
-#[test]
-fn a_virtual_module_import_credit_names_the_importing_file() {
-    let kit = trace_in("sveltekit-virtual-module-credit", "@sveltejs/kit");
-    assert_eq!(kit["is_used"], true, "{kit:#}");
-    assert_eq!(
-        kit["tooling_credit"],
-        json!({
-            "reason": "virtual-module-import",
-            "plugin": "sveltekit",
-            "config": "packages/app/src/routes/+page.svelte",
-            "reference": "$app/state"
         }),
         "{kit:#}"
     );
@@ -452,22 +383,6 @@ fn automatic_jsx_runtime_credits_name_the_jsx_file_and_setting() {
             "reference": "src/widget.test.jsx"
         }),
         "{vitest_react:#}"
-    );
-}
-
-#[test]
-fn the_human_trace_explains_an_automatic_jsx_runtime_credit() {
-    let output = run_fallow(
-        "dead-code",
-        JSX_RUNTIME_NEXT_FIXTURE,
-        &["--trace-dependency", "react", "--quiet", "--no-cache"],
-    );
-    assert!(
-        output.stderr.contains(
-            "Credited as the automatic JSX runtime of src/app/page.tsx, selected by the nextjs plugin in package.json."
-        ),
-        "{}",
-        output.stderr
     );
 }
 

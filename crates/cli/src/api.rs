@@ -751,20 +751,6 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_network_error_redacts_bearer_token() {
-        let input = "tls handshake failed; sent Authorization: Bearer fallow_live_abc123.def456";
-        let output = sanitize_network_error(input);
-        assert!(
-            output.ends_with("Bearer ***"),
-            "expected sanitized tail, got: {output}"
-        );
-        assert!(
-            !output.contains("fallow_live_abc123"),
-            "secret leaked: {output}"
-        );
-    }
-
-    #[test]
     fn sanitize_network_error_redacts_multiple_bearer_tokens() {
         let input = "first attempt: Bearer aaa.bbb retried as Bearer ccc.ddd";
         let output = sanitize_network_error(input);

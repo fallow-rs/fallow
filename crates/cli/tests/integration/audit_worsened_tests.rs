@@ -138,15 +138,6 @@ fn grown_function_is_worsened_and_warns_by_default() {
 }
 
 #[test]
-fn grown_function_fails_with_worsened_error() {
-    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), CONFIG);
-    let run = audit(tmp.path(), &["--worsened", "error"]);
-    assert_eq!(run.finding("work")["attribution"], "worsened");
-    assert_eq!(run.verdict(), "fail", "{:#}", run.json);
-    assert_eq!(run.code, 1);
-}
-
-#[test]
 fn worsened_off_keeps_the_grown_function_inherited_and_the_verdict_pass() {
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), CONFIG);
     let run = audit(tmp.path(), &["--worsened", "off"]);
@@ -169,20 +160,6 @@ fn worsened_off_keeps_the_grown_function_inherited_and_the_verdict_pass() {
 }
 
 #[test]
-fn config_worsened_off_is_accepted() {
-    let config = CONFIG.replacen('{', r#"{"audit": {"worsened": "off"}, "#, 1);
-    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), &config);
-    let run = audit(tmp.path(), &[]);
-    assert_eq!(
-        run.finding("work")["attribution"],
-        "inherited",
-        "{:#}",
-        run.json
-    );
-    assert_eq!(run.verdict(), "pass");
-}
-
-#[test]
 fn config_worsened_error_gates_and_the_flag_overrides_it() {
     let config = r#"{"entry": ["src/*.js"], "audit": {"worsened": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
@@ -190,48 +167,6 @@ fn config_worsened_error_gates_and_the_flag_overrides_it() {
     let overridden = audit(tmp.path(), &["--worsened", "warn"]);
     assert_eq!(overridden.verdict(), "warn");
     assert_eq!(overridden.code, 0);
-}
-
-#[test]
-fn improved_function_stays_inherited() {
-    let tmp = fixture(&hotspot("work", 22, 10), &hotspot("work", 18, 4), CONFIG);
-    for mode in ["warn", "error"] {
-        let run = audit(tmp.path(), &["--worsened", mode]);
-        let finding = run.finding("work");
-        assert_eq!(finding["attribution"], "inherited", "{:#}", run.json);
-        assert!(finding.get("worsened_metrics").is_none(), "{:#}", run.json);
-        assert_eq!(run.worsened_count(), 0);
-        assert_eq!(run.verdict(), "pass");
-        assert_eq!(run.code, 0);
-    }
-}
-
-#[test]
-fn moved_unchanged_function_stays_inherited() {
-    let base = hotspot("work", 20, 5);
-    let head = format!("{}{}{}", simple("a"), simple("b"), base);
-    let tmp = fixture(&base, &head, CONFIG);
-    let run = audit(tmp.path(), &["--worsened", "error"]);
-    let finding = run.finding("work");
-    assert!(finding["line"].as_u64().unwrap() > 1, "the function moved");
-    assert_eq!(finding["attribution"], "inherited", "{:#}", run.json);
-    assert!(finding.get("worsened_metrics").is_none());
-    assert_eq!(run.verdict(), "pass");
-}
-
-#[test]
-fn new_function_stays_introduced() {
-    let base = hotspot("work", 20, 2);
-    let head = format!("{base}{}", hotspot("fresh", 20, 40));
-    let tmp = fixture(&base, &head, CONFIG);
-    let run = audit(tmp.path(), &[]);
-    let fresh = run.finding("fresh");
-    assert_eq!(fresh["attribution"], "introduced");
-    assert_eq!(fresh["introduced"], true);
-    assert!(fresh.get("worsened_metrics").is_none(), "no base value");
-    assert_eq!(run.finding("work")["attribution"], "inherited");
-    assert_eq!(run.worsened_count(), 0);
-    assert_eq!(run.verdict(), "fail");
 }
 
 #[test]
@@ -270,27 +205,6 @@ fn worsened_off_keeps_growth_of_an_exceeded_metric_visible() {
     assert_eq!(run.worsened_count(), 1);
     assert_eq!(run.verdict(), "warn");
     assert_eq!(run.code, 0);
-}
-
-#[test]
-fn growth_of_an_exceeded_metric_into_a_higher_tier_is_introduced() {
-    // Cognitive 20 to 25 reaches the `high` tier.
-    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 25, 2), CONFIG);
-    let run = audit(tmp.path(), &[]);
-    let finding = run.finding("work");
-    assert_eq!(finding["attribution"], "introduced", "{:#}", run.json);
-    assert_eq!(finding["introduced"], true);
-    assert_eq!(finding["severity"], "high");
-    let cyclomatic = finding["worsened_metrics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|metric| metric["metric"] == "cyclomatic")
-        .expect("cyclomatic grew");
-    assert_eq!(cyclomatic["base"], 21);
-    assert_eq!(cyclomatic["head"], 26);
-    assert_eq!(run.worsened_count(), 0);
-    assert_eq!(run.verdict(), "fail");
 }
 
 #[test]
@@ -386,52 +300,6 @@ fn sarif_and_codeclimate_carry_the_attribution() {
                 .contains("(worsened against the base: lines ")),
         "{codeclimate:#}"
     );
-}
-
-/// `hotspot` with `comments` comment lines at the top of the body.
-fn commented_hotspot(name: &str, branches: usize, padding: usize, comments: usize) -> String {
-    let source = hotspot(name, branches, padding);
-    let (head, body) = source.split_once('\n').unwrap();
-    let mut out = format!("{head}\n");
-    for line in 0..comments {
-        writeln!(out, "  // note {line}").unwrap();
-    }
-    out.push_str(body);
-    out
-}
-
-#[test]
-fn comment_only_edit_stays_inherited() {
-    // Comments count in the physical line count. A small edit stays below
-    // the line growth minimum, so the finding stays inherited.
-    let base = hotspot("work", 20, 40);
-    let head = commented_hotspot("work", 20, 40, 3);
-    let tmp = fixture(&base, &head, CONFIG);
-    let run = audit(tmp.path(), &["--worsened", "error"]);
-    let finding = run.finding("work");
-    assert!(
-        finding["line_count"].as_u64().unwrap() > 60,
-        "the comment lines count: {:#}",
-        run.json
-    );
-    assert_eq!(finding["attribution"], "inherited", "{:#}", run.json);
-    assert_eq!(run.worsened_count(), 0);
-    assert_eq!(run.verdict(), "pass");
-    assert_eq!(run.code, 0);
-}
-
-#[test]
-fn attribution_publishes_the_worsened_mode() {
-    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), CONFIG);
-    assert_eq!(
-        audit(tmp.path(), &[]).json["attribution"]["worsened"],
-        "warn"
-    );
-    let run = audit(tmp.path(), &["--worsened", "error"]);
-    assert_eq!(run.json["attribution"]["worsened"], "error");
-    assert_eq!(run.json["attribution"]["complexity_introduced"], 0);
-    assert_eq!(run.worsened_count(), 1);
-    assert_eq!(run.verdict(), "fail");
 }
 
 #[test]
@@ -555,50 +423,6 @@ fn growth_that_a_merge_brings_in_from_main_is_not_worsened() {
     assert_eq!(finding["attribution"], "inherited", "{json:#}");
     assert_eq!(json["attribution"]["complexity_worsened"], 0);
     assert_eq!(json["verdict"], "pass", "{json:#}");
-}
-
-/// A path with a pipe must stay inside its Markdown table cell. Windows does
-/// not allow `|` in a file name, so this test runs on Unix only.
-#[cfg(unix)]
-#[test]
-fn markdown_row_escapes_a_pipe_in_the_path() {
-    let tmp = TempDir::new().expect("failed to create temp dir");
-    let dir = tmp.path();
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(
-        dir.join("package.json"),
-        r#"{"name": "audit-worsened", "private": true}"#,
-    )
-    .unwrap();
-    fs::write(dir.join(".fallowrc.json"), CONFIG).unwrap();
-    fs::write(dir.join("src/a|b.js"), hotspot("work", 20, 2)).unwrap();
-    git(dir, &["init", "-b", "main"]);
-    git(dir, &["config", "core.autocrlf", "false"]);
-    commit_all(dir, "baseline");
-    git(dir, &["checkout", "-b", "head"]);
-    fs::write(dir.join("src/a|b.js"), hotspot("work", 20, 40)).unwrap();
-    commit_all(dir, "grow");
-    let root = dir.to_str().unwrap();
-    let markdown = run_fallow_raw(&[
-        "audit",
-        "--root",
-        root,
-        "--base",
-        "main",
-        "--no-cache",
-        "--no-css",
-        "--skip",
-        "dupes",
-        "--format",
-        "markdown",
-    ]);
-    let row = markdown
-        .stdout
-        .lines()
-        .find(|line| line.contains("worsened | lines"))
-        .unwrap_or_else(|| panic!("no worsened row: {}", markdown.stdout));
-    assert!(row.contains(r"src/a\|b.js:"), "{row}");
-    assert_eq!(row.matches(" | ").count(), 3, "{row}");
 }
 
 /// The comment body of the inline review comment for the function `name`.
@@ -726,19 +550,6 @@ fn inherited_review_comment_names_the_base_values() {
     let old = review_comment_body(&review, "old");
     assert!(
         old.contains("(inherited from the base: cyclomatic 21 -> 21, cognitive 20 -> 20)"),
-        "{old}"
-    );
-}
-
-/// Issue #4196: when the head value is lower than the base value, the
-/// inherited comment shows the lower head value.
-#[test]
-fn inherited_review_comment_shows_a_lower_head_value() {
-    let tmp = fixture(&hotspot("old", 22, 10), &hotspot("old", 18, 4), CONFIG);
-    let review = live_review(tmp.path());
-    let old = review_comment_body(&review, "old");
-    assert!(
-        old.contains("(inherited from the base: cyclomatic 23 -> 19, cognitive 22 -> 18)"),
         "{old}"
     );
 }

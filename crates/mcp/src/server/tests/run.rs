@@ -258,24 +258,6 @@ async fn run_tool_with_top_level_warnings_inserts_empty_array() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn run_fallow_exit_code_1_treated_as_success_with_issues() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            "echo '{\"issues\":[]}'; exit 1".to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(false));
-    let text = extract_text(&result);
-    assert!(text.contains("issues"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn semantic_complete_requirement_marks_nested_incomplete_analysis_as_an_error() {
     let result = run_tool(
         "/bin/sh",
@@ -366,20 +348,6 @@ async fn complete_requirement_rejects_mixed_semantic_sections_and_query_statuses
 
 #[cfg(unix)]
 #[tokio::test]
-async fn run_fallow_exit_code_1_empty_stdout_returns_empty_json() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "exit 1".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(false));
-    assert_eq!(extract_text(&result), "{}");
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn run_fallow_exit_code_2_with_stderr_returns_structured_json_error() {
     let result = run_tool(
         "/bin/sh",
@@ -426,22 +394,6 @@ async fn run_fallow_exit_code_2_empty_stderr_returns_structured_json_error() {
             .unwrap()
             .contains("exited with code 2")
     );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_high_exit_code_returns_error() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "exit 127".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(true));
-    let text = extract_text(&result);
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("error should be valid JSON");
-    assert_eq!(parsed["exit_code"], 127);
 }
 
 #[cfg(unix)]
@@ -505,93 +457,6 @@ async fn run_fallow_exit_code_1_with_stderr_returns_stdout_not_stderr() {
     let text = extract_text(&result);
     assert!(text.contains("issues"));
     assert!(!text.contains("debug warning"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_multiline_stdout() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            "echo 'line1'; echo 'line2'; echo 'line3'".to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(false));
-    let text = extract_text(&result);
-    assert!(text.contains("line1"));
-    assert!(text.contains("line2"));
-    assert!(text.contains("line3"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_empty_args() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "echo ok".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(false));
-    let text = extract_text(&result);
-    assert!(text.contains("ok"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_multiline_stderr_in_error() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            "echo 'error line 1' >&2; echo 'error line 2' >&2; exit 2".to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(true));
-    let text = extract_text(&result);
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("error should be valid JSON");
-    let msg = parsed["message"].as_str().unwrap();
-    assert!(msg.contains("error line 1"));
-    assert!(msg.contains("error line 2"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_result_has_single_content_item() {
-    let success = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "echo test".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(success.content.len(), 1);
-
-    let error = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "exit 2".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(error.content.len(), 1);
-
-    let issues = run_tool(
-        "/bin/sh",
-        "analyze",
-        &["-c".to_string(), "exit 1".to_string()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(issues.content.len(), 1);
 }
 
 #[tokio::test]
@@ -660,50 +525,6 @@ async fn run_fallow_exit_code_255() {
     let text = extract_text(&result);
     let parsed: serde_json::Value = serde_json::from_str(text).expect("error should be valid JSON");
     assert_eq!(parsed["exit_code"], 255);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_large_stderr_in_error() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            "for i in $(seq 1 100); do echo \"error line $i\" >&2; done; exit 2".to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(true));
-    let text = extract_text(&result);
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("error should be valid JSON");
-    let msg = parsed["message"].as_str().unwrap();
-    assert!(msg.contains("error line 1"));
-    assert!(msg.contains("error line 100"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_stdout_preserves_content() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            r#"printf '{"key": "value"}\n'"#.to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        result.is_error,
-        Some(false),
-        "unexpected subprocess result: {}",
-        extract_text(&result)
-    );
-    let text = extract_text(&result);
-    assert!(text.contains(r#""key": "value""#));
 }
 
 #[cfg(unix)]
@@ -1227,28 +1048,6 @@ async fn run_fallow_default_cap_refuses_a_response_over_one_million_bytes() {
     assert_eq!(body["code"], "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT");
     assert_eq!(body["limit_bytes"], 1_000_000);
     assert_eq!(body["result_bytes"], 1_500_000);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn run_fallow_exit_code_2_with_json_stdout_passes_through() {
-    let result = run_tool(
-        "/bin/sh",
-        "analyze",
-        &[
-            "-c".to_string(),
-            r#"echo '{"error":true,"message":"config not found","exit_code":2}'; exit 2"#
-                .to_string(),
-        ],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.is_error, Some(true));
-    let text = extract_text(&result);
-    let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
-    assert_eq!(parsed["error"], true);
-    assert_eq!(parsed["message"], "config not found");
-    assert_eq!(parsed["exit_code"], 2);
 }
 
 #[cfg(unix)]

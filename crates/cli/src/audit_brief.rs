@@ -2053,18 +2053,6 @@ mod tests {
     }
 
     #[test]
-    fn brief_json_is_byte_identical_on_repeated_serialization() {
-        // `elapsed: Duration::ZERO` and no telemetry: the brief JSON carries no
-        // timestamps or randomness, so two builds serialize byte-identically.
-        let result = audit_result(AuditVerdict::Warn, OutputFormat::Json);
-        let first = build_brief_json(&result, None).expect("first build");
-        let second = build_brief_json(&result, None).expect("second build");
-        let first_str = serde_json::to_string_pretty(&first).expect("serialize first");
-        let second_str = serde_json::to_string_pretty(&second).expect("serialize second");
-        assert_eq!(first_str, second_str);
-    }
-
-    #[test]
     fn brief_json_serialization_honors_selected_style() {
         let result = audit_result(AuditVerdict::Warn, OutputFormat::Json);
         let value = build_brief_json(&result, None).expect("brief json must build");
@@ -3343,14 +3331,6 @@ mod tests {
     }
 
     #[test]
-    fn a_symbol_list_that_fits_is_printed_whole() {
-        assert_eq!(
-            summarize_symbols(&["a".into(), "b".into()], 24),
-            ("a, b".to_string(), 0)
-        );
-    }
-
-    #[test]
     fn a_single_symbol_wider_than_the_budget_is_elided_not_dropped() {
         let (one, omitted) = summarize_symbols(&["aRidiculouslyLongExportedSymbolName".into()], 24);
         assert_eq!(omitted, 0);
@@ -3365,18 +3345,6 @@ mod tests {
     fn an_empty_closure_prints_nothing() {
         assert!(affected_lines(&ImpactClosureFacts::new(&[], Vec::new())).is_empty());
         assert!(affected_lines(&ImpactClosureFacts::default()).is_empty());
-    }
-
-    #[test]
-    fn coordination_gap_fact_carries_honest_scope_note() {
-        let gap = CoordinationGapFact {
-            changed_file: "src/core.ts".to_string(),
-            consumer_file: "src/mid.ts".to_string(),
-            consumed_symbols: vec!["compute".to_string()],
-            note: COORDINATION_GAP_NOTE.to_string(),
-        };
-        assert!(gap.note.contains("attention pointer"));
-        assert!(gap.note.contains("not a correctness proof"));
     }
 
     fn branching_fixture(

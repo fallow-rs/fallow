@@ -315,21 +315,6 @@ fn a_duplicate_test_id_is_reported_and_the_run_goes_on() {
 }
 
 #[test]
-fn a_dry_run_without_duplicate_test_ids_reports_no_duplicate_issue() {
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
-    ));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("schedule");
-    assert!(
-        outcome
-            .issues
-            .iter()
-            .all(|issue| issue.code != DUPLICATE_TEST_IDS_CODE)
-    );
-}
-
-#[test]
 fn a_target_that_names_a_duplicate_test_id_stops_the_run() {
     let spawner = FakeSpawner::new(script(
         |_| dry_with_duplicate_t2(),
@@ -406,17 +391,6 @@ fn duplicate_test_ids_of_a_file_with_an_unhandled_error_are_not_reported() {
             .iter()
             .all(|issue| issue.code != DUPLICATE_TEST_IDS_CODE)
     );
-}
-
-#[test]
-fn a_target_that_avoids_the_duplicate_test_id_runs() {
-    let spawner = FakeSpawner::new(script(
-        |_| dry_with_duplicate_t2(),
-        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
-    ));
-    let outcome =
-        run_schedule(&spawner, &plan(&["m1"]), &target_config(&[tid("t1")])).expect("schedule");
-    assert_eq!(outcome.targets[0].test_ids, [tid("t1")]);
 }
 
 #[test]

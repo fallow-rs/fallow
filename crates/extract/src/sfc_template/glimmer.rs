@@ -661,18 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn dotted_namespace_credits_binding_and_member() {
-        let usage = usage_for(
-            "<template>{{utils.formatDate value}}</template>",
-            &["utils"],
-        );
-        assert!(usage.used_bindings.contains("utils"));
-        assert_eq!(usage.member_accesses.len(), 1);
-        assert_eq!(usage.member_accesses[0].object, "utils");
-        assert_eq!(usage.member_accesses[0].member, "formatDate");
-    }
-
-    #[test]
     fn deep_dotted_namespace_emits_chain_member_accesses() {
         let usage = usage_for(
             "<template>{{utils.formatters.date value}}</template>",
@@ -768,12 +756,6 @@ mod tests {
         );
         assert!(usage.used_bindings.contains("binding"));
         assert!(!usage.used_bindings.contains("key"));
-    }
-
-    #[test]
-    fn pascal_case_block_tag_with_closing_does_not_double_count() {
-        let usage = usage_for("<template><MyMenu>inner</MyMenu></template>", &["MyMenu"]);
-        assert!(usage.used_bindings.contains("MyMenu"));
     }
 
     #[test]

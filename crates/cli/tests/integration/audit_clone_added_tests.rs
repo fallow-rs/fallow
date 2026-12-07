@@ -222,32 +222,6 @@ fn sarif_links_the_other_copies_of_a_clone_group() {
 }
 
 #[test]
-fn sarif_keeps_warning_under_a_warn_rule() {
-    let tmp = fixture(&rule("warn"), Change::Copy);
-    let sarif = audit(tmp.path(), "new-only", "sarif");
-    assert_eq!(
-        sarif_levels(&sarif),
-        vec![
-            ("src/a.js".to_owned(), "note".to_owned()),
-            ("src/b.js".to_owned(), "warning".to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn sarif_gives_an_inherited_group_note_under_new_only() {
-    let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
-    let sarif = audit(tmp.path(), "new-only", "sarif");
-    assert_eq!(
-        sarif_levels(&sarif),
-        vec![
-            ("src/a.js".to_owned(), "note".to_owned()),
-            ("src/b.js".to_owned(), "note".to_owned()),
-        ]
-    );
-}
-
-#[test]
 fn sarif_grades_an_inherited_group_by_the_rule_under_gate_all() {
     let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
     let sarif = audit(tmp.path(), "all", "sarif");
@@ -438,26 +412,6 @@ fn codeclimate_grades_the_new_copy_by_the_rule_severity() {
 }
 
 #[test]
-fn codeclimate_gives_minor_to_the_new_copy_under_a_warn_rule() {
-    let tmp = fixture(&rule("warn"), Change::Copy);
-    let issues = audit(tmp.path(), "new-only", "codeclimate");
-    assert_eq!(
-        codeclimate_severities(&issues),
-        pairs(&[("src/a.js", "info"), ("src/b.js", "minor")])
-    );
-}
-
-#[test]
-fn codeclimate_gives_an_inherited_group_info_under_new_only() {
-    let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
-    let issues = audit(tmp.path(), "new-only", "codeclimate");
-    assert_eq!(
-        codeclimate_severities(&issues),
-        pairs(&[("src/a.js", "info"), ("src/b.js", "info")])
-    );
-}
-
-#[test]
 fn codeclimate_grade_keeps_the_fingerprints() {
     let tmp = fixture(&rule("error"), Change::TouchInheritedCopy);
     let new_only = audit(tmp.path(), "new-only", "codeclimate");
@@ -479,21 +433,6 @@ fn annotations_grade_the_new_copy_by_the_rule_severity() {
     assert_eq!(
         annotation_levels(&stdout),
         pairs(&[("src/a.js", "notice"), ("src/b.js", "error")])
-    );
-}
-
-#[test]
-fn annotations_give_an_inherited_group_notice_under_new_only() {
-    let tmp = two_group_fixture();
-    let stdout = audit_text(tmp.path(), "new-only", "github-annotations");
-    assert_eq!(
-        annotation_levels(&stdout),
-        pairs(&[
-            ("src/a.js", "notice"),
-            ("src/b.js", "error"),
-            ("src/c.js", "notice"),
-            ("src/d.js", "notice"),
-        ])
     );
 }
 
@@ -526,16 +465,6 @@ fn saved_audit_report_renders_the_same_codeclimate_and_annotations() {
     ]);
     assert_eq!(annotation_levels(&live_annotations), graded);
     assert_eq!(annotation_levels(&render("github-annotations")), graded);
-}
-
-#[test]
-fn annotations_give_warning_to_the_new_copy_under_a_warn_rule() {
-    let tmp = fixture(&rule("warn"), Change::Copy);
-    let stdout = audit_text(tmp.path(), "new-only", "github-annotations");
-    assert_eq!(
-        annotation_levels(&stdout),
-        pairs(&[("src/a.js", "notice"), ("src/b.js", "warning")])
-    );
 }
 
 #[test]

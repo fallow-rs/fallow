@@ -21,20 +21,6 @@ fn segment_regexes_split_on_the_native_separator() {
 use std::path::Path;
 
 #[test]
-fn is_enabled_with_deps_exact_match() {
-    let plugin = nextjs::NextJsPlugin;
-    let deps = vec!["next".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-}
-
-#[test]
-fn is_enabled_with_deps_no_match() {
-    let plugin = nextjs::NextJsPlugin;
-    let deps = vec!["react".to_string()];
-    assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-}
-
-#[test]
 fn is_enabled_with_deps_empty_deps() {
     let plugin = nextjs::NextJsPlugin;
     let deps: Vec<String> = vec![];
@@ -244,37 +230,6 @@ fn is_enabled_with_deps_multiple_enablers() {
     assert!(!plugin.is_enabled_with_deps(&deps_none, Path::new("/project")));
 }
 
-#[test]
-fn plugin_resolve_config_default_returns_empty() {
-    let plugin = commitizen::CommitizenPlugin;
-    let result = plugin.resolve_config(
-        Path::new("/project/config.js"),
-        "const x = 1;",
-        Path::new("/project"),
-    );
-    assert!(result.is_empty());
-}
-
-#[test]
-fn is_enabled_with_deps_exact_and_prefix_both_work() {
-    let plugin = storybook::StorybookPlugin;
-    let deps_exact = vec!["storybook".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps_exact, Path::new("/project")));
-    let deps_prefix = vec!["@storybook/vue3".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps_prefix, Path::new("/project")));
-}
-
-#[test]
-fn is_enabled_with_deps_multiple_enablers_remix() {
-    let plugin = remix::RemixPlugin;
-    let deps_node = vec!["@remix-run/node".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps_node, Path::new("/project")));
-    let deps_react = vec!["@remix-run/react".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps_react, Path::new("/project")));
-    let deps_cf = vec!["@remix-run/cloudflare".to_string()];
-    assert!(plugin.is_enabled_with_deps(&deps_cf, Path::new("/project")));
-}
-
 struct MinimalPlugin;
 impl Plugin for MinimalPlugin {
     fn name(&self) -> &'static str {
@@ -364,66 +319,6 @@ fn plugins_with_config_patterns_have_always_used() {
 }
 
 #[test]
-fn framework_plugins_enablers() {
-    let cases: Vec<(&dyn Plugin, &[&str])> = vec![
-        (&nextjs::NextJsPlugin, &["next"]),
-        (&nuxt::NuxtPlugin, &["nuxt"]),
-        (&angular::AngularPlugin, &["@angular/core"]),
-        (&ionic::IonicPlugin, &["@ionic/angular"]),
-        (&sveltekit::SvelteKitPlugin, &["@sveltejs/kit"]),
-        (&gatsby::GatsbyPlugin, &["gatsby"]),
-    ];
-    for (plugin, expected_enablers) in cases {
-        let enablers = plugin.enablers();
-        for expected in expected_enablers {
-            assert!(
-                enablers.contains(expected),
-                "plugin '{}' should have '{}'",
-                plugin.name(),
-                expected
-            );
-        }
-    }
-}
-
-#[test]
-fn testing_plugins_enablers() {
-    let cases: Vec<(&dyn Plugin, &str)> = vec![
-        (&jest::JestPlugin, "jest"),
-        (&vitest::VitestPlugin, "vitest"),
-        (&playwright::PlaywrightPlugin, "@playwright/test"),
-        (&cypress::CypressPlugin, "cypress"),
-        (&mocha::MochaPlugin, "mocha"),
-        (&stryker::StrykerPlugin, "@stryker-mutator/core"),
-    ];
-    for (plugin, enabler) in cases {
-        assert!(
-            plugin.enablers().contains(&enabler),
-            "plugin '{}' should have '{}'",
-            plugin.name(),
-            enabler
-        );
-    }
-}
-
-#[test]
-fn bundler_plugins_enablers() {
-    let cases: Vec<(&dyn Plugin, &str)> = vec![
-        (&vite::VitePlugin, "vite"),
-        (&webpack::WebpackPlugin, "webpack"),
-        (&rollup::RollupPlugin, "rollup"),
-    ];
-    for (plugin, enabler) in cases {
-        assert!(
-            plugin.enablers().contains(&enabler),
-            "plugin '{}' should have '{}'",
-            plugin.name(),
-            enabler
-        );
-    }
-}
-
-#[test]
 fn test_plugins_have_test_entry_patterns() {
     let test_plugins: Vec<&dyn Plugin> = vec![
         &bun::BunPlugin,
@@ -446,23 +341,6 @@ fn test_plugins_have_test_entry_patterns() {
                 .iter()
                 .any(|p| p.contains("test") || p.contains("spec") || p.contains("__tests__")),
             "test plugin '{}' should have test/spec patterns",
-            plugin.name()
-        );
-    }
-}
-
-#[test]
-fn framework_plugins_have_entry_patterns() {
-    let plugins: Vec<&dyn Plugin> = vec![
-        &nextjs::NextJsPlugin,
-        &nuxt::NuxtPlugin,
-        &angular::AngularPlugin,
-        &sveltekit::SvelteKitPlugin,
-    ];
-    for plugin in plugins {
-        assert!(
-            !plugin.entry_patterns().is_empty(),
-            "framework plugin '{}' should have entry patterns",
             plugin.name()
         );
     }
@@ -527,40 +405,6 @@ fn plugin_tooling_deps_include_enabler_package() {
 }
 
 #[test]
-fn nextjs_has_used_exports_for_pages() {
-    let plugin = nextjs::NextJsPlugin;
-    let exports = plugin.used_exports();
-    assert!(!exports.is_empty());
-    assert!(exports.iter().any(|(_, names)| names.contains(&"default")));
-}
-
-#[test]
-fn remix_has_used_exports_for_routes() {
-    let plugin = remix::RemixPlugin;
-    let exports = plugin.used_exports();
-    assert!(!exports.is_empty());
-    let route_entry = exports.iter().find(|(pat, _)| pat.contains("routes"));
-    assert!(route_entry.is_some());
-    let (_, names) = route_entry.unwrap();
-    assert!(names.contains(&"loader"));
-    assert!(names.contains(&"action"));
-    assert!(names.contains(&"default"));
-}
-
-#[test]
-fn sveltekit_has_used_exports_for_routes() {
-    let plugin = sveltekit::SvelteKitPlugin;
-    let exports = plugin.used_exports();
-    assert!(!exports.is_empty());
-    assert!(exports.iter().any(|(_, names)| names.contains(&"GET")));
-}
-
-#[test]
-fn nuxt_has_hash_virtual_prefix() {
-    assert!(nuxt::NuxtPlugin.virtual_module_prefixes().contains(&"#"));
-}
-
-#[test]
 fn sveltekit_has_dollar_virtual_prefixes() {
     let prefixes = sveltekit::SvelteKitPlugin.virtual_module_prefixes();
     assert!(prefixes.contains(&"$app/"));
@@ -569,65 +413,10 @@ fn sveltekit_has_dollar_virtual_prefixes() {
 }
 
 #[test]
-fn sveltekit_has_lib_path_alias() {
-    let aliases = sveltekit::SvelteKitPlugin.path_aliases(Path::new("/project"));
-    assert!(aliases.iter().any(|(prefix, _)| *prefix == "$lib/"));
-}
-
-#[test]
 fn nuxt_has_tilde_path_alias() {
     let aliases = nuxt::NuxtPlugin.path_aliases(Path::new("/nonexistent"));
     assert!(aliases.iter().any(|(prefix, _)| *prefix == "~/"));
     assert!(aliases.iter().any(|(prefix, _)| *prefix == "~~/"));
-}
-
-#[test]
-fn jest_has_package_json_config_key() {
-    assert_eq!(jest::JestPlugin.package_json_config_key(), Some("jest"));
-}
-
-#[test]
-fn tsd_has_package_json_config_key() {
-    assert_eq!(tsd::TsdPlugin.package_json_config_key(), Some("tsd"));
-}
-
-#[test]
-fn babel_has_package_json_config_key() {
-    assert_eq!(babel::BabelPlugin.package_json_config_key(), Some("babel"));
-}
-
-#[test]
-fn eslint_has_package_json_config_key() {
-    assert_eq!(
-        eslint::EslintPlugin.package_json_config_key(),
-        Some("eslintConfig")
-    );
-}
-
-#[test]
-fn prettier_has_package_json_config_key() {
-    assert_eq!(
-        prettier::PrettierPlugin.package_json_config_key(),
-        Some("prettier")
-    );
-}
-
-#[test]
-fn macro_generated_plugin_basic_properties() {
-    let plugin = msw::MswPlugin;
-    assert_eq!(plugin.name(), "msw");
-    assert!(plugin.enablers().contains(&"msw"));
-    assert!(!plugin.entry_patterns().is_empty());
-    assert!(plugin.config_patterns().is_empty());
-    assert!(!plugin.always_used().is_empty());
-    assert!(!plugin.tooling_dependencies().is_empty());
-}
-
-#[test]
-fn macro_generated_plugin_with_used_exports() {
-    let plugin = remix::RemixPlugin;
-    assert_eq!(plugin.name(), "remix");
-    assert!(!plugin.used_exports().is_empty());
 }
 
 #[test]

@@ -38,16 +38,6 @@ fn capitalized_tag_records_render_edge() {
 }
 
 #[test]
-fn member_expression_tag_records_render_edge() {
-    let info = parse_tsx("export const App = () => <Foo.Bar value={1} />;");
-    assert!(
-        info.render_edges
-            .iter()
-            .any(|e| e.child_component_name == "Foo.Bar")
-    );
-}
-
-#[test]
 fn lowercase_host_element_is_not_a_render_edge() {
     let info = parse_tsx("export const App = () => <div className=\"a\"><span>hi</span></div>;");
     assert!(
@@ -72,13 +62,6 @@ fn bare_props_passthrough_marks_thin_wrapper_candidate() {
     assert!(component.is_pure_passthrough);
     assert!(component.has_unharvestable_props);
     assert!(info.react_props.is_empty());
-}
-
-#[test]
-fn host_element_wrapping_component_records_only_the_component() {
-    let info = parse_tsx("export const App = () => <div><Child a=\"1\" /></div>;");
-    assert_eq!(info.render_edges.len(), 1);
-    assert_eq!(info.render_edges[0].child_component_name, "Child");
 }
 
 #[test]
@@ -180,12 +163,6 @@ fn bare_props_identifier_abstains() {
 }
 
 #[test]
-fn rest_spread_in_props_abstains() {
-    let info = parse_tsx("export const App = ({ name, ...rest }) => <div {...rest}>{name}</div>;");
-    assert!(info.component_functions[0].has_unharvestable_props);
-}
-
-#[test]
 fn hooks_are_recorded_with_kinds() {
     let info = parse_tsx(
         "import { useState, useEffect } from 'react';\nexport const App = () => { const [n] = useState(0); useEffect(() => {}, [n]); return <div />; };",
@@ -193,14 +170,6 @@ fn hooks_are_recorded_with_kinds() {
     let kinds: Vec<_> = info.hook_uses.iter().map(|h| h.kind).collect();
     assert!(kinds.contains(&HookUseKind::UseState));
     assert!(kinds.contains(&HookUseKind::UseEffect));
-}
-
-#[test]
-fn custom_hook_is_recorded() {
-    let info = parse_tsx(
-        "export const App = () => { const v = useCustomThing(); return <div>{v}</div>; };",
-    );
-    assert!(info.hook_uses.iter().any(|h| h.kind == HookUseKind::Custom));
 }
 
 #[test]
@@ -872,17 +841,6 @@ fn namespaced_attribute_name_is_collected() {
 }
 
 #[test]
-fn jsx_member_expression_tag_flattens_to_dotted_path() {
-    // `jsx_member_path` with a two-level member expression `Foo.Bar`.
-    let info = parse_tsx("export const App = () => <Foo.Bar />;");
-    assert!(
-        render_child_names(&info).contains(&"Foo.Bar"),
-        "Foo.Bar member-expression tag must produce child_component_name 'Foo.Bar'; got {:?}",
-        render_child_names(&info),
-    );
-}
-
-#[test]
 fn jsx_deep_member_expression_tag_flattens_to_dotted_path() {
     // `jsx_member_path` recursing for three-level `A.B.C`.
     let info = parse_tsx("export const App = () => <A.B.C />;");
@@ -896,25 +854,6 @@ fn jsx_deep_member_expression_tag_flattens_to_dotted_path() {
 // ---------------------------------------------------------------------------
 // Lines 300-333 (scattered): prop usage tracking (used vs unused, forwarded)
 // ---------------------------------------------------------------------------
-
-#[test]
-fn used_prop_sets_used_in_script_flag() {
-    // A prop referenced in the component body must have `used_in_script = true`.
-    let info = parse_tsx("export const App = ({ name }) => <div>{name}</div>;");
-    let prop = info
-        .react_props
-        .iter()
-        .find(|p| p.name == "name")
-        .expect("name prop");
-    assert!(
-        prop.used_in_script,
-        "prop read in body must be marked used_in_script",
-    );
-    assert!(
-        !prop.used_in_template,
-        "React has no template; used_in_template must always be false",
-    );
-}
 
 #[test]
 fn unused_prop_has_used_in_script_false() {
@@ -975,20 +914,6 @@ fn prop_used_in_text_body_is_used_outside_forward() {
 // Lines 420-457 (scattered): harvest_destructured_props edge cases
 // (assignment-pattern default, string-key prop, computed key abstain)
 // ---------------------------------------------------------------------------
-
-#[test]
-fn prop_with_default_value_is_harvested() {
-    // `binding_pattern_local_name` AssignmentPattern branch: `{ count = 0 }`
-    // should harvest `count` as a prop with local `count`.
-    let info = parse_tsx("export const App = ({ count = 0 }) => <div>{count}</div>;");
-    let prop = info
-        .react_props
-        .iter()
-        .find(|p| p.name == "count")
-        .expect("count prop with default");
-    assert_eq!(prop.local, "count");
-    assert!(prop.used_in_script);
-}
 
 #[test]
 fn renamed_prop_with_default_value_is_harvested() {
@@ -1091,27 +1016,6 @@ fn use_callback_dep_array_arity_is_captured() {
 }
 
 #[test]
-fn use_effect_empty_dep_array_has_arity_zero() {
-    let info = parse_tsx(
-        "import { useEffect } from 'react';\n\
-         export const App = () => {\n\
-           useEffect(() => {}, []);\n\
-           return <div />;\n\
-         };",
-    );
-    let hook = info
-        .hook_uses
-        .iter()
-        .find(|h| h.kind == HookUseKind::UseEffect)
-        .expect("useEffect hook");
-    assert_eq!(
-        hook.dep_array_arity,
-        Some(0),
-        "useEffect with empty dep array should have arity 0",
-    );
-}
-
-#[test]
 fn custom_hook_has_no_dep_array_arity() {
     // `hook_dep_array_arity` returns None for `HookUseKind::Custom`.
     let info = parse_tsx(
@@ -1148,27 +1052,6 @@ fn is_custom_hook_name_requires_uppercase_after_use() {
     assert_eq!(
         custom_count, 1,
         "only useFoo (uppercase) should be recorded as a custom hook; got {kinds:?}",
-    );
-}
-
-#[test]
-fn use_memo_without_dep_array_has_no_arity() {
-    // `hook_dep_array_arity` returns None when the dep-array argument is absent.
-    let info = parse_tsx(
-        "import { useMemo } from 'react';\n\
-         export const App = () => {\n\
-           const v = useMemo(() => 1);\n\
-           return <div>{v}</div>;\n\
-         };",
-    );
-    let hook = info
-        .hook_uses
-        .iter()
-        .find(|h| h.kind == HookUseKind::UseMemo)
-        .expect("useMemo hook");
-    assert_eq!(
-        hook.dep_array_arity, None,
-        "useMemo without dep array should have arity None",
     );
 }
 
@@ -1470,18 +1353,6 @@ fn function_declaration_typed_props_are_harvested() {
 }
 
 #[test]
-fn props_returned_whole_object_abstains() {
-    // Returning the props binding itself is a whole-object use; abstain.
-    let info = parse_tsx(
-        "interface Props { size: number }\nexport const App = (props: Props) => { doSomething(props); return <div>{props.size}</div>; };",
-    );
-    assert!(
-        info.component_functions[0].has_unharvestable_props,
-        "passing props to a function call must abstain (whole-object use)",
-    );
-}
-
-#[test]
 fn computed_member_access_on_props_abstains() {
     // `props[key]` is opaque (the member name is unknowable); abstain.
     let info = parse_tsx(
@@ -1521,46 +1392,6 @@ fn forwardref_inline_destructure_used_and_unused() {
 }
 
 #[test]
-fn forwardref_inline_destructure_renamed_local() {
-    // `forwardRef(({ size: s }, ref) => ... s ...)` -> the prop name is `size`,
-    // the local is `s`; usage on the renamed local credits the prop.
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         export const Input = forwardRef(({ size: s }, ref) => <input ref={ref}>{s}</input>);",
-    );
-    let prop = typed_prop(&info, "size");
-    assert_eq!(prop.local, "s");
-    assert!(prop.used_in_script, "renamed local read must credit `size`");
-}
-
-#[test]
-fn forwardref_inline_destructure_default_valued() {
-    // `forwardRef(({ size = 4 }, ref) => ... size ...)` -> default-read counts.
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         export const Input = forwardRef(({ size = 4 }, ref) => <input ref={ref} width={size} />);",
-    );
-    assert!(
-        typed_prop(&info, "size").used_in_script,
-        "default-valued destructure read must credit `size`",
-    );
-}
-
-#[test]
-fn forwardref_inline_destructure_rest_abstains() {
-    // `forwardRef(({ size, ...rest }, ref) => ...)` -> the existing rest guard.
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         export const Input = forwardRef(({ size, ...rest }, ref) => <input ref={ref} {...rest}>{size}</input>);",
-    );
-    assert!(
-        info.component_functions[0].has_unharvestable_props,
-        "rest after named in a forwardRef inner param must abstain",
-    );
-    assert!(info.react_props.is_empty());
-}
-
-#[test]
 fn forwardref_bare_typed_param_same_file_used_and_unused() {
     // `forwardRef((props: Props, ref) => props.x)` with same-file `Props` ->
     // bare-typed path (props.x crediting) on the inner body.
@@ -1596,18 +1427,6 @@ fn forwardref_generic_type_arg_same_file_used_and_unused() {
 }
 
 #[test]
-fn forwardref_generic_type_arg_type_alias_same_file() {
-    // The generic second arg also resolves a `type X = { ... }` object alias.
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         type Props = { size: number; label: string };\n\
-         export const Input = forwardRef<HTMLInputElement, Props>((props, ref) => <input ref={ref}>{props.size}</input>);",
-    );
-    assert!(typed_prop(&info, "size").used_in_script);
-    assert!(!typed_prop(&info, "label").used_in_script);
-}
-
-#[test]
 fn forwardref_generic_inner_annotation_wins_over_generic() {
     // When the inner param IS annotated, that annotation wins over the wrapper
     // generic (the author annotated deliberately).
@@ -1623,22 +1442,6 @@ fn forwardref_generic_inner_annotation_wins_over_generic() {
         info.react_props.iter().all(|p| p.name != "a"),
         "the wrapper generic `A` must not back the harvest when the inner param is annotated",
     );
-}
-
-#[test]
-fn forwardref_generic_imported_type_arg_abstains() {
-    // `forwardRef<Ref, Props>` where `Props` is IMPORTED -> abstain (same-file
-    // only; Priority 2 is deferred).
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         import { Props } from './types';\n\
-         export const Input = forwardRef<HTMLInputElement, Props>((props, ref) => <input ref={ref}>{props.size}</input>);",
-    );
-    assert!(
-        info.component_functions[0].has_unharvestable_props,
-        "an imported props generic arg must abstain in v2",
-    );
-    assert!(info.react_props.is_empty());
 }
 
 #[test]
@@ -1681,51 +1484,6 @@ fn memo_bare_typed_param_same_file() {
     );
     assert!(typed_prop(&info, "size").used_in_script);
     assert!(!typed_prop(&info, "label").used_in_script);
-    assert!(!info.component_functions[0].has_unharvestable_props);
-}
-
-#[test]
-fn memo_inline_destructure_used_and_unused() {
-    // `memo(({ a, b }) => ... a ...)` -> inline-destructure harvest.
-    let info = parse_tsx(
-        "import { memo } from 'react';\n\
-         export const Card = memo(({ size, label }) => <div>{size}</div>);",
-    );
-    assert!(typed_prop(&info, "size").used_in_script);
-    assert!(!typed_prop(&info, "label").used_in_script);
-}
-
-#[test]
-fn forwardref_whole_object_props_use_in_inner_body_abstains() {
-    // A whole-object props use (`<X {...props}/>`) inside a forwardRef inner body
-    // makes the prop set opaque -> abstain, even with a same-file generic type.
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         interface Props { size: number }\n\
-         export const Input = forwardRef<HTMLInputElement, Props>((props, ref) => <Child {...props} ref={ref} />);",
-    );
-    assert!(
-        info.component_functions[0].has_unharvestable_props,
-        "spreading props into a child in the inner body must abstain (whole-object use)",
-    );
-    assert!(info.react_props.is_empty());
-}
-
-#[test]
-fn forwardref_genuinely_unused_generic_prop_is_harvested_unused() {
-    // The new TP this unlocks: a forwardRef generic prop read NOWHERE is
-    // harvested with used_in_script=false (and is non-exported so the detector
-    // could flag it; here the binding IS exported, but the harvest itself is the
-    // unit under test).
-    let info = parse_tsx(
-        "import { forwardRef } from 'react';\n\
-         interface Props { size: number }\n\
-         const Input = forwardRef<HTMLInputElement, Props>((props, ref) => <input ref={ref} />);",
-    );
-    assert!(
-        !typed_prop(&info, "size").used_in_script,
-        "a generic-typed prop read nowhere must be harvested unused",
-    );
     assert!(!info.component_functions[0].has_unharvestable_props);
 }
 

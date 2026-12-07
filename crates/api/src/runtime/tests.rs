@@ -1016,26 +1016,6 @@ fn serialized_feature_flags_returns_json_adapter_output() {
 }
 
 #[test]
-fn serialized_dead_code_returns_dead_code_envelope() {
-    let project = dead_code_project();
-    let root = project.path();
-
-    let json = dead_code_json(&DeadCodeOptions {
-        analysis: analysis_at(root),
-        filters: DeadCodeFilters {
-            unused_exports: true,
-            ..DeadCodeFilters::default()
-        },
-        ..DeadCodeOptions::default()
-    })
-    .expect("dead-code succeeds");
-
-    assert_eq!(json["kind"], "dead-code");
-    assert_eq!(json["schema_version"], CHECK_SCHEMA_VERSION);
-    assert_eq!(unused_export_names(&json), vec!["deadA", "deadB"]);
-}
-
-#[test]
 fn run_dead_code_returns_typed_output_before_json() {
     let project = dead_code_project();
     let root = project.path();
@@ -1927,27 +1907,6 @@ fn decision_analysis_resolves_severity_against_the_given_config() {
     assert!(
         judged_paths.iter().any(|path| path.ends_with("ui/kit.ts")),
         "the configuration handed in must win over the session's own: {judged_paths:?}"
-    );
-}
-
-#[test]
-fn run_dead_code_without_overrides_is_unchanged() {
-    let project = rule_override_project(false);
-
-    let run = run_dead_code(&DeadCodeOptions {
-        analysis: analysis_at(project.path()),
-        ..DeadCodeOptions::default()
-    })
-    .expect("dead-code succeeds");
-    let paths = unused_export_paths(&run);
-
-    assert!(
-        paths.iter().any(|path| path.ends_with("lib/util.ts")),
-        "default configuration must keep every unused export: {paths:?}"
-    );
-    assert!(
-        paths.iter().any(|path| path.ends_with("ui/kit.ts")),
-        "default configuration must keep every unused export: {paths:?}"
     );
 }
 

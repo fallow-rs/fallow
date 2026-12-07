@@ -1314,9 +1314,33 @@ by the change. For a failed CI run, use the `also on main` result of the
 
 ### Test evidence
 
+- Proof is not a permanent test. Record fix proof in the pull request test
+  plan: a repro command, a temporary test, a fixture run, or before/after
+  output. Delete a temporary proof test before you commit unless it clears the
+  keep bar below. Zero new tests is valid for a narrow fix.
+- Keep bar. Commit a new permanent test (or table row) only when both hold:
+  1. It catches a realistic regression that the compiler, Clippy, schemas, and
+     existing tests miss.
+  2. Normal users would hit the bug, or the test guards a high-consequence area:
+     - analysis accuracy;
+     - parser or graph invariants;
+     - public output contracts;
+     - security, license, or autofix safety;
+     - cache invalidation or architecture boundaries.
+- Leave out tests in these categories:
+  - guarantees from types or derives (`Default`, `Clone`, `Debug`, `PartialEq`,
+    plain serde roundtrips);
+  - trivial getters and smoke runs without behavioral assertions;
+  - cosmetic prose wording and exotic edges with harmless fallbacks;
+  - wall-clock sleep timers;
+  - redundant twins that hit the same branch as a surviving test.
+- Test at one layer: the lowest layer that catches the regression. Do not add a
+  CLI subprocess integration test when a unit test in the owning crate already
+  covers the branch. Keep one representative CLI integration test per command
+  contract, flag surface, or exit code.
 - Before you add a test, search for a test that already covers the behavior.
-  Extend that test. Do not add a new test with the same setup and the same
-  assertion.
+  Extend that test. Do not add a new test or standalone test file with the same
+  setup and the same assertion.
 - Do not add one test for each flag alias or spelling when one shared code
   path handles them. Test that path once, in the module that owns it. The
   checks per surface and alias that

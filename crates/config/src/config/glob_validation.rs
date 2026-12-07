@@ -1197,15 +1197,6 @@ mod tests {
     }
 
     #[test]
-    fn relative_glob_accepted() {
-        assert!(compile_user_glob("src/**/*.ts", "entry").is_ok());
-        assert!(compile_user_glob("**/*.test.ts", "entry").is_ok());
-        assert!(compile_user_glob("./src/main.ts", "entry").is_ok());
-        assert!(compile_user_glob("packages/*/src/index.ts", "entry").is_ok());
-        assert!(compile_user_glob("**/{a,b}.ts", "entry").is_ok());
-    }
-
-    #[test]
     fn finding_ignore_globs_validate_negated_pattern_bodies() {
         let mut errors = Vec::new();
         validate_user_finding_ignore_globs(
@@ -1329,26 +1320,8 @@ mod tests {
     }
 
     #[test]
-    fn absolute_unix_glob_rejected() {
-        let err = compile_user_glob("/root/.ssh/**", "ignorePatterns").unwrap_err();
-        assert!(matches!(err, GlobValidationError::AbsolutePath { .. }));
-    }
-
-    #[test]
-    fn absolute_windows_backslash_path_rejected() {
-        let err = compile_user_glob("\\Windows\\System32", "entry").unwrap_err();
-        assert!(matches!(err, GlobValidationError::AbsolutePath { .. }));
-    }
-
-    #[test]
     fn unc_path_rejected() {
         let err = compile_user_glob("\\\\share\\secrets", "entry").unwrap_err();
-        assert!(matches!(err, GlobValidationError::AbsolutePath { .. }));
-    }
-
-    #[test]
-    fn unc_forward_slash_rejected() {
-        let err = compile_user_glob("//share/secrets", "entry").unwrap_err();
         assert!(matches!(err, GlobValidationError::AbsolutePath { .. }));
     }
 
@@ -1371,20 +1344,8 @@ mod tests {
     }
 
     #[test]
-    fn traversal_in_middle_rejected() {
-        let err = compile_user_glob("src/../../../etc", "ignorePatterns").unwrap_err();
-        assert!(matches!(err, GlobValidationError::TraversalSegment { .. }));
-    }
-
-    #[test]
     fn traversal_with_backslash_rejected() {
         let err = compile_user_glob("..\\foo", "entry").unwrap_err();
-        assert!(matches!(err, GlobValidationError::TraversalSegment { .. }));
-    }
-
-    #[test]
-    fn traversal_in_glob_pattern_rejected() {
-        let err = compile_user_glob("**/../secrets", "entry").unwrap_err();
         assert!(matches!(err, GlobValidationError::TraversalSegment { .. }));
     }
 

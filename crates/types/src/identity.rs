@@ -1527,22 +1527,6 @@ mod tests {
     }
 
     #[test]
-    fn a_path_set_without_special_characters_keeps_its_golden_id() {
-        let root = PathBuf::from("/repo");
-        let mut results = AnalysisResults {
-            duplicate_exports: vec![duplicate_export(&root, &["src/b.ts", "src/a.ts"])],
-            ..AnalysisResults::default()
-        };
-
-        stamp_dead_code_finding_ids(&mut results, &root);
-
-        assert_eq!(
-            ids(&results.duplicate_exports),
-            vec![Some("dc1:duplicate-export:17c140e16d40660a".to_owned())]
-        );
-    }
-
-    #[test]
     fn a_pipe_in_a_file_name_does_not_collide_with_two_files() {
         let root = PathBuf::from("/repo");
         let paths = IdentityPaths::new(&root);

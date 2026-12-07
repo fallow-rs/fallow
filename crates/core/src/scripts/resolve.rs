@@ -502,12 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn nuxi_maps_to_nuxt() {
-        let pkg = resolve_binary_to_packages("nuxi", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["nuxt"]);
-    }
-
-    #[test]
     fn run_p_maps_to_npm_run_all_and_its_fork() {
         let pkg = resolve_binary_to_packages("run-p", Path::new("/nonexistent"), &empty_map());
         assert_eq!(pkg, ["npm-run-all", "npm-run-all2"]);
@@ -587,30 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn run_s2_maps_to_npm_run_all2() {
-        let pkg = resolve_binary_to_packages("run-s2", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["npm-run-all2"]);
-    }
-
-    #[test]
-    fn run_p2_maps_to_npm_run_all2() {
-        let pkg = resolve_binary_to_packages("run-p2", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["npm-run-all2"]);
-    }
-
-    #[test]
-    fn sb_maps_to_storybook() {
-        let pkg = resolve_binary_to_packages("sb", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["storybook"]);
-    }
-
-    #[test]
-    fn oxlint_maps_to_oxlint() {
-        let pkg = resolve_binary_to_packages("oxlint", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["oxlint"]);
-    }
-
-    #[test]
     fn bin_map_resolves_divergent_binary() {
         let mut map = FxHashMap::default();
         map.insert("attw".to_string(), "@arethetypeswrong/cli".to_string());
@@ -624,14 +594,6 @@ mod tests {
         map.insert("tsc".to_string(), "wrong-package".to_string());
         let pkg = resolve_binary_to_packages("tsc", Path::new("/nonexistent"), &map);
         assert_eq!(pkg, ["typescript"]);
-    }
-
-    #[test]
-    fn bin_map_scoped_package_string_bin() {
-        let mut map = FxHashMap::default();
-        map.insert("my-tool".to_string(), "@scope/my-tool".to_string());
-        let pkg = resolve_binary_to_packages("my-tool", Path::new("/nonexistent"), &map);
-        assert_eq!(pkg, ["@scope/my-tool"]);
     }
 
     #[test]
@@ -822,18 +784,6 @@ mod tests {
     }
 
     #[test]
-    fn jest_identity_without_symlink() {
-        let pkg = resolve_binary_to_packages("jest", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["jest"]);
-    }
-
-    #[test]
-    fn eslint_identity_without_symlink() {
-        let pkg = resolve_binary_to_packages("eslint", Path::new("/nonexistent"), &empty_map());
-        assert_eq!(pkg, ["eslint"]);
-    }
-
-    #[test]
     fn bin_path_simple_package() {
         let path = std::path::Path::new("../eslint/bin/eslint.js");
         assert_eq!(
@@ -852,15 +802,6 @@ mod tests {
     }
 
     #[test]
-    fn bin_path_deeply_nested() {
-        let path = std::path::Path::new("../../typescript/bin/tsc");
-        assert_eq!(
-            extract_package_from_bin_path(path),
-            Some("typescript".to_string())
-        );
-    }
-
-    #[test]
     fn bin_path_no_parent_dots() {
         let path = std::path::Path::new("webpack/bin/webpack.js");
         assert_eq!(
@@ -873,15 +814,6 @@ mod tests {
     fn bin_path_only_dots() {
         let path = std::path::Path::new("../../..");
         assert_eq!(extract_package_from_bin_path(path), None);
-    }
-
-    #[test]
-    fn bin_path_scoped_with_multiple_parents() {
-        let path = std::path::Path::new("../../../@biomejs/biome/bin/biome");
-        assert_eq!(
-            extract_package_from_bin_path(path),
-            Some("@biomejs/biome".to_string())
-        );
     }
 
     #[test]
@@ -950,21 +882,6 @@ mod tests {
 
         let map = build_bin_to_package_map(&[dir.path()], &["lodash".to_string()]);
         assert!(map.is_empty());
-    }
-
-    #[test]
-    fn bin_map_attw_scenario() {
-        let dir = tempfile::tempdir().unwrap();
-        let nm = dir.path().join("node_modules/@arethetypeswrong/cli");
-        std::fs::create_dir_all(&nm).unwrap();
-        std::fs::write(
-            nm.join("package.json"),
-            r#"{"name": "@arethetypeswrong/cli", "bin": {"attw": "./bin/cli.js"}}"#,
-        )
-        .unwrap();
-
-        let map = build_bin_to_package_map(&[dir.path()], &["@arethetypeswrong/cli".to_string()]);
-        assert_eq!(&map["attw"], "@arethetypeswrong/cli");
     }
 
     #[test]

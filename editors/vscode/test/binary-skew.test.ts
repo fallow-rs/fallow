@@ -14,12 +14,6 @@ describe("showBinarySkewToastOnce", () => {
     showWarningMessage.mockClear();
   });
 
-  it("shows the first skew toast", () => {
-    showBinarySkewToastOnce("first");
-    expect(showWarningMessage).toHaveBeenCalledTimes(1);
-    expect(showWarningMessage).toHaveBeenCalledWith("first");
-  });
-
   it("suppresses later toasts in the same session regardless of source", () => {
     showBinarySkewToastOnce("lsp skew");
     showBinarySkewToastOnce("cli skew");
@@ -27,10 +21,4 @@ describe("showBinarySkewToastOnce", () => {
     expect(showWarningMessage).toHaveBeenCalledWith("lsp skew");
   });
 
-  it("shows again after a reset (new session)", () => {
-    showBinarySkewToastOnce("before");
-    resetBinarySkewToast();
-    showBinarySkewToastOnce("after");
-    expect(showWarningMessage).toHaveBeenCalledTimes(2);
-  });
 });

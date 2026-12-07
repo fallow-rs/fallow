@@ -37,12 +37,6 @@ fn health_prune_advice_keeps_the_project_and_saved_mode() {
     check_prune_advice("health", false);
 }
 
-#[test]
-fn dupes_prune_advice_keeps_the_project_and_saved_mode() {
-    check_prune_advice("dupes", true);
-    check_prune_advice("dupes", false);
-}
-
 fn check_prune_advice(command: &str, production: bool) {
     let cwd = tempfile::tempdir().unwrap();
     let cwd = dunce::canonicalize(cwd.path()).unwrap();

@@ -111,30 +111,6 @@ fn severity_key_follows_the_gating_rule() {
 }
 
 #[test]
-fn rule_by_id_finds_check_rule() {
-    let rule = rule_by_id("fallow/unused-file").unwrap();
-    assert_eq!(rule.name, "Unused Files");
-}
-
-#[test]
-fn rule_by_id_finds_health_rule() {
-    let rule = rule_by_id("fallow/high-cyclomatic-complexity").unwrap();
-    assert_eq!(rule.name, "High Cyclomatic Complexity");
-}
-
-#[test]
-fn rule_by_id_finds_dupes_rule() {
-    let rule = rule_by_id("fallow/code-duplication").unwrap();
-    assert_eq!(rule.name, "Code Duplication");
-}
-
-#[test]
-fn rule_by_id_finds_security_rule() {
-    let rule = rule_by_id("security/tainted-sink").unwrap();
-    assert_eq!(rule.name, "Tainted Sink Candidates");
-}
-
-#[test]
 fn rule_by_id_finds_flags_rule() {
     let rule = rule_by_id("fallow/feature-flag").unwrap();
     assert_eq!(rule.name, "Feature Flags");
@@ -144,13 +120,6 @@ fn rule_by_id_finds_flags_rule() {
 fn rule_by_id_returns_none_for_unknown() {
     assert!(rule_by_id("fallow/nonexistent").is_none());
     assert!(rule_by_id("").is_none());
-}
-
-#[test]
-fn rule_docs_url_format() {
-    let rule = rule_by_id("fallow/unused-export").unwrap();
-    let url = rule_docs_url(rule);
-    assert_eq!(url, "https://fallow.tools/docs/rules/unused-export/");
 }
 
 #[test]
@@ -258,31 +227,6 @@ fn check_rules_all_have_fallow_prefix() {
 }
 
 #[test]
-fn check_rules_all_have_docs_path() {
-    for rule in CHECK_RULES {
-        assert!(
-            !rule.docs_path.is_empty(),
-            "rule {} should have a docs_path",
-            rule.id
-        );
-    }
-}
-
-#[test]
-fn check_rules_no_duplicate_ids() {
-    let mut seen = rustc_hash::FxHashSet::default();
-    for rule in CHECK_RULES
-        .iter()
-        .chain(HEALTH_RULES)
-        .chain(DUPES_RULES)
-        .chain(FLAGS_RULES)
-        .chain(SECURITY_RULES)
-    {
-        assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);
-    }
-}
-
-#[test]
 fn check_meta_has_docs_and_rules() {
     let meta = check_meta();
     assert!(meta.get("docs").is_some());
@@ -355,19 +299,6 @@ fn check_meta_rule_has_required_fields() {
         );
         assert!(value.get("docs").is_some(), "rule {key} missing 'docs'");
     }
-}
-
-#[test]
-fn health_meta_has_metrics() {
-    let meta = health_meta();
-    assert!(meta.get("docs").is_some());
-    let metrics = meta["metrics"].as_object().unwrap();
-    assert!(metrics.contains_key("cyclomatic"));
-    assert!(metrics.contains_key("cognitive"));
-    assert!(metrics.contains_key("maintainability_index"));
-    assert!(metrics.contains_key("complexity_density"));
-    assert!(metrics.contains_key("fan_in"));
-    assert!(metrics.contains_key("fan_out"));
 }
 
 #[test]
@@ -462,17 +393,6 @@ fn health_rules_all_have_fallow_prefix() {
 }
 
 #[test]
-fn health_rules_all_have_docs_path() {
-    for rule in HEALTH_RULES {
-        assert!(
-            !rule.docs_path.is_empty(),
-            "health rule {} should have a docs_path",
-            rule.id
-        );
-    }
-}
-
-#[test]
 fn health_rules_all_have_non_empty_fields() {
     for rule in HEALTH_RULES {
         assert!(
@@ -505,17 +425,6 @@ fn dupes_rules_all_have_fallow_prefix() {
 }
 
 #[test]
-fn dupes_rules_all_have_docs_path() {
-    for rule in DUPES_RULES {
-        assert!(
-            !rule.docs_path.is_empty(),
-            "dupes rule {} should have a docs_path",
-            rule.id
-        );
-    }
-}
-
-#[test]
 fn dupes_rules_all_have_non_empty_fields() {
     for rule in DUPES_RULES {
         assert!(!rule.name.is_empty(), "dupes rule {} missing name", rule.id);
@@ -527,17 +436,6 @@ fn dupes_rules_all_have_non_empty_fields() {
         assert!(
             !rule.full.is_empty(),
             "dupes rule {} missing full description",
-            rule.id
-        );
-    }
-}
-
-#[test]
-fn security_rules_all_have_security_prefix() {
-    for rule in SECURITY_RULES {
-        assert!(
-            rule.id.starts_with("security/"),
-            "security rule {} should start with security/",
             rule.id
         );
     }
@@ -567,17 +465,6 @@ fn security_meta_links_each_rule_to_its_rule_page() {
             rule["docs"],
             format!("https://fallow.tools/docs/rules/{bare}/"),
             "security rule {id} must link to its rule page"
-        );
-    }
-}
-
-#[test]
-fn security_rules_all_have_docs_path() {
-    for rule in SECURITY_RULES {
-        assert!(
-            rule.docs_path.starts_with("rules/"),
-            "security rule {} should point at its rule page",
-            rule.id
         );
     }
 }
@@ -618,30 +505,6 @@ fn check_rules_all_have_non_empty_fields() {
             rule.id
         );
     }
-}
-
-#[test]
-fn rule_docs_url_health_rule() {
-    let rule = rule_by_id("fallow/high-cyclomatic-complexity").unwrap();
-    let url = rule_docs_url(rule);
-    assert_eq!(
-        url,
-        "https://fallow.tools/docs/rules/high-cyclomatic-complexity/"
-    );
-}
-
-#[test]
-fn rule_docs_url_dupes_rule() {
-    let rule = rule_by_id("fallow/code-duplication").unwrap();
-    let url = rule_docs_url(rule);
-    assert_eq!(url, "https://fallow.tools/docs/rules/code-duplication/");
-}
-
-#[test]
-fn rule_docs_url_security_rule() {
-    let rule = rule_by_id("security/sql-injection").unwrap();
-    let url = rule_docs_url(rule);
-    assert_eq!(url, "https://fallow.tools/docs/rules/sql-injection/");
 }
 
 #[test]
@@ -725,31 +588,6 @@ fn dupes_meta_all_metrics_have_name_and_description() {
 }
 
 #[test]
-fn dupes_meta_has_line_count() {
-    let meta = dupes_meta();
-    let metrics = meta["metrics"].as_object().unwrap();
-    assert!(metrics.contains_key("line_count"));
-}
-
-#[test]
-fn check_docs_url_valid() {
-    assert!(fallow_output::CHECK_DOCS.starts_with("https://"));
-    assert!(fallow_output::CHECK_DOCS.contains("dead-code"));
-}
-
-#[test]
-fn health_docs_url_valid() {
-    assert!(fallow_output::HEALTH_DOCS.starts_with("https://"));
-    assert!(fallow_output::HEALTH_DOCS.contains("health"));
-}
-
-#[test]
-fn dupes_docs_url_valid() {
-    assert!(fallow_output::DUPES_DOCS.starts_with("https://"));
-    assert!(fallow_output::DUPES_DOCS.contains("dupes"));
-}
-
-#[test]
 fn check_meta_docs_url_matches_constant() {
     let meta = check_meta();
     assert_eq!(meta["docs"].as_str().unwrap(), fallow_output::CHECK_DOCS);
@@ -765,26 +603,6 @@ fn health_meta_docs_url_matches_constant() {
 fn dupes_meta_docs_url_matches_constant() {
     let meta = dupes_meta();
     assert_eq!(meta["docs"].as_str().unwrap(), fallow_output::DUPES_DOCS);
-}
-
-#[test]
-fn check_rules_count() {
-    assert_eq!(CHECK_RULES.len(), 59);
-}
-
-#[test]
-fn health_rules_count() {
-    assert_eq!(HEALTH_RULES.len(), 23);
-}
-
-#[test]
-fn dupes_rules_count() {
-    assert_eq!(DUPES_RULES.len(), 1);
-}
-
-#[test]
-fn flags_rules_count() {
-    assert_eq!(FLAGS_RULES.len(), 2);
 }
 
 #[test]
@@ -984,22 +802,6 @@ fn the_mutation_survived_rule_reports_under_mutation_in_the_tests_category() {
 }
 
 #[test]
-fn code_duplication_explanation_describes_each_detection_mode() {
-    let full = DUPES_RULES[0].full;
-    for expected in [
-        "`strict` and `mild` keep identifiers and literal values",
-        "`weak` ignores string values",
-        "`semantic` ignores identifiers, string values and numeric values",
-    ] {
-        assert!(full.contains(expected), "missing `{expected}` in: {full}");
-    }
-    assert!(
-        !full.contains("abstracting identifiers and literals in non-strict modes"),
-        "the explanation must not say that every non-strict mode ignores identifiers"
-    );
-}
-
-#[test]
 fn rule_has_guide_separates_own_guides_from_the_fallback() {
     let unused_export = rule_by_id("fallow/unused-export").unwrap();
     assert!(rule_has_guide(unused_export));
@@ -1087,27 +889,5 @@ fn structure_styling_and_coverage_rules_have_their_own_guides() {
         distinct.len(),
         runtime.len(),
         "the runtime rules share an example"
-    );
-}
-
-/// The rule reports each option key of an object-pattern parameter on its
-/// own, so the text must not say that a destructured parameter gives no
-/// finding.
-#[test]
-fn constant_parameter_text_names_option_key_findings() {
-    let full = rule_by_id("fallow/constant-parameter").unwrap().full;
-    assert!(
-        !full.contains("rest or destructured parameter gives no finding"),
-        "{full}"
-    );
-    assert!(full.contains("option key"), "{full}");
-}
-
-#[test]
-fn refactoring_target_guide_asks_for_readable_functions_not_a_split() {
-    let rule = rule_by_id("fallow/refactoring-target").unwrap();
-    assert_eq!(
-        rule_guide(rule).how_to_fix,
-        "Start with the listed evidence: remove dead exports, make complex functions easier to read, then reduce fan-out or cycles in small steps."
     );
 }

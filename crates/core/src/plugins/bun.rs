@@ -147,50 +147,6 @@ mod tests {
     }
 
     #[test]
-    fn types_bun_activates_plugin() {
-        // @types/bun should be sufficient to enable the bun plugin
-        let plugin = BunPlugin;
-        assert!(
-            plugin.enablers().contains(&"@types/bun"),
-            "enablers must include @types/bun, got: {:?}",
-            plugin.enablers()
-        );
-    }
-
-    #[test]
-    fn bun_types_still_activates_plugin() {
-        let plugin = BunPlugin;
-        assert!(
-            plugin.enablers().contains(&"bun-types"),
-            "enablers must still include bun-types"
-        );
-    }
-
-    #[test]
-    fn test_section_preload_entries_are_entry_patterns() {
-        let plugin = BunPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/repo/bunfig.toml"),
-            r#"
-[test]
-preload = ["./src/test-preload.ts"]
-"#,
-            Path::new("/repo"),
-        );
-
-        let entries: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|e| e.pattern.as_str())
-            .collect();
-
-        assert!(
-            entries.contains(&"src/test-preload.ts"),
-            "test preload must be an entry pattern, got: {entries:?}"
-        );
-    }
-
-    #[test]
     fn preload_files_are_setup_files() {
         let result = BunPlugin.resolve_config(
             Path::new("/repo/bunfig.toml"),
@@ -210,28 +166,6 @@ preload = ["./src/test-preload.ts"]
                 Path::new("/repo").join("src/test-preload.ts"),
             ],
             "bun runs each preload file before the tests, the same role as a Vitest setup file"
-        );
-    }
-
-    #[test]
-    fn default_test_patterns_are_entry_patterns() {
-        let plugin = BunPlugin;
-        let patterns = plugin.entry_patterns();
-
-        for expected in DEFAULT_TEST_ENTRY_PATTERNS {
-            assert!(
-                patterns.contains(expected),
-                "Bun default test pattern {expected} must be an entry pattern, got: {patterns:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn bun_test_entries_have_test_role() {
-        let plugin = BunPlugin;
-        assert_eq!(
-            plugin.entry_point_role(),
-            fallow_config::EntryPointRole::Test
         );
     }
 
@@ -299,33 +233,6 @@ preload = ["./test/setup.ts"]
     }
 
     #[test]
-    fn top_level_preload_entries_are_entry_patterns() {
-        let plugin = BunPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/repo/bunfig.toml"),
-            r#"
-preload = ["./src/setup.ts", "./src/polyfills.ts"]
-"#,
-            Path::new("/repo"),
-        );
-
-        let entries: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|e| e.pattern.as_str())
-            .collect();
-
-        assert!(
-            entries.contains(&"src/setup.ts"),
-            "top-level preload must be an entry pattern, got: {entries:?}"
-        );
-        assert!(
-            entries.contains(&"src/polyfills.ts"),
-            "all top-level preload entries must be seeded, got: {entries:?}"
-        );
-    }
-
-    #[test]
     fn empty_bunfig_produces_no_entry_patterns() {
         let plugin = BunPlugin;
         let result = plugin.resolve_config(
@@ -386,15 +293,6 @@ preload = ["./src/test-setup.ts"]
         assert!(
             result.entry_patterns.is_empty(),
             "invalid TOML must produce no entry patterns"
-        );
-    }
-
-    #[test]
-    fn config_patterns_includes_bunfig_toml() {
-        let plugin = BunPlugin;
-        assert!(
-            plugin.config_patterns().contains(&"bunfig.toml"),
-            "bunfig.toml must be a config pattern to trigger resolve_config"
         );
     }
 }

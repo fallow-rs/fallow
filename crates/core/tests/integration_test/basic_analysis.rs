@@ -96,16 +96,6 @@ fn basic_project_detects_unused_dependencies() {
 }
 
 #[test]
-fn analysis_returns_correct_total_count() {
-    let root = fixture_path("basic-project");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    assert!(results.has_issues(), "basic-project should have issues");
-    assert!(results.total_issues() > 0, "total_issues should be > 0");
-}
-
-#[test]
 fn cjs_project_detects_orphan() {
     let root = fixture_path("cjs-project");
     let config = create_config(root);

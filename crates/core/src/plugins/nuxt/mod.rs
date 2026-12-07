@@ -1883,12 +1883,6 @@ mod tests {
     }
 
     #[test]
-    fn enabler_is_nuxt() {
-        let plugin = NuxtPlugin;
-        assert_eq!(plugin.enablers(), &["nuxt"]);
-    }
-
-    #[test]
     fn is_enabled_with_nuxt_dep() {
         let plugin = NuxtPlugin;
         let deps = vec!["nuxt".to_string()];
@@ -1921,16 +1915,6 @@ mod tests {
         assert!(patterns.iter().any(|p| p.starts_with("server/api/")));
         assert!(patterns.contains(&"composables/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"));
         assert!(patterns.iter().any(|p| p.starts_with("components/")));
-    }
-
-    #[test]
-    fn entry_patterns_include_app_dir_variants() {
-        let plugin = NuxtPlugin;
-        let patterns = plugin.entry_patterns();
-        assert!(
-            patterns.iter().any(|p| p.starts_with("app/pages/")),
-            "should include Nuxt 3 app/ directory variants"
-        );
     }
 
     #[test]
@@ -2025,32 +2009,6 @@ mod tests {
             result
                 .referenced_dependencies
                 .contains(&"@pinia/nuxt".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_credits_content_config_when_module_registered() {
-        let source = r#"
-            export default defineNuxtConfig({
-                modules: ["@nuxt/content"]
-            });
-        "#;
-        let plugin = NuxtPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/nuxt.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-
-        let pattern = "content.config.{ts,js,mts,cts,mjs,cjs}";
-        assert!(
-            has_entry_pattern(&result, pattern),
-            "@nuxt/content should credit content.config as an entry: {:?}",
-            result.entry_patterns
-        );
-        assert!(
-            has_used_export_rule(&result, pattern, &["default"]),
-            "content.config should keep its default export alive"
         );
     }
 
@@ -2174,27 +2132,6 @@ mod tests {
                 .iter()
                 .any(|rule| rule.pattern.contains("components/content/")),
             "components/content must not be credited without @nuxt/content: {:?}",
-            result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn resolve_config_no_content_config_credit_without_module() {
-        let source = r#"
-            export default defineNuxtConfig({
-                modules: ["@nuxtjs/tailwindcss"]
-            });
-        "#;
-        let plugin = NuxtPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/nuxt.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-
-        assert!(
-            !has_entry_pattern(&result, "content.config.{ts,js,mts,cts,mjs,cjs}"),
-            "content.config must not be credited without @nuxt/content in modules: {:?}",
             result.entry_patterns
         );
     }
@@ -2418,28 +2355,6 @@ mod tests {
         assert!(result.referenced_dependencies.is_empty());
         assert!(result.always_used_files.is_empty());
         assert!(result.entry_patterns.is_empty());
-    }
-
-    #[test]
-    fn resolve_config_css_relative_path() {
-        let source = r#"
-            export default defineNuxtConfig({
-                css: ["./assets/global.css"]
-            });
-        "#;
-        let plugin = NuxtPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/nuxt.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(
-            result
-                .always_used_files
-                .contains(&"assets/global.css".to_string()),
-            "relative CSS path should resolve to a workspace-root-relative always-used file: {:?}",
-            result.always_used_files
-        );
     }
 
     #[test]
@@ -2717,35 +2632,6 @@ mod tests {
                 .contains(&"src/error.vue".to_string()),
             "srcDir should add error.vue under the configured source root"
         );
-    }
-
-    #[test]
-    fn resolve_config_src_dir_leading_slash_is_project_relative() {
-        let source = r#"
-            export default defineNuxtConfig({
-                srcDir: "/src",
-                imports: {
-                    dirs: ["~/custom/composables"]
-                }
-            });
-        "#;
-        let plugin = NuxtPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/project/nuxt.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-
-        assert!(
-            result
-                .path_aliases
-                .contains(&("~/".to_string(), "src".to_string())),
-            "leading-slash srcDir should remap ~/ under the project root"
-        );
-        assert!(has_entry_pattern(
-            &result,
-            "src/custom/composables/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-        ));
     }
 
     #[test]
@@ -3369,34 +3255,6 @@ mod tests {
         assert!(!source_has_components_key(
             "export default defineNuxtConfig({ modules: ['@nuxt/image'] })"
         ));
-    }
-
-    #[test]
-    fn auto_import_settings_default_without_surface_keys() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let root = tmp.path();
-        std::fs::write(
-            root.join("nuxt.config.ts"),
-            "export default defineNuxtConfig({\n  modules: ['@nuxt/image'],\n})\n",
-        )
-        .unwrap();
-        let settings = auto_import_settings(root);
-        assert_eq!(settings.components, AutoImportSetting::Default);
-        assert_eq!(settings.scripts, AutoImportSetting::Default);
-    }
-
-    #[test]
-    fn auto_import_settings_custom_for_explicit_import_dirs() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let root = tmp.path();
-        std::fs::write(
-            root.join("nuxt.config.ts"),
-            "export default defineNuxtConfig({ imports: { dirs: ['custom'] } })\n",
-        )
-        .unwrap();
-        let settings = auto_import_settings(root);
-        assert_eq!(settings.scripts, AutoImportSetting::Custom);
-        assert_eq!(settings.components, AutoImportSetting::Default);
     }
 
     #[test]

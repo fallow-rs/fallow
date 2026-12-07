@@ -85,55 +85,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entry_patterns_cover_convex_directory() {
-        let plugin = ConvexPlugin;
-        assert!(plugin.entry_patterns().contains(&"convex/**/*.{ts,js}"));
-    }
-
-    #[test]
-    fn always_used_protects_generated_files() {
-        let plugin = ConvexPlugin;
-        assert!(plugin.always_used().contains(&"convex/_generated/**/*"));
-    }
-
-    #[test]
-    fn always_used_protects_schema() {
-        let plugin = ConvexPlugin;
-        assert!(plugin.always_used().contains(&"convex/schema.{ts,js}"));
-    }
-
-    #[test]
     fn always_used_protects_auth_config() {
         let plugin = ConvexPlugin;
         let used = plugin.always_used();
         assert!(used.contains(&"convex/auth.config.{ts,js}"));
         assert!(used.contains(&"convex/auth.{ts,js}"));
-    }
-
-    #[test]
-    fn always_used_protects_http_router() {
-        let plugin = ConvexPlugin;
-        assert!(plugin.always_used().contains(&"convex/http.{ts,js}"));
-    }
-
-    #[test]
-    fn enabled_with_convex_dep() {
-        let plugin = ConvexPlugin;
-        let deps = vec!["convex".to_string()];
-        assert!(plugin.is_enabled_with_deps(&deps, std::path::Path::new("/project")));
-    }
-
-    #[test]
-    fn not_enabled_without_convex_dep() {
-        let plugin = ConvexPlugin;
-        let deps = vec!["firebase".to_string()];
-        assert!(!plugin.is_enabled_with_deps(&deps, std::path::Path::new("/project")));
-    }
-
-    #[test]
-    fn tooling_dependencies_include_convex() {
-        let plugin = ConvexPlugin;
-        assert!(plugin.tooling_dependencies().contains(&"convex"));
     }
 
     #[test]

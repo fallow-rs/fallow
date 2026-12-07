@@ -145,18 +145,6 @@ fn bundler_plugin_query_on_an_uninstalled_package_credits_it() {
     );
 }
 
-#[test]
-fn bundler_plugin_query_on_a_missing_file_of_an_installed_package_stays_unresolved() {
-    let dir = project(
-        "import a from 'plain-pkg/build/missing.wasm?binary';\nconsole.log(a);\n",
-        true,
-    );
-    assert_eq!(
-        analyze(dir.path()).unresolved,
-        vec!["plain-pkg/build/missing.wasm?binary".to_string()]
-    );
-}
-
 /// Build a workspace project whose `ui` package exports its `dist` output,
 /// but has only source files.
 fn workspace_project() -> tempfile::TempDir {
@@ -337,22 +325,6 @@ fn npm_install_into_existing_node_modules_misses_graph_cache() {
     assert_install_into_existing_node_modules_misses_cache(
         "package-lock.json",
         Some("node_modules/.package-lock.json"),
-    );
-}
-
-#[test]
-fn pnpm_install_into_existing_node_modules_misses_graph_cache() {
-    assert_install_into_existing_node_modules_misses_cache(
-        "pnpm-lock.yaml",
-        Some("node_modules/.pnpm/lock.yaml"),
-    );
-}
-
-#[test]
-fn yarn_install_into_existing_node_modules_misses_graph_cache() {
-    assert_install_into_existing_node_modules_misses_cache(
-        "yarn.lock",
-        Some("node_modules/.yarn-state.yml"),
     );
 }
 

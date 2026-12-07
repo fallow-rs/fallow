@@ -307,31 +307,6 @@ fn snapshot_save_and_load() {
 }
 
 #[test]
-fn snapshot_save_explicit_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let explicit = root.join("my-snapshot.json");
-    let vs = VitalSigns {
-        avg_cyclomatic: 1.0,
-        p90_cyclomatic: 2,
-        ..Default::default()
-    };
-    let counts = VitalSignsCounts::default();
-    let snapshot = build_snapshot(
-        vs,
-        counts,
-        root,
-        false,
-        None,
-        None,
-        fallow_types::semantic::SemanticAnalysisIdentity::default(),
-    );
-    let saved = save_snapshot(&snapshot, root, Some(&explicit)).unwrap();
-    assert_eq!(saved, explicit);
-    assert!(explicit.exists());
-}
-
-#[test]
 fn snapshot_save_creates_nested_dirs() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

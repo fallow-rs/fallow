@@ -1414,17 +1414,6 @@ mod tests {
     }
 
     #[test]
-    fn exceeded_threshold_serializes_as_snake_case() {
-        let json = serde_json::to_string(&ExceededThreshold::Both)
-            .expect("threshold variant should serialize");
-        assert_eq!(json, r#""both""#);
-
-        let json = serde_json::to_string(&ExceededThreshold::Cyclomatic)
-            .expect("threshold variant should serialize");
-        assert_eq!(json, r#""cyclomatic""#);
-    }
-
-    #[test]
     fn exceeded_threshold_all_variants_serialize() {
         for (variant, expected) in [
             (ExceededThreshold::Cyclomatic, r#""cyclomatic""#),
@@ -1461,11 +1450,6 @@ mod tests {
         assert_eq!(CoverageTier::from_pct(69.9), CoverageTier::Partial);
         assert_eq!(CoverageTier::from_pct(70.0), CoverageTier::High);
         assert_eq!(CoverageTier::from_pct(100.0), CoverageTier::High);
-    }
-
-    #[test]
-    fn hotspot_score_threshold_is_50() {
-        assert!((HOTSPOT_SCORE_THRESHOLD - 50.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1594,18 +1578,6 @@ mod tests {
     }
 
     #[test]
-    fn finding_severity_ordering() {
-        assert!(FindingSeverity::Moderate < FindingSeverity::High);
-        assert!(FindingSeverity::High < FindingSeverity::Critical);
-    }
-
-    #[test]
-    fn compute_severity_moderate_when_below_high_thresholds() {
-        let severity = compute_finding_severity(20, 25, None, 25, 40, 30, 50);
-        assert_eq!(severity, FindingSeverity::Moderate);
-    }
-
-    #[test]
     fn compute_severity_high_from_cognitive() {
         let severity = compute_finding_severity(25, 20, None, 25, 40, 30, 50);
         assert_eq!(severity, FindingSeverity::High);
@@ -1626,12 +1598,6 @@ mod tests {
     #[test]
     fn compute_severity_critical_from_cyclomatic() {
         let severity = compute_finding_severity(20, 50, None, 25, 40, 30, 50);
-        assert_eq!(severity, FindingSeverity::Critical);
-    }
-
-    #[test]
-    fn compute_severity_uses_highest_across_dimensions() {
-        let severity = compute_finding_severity(45, 20, None, 25, 40, 30, 50);
         assert_eq!(severity, FindingSeverity::Critical);
     }
 

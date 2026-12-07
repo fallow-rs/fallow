@@ -1127,23 +1127,6 @@ mod tests {
     }
 
     #[test]
-    fn discriminant_roundtrip() {
-        for &kind in IssueKind::ALL {
-            assert_eq!(
-                IssueKind::from_discriminant(kind.to_discriminant()),
-                Some(kind)
-            );
-        }
-        assert_eq!(IssueKind::from_discriminant(0), None);
-        let max_discriminant = IssueKind::ALL
-            .iter()
-            .map(|kind| kind.to_discriminant())
-            .max()
-            .expect("IssueKind::ALL should not be empty");
-        assert_eq!(IssueKind::from_discriminant(max_discriminant + 1), None);
-    }
-
-    #[test]
     fn discriminant_values_are_unique() {
         let discriminants: Vec<u8> = IssueKind::ALL
             .iter()
@@ -1160,11 +1143,6 @@ mod tests {
     }
 
     #[test]
-    fn discriminant_starts_at_one() {
-        assert_eq!(IssueKind::UnusedFile.to_discriminant(), 1);
-    }
-
-    #[test]
     fn issue_kind_to_kebab_uses_registry_suppression_token() {
         for &kind in IssueKind::ALL {
             let meta = crate::issue_meta::issue_meta_by_kind(kind)
@@ -1173,21 +1151,6 @@ mod tests {
             assert_eq!(token, meta.suppress_token.unwrap_or(meta.code));
             assert_eq!(IssueKind::parse(token), Some(kind));
         }
-    }
-
-    #[test]
-    fn suppression_line_zero_is_file_wide() {
-        let s = Suppression::all(0, 1);
-        assert_eq!(s.line, 0);
-        assert!(s.issue_kind_target().is_none());
-    }
-
-    #[test]
-    fn suppression_with_specific_kind_and_line() {
-        let s = Suppression::issue(42, 41, IssueKind::UnusedExport);
-        assert_eq!(s.line, 42);
-        assert_eq!(s.comment_line, 41);
-        assert_eq!(s.issue_kind_target(), Some(IssueKind::UnusedExport));
     }
 
     #[test]

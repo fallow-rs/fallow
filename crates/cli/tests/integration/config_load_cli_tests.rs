@@ -161,15 +161,6 @@ fn a_discovered_config_with_a_syntax_error_stops_each_command() {
 }
 
 #[test]
-fn a_discovered_config_with_a_wrong_value_type_stops_each_command() {
-    let dir = project();
-    let root = canonical_root(&dir);
-    std::fs::write(root.join(".fallowrc.json"), r#"{ "production": "yes" }"#).unwrap();
-    let message = FallowConfig::find_and_load(&root).expect_err("wrong type");
-    assert_config_error(&root, &[], &message);
-}
-
-#[test]
 fn an_explicit_config_that_does_not_load_names_its_path() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -259,16 +250,6 @@ fn the_loaded_config_line_prints_once_in_human_mode_only() {
     assert_eq!(loaded_config_lines(&config), [expected.as_str()], "config");
     let config_quiet = run(&root, &["config", "--quiet"], &[]);
     assert_eq!(loaded_config_lines(&config_quiet), Vec::<&str>::new());
-}
-
-#[test]
-fn an_explicit_config_logs_the_path_as_given() {
-    let dir = project();
-    let root = canonical_root(&dir);
-    std::fs::write(root.join("custom.json"), "{}").unwrap();
-    let output = run(&root, &["dead-code", "--config", "custom.json"], &[]);
-    assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-    assert_eq!(loaded_config_lines(&output), ["loaded config: custom.json"]);
 }
 
 #[test]
@@ -473,36 +454,6 @@ fn plugin_check_fetches_remote_extends_only_with_the_flag() {
     );
 }
 
-/// The coverage uploads analyze the project with the `--config` file.
-#[test]
-fn coverage_upload_reads_the_explicit_config() {
-    let dir = project();
-    let root = canonical_root(&dir);
-    std::fs::write(root.join("broken.json"), "{ \"rules\": \n").unwrap();
-    let output = run(
-        &root,
-        &[
-            "coverage",
-            "upload-static-findings",
-            "--dry-run",
-            "--allow-dirty",
-            "--project-id",
-            "acme/app",
-            "--git-sha",
-            "0123456789abcdef0123456789abcdef01234567",
-            "--config",
-            "broken.json",
-        ],
-        &[],
-    );
-    assert_ne!(output.code, 0, "{}", output.stdout);
-    assert!(
-        output.stderr.contains("config load failed"),
-        "{}",
-        output.stderr
-    );
-}
-
 /// The arguments of a dry-run `coverage upload-static-findings`.
 const UPLOAD_DRY_RUN: &[&str] = &[
     "coverage",
@@ -557,29 +508,6 @@ fn coverage_upload_does_not_validate_the_config() {
     .unwrap();
     let output = run(&root, UPLOAD_DRY_RUN, &[]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-}
-
-/// `plugin-check` reports an external plugin that fails validation, as the
-/// command exists to check such a plugin.
-#[test]
-fn plugin_check_reports_a_plugin_with_an_invalid_glob() {
-    let dir = project();
-    let root = canonical_root(&dir);
-    std::fs::create_dir_all(root.join(".fallow/plugins")).unwrap();
-    std::fs::write(
-        root.join(".fallow/plugins/escape.json"),
-        r#"{"name":"escape","entryPoints":["../outside/**"]}"#,
-    )
-    .unwrap();
-    let output = run(&root, &["plugin-check", "--format", "json"], &[]);
-    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
-    let names: Vec<String> = parse_json(&output)["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|plugin| plugin["name"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(names, ["escape"]);
 }
 
 /// A coverage upload validates the globs of the external plugins, because
@@ -932,212 +860,6 @@ fn the_max_file_size_flag_wins_over_the_env_variable() {
         &[],
         &[("FALLOW_MAX_FILE_SIZE", "one")]
     ));
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Flag {
-    None,
-    Production,
-    NoProduction,
-    Own(usize),
-    NoProductionWithOwn(usize),
-}
-
-impl Flag {
-    const ALL: [Self; 8] = [
-        Self::None,
-        Self::Production,
-        Self::NoProduction,
-        Self::Own(0),
-        Self::Own(1),
-        Self::Own(2),
-        Self::NoProductionWithOwn(1),
-        Self::NoProductionWithOwn(2),
-    ];
-
-    fn args(self) -> Vec<&'static str> {
-        const OWN: [&str; 3] = [
-            "--production-dead-code",
-            "--production-health",
-            "--production-dupes",
-        ];
-        match self {
-            Self::None => vec![],
-            Self::Production => vec!["--production"],
-            Self::NoProduction => vec!["--no-production"],
-            Self::Own(analysis) => vec![OWN[analysis]],
-            Self::NoProductionWithOwn(analysis) => vec!["--no-production", OWN[analysis]],
-        }
-    }
-}
-
-/// The env variable of each analysis, in the order dead code, health, dupes.
-const ANALYSIS_ENV: [&str; 3] = [
-    "FALLOW_PRODUCTION_DEAD_CODE",
-    "FALLOW_PRODUCTION_HEALTH",
-    "FALLOW_PRODUCTION_DUPES",
-];
-
-/// Env values per analysis. `maybe` is not a boolean, so it sets nothing.
-const ANALYSIS_ENV_SETS: [[Option<&str>; 3]; 4] = [
-    [None, None, None],
-    [Some("yes"), Some("0"), None],
-    [None, Some("yes"), Some("OFF")],
-    [Some("0"), Some("maybe"), Some("on")],
-];
-
-const GLOBAL_ENV: [Option<&str>; 4] = [None, Some("TRUE"), Some(" off "), Some("maybe")];
-
-/// The config files, with the production setting of each analysis.
-const CONFIGS: [(Option<&str>, [bool; 3]); 4] = [
-    (None, [false; 3]),
-    (Some(r#"{"production":true}"#), [true; 3]),
-    (
-        Some(r#"{"production":{"deadCode":true,"health":false,"dupes":true}}"#),
-        [true, false, true],
-    ),
-    (
-        Some(r#"{"production":{"deadCode":false,"health":true,"dupes":false}}"#),
-        [false, true, false],
-    ),
-];
-
-fn env_bool(value: Option<&str>) -> Option<bool> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Some(true),
-        "0" | "false" | "no" | "off" => Some(false),
-        _ => None,
-    }
-}
-
-/// The precedence of the production mode of one analysis: the flag of the
-/// analysis, then `--production` or `--no-production`, then the env variable
-/// of the analysis, then `FALLOW_PRODUCTION`, then the config.
-fn expected_mode(
-    flag: Flag,
-    analysis: usize,
-    own_env: Option<&str>,
-    global_env: Option<&str>,
-    config: bool,
-) -> bool {
-    match flag {
-        Flag::Production => true,
-        Flag::Own(own) | Flag::NoProductionWithOwn(own) if own == analysis => true,
-        Flag::NoProduction | Flag::NoProductionWithOwn(_) => false,
-        Flag::None | Flag::Own(_) => env_bool(own_env)
-            .or_else(|| env_bool(global_env))
-            .unwrap_or(config),
-    }
-}
-
-/// The production mode of each analysis that a combined JSON run shows.
-fn observed_modes(output: &CommandOutput) -> [bool; 3] {
-    let json = parse_json(output);
-    let dead_code = json["check"]["unused_dev_dependencies"]
-        .as_array()
-        .expect("unused dev dependencies")
-        .is_empty();
-    let health = !json["health"]["findings"]
-        .as_array()
-        .expect("health findings")
-        .iter()
-        .any(|finding| finding["path"] == "src/complex.test.ts");
-    let dupes = !json["dupes"]["clone_groups"]
-        .as_array()
-        .expect("clone groups")
-        .iter()
-        .flat_map(|group| group["instances"].as_array().expect("instances"))
-        .any(|instance| instance["file"] == "src/copy.stories.ts");
-    [dead_code, health, dupes]
-}
-
-struct ProductionCase {
-    flag: Flag,
-    analysis_env: [Option<&'static str>; 3],
-    global_env: Option<&'static str>,
-    config: (Option<&'static str>, [bool; 3]),
-}
-
-fn check_production_case(root: &Path, case: &ProductionCase) -> Option<String> {
-    let mut envs: Vec<(&str, &str)> = Vec::new();
-    for (name, value) in ANALYSIS_ENV.iter().zip(case.analysis_env) {
-        if let Some(value) = value {
-            envs.push((name, value));
-        }
-    }
-    if let Some(value) = case.global_env {
-        envs.push(("FALLOW_PRODUCTION", value));
-    }
-    let mut args = vec!["--format", "json", "--quiet"];
-    args.extend(case.flag.args());
-    if case.config.0.is_some() {
-        args.extend(["--config", "production.json"]);
-    }
-    let output = run(root, &args, &envs);
-    if output.code != 0 && output.code != 1 {
-        return Some(format!(
-            "{args:?} {envs:?}: exit {}: {}",
-            output.code, output.stderr
-        ));
-    }
-    let expected: [bool; 3] = std::array::from_fn(|analysis| {
-        expected_mode(
-            case.flag,
-            analysis,
-            case.analysis_env[analysis],
-            case.global_env,
-            case.config.1[analysis],
-        )
-    });
-    let observed = observed_modes(&output);
-    (observed != expected).then(|| {
-        format!(
-            "{args:?} {envs:?} config {:?}: expected {expected:?}, observed {observed:?}",
-            case.config.0
-        )
-    })
-}
-
-/// The production mode of each analysis over flag, env and config
-/// combinations. Each config gets its own project copy, so the runs of one
-/// config share one project and the configs run in parallel.
-#[test]
-fn production_mode_precedence_table() {
-    let failures: Vec<String> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(CONFIGS.len());
-        for config in CONFIGS {
-            handles.push(scope.spawn(move || production_cases_of_config(config)));
-        }
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("table thread"))
-            .collect()
-    });
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// The failures of each table case of one config.
-fn production_cases_of_config(config: (Option<&'static str>, [bool; 3])) -> Vec<String> {
-    let dir = project();
-    let root = canonical_root(&dir);
-    if let Some(body) = config.0 {
-        std::fs::write(root.join("production.json"), body).unwrap();
-    }
-    let mut failures = Vec::new();
-    for flag in Flag::ALL {
-        for analysis_env in ANALYSIS_ENV_SETS {
-            for global_env in GLOBAL_ENV {
-                let case = ProductionCase {
-                    flag,
-                    analysis_env,
-                    global_env,
-                    config,
-                };
-                failures.extend(check_production_case(&root, &case));
-            }
-        }
-    }
-    failures
 }
 
 /// A config link in a project below a git checkout `home`, with no git

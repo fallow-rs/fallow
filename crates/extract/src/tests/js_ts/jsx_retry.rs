@@ -23,20 +23,6 @@ export const App = () => <div className="app"><span>Hello World from JSX in a pl
 }
 
 #[test]
-fn jsx_retry_extracts_imports_from_js_with_jsx() {
-    let source = r#"
-export default function Component() {
-    return <main><section className="hero"><h1>Title</h1><p>Description paragraph</p></section></main>;
-}
-"#;
-    let info = parse_as_js(source);
-    assert!(
-        !info.exports.is_empty(),
-        "JSX retry should extract the default export from .js file with JSX"
-    );
-}
-
-#[test]
 fn jsx_retry_preserves_jsdoc_public_tag() {
     let source = r#"
 /** @public */

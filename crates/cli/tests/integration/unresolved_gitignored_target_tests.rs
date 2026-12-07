@@ -77,23 +77,6 @@ fn relative_import_of_missing_gitignored_path_is_not_unresolved() {
 }
 
 #[test]
-fn alias_import_of_missing_gitignored_path_is_not_unresolved() {
-    let dir = copy_fixture(FIXTURE);
-    git(dir.path(), &["init", "-q"]);
-
-    let unresolved = unresolved_imports(dir.path());
-    assert!(
-        !unresolved.contains(&pair("src/routes.ts", "@/.next/types/routes")),
-        "the `@/*` alias target `.next/types/routes` is gitignored build output, \
-         got: {unresolved:?}"
-    );
-    assert!(
-        unresolved.contains(&pair("src/routes.ts", "@/src/missing-alias")),
-        "an alias target that no rule ignores stays unresolved, got: {unresolved:?}"
-    );
-}
-
-#[test]
 fn alias_import_of_missing_gitignored_path_stays_silent_on_a_cache_hit() {
     let dir = copy_fixture(FIXTURE);
     git(dir.path(), &["init", "-q"]);

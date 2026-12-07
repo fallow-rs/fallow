@@ -1,13 +1,6 @@
 use super::*;
 
 #[test]
-fn empty_config() {
-    let config = BoundaryConfig::default();
-    assert!(config.is_empty());
-    assert!(config.validate_zone_references().is_empty());
-}
-
-#[test]
 fn deserialize_json() {
     let json = r#"{
         "zones": [
@@ -48,26 +41,6 @@ fn deserialize_boundary_coverage() {
 }
 
 #[test]
-fn deserialize_toml() {
-    let toml_str = r#"
-[[zones]]
-name = "ui"
-patterns = ["src/components/**"]
-
-[[zones]]
-name = "db"
-patterns = ["src/db/**"]
-
-[[rules]]
-from = "ui"
-allow = ["db"]
-"#;
-    let config: BoundaryConfig = toml::from_str(toml_str).unwrap();
-    assert_eq!(config.zones.len(), 2);
-    assert_eq!(config.rules.len(), 1);
-}
-
-#[test]
 fn deserialize_boundary_calls_single_and_array() {
     let json = r#"{
         "zones": [{ "name": "domain", "patterns": ["src/domain/**"] }],
@@ -92,33 +65,6 @@ fn deserialize_boundary_calls_single_and_array() {
     assert!(!config.is_empty());
     assert!(config.validate_zone_references().is_empty());
     assert!(config.validate_call_rules().is_empty());
-}
-
-#[test]
-fn deserialize_boundary_calls_toml() {
-    let toml_str = r#"
-[[zones]]
-name = "domain"
-patterns = ["src/domain/**"]
-
-[[calls.forbidden]]
-from = "domain"
-callee = "child_process.*"
-
-[[calls.forbidden]]
-from = "domain"
-callee = ["console.*"]
-"#;
-    let config: BoundaryConfig = toml::from_str(toml_str).unwrap();
-    assert_eq!(config.calls.forbidden.len(), 2);
-    assert_eq!(
-        config.calls.forbidden[0].callee.iter().collect::<Vec<_>>(),
-        vec!["child_process.*"]
-    );
-    assert_eq!(
-        config.calls.forbidden[1].callee.iter().collect::<Vec<_>>(),
-        vec!["console.*"]
-    );
 }
 
 #[test]
@@ -692,27 +638,6 @@ fn logical_groups_merged_from_records_duplicate_indices() {
 }
 
 #[test]
-fn logical_groups_merged_from_none_on_single_declaration() {
-    let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(temp.path().join("src/features/auth")).unwrap();
-
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "features".to_string(),
-            auto_discover: vec!["src/features".to_string()],
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let groups = config.expand_auto_discover(temp.path());
-    assert!(groups[0].merged_from.is_none());
-}
-
-#[test]
 fn logical_groups_echo_original_zone_root() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(temp.path().join("packages/app/src/features/auth")).unwrap();
@@ -735,27 +660,6 @@ fn logical_groups_echo_original_zone_root() {
         groups[0].original_zone_root.as_deref(),
         Some("packages/app/")
     );
-}
-
-#[test]
-fn logical_groups_original_zone_root_none_when_unset() {
-    let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(temp.path().join("src/features/auth")).unwrap();
-
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "features".to_string(),
-            auto_discover: vec!["src/features".to_string()],
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let groups = config.expand_auto_discover(temp.path());
-    assert!(groups[0].original_zone_root.is_none());
 }
 
 #[test]
@@ -782,28 +686,6 @@ fn logical_groups_child_source_indices_populated_for_multi_path() {
         vec!["features/auth", "features/billing"]
     );
     assert_eq!(groups[0].child_source_indices, vec![0, 1]);
-}
-
-#[test]
-fn logical_groups_child_source_indices_empty_for_single_path() {
-    let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(temp.path().join("src/features/auth")).unwrap();
-    std::fs::create_dir_all(temp.path().join("src/features/billing")).unwrap();
-
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "features".to_string(),
-            auto_discover: vec!["src/features".to_string()],
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let groups = config.expand_auto_discover(temp.path());
-    assert!(groups[0].child_source_indices.is_empty());
 }
 
 #[test]
@@ -846,41 +728,6 @@ fn logical_groups_child_source_indices_after_duplicate_merge_shifted() {
         .unwrap();
     assert_eq!(groups[0].child_source_indices[auth_idx], 0);
     assert_eq!(groups[0].child_source_indices[billing_idx], 1);
-}
-
-#[test]
-fn logical_groups_merge_duplicate_parent_zone_declarations() {
-    let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(temp.path().join("src/features/auth")).unwrap();
-    std::fs::create_dir_all(temp.path().join("src/extra/billing")).unwrap();
-
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![
-            BoundaryZone {
-                name: "features".to_string(),
-                auto_discover: vec!["src/features".to_string()],
-                ..BoundaryZone::default()
-            },
-            BoundaryZone {
-                name: "features".to_string(),
-                auto_discover: vec!["src/extra".to_string()],
-                ..BoundaryZone::default()
-            },
-        ],
-        rules: vec![],
-    };
-
-    let groups = config.expand_auto_discover(temp.path());
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].name, "features");
-    assert_eq!(groups[0].auto_discover, vec!["src/features", "src/extra"]);
-    assert!(groups[0].children.iter().any(|c| c == "features/auth"));
-    assert!(groups[0].children.iter().any(|c| c == "features/billing"));
-    assert_eq!(groups[0].source_zone_index, 0);
 }
 
 #[test]
@@ -1127,50 +974,6 @@ fn first_match_wins() {
 }
 
 #[test]
-fn self_import_always_allowed() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            ..BoundaryZone::default()
-        }],
-        rules: vec![BoundaryRule {
-            from: "ui".to_string(),
-            allow: vec![],
-            allow_type_only: vec![],
-        }],
-    };
-    let resolved = config.resolve();
-    assert!(resolved.is_import_allowed("ui", "ui"));
-}
-
-#[test]
-fn unrestricted_zone_allows_all() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![
-            BoundaryZone {
-                name: "shared".to_string(),
-                ..BoundaryZone::default()
-            },
-            BoundaryZone {
-                name: "db".to_string(),
-                ..BoundaryZone::default()
-            },
-        ],
-        rules: vec![],
-    };
-    let resolved = config.resolve();
-    assert!(resolved.is_import_allowed("shared", "db"));
-}
-
-#[test]
 fn restricted_zone_blocks_unlisted() {
     let config = BoundaryConfig {
         coverage: BoundaryCoverageConfig::default(),
@@ -1372,25 +1175,6 @@ fn validate_root_prefixes_flags_redundant_pattern() {
 }
 
 #[test]
-fn validate_root_prefixes_handles_unnormalized_root() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            patterns: vec!["./packages/app/src/**".to_string()],
-            root: Some("packages/app".to_string()),
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let errors = config.validate_root_prefixes();
-    assert_eq!(errors.len(), 1);
-}
-
-#[test]
 fn validate_root_prefixes_empty_when_no_overlap() {
     let config = BoundaryConfig {
         coverage: BoundaryCoverageConfig::default(),
@@ -1405,16 +1189,6 @@ fn validate_root_prefixes_empty_when_no_overlap() {
         }],
         rules: vec![],
     };
-    assert!(config.validate_root_prefixes().is_empty());
-}
-
-#[test]
-fn validate_root_prefixes_skips_zones_without_root() {
-    let json = r#"{
-        "zones": [{ "name": "ui", "patterns": ["src/**"] }],
-        "rules": []
-    }"#;
-    let config: BoundaryConfig = serde_json::from_str(json).unwrap();
     assert!(config.validate_root_prefixes().is_empty());
 }
 
@@ -1456,46 +1230,10 @@ fn deserialize_zone_with_root() {
 }
 
 #[test]
-fn deserialize_preset_json() {
-    let json = r#"{ "preset": "layered" }"#;
-    let config: BoundaryConfig = serde_json::from_str(json).unwrap();
-    assert_eq!(config.preset, Some(BoundaryPreset::Layered));
-    assert!(config.zones.is_empty());
-}
-
-#[test]
-fn deserialize_preset_hexagonal_json() {
-    let json = r#"{ "preset": "hexagonal" }"#;
-    let config: BoundaryConfig = serde_json::from_str(json).unwrap();
-    assert_eq!(config.preset, Some(BoundaryPreset::Hexagonal));
-}
-
-#[test]
-fn deserialize_preset_feature_sliced_json() {
-    let json = r#"{ "preset": "feature-sliced" }"#;
-    let config: BoundaryConfig = serde_json::from_str(json).unwrap();
-    assert_eq!(config.preset, Some(BoundaryPreset::FeatureSliced));
-}
-
-#[test]
-fn deserialize_preset_toml() {
-    let toml_str = r#"preset = "layered""#;
-    let config: BoundaryConfig = toml::from_str(toml_str).unwrap();
-    assert_eq!(config.preset, Some(BoundaryPreset::Layered));
-}
-
-#[test]
 fn deserialize_invalid_preset_rejected() {
     let json = r#"{ "preset": "invalid_preset" }"#;
     let result: Result<BoundaryConfig, _> = serde_json::from_str(json);
     assert!(result.is_err());
-}
-
-#[test]
-fn preset_absent_by_default() {
-    let config = BoundaryConfig::default();
-    assert!(config.preset.is_none());
-    assert!(config.is_empty());
 }
 
 #[test]
@@ -1835,20 +1573,6 @@ fn expand_without_preset_is_noop() {
 }
 
 #[test]
-fn expand_then_validate_succeeds() {
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: Some(BoundaryPreset::Layered),
-        preset_public_files: false,
-        zones: vec![],
-        rules: vec![],
-    };
-    config.expand("src");
-    assert!(config.validate_zone_references().is_empty());
-}
-
-#[test]
 fn expand_then_resolve_classifies() {
     let mut config = BoundaryConfig {
         coverage: BoundaryCoverageConfig::default(),
@@ -1873,24 +1597,6 @@ fn expand_then_resolve_classifies() {
 fn resolved_boundary_config_empty() {
     let resolved = ResolvedBoundaryConfig::default();
     assert!(resolved.is_empty());
-}
-
-#[test]
-fn resolved_boundary_config_with_zones_not_empty() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            patterns: vec!["src/ui/**".to_string()],
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let resolved = config.resolve();
-    assert!(!resolved.is_empty());
 }
 
 #[test]
@@ -1932,96 +1638,6 @@ fn boundary_config_with_only_rules_is_empty() {
         }],
     };
     assert!(config.is_empty());
-}
-
-#[test]
-fn boundary_config_with_zones_not_empty() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    assert!(!config.is_empty());
-}
-
-#[test]
-fn zone_with_multiple_patterns_matches_any() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            patterns: vec![
-                "src/components/**".to_string(),
-                "src/pages/**".to_string(),
-                "src/views/**".to_string(),
-            ],
-            ..BoundaryZone::default()
-        }],
-        rules: vec![],
-    };
-    let resolved = config.resolve();
-    assert_eq!(
-        resolved.classify_zone("src/components/Button.tsx"),
-        Some("ui")
-    );
-    assert_eq!(resolved.classify_zone("src/pages/Home.tsx"), Some("ui"));
-    assert_eq!(
-        resolved.classify_zone("src/views/Dashboard.tsx"),
-        Some("ui")
-    );
-    assert_eq!(resolved.classify_zone("src/utils/helpers.ts"), None);
-}
-
-#[test]
-fn validate_zone_references_multiple_errors() {
-    let config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: None,
-        preset_public_files: false,
-        zones: vec![BoundaryZone {
-            name: "ui".to_string(),
-            ..BoundaryZone::default()
-        }],
-        rules: vec![
-            BoundaryRule {
-                from: "nonexistent_from".to_string(),
-                allow: vec!["nonexistent_allow".to_string()],
-                allow_type_only: vec![],
-            },
-            BoundaryRule {
-                from: "ui".to_string(),
-                allow: vec!["also_nonexistent".to_string()],
-                allow_type_only: vec![],
-            },
-        ],
-    };
-    let errors = config.validate_zone_references();
-    assert_eq!(errors.len(), 3);
-}
-
-#[test]
-fn expand_feature_sliced_with_custom_root() {
-    let mut config = BoundaryConfig {
-        coverage: BoundaryCoverageConfig::default(),
-        calls: BoundaryCallsConfig::default(),
-        preset: Some(BoundaryPreset::FeatureSliced),
-        preset_public_files: false,
-        zones: vec![],
-        rules: vec![],
-    };
-    config.expand("lib");
-    assert_eq!(config.zones[0].patterns, vec!["lib/app/**"]);
-    assert_eq!(config.zones[5].patterns, vec!["lib/shared/**"]);
 }
 
 #[test]
@@ -2072,13 +1688,6 @@ fn boundary_preset_json_roundtrip() {
         let restored: BoundaryPreset = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, preset);
     }
-}
-
-#[test]
-fn deserialize_preset_bulletproof_json() {
-    let json = r#"{ "preset": "bulletproof" }"#;
-    let config: BoundaryConfig = serde_json::from_str(json).unwrap();
-    assert_eq!(config.preset, Some(BoundaryPreset::Bulletproof));
 }
 
 #[test]

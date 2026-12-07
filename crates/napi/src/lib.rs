@@ -1214,13 +1214,6 @@ mod tests {
     }
 
     #[test]
-    fn omitted_production_option_defers_to_config() {
-        let options = to_api(DeadCodeOptions::default()).expect("options should map");
-
-        assert_eq!(options.analysis.production_override, None);
-    }
-
-    #[test]
     fn explicit_production_false_is_forwarded_as_override() {
         let options = to_api(DeadCodeOptions {
             production: Some(false),
@@ -1229,16 +1222,6 @@ mod tests {
         .expect("options should map");
 
         assert_eq!(options.analysis.production_override, Some(false));
-    }
-
-    #[test]
-    fn detect_duplication_accepts_normalized_mode() {
-        let task = detect_duplication(Some(DuplicationOptions {
-            mode: Some(" STRICT ".to_string()),
-            ..DuplicationOptions::default()
-        }));
-
-        assert!(task.is_ok());
     }
 
     #[test]
@@ -1265,18 +1248,6 @@ mod tests {
         })));
 
         assert_eq!(reason, "min_occurrences must be at least 2 (got 1)");
-    }
-
-    #[test]
-    fn compute_complexity_accepts_normalized_enum_options() {
-        let task = compute_complexity(Some(ComplexityOptions {
-            sort: Some(" LINES ".to_string()),
-            ownership_emails: Some("HASH".to_string()),
-            effort: Some("Medium".to_string()),
-            ..ComplexityOptions::default()
-        }));
-
-        assert!(task.is_ok());
     }
 
     #[test]

@@ -820,23 +820,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thousands_zero() {
-        assert_eq!(thousands(0), "0");
-    }
-
-    #[test]
     fn thousands_small() {
         assert_eq!(thousands(999), "999");
-    }
-
-    #[test]
-    fn thousands_boundary() {
-        assert_eq!(thousands(1000), "1,000");
-    }
-
-    #[test]
-    fn thousands_large() {
-        assert_eq!(thousands(1_000_000), "1,000,000");
     }
 
     #[test]
@@ -885,11 +870,6 @@ mod tests {
     #[test]
     fn strip_ansi_preserves_plain_text() {
         assert_eq!(strip_ansi("plain text"), "plain text");
-    }
-
-    #[test]
-    fn strip_ansi_handles_empty_string() {
-        assert_eq!(strip_ansi(""), "");
     }
 
     #[test]

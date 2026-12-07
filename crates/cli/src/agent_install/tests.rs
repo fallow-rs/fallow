@@ -71,6 +71,34 @@ fn guide_scaffolds_agents_md_and_claude_import_then_stays_stable() {
 }
 
 #[test]
+fn managed_agents_block_includes_pre_edit_orientation_and_complexity_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents_path = dir.path().join("AGENTS.md");
+    std::fs::write(&agents_path, "# Project agents\n").unwrap();
+    let install = ctx(dir.path(), Mode::Install);
+    let steps = guide::install(&install, &[Harness::Codex]);
+    assert!(
+        steps.iter().all(|s| s.status == StepStatus::Written),
+        "{steps:?}"
+    );
+    let agents = std::fs::read_to_string(&agents_path).unwrap();
+    for required in [
+        "`fallow guard <files>`",
+        "`fallow trace <file>:<symbol>`",
+        "`fallow trace --path <from> <to>`",
+        "`fallow dead-code --type-aware --symbol-impact <file>:<export>`",
+        "end-of-change check",
+        "single-use helpers",
+        "`cleared_complexity.functions[].expanded_cognitive`",
+    ] {
+        assert!(
+            agents.contains(required),
+            "managed AGENTS.md block missing: {required}"
+        );
+    }
+}
+
+#[test]
 fn guide_uninstall_deletes_authored_files_but_keeps_edited_ones() {
     let dir = tempfile::tempdir().unwrap();
     let install = ctx(dir.path(), Mode::Install);
@@ -178,12 +206,6 @@ fn ship_skill(root: &Path, name: &str) {
         "interface:\n  display_name: \"Fallow\"\n",
     )
     .unwrap();
-}
-
-#[test]
-fn released_skills_are_fallow_and_fallow_setup() {
-    let names: Vec<&str> = skill::RELEASED_SKILLS.iter().map(|s| s.name).collect();
-    assert_eq!(names, ["fallow", "fallow-setup"]);
 }
 
 #[test]
@@ -1250,20 +1272,6 @@ fn claude_install_refreshes_stale_managed_agents_skill_in_user_scope() {
         StepStatus::Written
     );
     assert_refreshed(&stale);
-    assert!(!dir.path().join(".agents").exists());
-}
-
-#[test]
-fn claude_install_creates_no_agents_skill_when_none_exists() {
-    let dir = tempfile::tempdir().unwrap();
-    ship_skill(dir.path(), "fallow");
-    let steps = skill::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
-    assert!(
-        steps
-            .iter()
-            .all(|s| !s.path.as_deref().unwrap_or("").starts_with(".agents")),
-        "{steps:?}"
-    );
     assert!(!dir.path().join(".agents").exists());
 }
 

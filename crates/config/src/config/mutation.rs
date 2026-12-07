@@ -40,7 +40,7 @@ pub enum MutationRunner {
     Auto,
     /// Vitest 4.1 to 5 from the project's `node_modules`.
     Vitest,
-    /// Node.js built-in test runner (`node:test`) on Node.js 22.18 or later.
+    /// Node.js built-in test runner (`node:test`) on Node.js 22.23 or later.
     /// Each test file runs in its own Node process.
     NodeTest,
     /// Bun's built-in test runner (`bun test`) on Bun 1.4 or later.

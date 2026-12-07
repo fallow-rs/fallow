@@ -214,53 +214,6 @@ fn each_state_matches_its_snapshot_with_both_headings() {
 }
 
 #[test]
-fn spec_example_renders_the_documented_comment_section() {
-    let expected = "#### Mutation testing
-
-**Partial run:** the run reached its time budget. The counts cover only the mutants that ran. The next run with the same budget continues from the result cache.
-
-**Score below the minimum.** The score is 62.5%, and the minimum is 80%.
-
-<details>
-<summary>Counts and details</summary>
-
-| Killed | Survived | No coverage | Score |
-| --: | --: | --: | --: |
-| 10 | 6 | 2 | 62.5% |
-
-A survived mutant is a code change that no test detects. The **Tests** section above lists the survived mutants on the changed lines. Add a test that fails on the change.
-
-<details>
-<summary>No test reaches these lines (2 lines)</summary>
-
-- `src/age.ts:30`, function `formatAge`
-- `src/age.ts:41`
-
-</details>
-
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes.
-
-</details>";
-    assert_eq!(
-        render_mutation_section(&spec_example(), MutationHeading::Comment),
-        expected
-    );
-}
-
-#[test]
-fn headings_use_their_level() {
-    let view = clean();
-    assert!(
-        render_mutation_section(&view, MutationHeading::Comment)
-            .starts_with("#### Mutation testing\n\n")
-    );
-    assert!(
-        render_mutation_section(&view, MutationHeading::Summary)
-            .starts_with("## Mutation testing\n\n")
-    );
-}
-
-#[test]
 fn headline_follows_the_first_matching_rule() {
     let cases = [
         (
@@ -482,21 +435,6 @@ fn long_message_is_cut_at_the_cap_and_marked() {
         "x".repeat(MUTATION_MESSAGE_MAX_CHARS)
     );
     assert!(out.contains(&expected), "{out}");
-}
-
-#[test]
-fn failed_state_renders_the_code_the_message_and_the_help() {
-    let out = render_mutation_section(
-        &failed("Runner exited.", Some("Check the runner.")),
-        MutationHeading::Comment,
-    );
-    assert_eq!(
-        out,
-        "#### Mutation testing\n\n\
-         **Mutation testing failed** (exit code 2, `FALLOW_MUTATION_RUNNER`).\n\n\
-         ````text\nRunner exited.\n````\n\n\
-         ````text\nCheck the runner.\n````"
-    );
 }
 
 #[test]

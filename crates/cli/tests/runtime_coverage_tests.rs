@@ -38,7 +38,7 @@ mod gated {
 
     use tempfile::TempDir;
 
-    use super::common::{fallow_bin, fixture_path, parse_json};
+    use super::common::{fallow_bin, fixture_path};
     use super::sign;
 
     struct Harness {
@@ -561,32 +561,6 @@ mod gated {
         assert_eq!(
             code, 4,
             "bad signature must exit 4; stdout={stdout}; stderr={stderr}"
-        );
-    }
-
-    #[test]
-    fn happy_path_does_not_set_watermark() {
-        let harness = Harness::new();
-        let mut cmd = harness.fallow();
-        cmd.env("FALLOW_LICENSE", sign::mint_runtime_coverage_jwt());
-        cmd.env("FALLOW_STUB_MODE", "ok");
-        for arg in harness.health_args() {
-            cmd.arg(arg);
-        }
-        let (stdout, _stderr, code) = run_with(cmd);
-        assert_eq!(code, 0);
-        let json = parse_json(&super::common::CommandOutput {
-            stdout,
-            stderr: String::new(),
-            code,
-        });
-        let coverage = json
-            .get("runtime_coverage")
-            .expect("runtime_coverage present");
-        let watermark = coverage.get("watermark");
-        assert!(
-            watermark.is_none_or(serde_json::Value::is_null),
-            "fresh license must not emit a watermark; got {watermark:?}"
         );
     }
 

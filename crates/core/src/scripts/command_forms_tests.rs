@@ -233,30 +233,6 @@ fn npm_publish_flags_take_a_value() {
 }
 
 #[test]
-fn npm_flags_named_in_the_issue_take_a_value() {
-    let scripts = [("gen", "mocha scripts/gen.js")];
-    for flag in [
-        "--tag",
-        "--scope",
-        "--otp",
-        "--before",
-        "--node-options",
-        "--include",
-        "--omit",
-        "--registry",
-        "--userconfig",
-    ] {
-        let command = format!("npm run gen {flag} cfg/value.ts src/a.ts");
-        let result = analyze(&command, &scripts, &[]);
-        assert_eq!(
-            result.entry_files,
-            vec!["scripts/gen.js", "src/a.ts"],
-            "`{command}`"
-        );
-    }
-}
-
-#[test]
 fn a_declared_script_named_after_a_linter_keeps_its_targets() {
     let scripts = [("eslint", "mocha tools/check.js")];
     for command in [

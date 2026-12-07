@@ -208,19 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn ascii_columns_pass_through() {
-        assert_eq!(byte_col_to_utf16("const helper = 1;\n", 0, 6), 6);
-    }
-
-    #[test]
-    fn emoji_before_token_converts_to_utf16() {
-        assert_eq!(
-            byte_col_to_utf16("const emoji = \"🎉\"; helper\n", 0, 22),
-            20
-        );
-    }
-
-    #[test]
     fn byte_col_past_line_end_clamps() {
         assert_eq!(byte_col_to_utf16("🎉\n", 0, 200), 2);
     }

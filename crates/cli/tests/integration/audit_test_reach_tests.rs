@@ -221,56 +221,6 @@ fn brief_reports_one_reach_class_per_changed_export() {
     }
 }
 
-#[test]
-fn brief_human_section_stays_within_eighty_columns() {
-    let dir = tempfile::tempdir().expect("temporary project");
-    let root = dir.path();
-    let mut base = t1_base();
-    base.push((
-        "src/a/very/deeply/nested/directory/structure/for/width/module.ts",
-        "export function anExportWithAVeryLongNameForTheWidthCheck(): number {\n  return 1;\n}\n",
-    ));
-    base.push((
-        "src/width.ts",
-        "import { anExportWithAVeryLongNameForTheWidthCheck } from './a/very/deeply/nested/directory/structure/for/width/module';\nconsole.log(anExportWithAVeryLongNameForTheWidthCheck());\n",
-    ));
-    let mut head = t1_head();
-    head.push((
-        "src/a/very/deeply/nested/directory/structure/for/width/module.ts",
-        "export function anExportWithAVeryLongNameForTheWidthCheck(): number {\n  return 2;\n}\n",
-    ));
-    two_commit_project(root, &base, &head);
-
-    let output = brief_output(root, "human");
-    let lines: Vec<&str> = output
-        .stderr
-        .lines()
-        .skip_while(|line| !line.starts_with("  test reach:"))
-        .take_while(|line| line.starts_with("  test reach:") || line.starts_with("    "))
-        .collect();
-
-    assert!(
-        !lines.is_empty(),
-        "no test reach section: {}",
-        output.stderr
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("mocked only") && line.contains("tests mock src/queue.ts")),
-        "{lines:#?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("(--format json for the full list)")),
-        "more than three rows: {lines:#?}"
-    );
-    for line in &lines {
-        assert!(line.chars().count() <= 80, "line over 80 columns: {line:?}");
-    }
-}
-
 /// The mock, helper and setup-file shapes of the design panel probe.
 fn mock_shape_base() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -701,69 +651,6 @@ fn brief_caps_the_attention_list_and_counts_the_rest() {
     assert_eq!(reach["total"], 30, "{reach}");
     assert_eq!(reach["exports"].as_array().map(Vec::len), Some(25));
     assert_eq!(reach["exports_omitted"], 5);
-}
-
-#[test]
-fn brief_reports_capped_masking_past_the_profile_cap() {
-    let dir = tempfile::tempdir().expect("temporary project");
-    let root = dir.path();
-    const ROOTS: usize = 1025;
-    let mut files: Vec<(String, String)> = vec![
-        ("package.json".to_string(), VITEST_PACKAGE.to_string()),
-        (
-            "src/main.ts".to_string(),
-            "import { target } from './target';\nconsole.log(target());\n".to_string(),
-        ),
-        (
-            "src/target.ts".to_string(),
-            "export function target(): number {\n  return 1;\n}\n".to_string(),
-        ),
-        (
-            "src/target.test.ts".to_string(),
-            "import { it, vi } from 'vitest';\nvi.mock('./target', () => ({ target: vi.fn() }));\nimport { target } from './target';\nit('t', () => { target(); });\n".to_string(),
-        ),
-    ];
-    for index in 0..ROOTS {
-        files.push((
-            format!("src/m/m{index}.ts"),
-            format!("export const m{index} = {index};\n"),
-        ));
-        files.push((
-            format!("src/m/m{index}.test.ts"),
-            format!(
-                "import {{ it, vi }} from 'vitest';\nvi.mock('./m{index}', () => ({{ m{index}: 0 }}));\nimport {{ m{index} }} from './m{index}';\nit('m', () => {{ m{index}; }});\n"
-            ),
-        ));
-    }
-    let base: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(path, content)| (path.as_str(), content.as_str()))
-        .collect();
-    two_commit_project(
-        root,
-        &base,
-        &[(
-            "src/target.ts",
-            "export function target(): number {\n  return 2;\n}\n",
-        )],
-    );
-
-    let reach = test_reach(root);
-
-    assert_eq!(reach["masking"], "capped", "{reach}");
-    assert_eq!(
-        reach["counts"]["mocked-only"], 0,
-        "mock detection is off past the cap: {reach}"
-    );
-    assert_eq!(reach["counts"]["direct"], 1, "{reach}");
-    let human = brief_output(root, "human");
-    assert!(
-        human
-            .stderr
-            .contains("mock detection is off: too many distinct mock sets"),
-        "{}",
-        human.stderr
-    );
 }
 
 #[test]

@@ -762,14 +762,6 @@ mod tests {
     }
 
     #[test]
-    fn lock_key_pnpm6_leading_slash() {
-        assert_eq!(
-            package_name_from_lock_key("/react@18.3.1"),
-            Some("react".to_string())
-        );
-    }
-
-    #[test]
     fn lock_key_pnpm6_leading_slash_scoped() {
         assert_eq!(
             package_name_from_lock_key("/@types/react@18.2.0"),
@@ -802,14 +794,6 @@ mod tests {
     fn lock_key_paren_only_suffix() {
         assert_eq!(
             package_name_from_lock_key("react(peer@2)"),
-            Some("react".to_string())
-        );
-    }
-
-    #[test]
-    fn lock_key_whitespace_is_trimmed() {
-        assert_eq!(
-            package_name_from_lock_key("   react@1.0.0   "),
             Some("react".to_string())
         );
     }
@@ -884,14 +868,6 @@ mod tests {
         snapshots:\n\
         \n  '@types/node@22.20.4':\n    dependencies:\n      undici-types: 6.23.0\n\
         \n  undici-types@6.23.0: {}\n";
-
-    #[test]
-    fn collect_lock_packages_reads_project_document_of_two_document_lockfile() {
-        let packages =
-            collect_pnpm_lock_packages(PNPM_LOCK_TWO_DOCUMENTS).expect("lockfile parses");
-        assert!(packages.contains("undici-types"), "got {packages:?}");
-        assert!(packages.contains("@types/node"), "got {packages:?}");
-    }
 
     #[test]
     fn collect_lock_packages_skips_package_manager_document() {

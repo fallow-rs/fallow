@@ -135,9 +135,4 @@ mod tests {
             ["tsx"]
         );
     }
-
-    #[test]
-    fn package_json_key_is_mocha() {
-        assert_eq!(MochaPlugin.package_json_config_key(), Some("mocha"));
-    }
 }

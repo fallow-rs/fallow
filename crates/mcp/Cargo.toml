@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/integrations/mcp/"
 keywords.workspace = true
 categories.workspace = true
-description = "MCP server for fallow codebase intelligence (exposes fallow as typed tools to AI agents)"
+description = "MCP server for fallow (exposes dead code, duplication, architecture rules, complexity, and PR gates as typed tools to coding agents)"
 readme = "../../README.md"
 
 [lib]

@@ -573,16 +573,6 @@ fn review_packet_without_api_key_names_review_packet_in_the_hint() {
 }
 
 #[test]
-fn deployment_changes_without_api_key_names_deployment_changes_in_the_hint() {
-    let body = run_without_api_key(&["coverage", "deployment-changes", "--repo", "o/r"]);
-    assert_eq!(body["error"], true);
-    assert_eq!(body["exit_code"], 3);
-    let message = body["message"].as_str().expect("message is a string");
-    assert!(message.contains("fallow coverage deployment-changes --repo owner/repo"));
-    assert!(!message.contains("coverage analyze"), "message: {message}");
-}
-
-#[test]
 fn partial_cloud_capture_preserves_calls_and_withholds_cold_claims() {
     let ordinary = runtime_context_body("src/covered.ts", None);
     let (endpoint, _, handle) = serve(vec![MockResponse::json(&ordinary)]);

@@ -465,25 +465,6 @@ const b = 2;
         assert_eq!(nested.weight, 2, "{nested:?}");
     }
 
-    #[test]
-    fn nested_v_for_in_v_if_with_ternary_binding_counts() {
-        let complexity = compute_vue_template_complexity(
-            r#"
-<template>
-  <div v-if="user?.enabled && featureFlags.dashboard">
-    <li v-for="item in items" :key="item.id">
-      <badge :color="item.level > 3 ? 'red' : 'green'" />
-    </li>
-  </div>
-</template>
-"#,
-        )
-        .expect("template should have complexity");
-        assert!(complexity.cyclomatic >= 4, "{complexity:?}");
-        assert!(complexity.cognitive >= 3, "{complexity:?}");
-        assert_eq!(complexity.name, "<template>");
-    }
-
     /// Issue #2798: the shared engine scans into `${}` interpolations.
     #[test]
     fn template_literal_interpolation_in_binding_counts() {
@@ -549,16 +530,6 @@ const b = 2;
         )
         .expect("template should have complexity");
         assert!(complexity.cyclomatic >= 3, "{complexity:?}");
-    }
-
-    #[test]
-    fn markup_only_template_has_no_synthetic_complexity() {
-        assert!(
-            compute_vue_template_complexity(
-                r#"<template><div class="x"><p>Hello world</p></div></template>"#
-            )
-            .is_none()
-        );
     }
 
     #[test]

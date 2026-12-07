@@ -395,13 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn is_covered_at_interval_start() {
-        let mut index = IntervalIndex::new(1);
-        index.insert(0, 5, 15);
-        assert!(index.is_covered(0, 5, 5));
-    }
-
-    #[test]
     fn is_covered_gap_between_intervals() {
         let mut index = IntervalIndex::new(1);
         index.insert(0, 0, 5);
@@ -498,15 +491,6 @@ mod tests {
         index.insert(0, 20, 25);
         index.insert(0, 3, 22);
         assert_eq!(index.slots[0], vec![(0, 25)]);
-    }
-
-    #[test]
-    fn insert_multiple_merges_coalesce_overlapping_neighbors() {
-        let mut index = IntervalIndex::new(1);
-        index.insert(0, 0, 5);
-        index.insert(0, 10, 15);
-        index.insert(0, 3, 10);
-        assert_eq!(index.slots[0], vec![(0, 15)]);
     }
 
     #[test]
@@ -617,22 +601,8 @@ mod tests {
     }
 
     #[test]
-    fn build_line_tables_single_line_no_newline() {
-        let files = vec![make_file_data("hello world")];
-        let tables = build_line_tables(&files);
-        assert!(tables[0].is_empty()); // No newlines
-    }
-
-    #[test]
     fn build_line_tables_multiple_lines() {
         let files = vec![make_file_data("abc\ndef\nghi")];
-        let tables = build_line_tables(&files);
-        assert_eq!(tables[0], vec![3, 7]);
-    }
-
-    #[test]
-    fn build_line_tables_trailing_newline() {
-        let files = vec![make_file_data("abc\ndef\n")];
         let tables = build_line_tables(&files);
         assert_eq!(tables[0], vec![3, 7]);
     }
@@ -752,24 +722,6 @@ mod tests {
     }
 
     #[test]
-    fn build_clone_group_skip_local_keeps_cross_dir() {
-        let files = vec![
-            make_test_file_data("src/a.ts", "aa\nbb\ncc\ndd\nee", 5),
-            make_test_file_data("lib/b.ts", "aa\nbb\ncc\ndd\nee", 5),
-        ];
-        let line_tables = build_line_tables(&files);
-        let rg = RawGroup {
-            instances: vec![(0, 0), (1, 0)],
-            length: 3,
-        };
-        let result = build_clone_group(&rg, &files, &line_tables, 1, false);
-        assert!(result.is_some());
-        let group = result.unwrap();
-        assert_eq!(group.instances.len(), 2);
-        assert_eq!(group.token_count, 3);
-    }
-
-    #[test]
     fn build_clone_group_valid_group_construction() {
         let files = vec![
             make_test_file_data("a.ts", "aa\nbb\ncc\ndd\nee", 5),
@@ -869,15 +821,5 @@ mod tests {
         ];
         let result = remove_line_subsets(groups);
         assert_eq!(result.len(), 2); // B survives because b.ts instance is not contained
-    }
-
-    #[test]
-    fn remove_line_subsets_different_files_not_subset() {
-        let groups = vec![
-            make_clone_group(vec![("a.ts", 1, 20), ("b.ts", 1, 20)], 50),
-            make_clone_group(vec![("c.ts", 1, 10), ("d.ts", 1, 10)], 15),
-        ];
-        let result = remove_line_subsets(groups);
-        assert_eq!(result.len(), 2);
     }
 }

@@ -1,4 +1,4 @@
-//! The MCP server of `fallow`, the codebase intelligence tool for TypeScript and JavaScript.
+//! The MCP server of `fallow` for TypeScript and JavaScript codebases.
 //!
 //! User documentation for the MCP server is on [fallow.tools](https://fallow.tools/docs/integrations/mcp/):
 //!

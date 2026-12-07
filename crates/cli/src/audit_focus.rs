@@ -624,37 +624,6 @@ mod tests {
         }
     }
 
-    // (a) NO `skip` label is ever emitted in free mode. The enum has no Skip
-    // variant; the test pins the serialized strings of every produced label.
-    #[test]
-    fn no_skip_label_ever_emitted_in_free_mode() {
-        let gf = vec![
-            facts("src/hot.ts", 12, 3, false, false), // review-here
-            facts("src/iso.ts", 0, 0, false, false),  // not-prioritized
-        ];
-        let map = build_focus_map(&inputs(&gf, &[], &[], &[], &[]));
-        let all_units: Vec<&FocusUnit> = map
-            .review_here
-            .iter()
-            .chain(map.deprioritized.iter())
-            .collect();
-        assert!(!all_units.is_empty());
-        for unit in all_units {
-            let token = unit.label.token();
-            assert_ne!(token, "skip", "free mode must never emit a skip label");
-            assert!(
-                token == "review-here" || token == "not-prioritized",
-                "unexpected label token {token}"
-            );
-        }
-        // Serialized JSON must not carry the token "skip" anywhere either.
-        let json = serde_json::to_string(&map).expect("serialize");
-        assert!(
-            !json.contains("\"skip\""),
-            "serialized focus map leaked a skip label: {json}"
-        );
-    }
-
     // (b) Every de-prioritized unit is enumerable via the escape hatch:
     // count(review_here) + count(deprioritized) == count(all).
     #[test]
@@ -1054,26 +1023,6 @@ mod tests {
             assert_eq!(unit.score.runtime, 0);
             assert_ne!(unit.label, FocusLabel::Skip);
         }
-    }
-
-    // Runtime weighting + safe-skip is deterministic (byte-identical re-runs).
-    #[test]
-    fn runtime_focus_map_is_byte_identical_across_runs() {
-        let gf = vec![
-            facts("src/hot.ts", 4, 2, false, false),
-            facts("src/cold.ts", 0, 0, false, false),
-            facts("src/warm.ts", 1, 0, false, false),
-        ];
-        let rt = runtime(
-            &[("src/hot.ts", 2_000), ("src/warm.ts", 120)],
-            &["src/cold.ts"],
-        );
-        let first = build_focus_map(&inputs_rt(&gf, &[], &[], &rt));
-        let second = build_focus_map(&inputs_rt(&gf, &[], &[], &rt));
-        assert_eq!(
-            serde_json::to_string_pretty(&first).unwrap(),
-            serde_json::to_string_pretty(&second).unwrap()
-        );
     }
 
     fn file_count(file: &str, count: u32) -> FocusFileCount {

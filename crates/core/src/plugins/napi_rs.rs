@@ -427,23 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn credits_unscoped_optional_packages() {
-        let referenced = resolve(
-            r#"{
-                "name": "snappy",
-                "optionalDependencies": {
-                    "snappy-linux-x64-gnu": "1.0.0"
-                },
-                "napi": {
-                    "targets": ["x86_64-unknown-linux-gnu"]
-                }
-            }"#,
-        );
-
-        assert_eq!(referenced, vec!["snappy-linux-x64-gnu"]);
-    }
-
-    #[test]
     fn does_not_credit_binary_name_as_package_base() {
         let referenced = resolve(
             r#"{

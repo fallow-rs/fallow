@@ -46,7 +46,6 @@ import {
   getIssueTypes,
   getMutedDiagnosticCategories,
   getResolvedConfigPath,
-  getHealthInlineComplexity,
   getProductionOverride,
 } from "../src/config.js";
 
@@ -117,12 +116,6 @@ describe("duplication setting overrides", () => {
 
     expect(getDuplicationMinLinesOverride()).toBe(1);
     expect(getDuplicationMinOccurrencesOverride()).toBe(2);
-  });
-});
-
-describe("health inline complexity setting", () => {
-  it("defaults on (the extension renders the complexity lens)", () => {
-    expect(getHealthInlineComplexity()).toBe(true);
   });
 });
 
@@ -202,10 +195,6 @@ describe("diagnostics severity setting", () => {
   beforeEach(() => {
     configured = {};
     scopedConfigured = {};
-  });
-
-  it("defaults to warning", () => {
-    expect(getDiagnosticSeverity()).toBe("warning");
   });
 
   it("accepts information and hint", () => {

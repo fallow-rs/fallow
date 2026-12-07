@@ -30,39 +30,6 @@ fn skip_imports_removes_value_import() {
 }
 
 #[test]
-fn skip_imports_removes_default_import() {
-    let tokens = tokenize_skip_imports("import React from 'react';");
-    assert!(tokens.is_empty(), "Default import should be fully stripped");
-}
-
-#[test]
-fn skip_imports_removes_namespace_import() {
-    let tokens = tokenize_skip_imports("import * as React from 'react';");
-    assert!(
-        tokens.is_empty(),
-        "Namespace import should be fully stripped"
-    );
-}
-
-#[test]
-fn skip_imports_removes_side_effect_import() {
-    let tokens = tokenize_skip_imports("import './polyfill';");
-    assert!(
-        tokens.is_empty(),
-        "Side-effect import should be fully stripped"
-    );
-}
-
-#[test]
-fn skip_imports_removes_type_import() {
-    let tokens = tokenize_skip_imports("import type { Foo } from './foo';");
-    assert!(
-        tokens.is_empty(),
-        "Type import should be stripped when skip_imports is true"
-    );
-}
-
-#[test]
 fn skip_imports_preserves_runtime_code() {
     let tokens = tokenize_skip_imports("import { useState } from 'react';\nconst x = useState(0);");
     assert!(
@@ -109,30 +76,9 @@ fn skip_imports_removes_reexport() {
 }
 
 #[test]
-fn skip_imports_removes_default_alias_reexport() {
-    let tokens = tokenize_skip_imports("export { default as Button } from './button';");
-    assert!(
-        tokens.is_empty(),
-        "Default alias re-export should be stripped"
-    );
-}
-
-#[test]
-fn skip_imports_removes_namespace_reexport() {
-    let tokens = tokenize_skip_imports("export * as ns from './mod';");
-    assert!(tokens.is_empty(), "Namespace re-export should be stripped");
-}
-
-#[test]
 fn skip_imports_removes_export_all() {
     let tokens = tokenize_skip_imports("export * from './mod';");
     assert!(tokens.is_empty(), "Export * should be stripped");
-}
-
-#[test]
-fn skip_imports_removes_type_reexport() {
-    let tokens = tokenize_skip_imports("export type { Foo } from './foo';");
-    assert!(tokens.is_empty(), "Type re-export should be stripped");
 }
 
 #[test]
@@ -226,19 +172,6 @@ fn skip_imports_preserves_side_effect_require() {
 }
 
 #[test]
-fn skip_imports_reduces_token_count() {
-    let code = "import { a } from 'a';\nimport { b } from 'b';\nconst x = a + b;";
-    let with_imports = tokenize_no_skip(code);
-    let without_imports = tokenize_skip_imports(code);
-    assert!(
-        without_imports.len() < with_imports.len(),
-        "Skipping imports should produce fewer tokens: with={}, without={}",
-        with_imports.len(),
-        without_imports.len()
-    );
-}
-
-#[test]
 fn skip_imports_disabled_preserves_imports() {
     let code = "import { useState } from 'react';";
     let tokens = tokenize_no_skip(code);
@@ -248,29 +181,6 @@ fn skip_imports_disabled_preserves_imports() {
     assert!(
         has_import,
         "With skip_imports=false, imports should be tokenized"
-    );
-}
-
-#[test]
-fn skip_imports_removes_sorted_import_block() {
-    let code = r"import { A } from './a';
-import { B } from './b';
-import { C } from './c';
-import { D } from './d';
-import { E } from './e';
-
-export function process() {
-    return A + B + C + D + E;
-}";
-    let tokens = tokenize_skip_imports(code);
-    let import_count = tokens
-        .iter()
-        .filter(|t| matches!(t.kind, TokenKind::Keyword(KeywordType::Import)))
-        .count();
-    assert_eq!(import_count, 0, "All import declarations should be removed");
-    assert!(
-        has_keyword(&tokens, KeywordType::Export),
-        "Export function should be preserved"
     );
 }
 

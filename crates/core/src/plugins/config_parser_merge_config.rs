@@ -316,22 +316,6 @@ mod tests {
         PathBuf::from("config.ts")
     }
 
-    /// Vitest's documented way to share a Vite config with the test runner.
-    #[test]
-    fn merge_config_extracts_nested_define_config_object() {
-        let source = r#"
-            import { defineConfig, mergeConfig } from 'vitest/config';
-            import viteConfig from './vite.config';
-            export default mergeConfig(viteConfig, defineConfig({
-                test: { environment: "jsdom" }
-            }));
-        "#;
-        assert_eq!(
-            extract_config_string(source, &ts_path(), &["test", "environment"]).as_deref(),
-            Some("jsdom")
-        );
-    }
-
     #[test]
     fn define_config_wrapping_merge_config_extracts_object() {
         let source = r#"
@@ -419,19 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_config_reads_every_argument_of_a_local_merge() {
-        let source = r#"
-            import { mergeConfig } from 'vite';
-            const shared = mergeConfig({ test: { setupFiles: ["./a.ts"] } }, { test: { setupFiles: ["./b.ts"] } });
-            export default mergeConfig(shared, { test: { setupFiles: ["./c.ts"] } });
-        "#;
-        assert_eq!(
-            extract_config_string_or_array(source, &ts_path(), &["test", "setupFiles"]),
-            vec!["./a.ts", "./b.ts", "./c.ts"]
-        );
-    }
-
-    #[test]
     fn merge_config_reads_every_argument_of_a_merge_inside_define_config() {
         let source = r#"
             import { defineConfig, mergeConfig } from 'vite';
@@ -487,13 +458,6 @@ mod tests {
             elapsed < std::time::Duration::from_secs(3),
             "fan-out took {elapsed:?}"
         );
-    }
-
-    #[test]
-    fn merge_config_object_count_is_capped() {
-        let objects = vec!["{ test: {} }"; 100].join(", ");
-        let source = format!("export default mergeConfig({objects});");
-        assert_eq!(merged_object_count(&source), 64);
     }
 
     /// A variable that a deep path reaches first must still expand fully

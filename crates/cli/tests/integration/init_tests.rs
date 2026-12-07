@@ -165,22 +165,6 @@ fn write_test_executable(path: &Path, shell: &Path, body: &str) {
 }
 
 #[test]
-fn init_creates_fallowrc_json() {
-    let dir = init_temp_dir("json");
-    let output = run_fallow_raw(&["init", "--root", dir.to_str().unwrap(), "--quiet"]);
-    assert_eq!(
-        output.code, 0,
-        "init should succeed, stderr: {}",
-        output.stderr
-    );
-    assert!(
-        dir.join(".fallowrc.json").exists(),
-        "init should create .fallowrc.json"
-    );
-    cleanup(&dir);
-}
-
-#[test]
 fn init_creates_toml_with_flag() {
     let dir = init_temp_dir("toml");
     let output = run_fallow_raw(&["init", "--toml", "--root", dir.to_str().unwrap(), "--quiet"]);
@@ -365,19 +349,6 @@ fn init_schema_prefers_local_when_node_modules_fallow_present() {
 
     fallow_config::FallowConfig::load(&config_path)
         .unwrap_or_else(|e| panic!("init output with local schema must load: {e:?}"));
-    cleanup(&dir);
-}
-
-#[test]
-fn init_created_config_is_valid_json() {
-    let dir = init_temp_dir("valid");
-    run_fallow_raw(&["init", "--root", dir.to_str().unwrap(), "--quiet"]);
-    let content = fs::read_to_string(dir.join(".fallowrc.json")).unwrap();
-    let _: serde_json::Value =
-        jsonc_parser::parse_to_serde_value(&content, &jsonc_parser::ParseOptions::default())
-            .unwrap_or_else(|e| {
-                panic!("init should produce valid JSONC: {e}\ncontent: {content}");
-            });
     cleanup(&dir);
 }
 

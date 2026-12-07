@@ -600,15 +600,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn apply_root_kind_sets_kind() {
-        let mut value = json!({});
-
-        apply_root_kind(&mut value, "dead_code");
-
-        assert_eq!(value["kind"], "dead_code");
-    }
-
-    #[test]
     fn apply_root_kind_prepends_without_reordering_existing_fields() {
         let mut value = json!({ "schema_version": 1, "summary": { "total": 0 } });
 

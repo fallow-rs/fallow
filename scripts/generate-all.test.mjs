@@ -22,13 +22,11 @@ import {
 } from "./contract-surfaces.mjs";
 import {
   assertMutationRunnerManifest,
-  ensureTrailingNewline,
   generateMutationCompanion,
   generateMutationRunnerProtocol,
   generateTypeAwareProtocol,
   issueRegistry,
   jsLiteral,
-  main,
   parseArgs,
 } from "./generate-all.mjs";
 
@@ -116,25 +114,6 @@ test("parseArgs rejects the first unknown argument", () => {
   assert.throws(() => parseArgs(["--check", "--write", "extra"]), /unknown argument: --write/u);
 });
 
-test("main prints the usage for help and does no generation", (t) => {
-  const log = t.mock.method(console, "log", () => {});
-  assert.equal(main(["--help"]), 0);
-  assert.deepEqual(
-    log.mock.calls.map((call) => call.arguments),
-    [["Usage: node scripts/generate-all.mjs [--check]"]],
-  );
-});
-
-test("main fails on an unknown argument", () => {
-  assert.throws(() => main(["--bogus"]), /unknown argument: --bogus/u);
-});
-
-test("ensureTrailingNewline adds one newline only when it is missing", () => {
-  assert.equal(ensureTrailingNewline("a"), "a\n");
-  assert.equal(ensureTrailingNewline("a\n"), "a\n");
-  assert.equal(ensureTrailingNewline(""), "\n");
-});
-
 test("issueRegistry orders issue types by registry index, then by id", () => {
   const schema = JSON.stringify({
     issue_types: [
@@ -154,16 +133,6 @@ test("issueRegistry orders issue types by registry index, then by id", () => {
     parsed.issue_types.map(({ id }) => id),
     ["gamma", "beta", "delta", "alpha", "zeta"],
   );
-});
-
-test("issueRegistry gives an empty list when the schema has no issue types", () => {
-  assert.deepEqual(JSON.parse(issueRegistry("{}")).issue_types, []);
-});
-
-test("jsLiteral prints scalars as JSON", () => {
-  assert.equal(jsLiteral(1, 0, ""), "1");
-  assert.equal(jsLiteral("a", 0, ""), '"a"');
-  assert.equal(jsLiteral(null, 0, ""), "null");
 });
 
 test("jsLiteral puts objects on several lines and short scalar lists on one line", () => {

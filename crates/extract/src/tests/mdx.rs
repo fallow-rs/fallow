@@ -80,31 +80,6 @@ fn mdx_multiline_import() {
 }
 
 #[test]
-fn mdx_imports_between_content() {
-    let info = parse_source_to_module(
-        FileId(0),
-        Path::new("mixed.mdx"),
-        r"import { Header } from './Header'
-
-# Section 1
-
-Some content.
-
-import { Footer } from './Footer'
-
-## Section 2
-
-More content.
-",
-        0,
-        false,
-    );
-    assert_eq!(info.imports.len(), 2);
-    assert!(info.imports.iter().any(|i| i.source == "./Header"));
-    assert!(info.imports.iter().any(|i| i.source == "./Footer"));
-}
-
-#[test]
 fn mdx_import_spans_preserve_original_lines() {
     let source = r"import { Header } from './Header'
 

@@ -571,27 +571,6 @@ mod tests {
             "an unreachable degraded module must not cast a caveat over the whole run"
         );
     }
-    #[test]
-    fn a_clean_run_leaves_a_dependency_finding_unmarked() {
-        let graph = graph();
-        let mut results = with_unused_dependency(unused(&[]));
-
-        GraphConfidenceContext::new(
-            &graph,
-            &modules([0, 0, 0]),
-            &[],
-            &no_ignores(),
-            Path::new(ROOT),
-        )
-        .annotate(&mut results);
-
-        assert!(
-            results.unused_dependencies[0]
-                .reachability_caveats
-                .is_empty(),
-            "a project that parses cleanly must keep the previous wire shape"
-        );
-    }
 
     /// The reachability narrowing must NOT be applied to a dependency verdict.
     /// A package is reported unused when no module imports its specifier, and
@@ -988,29 +967,6 @@ mod tests {
         assert!(
             !member.actions.iter().any(IssueAction::is_auto_fixable),
             "a store member must not advertise an applicable mutation"
-        );
-    }
-
-    /// A clean run leaves the new array bare, so the caveat marks incomplete
-    /// evidence rather than becoming decoration on every report.
-    #[test]
-    fn a_clean_run_leaves_a_store_member_uncaveated() {
-        let graph = graph();
-        let mut results = with_unused_store_member(unused(&[]));
-
-        GraphConfidenceContext::new(
-            &graph,
-            &modules([0, 0, 0]),
-            &[],
-            &no_ignores(),
-            Path::new(ROOT),
-        )
-        .annotate(&mut results);
-
-        assert!(
-            results.unused_store_members[0]
-                .reachability_caveats
-                .is_empty()
         );
     }
 

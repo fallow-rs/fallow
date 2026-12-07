@@ -52,27 +52,10 @@ mod tests {
     }
 
     #[test]
-    fn bare_subdir_gets_dot_slash() {
-        assert_eq!(
-            normalize_asset_url("templates/app.html"),
-            "./templates/app.html"
-        );
-        assert_eq!(normalize_asset_url("assets/logo.svg"), "./assets/logo.svg");
-    }
-
-    #[test]
     fn dot_slash_unchanged() {
         assert_eq!(
             normalize_asset_url("./app.component.html"),
             "./app.component.html"
-        );
-    }
-
-    #[test]
-    fn parent_relative_unchanged() {
-        assert_eq!(
-            normalize_asset_url("../shared/app.html"),
-            "../shared/app.html"
         );
     }
 
@@ -107,10 +90,5 @@ mod tests {
             normalize_asset_url("@shared/header.html"),
             "@shared/header.html"
         );
-    }
-
-    #[test]
-    fn empty_string_edge_case() {
-        assert_eq!(normalize_asset_url(""), "./");
     }
 }

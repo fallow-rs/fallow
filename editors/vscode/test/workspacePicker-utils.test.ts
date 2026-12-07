@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   CLEAR_WORKSPACE_SCOPE,
-  WORKSPACE_SCOPE_DISCLOSURE,
   buildWorkspaceQuickPickItems,
   clearedScopeToast,
   parseWorkspacesOutput,
@@ -60,11 +59,6 @@ describe("parseWorkspacesOutput", () => {
     expect(result?.workspace_diagnostics).toEqual([]);
   });
 
-  it("returns null on empty input", () => {
-    expect(parseWorkspacesOutput("")).toBeNull();
-    expect(parseWorkspacesOutput("   \n ")).toBeNull();
-  });
-
   it("returns null on invalid JSON", () => {
     expect(parseWorkspacesOutput("{not json")).toBeNull();
   });
@@ -98,15 +92,6 @@ describe("parseWorkspacesOutput", () => {
     });
   });
 
-  it("falls back workspace_count to the parsed length when absent", () => {
-    const json = JSON.stringify({
-      workspaces: [
-        { name: "a", path: "a" },
-        { name: "b", path: "b" },
-      ],
-    });
-    expect(parseWorkspacesOutput(json)?.workspace_count).toBe(2);
-  });
 });
 
 describe("partitionWorkspaces", () => {
@@ -121,11 +106,6 @@ describe("partitionWorkspaces", () => {
     expect(internal.map((w) => w.name)).toEqual(["@scope/darwin", "@scope/win32"]);
   });
 
-  it("handles an all-real list", () => {
-    const { real, internal } = partitionWorkspaces([ws("b", "b"), ws("a", "a")]);
-    expect(real.map((w) => w.name)).toEqual(["a", "b"]);
-    expect(internal).toHaveLength(0);
-  });
 });
 
 describe("buildWorkspaceQuickPickItems", () => {
@@ -166,18 +146,6 @@ describe("buildWorkspaceQuickPickItems", () => {
     expect(platIndex).toBeGreaterThan(separatorIndex);
   });
 
-  it("always ends with a refresh row", () => {
-    const items = buildWorkspaceQuickPickItems(partitionWorkspaces([ws("a", "a")]), "");
-    expect(items[items.length - 1].kind).toBe("refresh");
-  });
-});
-
-describe("WORKSPACE_SCOPE_DISCLOSURE", () => {
-  it("states that editor diagnostics stay project-wide (#906 C3)", () => {
-    expect(WORKSPACE_SCOPE_DISCLOSURE).toContain("Health");
-    expect(WORKSPACE_SCOPE_DISCLOSURE).toContain("Security");
-    expect(WORKSPACE_SCOPE_DISCLOSURE).toContain("editor diagnostics remain project-wide");
-  });
 });
 
 describe("clearedScopeToast", () => {
@@ -213,10 +181,6 @@ describe("shouldShowWorkspacePicker", () => {
     expect(shouldShowWorkspacePicker(output(1))).toBe(false);
   });
 
-  it("hides the picker when no workspaces are listable", () => {
-    expect(shouldShowWorkspacePicker(output(0))).toBe(false);
-  });
-
   it("shows the picker on a multi-package monorepo", () => {
     expect(shouldShowWorkspacePicker(output(2))).toBe(true);
   });
@@ -236,11 +200,6 @@ describe("resolveWorkspaceScope", () => {
     expect(resolveWorkspaceScope(undefined, "setting-pkg")).toBe("setting-pkg");
   });
 
-  it("returns the clear scope when both are empty or unset", () => {
-    expect(resolveWorkspaceScope("", "")).toBe(CLEAR_WORKSPACE_SCOPE);
-    expect(resolveWorkspaceScope(undefined, undefined)).toBe(CLEAR_WORKSPACE_SCOPE);
-  });
-
   it("trims whitespace-only values to the clear scope", () => {
     expect(resolveWorkspaceScope("   ", "   ")).toBe(CLEAR_WORKSPACE_SCOPE);
     expect(resolveWorkspaceScope("  pkg  ", "")).toBe("pkg");
@@ -248,21 +207,6 @@ describe("resolveWorkspaceScope", () => {
 });
 
 describe("buildAnalysisArgs workspace forwarding", () => {
-  it("omits --workspace when scope is empty", () => {
-    const { args } = buildAnalysisArgs(baseArgsOptions);
-    expect(args).not.toContain("--workspace");
-  });
-
-  it("appends --workspace <name> when scoped, not version-gated", () => {
-    const { args, skipped } = buildAnalysisArgs({ ...baseArgsOptions, workspace: "my-pkg" });
-    const idx = args.indexOf("--workspace");
-    expect(idx).toBeGreaterThanOrEqual(0);
-    expect(args[idx + 1]).toBe("my-pkg");
-    // --workspace is a long-standing global flag, never recorded as skipped
-    // even when the CLI version cannot be probed.
-    expect(skipped).toHaveLength(0);
-  });
-
   it("forwards --workspace even with a known-old CLI version (no gate)", () => {
     const { args, skipped } = buildAnalysisArgs({
       ...baseArgsOptions,

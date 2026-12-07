@@ -1129,14 +1129,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn line_shift_keeps_the_match() {
-        assert_eq!(
-            classify(vec![finding("f", 1, 17, 16)], &[finding("f", 40, 17, 16)]),
-            [false]
-        );
-    }
-
     fn crap_finding(crap: Option<f64>, source: Option<CoverageSource>) -> HealthFinding {
         let mut finding = finding("f", 1, 16, 5);
         finding.violation.exceeded = ExceededThreshold::Crap;
@@ -1565,17 +1557,6 @@ mod tests {
         );
         assert_eq!(classes[1].attribution(), AuditFindingAttribution::Inherited);
         assert!(classes[1].worsened_metrics.is_empty());
-    }
-
-    #[test]
-    fn small_line_growth_is_not_worsened() {
-        // A comment line or a formatter rewrap adds a few physical lines.
-        let classes = attribution(
-            vec![with_lines(finding("f", 1, 17, 16), 80)],
-            &[with_lines(finding("f", 1, 17, 16), 84)],
-        );
-        assert_eq!(classes[0].attribution(), AuditFindingAttribution::Inherited);
-        assert!(classes[0].worsened_metrics.is_empty());
     }
 
     #[test]

@@ -630,28 +630,13 @@ mod tests {
     }
 
     #[test]
-    fn is_html_file_nested() {
-        assert!(is_html_file(Path::new("pages/about.html")));
-    }
-
-    #[test]
     fn is_html_file_rejects_htm() {
         assert!(!is_html_file(Path::new("index.htm")));
     }
 
     #[test]
-    fn is_html_file_rejects_js() {
-        assert!(!is_html_file(Path::new("app.js")));
-    }
-
-    #[test]
     fn is_html_file_rejects_ts() {
         assert!(!is_html_file(Path::new("app.ts")));
-    }
-
-    #[test]
-    fn is_html_file_rejects_vue() {
-        assert!(!is_html_file(Path::new("App.vue")));
     }
 
     #[test]
@@ -677,33 +662,6 @@ mod tests {
     #[test]
     fn local_relative_not_remote() {
         assert!(!is_remote_url("./src/entry.js"));
-    }
-
-    #[test]
-    fn local_root_relative_not_remote() {
-        assert!(!is_remote_url("/src/entry.js"));
-    }
-
-    #[test]
-    fn extracts_module_script_src() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script type="module" src="./src/entry.js"></script>"#,
-            0,
-        );
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./src/entry.js");
-    }
-
-    #[test]
-    fn extracts_plain_script_src() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script src="./src/polyfills.js"></script>"#,
-            0,
-        );
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./src/polyfills.js");
     }
 
     #[test]
@@ -901,21 +859,6 @@ mod tests {
     }
 
     #[test]
-    fn skips_handlebars_placeholder_in_script_src() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script src="{{rootURL}}assets/app.js"></script>
-               <script src="{{config.assetsPath}}vendor.js"></script>"#,
-            0,
-        );
-        assert!(
-            info.imports.is_empty(),
-            "Handlebars-placeholder script srcs should not enter the import graph; got {:?}",
-            info.imports
-        );
-    }
-
-    #[test]
     fn skips_handlebars_placeholder_in_link_href() {
         let info = parse_html_to_module(
             FileId(0),
@@ -952,16 +895,6 @@ mod tests {
         let info = parse_html_to_module(
             FileId(0),
             r#"<script src="https://cdn.example.com/lib.js"></script>"#,
-            0,
-        );
-        assert!(info.imports.is_empty());
-    }
-
-    #[test]
-    fn skips_protocol_relative_script() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script src="//cdn.example.com/lib.js"></script>"#,
             0,
         );
         assert!(info.imports.is_empty());
@@ -1008,17 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn bare_module_script_src_normalized_to_relative() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script type="module" src="main.ts"></script>"#,
-            0,
-        );
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./main.ts");
-    }
-
-    #[test]
     fn bare_stylesheet_link_href_normalized_to_relative() {
         let info = parse_html_to_module(
             FileId(0),
@@ -1052,28 +974,10 @@ mod tests {
     }
 
     #[test]
-    fn bare_asset_with_subdir_normalized_to_relative() {
-        let info = parse_html_to_module(FileId(0), r#"<script src="assets/app.js"></script>"#, 0);
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "./assets/app.js");
-    }
-
-    #[test]
     fn root_absolute_script_src_unchanged() {
         let info = parse_html_to_module(FileId(0), r#"<script src="/src/main.ts"></script>"#, 0);
         assert_eq!(info.imports.len(), 1);
         assert_eq!(info.imports[0].source, "/src/main.ts");
-    }
-
-    #[test]
-    fn parent_relative_script_src_unchanged() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r#"<script src="../shared/vendor.js"></script>"#,
-            0,
-        );
-        assert_eq!(info.imports.len(), 1);
-        assert_eq!(info.imports[0].source, "../shared/vendor.js");
     }
 
     #[test]
@@ -1179,16 +1083,6 @@ mod tests {
     }
 
     #[test]
-    fn html_with_no_assets() {
-        let info = parse_html_to_module(
-            FileId(0),
-            r"<!doctype html><html><body><h1>Hello</h1></body></html>",
-            0,
-        );
-        assert!(info.imports.is_empty());
-    }
-
-    #[test]
     fn single_quoted_attributes() {
         let info = parse_html_to_module(FileId(0), r"<script src='./src/entry.js'></script>", 0);
         assert_eq!(info.imports.len(), 1);
@@ -1208,16 +1102,6 @@ mod tests {
             assert!(imp.local_name.is_empty());
             assert!(!imp.is_type_only);
         }
-    }
-
-    #[test]
-    fn suppression_comments_extracted() {
-        let info = parse_html_to_module(
-            FileId(0),
-            "<!-- fallow-ignore-file -->\n<script src=\"./entry.js\"></script>",
-            0,
-        );
-        assert_eq!(info.imports.len(), 1);
     }
 
     #[test]

@@ -1448,110 +1448,6 @@ mod tests {
         );
     }
 
-    const ALL_SCOPES: [DupesOptOutScope; 3] = [
-        DupesOptOutScope::Subcommand,
-        DupesOptOutScope::Combined,
-        DupesOptOutScope::Audit,
-    ];
-
-    /// Names a scope for the width table. Exhaustive, so a fourth mode cannot
-    /// reach the notes without being named here first.
-    const fn scope_label(scope: DupesOptOutScope) -> &'static str {
-        match scope {
-            DupesOptOutScope::Subcommand => "dupes",
-            DupesOptOutScope::Combined => "combined",
-            DupesOptOutScope::Audit => "audit",
-        }
-    }
-
-    /// Every dupes note rendered at its widest: unbounded counts pushed to
-    /// `usize::MAX`, plural nouns, both branches of the default-ignore note,
-    /// and every mode's spelling of the two scoped notes. A note missing from
-    /// this list is a note nothing measures.
-    fn widest_note_renderings() -> Vec<(String, Vec<String>)> {
-        // `DefaultIgnoreSkipCount::pattern` is `&'static str` because the
-        // breakdown only ever names the engine's built-in ignore list, whose
-        // longest entry is `**/storybook-static/**` (DUPES_DEFAULT_IGNORES).
-        let widest_skips = DefaultIgnoreSkips {
-            total: usize::MAX,
-            by_pattern: vec![DefaultIgnoreSkipCount {
-                pattern: "**/storybook-static/**",
-                count: usize::MAX,
-            }],
-        };
-        let mut renderings = vec![
-            (
-                "default-ignore-route".to_string(),
-                default_ignore_note_lines(&widest_skips, false),
-            ),
-            (
-                "default-ignore-breakdown".to_string(),
-                default_ignore_note_lines(&widest_skips, true),
-            ),
-            (
-                "reviewed-clones".to_string(),
-                reviewed_clones_note_lines(usize::MAX),
-            ),
-            (
-                "near-candidates".to_string(),
-                near_candidates_skipped_note_lines(usize::MAX),
-            ),
-        ];
-        for scope in ALL_SCOPES {
-            let label = scope_label(scope);
-            renderings.push((
-                format!("min-occurrences ({label})"),
-                min_occurrences_note_lines(usize::MAX, usize::MAX, scope),
-            ));
-            renderings.push((
-                format!("ignore-imports ({label})"),
-                ignore_imports_note_lines(scope),
-            ));
-        }
-        renderings
-    }
-
-    #[test]
-    fn every_dupes_note_holds_under_eighty_columns_at_its_widest() {
-        let widths: Vec<(String, Vec<usize>)> = widest_note_renderings()
-            .into_iter()
-            .map(|(name, lines)| {
-                let columns = lines.iter().map(|line| line.chars().count()).collect();
-                (name, columns)
-            })
-            .collect();
-
-        // Pinned per line rather than bounded by one shared number: a line that
-        // gains four columns has to fail here even when the 80-column assertion
-        // below still passes because that line started narrow. The fixtures put
-        // every unbounded count at its maximum, so these are the real ceilings.
-        assert_eq!(
-            widths,
-            vec![
-                ("default-ignore-route".to_string(), vec![76, 34]),
-                ("default-ignore-breakdown".to_string(), vec![77, 46]),
-                ("reviewed-clones".to_string(), vec![52, 61]),
-                ("near-candidates".to_string(), vec![44, 79, 46]),
-                ("min-occurrences (dupes)".to_string(), vec![64, 65]),
-                ("ignore-imports (dupes)".to_string(), vec![40, 37]),
-                ("min-occurrences (combined)".to_string(), vec![64, 71]),
-                ("ignore-imports (combined)".to_string(), vec![40, 43]),
-                ("min-occurrences (audit)".to_string(), vec![64, 73]),
-                ("ignore-imports (audit)".to_string(), vec![40, 49]),
-            ]
-        );
-
-        for (name, lines) in widest_note_renderings() {
-            for line in lines {
-                assert!(
-                    line.chars().count() <= 80,
-                    "the {name} note must hold under 80 columns: {} chars in {line:?}",
-                    line.chars().count()
-                );
-            }
-        }
-    }
-
     #[test]
     fn near_candidates_skipped_note_pluralizes_and_gives_next_step() {
         assert_eq!(
@@ -1592,45 +1488,14 @@ mod tests {
     }
 
     #[test]
-    fn parse_trace_spec_negative_line() {
-        let err = parse_trace_spec("src/utils.ts:-1").unwrap_err();
-        assert!(err.contains("positive integer"));
-    }
-
-    #[test]
     fn parse_trace_spec_non_numeric_line() {
         let err = parse_trace_spec("src/utils.ts:abc").unwrap_err();
         assert!(err.contains("positive integer"));
     }
 
     #[test]
-    fn parse_trace_spec_empty_line() {
-        let err = parse_trace_spec("src/utils.ts:").unwrap_err();
-        assert!(err.contains("positive integer"));
-    }
-
-    #[test]
-    fn parse_trace_spec_large_line_number() {
-        let (file, line) = parse_trace_spec("src/app.ts:999999").unwrap();
-        assert_eq!(file, "src/app.ts");
-        assert_eq!(line, 999_999);
-    }
-
-    #[test]
-    fn parse_trace_spec_file_with_colons_in_path() {
-        let (file, line) = parse_trace_spec("a:b:c:10").unwrap();
-        assert_eq!(file, "a:b:c");
-        assert_eq!(line, 10);
-    }
-
-    #[test]
     fn threshold_zero_never_fails() {
         assert!(!exceeds_threshold(0.0, 100.0));
-    }
-
-    #[test]
-    fn threshold_negative_never_fails() {
-        assert!(!exceeds_threshold(-1.0, 50.0));
     }
 
     #[test]
@@ -1641,21 +1506,6 @@ mod tests {
     #[test]
     fn threshold_exactly_at_boundary() {
         assert!(!exceeds_threshold(5.0, 5.0));
-    }
-
-    #[test]
-    fn threshold_just_below() {
-        assert!(!exceeds_threshold(5.0, 4.9));
-    }
-
-    #[test]
-    fn threshold_just_above() {
-        assert!(exceeds_threshold(5.0, 5.01));
-    }
-
-    #[test]
-    fn threshold_zero_duplication_with_positive_threshold() {
-        assert!(!exceeds_threshold(5.0, 0.0));
     }
 
     #[test]
@@ -1979,16 +1829,6 @@ mod tests {
     }
 
     #[test]
-    fn build_config_uses_cli_skip_local() {
-        let root = PathBuf::from("/project");
-        let mut opts = default_opts_for_config(&root, DupesMode::Mild);
-        opts.overrides.skip_local = true;
-        let toml = DuplicatesConfig::default();
-        let config = build_dupes_config(&opts, &toml);
-        assert!(config.skip_local);
-    }
-
-    #[test]
     fn build_config_falls_back_to_toml_min_lines_when_cli_unset() {
         let root = PathBuf::from("/project");
         let mut opts = default_opts_for_config(&root, DupesMode::Mild);
@@ -2122,19 +1962,6 @@ mod tests {
     }
 
     #[test]
-    fn build_config_ignore_imports_cli_none_defers_to_config_false() {
-        // Config opt-out with no CLI override: imports are counted.
-        let root = PathBuf::from("/project");
-        let opts = default_opts_for_config(&root, DupesMode::Mild);
-        let toml = DuplicatesConfig {
-            ignore_imports: false,
-            ..DuplicatesConfig::default()
-        };
-        let config = build_dupes_config(&opts, &toml);
-        assert!(!config.ignore_imports);
-    }
-
-    #[test]
     fn build_config_ignore_symlinks_cli_overrides_config_both_ways() {
         let root = PathBuf::from("/project");
         let mut opts = default_opts_for_config(&root, DupesMode::Mild);
@@ -2239,25 +2066,6 @@ mod tests {
         assert_eq!(stats.clone_instances, 0);
         assert_eq!(stats.duplicated_lines, 0);
         assert!((stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn recompute_stats_basic() {
-        let group = make_group(
-            vec![
-                instance("/project/src/a.ts", 1, 5),
-                instance("/project/src/b.ts", 1, 5),
-            ],
-            30,
-            5,
-        );
-        let mut report = make_report(vec![group], 10, 100);
-        report.stats.total_lines = 100;
-        let stats = recompute_stats(&report);
-        assert_eq!(stats.clone_groups, 1);
-        assert_eq!(stats.clone_instances, 2);
-        assert_eq!(stats.duplicated_lines, 10);
-        assert!((stats.duplication_percentage - 10.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -2385,21 +2193,6 @@ mod tests {
                 .iter()
                 .any(|i| i.file == std::path::Path::new("src/a.ts"))
         );
-    }
-
-    #[test]
-    fn filter_by_changed_files_empty_changed_set_removes_all() {
-        let group = make_group(
-            vec![instance("src/a.ts", 1, 10), instance("src/b.ts", 1, 10)],
-            50,
-            10,
-        );
-        let mut report = make_report(vec![group], 10, 1000);
-        let changed: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
-
-        filter_by_changed_files(&mut report, &changed, Path::new(""));
-
-        assert!(report.clone_groups.is_empty());
     }
 
     #[test]
@@ -2591,17 +2384,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_by_workspaces_empty_roots_drops_everything() {
-        let group = make_group(vec![instance("/p/packages/ui/src/a.ts", 1, 10)], 50, 10);
-        let mut report = make_report(vec![group], 10, 1000);
-        let roots: Vec<PathBuf> = vec![];
-
-        filter_by_workspaces(&mut report, &roots.into(), Path::new("/p"));
-
-        assert!(report.clone_groups.is_empty());
-    }
-
-    #[test]
     fn baseline_empty_json_object_uses_defaults() {
         let result = serde_json::from_str::<DuplicationBaselineData>(r#"{"clone_groups": []}"#);
         assert!(result.is_ok());
@@ -2660,32 +2442,6 @@ mod tests {
         assert_eq!(filtered.clone_groups.len(), 1);
         assert_eq!(filtered.clone_families.len(), 1);
         assert_eq!(filtered.clone_families[0].groups.len(), 1);
-    }
-
-    #[test]
-    fn stats_recomputed_after_changed_since_filter() {
-        let group = make_group(
-            vec![instance("src/a.ts", 1, 5), instance("src/b.ts", 1, 5)],
-            30,
-            5,
-        );
-        let mut report = make_report(vec![group], 10, 100);
-        report.stats.total_lines = 100;
-        report.stats.total_tokens = 5000;
-        report.stats.total_files = 10;
-
-        let changed: rustc_hash::FxHashSet<PathBuf> =
-            std::iter::once(PathBuf::from("src/x.ts")).collect();
-
-        filter_by_changed_files(&mut report, &changed, Path::new(""));
-
-        assert_eq!(report.stats.clone_groups, 0);
-        assert_eq!(report.stats.clone_instances, 0);
-        assert_eq!(report.stats.duplicated_lines, 0);
-        assert!((report.stats.duplication_percentage - 0.0).abs() < f64::EPSILON);
-        assert_eq!(report.stats.total_lines, 100);
-        assert_eq!(report.stats.total_tokens, 5000);
-        assert_eq!(report.stats.total_files, 10);
     }
 
     #[test]

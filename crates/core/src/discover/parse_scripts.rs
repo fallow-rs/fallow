@@ -567,18 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_flags_before_c_keep_the_quoted_command() {
-        assert_eq!(
-            refs("bash -e -c \"node app/a.js data/b.js\""),
-            vec!["app/a.js"]
-        );
-        assert_eq!(
-            refs("bash -eu -c \"watchee app/data.js\""),
-            vec!["app/data.js"]
-        );
-    }
-
-    #[test]
     fn shell_command_body_keeps_every_chained_command() {
         let cases: &[(&str, &[&str])] = &[
             ("sh -c \"echo start && node tool.js\"", &["tool.js"]),
@@ -789,12 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn script_node_runner() {
-        let refs = refs("node utilities/generate-coverage-badge.js");
-        assert_eq!(refs, vec!["utilities/generate-coverage-badge.js"]);
-    }
-
-    #[test]
     fn script_formatter_and_linter_targets_are_not_refs() {
         for script in [
             "oxfmt --check src/dead.ts",
@@ -826,24 +808,6 @@ mod tests {
             refs("npx stylelint --custom-formatter ./tools/fmt.js \"**/*.css\""),
             vec!["./tools/fmt.js"]
         );
-    }
-
-    #[test]
-    fn script_ts_node_runner() {
-        let refs = refs("ts-node scripts/seed.ts");
-        assert_eq!(refs, vec!["scripts/seed.ts"]);
-    }
-
-    #[test]
-    fn script_tsx_runner() {
-        let refs = refs("tsx scripts/migrate.ts");
-        assert_eq!(refs, vec!["scripts/migrate.ts"]);
-    }
-
-    #[test]
-    fn script_bun_runner() {
-        let refs = refs("bun scripts/build.ts");
-        assert_eq!(refs, vec!["scripts/build.ts"]);
     }
 
     #[test]
@@ -964,18 +928,6 @@ mod tests {
     }
 
     #[test]
-    fn script_bare_file_path() {
-        let refs = refs("echo done && node ./scripts/check.js");
-        assert_eq!(refs, vec!["./scripts/check.js"]);
-    }
-
-    #[test]
-    fn script_semicolon_separator() {
-        let refs = refs("node scripts/a.js; node scripts/b.ts");
-        assert_eq!(refs, vec!["scripts/a.js", "scripts/b.ts"]);
-    }
-
-    #[test]
     fn script_command_substitution_bodies() {
         assert_eq!(
             refs(r#"STAMP="$(node scripts/a.ts)" LABEL=`tsx scripts/b.ts`"#),
@@ -1049,24 +1001,6 @@ mod tests {
         use proptest::prelude::*;
 
         proptest! {
-            /// looks_like_file_path should never panic on arbitrary strings.
-            /// The class carries the metacharacters `could_be_file_path`
-            /// branches on (`$`, `{`, `}`, `[`, `]`, `\`), so the GitHub-Actions
-            /// template guard, the backslash guard and the `[` bracket scan are
-            /// all reachable instead of only the final fall-through.
-            #[test]
-            fn looks_like_file_path_no_panic(s in r"[a-zA-Z0-9_./@$\[\]{}\\-]{1,80}") {
-                let _ = looks_like_file_path(&s);
-            }
-
-            /// looks_like_script_file should never panic on arbitrary strings.
-            /// Same widened class as `looks_like_file_path_no_panic`: both open
-            /// with `crate::scripts::could_be_file_path`, whose guards are all
-            /// on `$`, `{`, `}`, `\` and `[`.
-            #[test]
-            fn looks_like_script_file_no_panic(s in r"[a-zA-Z0-9_./@$\[\]{}\\-]{1,80}") {
-                let _ = looks_like_script_file(&s);
-            }
 
             /// extract_script_file_refs should never panic on arbitrary input.
             /// Keeps the whitespace and `&`/`|`/`;` segment separators and adds

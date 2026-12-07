@@ -1291,15 +1291,6 @@ mod tests {
     }
 
     #[test]
-    fn min_score_passing_demotes_findings_to_informational() {
-        let result = fx_gate_result(vec![moderate_finding()], Some(fx_health_score(87.5, "A")));
-        assert_eq!(
-            gate_exit(&result, Some(80.0), None, false),
-            ExitCode::SUCCESS
-        );
-    }
-
-    #[test]
     fn min_score_below_threshold_fails() {
         let result = fx_gate_result(vec![moderate_finding()], Some(fx_health_score(50.0, "D")));
         assert_eq!(

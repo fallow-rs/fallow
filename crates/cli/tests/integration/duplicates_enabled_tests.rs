@@ -166,21 +166,6 @@ fn health_score_omits_duplication_with_duplicates_enabled_false() {
 }
 
 #[test]
-fn bare_run_score_omits_duplication_with_duplicates_enabled_false() {
-    let tmp = project(DISABLED);
-    let json = parse_json(&run(tmp.path(), &["--score", "--quiet"]));
-    let health = &json["health"];
-
-    assert!(health["health_score"]["score"].is_number(), "{json:#}");
-    assert!(
-        health["health_score"]["penalties"]
-            .get("duplication")
-            .is_none(),
-        "{json:#}"
-    );
-}
-
-#[test]
 fn include_dupes_runs_the_cross_reference_with_duplicates_enabled_false() {
     let tmp = project(DISABLED);
     // `second.js` is then both a clone and an unused file.

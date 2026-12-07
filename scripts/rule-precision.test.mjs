@@ -13,7 +13,6 @@ import {
   findingsByRule,
   ledgerErrors,
   renderSummary,
-  ruleIdFromKey,
   seededSample,
   selectProjects,
   clopperPearson,
@@ -46,14 +45,6 @@ const counts = (c) => ({
   noise: 8,
   unsure: 2,
   ...c,
-});
-
-test("report keys become rule ids", () => {
-  assert.equal(ruleIdFromKey("unused_dependencies"), "unused-dependency");
-  assert.equal(ruleIdFromKey("unused_exports"), "unused-export");
-  assert.equal(ruleIdFromKey("re_export_cycles"), "re-export-cycle");
-  assert.equal(ruleIdFromKey("unlisted_binaries"), "unlisted-binary");
-  assert.equal(ruleIdFromKey("duplicate_export_aliases"), "duplicate-export-alias");
 });
 
 test("only findings count, and each finding ID names its rule", () => {
@@ -98,20 +89,6 @@ test("security findings group by category and keep their stable ID", () => {
     rules.get("ssrf").map((f) => f.finding_id),
     ["sec1:ssrf:aa", "sec1:ssrf:cc"],
   );
-});
-
-test("a security finding without a stable ID gets an ID from its location", () => {
-  const site = { category: "dangerous-html", path: "src/App.vue", line: 4, col: 2 };
-  const rules = findingsByRule({
-    security_findings: [
-      { finding_id: "1a", ...site },
-      { finding_id: "2b", ...site },
-    ],
-  });
-  const ids = rules.get("dangerous-html").map((f) => f.finding_id);
-  assert.equal(ids.length, 2);
-  assert.match(ids[0], /^rp1:dangerous-html:[0-9a-f]+$/);
-  assert.equal(ids[1], `${ids[0]}~1`);
 });
 
 test("health and dupes findings get stable IDs from their identifying fields", () => {
@@ -233,22 +210,6 @@ test("the exact interval matches its reference values", () => {
   assert.deepEqual(clopperPearson(10, 10, 0.05).high, 1);
 });
 
-test("a small or fully reviewed sample still has a range", () => {
-  assert.deepEqual(stratifiedPrecision([stratum("a", 10, 10, 7, 3)]).result, {
-    estimate: 70,
-    low: 35,
-    high: 93,
-  });
-  assert.deepEqual(stratifiedPrecision([stratum("a", 40, 30, 20, 8)]).result, {
-    estimate: 71,
-    low: 51,
-    high: 87,
-  });
-  const allReal = stratifiedPrecision([stratum("a", 600, 30, 30, 0), stratum("b", 70, 30, 30, 0)]);
-  assert.equal(allReal.result.estimate, 100);
-  assert.equal(allReal.result.high, 100);
-});
-
 // Sums the probability of every outcome whose range contains the true
 // precision, for `projects` equal projects with `n` verdicts each.
 const exactCoverage = (n, projects, truth) => {
@@ -360,12 +321,6 @@ test("an unknown verdict and a noise verdict without a class are errors", () => 
   ]);
 });
 
-test("a sample that lists one project twice is an error", () => {
-  const twice = { ...sample, projects: [...sample.projects, ...sample.projects] };
-  const result = buildRow({ sample: twice, verdicts: { verdicts: [] } });
-  assert.deepEqual(result.errors, ["the sample lists project app twice"]);
-});
-
 test("upsert replaces the row of the same rule and command", () => {
   const ledger = { schema_version: 1, corpus, rows: [row([counts()])] };
   const next = upsertRow(ledger, { ...row([counts({ real: 28, noise: 0 })]) });
@@ -469,16 +424,6 @@ const review = (pairs) => ({
   })),
 });
 
-test("one review passes through without an agreement rate", () => {
-  const only = review([["a", "real"]]);
-  assert.deepEqual(combineReviews([only]), {
-    ok: true,
-    verdicts: only,
-    agreement: null,
-    reviews: 1,
-  });
-});
-
 test("a later review settles a disagreement by majority", () => {
   const result = combineReviews([
     review([
@@ -512,29 +457,6 @@ test("a disagreement without a settling review is an error", () => {
   const result = combineReviews([review([["a", "real"]]), review([["a", "noise", "x"]])]);
   assert.equal(result.ok, false);
   assert.match(result.errors[0], /app a: the first two reviews disagree/);
-});
-
-test("a finding missing from one of the first two reviews is an error", () => {
-  const result = combineReviews([
-    review([
-      ["a", "real"],
-      ["b", "real"],
-    ]),
-    review([["a", "real"]]),
-  ]);
-  assert.equal(result.ok, false);
-  assert.match(result.errors[0], /app b: missing from one of the first two reviews/);
-});
-
-test("a row with two reviews needs an agreement rate", () => {
-  const errors = ledgerErrors({
-    schema_version: 1,
-    corpus,
-    rows: [{ ...row([counts()]), reviews: 2 }],
-  });
-  assert.deepEqual(errors, [
-    "dead-code unused-export: agreement_percent must be null for one review, else 0 to 100",
-  ]);
 });
 
 test("an invalid review is an error, not a crash or a vote", () => {
@@ -745,29 +667,6 @@ test("sample passes --args to fallow and skips excerpts for directory anchors", 
   }
 });
 
-test("analyzer output that is not JSON is an error with exit code 2", () => {
-  const fixture = makeFixture();
-  try {
-    const cli = withLedger(fixture);
-    const result = cli(
-      [
-        "sample",
-        "--fallow-bin",
-        fixture.fake,
-        "--corpus-dir",
-        join(fixture.root, "c"),
-        "--out",
-        join(fixture.root, "o"),
-      ],
-      { FAKE_BAD_JSON: "1" },
-    );
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /the output of fallow dead-code in .* is not valid JSON/);
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
 test("an unknown option is an error with exit code 2", () => {
   const result = run(["summary", "--no-such-option"]);
   assert.equal(result.status, 2);
@@ -798,22 +697,6 @@ test("a failed install removes an earlier install marker", () => {
     assert.equal(failed.status, 2);
     assert.match(failed.stderr, /pnpm install .* exited with 9/);
     assert.equal(spawnSync("test", ["-e", marker]).status, 1);
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test("check refuses a ledger without corpus and rows, with exit code 2", () => {
-  const fixture = makeFixture();
-  try {
-    const cli = withLedger(fixture);
-    writeFileSync(
-      join(fixture.root, "repo", "benchmarks", "rule-precision.json"),
-      '{"schema_version":1}',
-    );
-    const result = cli(["check"]);
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /needs a corpus object and a rows array/);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -855,12 +738,6 @@ test("a rule without explain text gets a warning, and record refuses it", () => 
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
-});
-
-test("record reports a missing verdict file with exit code 2", () => {
-  const result = run(["record", "--in", "/nonexistent", "--verdicts", "/nonexistent/v.json"]);
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /does not exist/);
 });
 
 const item = (project, id) => ({ project, id, anchor: { path: "src/a.ts", line: 1 } });

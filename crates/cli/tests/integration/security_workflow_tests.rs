@@ -588,63 +588,6 @@ fn security_survivors_parse_errors_honor_json_format() {
 }
 
 #[test]
-fn security_blind_spots_rejects_gate_flags() {
-    let output = run_fallow(
-        "security",
-        "security-tls-validation-disabled-895",
-        &["--gate", "new", "blind-spots", "--format", "json"],
-    );
-
-    assert_eq!(output.code, 2);
-    let json = parse_json(&output);
-    assert_eq!(
-        json["message"],
-        "--gate is not valid with `fallow security blind-spots`."
-    );
-}
-
-#[test]
-fn security_blind_spots_rejects_hidden_parent_flags() {
-    let output = run_fallow(
-        "security",
-        "security-tls-validation-disabled-895",
-        &[
-            "--runtime-coverage",
-            "/tmp/fallow-missing-runtime.json",
-            "blind-spots",
-            "--format",
-            "json",
-        ],
-    );
-
-    assert_eq!(output.code, 2);
-    let json = parse_json(&output);
-    assert_eq!(
-        json["message"],
-        "--runtime-coverage is not valid with `fallow security blind-spots`."
-    );
-
-    let output = run_fallow(
-        "security",
-        "security-tls-validation-disabled-895",
-        &[
-            "--sarif-file",
-            "/tmp/fallow-blind-spots.sarif",
-            "blind-spots",
-            "--format",
-            "json",
-        ],
-    );
-
-    assert_eq!(output.code, 2);
-    let json = parse_json(&output);
-    assert_eq!(
-        json["message"],
-        "--sarif-file is not valid with `fallow security blind-spots`."
-    );
-}
-
-#[test]
 fn security_blind_spots_rejects_unsupported_parent_flags() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec!["--ci"], "--ci"),

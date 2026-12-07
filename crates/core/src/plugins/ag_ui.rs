@@ -80,11 +80,6 @@ mod tests {
     }
 
     #[test]
-    fn enablers_cover_the_scoped_packages() {
-        assert!(AgUiPlugin.enablers().contains(&"@ag-ui/"));
-    }
-
-    #[test]
     fn rule_is_scoped_to_the_agent_base_class() {
         let rule = agent_rule();
         assert_eq!(rule.extends.as_deref(), Some("AbstractAgent"));

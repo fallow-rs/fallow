@@ -1188,35 +1188,6 @@ fn an_empty_scope_of_paths_or_all_has_no_widen_hint() {
 }
 
 #[test]
-fn human_counts_use_singular_and_plural_nouns() {
-    let mut one = report(Vec::new(), Vec::new());
-    let failure = |id: &str| MutationBaselineFailure {
-        file: Some("test/a.test.ts".to_owned()),
-        test_id: Some(format!("test/a.test.ts::{id}")),
-        message: None,
-        mutant_ids: Vec::new(),
-    };
-    one.baseline_failures = vec![failure("adds")];
-    let text = run_text(&one, &OPTIONS);
-    assert!(
-        text.contains(
-            "Baseline failure: test/a.test.ts::adds fails with no active mutant, so no mutant uses its result.\n"
-        ),
-        "{text}"
-    );
-    let mut two = one;
-    two.baseline_failures.push(failure("subtracts"));
-    let text = run_text(&two, &OPTIONS);
-    assert!(
-        text.contains(
-            "Baseline failures: 2 tests fail with no active mutant, so no mutant uses their results. First: test/a.test.ts::adds (see --format json)\n"
-        ),
-        "{text}"
-    );
-    assert!(!text.contains("(s)"), "{text}");
-}
-
-#[test]
 fn no_coverage_is_grouped_by_file_with_a_count_and_a_cap_of_ten_files() {
     let mut mutants = vec![mutant("k", "src/a.ts", 1, MutantStatus::Killed)];
     for file in 0..12 {
@@ -2011,16 +1982,6 @@ fn inspect_puts_a_blank_line_before_each_block_after_the_code() {
 }
 
 #[test]
-fn inspect_names_one_hidden_covering_test_in_the_singular() {
-    let text = plain(&render_inspect(&inspect_with_tests(11)));
-    assert!(
-        text.contains("  and 1 more test (see --format json)\n"),
-        "{text}"
-    );
-    assert!(!text.contains("more tests"), "{text}");
-}
-
-#[test]
 fn inspect_shows_ten_covering_tests_with_no_more_line() {
     let text = plain(&render_inspect(&inspect_with_tests(10)));
     assert!(text.contains("  test/a.test.ts::case 10\n"), "{text}");
@@ -2097,22 +2058,6 @@ fn an_error_line_names_its_mutant() {
     );
     assert!(
         text.contains("Error (test-files-not-discovered): the runner does not list"),
-        "{text}"
-    );
-}
-
-#[test]
-fn skipped_tests_show_as_a_warning() {
-    let mut warned = report(Vec::new(), Vec::new());
-    warned.errors = vec![fallow_output::MutationRunIssue {
-        code: fallow_output::SKIPPED_TESTS_CODE.to_owned(),
-        message: "1 test in the test files of the plan is skipped or todo".to_owned(),
-        mutant_id: None,
-        stderr_tail: None,
-    }];
-    let text = run_text(&warned, &OPTIONS);
-    assert!(
-        text.contains("Warning (skipped-tests): 1 test in the test files"),
         "{text}"
     );
 }

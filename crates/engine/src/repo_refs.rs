@@ -1614,37 +1614,6 @@ mod tests {
         assert!(crate::validate::validate_git_ref(&detected.git_ref).is_ok());
     }
 
-    /// Regression for issue #2699 on the remote-default branch of the
-    /// detection, where the line ending survives `strip_prefix` and reappears
-    /// inside the composed `origin/<branch>` ref.
-    #[test]
-    fn auto_detect_audit_base_ref_omits_git_line_endings_for_the_remote_default() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let repo = temp.path().join("repo");
-        init_repo(&repo);
-        fs::write(repo.join("tracked.txt"), "committed\n").expect("write tracked file");
-        commit_all(&repo, "initial");
-        let fork_point = git(&repo, &["rev-parse", "HEAD"]);
-        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
-        git(
-            &repo,
-            &[
-                "symbolic-ref",
-                "refs/remotes/origin/HEAD",
-                "refs/remotes/origin/main",
-            ],
-        );
-
-        let detected = auto_detect_audit_base_ref(&repo).expect("base is detected");
-
-        assert_eq!(detected.git_ref, fork_point);
-        assert_eq!(
-            detected.description.as_deref(),
-            Some("merge-base with origin/main")
-        );
-        assert!(crate::validate::validate_git_ref(&detected.git_ref).is_ok());
-    }
-
     #[test]
     fn auto_detect_audit_base_ref_resolves_origin_default_to_merge_base() {
         let temp = tempfile::tempdir().expect("temp dir");

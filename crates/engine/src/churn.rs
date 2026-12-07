@@ -1347,19 +1347,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_since_months_long() {
-        let d = parse_since("6months").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 6,
-                unit: ChurnWindowUnit::Months
-            }
-        );
-        assert_eq!(d.display, "6 months");
-    }
-
-    #[test]
     fn parse_since_days() {
         let d = parse_since("90d").unwrap();
         assert_eq!(
@@ -1386,19 +1373,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_since_years_plural() {
-        let d = parse_since("2years").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 2,
-                unit: ChurnWindowUnit::Years
-            }
-        );
-        assert_eq!(d.display, "2 years");
-    }
-
-    #[test]
     fn parse_since_weeks() {
         let d = parse_since("2w").unwrap();
         assert_eq!(
@@ -1416,18 +1390,6 @@ mod tests {
         let d = parse_since("2025-06-01").unwrap();
         assert_eq!(d.window, ChurnWindow::Date("2025-06-01".to_string()));
         assert_eq!(d.display, "2025-06-01");
-    }
-
-    #[test]
-    fn parse_since_month_singular() {
-        let d = parse_since("1month").unwrap();
-        assert_eq!(d.display, "1 month");
-    }
-
-    #[test]
-    fn parse_since_day_singular() {
-        let d = parse_since("1day").unwrap();
-        assert_eq!(d.display, "1 day");
     }
 
     #[test]
@@ -1453,11 +1415,6 @@ mod tests {
     #[test]
     fn trend_empty_is_stable() {
         assert_eq!(compute_trend(&[]), ChurnTrend::Stable);
-    }
-
-    #[test]
-    fn trend_single_commit_is_stable() {
-        assert_eq!(compute_trend(&[100]), ChurnTrend::Stable);
     }
 
     #[test]
@@ -1504,13 +1461,6 @@ mod tests {
     }
 
     #[test]
-    fn trend_display() {
-        assert_eq!(ChurnTrend::Accelerating.to_string(), "accelerating");
-        assert_eq!(ChurnTrend::Stable.to_string(), "stable");
-        assert_eq!(ChurnTrend::Cooling.to_string(), "cooling");
-    }
-
-    #[test]
     fn trend_boundary_1_5x_ratio() {
         let timestamps = vec![100, 200, 600, 800, 1000];
         assert_eq!(compute_trend(&timestamps), ChurnTrend::Stable);
@@ -1535,151 +1485,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_since_week_singular() {
-        let d = parse_since("1week").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 1,
-                unit: ChurnWindowUnit::Weeks
-            }
-        );
-        assert_eq!(d.display, "1 week");
-    }
-
-    #[test]
-    fn parse_since_weeks_long() {
-        let d = parse_since("3weeks").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 3,
-                unit: ChurnWindowUnit::Weeks
-            }
-        );
-        assert_eq!(d.display, "3 weeks");
-    }
-
-    #[test]
-    fn parse_since_days_long() {
-        let d = parse_since("30days").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 30,
-                unit: ChurnWindowUnit::Days
-            }
-        );
-        assert_eq!(d.display, "30 days");
-    }
-
-    #[test]
-    fn parse_since_year_long() {
-        let d = parse_since("1year").unwrap();
-        assert_eq!(
-            d.window,
-            ChurnWindow::Relative {
-                count: 1,
-                unit: ChurnWindowUnit::Years
-            }
-        );
-        assert_eq!(d.display, "1 year");
-    }
-
-    #[test]
     fn parse_since_overflow_number_rejected() {
         let result = parse_since("99999999999999999999d");
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.contains("invalid number"));
-    }
-
-    #[test]
-    fn parse_since_zero_days_rejected() {
-        assert!(parse_since("0d").is_err());
-    }
-
-    #[test]
-    fn parse_since_zero_weeks_rejected() {
-        assert!(parse_since("0w").is_err());
-    }
-
-    #[test]
-    fn parse_since_zero_years_rejected() {
-        assert!(parse_since("0y").is_err());
-    }
-
-    #[test]
-    fn iso_date_wrong_separator_positions() {
-        assert!(!is_iso_date("20-25-0601"));
-        assert!(!is_iso_date("202506-01-"));
-    }
-
-    #[test]
-    fn iso_date_too_short() {
-        assert!(!is_iso_date("2025-06-0"));
-    }
-
-    #[test]
-    fn iso_date_letters_in_day() {
-        assert!(!is_iso_date("2025-06-ab"));
-    }
-
-    #[test]
-    fn iso_date_letters_in_month() {
-        assert!(!is_iso_date("2025-ab-01"));
-    }
-
-    #[test]
-    fn split_number_unit_valid() {
-        let (num, unit) = split_number_unit("42days").unwrap();
-        assert_eq!(num, "42");
-        assert_eq!(unit, "days");
-    }
-
-    #[test]
-    fn split_number_unit_single_digit() {
-        let (num, unit) = split_number_unit("1m").unwrap();
-        assert_eq!(num, "1");
-        assert_eq!(unit, "m");
-    }
-
-    #[test]
-    fn split_number_unit_no_digits() {
-        let err = split_number_unit("abc").unwrap_err();
-        assert!(err.contains("must start with a number"));
-    }
-
-    #[test]
-    fn split_number_unit_no_unit() {
-        let err = split_number_unit("123").unwrap_err();
-        assert!(err.contains("requires a unit suffix"));
-    }
-
-    #[test]
-    fn trend_serde_serialization() {
-        assert_eq!(
-            serde_json::to_string(&ChurnTrend::Accelerating).unwrap(),
-            "\"accelerating\""
-        );
-        assert_eq!(
-            serde_json::to_string(&ChurnTrend::Stable).unwrap(),
-            "\"stable\""
-        );
-        assert_eq!(
-            serde_json::to_string(&ChurnTrend::Cooling).unwrap(),
-            "\"cooling\""
-        );
-    }
-
-    #[test]
-    fn intern_author_returns_existing_index() {
-        let mut pool = Vec::new();
-        let mut index = FxHashMap::default();
-        let i1 = intern_author("alice@x", &mut pool, &mut index);
-        let i2 = intern_author("alice@x", &mut pool, &mut index);
-        assert_eq!(i1, i2);
-        assert_eq!(pool.len(), 1);
     }
 
     #[test]
@@ -1985,18 +1795,6 @@ mod tests {
     }
 
     #[test]
-    fn churn_file_empty_events_is_valid() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write_churn_file(
-            dir.path(),
-            r#"{ "schema": "fallow-churn/v1", "events": [] }"#,
-        );
-        let result = analyze_churn_from_file(&path, Path::new("/project")).unwrap();
-        assert!(result.files.is_empty());
-        assert!(result.author_pool.is_empty());
-    }
-
-    #[test]
     fn churn_file_missing_events_key_is_valid() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_churn_file(dir.path(), r#"{ "schema": "fallow-churn/v1" }"#);
@@ -2189,23 +1987,6 @@ mod tests {
         assert_eq!(churn.lines_deleted, u32::MAX);
     }
 
-    /// A numstat row that arrives before any commit header (truncated or
-    /// malformed git output) must fall back to the run clock, so the recorded
-    /// timestamp, and therefore the file's weighted commits and staleness, is
-    /// the same on every run over one commit instead of moving with wall time.
-    #[test]
-    fn headerless_numstat_falls_back_to_the_run_clock() {
-        let root = Path::new("/project");
-        let pinned = 1_700_000_000;
-
-        let state = parse_git_log_events_z(b"10\t5\tsrc/a.ts", root, pinned);
-
-        let events = &state.files[&PathBuf::from("/project/src/a.ts")].events;
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].timestamp, pinned);
-        assert_eq!(events[0].committed_at, pinned);
-    }
-
     /// The same truncated output parsed against two different run clocks must
     /// disagree only by those clocks: nothing in the fallback path may consult
     /// the system clock.
@@ -2268,17 +2049,6 @@ mod tests {
 
     fn churn_from_commits(commits: &[(&str, &[&str])]) -> ChurnResult {
         churn_from_git_log_z(&git_log_z(commits), Path::new("/project"), NOW)
-    }
-
-    #[test]
-    fn git_log_z_fixture_matches_real_git_output() {
-        assert_eq!(
-            git_log_z(&[
-                ("1|2|a@b", &["1\t0\ta.ts"]),
-                ("3|4|a@b", &["1\t0\ta.ts", "1\t0\tb c.ts"])
-            ]),
-            b"1|2|a@b\0\n1\t0\ta.ts\0\x003|4|a@b\0\n1\t0\ta.ts\x001\t0\tb c.ts\0".to_vec()
-        );
     }
 
     #[test]

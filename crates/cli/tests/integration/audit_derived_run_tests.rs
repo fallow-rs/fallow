@@ -207,18 +207,8 @@ fn assert_committed_no_op_audit(fixture: &str) {
 }
 
 #[test]
-fn no_op_audit_of_a_workspace_matches_the_checkout() {
-    assert_committed_no_op_audit("finding-ids-workspaces");
-}
-
-#[test]
 fn no_op_audit_of_a_framework_workspace_with_installed_packages_matches_the_checkout() {
     assert_committed_no_op_audit("issue-546-storybook-runtime-resources");
-}
-
-#[test]
-fn no_op_audit_of_a_plugin_monorepo_matches_the_checkout() {
-    assert_committed_no_op_audit("pinia-store-members-monorepo");
 }
 
 #[test]

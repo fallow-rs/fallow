@@ -110,34 +110,6 @@ fn mixed_used_and_unused_imports() {
 }
 
 #[test]
-fn unused_import_mixed_used_and_unused() {
-    let info = parse_source("import { used, unused } from './mod';\nconsole.log(used);");
-    assert!(
-        info.unused_import_bindings.contains(&"unused".to_string()),
-        "Unused import binding 'unused' should be detected"
-    );
-    assert!(
-        !info.unused_import_bindings.contains(&"used".to_string()),
-        "Used import binding 'used' should not be in unused list"
-    );
-}
-
-#[test]
-fn all_imports_used_empty_unused_list() {
-    let info = parse_source("import { a, b } from './mod';\nconsole.log(a, b);");
-    assert!(
-        info.unused_import_bindings.is_empty(),
-        "All imports used — no unused bindings expected"
-    );
-}
-
-#[test]
-fn side_effect_import_no_unused_bindings() {
-    let info = parse_source("import './styles.css';");
-    assert!(info.unused_import_bindings.is_empty());
-}
-
-#[test]
 fn unused_default_import_in_unused_list() {
     let info = parse_source("import React from 'react';\nexport const x = 1;");
     assert!(

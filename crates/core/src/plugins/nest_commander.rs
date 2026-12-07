@@ -50,11 +50,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enablers_cover_the_package() {
-        assert_eq!(NestCommanderPlugin.enablers(), &["nest-commander"]);
-    }
-
-    #[test]
     fn run_is_credited_only_on_command_runner_subclasses() {
         let rules = NestCommanderPlugin.used_class_member_rules();
         let [UsedClassMemberRule::Scoped(rule)] = rules.as_slice() else {

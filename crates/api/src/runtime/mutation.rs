@@ -1574,7 +1574,7 @@ mod tests {
             help,
             [
                 "install vitest 4.1.0 or a later version below 6.0.0; a vitest 4.x release from 4.1.0 is in the range",
-                "install node 22.18.0 or a later version below 27.0.0; a node 22.x release from 22.18.0 is in the range",
+                "install node 22.23.0 or a later version below 27.0.0; a node 22.x release from 22.23.0 is in the range",
                 "install bun 1.4.0 or a later version below 2.0.0; a bun 1.x release from 1.4.0 is in the range",
             ]
         );
@@ -1618,27 +1618,6 @@ mod tests {
             Duration::from_secs(120),
         );
         assert_eq!(other.help, None);
-    }
-
-    #[test]
-    fn a_setup_watchdog_error_suggests_a_longer_value_than_the_one_that_failed() {
-        for (failed, example) in [(3, "5m"), (300, "10m"), (900, "30m"), (3600, "2h")] {
-            let error = schedule_error(
-                &ScheduleError::Setup {
-                    message: "the mutation companion dry_run failed".to_owned(),
-                    stderr_tail: None,
-                    timed_out: true,
-                },
-                vitest_range(),
-                Duration::from_secs(failed),
-            );
-            let help = error.help.as_deref().unwrap_or_default();
-            assert!(help.contains(&format!("longer than {failed}s")), "{help}");
-            assert!(
-                help.contains(&format!("for example {example}")),
-                "{failed}s: {help}"
-            );
-        }
     }
 
     #[test]

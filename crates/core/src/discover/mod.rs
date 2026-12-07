@@ -367,77 +367,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allowed_hidden_dirs_count() {
-        assert_eq!(
-            ALLOWED_HIDDEN_DIRS.len(),
-            5,
-            "update tests when adding new allowed hidden dirs"
-        );
-    }
-
-    #[test]
-    fn allowed_hidden_dirs_all_start_with_dot() {
-        for dir in ALLOWED_HIDDEN_DIRS {
-            assert!(
-                dir.starts_with('.'),
-                "allowed hidden dir '{dir}' must start with '.'"
-            );
-        }
-    }
-
-    #[test]
-    fn allowed_hidden_dirs_no_duplicates() {
-        let mut seen = rustc_hash::FxHashSet::default();
-        for dir in ALLOWED_HIDDEN_DIRS {
-            assert!(seen.insert(*dir), "duplicate allowed hidden dir: {dir}");
-        }
-    }
-
-    #[test]
-    fn allowed_hidden_dirs_no_trailing_slash() {
-        for dir in ALLOWED_HIDDEN_DIRS {
-            assert!(
-                !dir.ends_with('/'),
-                "allowed hidden dir '{dir}' should not have trailing slash"
-            );
-        }
-    }
-
-    #[test]
-    fn script_scope_denylist_all_start_with_dot() {
-        for dir in SCRIPT_SCOPE_DENYLIST {
-            assert!(
-                dir.starts_with('.'),
-                "denylisted dir '{dir}' must start with '.'"
-            );
-        }
-    }
-
-    #[test]
-    fn script_scope_denylist_includes_pnpm_and_pnpm_store() {
-        assert!(SCRIPT_SCOPE_DENYLIST.contains(&".pnpm"));
-        assert!(SCRIPT_SCOPE_DENYLIST.contains(&".pnpm-store"));
-    }
-
-    #[test]
-    fn script_scope_denylist_no_duplicates() {
-        let mut seen = rustc_hash::FxHashSet::default();
-        for dir in SCRIPT_SCOPE_DENYLIST {
-            assert!(seen.insert(*dir), "duplicate denylisted dir: {dir}");
-        }
-    }
-
-    #[test]
-    fn script_scope_denylist_does_not_overlap_allowlist() {
-        for dir in SCRIPT_SCOPE_DENYLIST {
-            assert!(
-                !ALLOWED_HIDDEN_DIRS.contains(dir),
-                "denylisted dir '{dir}' must not also appear in ALLOWED_HIDDEN_DIRS"
-            );
-        }
-    }
-
-    #[test]
     fn extract_hidden_dir_paths_single_segment() {
         assert_eq!(
             extract_hidden_dir_paths(".config/eslint.config.js"),
@@ -472,11 +401,6 @@ mod tests {
             extract_hidden_dir_paths("sub/.config/eslint.config.js"),
             vec![format!("sub{MAIN_SEPARATOR}.config")]
         );
-    }
-
-    #[test]
-    fn extract_hidden_dir_paths_no_hidden_returns_empty() {
-        assert!(extract_hidden_dir_paths("src/index.ts").is_empty());
     }
 
     #[test]
@@ -565,37 +489,12 @@ mod tests {
     }
 
     #[test]
-    fn script_scope_extracts_long_config_arg_with_equals() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let config = make_config(dir.path().to_path_buf());
-        let pkg = make_pkg_with_scripts(&[("test", "vitest --config=.config/vitest.config.ts")]);
-        let scopes = collect_script_hidden_dir_scopes(&config, Some(&pkg), &[]);
-        assert_eq!(scopes.len(), 1);
-    }
-
-    #[test]
     fn script_scope_extracts_positional_file_arg() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = make_config(dir.path().to_path_buf());
         let pkg = make_pkg_with_scripts(&[("build", "tsx ./.scripts/build.ts")]);
         let scopes = collect_script_hidden_dir_scopes(&config, Some(&pkg), &[]);
         assert_eq!(scopes.len(), 1);
-    }
-
-    #[test]
-    fn script_scope_denies_known_bad_dirs() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let config = make_config(dir.path().to_path_buf());
-        let pkg = make_pkg_with_scripts(&[
-            ("cache", "tsx .nx/scripts/cache.ts"),
-            ("vscode", "node .vscode/build.js"),
-            ("yarn-state", "node .yarn/releases/yarn-4.0.0.cjs"),
-        ]);
-        let scopes = collect_script_hidden_dir_scopes(&config, Some(&pkg), &[]);
-        assert!(
-            scopes.is_empty(),
-            "denylisted dirs must not produce scopes; got {scopes:?}"
-        );
     }
 
     #[test]

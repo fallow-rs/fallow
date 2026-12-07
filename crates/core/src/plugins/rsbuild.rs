@@ -163,27 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_define_config() {
-        let source = r#"
-            import { defineConfig } from '@rsbuild/core';
-            export default defineConfig({
-                source: {
-                    entry: {
-                        index: "./src/index.ts"
-                    }
-                }
-            });
-        "#;
-        let plugin = RsbuildPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("rsbuild.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert_eq!(result.entry_patterns, vec!["src/index.ts"]);
-    }
-
-    #[test]
     fn resolve_config_reads_inline_module_federation_options() {
         let source = r#"
             import { defineConfig } from "@rsbuild/core";

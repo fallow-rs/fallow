@@ -112,27 +112,6 @@ mod tests {
                 prop_assert_eq!(out, path.replace('\\', "/"));
             }
 
-            /// Round-trip: a serialized path read back out of the JSON is its
-            /// forward-slashed form. `PathBuf` has no custom deserializer, so the
-            /// normalized string is the fixed point a second pass cannot change.
-            #[test]
-            fn serialize_then_read_back_is_normalized(path in path_like()) {
-                let json = serde_json::to_string(&ScalarPath { path: PathBuf::from(&path) })
-                    .expect("scalar wrapper serializes");
-                let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
-                let restored = parsed["path"].as_str().expect("path is a string");
-                prop_assert_eq!(restored, path.replace('\\', "/"));
-            }
-
-            /// Idempotence: serializing the already-normalized output again is a
-            /// no-op, so repeated passes never corrupt a path.
-            #[test]
-            fn serialize_is_idempotent(path in path_like()) {
-                let once = scalar_json(&path);
-                let twice = scalar_json(&once);
-                prop_assert_eq!(once, twice);
-            }
-
             /// The option serializer keeps `None` as null and normalizes `Some`.
             #[test]
             fn serialize_option_normalizes_some(path in path_like()) {

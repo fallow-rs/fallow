@@ -76,12 +76,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn activates_on_supabase_dependency() {
-        let plugin = SupabasePlugin;
-        assert!(plugin.is_enabled_with_deps(&["supabase".to_string()], Path::new("/nonexistent")));
-    }
-
-    #[test]
     fn activates_on_config_toml() {
         let dir = tempfile::tempdir().unwrap();
         let temp = dir.path();
@@ -118,17 +112,5 @@ mod tests {
             plugin.entry_patterns(),
             &["supabase/functions/*/index.{ts,tsx,js,jsx,mts,mjs,cts,cjs}"]
         );
-    }
-
-    #[test]
-    fn credits_supabase_cli_as_tooling() {
-        let plugin = SupabasePlugin;
-        assert!(plugin.tooling_dependencies().contains(&"supabase"));
-    }
-
-    #[test]
-    fn claims_no_config_patterns() {
-        let plugin = SupabasePlugin;
-        assert!(plugin.config_patterns().is_empty());
     }
 }

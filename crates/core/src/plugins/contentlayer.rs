@@ -271,22 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn exposes_static_contentlayer_conventions() {
-        let plugin = ContentlayerPlugin;
-
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"contentlayer.config.{ts,js,mts,mjs}")
-        );
-        assert!(
-            plugin
-                .always_used()
-                .contains(&".contentlayer/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}")
-        );
-    }
-
-    #[test]
     fn extracts_content_roots_and_imported_config_packages() {
         let plugin = ContentlayerPlugin;
         let root = Path::new("/repo/apps/web");

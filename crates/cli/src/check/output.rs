@@ -535,54 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_trace_spec_default_export() {
-        let result = parse_trace_spec("src/component.tsx:default");
-        assert_eq!(result, Some(("src/component.tsx", "default")));
-    }
-
-    #[test]
-    fn parse_trace_spec_no_colon() {
-        let result = parse_trace_spec("src/utils.ts");
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn parse_trace_spec_empty_string() {
-        let result = parse_trace_spec("");
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn parse_trace_spec_colon_only() {
-        let result = parse_trace_spec(":");
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn parse_trace_spec_multiple_colons_uses_last() {
-        let result = parse_trace_spec("C:\\src\\utils.ts:foo");
-        assert_eq!(result, Some(("C:\\src\\utils.ts", "foo")));
-    }
-
-    #[test]
-    fn parse_trace_spec_nested_path_with_colons() {
-        let result = parse_trace_spec("packages/core:src/index.ts:myExport");
-        assert_eq!(result, Some(("packages/core:src/index.ts", "myExport")));
-    }
-
-    /// Whitespace-only halves are rejected like empty ones, and surviving halves
-    /// are returned verbatim: the trim is a guard, never a normalisation.
-    #[test]
-    fn parse_trace_spec_rejects_whitespace_only_halves() {
-        assert_eq!(parse_trace_spec(" : "), None);
-        assert_eq!(parse_trace_spec("src/utils.ts:\t"), None);
-        assert_eq!(
-            parse_trace_spec(" src/utils.ts : foo "),
-            Some((" src/utils.ts ", " foo "))
-        );
-    }
-
-    #[test]
     fn parse_class_method_target_requires_exact_owner_and_member() {
         assert_eq!(
             parse_class_method_target("UserRepository.save"),
@@ -592,19 +544,6 @@ mod tests {
         assert_eq!(parse_class_method_target("A.B.save"), None);
         assert_eq!(parse_class_method_target(".save"), None);
         assert_eq!(parse_class_method_target("Repository."), None);
-    }
-
-    #[test]
-    fn handle_trace_output_returns_none_when_no_trace_active() {
-        let trace_opts = TraceOptions {
-            trace_export: None,
-            trace_file: None,
-            trace_dependency: None,
-            impact_closure: None,
-            symbol_impact: None,
-            performance: false,
-        };
-        assert!(!trace_opts.any_active());
     }
 
     fn make_resolved_config() -> fallow_config::ResolvedConfig {

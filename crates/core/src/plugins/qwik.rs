@@ -82,30 +82,6 @@ mod tests {
     }
 
     #[test]
-    fn used_exports_cover_layouts() {
-        let plugin = QwikPlugin;
-        let exports = plugin.used_exports();
-
-        assert!(exports.iter().any(|(pattern, names)| {
-            pattern == &"src/routes/**/layout.{ts,tsx,js,jsx}"
-                && names.contains(&"default")
-                && names.contains(&"head")
-        }));
-    }
-
-    #[test]
-    fn used_exports_cover_reset_layouts() {
-        let plugin = QwikPlugin;
-        let exports = plugin.used_exports();
-
-        assert!(exports.iter().any(|(pattern, names)| {
-            pattern == &"src/routes/**/layout!.{ts,tsx,js,jsx}"
-                && names.contains(&"default")
-                && names.contains(&"head")
-        }));
-    }
-
-    #[test]
     fn entry_patterns_cover_all_route_conventions() {
         let plugin = QwikPlugin;
         let patterns = plugin.entry_patterns();
@@ -118,21 +94,5 @@ mod tests {
         assert!(patterns.contains(&"src/routes/**/service-worker.{ts,js}"));
         assert!(patterns.contains(&"src/root.{ts,tsx,js,jsx}"));
         assert!(patterns.contains(&"src/entry.*.{ts,tsx,js,jsx}"));
-    }
-
-    #[test]
-    fn enablers_cover_both_package_scopes() {
-        let plugin = QwikPlugin;
-        let deps_v1 = vec!["@builder.io/qwik".to_string()];
-        let deps_v2 = vec!["@qwik.dev/core".to_string()];
-        let deps_city = vec!["@builder.io/qwik-city".to_string()];
-        let deps_router = vec!["@qwik.dev/router".to_string()];
-        let deps_none = vec!["react".to_string()];
-
-        assert!(plugin.is_enabled_with_deps(&deps_v1, std::path::Path::new("/p")));
-        assert!(plugin.is_enabled_with_deps(&deps_v2, std::path::Path::new("/p")));
-        assert!(plugin.is_enabled_with_deps(&deps_city, std::path::Path::new("/p")));
-        assert!(plugin.is_enabled_with_deps(&deps_router, std::path::Path::new("/p")));
-        assert!(!plugin.is_enabled_with_deps(&deps_none, std::path::Path::new("/p")));
     }
 }

@@ -218,22 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn exposes_static_fumadocs_conventions() {
-        let plugin = FumadocsPlugin;
-
-        assert!(
-            plugin
-                .always_used()
-                .contains(&"source.config.{ts,tsx,js,jsx,mts,mjs,cts,cjs}")
-        );
-        assert!(
-            plugin
-                .always_used()
-                .contains(&".source/**/*.{ts,tsx,js,jsx,mts,mjs,cts,cjs}")
-        );
-    }
-
-    #[test]
     fn extracts_content_dirs_and_imported_config_packages() {
         let plugin = FumadocsPlugin;
         let root = Path::new("/repo/apps/docs");

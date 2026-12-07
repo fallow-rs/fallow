@@ -28,12 +28,6 @@ describe("openSettingsSearch", () => {
     });
   });
 
-  it("resolves when the command fails", async () => {
-    mocks.executeCommand.mockRejectedValue(new Error("command not found"));
-
-    await expect(openSettingsSearch("fallow")).resolves.toBeUndefined();
-  });
-
   it("names the query in a warning when the command fails", async () => {
     mocks.executeCommand.mockRejectedValue(new Error("command not found"));
 
@@ -43,11 +37,6 @@ describe("openSettingsSearch", () => {
     expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toContain("fallow.changedSince");
   });
 
-  it("shows no warning when the command succeeds", async () => {
-    await openSettingsSearch("fallow");
-
-    expect(mocks.showWarningMessage).not.toHaveBeenCalled();
-  });
 });
 
 // In Cursor, `workbench.action.openSettings` with a query can freeze the

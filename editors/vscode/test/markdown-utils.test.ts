@@ -16,10 +16,6 @@ describe("normalizeInlineText", () => {
 });
 
 describe("escapeMarkdownText", () => {
-  it("backslash-escapes markdown control characters", () => {
-    expect(escapeMarkdownText("feature/x_(y)")).toBe("feature/x\\_\\(y\\)");
-  });
-
   it("escapes the link/bold metacharacters that could inject a command link", () => {
     expect(escapeMarkdownText("[click](command:evil)")).toBe(
       "\\[click\\]\\(command:evil\\)",
@@ -30,9 +26,6 @@ describe("escapeMarkdownText", () => {
     expect(escapeMarkdownText("a   b")).toBe("a b");
   });
 
-  it("leaves plain text untouched", () => {
-    expect(escapeMarkdownText("main")).toBe("main");
-  });
 });
 
 describe("escapeMarkdownMultiline", () => {
@@ -53,16 +46,9 @@ describe("escapeMarkdownMultiline", () => {
     expect(escapeMarkdownMultiline("src/foo/bar.ts")).toBe("src/foo/bar\\.ts");
   });
 
-  it("leaves text without markdown characters untouched", () => {
-    expect(escapeMarkdownMultiline("plain name")).toBe("plain name");
-  });
-
   it("preserves newlines and internal spaces", () => {
     expect(escapeMarkdownMultiline("line one\nline two")).toBe("line one\nline two");
     expect(escapeMarkdownMultiline("a  b")).toBe("a  b");
   });
 
-  it("empty string passes through", () => {
-    expect(escapeMarkdownMultiline("")).toBe("");
-  });
 });

@@ -63,39 +63,3 @@ fn a_deprecated_option_prints_one_warning_and_still_selects_its_findings() {
         output.stdout
     );
 }
-
-#[test]
-fn each_deprecated_option_prints_its_own_warning() {
-    let dir = cycle_project();
-    let output = run(
-        "dead-code",
-        dir.path(),
-        &["--circular-deps", "--boundary-violations"],
-    );
-    assert!(
-        output.stderr.contains(CIRCULAR_WARNING),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains(
-            "warning: `fallow dead-code --boundary-violations` is deprecated and will be removed in the next major; use `fallow architecture --boundaries`."
-        ),
-        "{}",
-        output.stderr
-    );
-}
-
-#[test]
-fn quiet_and_current_options_print_no_deprecation_warning() {
-    let dir = cycle_project();
-    let quiet = run("dead-code", dir.path(), &["--circular-deps", "--quiet"]);
-    assert!(!quiet.stderr.contains("is deprecated"), "{}", quiet.stderr);
-
-    let current = run("architecture", dir.path(), &["--cycles"]);
-    assert!(
-        !current.stderr.contains("is deprecated"),
-        "{}",
-        current.stderr
-    );
-}

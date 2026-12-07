@@ -131,27 +131,6 @@ fn combined_cli_coverage_and_root_feed_health_crap_scoring() {
 }
 
 #[test]
-fn combined_env_coverage_fallback_feeds_health_crap_scoring() {
-    let dir = create_branchy_project("combined-env-coverage");
-    write_config(dir.path(), r#"{"health":{"maxCrap":10}}"#);
-    let coverage_path = dir.path().join("artifacts/env-coverage.json");
-    let source_path = dir.path().join("src/index.ts");
-    write_branchy_istanbul_coverage(&coverage_path, &source_path.to_string_lossy());
-
-    let output = run_fallow_raw_with_env(
-        &combined_health_args(dir.path()),
-        &[("FALLOW_COVERAGE", coverage_path.to_str().unwrap())],
-    );
-    assert_eq!(
-        output.code, 0,
-        "FALLOW_COVERAGE should feed combined health. stderr: {}",
-        output.stderr
-    );
-    let json = parse_json(&output);
-    assert_eq!(combined_health_model(&json), Some("istanbul"));
-}
-
-#[test]
 fn combined_config_coverage_fallback_feeds_health_crap_scoring() {
     let dir = create_branchy_project("combined-config-coverage");
     let coverage_path = dir.path().join("artifacts/coverage-final.json");

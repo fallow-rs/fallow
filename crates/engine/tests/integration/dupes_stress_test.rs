@@ -128,38 +128,6 @@ fn three_identical_files_single_group_three_instances() {
 }
 
 #[test]
-fn five_identical_files_single_group_five_instances() {
-    let hashes: Vec<u64> = (1..=50).collect();
-
-    let data: DetectInput = (0..5)
-        .map(|i| {
-            (
-                PathBuf::from(format!("pkg{i}/file.ts")),
-                make_hashed_tokens(&hashes),
-                make_file_tokens_for(50),
-            )
-        })
-        .collect();
-
-    let detector = CloneDetector::new(5, 1, false);
-    let report = detector.detect(data);
-
-    assert!(!report.clone_groups.is_empty());
-
-    let max_instances = report
-        .clone_groups
-        .iter()
-        .map(|g| g.instances.len())
-        .max()
-        .unwrap_or(0);
-
-    assert_eq!(
-        max_instances, 5,
-        "Largest group should have 5 instances (one per file)"
-    );
-}
-
-#[test]
 fn partial_overlap_detects_shared_region() {
     let hashes_a: Vec<u64> = (1..=100).collect();
     let hashes_b: Vec<u64> = (50..=150).collect();

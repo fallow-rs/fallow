@@ -1,6 +1,7 @@
 //! CSS analytics execution for `fallow health`.
 
 use fallow_config::ResolvedConfig;
+use rayon::prelude::*;
 
 use super::dependency_classes::DependencyClasses;
 use super::package_json::{
@@ -16,6 +17,7 @@ mod keyframe_hints;
 mod markup_scan;
 mod near_duplicates;
 mod preprocessor;
+mod reference_surface;
 mod tailwind_utilities;
 mod theme_tokens;
 mod token_consumers;
@@ -27,6 +29,7 @@ use keyframe_hints::*;
 use markup_scan::*;
 use near_duplicates::*;
 use preprocessor::*;
+use reference_surface::*;
 use theme_tokens::*;
 use token_consumers::*;
 
@@ -419,13 +422,13 @@ impl CssTokenSets {
         }
     }
 
-    /// Fold one stylesheet's Tailwind v4 `@theme` tokens, `@apply` body tokens,
-    /// and `@theme`-interior `var()` reads into the project-wide sets (the inputs
-    /// to the unused-theme-token candidate). `scan_stylesheet_tokens` masks the
-    /// source once, and only when it has a `@theme`, `@apply`, `var(` or
-    /// `@plugin`, so this is near-free for non-Tailwind stylesheets.
-    fn record_theme(&mut self, source: &str, rel: &str) {
-        let tokens = fallow_extract::css::scan_stylesheet_tokens(source);
+    /// Fold one stylesheet's scanned Tailwind v4 `@theme` tokens, `@apply` body
+    /// tokens, and `var()` reads into the project-wide sets.
+    fn record_stylesheet_tokens(
+        &mut self,
+        tokens: fallow_extract::css::StylesheetTokens,
+        rel: &str,
+    ) {
         let scan = tokens.theme;
         for token in scan.tokens {
             self.theme_token_definers
@@ -781,19 +784,12 @@ fn occurrence_sort_key(block: &fallow_output::CssDuplicateBlock) -> (&str, u32) 
         .map_or(("", 0), |occ| (occ.path.as_str(), occ.line))
 }
 
-/// Scan the project's markup (`.jsx` / `.tsx` / `.html` / `.astro` / `.vue` /
-/// `.svelte` / `.md` / `.mdx`) for Tailwind arbitrary-value utility tokens,
-/// honoring the same
-/// ignore / changed / workspace filters as the CSS scan. Aggregates by token
-/// (total count + first location), sets the summary counts, and returns the
-/// located list sorted by use count descending.
-/// One eligible markup file for a class-token scan: the forward-slash relative
-/// path plus source, or `None` when the file is filtered out (extension, ignore
-/// set, changed-files, workspace scope) or unreadable.
-fn read_markup_scan_source(
+/// Returns the forward-slash relative path for an eligible markup file, or
+/// `None` when extension, ignore, changed-files, or workspace filters exclude it.
+fn markup_scan_target_rel(
     file: &fallow_types::discover::DiscoveredFile,
     ctx: HealthScanCtx<'_>,
-) -> Option<(String, String)> {
+) -> Option<String> {
     let HealthScanCtx {
         config,
         ignore_set,
@@ -821,9 +817,7 @@ fn read_markup_scan_source(
     {
         return None;
     }
-    let source = std::fs::read_to_string(path).ok()?;
-    let rel = relative.to_string_lossy().replace('\\', "/");
-    Some((rel, source))
+    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// The uses of one Tailwind arbitrary value across the markup files.
@@ -837,35 +831,35 @@ struct ArbitraryValueUses {
     use_paths: Vec<String>,
 }
 
-/// `output_changed_files` names the files that a deep run reports. The scan
-/// itself reads every file of `ctx`.
-fn scan_markup_tailwind_arbitrary_values(
-    files: &[fallow_types::discover::DiscoveredFile],
-    ctx: HealthScanCtx<'_>,
-    output_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+struct TailwindFileHits {
+    file_idx: usize,
+    rel: String,
+    reported: bool,
+    uses: Vec<fallow_extract::tailwind::TailwindArbitraryUse>,
+}
+
+fn finalize_tailwind_arbitrary_values(
+    mut hits: Vec<TailwindFileHits>,
     summary: &mut fallow_output::CssAnalyticsSummary,
 ) -> Vec<fallow_output::TailwindArbitraryValue> {
-    let HealthScanCtx { config, .. } = ctx;
-
     use fallow_output::TailwindArbitraryValue;
 
-    if !project_uses_tailwind(&config.root) {
+    if hits.is_empty() {
         return Vec::new();
     }
-    // token -> total count and first location. Files are path-sorted, so the
-    // first occurrence is deterministic. A deep run scans every file but
-    // reports only the changed ones, so the first occurrence in a reported
-    // file replaces an earlier one in an unreported file.
+    // Sort by file index so first-occurrence tie-breaking matches file discovery order.
+    hits.sort_unstable_by_key(|hit| hit.file_idx);
     let mut agg: rustc_hash::FxHashMap<String, ArbitraryValueUses> =
         rustc_hash::FxHashMap::default();
     let mut total_uses: u32 = 0;
-    for file in files {
-        let Some((rel, source)) = read_markup_scan_source(file, ctx) else {
-            continue;
-        };
-        let reported = output_changed_files
-            .is_none_or(|changed| css_output_path_in_changed_scope(&rel, config, changed));
-        for arb in scan_tailwind_arbitrary_values(&source, config) {
+    for TailwindFileHits {
+        rel,
+        reported,
+        uses,
+        ..
+    } in hits
+    {
+        for arb in uses {
             total_uses = total_uses.saturating_add(1);
             let entry = agg.entry(arb.value).or_insert_with(|| ArbitraryValueUses {
                 count: 0,
@@ -1024,139 +1018,168 @@ pub(super) struct CssAnalyticsComputation {
     pub(super) scoring_inputs: super::styling_score::StylingScoringInputs,
 }
 
-/// Walk every in-scope stylesheet / SFC, accumulating structural metrics, the
-/// project token sets, and scoped SFC unused-class findings.
+struct ParsedCssItem {
+    analytics: fallow_types::extract::CssAnalytics,
+    stylesheet_tokens: Vec<fallow_extract::css::StylesheetTokens>,
+    policy: GradePolicy,
+    report_notable: bool,
+    from_preprocessor: bool,
+}
+
+struct ParsedCssFile {
+    rel: String,
+    reported: bool,
+    scoped_unused: Option<fallow_extract::sfc_css::ScopedUnusedClasses>,
+    keyframe_hints: Option<KeyframeHints>,
+    items: Vec<ParsedCssItem>,
+}
+
+fn parse_css_file(
+    file: &fallow_types::discover::DiscoveredFile,
+    ctx: HealthScanCtx<'_>,
+    scan_css_in_js_sources: bool,
+) -> Option<ParsedCssFile> {
+    let (relative, kind) = css_report_scan_target(file, ctx)?;
+    if kind == CssScanKind::CssInJs && !scan_css_in_js_sources {
+        return None;
+    }
+    let source = std::fs::read_to_string(&file.path).ok()?;
+    let scoped_unused = (kind == CssScanKind::Sfc)
+        .then(|| fallow_extract::sfc_css::scoped_unused_classes_at(&source))
+        .flatten();
+    let keyframe_hints =
+        preprocessor_source_of(&source, kind).map(|src| preprocessor_keyframe_hints(&src));
+    let rel = relative.to_string_lossy().replace('\\', "/");
+    let reported = ctx
+        .output_changed_files
+        .is_none_or(|changed| css_output_path_in_changed_scope(&rel, ctx.config, changed));
+    let mut items = Vec::new();
+    for item in css_report_scan_items(&source, &file.path, kind) {
+        let Some(mut analytics) = fallow_extract::css_metrics::compute_css_analytics(&item.source)
+        else {
+            continue;
+        };
+        let mut stylesheet_tokens = vec![fallow_extract::css::scan_stylesheet_tokens(&item.source)];
+        for layer in item.layers {
+            if let Some(layer_analytics) =
+                fallow_extract::css_metrics::compute_css_analytics(&layer)
+            {
+                merge_css_analytics(&mut analytics, layer_analytics);
+            }
+            stylesheet_tokens.push(fallow_extract::css::scan_stylesheet_tokens(&layer));
+        }
+        items.push(ParsedCssItem {
+            analytics,
+            stylesheet_tokens,
+            policy: item.policy,
+            report_notable: item.report_notable,
+            from_preprocessor: item.from_preprocessor,
+        });
+    }
+    Some(ParsedCssFile {
+        rel,
+        reported,
+        scoped_unused,
+        keyframe_hints,
+        items,
+    })
+}
+
+fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
+    if let Some(found) = parsed.scoped_unused {
+        let classes = found.classes;
+        accum.summary.scoped_unused_classes = accum
+            .summary
+            .scoped_unused_classes
+            .saturating_add(u32::try_from(classes.len()).unwrap_or(u32::MAX));
+        accum
+            .scoped_unused
+            .push(fallow_output::ScopedUnusedClasses {
+                path: parsed.rel.clone(),
+                line: found.line,
+                classes,
+                actions: vec![fallow_output::CssCandidateAction::verify_scoped_classes()],
+            });
+    }
+    if let Some(hints) = parsed.keyframe_hints {
+        accum.tokens.record_keyframe_hints(hints);
+    }
+    let mut file_had_sheet = false;
+    for mut item in parsed.items {
+        file_had_sheet = true;
+        for sheet_tokens in item.stylesheet_tokens {
+            accum
+                .tokens
+                .record_stylesheet_tokens(sheet_tokens, &parsed.rel);
+        }
+        record_css_analytics_summary(&mut accum.summary, &item.analytics);
+        if item.from_preprocessor {
+            accum
+                .tokens
+                .preprocessor_keyframes
+                .extend(item.analytics.defined_keyframes.iter().cloned());
+        }
+        match item.policy {
+            GradePolicy::Atomic => {
+                item.analytics.declaration_blocks.clear();
+                item.analytics.raw_style_values.clear();
+                accum.tokens.record(&item.analytics, &parsed.rel);
+                accum.scoring.atomic_declarations = accum
+                    .scoring
+                    .atomic_declarations
+                    .saturating_add(item.analytics.total_declarations);
+            }
+            GradePolicy::Structural | GradePolicy::StructuralNoDedup => {
+                if item.policy == GradePolicy::StructuralNoDedup {
+                    item.analytics.declaration_blocks.clear();
+                }
+                accum.tokens.record(&item.analytics, &parsed.rel);
+                if parsed.reported {
+                    accum
+                        .tokens
+                        .record_reported_raw_style_values(&item.analytics, &parsed.rel);
+                }
+                accum.scoring.add_non_atomic(&item.analytics);
+                if item.report_notable && !item.analytics.notable_rules.is_empty() {
+                    accum.file_reports.push(fallow_output::CssFileAnalytics {
+                        path: parsed.rel.clone(),
+                        analytics: item.analytics,
+                    });
+                }
+            }
+        }
+    }
+    if file_had_sheet {
+        accum.summary.files_analyzed = accum.summary.files_analyzed.saturating_add(1);
+    }
+}
+
+/// Walk every in-scope stylesheet and SFC in parallel, then fold per-file
+/// results in deterministic file order.
 fn walk_css_files(
     files: &[fallow_types::discover::DiscoveredFile],
     ctx: HealthScanCtx<'_>,
     scan_css_in_js_sources: bool,
 ) -> CssWalkAccum {
-    use fallow_output::{CssAnalyticsSummary, ScopedUnusedClasses};
+    let parsed_files: Vec<ParsedCssFile> = files
+        .par_iter()
+        .filter_map(|file| parse_css_file(file, ctx, scan_css_in_js_sources))
+        .collect();
 
-    let mut file_reports = Vec::new();
-    let mut summary = CssAnalyticsSummary::default();
-    let mut scoped_unused: Vec<ScopedUnusedClasses> = Vec::new();
-    // Project-wide design-token + custom-property + @keyframes accumulator,
-    // unioned across every analyzed stylesheet (including ones with no notable
-    // rule, which are not listed individually), finalized after the walk.
-    let mut tokens = CssTokenSets {
-        reported_raw_style_values: ctx.output_changed_files.map(|_| Vec::new()),
-        ..CssTokenSets::default()
+    let mut accum = CssWalkAccum {
+        file_reports: Vec::new(),
+        summary: fallow_output::CssAnalyticsSummary::default(),
+        scoped_unused: Vec::new(),
+        tokens: CssTokenSets {
+            reported_raw_style_values: ctx.output_changed_files.map(|_| Vec::new()),
+            ..CssTokenSets::default()
+        },
+        scoring: CssGradeScoring::default(),
     };
-    let mut scoring = CssGradeScoring::default();
-    for file in files {
-        let Some((relative, kind)) = css_report_scan_target(file, ctx) else {
-            continue;
-        };
-        if kind == CssScanKind::CssInJs && !scan_css_in_js_sources {
-            continue;
-        }
-        let Ok(source) = std::fs::read_to_string(&file.path) else {
-            continue;
-        };
-
-        if kind == CssScanKind::Sfc {
-            record_scoped_unused_classes(&source, relative, &mut summary, &mut scoped_unused);
-        }
-        if let Some(preprocessor_source) = preprocessor_source_of(&source, kind) {
-            tokens.record_keyframe_hints(preprocessor_keyframe_hints(&preprocessor_source));
-        }
-
-        let rel = relative.to_string_lossy().replace('\\', "/");
-        let reported = ctx
-            .output_changed_files
-            .is_none_or(|changed| css_output_path_in_changed_scope(&rel, ctx.config, changed));
-        let mut file_had_sheet = false;
-        for item in css_report_scan_items(&source, &file.path, kind) {
-            file_had_sheet |= record_css_scan_item(
-                &item,
-                ScanFile {
-                    rel: &rel,
-                    reported,
-                },
-                &mut file_reports,
-                &mut summary,
-                &mut tokens,
-                &mut scoring,
-            );
-        }
-        if file_had_sheet {
-            summary.files_analyzed = summary.files_analyzed.saturating_add(1);
-        }
+    for parsed in parsed_files {
+        fold_parsed_css_file(parsed, &mut accum);
     }
-
-    CssWalkAccum {
-        file_reports,
-        summary,
-        scoped_unused,
-        tokens,
-        scoring,
-    }
-}
-
-/// The project-relative path of a scanned file, and whether the run reports
-/// the file.
-#[derive(Clone, Copy)]
-struct ScanFile<'a> {
-    rel: &'a str,
-    reported: bool,
-}
-
-fn record_css_scan_item(
-    item: &CssScanItem<'_>,
-    file: ScanFile<'_>,
-    file_reports: &mut Vec<fallow_output::CssFileAnalytics>,
-    summary: &mut fallow_output::CssAnalyticsSummary,
-    tokens: &mut CssTokenSets,
-    scoring: &mut CssGradeScoring,
-) -> bool {
-    let ScanFile { rel, reported } = file;
-    let Some(mut analytics) = fallow_extract::css_metrics::compute_css_analytics(&item.source)
-    else {
-        return false;
-    };
-    tokens.record_theme(item.source.as_ref(), rel);
-    for layer in &item.layers {
-        if let Some(layer_analytics) = fallow_extract::css_metrics::compute_css_analytics(layer) {
-            merge_css_analytics(&mut analytics, layer_analytics);
-        }
-        tokens.record_theme(layer, rel);
-    }
-    record_css_analytics_summary(summary, &analytics);
-    if item.from_preprocessor {
-        tokens
-            .preprocessor_keyframes
-            .extend(analytics.defined_keyframes.iter().cloned());
-    }
-
-    match item.policy {
-        GradePolicy::Atomic => {
-            analytics.declaration_blocks.clear();
-            analytics.raw_style_values.clear();
-            tokens.record(&analytics, rel);
-            scoring.atomic_declarations = scoring
-                .atomic_declarations
-                .saturating_add(analytics.total_declarations);
-        }
-        GradePolicy::Structural | GradePolicy::StructuralNoDedup => {
-            if item.policy == GradePolicy::StructuralNoDedup {
-                analytics.declaration_blocks.clear();
-            }
-            tokens.record(&analytics, rel);
-            if reported {
-                tokens.record_reported_raw_style_values(&analytics, rel);
-            }
-            scoring.add_non_atomic(&analytics);
-            if item.report_notable && !analytics.notable_rules.is_empty() {
-                file_reports.push(fallow_output::CssFileAnalytics {
-                    path: rel.to_owned(),
-                    analytics,
-                });
-            }
-        }
-    }
-
-    true
+    accum
 }
 
 /// Credit Tailwind-markup-applied keyframes, then finalize the whole-project
@@ -1176,13 +1199,24 @@ fn finalize_css_token_metrics(
     // a mixin argument never manufactures a false `undefined_keyframes`.
     let mut referenced_keyframes = tokens.referenced_keyframes.clone();
     let (preprocessor_names, opaque_reference) = tokens.resolve_keyframe_hints();
-    for name in collect_markup_keyframe_references(files, config, ignore_set)
-        .into_iter()
-        .chain(preprocessor_names)
-    {
+    for name in preprocessor_names {
         if tokens.defined_keyframes.contains(&name) {
             referenced_keyframes.insert(name);
         }
+    }
+    let unresolved_keyframes: rustc_hash::FxHashSet<&str> = tokens
+        .defined_keyframes
+        .iter()
+        .filter(|name| !referenced_keyframes.contains(*name))
+        .map(String::as_str)
+        .collect();
+    if !unresolved_keyframes.is_empty() {
+        referenced_keyframes.extend(collect_markup_keyframe_references_for(
+            files,
+            config,
+            ignore_set,
+            &unresolved_keyframes,
+        ));
     }
     // A Sass/Less animation value that the scan cannot resolve can name any
     // `@keyframes` of a Sass/Less source, so the unreferenced check skips

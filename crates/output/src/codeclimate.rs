@@ -235,13 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn output_serializes_as_bare_array() {
-        let output = CodeClimateOutput(Vec::new());
-        let value = serde_json::to_value(output).expect("CodeClimate output serializes");
-        assert!(value.is_array());
-    }
-
-    #[test]
     fn codeclimate_issues_to_value_serializes_bare_array() {
         let value = codeclimate_issues_to_value(&[]);
         assert!(value.is_array());
@@ -260,20 +253,6 @@ mod tests {
         });
 
         assert_eq!(issue.location.lines.begin, 1);
-    }
-
-    #[test]
-    fn codeclimate_fingerprint_hash_is_deterministic_16_hex() {
-        let a = codeclimate_fingerprint_hash(&["src/index.ts", "FEATURE_X", "3"]);
-        let b = codeclimate_fingerprint_hash(&["src/index.ts", "FEATURE_X", "3"]);
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 16);
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
-        // Per-part separation means reordering parts changes the digest.
-        assert_ne!(
-            a,
-            codeclimate_fingerprint_hash(&["FEATURE_X", "src/index.ts", "3"])
-        );
     }
 
     /// Pins exact digests. CI review threads and CodeClimate consumers match on

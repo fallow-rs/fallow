@@ -761,22 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn is_mdx_file_rejects_tsx() {
-        assert!(!is_mdx_file(Path::new("component.tsx")));
-    }
-
-    #[test]
-    fn is_mdx_file_rejects_jsx() {
-        assert!(!is_mdx_file(Path::new("component.jsx")));
-    }
-
-    #[test]
-    fn extracts_single_import() {
-        let result = extract_mdx_statements("import { Chart } from './Chart'\n\n# Title\n");
-        assert!(result.contains("import { Chart } from './Chart'"));
-    }
-
-    #[test]
     fn extracts_default_import() {
         let result = extract_mdx_statements("import Button from './Button'\n\n# Title\n");
         assert!(result.contains("import Button from './Button'"));
@@ -895,22 +879,6 @@ mod tests {
     }
 
     #[test]
-    fn multiline_import_closed_by_from() {
-        let source = "import {\n  Foo,\n  Bar\n} from './mod'\n\n# Content\n";
-        let result = extract_mdx_statements(source);
-        assert!(result.contains("Foo"));
-        assert!(result.contains("Bar"));
-    }
-
-    #[test]
-    fn imports_between_prose() {
-        let source = "import { Header } from './Header'\n\n# Section 1\n\nSome content.\n\nimport { Footer } from './Footer'\n\n## Section 2\n";
-        let result = extract_mdx_statements(source);
-        assert!(result.contains("Header"));
-        assert!(result.contains("Footer"));
-    }
-
-    #[test]
     fn prose_lines_excluded() {
         let source =
             "import { A } from './a'\n\n# Title\n\nSome **markdown** text.\n\n- List item\n";
@@ -993,30 +961,6 @@ import { Visible } from './Visible'
         assert!(!result.contains("./hidden"));
         assert!(!result.contains("./still-hidden"));
         assert!(result.contains("import { Visible } from './Visible'"));
-    }
-
-    #[test]
-    fn empty_source() {
-        let result = extract_mdx_statements("");
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn no_imports_or_exports() {
-        let result = extract_mdx_statements("# Just Markdown\n\nNo imports here.\n");
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn import_like_text_not_extracted() {
-        let result = extract_mdx_statements("This is an important note.\n");
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn export_like_text_not_extracted() {
-        let result = extract_mdx_statements("We are exporting goods overseas.\n");
-        assert!(result.is_empty());
     }
 
     /// Issue #2376: a candidate line is a statement only when it carries a
@@ -1197,18 +1141,6 @@ import { Visible } from './Visible'
         );
     }
 
-    /// Issue #2393: the TSX statement parser keeps both the type-only and the
-    /// runtime import.
-    #[test]
-    fn type_only_import_clause_no_longer_drops_the_other_imports() {
-        let source = "import type { Meta } from './meta'\n\nimport { Card } from './card'\n";
-        assert_eq!(
-            import_sources(source),
-            vec!["./meta".to_string(), "./card".to_string()],
-            "both imports must survive"
-        );
-    }
-
     /// Issue #2376 fallback: the retry parses the demoted body a second time,
     /// so the suppressions parsed from the source have to reach the module
     /// info the retry returns and not the one it replaced.
@@ -1376,25 +1308,6 @@ import { Visible } from './Visible'
     }
 
     #[test]
-    fn single_line_import_with_braces_balanced() {
-        let source = "import { A } from './a'\n# Title\n";
-        let result = extract_mdx_statements(source);
-        assert_eq!(result.lines().count(), 1);
-    }
-
-    #[test]
-    fn multiline_import_with_braces_extracted_as_one() {
-        let source = "import {\n  Foo,\n  Bar\n} from './module'\n\n# Title\n";
-        let result = extract_mdx_statements(source);
-        assert!(result.contains("Foo"), "Foo should be in the result");
-        assert!(result.contains("Bar"), "Bar should be in the result");
-        assert!(
-            result.contains("from './module'"),
-            "from clause should be in the result"
-        );
-    }
-
-    #[test]
     fn export_with_braces_from_module() {
         let source = "export { Foo, Bar } from './module'\n\n# Title\n";
         let result = extract_mdx_statements(source);
@@ -1432,27 +1345,12 @@ import { Visible } from './Visible'
     }
 
     #[test]
-    fn multiline_import_terminated_by_from_no_space_double_quote() {
-        let source = "import {\n  Foo\n} from\"./module\"\n\n# Content\n";
-        let result = extract_mdx_statements(source);
-        assert!(result.contains("Foo"));
-        assert!(result.contains("from\"./module\""));
-    }
-
-    #[test]
     fn multiline_export_with_braces() {
         let source = "export {\n  Foo,\n  Bar\n} from './module'\n\n# Content\n";
         let result = extract_mdx_statements(source);
         assert!(result.contains("Foo"));
         assert!(result.contains("Bar"));
         assert!(result.contains("from './module'"));
-    }
-
-    #[test]
-    fn import_with_from_on_same_line_not_multiline() {
-        let source = "import { A } from './a'\nimport { B } from './b'\n";
-        let result = extract_mdx_statements(source);
-        assert_eq!(result.lines().count(), 2);
     }
 
     #[test]

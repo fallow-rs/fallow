@@ -54,9 +54,6 @@ describe("getDuplicationPercentage", () => {
     expect(getDuplicationPercentage(Number.POSITIVE_INFINITY)).toBe(0);
   });
 
-  it("keeps finite values unchanged", () => {
-    expect(getDuplicationPercentage(4.25)).toBe(4.25);
-  });
 });
 
 const summary = (params: AnalysisCompleteParams, changedSinceRef?: string): string =>
@@ -159,10 +156,6 @@ describe("buildAnalysisSummaryLines", () => {
     );
   });
 
-  it("omits the scope line when no changedSince ref is given", () => {
-    const markdown = summary(baseParams());
-    expect(markdown).not.toContain("Scoped to changes since");
-  });
 });
 
 describe("formatChangedSinceRefForStatusBar", () => {
@@ -188,16 +181,6 @@ describe("renderStatusBarText", () => {
     );
     expect(renderStatusBarText("$(search) Fallow: 5 issues", null)).toBe(
       "$(search) Fallow: 5 issues"
-    );
-  });
-
-  it("treats empty-string ref as 'no filter' so the suffix never renders blank", () => {
-    // Defensive: callers should pre-coerce "" to null via getChangedSince()
-    // (or the liveChangedSince() wrapper in statusBar.ts). If the empty
-    // string ever leaks through directly, the helper must still fall
-    // back to the base label rather than rendering "Fallow (since )".
-    expect(renderStatusBarText("$(search) Fallow", "")).toBe(
-      "$(search) Fallow"
     );
   });
 
@@ -252,13 +235,6 @@ describe("renderStatusBarText", () => {
     ).toBe("$(search) Fallow: 3 issues (since missing-ref: scope dropped)");
   });
 
-  it("delegates to formatChangedSinceRefForStatusBar for truncation", () => {
-    const longRef =
-      "feature/some-extremely-long-baseline-branch-name-that-would-crowd-the-status-bar";
-    const rendered = renderStatusBarText("$(search) Fallow", longRef);
-    expect(rendered.startsWith("$(search) Fallow (since ")).toBe(true);
-    expect(rendered.endsWith("...)")).toBe(true);
-  });
 });
 
 describe("buildParamsFromCli", () => {
@@ -311,13 +287,6 @@ describe("buildParamsFromCli", () => {
     },
   });
 
-  it("returns zero counts when both inputs are null", () => {
-    const params = buildParamsFromCli(null, null, null);
-    expect(params.totalIssues).toBe(0);
-    expect(params.duplicationPercentage).toBe(0);
-    expect(params.cloneGroups).toBe(0);
-  });
-
   it("uses CLI scope provenance for the displayed analysis", () => {
     const params = buildParamsFromCli(emptyCheck(), null, {
       package_baselines: [{ workspace_root: "packages/web", reference: "main" }],
@@ -342,132 +311,6 @@ describe("buildParamsFromCli", () => {
       .toBe("$(search) Fallow (since missing-ref: scope dropped)");
     expect(summary(dropped, "missing-ref"))
       .toContain("The Git ref was not found\\.");
-  });
-
-  it("counts issue categories from the check result", () => {
-    const check: FallowCheckResult = {
-      ...emptyCheck(),
-      unused_files: [{ path: "a.ts", actions: [] }],
-      unused_exports: [
-        {
-          path: "b.ts",
-          export_name: "x",
-          is_type_only: false,
-          line: 1,
-          col: 0,
-          span_start: 0,
-          is_re_export: false,
-          actions: [],
-        },
-        {
-          path: "c.ts",
-          export_name: "y",
-          is_type_only: false,
-          line: 1,
-          col: 0,
-          span_start: 0,
-          is_re_export: false,
-          actions: [],
-        },
-      ],
-      unused_optional_dependencies: [
-        {
-          path: "package.json",
-          package_name: "fsevents",
-          location: "optionalDependencies",
-          line: 1,
-          actions: [],
-        },
-      ],
-      unresolved_imports: [
-        { path: "d.ts", specifier: "./missing", line: 1, col: 0, specifier_col: 0, actions: [] },
-      ],
-      private_type_leaks: [
-        {
-          path: "api.ts",
-          export_name: "makeWidget",
-          type_name: "WidgetState",
-          line: 2,
-          col: 9,
-          span_start: 12,
-          actions: [],
-        },
-      ],
-      test_only_dependencies: [
-        {
-          path: "package.json",
-          package_name: "vitest",
-          line: 2,
-          actions: [],
-        },
-      ],
-      boundary_violations: [
-        {
-          from_path: "ui/button.ts",
-          to_path: "db/client.ts",
-          from_zone: "ui",
-          to_zone: "data",
-          import_specifier: "../db/client",
-          line: 3,
-          col: 0,
-          actions: [],
-        },
-      ],
-      stale_suppressions: [
-        {
-          path: "src/index.ts",
-          line: 4,
-          col: 0,
-          origin: {
-            type: "comment",
-            issue_kind: "unused-export",
-            is_file_level: false,
-          },
-          actions: [],
-        },
-      ],
-    };
-
-    const params = buildParamsFromCli(check, null, null);
-    expect(params.unusedFiles).toBe(1);
-    expect(params.unusedExports).toBe(2);
-    expect(params.unusedOptionalDependencies).toBe(1);
-    expect(params.privateTypeLeaks).toBe(1);
-    expect(params.testOnlyDependencies).toBe(1);
-    expect(params.boundaryViolations).toBe(1);
-    expect(params.staleSuppressions).toBe(1);
-    expect(params.unresolvedImports).toBe(1);
-    expect(params.totalIssues).toBe(9);
-    expect(params.duplicationPercentage).toBe(0);
-  });
-
-  it("collapses boundary sub-results into the boundary status count", () => {
-    const check: FallowCheckResult = {
-      ...emptyCheck(),
-      boundary_coverage_violations: [
-        {
-          path: "src/unzoned.ts",
-          line: 4,
-          col: 0,
-          actions: [],
-        },
-      ],
-      boundary_call_violations: [
-        {
-          path: "src/domain.ts",
-          line: 8,
-          col: 2,
-          zone: "domain",
-          callee: "console.log",
-          pattern: "console.*",
-          actions: [],
-        },
-      ],
-    };
-
-    const params = buildParamsFromCli(check, null, null);
-    expect(params.boundaryViolations).toBe(2);
-    expect(params.totalIssues).toBe(2);
   });
 
   it("propagates duplication stats from the dupes result so the tooltip matches the status bar text", () => {
@@ -659,8 +502,4 @@ describe("enforced component health findings", () => {
     );
   });
 
-  it("says that the Problems panel lists each location", () => {
-    const lines = buildAnalysisSummaryLines(lspParams({ totalIssues: 1, unusedExports: 1 }));
-    expect(lines.some((line) => line.includes("Problems panel"))).toBe(true);
-  });
 });

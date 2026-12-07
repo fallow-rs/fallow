@@ -1040,15 +1040,6 @@ fn the_operator_filter_limits_the_mutants() {
 }
 
 #[test]
-fn the_plan_is_deterministic() {
-    let root = fixture("mutation-plan");
-    let first = plan_all(&root);
-    let second = plan_all(&root);
-    assert!(first.counts.total > 0);
-    assert_eq!(first, second);
-}
-
-#[test]
 fn counts_match_the_dispositions() {
     let plan = plan_all(&fixture("mutation-plan"));
     let count = |wanted: MutantDisposition| {

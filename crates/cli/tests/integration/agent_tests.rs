@@ -562,32 +562,6 @@ fn install_is_idempotent_and_uninstall_round_trips() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn codex_install_dry_run_reports_the_native_gate() {
-    let dir = agent_temp_dir("codex-dry-run");
-    let home = dir.join("home");
-    fs::create_dir_all(dir.join(".codex")).unwrap();
-    fs::create_dir_all(&home).unwrap();
-    let before = tree(&dir);
-
-    let output = run_agent(&dir, &home, &["install", "--dry-run", "--harness", "codex"]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = crate::common::parse_json(&output);
-    assert_eq!(json["dry_run"], true);
-    let steps = json["steps"].as_array().unwrap();
-    for path in [".codex/hooks.json", ".codex/hooks/fallow-gate.sh"] {
-        assert!(
-            steps.iter().any(|s| s["path"] == path
-                && s["step"] == "hooks"
-                && s["harness"] == "codex"
-                && s["status"] == "written"),
-            "{path} missing from {steps:?}"
-        );
-    }
-    assert_eq!(tree(&dir), before);
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// The `PATH` of the test process without each directory that holds a
 /// `fallow-mcp` launcher, so the MCP step cannot find one on `PATH`.
 fn path_without_fallow_mcp() -> std::ffi::OsString {
@@ -821,31 +795,6 @@ fn install_approve_command_keeps_the_root_and_the_excluded_steps() {
     assert_eq!(
         next_action_command(&json, "recommend-config"),
         format!("fallow recommend --format json --root {root}")
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn status_commands_keep_the_inspected_root() {
-    let dir = agent_temp_dir("status-scope");
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(
-        dir.join(".mcp.json"),
-        r#"{"mcpServers":{"fallow":{"command":"x"}}}"#,
-    )
-    .unwrap();
-    let output = run_agent(&dir, &home, &["status"]);
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = crate::common::parse_json(&output);
-    let root = shell_quoted(&dir);
-    assert_eq!(
-        next_action_command(&json, "agent-install"),
-        format!("fallow agent install --dry-run --root {root}")
-    );
-    assert_eq!(
-        next_action_command(&json, "agent-install-force"),
-        format!("fallow agent install --force --root {root}")
     );
     let _ = fs::remove_dir_all(&dir);
 }

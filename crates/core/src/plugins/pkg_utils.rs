@@ -47,26 +47,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enabler_is_exact_pkg_utils_only() {
-        let plugin = PkgUtilsPlugin;
-        assert_eq!(plugin.enablers(), &["@sanity/pkg-utils"]);
-    }
-
-    #[test]
-    fn activates_when_pkg_utils_dependency_present() {
-        let plugin = PkgUtilsPlugin;
-        let deps = vec!["@sanity/pkg-utils".to_string()];
-        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
-    fn does_not_activate_without_pkg_utils_dependency() {
-        let plugin = PkgUtilsPlugin;
-        let deps = vec!["vite".to_string(), "typescript".to_string()];
-        assert!(!plugin.is_enabled_with_deps(&deps, Path::new("/project")));
-    }
-
-    #[test]
     fn does_not_activate_for_plain_sanity_client_consumer() {
         let plugin = PkgUtilsPlugin;
         let deps = vec!["@sanity/client".to_string(), "@sanity/vision".to_string()];

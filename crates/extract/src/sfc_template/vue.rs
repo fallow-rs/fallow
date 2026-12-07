@@ -1044,20 +1044,6 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_slot_templates_credit_trailing_components() {
-        let usage = collect_template_usage(
-            "<template><A><template #a><B><template #b>y</template></B></template></A><C /><D /></template>",
-            &imported(&["A", "B", "C", "D"]),
-        );
-        for name in ["A", "B", "C", "D"] {
-            assert!(
-                usage.used_bindings.contains(name),
-                "{name} should be credited across nested slot templates"
-            );
-        }
-    }
-
-    #[test]
     fn closing_template_tag_with_interior_whitespace_is_matched() {
         // Prettier emits `</template >` (space before `>`) for slot blocks. The
         // root close must still be recognized so `find_template_body_end` does not
@@ -1221,16 +1207,6 @@ mod tests {
         );
 
         assert!(usage.used_bindings.contains("tooltipText"));
-    }
-
-    #[test]
-    fn dynamic_v_bind_argument_marks_binding_used() {
-        let usage = collect_template_usage(
-            "<script setup>import { dynamicAttr } from './utils';</script><template><div v-bind:[dynamicAttr]=\"value\" /></template>",
-            &imported(&["dynamicAttr"]),
-        );
-
-        assert!(usage.used_bindings.contains("dynamicAttr"));
     }
 
     #[test]

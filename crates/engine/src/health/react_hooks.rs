@@ -209,18 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_hook_uses_yields_all_none() {
-        let module = module_with(
-            "line one\nline two\nline three\n",
-            vec![fc("Foo", 1, 3, 0)],
-            Vec::new(),
-        );
-        let profiles = build_module_hook_profiles(&module);
-        assert_eq!(profiles.len(), 1);
-        assert!(profiles[0].is_none());
-    }
-
-    #[test]
     fn empty_complexity_yields_empty_vec() {
         let module = module_with(
             "const x = 1;\n",

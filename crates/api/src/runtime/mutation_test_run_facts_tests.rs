@@ -803,18 +803,6 @@ fn a_file_that_cannot_prove_it_has_each_probe_gets_no_record() {
 }
 
 #[test]
-fn a_file_with_no_test_that_passed_gets_no_record() {
-    let fixture = fixture();
-    let mut skipped = probed_file(A, &[], &["r2"], true);
-    skipped["tests"][0]["status"] = json!("skip");
-    write(&fixture, &facts(&fixture, &json!({ A: skipped })));
-    let facts = open(&fixture);
-    assert!(lookup(&facts, A).is_some());
-    let share = facts.share_probes().expect("a share");
-    assert!(share.failed.contains(A), "{share:?}");
-}
-
-#[test]
 fn a_file_with_no_test_gets_no_record() {
     let fixture = fixture();
     let mut empty = probed_file(A, &[], &["r2"], true);

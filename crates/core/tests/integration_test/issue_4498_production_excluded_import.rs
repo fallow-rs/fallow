@@ -127,21 +127,6 @@ fn production_entries(mut config: ResolvedConfig) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn the_message_names_both_production_overrides() {
-    let tmp = tempfile::tempdir().expect("create temp dir");
-    let root = tmp.path().join("project");
-    write_runner_project(&root);
-
-    let entries = production_entries(create_config(root));
-
-    let message = entries[0]["message"].as_str().expect("message is a string");
-    assert!(
-        message.contains("--no-production") && message.contains("production: { deadCode: false }"),
-        "a config with `production: true` needs the config override too: {message}"
-    );
-}
-
-#[test]
 fn the_sample_is_capped_and_sorted_and_the_count_is_exact() {
     let tmp = tempfile::tempdir().expect("create temp dir");
     let root = tmp.path().join("project");

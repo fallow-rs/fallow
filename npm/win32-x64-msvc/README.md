@@ -1,6 +1,6 @@
 # @fallow-cli/win32-x64-msvc
 
-This package contains the Windows x64 binaries of the [`fallow`](https://npmx.dev/package/fallow) CLI. Fallow is codebase intelligence for TypeScript and JavaScript: unused code, duplication, circular dependencies, complexity and architecture checks.
+This package contains the Windows x64 binaries of the [`fallow`](https://npmx.dev/package/fallow) CLI. Fallow keeps TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity, styling drift, and PR gates.
 
 ## Install
 

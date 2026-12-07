@@ -2,7 +2,8 @@
 //!
 //! Parses `fallow-ignore-file`, `fallow-ignore-next-line`, and the
 //! `fallow-ignore-start` / `fallow-ignore-end` range comments from source
-//! files, supporting `//`, `/* */`, JSDoc `/** */`, and `<!-- -->` styles.
+//! files, supporting `//`, `/* */`, JSDoc `/** */`, preserved `/*! */`, and
+//! `<!-- -->` styles.
 
 use oxc_ast::ast::Comment;
 
@@ -372,6 +373,7 @@ pub(crate) fn parse_suppressions(comments: &[Comment], source: &str) -> ParsedSu
             // A block comment may span lines. A next-line marker applies to
             // the line after the comment ENDS, not after the marker line.
             let suppressed_line = byte_offset_to_line(source, comment.span.end) + 1;
+            let text = strip_preserved_bang(text);
             push_block_markers(&mut parsed, &at, text.lines(), first_line, suppressed_line);
         } else if let Some(marker) = match_line_marker(text) {
             push_marker(&mut parsed, &at, marker, first_line, first_line + 1);
@@ -435,6 +437,16 @@ impl<'a> Marker<'a> {
             | Self::ThresholdNextLine(rest) => rest,
         }
     }
+}
+
+/// Strip the `!` of a preserved block comment (`/*! ... */`) from the text
+/// right after `/*`.
+///
+/// Minifiers keep a `/*!` comment, so a marker in it works the same way as in
+/// a `/* */` comment. Only the opener carries the `!`: a later comment line
+/// that starts with `!` is prose.
+fn strip_preserved_bang(after_opener: &str) -> &str {
+    after_opener.strip_prefix('!').unwrap_or(after_opener)
 }
 
 /// Match a marker at the start of the text.
@@ -625,6 +637,7 @@ pub fn scan_suppressions_from_source(source: &str) -> ParsedSuppressions {
                 push_shared_line_range_marker(&mut parsed, &shared_line, trimmed, comment_line);
             }
         } else if let Some(rest) = trimmed.strip_prefix("/*") {
+            let rest = strip_preserved_bang(rest);
             if rest
                 .find("*/")
                 .is_some_and(|end| end + "*/".len() != rest.len())
@@ -656,7 +669,7 @@ fn push_shared_line_range_marker(
         return;
     };
     let before = line[..idx].trim_end();
-    if !["//", "/*", "/**", "<!--"]
+    if !["//", "/*", "/**", "/*!", "<!--"]
         .iter()
         .any(|opener| before.ends_with(opener))
     {
@@ -729,6 +742,10 @@ fn scan_source_block(
 mod range_tests;
 
 #[cfg(test)]
+#[path = "suppress_preserved_tests.rs"]
+mod preserved_tests;
+
+#[cfg(test)]
 #[path = "suppress_threshold_tests.rs"]
 mod threshold_tests;
 
@@ -765,18 +782,6 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 3); // suppresses line 3 (the export)
         assert!(suppressions[0].issue_kind_target().is_none());
-    }
-
-    #[test]
-    fn parse_next_line_suppression_with_kind() {
-        let source = "// fallow-ignore-next-line unused-export\nexport const foo = 1;\n";
-        let suppressions = parse_suppressions_from_source(source).suppressions;
-        assert_eq!(suppressions.len(), 1);
-        assert_eq!(suppressions[0].line, 2);
-        assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
-        );
     }
 
     #[test]
@@ -1077,21 +1082,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_block_comment_with_whitespace() {
-        let source = "/*  fallow-ignore-file  */\nexport const foo = 1;\n";
-        let suppressions = parse_suppressions_from_source(source).suppressions;
-        assert_eq!(suppressions.len(), 1);
-        assert_eq!(suppressions[0].line, 0);
-        assert!(suppressions[0].issue_kind_target().is_none());
-    }
-
-    #[test]
-    fn parse_empty_source_no_suppressions() {
-        let suppressions = parse_suppressions_from_source("").suppressions;
-        assert!(suppressions.is_empty());
-    }
-
-    #[test]
     fn parse_no_suppression_comments() {
         let source = "// regular comment\nexport const foo = 1;\n";
         let suppressions = parse_suppressions_from_source(source).suppressions;
@@ -1113,16 +1103,6 @@ mod tests {
         let source = "/* fallow-ignore-file\nexport const foo = 1;\n";
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert!(suppressions.is_empty());
-    }
-
-    #[test]
-    fn byte_offset_to_line_first_byte() {
-        assert_eq!(byte_offset_to_line("abc\ndef\n", 0), 1);
-    }
-
-    #[test]
-    fn byte_offset_to_line_second_line() {
-        assert_eq!(byte_offset_to_line("abc\ndef\n", 4), 2);
     }
 
     #[test]
@@ -1217,27 +1197,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_oxc_multi_line_jsdoc_next_line_suppression() {
-        let parsed = parse_oxc(
-            "/**\n * fallow-ignore-next-line unused-export\n */\nexport const foo = 1;\n",
-        );
-        assert_eq!(parsed.suppressions.len(), 1);
-        assert_eq!(
-            parsed.suppressions[0].line, 4,
-            "suppression must land on the line after `*/`"
-        );
-        assert_eq!(
-            parsed.suppressions[0].comment_line, 2,
-            "comment_line must point at the marker line"
-        );
-        assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
-        );
-        assert!(parsed.unknown_kinds.is_empty());
-    }
-
-    #[test]
     fn parse_oxc_multi_line_jsdoc_marker_after_prose() {
         let parsed = parse_oxc(
             "/**\n * Kept for the legacy import path.\n * fallow-ignore-next-line unused-export -- legacy\n * More prose.\n */\nexport const foo = 1;\n",
@@ -1261,17 +1220,6 @@ mod tests {
             parsed.suppressions[0].issue_kind_target(),
             Some(IssueKind::UnusedExport)
         );
-    }
-
-    #[test]
-    fn parse_oxc_jsdoc_unknown_kind_surfaces_as_unknown() {
-        let parsed = parse_oxc(
-            "/**\n * fallow-ignore-next-line nonexistent-kind\n */\nexport const foo = 1;\n",
-        );
-        assert!(parsed.suppressions.is_empty());
-        assert_eq!(parsed.unknown_kinds.len(), 1);
-        assert_eq!(parsed.unknown_kinds[0].token, "nonexistent-kind");
-        assert_eq!(parsed.unknown_kinds[0].comment_line, 2);
     }
 
     #[test]

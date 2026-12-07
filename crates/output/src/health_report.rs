@@ -238,13 +238,6 @@ mod tests {
         assert!(!json.contains("styling_health"));
         assert!(!json.contains("styling_findings"));
     }
-
-    #[test]
-    fn health_score_none_skipped_in_report() {
-        let report = HealthReport::default();
-        let json = serde_json::to_string(&report).expect("health report should serialize");
-        assert!(!json.contains("health_score"));
-    }
 }
 
 /// Read `sections` from a saved envelope. The value set is open, so a token

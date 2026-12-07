@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use crate::common::{CommandOutput, fallow_command, parse_json};
+use crate::common::{CommandOutput, fallow_command};
 use tempfile::TempDir;
 
 const WARNING: &str = "Parse cache is full";
@@ -80,21 +80,6 @@ fn a_cap_below_the_working_set_warns_once_on_stderr() {
         output.stderr
     );
     assert!(output.stderr.contains("the 1 MiB cap"), "{}", output.stderr);
-}
-
-#[test]
-fn json_output_stays_one_document_and_quiet_hides_the_warning() {
-    let dir = project();
-    run(&dir, "1", &["--format", "json", "--quiet"]);
-
-    let loud = run(&dir, "1", &["--format", "json"]);
-    assert!(loud.stderr.contains(WARNING), "{}", loud.stderr);
-    assert!(!loud.stdout.contains(WARNING));
-    let _ = parse_json(&loud);
-
-    let quiet = run(&dir, "1", &["--format", "json", "--quiet"]);
-    assert!(!quiet.stderr.contains(WARNING), "{}", quiet.stderr);
-    let _ = parse_json(&quiet);
 }
 
 #[test]

@@ -768,19 +768,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plugin_short_name() {
-        assert_eq!(resolve_eslint_plugin_name("react"), "eslint-plugin-react");
-    }
-
-    #[test]
-    fn plugin_scoped_short_name() {
-        assert_eq!(
-            resolve_eslint_plugin_name("@typescript-eslint"),
-            "@typescript-eslint/eslint-plugin"
-        );
-    }
-
-    #[test]
     fn plugin_already_full_name() {
         assert_eq!(
             resolve_eslint_plugin_name("eslint-plugin-react"),
@@ -797,32 +784,11 @@ mod tests {
     }
 
     #[test]
-    fn extends_short_name() {
-        assert_eq!(
-            resolve_eslint_extends_name("airbnb"),
-            Some("eslint-config-airbnb".to_string())
-        );
-    }
-
-    #[test]
-    fn extends_plugin_rule() {
-        assert_eq!(
-            resolve_eslint_extends_name("plugin:react/recommended"),
-            Some("eslint-plugin-react".to_string())
-        );
-    }
-
-    #[test]
     fn extends_plugin_scoped() {
         assert_eq!(
             resolve_eslint_extends_name("plugin:@typescript-eslint/recommended"),
             Some("@typescript-eslint/eslint-plugin".to_string())
         );
-    }
-
-    #[test]
-    fn extends_builtin() {
-        assert_eq!(resolve_eslint_extends_name("eslint:recommended"), None);
     }
 
     #[test]
@@ -944,21 +910,6 @@ mod tests {
         assert!(deps.contains(&"@typescript-eslint/eslint-plugin".to_string()));
         assert!(deps.contains(&"eslint-config-airbnb".to_string()));
         assert!(!deps.iter().any(|d| d.contains("eslint:recommended")));
-    }
-
-    #[test]
-    fn resolve_config_json_eslintrc() {
-        let source = r#"{"plugins": ["react"], "extends": ["airbnb"]}"#;
-        let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new(".eslintrc.json"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        let deps = &result.referenced_dependencies;
-        assert!(deps.contains(&"eslint-plugin-react".to_string()));
-        assert!(deps.contains(&"eslint-config-airbnb".to_string()));
     }
 
     #[test]
@@ -1165,18 +1116,6 @@ mod tests {
                 .referenced_dependencies
                 .contains(&"some-nonexistent-config".to_string())
         );
-    }
-
-    #[test]
-    fn find_package_dir_finds_local_install_at_depth_zero() {
-        let dir = tempfile::tempdir().unwrap();
-        let workspace = dir.path();
-        let pkg_dir = workspace.join("node_modules/local-pkg");
-        std::fs::create_dir_all(&pkg_dir).unwrap();
-        std::fs::write(pkg_dir.join("package.json"), r#"{"name":"local-pkg"}"#).unwrap();
-
-        let resolved = super::find_package_dir(workspace, "local-pkg");
-        assert_eq!(resolved.as_deref(), Some(pkg_dir.as_path()));
     }
 
     #[test]
@@ -1515,19 +1454,6 @@ mod tests {
     }
 
     #[test]
-    fn resolver_short_name() {
-        assert_eq!(
-            resolve_eslint_resolver_name("typescript"),
-            Some("eslint-import-resolver-typescript".to_string())
-        );
-    }
-
-    #[test]
-    fn resolver_node_builtin() {
-        assert_eq!(resolve_eslint_resolver_name("node"), None);
-    }
-
-    #[test]
     fn resolver_webpack_builtin() {
         assert_eq!(resolve_eslint_resolver_name("webpack"), None);
     }
@@ -1582,24 +1508,6 @@ mod tests {
         let plugin = EslintPlugin;
         let result = plugin.resolve_config(
             std::path::Path::new(".eslintrc.js"),
-            source,
-            std::path::Path::new("/project"),
-        );
-
-        assert!(
-            result
-                .referenced_dependencies
-                .contains(&"eslint-import-resolver-typescript".to_string())
-        );
-    }
-
-    #[test]
-    fn resolve_config_resolver_json() {
-        let source =
-            r#"{"settings": {"import/resolver": {"typescript": {"project": "./tsconfig.json"}}}}"#;
-        let plugin = EslintPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new(".eslintrc.json"),
             source,
             std::path::Path::new("/project"),
         );

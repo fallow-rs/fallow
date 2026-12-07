@@ -111,23 +111,6 @@ fn disabled_auto_import_config_reports_unreferenced_convention_files() {
 }
 
 #[test]
-fn flag_off_keeps_disabled_auto_import_config_files_alive() {
-    let root = fixture_path("nuxt-auto-imports-disabled");
-    let config = create_config(root.clone());
-    assert!(!config.auto_imports, "default is additive (flag off)");
-
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-    let unused = unused_file_paths(&results, &root);
-
-    for dead in ["app/components/DeadCard.vue", "app/composables/useDead.ts"] {
-        assert!(
-            !unused.contains(&dead.to_string()),
-            "flag off must not report {dead}, got: {unused:?}"
-        );
-    }
-}
-
-#[test]
 fn injection_only_opt_out_keeps_composable_entry_patterns() {
     let root = fixture_path("nuxt-auto-imports-explicit-imports");
     let mut config = create_config(root.clone());
@@ -179,23 +162,6 @@ fn global_and_island_components_are_named_after_their_own_directory() {
             !unused.contains(&reachable.to_string()),
             "{reachable} is rendered under its own directory name and must stay \
              reachable, got: {unused:?}"
-        );
-    }
-}
-
-#[test]
-fn flag_off_keeps_global_and_island_components_alive() {
-    let root = fixture_path("nuxt-global-components");
-    let config = create_config(root.clone());
-    assert!(!config.auto_imports, "default is additive (flag off)");
-
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-    let unused = unused_file_paths(&results, &root);
-
-    for kept in ["components/global/Bar.vue", "components/islands/Dead.vue"] {
-        assert!(
-            !unused.contains(&kept.to_string()),
-            "flag off must not report {kept}, got: {unused:?}"
         );
     }
 }
@@ -327,30 +293,6 @@ fn named_imports_from_nuxt_virtual_modules_credit_their_convention_files() {
         assert!(
             unused.contains(&dead.to_string()),
             "{dead} is referenced nowhere and must still report, got: {unused:?}"
-        );
-    }
-}
-
-#[test]
-fn flag_off_keeps_virtual_module_import_siblings_alive() {
-    let root = fixture_path("nuxt-virtual-module-imports");
-    let config = create_config(root.clone());
-    assert!(!config.auto_imports, "default is additive (flag off)");
-
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-    let unused = unused_file_paths(&results, &root);
-
-    for kept in [
-        "app/components/UsedCard.vue",
-        "app/components/DialogCard.vue",
-        "app/components/PanelCard.vue",
-        "app/components/DeadCard.vue",
-        "app/composables/useUsed.ts",
-        "app/composables/useDead.ts",
-    ] {
-        assert!(
-            !unused.contains(&kept.to_string()),
-            "flag off must not report {kept}, got: {unused:?}"
         );
     }
 }

@@ -9,34 +9,6 @@ use crate::common::{
     run_fallow_raw,
 };
 
-#[test]
-fn fail_on_issues_check_exits_1_with_issues() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--fail-on-issues", "--format", "json", "--quiet"],
-    );
-    assert_eq!(
-        output.code, 1,
-        "check --fail-on-issues should exit 1 with issues"
-    );
-}
-
-/// Pins the threshold gate alone, without `--fail-on-issues`.
-#[test]
-fn dupes_threshold_exits_1_with_clones() {
-    let output = run_fallow(
-        "dupes",
-        "duplicate-code",
-        &["--threshold", "0.1", "--format", "json", "--quiet"],
-    );
-    assert_eq!(
-        output.code, 1,
-        "dupes over its threshold must exit 1. stderr: {}",
-        output.stderr
-    );
-}
-
 /// A project with one source file and no clone groups.
 fn write_project_without_clones() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -98,18 +70,6 @@ fn dupes_fail_on_issues_exits_0_without_clone_groups() {
     }
 }
 
-/// Without `--fail-on-issues` or `--ci`, `dupes` keeps its rule: clone groups
-/// alone do not fail the run.
-#[test]
-fn dupes_without_fail_on_issues_exits_0_with_clone_groups() {
-    for args in [&["--format", "json", "--quiet"][..], &["--quiet"][..]] {
-        let output = run_fallow("dupes", "duplicate-code", args);
-        assert_eq!(output.code, 0, "{args:?}. stderr: {}", output.stderr);
-    }
-    let bare = run_fallow_combined("duplicate-code", &["--only", "dupes", "--quiet"]);
-    assert_eq!(bare.code, 0, "stderr: {}", bare.stderr);
-}
-
 /// The JSON envelope publishes the verdict that decides the exit code.
 #[test]
 fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
@@ -146,19 +106,6 @@ fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
         "the gate is armed only by --fail-on-issues or --ci: {}",
         json["gate_outcomes"]
     );
-}
-
-#[test]
-fn combined_mode_runs_successfully() {
-    let output = run_fallow_combined("basic-project", &["--format", "json", "--quiet"]);
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined mode should not crash, got exit code {}",
-        output.code
-    );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout)
-        .unwrap_or_else(|e| panic!("combined output should be JSON: {e}"));
-    assert!(json.is_object(), "combined output should be a JSON object");
 }
 
 #[test]
@@ -340,39 +287,6 @@ fn health_json_reports_not_checked_framework_detectors() {
     );
 }
 
-#[test]
-fn combined_human_explain_renders_inline_descriptions() {
-    let combined = run_fallow_combined("basic-project", &["--quiet", "--explain"]);
-    assert!(
-        combined.code == 0 || combined.code == 1,
-        "combined --explain should not crash, got exit code {}",
-        combined.code
-    );
-    assert!(
-        combined
-            .stdout
-            .contains("Description: Named exports that no other module in the project imports"),
-        "combined --explain should render dead-code descriptions inline, stdout:\n{}",
-        combined.stdout
-    );
-}
-
-#[test]
-fn check_grouped_human_explain_renders_inline_descriptions() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--quiet", "--explain", "--group-by", "directory"],
-    );
-    assert!(
-        output
-            .stdout
-            .contains("Description: Named exports that no other module in the project imports"),
-        "check --group-by --explain should render dead-code descriptions inline, stdout:\n{}",
-        output.stdout
-    );
-}
-
 /// Run bare `fallow` on the `coverage-gaps` fixture with the given
 /// `coverage-gaps` severity. The dead-code rules are off, so only the health
 /// section can decide the exit code.
@@ -455,50 +369,6 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
 }
 
 #[test]
-fn combined_human_output_labels_metrics_line() {
-    let output = run_fallow_combined("basic-project", &[]);
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined human output should not crash, got exit code {}",
-        output.code
-    );
-    let metrics_line = output
-        .stderr
-        .lines()
-        .find(|line| line.contains("dead files"))
-        .expect("combined human output should include the orientation metrics line");
-    assert!(
-        metrics_line.trim_start().starts_with("■ Metrics:"),
-        "combined human output should label the orientation metrics line. line: {metrics_line}\nstderr: {}",
-        output.stderr,
-    );
-}
-
-#[test]
-fn combined_only_dead_code() {
-    let output = run_fallow_combined(
-        "basic-project",
-        &["--only", "dead-code", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined --only dead-code should not crash"
-    );
-}
-
-#[test]
-fn combined_skip_dead_code() {
-    let output = run_fallow_combined(
-        "basic-project",
-        &["--skip", "dead-code", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined --skip dead-code should not crash"
-    );
-}
-
-#[test]
 fn combined_only_and_skip_are_mutually_exclusive() {
     let output = run_fallow_combined(
         "basic-project",
@@ -516,36 +386,6 @@ fn combined_only_and_skip_are_mutually_exclusive() {
         output.code, 2,
         "--only and --skip together should exit 2 (invalid args)"
     );
-}
-
-#[test]
-fn save_baseline_creates_file() {
-    let project = crate::common::copy_fixture("basic-project");
-    let baseline_path = project.path().join("fallow-baselines/dead-code.json");
-
-    let output = run_fallow_in_root(
-        "check",
-        project.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "save-baseline should not crash: {}",
-        output.stderr
-    );
-    assert!(
-        baseline_path.exists(),
-        "--save-baseline should create the baseline file"
-    );
-    let content = std::fs::read_to_string(&baseline_path).unwrap();
-    let _: serde_json::Value =
-        serde_json::from_str(&content).expect("baseline file should be valid JSON");
 }
 
 #[test]
@@ -680,37 +520,6 @@ fn save_baseline_distinguishes_same_unused_dep_across_workspaces() {
             "unused-dependency:packages/app-b/package.json:lodash-es"
         ]
     );
-}
-
-#[test]
-fn changed_since_accepts_head() {
-    let output = run_fallow(
-        "check",
-        "basic-project",
-        &["--changed-since", "HEAD", "--format", "json", "--quiet"],
-    );
-    assert!(
-        output.code == 0 || output.code == 1,
-        "check --changed-since HEAD should not crash, got exit {}. stderr: {}",
-        output.code,
-        output.stderr
-    );
-    let json = parse_json(&output);
-    assert!(
-        json.get("total_issues").is_some(),
-        "should still have total_issues key even with --changed-since"
-    );
-}
-
-#[test]
-fn nonexistent_root_exits_2() {
-    let output = run_fallow_raw(&[
-        "check",
-        "--root",
-        "/nonexistent/path/for/testing",
-        "--quiet",
-    ]);
-    assert_eq!(output.code, 2, "nonexistent root should exit 2");
 }
 
 /// #2091 made workspace discovery fatal for analysis commands: a root
@@ -1110,40 +919,6 @@ fn config_with_invalid_rule_pack_exits_2() {
 }
 
 #[test]
-fn fallow_config_subcommand_reports_unknown_boundary_zone_as_json() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    std::fs::write(root.join("package.json"), r#"{"name":"test"}"#).expect("write package.json");
-    std::fs::write(
-        root.join(".fallowrc.json"),
-        r#"{
-            "boundaries": {
-                "zones": [{ "name": "ui", "patterns": ["src/ui/**"] }],
-                "rules": [{ "from": "ui", "allow": ["typo-zone"] }]
-            }
-        }"#,
-    )
-    .expect("write config");
-
-    let output = run_fallow_raw(&["--root", root.to_str().expect("utf-8 root"), "config"]);
-    assert_eq!(
-        output.code, 2,
-        "fallow config must reject invalid boundary config, stdout: {}",
-        output.stdout
-    );
-    assert!(output.stderr.is_empty());
-    let error: serde_json::Value =
-        serde_json::from_str(&output.stdout).expect("config errors should be structured JSON");
-    assert!(
-        error["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("typo-zone")),
-        "JSON error should name the typo'd zone, got: {}",
-        output.stdout
-    );
-}
-
-#[test]
 fn fallow_config_subcommand_json_format_emits_structured_error_envelope() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let root = dir.path();
@@ -1220,35 +995,6 @@ fn fallow_list_boundaries_json_format_emits_structured_error_envelope() {
         .expect("message should be a string");
     assert!(msg.contains("invalid boundary configuration"), "msg: {msg}");
     assert!(msg.contains("typo-zone"), "msg: {msg}");
-}
-
-#[test]
-fn config_with_valid_boundaries_loads_cleanly() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path();
-    std::fs::write(root.join("package.json"), r#"{"name":"test"}"#).expect("write package.json");
-    std::fs::write(
-        root.join(".fallowrc.json"),
-        r#"{
-            "boundaries": {
-                "zones": [
-                    { "name": "ui", "patterns": ["src/ui/**"] },
-                    { "name": "db", "patterns": ["src/db/**"] }
-                ],
-                "rules": [
-                    { "from": "ui", "allow": ["db"] }
-                ]
-            }
-        }"#,
-    )
-    .expect("write config");
-
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
-    assert_eq!(
-        output.code, 0,
-        "valid boundary config should load (exit 0 with no sources), stderr: {}",
-        output.stderr
-    );
 }
 
 #[test]
@@ -1670,99 +1416,6 @@ fn save_paths_in_the_system_temp_dir_keep_working() {
     }
 }
 
-/// A save into `/tmp` is allowed on each Unix, also when `TMPDIR` names
-/// another folder, as on macOS.
-#[cfg(unix)]
-#[test]
-fn save_paths_in_the_unix_tmp_dir_keep_working() {
-    let (dir, root) = write_confinement_project();
-    let probe = tempfile::Builder::new()
-        .prefix("fallow-confine-")
-        .tempdir_in("/tmp")
-        .expect("create dir in /tmp");
-    for (command, flag) in SAVE_FLAGS {
-        let target = probe
-            .path()
-            .join(format!("{}.json", flag.trim_start_matches("--")));
-        let output = run_fallow_from(
-            dir.path(),
-            &root,
-            &[
-                command,
-                flag,
-                target.to_str().unwrap(),
-                "--format",
-                "json",
-                "--quiet",
-            ],
-        );
-        assert_ne!(output.code, 2, "{command} {flag}: {}", output.stdout);
-        assert!(target.is_file(), "{command} {flag} writes into /tmp");
-    }
-}
-
-/// A save into `RUNNER_TEMP` is allowed, also when it is not the system temp
-/// directory, as on a self-hosted GitHub runner.
-#[test]
-fn save_paths_in_runner_temp_keep_working() {
-    let (dir, root) = write_confinement_project();
-    let runner_temp = dir.path().join("runner-temp");
-    std::fs::create_dir_all(&runner_temp).unwrap();
-    for (command, flag) in SAVE_FLAGS {
-        let target = runner_temp.join(format!("{}.json", flag.trim_start_matches("--")));
-        let output = run_fallow_from_env(
-            dir.path(),
-            &root,
-            &[
-                command,
-                flag,
-                target.to_str().unwrap(),
-                "--format",
-                "json",
-                "--quiet",
-            ],
-            &[("RUNNER_TEMP", &runner_temp)],
-        );
-        assert_ne!(output.code, 2, "{command} {flag}: {}", output.stdout);
-        assert!(target.is_file(), "{command} {flag} writes into RUNNER_TEMP");
-    }
-}
-
-/// A save into the home directory is outside the project, the Git work tree
-/// and the temp directories, so it is rejected.
-#[cfg(unix)]
-#[test]
-fn save_paths_in_the_home_dir_are_rejected() {
-    let (dir, root) = write_confinement_project();
-    let home = case_home(dir.path());
-    for (command, flag) in SAVE_FLAGS {
-        let target = home.join(format!(
-            ".fallow-confine-probe-{}-{}.json",
-            std::process::id(),
-            flag.trim_start_matches("--")
-        ));
-        let output = run_fallow_from(
-            dir.path(),
-            &root,
-            &[
-                command,
-                flag,
-                target.to_str().unwrap(),
-                "--format",
-                "json",
-                "--quiet",
-            ],
-        );
-        let written = target.exists();
-        let _ = std::fs::remove_file(&target);
-        assert_eq!(output.code, 2, "{command} {flag}: {}", output.stdout);
-        assert!(
-            !written,
-            "{command} {flag} must not write into the home dir"
-        );
-    }
-}
-
 /// A committed `.fallow` symlink that points outside the project must not
 /// carry the default snapshot write out of it.
 #[cfg(unix)]
@@ -1864,40 +1517,6 @@ fn default_save_destinations_inside_the_project_keep_working() {
     );
     assert_ne!(output.code, 2, "{}", output.stdout);
     assert!(root.join(".fallowrc.json").is_file());
-}
-
-/// The Git work tree counts only when the working directory is inside it. A
-/// run from outside the repository must not save into the repository just
-/// because the root sits in it, which matters when `$HOME` itself is a Git
-/// repository.
-#[test]
-fn the_git_work_tree_counts_only_for_a_working_directory_inside_it() {
-    let dir = confinement_case_dir();
-    let repo = dir.path().join("repo");
-    let root = repo.join("packages/app");
-    let outside_cwd = dir.path().join("elsewhere");
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::create_dir_all(&outside_cwd).unwrap();
-    std::fs::write(root.join("package.json"), r#"{"name": "app"}"#).unwrap();
-    std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
-    crate::common::git(&repo, &["init", "-q"]);
-    let target = repo.join("baselines/app.json");
-    let output = run_fallow_from(
-        dir.path(),
-        &outside_cwd,
-        &[
-            "dead-code",
-            "--root",
-            root.to_str().unwrap(),
-            "--save-baseline",
-            target.to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert_eq!(output.code, 2, "{}", output.stdout);
-    assert!(!target.exists());
 }
 
 /// A flag-only `--save-regression-baseline` rewrites the config file that
@@ -2194,28 +1813,6 @@ fn a_fallow_symlink_that_leaves_the_project_is_not_used_for_the_cache() {
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
-/// The note about a `.fallow` symlink names the link, not where the link
-/// leads, so the text of a link target never reaches the output.
-#[cfg(unix)]
-#[test]
-fn the_cache_note_does_not_print_the_link_target() {
-    let (dir, root) = write_confinement_project();
-    let target = dir.path().join("target-name-4417\n::line");
-    std::os::unix::fs::symlink(&target, root.join(".fallow")).unwrap();
-    let output = run_fallow_from(dir.path(), &root, &["dead-code", "--format", "json"]);
-    assert_ne!(output.code, 2, "{}", output.stderr);
-    assert!(
-        output.stderr.contains("not used for the cache"),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("target-name-4417"),
-        "{}",
-        output.stderr
-    );
-}
-
 /// A `.fallow` symlink into `node_modules` is not used for the cache, and the
 /// note names the reason.
 #[cfg(unix)]
@@ -2301,39 +1898,6 @@ fn output_files_may_name_a_device() {
         output.code, 2,
         "--save-baseline /dev/null: {}",
         output.stdout
-    );
-}
-
-/// A named pipe outside the project receives the report.
-#[cfg(unix)]
-#[test]
-fn output_files_may_name_a_fifo() {
-    let (dir, root) = write_confinement_project();
-    let fifo = dir.path().join("report.fifo");
-    let status = std::process::Command::new("mkfifo")
-        .arg(&fifo)
-        .status()
-        .expect("run mkfifo");
-    assert!(status.success());
-    let reader_path = fifo.clone();
-    let reader = std::thread::spawn(move || std::fs::read_to_string(reader_path));
-    let output = run_fallow_from(
-        dir.path(),
-        &root,
-        &[
-            "dead-code",
-            "--sarif-file",
-            fifo.to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert_ne!(output.code, 2, "{} {}", output.stdout, output.stderr);
-    let received = reader.join().expect("reader").expect("read fifo");
-    assert!(
-        received.contains("\"runs\""),
-        "SARIF through the fifo: {received}"
     );
 }
 

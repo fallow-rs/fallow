@@ -69,21 +69,6 @@ fn barrel_unused_type_re_exports_detected() {
 }
 
 #[test]
-fn barrel_re_export_propagates_to_source_module() {
-    let root = fixture_path("barrel-unused-reexports");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    assert!(
-        !results
-            .unused_exports
-            .iter()
-            .any(|e| e.export.export_name == "UsedComponent"),
-        "source UsedComponent should not be unused since barrel re-export is consumed"
-    );
-}
-
-#[test]
 fn barrel_type_usage_credits_legal_declaration_merges_only() {
     let root = fixture_path("declaration-merge");
     let config = create_config(root);

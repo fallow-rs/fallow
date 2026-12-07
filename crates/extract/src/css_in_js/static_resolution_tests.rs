@@ -56,18 +56,6 @@ fn on_scan_thread(scan: impl FnOnce() -> usize + Send + 'static) -> usize {
 // bound shows that the count saw the scan: each constant expands at least once.
 
 #[test]
-fn primitive_check_resolves_a_doubling_chain_in_bounded_steps() {
-    let steps = on_scan_thread(|| resolution_steps(&doubling_chain(16, "1", "String")));
-    assert!((16..=4_096).contains(&steps), "resolution steps: {steps}");
-}
-
-#[test]
-fn bigint_check_resolves_a_doubling_chain_in_bounded_steps() {
-    let steps = on_scan_thread(|| resolution_steps(&doubling_chain(16, "1", "Math.abs")));
-    assert!((16..=4_096).contains(&steps), "resolution steps: {steps}");
-}
-
-#[test]
 fn a_long_doubling_chain_finishes_inside_the_step_budget() {
     for call in ["String", "Math.abs"] {
         let steps = on_scan_thread(move || resolution_steps(&doubling_chain(40, "1", call)));

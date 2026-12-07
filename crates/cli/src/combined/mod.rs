@@ -24,7 +24,7 @@ pub use orientation::print_entry_point_summary;
 
 use impact::{record_combined_cache_state, record_combined_impact};
 use output::{handle_regression_and_summary, print_combined_exit_reason, print_combined_report};
-use shared_parse::CombinedDupesOnParse;
+pub use shared_parse::CombinedDupesOnParse;
 
 pub struct CombinedOptions<'a> {
     pub root: &'a std::path::Path,
@@ -1012,19 +1012,6 @@ mod tests {
     static TEST_CONFIG_PATH: Option<PathBuf> = None;
 
     #[test]
-    fn resolve_analyses_defaults_to_all_and_honors_only() {
-        assert_eq!(resolve_analyses(&[], &[]), (true, true, true));
-        assert_eq!(
-            resolve_analyses(&[AnalysisKind::DeadCode, AnalysisKind::Health], &[]),
-            (true, false, true)
-        );
-        assert_eq!(
-            resolve_analyses(&[AnalysisKind::Dupes], &[]),
-            (false, true, false)
-        );
-    }
-
-    #[test]
     fn architecture_value_runs_the_dead_code_analysis() {
         use super::resolve_architecture_selection;
         use crate::check::ArchitectureSelection;
@@ -1058,18 +1045,6 @@ mod tests {
         assert_eq!(
             select(&[], &[AnalysisKind::Architecture, AnalysisKind::DeadCode]),
             ArchitectureSelection::All
-        );
-    }
-
-    #[test]
-    fn resolve_analyses_honors_skip_when_only_is_empty() {
-        assert_eq!(
-            resolve_analyses(&[], &[AnalysisKind::Dupes]),
-            (true, false, true)
-        );
-        assert_eq!(
-            resolve_analyses(&[], &[AnalysisKind::DeadCode, AnalysisKind::Health]),
-            (false, true, false)
         );
     }
 

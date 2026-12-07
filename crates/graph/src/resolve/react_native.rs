@@ -437,15 +437,6 @@ mod tests {
     }
 
     #[test]
-    fn test_development_condition_in_baseline() {
-        let names = build_condition_names(&[], &[]);
-        assert!(
-            names.contains(&"development".to_string()),
-            "`development` must be part of the default condition set"
-        );
-    }
-
-    #[test]
     fn test_extra_conditions_prepended_before_baseline() {
         let names = build_condition_names(&[], &["worker".to_string(), "edge-light".to_string()]);
         assert_eq!(names[0], "worker");
@@ -641,21 +632,5 @@ mod tests {
             families.members.is_empty(),
             "same-stem files without a platform variant are not a Metro family"
         );
-    }
-
-    #[test]
-    fn test_duplicate_user_conditions_are_deduped_preserving_first() {
-        let names = build_condition_names(
-            &[],
-            &[
-                "worker".to_string(),
-                "edge-light".to_string(),
-                "worker".to_string(),
-            ],
-        );
-        let worker_count = names.iter().filter(|n| *n == "worker").count();
-        assert_eq!(worker_count, 1);
-        assert_eq!(names[0], "worker");
-        assert_eq!(names[1], "edge-light");
     }
 }

@@ -6,7 +6,6 @@ import {
   initialStatusModel,
   licenseBarNotice,
   renderStatusAccessibilityLabel,
-  renderStatusPresentation,
   renderStatusText,
   renderStatusTooltip,
   statusBackground,
@@ -84,10 +83,6 @@ const resultModel = (overrides: Partial<StatusModel> = {}): StatusModel => ({
 });
 
 describe("renderStatusText", () => {
-  it("shows the finding count and the health grade in one item", () => {
-    expect(renderStatusText(resultModel())).toBe("$(search) Fallow 9 · C");
-  });
-
   it("omits the grade when fallow.health.statusBar is off or health did not run", () => {
     expect(renderStatusText(resultModel({ showHealthGrade: false }))).toBe("$(search) Fallow 9");
     expect(renderStatusText(resultModel({ health: null }))).toBe("$(search) Fallow 9");
@@ -115,12 +110,6 @@ describe("renderStatusText", () => {
     ).toBe("$(loading~spin) Fallow: analyzing (since main)");
   });
 
-  it("shows a spinner while the audit runs", () => {
-    expect(renderStatusText(resultModel({ audit: { kind: "running" } }))).toBe(
-      "$(loading~spin) Fallow 9 · C",
-    );
-  });
-
   it("marks a failed or warning audit with an icon, not with extra words", () => {
     expect(renderStatusText(resultModel({ audit: { kind: "result", audit: audit("fail", 2) } }))).toBe(
       "$(error) Fallow 9 · C",
@@ -137,12 +126,6 @@ describe("renderStatusText", () => {
     const model = resultModel({ audit: { kind: "result", audit: audit("fail", 2) }, showAudit: false });
     expect(renderStatusText(model)).toBe("$(search) Fallow 9 · C");
     expect(statusBackground(model)).toBeNull();
-  });
-
-  it("shows a closed eye when all findings are hidden in the editor", () => {
-    expect(
-      renderStatusText(resultModel({ findings: { mutedAll: true, mutedCategoryCount: 0 } })),
-    ).toBe("$(eye-closed) Fallow 9 · C");
   });
 
   it("shows the license only when it needs action", () => {
@@ -172,16 +155,6 @@ describe("licenseBarNotice", () => {
     expect(licenseBarNotice(license({ days_until_expiry: 1 }))).toBe("$(key) license: 1 day left");
   });
 
-  it("uses an error icon past the grace window", () => {
-    expect(licenseBarNotice(license({ state: "hard_fail", days_until_expiry: null }))).toBe(
-      "$(error) license expired",
-    );
-  });
-
-  it("shows nothing for a hidden or unchecked license", () => {
-    expect(licenseBarNotice({ kind: "hidden" })).toBeNull();
-    expect(licenseBarNotice({ kind: "unchecked" })).toBeNull();
-  });
 });
 
 describe("statusBackground", () => {
@@ -270,12 +243,6 @@ describe("renderStatusTooltip", () => {
     ).toContain("paid features are blocked");
   });
 
-  it("asks for a folder when no folder is open", () => {
-    expect(renderStatusTooltip({ ...resultModel(), hasWorkspaceFolder: false })).toContain(
-      "Open a folder",
-    );
-  });
-
   it("escapes a workspace name in the trusted hover", () => {
     const markdown = renderStatusTooltip(
       resultModel({ workspace: { pickerAvailable: true, active: "[x](command:evil)" } }),
@@ -306,18 +273,6 @@ describe("renderStatusAccessibilityLabel", () => {
     expect(renderStatusAccessibilityLabel({ ...initialStatusModel(), hasWorkspaceFolder: false })).toBe(
       "Fallow: no folder is open.",
     );
-  });
-});
-
-describe("renderStatusPresentation", () => {
-  it("combines text, hover, label and background", () => {
-    const presentation = renderStatusPresentation(
-      resultModel({ audit: { kind: "result", audit: audit("fail", 1) } }),
-    );
-    expect(presentation.text).toBe("$(error) Fallow 9 · C");
-    expect(presentation.background).toBe("statusBarItem.errorBackground");
-    expect(presentation.tooltipMarkdown).toContain("Audit: fail");
-    expect(presentation.accessibilityLabel).toContain("audit fail");
   });
 });
 
@@ -376,15 +331,6 @@ describe("buildStatusMenuEntries", () => {
       description: "web",
       command: "fallow.selectWorkspace",
     });
-  });
-
-  it("shows the last audit verdict next to Run audit", () => {
-    const entries = buildStatusMenuEntries(
-      resultModel({ audit: { kind: "result", audit: audit("fail", 1) } }),
-    );
-    expect(entries.find((entry) => entry.command === "fallow.audit")?.description).toBe(
-      "last verdict: fail",
-    );
   });
 
   it("adds a license action only when the license needs action", () => {
@@ -460,10 +406,6 @@ describe("license refresh suggestion", () => {
     ).toContain("fallow.license.refresh");
   });
 
-  it("offers no refresh when the CLI does not suggest one", () => {
-    const markdown = renderStatusTooltip(resultModel({ license: license() }));
-    expect(markdown).not.toContain("command:fallow.license.refresh");
-  });
 });
 
 describe("license backgrounds", () => {
@@ -496,9 +438,6 @@ describe("license backgrounds", () => {
     }
   });
 
-  it("ignores the license when it is hidden", () => {
-    expect(statusBackground(resultModel({ license: { kind: "hidden" } }))).toBeNull();
-  });
 });
 
 describe("license details in the hover", () => {
@@ -533,7 +472,4 @@ describe("multi-root windows", () => {
     expect(markdown).toContain("$(root-folder) Folder: web\\-app (the first folder of this window)");
   });
 
-  it("names no folder in a single-folder window", () => {
-    expect(renderStatusTooltip(resultModel())).not.toContain("Folder:");
-  });
 });

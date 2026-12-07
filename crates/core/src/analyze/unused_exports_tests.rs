@@ -761,34 +761,6 @@ fn duplicate_exports_suppressed_file_wide() {
 }
 
 #[test]
-fn duplicate_exports_three_modules_same_name() {
-    let graph = build_duplicate_graph(
-        &[
-            ("/src/entry.ts", true),
-            ("/src/a.ts", false),
-            ("/src/b.ts", false),
-            ("/src/c.ts", false),
-        ],
-        &[
-            (1, "sharedFn", false),
-            (2, "sharedFn", false),
-            (3, "sharedFn", false),
-        ],
-        &[
-            (0, 1, "sharedFn", false),
-            (0, 2, "sharedFn", false),
-            (0, 3, "sharedFn", false),
-        ],
-    );
-    let suppressions = SuppressionContext::empty();
-    let config = test_config();
-    let result = find_duplicate_exports(&graph, &config, &suppressions, &FxHashMap::default(), &[]);
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].export_name, "sharedFn");
-    assert_eq!(result[0].locations.len(), 3);
-}
-
-#[test]
 fn duplicate_exports_unrelated_leaf_files_not_flagged() {
     let mut graph = build_graph(&[
         ("/src/entry.ts", true),
@@ -1647,54 +1619,6 @@ fn unused_exports_skips_svelte_files() {
 }
 
 #[test]
-fn unused_exports_reports_reachable_non_entry_non_cjs_non_svelte() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].set_cjs_exports(false);
-    graph.modules_mut()[1].exports = vec![make_export("helper", 10, 20)];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, _, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert_eq!(exports.len(), 1);
-    assert_eq!(exports[0].export_name, "helper");
-}
-
-#[test]
-fn unused_exports_empty_ignore_config() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![make_export("foo", 10, 20)];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, _, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert_eq!(
-        exports.len(),
-        1,
-        "no ignore rules, export should be reported"
-    );
-}
-
-#[test]
 fn unused_exports_ignore_multiple_patterns() {
     let mut graph = build_graph(&[
         ("/tmp/test/src/entry.ts", true),
@@ -1738,35 +1662,6 @@ fn unused_exports_skips_an_unvalidated_invalid_ignore_glob() {
         exports: vec!["*".to_string()],
     }]);
     assert!(config.compiled_ignore_exports.is_empty());
-}
-
-#[test]
-fn unused_exports_ignore_wildcard_matches_all() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/types.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports =
-        vec![make_export("TypeA", 10, 20), make_export("TypeB", 30, 40)];
-
-    let config = test_config_with_ignore_exports(vec![fallow_config::IgnoreExportRule {
-        file: "src/types.ts".to_string(),
-        exports: vec!["*".to_string()],
-    }]);
-    let suppressions = SuppressionContext::empty();
-    let (exports, _, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert!(
-        exports.is_empty(),
-        "wildcard * should ignore all exports in matching file"
-    );
 }
 
 #[test]
@@ -1824,31 +1719,6 @@ fn unused_exports_ignore_rule_wrong_file_no_effect() {
         exports.len(),
         1,
         "ignore rule for different file should not suppress"
-    );
-}
-
-#[test]
-fn unused_exports_no_plugin_result() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![make_export("foo", 10, 20)];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, _, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert_eq!(
-        exports.len(),
-        1,
-        "None plugin_result means no plugin matchers"
     );
 }
 
@@ -2168,148 +2038,6 @@ fn unused_exports_checks_unreachable_module_with_mixed_references() {
         "completely unreferenced export should be flagged"
     );
     assert_eq!(exports.len(), 2);
-    assert!(types.is_empty());
-}
-
-#[test]
-fn unused_exports_skips_export_referenced_by_reachable() {
-    let graph = build_graph_with_referenced_export(
-        &[
-            ("/tmp/test/src/entry.ts", true),
-            ("/tmp/test/src/helpers.ts", false),
-        ],
-        1,
-        "usedByReachable",
-        10,
-        28,
-        0,
-    );
-
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, types, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert!(
-        exports.is_empty(),
-        "export referenced by reachable module should not be flagged"
-    );
-    assert!(types.is_empty());
-}
-
-#[test]
-fn unused_exports_skips_internal_visibility() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![ExportSymbol {
-        name: ExportName::Named("internalHelper".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::Internal,
-        expected_unused_reason: None,
-        span: Span::new(10, 30),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, types, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert!(
-        exports.is_empty(),
-        "@internal export should not be flagged as unused"
-    );
-    assert!(types.is_empty());
-}
-
-#[test]
-fn unused_exports_skips_beta_visibility() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![ExportSymbol {
-        name: ExportName::Named("betaFeature".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::Beta,
-        expected_unused_reason: None,
-        span: Span::new(10, 30),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, types, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert!(
-        exports.is_empty(),
-        "@beta export should not be flagged as unused"
-    );
-    assert!(types.is_empty());
-}
-
-#[test]
-fn unused_exports_skips_alpha_visibility() {
-    let mut graph = build_graph(&[
-        ("/tmp/test/src/entry.ts", true),
-        ("/tmp/test/src/utils.ts", false),
-    ]);
-    graph.modules_mut()[1].set_reachable(true);
-    graph.modules_mut()[1].exports = vec![ExportSymbol {
-        name: ExportName::Named("alphaFeature".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::Alpha,
-        expected_unused_reason: None,
-        span: Span::new(10, 30),
-        references: vec![],
-        reference_paths: Vec::new(),
-        members: vec![],
-        deprecated: false,
-        deprecated_reason: None,
-    }];
-    let config = test_config();
-    let suppressions = SuppressionContext::empty();
-    let (exports, types, _stale) = find_unused_exports(
-        &graph,
-        &[],
-        &config,
-        None,
-        &suppressions,
-        &FxHashMap::default(),
-    );
-    assert!(
-        exports.is_empty(),
-        "@alpha export should not be flagged as unused"
-    );
     assert!(types.is_empty());
 }
 

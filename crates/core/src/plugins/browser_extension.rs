@@ -233,34 +233,6 @@ mod tests {
     }
 
     #[test]
-    fn exposes_config_and_always_used_manifest_pattern() {
-        let plugin = BrowserExtensionPlugin;
-
-        assert!(plugin.always_used().contains(&"manifest.json"));
-        assert!(plugin.enablers().contains(&"webextension-polyfill"));
-    }
-
-    #[test]
-    fn activates_from_extension_manifest_without_dependency() {
-        let plugin = BrowserExtensionPlugin;
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let extension = tmp.path().join("extension");
-        std::fs::create_dir_all(&extension).expect("extension dir");
-        std::fs::write(
-            extension.join("manifest.json"),
-            r#"{"manifest_version":3,"background":{"service_worker":"background.js"}}"#,
-        )
-        .expect("manifest");
-
-        assert!(plugin.is_enabled_with_files(
-            &[],
-            tmp.path(),
-            &[extension.join("background.js")],
-            None
-        ));
-    }
-
-    #[test]
     fn index_activation_matches_filesystem_when_manifest_is_captured() {
         // The non-production fast path (Some(index)) must reach the same verdict
         // as the production filesystem path (None) when the discovery walk

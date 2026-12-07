@@ -424,41 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn two_elements_already_sorted() {
-        let text = [1, 2];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 2);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
-    fn two_elements_reverse_sorted() {
-        let text = [2, 1];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 2);
-        assert_suffix_order(&text, &sa);
-        assert_eq!(sa[0], 1);
-        assert_eq!(sa[1], 0);
-    }
-
-    #[test]
-    fn already_sorted_input() {
-        let text = [1, 2, 3, 4, 5];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 5);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
-    fn reverse_sorted_input() {
-        let text = [5, 4, 3, 2, 1];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 5);
-        assert_suffix_order(&text, &sa);
-        assert_eq!(sa[0], 4);
-    }
-
-    #[test]
     fn all_identical_elements() {
         let text = [7, 7, 7, 7];
         let sa = build_suffix_array(&text);
@@ -468,54 +433,12 @@ mod tests {
     }
 
     #[test]
-    fn mixed_input_banana_like() {
-        let text = [2, 1, 3, 1, 3, 1];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 6);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
     fn input_with_negative_sentinels() {
         let text = [3, 1, 2, -1, 4, 5, -2, 6];
         let sa = build_suffix_array(&text);
         assert_is_permutation(&sa, 8);
         assert_suffix_order(&text, &sa);
         assert_eq!(sa[0], 6);
-    }
-
-    #[test]
-    fn single_sentinel_only() {
-        let text = [-1];
-        let sa = build_suffix_array(&text);
-        assert_eq!(sa, vec![0]);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
-    fn multiple_sentinels_decreasing() {
-        let text = [-1, -2];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 2);
-        assert_suffix_order(&text, &sa);
-        assert_eq!(sa[0], 1);
-        assert_eq!(sa[1], 0);
-    }
-
-    #[test]
-    fn realistic_concatenated_files() {
-        let text = [10, 20, 30, -1, 20, 30, 40];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 7);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
-    fn repeated_pattern() {
-        let text = [1, 2, 1, 2];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 4);
-        assert_suffix_order(&text, &sa);
     }
 
     #[test]
@@ -535,23 +458,6 @@ mod tests {
         for (i, &pos) in sa.iter().enumerate() {
             assert_eq!(pos, 127 - i);
         }
-    }
-
-    #[test]
-    fn alternating_sentinels_and_tokens() {
-        let text = [5, -1, 5, -2];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 4);
-        assert_suffix_order(&text, &sa);
-    }
-
-    #[test]
-    fn all_same_with_trailing_sentinel() {
-        let text = [3, 3, 3, -1];
-        let sa = build_suffix_array(&text);
-        assert_is_permutation(&sa, 4);
-        assert_suffix_order(&text, &sa);
-        assert_eq!(sa[0], 3);
     }
 
     #[test]

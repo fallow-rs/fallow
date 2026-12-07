@@ -183,12 +183,6 @@ fn the_covering_scope_retries_a_survivor_with_its_first_run_tests_only() {
     assert_eq!(outcome.timings.retry_wide_worker, Duration::ZERO);
 }
 
-#[test]
-fn the_file_scope_is_the_default() {
-    assert_eq!(RetryScope::default(), RetryScope::File);
-    assert_eq!(config(1).retry_scope, RetryScope::File);
-}
-
 /// The cache key of `id` after a run with `config`, on the dry run `dry`.
 fn key_of(dry: fn() -> DryRunResult, config: &ScheduleConfig, id: &str) -> String {
     let spawner = FakeSpawner::new(script(

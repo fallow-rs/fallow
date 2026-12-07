@@ -62,24 +62,35 @@ fn build_typo_target_index(
 }
 
 /// The project-wide inputs of the typo check, shared by every markup file.
-struct TypoTargets<'a> {
-    defined: &'a rustc_hash::FxHashSet<String>,
-    by_len: rustc_hash::FxHashMap<usize, Vec<&'a str>>,
+pub(super) struct TypoTargets<'a> {
+    pub(super) defined: &'a rustc_hash::FxHashSet<String>,
+    pub(super) by_len: rustc_hash::FxHashMap<usize, Vec<&'a str>>,
     /// The project loads Tailwind, so utility-shaped tokens are not checked.
-    uses_tailwind: bool,
+    pub(super) uses_tailwind: bool,
 }
 
-/// Collect the likely-typo class references in one markup source into `out`,
-/// deduping by `(rel, line, value)` via `seen`.
-fn collect_unresolved_class_refs_in_file(
-    source: &str,
+pub(super) fn build_typo_targets(
+    defined: &rustc_hash::FxHashSet<String>,
+    uses_tailwind: bool,
+) -> TypoTargets<'_> {
+    TypoTargets {
+        defined,
+        by_len: build_typo_target_index(defined),
+        uses_tailwind,
+    }
+}
+
+/// Collect the likely-typo class references from already-scanned markup tokens
+/// into `out`, deduping by `(rel, line, value)` via `seen`.
+pub(super) fn collect_unresolved_class_refs_from_tokens(
+    tokens: &[fallow_extract::css_classes::MarkupClassToken],
     rel: &str,
     targets: &TypoTargets<'_>,
     seen: &mut rustc_hash::FxHashSet<(String, u32, String)>,
     out: &mut Vec<fallow_output::UnresolvedClassReference>,
 ) {
     use fallow_output::{CssCandidateAction, UnresolvedClassReference};
-    for token in fallow_extract::css_classes::scan_markup_class_tokens(source).static_tokens {
+    for token in tokens {
         if token.value.len() < MIN_TOKEN_LEN
             || is_tailwind_shaped(&token.value)
             || (targets.uses_tailwind && tailwind_utilities::is_tailwind_utility(&token.value))
@@ -99,7 +110,7 @@ fn collect_unresolved_class_refs_in_file(
                 &token.value,
                 suggestion,
             )],
-            class: token.value,
+            class: token.value.clone(),
             suggestion: suggestion.to_owned(),
             path: rel.to_owned(),
             line: token.line,
@@ -107,76 +118,15 @@ fn collect_unresolved_class_refs_in_file(
     }
 }
 
-/// Scan markup for static `class` / `className` tokens that match no defined CSS
-/// class but are one edit from a defined class (a likely typo / stale rename).
-/// The defined set is the full project; markup honors the ignore / changed /
-/// workspace filters (a typo is local). Near-zero false-positive by the near-miss
-/// restriction: Tailwind utilities and third-party classes are not one edit from
-/// an authored class. Candidates, never gated.
-pub(super) fn scan_unresolved_class_references(
-    files: &[fallow_types::discover::DiscoveredFile],
-    ctx: HealthScanCtx<'_>,
-    summary: &mut fallow_output::CssAnalyticsSummary,
-    class_inventory: Option<&CssClassInventory>,
-) -> Vec<fallow_output::UnresolvedClassReference> {
-    let HealthScanCtx {
-        config, ignore_set, ..
-    } = ctx;
-
-    use fallow_output::UnresolvedClassReference;
-
-    // Abstain on preprocessor-dominant projects. lightningcss parses `.scss` /
-    // `.sass` / `.less` source textually but cannot expand loops / mixins, so a
-    // generated class (`.bg-#{$color}`, `.col-#{$i}`) is invisible to the defined
-    // set. On a SCSS framework like Bootstrap that makes a real, used class
-    // (`bg-white`) look unresolved and false-positive as a typo of a parsed
-    // sibling. When preprocessor stylesheets outnumber plain CSS, the defined set
-    // is too incomplete to trust, so emit nothing (real-world smoke: Bootstrap).
-    let fallback_class_inventory;
-    let class_inventory = if let Some(inventory) = class_inventory {
-        inventory
-    } else {
-        fallback_class_inventory = css_class_inventory(files, config, ignore_set);
-        &fallback_class_inventory
-    };
-    let css_files = class_inventory.css_files;
-    let preprocessor_files = class_inventory.preprocessor_files;
-    summary.preprocessor_stylesheets = saturate_len(preprocessor_files);
-    if preprocessor_files > css_files {
-        summary.preprocessor_reachability_abstained = true;
-        return Vec::new();
-    }
-
-    let defined = &class_inventory.typo_target_classes;
-    if defined.is_empty() {
-        return Vec::new();
-    }
-    let targets = TypoTargets {
-        defined,
-        by_len: build_typo_target_index(defined),
-        // A Tailwind utility (`w-full`) is generated, never authored, so it is
-        // not in the defined set. Skip utility-shaped tokens when the project
-        // loads Tailwind, else `w-full` reads as a typo of an authored `wl-full`.
-        uses_tailwind: class_inventory.loads_tailwind || project_uses_tailwind(&config.root),
-    };
-
-    let mut out: Vec<UnresolvedClassReference> = Vec::new();
-    let mut seen: rustc_hash::FxHashSet<(String, u32, String)> = rustc_hash::FxHashSet::default();
-    for file in files {
-        let Some((rel, source)) = read_markup_scan_source(file, ctx) else {
-            continue;
-        };
-        collect_unresolved_class_refs_in_file(&source, &rel, &targets, &mut seen, &mut out);
-    }
-
+pub(super) fn sort_unresolved_class_references(
+    out: &mut [fallow_output::UnresolvedClassReference],
+) {
     out.sort_by(|a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.class.cmp(&b.class))
     });
-    summary.unresolved_class_references = saturate_len(out.len());
-    out
 }
 
 /// Blank every `@font-face { ... }` block in a (lowercased) source so a declared
@@ -237,14 +187,21 @@ pub(super) fn font_families_referenced_in_source(
     // `(original-case family, lowercase family)`; the lowercase form drives the
     // substring test because CSS font-family names are case-insensitive, while the
     // original case is what gets returned for the caller's retain.
-    let mut pending: Vec<(String, String)> = candidates
+    let pairs: Vec<(String, String)> = candidates
         .iter()
         .map(|c| (c.family.clone(), c.family.to_ascii_lowercase()))
         .collect();
-    let mut found: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-    for file in files {
-        if pending.is_empty() {
-            break;
+    if pairs.is_empty() {
+        return rustc_hash::FxHashSet::default();
+    }
+    let found_flags: Vec<std::sync::atomic::AtomicBool> =
+        std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+            .take(pairs.len())
+            .collect();
+    let found_count = std::sync::atomic::AtomicUsize::new(0);
+    files.par_iter().for_each(|file| {
+        if found_count.load(std::sync::atomic::Ordering::Relaxed) >= pairs.len() {
+            return;
         }
         let path = &file.path;
         let extension = path.extension().and_then(|ext| ext.to_str());
@@ -268,37 +225,40 @@ pub(super) fn font_families_referenced_in_source(
                     | "mdx"
             )
         ) {
-            continue;
+            return;
         }
         let relative = path.strip_prefix(&config.root).unwrap_or(path);
         if ignore_set.is_match(relative) {
-            continue;
+            return;
         }
         let Ok(source) = std::fs::read_to_string(path) else {
-            continue;
+            return;
         };
-        // `.css` is scanned too: a family can be referenced via a custom-property
-        // value (a Tailwind v4 `--font-*` theme token, which lives inside a
-        // `@theme` block that lightningcss skips, so the structural reference set
-        // never sees it). The family's OWN `@font-face` definition is masked so it
-        // does not self-credit (every declared family appears in its own block).
         let source_lower = mask_font_face_blocks(&source.to_ascii_lowercase());
-        pending.retain(|(family, family_lower)| {
-            if source_lower.contains(family_lower.as_str()) {
-                found.insert(family.clone());
-                false
-            } else {
-                true
+        for (idx, (_, family_lower)) in pairs.iter().enumerate() {
+            if !found_flags[idx].load(std::sync::atomic::Ordering::Relaxed)
+                && source_lower.contains(family_lower.as_str())
+                && !found_flags[idx].swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                found_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-        });
-    }
-    found
+        }
+    });
+    pairs
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, (family, _))| {
+            found_flags[idx]
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .then_some(family)
+        })
+        .collect()
 }
 
 /// Shortest global class worth reporting as unreferenced. Shorter names are
 /// substring-prone (their literal appears inside many longer strings, so the
 /// substring reference check already keeps them safe) and low-signal.
-const MIN_UNREF_CLASS_LEN: usize = 5;
+pub(super) const MIN_UNREF_CLASS_LEN: usize = 5;
 
 /// Extract class-shaped tokens from quoted string literals (`'...'` / `"..."` /
 /// `` `...` ``) in a source string and add them to `out`, crediting a name
@@ -313,10 +273,33 @@ const MIN_UNREF_CLASS_LEN: usize = 5;
 /// KEYFRAME crediting it is `false` (the caller filters to actually-defined
 /// keyframes, so over-extraction is inert), letting a single-word keyframe name
 /// (`spin`, `jsanim`) be credited from a JS `animation:` string too.
-pub(super) fn collect_quoted_class_tokens(
+fn record_quoted_class_tokens(
+    content: &str,
+    out: &mut rustc_hash::FxHashSet<String>,
+    require_dash: bool,
+    filter: Option<&rustc_hash::FxHashSet<&str>>,
+) {
+    for token in
+        content.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+    {
+        let shaped = token.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && !token.ends_with('-')
+            && if require_dash {
+                token.contains('-')
+            } else {
+                token.len() >= 3
+            };
+        if shaped && filter.is_none_or(|targets| targets.contains(token)) && !out.contains(token) {
+            out.insert(token.to_owned());
+        }
+    }
+}
+
+pub(super) fn collect_quoted_class_tokens_filtered(
     source: &str,
     out: &mut rustc_hash::FxHashSet<String>,
     require_dash: bool,
+    filter: Option<&rustc_hash::FxHashSet<&str>>,
 ) {
     let bytes = source.as_bytes();
     let mut i = 0;
@@ -329,20 +312,7 @@ pub(super) fn collect_quoted_class_tokens(
                 j += 1;
             }
             if let Some(content) = source.get(start..j) {
-                for token in content
-                    .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-                {
-                    let shaped = token.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                        && !token.ends_with('-')
-                        && (if require_dash {
-                            token.contains('-')
-                        } else {
-                            token.len() >= 3
-                        });
-                    if shaped {
-                        out.insert(token.to_owned());
-                    }
-                }
+                record_quoted_class_tokens(content, out, require_dash, filter);
             }
             i = j + 1;
         } else {
@@ -514,181 +484,151 @@ fn extract_dotted_class_names(selector: &str, out: &mut rustc_hash::FxHashSet<St
 /// Whole-project CSS class surfaces shared by the markup candidate passes.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CssClassInventory {
-    css_files: usize,
-    preprocessor_files: usize,
-    typo_target_classes: rustc_hash::FxHashSet<String>,
-    defined_classes: Vec<(String, Vec<(String, u32)>)>,
+    pub(super) css_files: usize,
+    pub(super) preprocessor_files: usize,
+    pub(super) typo_target_classes: rustc_hash::FxHashSet<String>,
+    pub(super) defined_classes: Vec<(String, Vec<(String, u32)>)>,
     /// A stylesheet or style block loads Tailwind (`@import "tailwindcss"`).
-    loads_tailwind: bool,
+    pub(super) loads_tailwind: bool,
 }
 
-/// Collect both class surfaces in one file pass. The typo-target set includes
-/// every authored class from standalone stylesheets and Astro/Vue/Svelte/HTML
-/// style blocks, `:global(...)` classes included. The located standalone set
-/// powers the unreferenced-global-class check and omits `:global(...)`
-/// selectors.
+/// Collect both class surfaces in one parallel file pass. The typo-target set
+/// includes every authored class from standalone stylesheets and
+/// Astro/Vue/Svelte/HTML style blocks, `:global(...)` classes included. The
+/// located standalone set powers the unreferenced-global-class check and omits
+/// `:global(...)` selectors.
 ///
 /// The typo-target surface is not narrowed by `changed_files` or workspace
 /// roots. A definition in an unchanged file must still suppress an unresolved
 /// reference. Only the health ignore filter applies.
+struct FileClassInventory {
+    is_css: bool,
+    is_preprocessor: bool,
+    loads_tailwind: bool,
+    typo_classes: Vec<String>,
+    defined: Option<(String, Vec<(String, u32)>)>,
+}
+
+fn scan_file_class_inventory(
+    file: &fallow_types::discover::DiscoveredFile,
+    config: &ResolvedConfig,
+    ignore_set: &globset::GlobSet,
+) -> Option<FileClassInventory> {
+    use fallow_types::extract::ExportName;
+
+    let path = &file.path;
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let is_preprocessor = matches!(extension, Some("scss" | "sass" | "less"));
+    let is_css = extension == Some("css");
+    let has_style_blocks = matches!(extension, Some("astro" | "vue" | "svelte" | "html"));
+    if !is_css && !is_preprocessor && !has_style_blocks {
+        return None;
+    }
+    let relative = path.strip_prefix(&config.root).unwrap_or(path);
+    if ignore_set.is_match(relative) {
+        return None;
+    }
+    let mut item = FileClassInventory {
+        is_css,
+        is_preprocessor,
+        loads_tailwind: false,
+        typo_classes: Vec::new(),
+        defined: None,
+    };
+    let Ok(source) = std::fs::read_to_string(path) else {
+        return Some(item);
+    };
+    if has_style_blocks {
+        let mut global_scoped = rustc_hash::FxHashSet::default();
+        for style in fallow_extract::sfc::extract_sfc_styles(&source) {
+            item.loads_tailwind |= tailwind_utilities::stylesheet_loads_tailwind(&style.body);
+            collect_global_scoped_classes(&style.body, &mut global_scoped);
+            let is_style_scss = style
+                .lang
+                .as_deref()
+                .is_some_and(|lang| matches!(lang, "scss" | "sass"));
+            for export in
+                fallow_extract::css::extract_css_module_exports(&style.body, is_style_scss)
+            {
+                if let ExportName::Named(name) = export.name {
+                    item.typo_classes.push(name);
+                }
+            }
+        }
+        item.typo_classes.extend(global_scoped);
+        return Some(item);
+    }
+    item.loads_tailwind = tailwind_utilities::stylesheet_loads_tailwind(&source);
+    let mut global_scoped: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    collect_global_scoped_classes(&source, &mut global_scoped);
+    item.typo_classes.extend(global_scoped.iter().cloned());
+    let mut seen: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    let mut classes: Vec<(String, u32)> = Vec::new();
+    for export in fallow_extract::css::extract_css_module_exports(&source, is_preprocessor) {
+        let ExportName::Named(name) = export.name else {
+            continue;
+        };
+        item.typo_classes.push(name.clone());
+        if global_scoped.contains(&name) || !seen.insert(name.clone()) {
+            continue;
+        }
+        let start = export.span.start as usize;
+        let line = 1 + source
+            .get(..start)
+            .map_or(0, |s| s.bytes().filter(|&b| b == b'\n').count());
+        classes.push((name, u32::try_from(line).unwrap_or(u32::MAX)));
+    }
+    if !classes.is_empty() {
+        item.defined = Some((relative.to_string_lossy().replace('\\', "/"), classes));
+    }
+    Some(item)
+}
+
 pub(super) fn css_class_inventory(
     files: &[fallow_types::discover::DiscoveredFile],
     config: &ResolvedConfig,
     ignore_set: &globset::GlobSet,
 ) -> CssClassInventory {
-    use fallow_types::extract::ExportName;
+    let per_file: Vec<FileClassInventory> = files
+        .par_iter()
+        .filter_map(|file| scan_file_class_inventory(file, config, ignore_set))
+        .collect();
+
     let mut inventory = CssClassInventory::default();
-    for file in files {
-        let path = &file.path;
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        let is_preprocessor = matches!(extension, Some("scss" | "sass" | "less"));
-        let is_css = extension == Some("css") || is_preprocessor;
-        let has_style_blocks = matches!(extension, Some("astro" | "vue" | "svelte" | "html"));
-        if !is_css && !has_style_blocks {
-            continue;
-        }
-        let relative = path.strip_prefix(&config.root).unwrap_or(path);
-        if ignore_set.is_match(relative) {
-            continue;
-        }
-        if extension == Some("css") {
+    for item in per_file {
+        if item.is_css {
             inventory.css_files += 1;
-        } else if is_preprocessor {
+        } else if item.is_preprocessor {
             inventory.preprocessor_files += 1;
         }
-        let Ok(source) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if has_style_blocks {
-            for style in fallow_extract::sfc::extract_sfc_styles(&source) {
-                inventory.loads_tailwind |=
-                    tailwind_utilities::stylesheet_loads_tailwind(&style.body);
-                // A component styles a class passed to a child component's root
-                // through `:global(.x)`. The class is authored, so it is defined.
-                collect_global_scoped_classes(&style.body, &mut inventory.typo_target_classes);
-                let is_style_scss = style
-                    .lang
-                    .as_deref()
-                    .is_some_and(|lang| matches!(lang, "scss" | "sass"));
-                for export in
-                    fallow_extract::css::extract_css_module_exports(&style.body, is_style_scss)
-                {
-                    if let ExportName::Named(name) = export.name {
-                        inventory.typo_target_classes.insert(name);
-                    }
-                }
-            }
-            continue;
-        }
-        inventory.loads_tailwind |= tailwind_utilities::stylesheet_loads_tailwind(&source);
-        let mut global_scoped: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-        collect_global_scoped_classes(&source, &mut global_scoped);
-        inventory
-            .typo_target_classes
-            .extend(global_scoped.iter().cloned());
-        let mut seen: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
-        let mut classes: Vec<(String, u32)> = Vec::new();
-        for export in fallow_extract::css::extract_css_module_exports(&source, is_preprocessor) {
-            let ExportName::Named(name) = export.name else {
-                continue;
-            };
-            inventory.typo_target_classes.insert(name.clone());
-            // A `:global(.foo)` override targets DOM applied outside this module
-            // (a third-party library's runtime markup), so it is never authored in
-            // project markup and must not be an unreferenced-class candidate.
-            if global_scoped.contains(&name) {
-                continue;
-            }
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            let start = export.span.start as usize;
-            let line = 1 + source
-                .get(..start)
-                .map_or(0, |s| s.bytes().filter(|&b| b == b'\n').count());
-            classes.push((name, u32::try_from(line).unwrap_or(u32::MAX)));
-        }
-        if !classes.is_empty() {
-            inventory
-                .defined_classes
-                .push((relative.to_string_lossy().replace('\\', "/"), classes));
+        inventory.loads_tailwind |= item.loads_tailwind;
+        inventory.typo_target_classes.extend(item.typo_classes);
+        if let Some(defined) = item.defined {
+            inventory.defined_classes.push(defined);
         }
     }
     inventory
 }
 
-/// Scan for global CSS classes referenced by NO in-project markup (the CSS
-/// analogue of an unused export). Heavily gated to stay near-zero-false-positive:
-///
-/// - **Partial scope** (`changed_files` / `ws_roots`): abstain. A partial markup
-///   view cannot prove a global class dead.
-/// - **Preprocessor-dominant** (`.scss`/`.sass`/`.less` outnumber plain `.css`):
-///   abstain. The parser cannot expand loops/mixins, so the markup-vs-CSS join
-///   is unreliable.
-/// - **Published surface**: a stylesheet reachable from `package.json` entries,
-///   or whose classes are referenced by zero in-project markup (a design system
-///   consumed elsewhere), abstains entirely.
-/// - **Reference test** (panel gate 1): a class is referenced if it is a whole
-///   static markup token OR a substring of any dynamic-class source, so a class
-///   assembled from a `${...}` / `clsx(...)` fragment is never flagged.
-pub(super) fn scan_unreferenced_css_classes(
-    files: &[fallow_types::discover::DiscoveredFile],
-    ctx: HealthScanCtx<'_>,
+pub(super) fn finalize_unreferenced_css_classes(
+    class_inventory: &CssClassInventory,
+    published: &rustc_hash::FxHashSet<String>,
+    config: &ResolvedConfig,
+    reference_surface: &CssReferenceSurface,
     summary: &mut fallow_output::CssAnalyticsSummary,
-    reference_surface: Option<&CssReferenceSurface>,
-    class_inventory: Option<&CssClassInventory>,
 ) -> Vec<fallow_output::UnreferencedCssClass> {
-    let HealthScanCtx {
-        config,
-        ignore_set,
-        changed_files,
-        output_changed_files: _,
-        ws_roots,
-    } = ctx;
-
-    use fallow_output::UnreferencedCssClass;
-
-    // Partial scope cannot prove a global class dead.
-    if changed_files.is_some() || ws_roots.is_some() {
-        return Vec::new();
-    }
-    // Preprocessor-dominant projects have an unreliable defined/used join.
-    let fallback_class_inventory;
-    let class_inventory = if let Some(inventory) = class_inventory {
-        inventory
-    } else {
-        fallback_class_inventory = css_class_inventory(files, config, ignore_set);
-        &fallback_class_inventory
-    };
-    let css_files = class_inventory.css_files;
-    let preprocessor_files = class_inventory.preprocessor_files;
-    if preprocessor_files > css_files {
-        return Vec::new();
-    }
-
-    let fallback_reference_surface;
-    let reference_surface = if let Some(surface) = reference_surface {
-        surface
-    } else {
-        fallback_reference_surface = css_reference_surface(files, config, ignore_set);
-        &fallback_reference_surface
-    };
-
-    let published = published_css_paths(config);
     let dependency_classes = DependencyClasses::load(config);
-
-    let mut out: Vec<UnreferencedCssClass> = Vec::new();
+    let mut out: Vec<fallow_output::UnreferencedCssClass> = Vec::new();
     for (rel, classes) in &class_inventory.defined_classes {
         push_unreferenced_css_class_candidates(
             &mut out,
             rel,
             classes.clone(),
-            &published,
+            published,
             &dependency_classes,
             reference_surface,
         );
     }
-
     out.sort_by(|a, b| {
         a.path
             .cmp(&b.path)
@@ -697,599 +637,6 @@ pub(super) fn scan_unreferenced_css_classes(
     });
     summary.unreferenced_css_classes = saturate_len(out.len());
     out
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct CssReferenceSurface {
-    static_tokens: rustc_hash::FxHashSet<String>,
-    dynamic_class_names: rustc_hash::FxHashSet<String>,
-    dynamic_corpus: String,
-    css_module_dot_properties: SortedPrefixLookup,
-    css_module_bracket_properties: rustc_hash::FxHashSet<String>,
-    dynamic_prefixes_reversed: SortedPrefixLookup,
-    dynamic_literals: rustc_hash::FxHashSet<String>,
-    /// Extensions of the server-side template files the surface read, sorted.
-    template_extensions: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct SortedPrefixLookup {
-    values: Vec<String>,
-}
-
-impl SortedPrefixLookup {
-    fn new(mut values: Vec<String>) -> Self {
-        values.sort_unstable();
-        values.dedup();
-        Self { values }
-    }
-
-    fn contains_prefix(&self, prefix: &str) -> bool {
-        let index = self.values.partition_point(|value| value.as_str() < prefix);
-        self.values
-            .get(index)
-            .is_some_and(|value| value.starts_with(prefix))
-    }
-}
-
-#[derive(Debug, Default)]
-struct CssReferenceSurfaceBuilder {
-    static_tokens: rustc_hash::FxHashSet<String>,
-    dynamic_corpus: String,
-    source_corpus: String,
-    dynamic_interpolants: rustc_hash::FxHashSet<String>,
-    template_extensions: std::collections::BTreeSet<String>,
-}
-
-impl CssReferenceSurfaceBuilder {
-    fn finish(self) -> CssReferenceSurface {
-        let dynamic_class_names = collect_class_name_tokens(&self.dynamic_corpus);
-        let mut css_module_dot_properties = Vec::new();
-        let mut css_module_bracket_properties = rustc_hash::FxHashSet::default();
-        collect_css_module_properties(
-            &self.source_corpus,
-            &mut css_module_dot_properties,
-            &mut css_module_bracket_properties,
-        );
-        let dynamic_prefixes_reversed = collect_dynamic_prefixes(&self.dynamic_corpus);
-        let dynamic_literals =
-            collect_dynamic_literals(&self.source_corpus, &self.dynamic_interpolants);
-
-        CssReferenceSurface {
-            static_tokens: self.static_tokens,
-            dynamic_class_names,
-            dynamic_corpus: self.dynamic_corpus,
-            css_module_dot_properties: SortedPrefixLookup::new(css_module_dot_properties),
-            css_module_bracket_properties,
-            dynamic_prefixes_reversed: SortedPrefixLookup::new(dynamic_prefixes_reversed),
-            dynamic_literals,
-            template_extensions: self.template_extensions.into_iter().collect(),
-        }
-    }
-}
-
-impl CssReferenceSurface {
-    fn template_extensions(&self) -> &[String] {
-        &self.template_extensions
-    }
-
-    fn references(&self, class: &str) -> bool {
-        self.static_tokens.contains(class)
-            || self.dynamic_class_referenced(class)
-            || self.css_module_property_referenced(class)
-            || self.dynamic_prefix_referenced(class)
-            || self.dynamic_literal_referenced(class)
-    }
-
-    fn dynamic_class_referenced(&self, class: &str) -> bool {
-        if class.bytes().all(is_class_name_byte) {
-            return self.dynamic_class_names.contains(class);
-        }
-        class_name_occurrences(&self.dynamic_corpus, class)
-            .next()
-            .is_some()
-    }
-
-    fn css_module_property_referenced(&self, class: &str) -> bool {
-        let Some(alias) = css_module_property_alias(class) else {
-            return false;
-        };
-        self.css_module_dot_properties.contains_prefix(&alias)
-            || self.css_module_bracket_properties.contains(&alias)
-    }
-
-    fn dynamic_prefix_referenced(&self, class: &str) -> bool {
-        let Some(dash) = class.rfind('-') else {
-            return false;
-        };
-        let head = &class[..=dash];
-        if head.bytes().all(is_class_name_byte) {
-            let reversed: String = head.bytes().rev().map(char::from).collect();
-            return self.dynamic_prefixes_reversed.contains_prefix(&reversed);
-        }
-        INTERP_MARKERS
-            .iter()
-            .any(|marker| self.dynamic_corpus.contains(&format!("{head}{marker}")))
-    }
-
-    fn dynamic_literal_referenced(&self, class: &str) -> bool {
-        is_plain_dynamic_class_value(class) && self.dynamic_literals.contains(class)
-    }
-}
-
-/// Text that follows a class prefix when the rest of the class is computed:
-/// JavaScript template literals and concatenation, plus the `{{` echo of
-/// template languages (`grid--{{ columns }}` in Liquid, Nunjucks, Blade).
-const INTERP_MARKERS: [&str; 7] = ["${", "' +", "'+", "\" +", "\"+", "` +", "{{"];
-
-fn css_module_property_alias(class: &str) -> Option<String> {
-    if !class.contains('-') {
-        return None;
-    }
-    let mut alias = String::with_capacity(class.len());
-    let mut uppercase_next = false;
-    for c in class.chars() {
-        if c == '-' {
-            uppercase_next = true;
-            continue;
-        }
-        if uppercase_next {
-            alias.extend(c.to_uppercase());
-            uppercase_next = false;
-        } else {
-            alias.push(c);
-        }
-    }
-    (alias != class && is_valid_js_property_ident(&alias)).then_some(alias)
-}
-
-fn is_valid_js_property_ident(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first == '_' || first == '$' || first.is_ascii_alphabetic())
-        && chars.all(|c| c == '_' || c == '$' || c.is_ascii_alphanumeric())
-}
-
-fn is_plain_dynamic_class_value(class: &str) -> bool {
-    class.len() >= MIN_UNREF_CLASS_LEN
-        && class
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-fn class_name_occurrences<'a>(source: &'a str, class: &'a str) -> impl Iterator<Item = usize> + 'a {
-    source.match_indices(class).filter_map(move |(offset, _)| {
-        let before = source.as_bytes().get(offset.wrapping_sub(1)).copied();
-        let after = source.as_bytes().get(offset + class.len()).copied();
-        if before.is_some_and(is_class_name_byte) || after.is_some_and(is_class_name_byte) {
-            None
-        } else {
-            Some(offset)
-        }
-    })
-}
-
-fn is_class_name_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
-}
-
-fn collect_class_name_tokens(source: &str) -> rustc_hash::FxHashSet<String> {
-    let bytes = source.as_bytes();
-    let mut out = rustc_hash::FxHashSet::default();
-    let mut start = 0usize;
-    while start < bytes.len() {
-        if !is_class_name_byte(bytes[start]) {
-            start += 1;
-            continue;
-        }
-        let mut end = start + 1;
-        while bytes.get(end).is_some_and(|byte| is_class_name_byte(*byte)) {
-            end += 1;
-        }
-        out.insert(source[start..end].to_owned());
-        start = end;
-    }
-    out
-}
-
-fn collect_css_module_properties(
-    source: &str,
-    dot_properties: &mut Vec<String>,
-    bracket_properties: &mut rustc_hash::FxHashSet<String>,
-) {
-    let bytes = source.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'.'
-            && bytes
-                .get(i + 1)
-                .is_some_and(|byte| is_js_identifier_start(*byte))
-        {
-            let start = i + 1;
-            let mut end = start + 1;
-            while bytes
-                .get(end)
-                .is_some_and(|byte| is_js_identifier_continue(*byte))
-            {
-                end += 1;
-            }
-            dot_properties.push(source[start..end].to_owned());
-            i = end;
-            continue;
-        }
-        if bytes[i] == b'[' && matches!(bytes.get(i + 1), Some(b'\'' | b'"')) {
-            let quote = bytes[i + 1];
-            let start = i + 2;
-            let mut end = start;
-            while bytes.get(end).is_some_and(|byte| *byte != quote) {
-                end += 1;
-            }
-            if bytes.get(end) == Some(&quote)
-                && bytes.get(end + 1) == Some(&b']')
-                && source
-                    .get(start..end)
-                    .is_some_and(is_valid_js_property_ident)
-            {
-                bracket_properties.insert(source[start..end].to_owned());
-            }
-        }
-        i += 1;
-    }
-}
-
-fn collect_dynamic_prefixes(source: &str) -> Vec<String> {
-    let bytes = source.as_bytes();
-    let mut out = Vec::new();
-    for marker in INTERP_MARKERS {
-        for (end, _) in source.match_indices(marker) {
-            let mut start = end;
-            while start > 0 && is_class_name_byte(bytes[start - 1]) {
-                start -= 1;
-            }
-            if start < end {
-                out.push(source[start..end].bytes().rev().map(char::from).collect());
-            }
-        }
-    }
-    out
-}
-
-fn collect_dynamic_literals(
-    source: &str,
-    interpolants: &rustc_hash::FxHashSet<String>,
-) -> rustc_hash::FxHashSet<String> {
-    if interpolants.is_empty() {
-        return rustc_hash::FxHashSet::default();
-    }
-    let bytes = source.as_bytes();
-    let mut out = rustc_hash::FxHashSet::default();
-    for (quote_offset, quote) in bytes.iter().copied().enumerate() {
-        if !matches!(quote, b'\'' | b'"' | b'`') {
-            continue;
-        }
-        let offset = quote_offset + 1;
-        let mut end = offset;
-        while bytes.get(end).is_some_and(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_')
-        }) {
-            end += 1;
-        }
-        let Some(class) = source.get(offset..end) else {
-            continue;
-        };
-        if !is_plain_dynamic_class_value(class)
-            || !matches!(
-                bytes.get(end),
-                Some(b'\'' | b'"' | b'`' | b',' | b';' | b')' | b']' | b'}')
-            )
-        {
-            continue;
-        }
-        let window_start = offset.saturating_sub(120);
-        let window_end = source.len().min(end + 120);
-        let Some(window) = source.get(window_start..window_end) else {
-            continue;
-        };
-        if interpolants
-            .iter()
-            .any(|name| contains_ignore_ascii_case(window, name))
-        {
-            out.insert(class.to_owned());
-        }
-    }
-    out
-}
-
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-}
-
-fn collect_dynamic_class_interpolants(source: &str, out: &mut rustc_hash::FxHashSet<String>) {
-    let bytes = source.as_bytes();
-    let mut i = 0usize;
-    while let Some(rel) = source.get(i..).and_then(|tail| tail.find("${")) {
-        let start = i + rel + 2;
-        let mut name_start = start;
-        while bytes
-            .get(name_start)
-            .is_some_and(|b| b.is_ascii_whitespace())
-        {
-            name_start += 1;
-        }
-        let Some(first) = bytes.get(name_start).copied() else {
-            break;
-        };
-        if !is_js_identifier_start(first) {
-            i = start;
-            continue;
-        }
-        let mut name_end = name_start + 1;
-        while bytes
-            .get(name_end)
-            .is_some_and(|b| is_js_identifier_continue(*b))
-        {
-            name_end += 1;
-        }
-        let mut cursor = name_end;
-        while bytes.get(cursor).is_some_and(|b| b.is_ascii_whitespace()) {
-            cursor += 1;
-        }
-        if bytes.get(cursor) == Some(&b'}') {
-            out.insert(source[name_start..name_end].to_owned());
-        }
-        i = cursor.saturating_add(1);
-    }
-}
-
-fn is_js_identifier_start(byte: u8) -> bool {
-    byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$'
-}
-
-fn is_js_identifier_continue(byte: u8) -> bool {
-    is_js_identifier_start(byte) || byte.is_ascii_digit()
-}
-
-pub(super) fn css_reference_surface(
-    files: &[fallow_types::discover::DiscoveredFile],
-    config: &ResolvedConfig,
-    ignore_set: &globset::GlobSet,
-) -> CssReferenceSurface {
-    let mut surface = CssReferenceSurfaceBuilder::default();
-    for file in files {
-        collect_css_reference_surface_file(&mut surface, file, config, ignore_set);
-    }
-    collect_markdown_reference_surface_files(&mut surface, config, ignore_set);
-    surface.finish()
-}
-
-fn collect_css_reference_surface_file(
-    surface: &mut CssReferenceSurfaceBuilder,
-    file: &fallow_types::discover::DiscoveredFile,
-    config: &ResolvedConfig,
-    ignore_set: &globset::GlobSet,
-) {
-    let path = &file.path;
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    if !matches!(extension, Some("js" | "ts" | "mjs" | "cjs"))
-        && !extension.is_some_and(is_markup_source_extension)
-    {
-        return;
-    }
-    let relative = path.strip_prefix(&config.root).unwrap_or(path);
-    if ignore_set.is_match(relative) {
-        return;
-    }
-    let Ok(source) = std::fs::read_to_string(path) else {
-        return;
-    };
-    surface.source_corpus.push_str(&source);
-    surface.source_corpus.push('\n');
-    let is_markup_surface = extension.is_some_and(is_markup_source_extension)
-        || (matches!(extension, Some("js" | "mjs" | "cjs")) && has_jsx_class_attribute(&source));
-    collect_dom_class_reference_surface(surface, &source);
-    if extension.is_some_and(is_script_source_extension) {
-        collect_code_literal_reference_surface(surface, &source);
-    }
-    if !is_markup_surface {
-        return;
-    }
-    let scan = fallow_extract::css_classes::scan_markup_class_tokens(&source);
-    for token in scan.static_tokens {
-        surface.static_tokens.insert(token.value);
-    }
-    collect_quoted_class_tokens(&source, &mut surface.static_tokens, true);
-    if extension == Some("vue") {
-        surface
-            .static_tokens
-            .extend(fallow_extract::sfc_css::vue_transition_classes(&source));
-    }
-    if scan.has_dynamic {
-        collect_dynamic_class_interpolants(&source, &mut surface.dynamic_interpolants);
-        surface.dynamic_corpus.push_str(&source);
-        surface.dynamic_corpus.push('\n');
-    }
-}
-
-/// True when a `.js` file holds JSX: a `className` attribute after whitespace
-/// whose value is a quoted string or an expression container. Such a file is a
-/// markup surface, the same as a `.jsx` file. A DOM property assignment
-/// (`el.className = ...`) does not count.
-fn has_jsx_class_attribute(source: &str) -> bool {
-    let bytes = source.as_bytes();
-    source.match_indices("className=").any(|(start, attr)| {
-        start
-            .checked_sub(1)
-            .is_some_and(|before| bytes[before].is_ascii_whitespace())
-            && matches!(bytes.get(start + attr.len()), Some(b'{' | b'"' | b'\''))
-    })
-}
-
-/// Credit the classes that a source file applies through DOM class APIs
-/// (`className =`, `classList.*`, `setAttribute('class', ...)`, `class:`
-/// object properties). For a plain JS/TS file, only those values count, not
-/// every string in the file.
-fn collect_dom_class_reference_surface(surface: &mut CssReferenceSurfaceBuilder, source: &str) {
-    let scan = fallow_extract::dom_classes::scan_dom_class_values(source);
-    surface.static_tokens.extend(scan.static_tokens);
-    for value in scan.dynamic_values {
-        collect_dynamic_class_interpolants(&value, &mut surface.dynamic_interpolants);
-        surface.dynamic_corpus.push_str(&value);
-        surface.dynamic_corpus.push('\n');
-    }
-}
-
-/// Credit the class names that code holds in string literals (a constant, a
-/// pushed literal) and the class prefixes of template literal heads.
-fn collect_code_literal_reference_surface(surface: &mut CssReferenceSurfaceBuilder, source: &str) {
-    let scan = scan_code_literal_classes(source);
-    surface.static_tokens.extend(scan.tokens);
-    for prefix in scan.prefixes {
-        surface.dynamic_corpus.push_str(&prefix);
-        surface.dynamic_corpus.push_str("${\n");
-    }
-}
-
-/// Source extensions whose files hold script code, where string literals
-/// follow JavaScript syntax. Markdown and HTML hold prose quotes instead.
-fn is_script_source_extension(extension: &str) -> bool {
-    matches!(
-        extension,
-        "js" | "ts" | "mjs" | "cjs" | "jsx" | "tsx" | "vue" | "svelte" | "astro"
-    )
-}
-
-/// Walks the project for Markdown and template files. The walk uses the
-/// ignore-file rules of source discovery (`.gitignore`, `.ignore`, the global
-/// gitignore), skips `ignorePatterns`, `health.ignore` and the build and
-/// dependency directories, reads only regular files, and skips a file over
-/// the `--max-file-size` limit.
-#[expect(
-    clippy::filetype_is_file,
-    reason = "only regular files are read: a FIFO or a device file can block the read"
-)]
-fn collect_markdown_reference_surface_files(
-    surface: &mut CssReferenceSurfaceBuilder,
-    config: &ResolvedConfig,
-    ignore_set: &globset::GlobSet,
-) {
-    let root = config.root.clone();
-    let builder = fallow_config::source_walk_builder(&config.root, move |entry| {
-        let relative = entry
-            .path()
-            .strip_prefix(&root)
-            .unwrap_or_else(|_| entry.path());
-        !is_skipped_markdown_reference_path(relative)
-    });
-    for entry in builder.build().flatten() {
-        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        let relative = path.strip_prefix(&config.root).unwrap_or(path);
-        if ignore_set.is_match(relative) || config.ignore_patterns.is_match(relative) {
-            continue;
-        }
-        if let Some(limit) = config.max_file_size_bytes
-            && entry
-                .metadata()
-                .is_ok_and(|metadata| metadata.len() > limit)
-        {
-            continue;
-        }
-        let extension = path.extension().and_then(|ext| ext.to_str());
-        if matches!(extension, Some("md" | "mdx")) {
-            collect_markdown_reference_surface_file(surface, path);
-        } else {
-            collect_template_reference_surface_file(surface, path, config);
-        }
-    }
-}
-
-fn collect_markdown_reference_surface_file(
-    surface: &mut CssReferenceSurfaceBuilder,
-    path: &std::path::Path,
-) {
-    let Ok(source) = std::fs::read_to_string(path) else {
-        return;
-    };
-    surface.source_corpus.push_str(&source);
-    surface.source_corpus.push('\n');
-    let scan = fallow_extract::css_classes::scan_markup_class_tokens(&source);
-    for token in scan.static_tokens {
-        surface.static_tokens.insert(token.value);
-    }
-    collect_quoted_class_tokens(&source, &mut surface.static_tokens, true);
-    if scan.has_dynamic {
-        collect_dynamic_class_interpolants(&source, &mut surface.dynamic_interpolants);
-        surface.dynamic_corpus.push_str(&source);
-        surface.dynamic_corpus.push('\n');
-    }
-}
-
-/// A server-side template file (Liquid, Nunjucks, Blade, and the extensions in
-/// `markupExtensions`) applies classes through syntax that no scanner here
-/// models (`{% if %}`, `@class([...])`, `class="{{ x }}"`). Its whole text
-/// therefore joins the dynamic corpus, so any class-like word in it counts as
-/// referenced (issue #3917).
-fn collect_template_reference_surface_file(
-    surface: &mut CssReferenceSurfaceBuilder,
-    path: &std::path::Path,
-    config: &ResolvedConfig,
-) {
-    let Some(extension) = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| fallow_config::template_markup_extension(name, &config.markup_extensions))
-    else {
-        return;
-    };
-    let Ok(source) = std::fs::read_to_string(path) else {
-        return;
-    };
-    surface.template_extensions.insert(extension.to_owned());
-    surface.dynamic_corpus.push_str(&source);
-    surface.dynamic_corpus.push('\n');
-}
-
-fn is_skipped_markdown_reference_path(relative: &std::path::Path) -> bool {
-    relative.components().any(|component| {
-        let std::path::Component::Normal(name) = component else {
-            return false;
-        };
-        matches!(
-            name.to_str(),
-            Some(
-                "node_modules"
-                    | ".git"
-                    | ".next"
-                    | ".nuxt"
-                    | ".svelte-kit"
-                    | "dist"
-                    | "build"
-                    | "target"
-                    | "vendor"
-                    | "coverage"
-                    | ".turbo"
-                    | ".cache"
-                    | ".output"
-                    | "out"
-                    | ".venv"
-                    | "storage"
-            )
-        )
-    })
-}
-
-pub(super) fn is_markup_source_extension(extension: &str) -> bool {
-    matches!(
-        extension,
-        "jsx" | "tsx" | "html" | "astro" | "vue" | "svelte" | "md" | "mdx"
-    )
 }
 
 fn push_unreferenced_css_class_candidates(
@@ -1375,153 +722,53 @@ mod tests {
         assert!(global_classes(".local { color: red; }").is_empty());
     }
 
-    fn reference_surface(sources: &[(&str, &str)]) -> CssReferenceSurface {
+    #[test]
+    fn font_family_scan_does_not_exit_early_when_one_family_repeats_across_files() {
         let dir = tempfile::tempdir().unwrap();
-        let files: Vec<DiscoveredFile> = sources
-            .iter()
-            .enumerate()
-            .map(|(index, (relative, source))| {
-                let path = dir.path().join(relative);
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).unwrap();
-                }
-                std::fs::write(&path, source).unwrap();
-                DiscoveredFile {
-                    id: FileId(u32::try_from(index).unwrap()),
-                    path,
-                    size_bytes: u64::try_from(source.len()).unwrap(),
-                }
-            })
-            .collect();
+        let mut files = Vec::new();
+        for idx in 0..32u32 {
+            let path = dir.path().join(format!("src/f{idx}.ts"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let body = if idx == 31 {
+                "export const font = 'RareDisplayFont';"
+            } else {
+                "export const font = 'CommonBodyFont';"
+            };
+            std::fs::write(&path, body).unwrap();
+            files.push(DiscoveredFile {
+                id: FileId(idx),
+                path,
+                size_bytes: u64::try_from(body.len()).unwrap(),
+            });
+        }
         let config = FallowConfig::default().resolve(
             dir.path().to_path_buf(),
             OutputFormat::Human,
-            1,
+            4,
             true,
             true,
             None,
         );
-        css_reference_surface(&files, &config, &globset::GlobSet::empty())
-    }
+        let candidates = vec![
+            fallow_output::UnusedFontFace {
+                family: "CommonBodyFont".to_owned(),
+                path: "src/fonts.css".to_owned(),
+                actions: Vec::new(),
+            },
+            fallow_output::UnusedFontFace {
+                family: "RareDisplayFont".to_owned(),
+                path: "src/fonts.css".to_owned(),
+                actions: Vec::new(),
+            },
+        ];
 
-    #[test]
-    fn dynamic_reference_index_preserves_tokens_prefixes_and_boundaries() {
-        let surface = reference_surface(&[
-            ("src/state.ts", "export const state = 'selected';"),
-            (
-                "src/Card.tsx",
-                r"
-                    const className = ready ? 'reactive' : fallback;
-                    const tone = 'danger';
-                    export const Card = () => (
-                        <div className={`${className} notice-${tone}`} />
-                    );
-                ",
-            ),
-        ]);
-
-        assert!(surface.references("reactive"));
-        assert!(surface.references("notice-danger"));
-        assert!(surface.references("selected"));
-        assert!(!surface.references("active"));
-        assert!(!surface.references("other-danger"));
-        assert!(!surface.references("selecting"));
-    }
-
-    #[test]
-    fn template_files_are_dynamic_references_with_echo_prefixes() {
-        let surface = reference_surface(&[
-            (
-                "sections/banner.liquid",
-                "<div class=\"banner__content--{{ position }}\">{% render 'card-icon' %}</div>",
-            ),
-            (
-                "resources/views/card.blade.php",
-                "<div @class(['card-wrapper', 'card-wrapper--open' => $open])></div>",
-            ),
-            (
-                "vendor/theme/menu.liquid",
-                "<div class=\"vendor-menu\"></div>",
-            ),
-            ("notes/ignored.tpl", "<div class=\"custom-tpl\"></div>"),
-            (".ignore", "drafts/\n"),
-            ("drafts/menu.liquid", "<div class=\"draft-menu\"></div>"),
-        ]);
-
-        assert!(surface.references("banner__content--top"));
-        assert!(surface.references("card-icon"));
-        assert!(surface.references("card-wrapper"));
-        assert!(surface.references("card-wrapper--open"));
-        assert!(!surface.references("vendor-menu"));
-        assert!(!surface.references("custom-tpl"));
-        assert!(!surface.references("draft-menu"));
-        assert!(!surface.references("banner__media"));
-        assert_eq!(surface.template_extensions(), ["blade.php", "liquid"]);
-    }
-
-    #[test]
-    fn css_module_property_index_preserves_conservative_prefix_matching() {
-        let surface = reference_surface(&[(
-            "src/styles.ts",
-            r"
-                export const primary = styles.buttonPrimaryExtra;
-                export const navigation = styles['navigationItem'];
-            ",
-        )]);
-
-        assert!(surface.references("button-primary"));
-        assert!(surface.references("navigation-item"));
-        assert!(!surface.references("button-secondary"));
-        assert!(!surface.references("navigation-link"));
-    }
-
-    #[test]
-    fn plain_ts_dom_class_apis_credit_only_their_values() {
-        let surface = reference_surface(&[(
-            "src/dom.ts",
-            r"
-                export const helper = 'panel-helper';
-                export const build = (el: HTMLElement, kind: string) => {
-                    el.className = 'panel-assigned';
-                    el.classList.toggle(`panel-kind-${kind}`, true);
-                    return { class: 'panel-object' };
-                };
-            ",
-        )]);
-
-        assert!(surface.references("panel-assigned"));
-        assert!(surface.references("panel-object"));
-        assert!(surface.references("panel-kind-wide"));
-        assert!(!surface.references("panel-helper"));
-    }
-
-    #[test]
-    fn js_file_with_jsx_is_a_markup_surface() {
-        let surface = reference_surface(&[(
-            "src/CodeBlock.js",
-            r"
-                const extra = 'code-block-extra';
-                export const CodeBlock = () => <code className={styles.codeBlockLines} />;
-            ",
-        )]);
-
-        assert!(surface.references("codeBlockLines"));
-        assert!(surface.references("code-block-extra"));
-    }
-
-    #[test]
-    fn markup_file_credits_dom_class_api_values() {
-        // The quoted-token scan splits `gallery__item` at `_`. The DOM class
-        // API value keeps the whole class.
-        let surface = reference_surface(&[(
-            "src/Gallery.tsx",
-            r#"
-                const attrs = { className: 'gallery__item' };
-                export const Gallery = () => <figure className="gallery-frame" />;
-            "#,
-        )]);
-
-        assert!(surface.references("gallery__item"));
-        assert!(surface.references("gallery-frame"));
+        let found = font_families_referenced_in_source(
+            &candidates,
+            &files,
+            &config,
+            &globset::GlobSet::empty(),
+        );
+        assert!(found.contains("CommonBodyFont"));
+        assert!(found.contains("RareDisplayFont"));
     }
 }

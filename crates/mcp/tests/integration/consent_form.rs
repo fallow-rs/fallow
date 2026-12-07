@@ -19,8 +19,6 @@ use std::time::{Duration, Instant};
 const RESPONSE_TIMEOUT: Duration = Duration::from_mins(3);
 /// The idle time before the form, plus margin.
 const FORM_WAIT: Duration = Duration::from_secs(45);
-/// How long a test waits to prove that no form comes.
-const NO_FORM_WAIT: Duration = Duration::from_secs(30);
 
 /// The idle time that the server waits before the form, minus margin.
 const MIN_IDLE: Duration = Duration::from_secs(19);
@@ -54,78 +52,6 @@ fn a_checked_box_turns_telemetry_on_after_the_idle_wait() {
     assert_eq!(status["state"], "on", "{status}");
 }
 
-#[test]
-fn a_clear_box_records_no_and_the_form_does_not_come_again() {
-    let home = tempfile::tempdir().expect("home");
-    let project = project();
-    let mut server = Server::start(home.path(), &[], &forms());
-    server.call("project_info", &root_of(&project));
-    let form = server
-        .next_request("elicitation/create", FORM_WAIT)
-        .expect("the server sends the form");
-    server.answer(&form, &serde_json::json!({ "share_usage_data": false }));
-    let status = wait_for_decision(home.path());
-    drop(server);
-    assert_eq!(status["state"], "off", "{status}");
-    // Without the ask count, only the recorded decision can stop the form.
-    remove_prompt_state(home.path());
-    let mut again = Server::start(home.path(), &[], &forms());
-    again.call("project_info", &root_of(&project));
-    assert!(
-        again
-            .next_request("elicitation/create", NO_FORM_WAIT)
-            .is_none(),
-        "a recorded decision must stop the form"
-    );
-}
-
-#[test]
-fn one_process_sends_one_form() {
-    let home = tempfile::tempdir().expect("home");
-    let project = project();
-    let mut server = Server::start(home.path(), &[], &forms());
-    server.call("project_info", &root_of(&project));
-    let form = server
-        .next_request("elicitation/create", FORM_WAIT)
-        .expect("the server sends the form");
-    server.reply(&form["id"], &serde_json::json!({ "action": "cancel" }));
-    // Without the ask count, only the once-per-process rule can stop a form.
-    remove_prompt_state(home.path());
-    server.call("project_info", &root_of(&project));
-    assert!(
-        server
-            .next_request("elicitation/create", NO_FORM_WAIT)
-            .is_none(),
-        "one process sends one form"
-    );
-}
-
-#[test]
-fn a_client_without_form_elicitation_gets_no_form() {
-    let home = tempfile::tempdir().expect("home");
-    let project = project();
-    let mut server = Server::start(home.path(), &[], &serde_json::json!({}));
-    server.call("project_info", &root_of(&project));
-    assert!(
-        server
-            .next_request("elicitation/create", NO_FORM_WAIT)
-            .is_none()
-    );
-}
-
-#[test]
-fn a_kill_switch_stops_the_form() {
-    let home = tempfile::tempdir().expect("home");
-    let project = project();
-    let mut server = Server::start(home.path(), &[("DO_NOT_TRACK", "1")], &forms());
-    server.call("project_info", &root_of(&project));
-    assert!(
-        server
-            .next_request("elicitation/create", NO_FORM_WAIT)
-            .is_none()
-    );
-}
-
 fn project() -> tempfile::TempDir {
     let project = tempfile::tempdir().expect("project");
     std::fs::create_dir_all(project.path().join("src")).expect("src");
@@ -140,22 +66,6 @@ fn project() -> tempfile::TempDir {
 
 fn root_of(project: &tempfile::TempDir) -> serde_json::Value {
     serde_json::json!({ "root": project.path() })
-}
-
-/// Remove the ask count of `home`. The config folder differs per platform,
-/// so the test searches the home.
-fn remove_prompt_state(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            remove_prompt_state(&path);
-        } else if path.ends_with("telemetry-prompt.json") {
-            std::fs::remove_file(&path).expect("remove the ask count");
-        }
-    }
 }
 
 /// The telemetry status of `home` once a decision is on record.

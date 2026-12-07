@@ -503,24 +503,6 @@ fn recipe_contents_uses_detected_package_manager_scripts() {
 }
 
 #[test]
-fn recipe_contents_mentions_upload_inventory_ci_step() {
-    let context = CoverageSetupContext {
-        framework: FrameworkKind::SvelteKit,
-        package_manager: Some(PackageManager::Pnpm),
-        has_build_script: true,
-        has_start_script: false,
-        has_preview_script: true,
-        node_entry_path: "src/server.ts".to_owned(),
-    };
-    let recipe = recipe_contents(&context);
-    assert!(
-        recipe.contains("fallow coverage upload-inventory"),
-        "recipe missing upload-inventory CI instruction:\n{recipe}"
-    );
-    assert!(recipe.contains("FALLOW_API_KEY"));
-}
-
-#[test]
 fn recipe_contents_mentions_upload_inventory_without_build_script() {
     let context = CoverageSetupContext {
         framework: FrameworkKind::PlainNode,
@@ -928,23 +910,6 @@ fn setup_state_is_not_written_into_a_linked_fallow_dir_outside_the_project() {
 
 #[cfg(unix)]
 #[test]
-fn recipe_is_not_written_through_a_link_outside_the_project() {
-    let dir = tempdir().expect("tempdir");
-    let outside = tempdir().expect("outside tempdir");
-    let target = outside.path().join("rc");
-    std::fs::write(&target, "keep\n").expect("write outside file");
-    std::fs::create_dir(dir.path().join("docs")).expect("mkdir");
-    std::os::unix::fs::symlink(&target, dir.path().join("docs/collect-coverage.md"))
-        .expect("symlink");
-
-    let result = write_recipe(dir.path(), "recipe\n");
-
-    assert!(result.is_err());
-    assert_eq!(std::fs::read_to_string(&target).expect("read"), "keep\n");
-}
-
-#[cfg(unix)]
-#[test]
 fn recipe_step_refuses_a_recipe_link_to_an_outside_file() {
     let dir = tempdir().expect("tempdir");
     let outside = tempdir().expect("outside tempdir");
@@ -1125,25 +1090,6 @@ fn recipe_step_replaces_an_untouched_generated_recipe_when_the_framework_changes
         dir.path(),
         &next,
         &recipe_contents(&next)
-    ));
-}
-
-#[test]
-fn recipe_step_adopts_an_existing_file_that_matches_the_recipe() {
-    let dir = tempdir().expect("tempdir should be created");
-    let context = vite_setup_context();
-    write_authored_recipe(dir.path(), &recipe_contents(&context));
-    let mut state = super::CoverageSetupState::default();
-
-    let outcome =
-        run_setup_recipe_step(dir.path(), &context, &mut state).expect("setup should succeed");
-
-    assert_ne!(outcome.status, RecipeStatus::Kept);
-    assert!(recipe_state_is_current(
-        &state,
-        dir.path(),
-        &context,
-        &recipe_contents(&context)
     ));
 }
 

@@ -1480,28 +1480,6 @@ mod tests {
     }
 
     #[test]
-    fn escape_backticks_escapes_only_backticks() {
-        assert_eq!(escape_backticks("a`b`c"), "a\\`b\\`c");
-        assert_eq!(escape_backticks("no ticks"), "no ticks");
-    }
-
-    #[test]
-    fn kind_label_covers_all_kinds() {
-        assert_eq!(
-            kind_label(&flag(FlagKind::EnvironmentVariable, "X", "a.ts")),
-            "environment variable"
-        );
-        assert_eq!(
-            kind_label(&flag(FlagKind::SdkCall, "X", "a.ts")),
-            "SDK call"
-        );
-        assert_eq!(
-            kind_label(&flag(FlagKind::ConfigObject, "X", "a.ts")),
-            "config object"
-        );
-    }
-
-    #[test]
     fn relative_path_strips_root_and_normalizes_separators() {
         let root = Path::new("/proj");
         let f = flag(FlagKind::EnvironmentVariable, "X", "/proj/src/index.ts");

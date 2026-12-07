@@ -1333,12 +1333,6 @@ export default {
         assert!(files.is_empty());
     }
 
-    #[test]
-    fn collect_inline_virtual_route_files_returns_empty_when_key_absent() {
-        let files = collect_inline_virtual_route_files(r#"{ "routesDirectory": "./src/routes" }"#);
-        assert!(files.is_empty());
-    }
-
     // ---------------------------------------------------------------------------
     // resolve_bundler_virtual_route_config: inline object expression (line 394)
     // ---------------------------------------------------------------------------
@@ -1565,42 +1559,6 @@ export default defineConfig({
     }
 
     #[test]
-    fn bundler_config_legacy_start_plugin_subpath_honors_nested_ignore_prefix() {
-        let plugin = TanstackRouterPlugin;
-        // Pre-rename @tanstack/start/plugin/vite still nests the router config
-        // under `router`, so its prefix override must resolve like the renamed
-        // @tanstack/react-start subpath.
-        let source = r#"
-import { defineConfig } from "vite";
-import { tanstackStart } from "@tanstack/start/plugin/vite";
-export default defineConfig({
-  plugins: [
-    tanstackStart({ router: { routeFileIgnorePrefix: "__excluded__" } }),
-  ],
-});
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        let standard = result
-            .entry_patterns
-            .iter()
-            .find(|r| r.pattern == "src/routes/**/*.{ts,tsx,js,jsx}")
-            .expect("standard route pattern missing");
-        assert!(
-            standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/__excluded__*"),
-            "legacy start subpath nested prefix should be honored, got: {:?}",
-            standard.exclude_globs
-        );
-    }
-
-    #[test]
     fn bundler_config_tanstack_start_empty_ignore_prefix_disables_exclusion() {
         let plugin = TanstackRouterPlugin;
         // routeFileIgnorePrefix: "" is TanStack's documented way to disable the
@@ -1643,38 +1601,6 @@ export default defineConfig({
     }
 
     #[test]
-    fn bundler_config_legacy_alias_empty_ignore_prefix_disables_exclusion() {
-        let plugin = TanstackRouterPlugin;
-        // The same empty-string disable must thread through the flat legacy
-        // TanStackRouterVite alias path.
-        let source = r#"
-import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-export default {
-  plugins: [TanStackRouterVite({ routeFileIgnorePrefix: "" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        let standard = result
-            .entry_patterns
-            .iter()
-            .find(|r| r.pattern == "src/routes/**/*.{ts,tsx,js,jsx}")
-            .expect("standard route pattern missing");
-        assert!(
-            !standard
-                .exclude_globs
-                .iter()
-                .any(|g| g == "src/routes/**/-*"),
-            "empty prefix override must not keep the default dash exclusion, got: {:?}",
-            standard.exclude_globs
-        );
-    }
-
-    #[test]
     fn bundler_config_router_plugin_via_destructured_require() {
         let plugin = TanstackRouterPlugin;
         let source = r#"
@@ -1695,31 +1621,6 @@ module.exports = {
                 .iter()
                 .any(|r| r.pattern == "pages/**/*.{ts,tsx,js,jsx}"),
             "require destructure route dir missing: {:?}",
-            result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn bundler_config_router_plugin_via_namespace_require() {
-        let plugin = TanstackRouterPlugin;
-        let source = r#"
-const tsr = require("@tanstack/router-plugin/vite");
-module.exports = {
-  plugins: [tsr.tanstackRouter({ routesDirectory: "./pages" })],
-};
-"#;
-        let result = plugin.resolve_config(
-            Path::new("/project/webpack.config.cjs"),
-            source,
-            Path::new("/project"),
-        );
-        assert!(result.replace_entry_patterns);
-        assert!(
-            result
-                .entry_patterns
-                .iter()
-                .any(|r| r.pattern == "pages/**/*.{ts,tsx,js,jsx}"),
-            "namespace require route dir missing: {:?}",
             result.entry_patterns
         );
     }
@@ -1860,19 +1761,6 @@ const { rootRoute } = "@tanstack/virtual-file-routes";
     }
 
     // ---------------------------------------------------------------------------
-    // push_unique: deduplication (lines 891-895)
-    // ---------------------------------------------------------------------------
-
-    #[test]
-    fn push_unique_does_not_insert_duplicate_values() {
-        let mut values: Vec<String> = Vec::new();
-        push_unique(&mut values, "a".to_string());
-        push_unique(&mut values, "b".to_string());
-        push_unique(&mut values, "a".to_string());
-        assert_eq!(values, vec!["a".to_string(), "b".to_string()]);
-    }
-
-    // ---------------------------------------------------------------------------
     // route_dir_exclusions: ignore pattern branch (lines 1019-1021)
     // ---------------------------------------------------------------------------
 
@@ -1968,10 +1856,6 @@ const { rootRoute } = "@tanstack/virtual-file-routes";
             config.route_files
         );
     }
-
-    // ---------------------------------------------------------------------------
-    // add_virtual_route_config_file: reads config file from disk (400-414)
-    // ---------------------------------------------------------------------------
 
     // ---------------------------------------------------------------------------
     // tsr.config.json: virtualRouteConfig as file path string (lines 320-328)

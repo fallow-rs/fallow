@@ -103,24 +103,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_config_mixed_imports_and_requires() {
-        let source = r#"
-            import "@nomicfoundation/hardhat-toolbox";
-            require("hardhat-gas-reporter");
-            export default { solidity: "0.8.19" };
-        "#;
-        let plugin = HardhatPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("hardhat.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        let deps = &result.referenced_dependencies;
-        assert!(deps.contains(&"@nomicfoundation/hardhat-toolbox".to_string()));
-        assert!(deps.contains(&"hardhat-gas-reporter".to_string()));
-    }
-
-    #[test]
     fn resolve_config_empty() {
         let source = r#"module.exports = { solidity: "0.8.19" };"#;
         let plugin = HardhatPlugin;

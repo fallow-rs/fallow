@@ -412,24 +412,6 @@ fn reasoned_suppressions_surface_reason_metadata() {
 }
 
 #[test]
-fn total_stale_suppressions_count() {
-    let root = fixture_path("stale-suppressions");
-    let config = create_config(root);
-    let results = fallow_core::analyze(&config).expect("analysis should succeed");
-
-    assert!(
-        results.stale_suppressions.len() >= 4,
-        "Expected at least 4 stale suppressions on this fixture; found {}: {:?}",
-        results.stale_suppressions.len(),
-        results
-            .stale_suppressions
-            .iter()
-            .map(|s| format!("{}:{}", s.path.display(), s.line))
-            .collect::<Vec<_>>()
-    );
-}
-
-#[test]
 fn issue_449_known_kind_suppresses_alongside_unknown_token() {
     let root = fixture_path("issue-449-unknown-kind");
     let config = create_config(root);

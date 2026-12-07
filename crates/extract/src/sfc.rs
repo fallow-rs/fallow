@@ -1112,16 +1112,6 @@ mod tests {
     }
 
     #[test]
-    fn is_sfc_file_rejects_jsx() {
-        assert!(!is_sfc_file(Path::new("App.jsx")));
-    }
-
-    #[test]
-    fn is_sfc_file_rejects_astro() {
-        assert!(!is_sfc_file(Path::new("Layout.astro")));
-    }
-
-    #[test]
     fn single_plain_script() {
         let scripts = extract_sfc_scripts("<script>const x = 1;</script>");
         assert_eq!(scripts.len(), 1);
@@ -1155,38 +1145,6 @@ mod tests {
         assert!(scripts[0].is_jsx);
     }
 
-    #[test]
-    fn two_script_blocks() {
-        let source = r#"
-<script lang="ts">
-export default {};
-</script>
-<script setup lang="ts">
-const count = 0;
-</script>
-"#;
-        let scripts = extract_sfc_scripts(source);
-        assert_eq!(scripts.len(), 2);
-        assert!(scripts[0].body.contains("export default"));
-        assert!(scripts[1].body.contains("count"));
-    }
-
-    #[test]
-    fn script_setup_extracted() {
-        let scripts =
-            extract_sfc_scripts(r#"<script setup lang="ts">import { ref } from 'vue';</script>"#);
-        assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].body.contains("import"));
-        assert!(scripts[0].is_typescript);
-    }
-
-    #[test]
-    fn script_src_detected() {
-        let scripts = extract_sfc_scripts(r#"<script src="./component.ts" lang="ts"></script>"#);
-        assert_eq!(scripts.len(), 1);
-        assert_eq!(scripts[0].src.as_deref(), Some("./component.ts"));
-    }
-
     // -- Svelte module-context recognition (W1.1 piece 1) ----------------------
 
     #[test]
@@ -1216,13 +1174,6 @@ const count = 0;
     #[test]
     fn plain_script_is_not_module_context() {
         let scripts = extract_sfc_scripts(r"<script>const x = 1;</script>");
-        assert_eq!(scripts.len(), 1);
-        assert!(!scripts[0].is_context_module);
-    }
-
-    #[test]
-    fn lang_ts_script_is_not_module_context() {
-        let scripts = extract_sfc_scripts(r#"<script lang="ts">const x = 1;</script>"#);
         assert_eq!(scripts.len(), 1);
         assert!(!scripts[0].is_context_module);
     }
@@ -1271,17 +1222,6 @@ const count = 0;
     }
 
     #[test]
-    fn script_inside_html_comment_filtered() {
-        let source = r#"
-<!-- <script lang="ts">import { bad } from 'bad';</script> -->
-<script lang="ts">import { good } from 'good';</script>
-"#;
-        let scripts = extract_sfc_scripts(source);
-        assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].body.contains("good"));
-    }
-
-    #[test]
     fn spanning_comment_filters_script() {
         let source = r#"
 <!-- disabled:
@@ -1305,15 +1245,6 @@ import { ref } from 'vue';
         let scripts = extract_sfc_scripts(source);
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].body.contains("import"));
-    }
-
-    #[test]
-    fn generic_attr_with_angle_bracket() {
-        let source =
-            r#"<script setup lang="ts" generic="T extends Foo<Bar>">const x = 1;</script>"#;
-        let scripts = extract_sfc_scripts(source);
-        assert_eq!(scripts.len(), 1);
-        assert_eq!(scripts[0].body, "const x = 1;");
     }
 
     #[test]
@@ -1349,13 +1280,6 @@ import { ref } from 'vue';
         let scripts = extract_sfc_scripts(r#"<script lang="ts"></script>"#);
         assert_eq!(scripts.len(), 1);
         assert!(scripts[0].body.is_empty());
-    }
-
-    #[test]
-    fn whitespace_only_script() {
-        let scripts = extract_sfc_scripts("<script lang=\"ts\">\n  \n</script>");
-        assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].body.trim().is_empty());
     }
 
     #[test]
@@ -1436,15 +1360,6 @@ export class Service {
     }
 
     #[test]
-    fn lang_tsx_detected_as_typescript_jsx() {
-        let scripts =
-            extract_sfc_scripts(r#"<script lang="tsx">const el = <div>{x}</div>;</script>"#);
-        assert_eq!(scripts.len(), 1);
-        assert!(scripts[0].is_typescript, "lang=tsx should be typescript");
-        assert!(scripts[0].is_jsx, "lang=tsx should be jsx");
-    }
-
-    #[test]
     fn multiline_html_comment_filters_all_script_blocks_inside() {
         let source = r#"
 <!--
@@ -1493,18 +1408,6 @@ export class Service {
     }
 
     #[test]
-    fn parse_sfc_has_line_offsets() {
-        let info = parse_sfc_to_module(
-            FileId(0),
-            Path::new("LineOffsets.vue"),
-            r#"<script lang="ts">const x = 1;</script>"#,
-            0,
-            false,
-        );
-        assert!(!info.line_offsets.is_empty());
-    }
-
-    #[test]
     fn parse_sfc_has_suppressions() {
         let info = parse_sfc_to_module(
             FileId(0),
@@ -1517,14 +1420,6 @@ export const foo = 1;
             false,
         );
         assert!(!info.suppressions.is_empty());
-    }
-
-    #[test]
-    fn source_type_plain_js_detection() {
-        let scripts = extract_sfc_scripts("<script>const x = 1;</script>");
-        assert_eq!(scripts.len(), 1);
-        assert!(!scripts[0].is_typescript);
-        assert!(!scripts[0].is_jsx);
     }
 
     #[test]

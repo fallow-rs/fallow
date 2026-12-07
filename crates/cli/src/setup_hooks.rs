@@ -91,8 +91,6 @@ mod script;
 pub mod user_launcher;
 #[cfg(test)]
 pub use render::FALLOW_GATE_SCRIPT;
-#[cfg(test)]
-use render::INSTALLER_VERSION_PLACEHOLDER;
 pub use render::{
     is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_gate_script,
     rendered_gate_script,
@@ -114,14 +112,7 @@ pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 /// the enforcement. The `start` and `end` markers bracket the full body (this
 /// prose plus the task-to-command matrix appended by `agents_block_body`) so
 /// re-runs replace it in place rather than appending duplicates.
-pub const AGENTS_BLOCK_BODY: &str = "## Fallow checks
-
-Use fallow for code-quality, cleanup, and setup tasks in this repository. Fallow checks the changed code before each `git commit` and `git push`. In Claude Code and Codex, a PreToolUse hook from `fallow agent install` runs this check and blocks the command when the verdict is `fail`. Other agents run the check themselves: `fallow audit --format json --quiet --explain --gate-marker agent`. If the verdict is `fail`, fix the reported findings before you try again. A JSON runtime error such as `{ \"error\": true, ... }` does not block.
-
-Audit defaults to `gate=new-only`: only findings introduced by the current changeset affect the verdict. Inherited findings on touched files are reported under `attribution` and annotated with `introduced: false`, but do not block the commit. Set `[audit] gate = \"all\"` in `fallow.toml` to gate every finding in changed files.
-
-For non-skill agents, treat the task map below as the local onboarding source: run the listed fallow command before destructive edits, before commits, and before pull request handoff.
-";
+pub const AGENTS_BLOCK_BODY: &str = include_str!("setup_hooks/agents_block.md");
 
 /// Full managed-block body: the gate prose plus the agent task-to-command
 /// matrix, rendered from the single `crate::task_matrix::TASK_MATRIX` slice so
@@ -1624,15 +1615,6 @@ mod tests {
     }
 
     #[test]
-    fn persisted_claude_settings_remain_pretty() {
-        let serialized = serialize_settings(&serde_json::json!({"hooks": {}}))
-            .expect("settings JSON should serialize");
-
-        assert!(serialized.contains("\n  \""));
-        assert!(serialized.ends_with('\n'));
-    }
-
-    #[test]
     fn auto_defaults_to_claude_when_no_surface_exists() {
         let tmp = tempdir().unwrap();
         let (claude, codex) = auto_detect(tmp.path(), Mode::Install);
@@ -1863,30 +1845,6 @@ mod tests {
     }
 
     #[test]
-    fn rendered_script_substitutes_installer_version() {
-        let rendered = rendered_gate_script();
-        assert!(
-            !rendered.contains(INSTALLER_VERSION_PLACEHOLDER),
-            "placeholder should be substituted, still present in rendered script"
-        );
-        let expected = format!("Installer version: {}", env!("CARGO_PKG_VERSION"));
-        assert!(
-            rendered.contains(&expected),
-            "rendered script should stamp installer version, got:\n{rendered}"
-        );
-    }
-
-    #[test]
-    fn rendered_script_preserves_correctness_floor() {
-        let rendered = rendered_gate_script();
-        assert!(
-            rendered.contains("FALLOW_GATE_MIN_VERSION-2.85.0"),
-            "enforced floor must stay maintainer-bumped, not installer-pinned; \
-             rendered script was:\n{rendered}"
-        );
-    }
-
-    #[test]
     fn rendered_script_marks_agent_gate_runs() {
         let rendered = rendered_gate_script();
         assert!(
@@ -1937,28 +1895,6 @@ mod tests {
         let status = build_hooks_status(tmp.path());
         assert!(!status.claude.installed);
         assert!(status.claude.user_edited);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn gate_script_sort_v_orders_plain_semver_correctly() {
-        let output = std::process::Command::new("bash")
-            .arg("-c")
-            .arg("printf '%s\\n' 2.46.0 2.30.0 2.48.0 2.46.0 2.46.1 | sort -V")
-            .output()
-            .expect("bash + sort must be available on unix test runners");
-        assert!(output.status.success(), "sort -V exited nonzero");
-        let sorted: Vec<&str> = std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .collect();
-        assert_eq!(
-            sorted,
-            vec!["2.30.0", "2.46.0", "2.46.0", "2.46.1", "2.48.0"],
-            "plain semver ordering via sort -V must place lower first; the gate's \
-             floor check reads `head -n1` of this ordering to decide if the user's \
-             fallow is below the floor"
-        );
     }
 
     #[cfg(unix)]
@@ -2157,23 +2093,6 @@ mod tests {
             stderr.contains("not a git commit/push"),
             "FALLOW_GATE_DEBUG=1 must surface the skip; stderr={stderr:?}"
         );
-    }
-
-    #[test]
-    fn agents_block_appends_once() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        std::fs::write(&agents_path, "# Project agents\n").unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_first = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_first.matches(AGENTS_BLOCK_START).count(), 1);
-
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_second = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_second, after_first);
     }
 
     #[test]

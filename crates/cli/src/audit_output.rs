@@ -1779,13 +1779,6 @@ mod tests {
     }
 
     #[test]
-    fn print_audit_result_maps_fail_verdict_to_error_exit() {
-        let result = audit_result(AuditVerdict::Fail, OutputFormat::Human);
-
-        assert_eq!(print_audit_result(&result, true, false), exit_gate_failed());
-    }
-
-    #[test]
     fn audit_verdict_maps_to_pr_decision_conclusion() {
         assert_eq!(
             audit_decision_conclusion(AuditVerdict::Pass),

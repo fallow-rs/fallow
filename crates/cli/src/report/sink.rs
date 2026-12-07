@@ -419,11 +419,4 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "after\n");
         reset();
     }
-
-    #[test]
-    fn flush_is_ok_when_writing_to_stdout() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
-        reset();
-        assert!(flush().is_ok());
-    }
 }

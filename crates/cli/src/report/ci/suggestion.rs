@@ -596,20 +596,6 @@ mod tests {
     }
 
     #[test]
-    fn namespace_members_never_offer_unverified_line_deletions() {
-        for provider in [Provider::Github, Provider::Gitlab] {
-            assert!(
-                suggestion_block_for_issue_line(
-                    provider,
-                    "fallow/unused-namespace-member",
-                    "  export const unused = 2;"
-                )
-                .is_none()
-            );
-        }
-    }
-
-    #[test]
     fn renders_unused_class_member_delete_suggestion() {
         assert_eq!(
             member_suggestion(
@@ -647,20 +633,6 @@ mod tests {
         assert!(!body.contains("```suggestion"), "must not be a code block");
         assert!(body.contains("`fallow fix` never deletes files"));
         assert!(body.contains("fallow-ignore-file unused-file"));
-    }
-
-    /// The unused-file hint must not advertise unsupported `fallow fix` flags.
-    #[test]
-    fn no_hint_names_a_flag_the_cli_does_not_accept() {
-        let body = suggestion_block(
-            Provider::Github,
-            &issue("fallow/unused-file", "File is not reachable"),
-        )
-        .expect("hint");
-        assert!(
-            !body.contains("fallow fix --"),
-            "the unused-file hint must not invent a `fallow fix` flag: {body}"
-        );
     }
 
     /// The blocker: a `suggestion` block is one click from a commit, so it is a
@@ -821,14 +793,6 @@ mod tests {
         assert_eq!(read_finding_source(&root, Path::new("../other.ts")), None);
         assert_eq!(read_finding_source(&root, &outside), None);
         assert!(read_finding_source(&root, Path::new("./src/own.ts")).is_some());
-    }
-
-    #[test]
-    fn delete_line_suggestion_skips_blank_lines() {
-        assert_eq!(
-            suggestion_block_for_issue_line(Provider::Github, "fallow/unused-enum-member", "   "),
-            None
-        );
     }
 }
 

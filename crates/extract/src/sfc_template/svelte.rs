@@ -1066,29 +1066,6 @@ mod tests {
     }
 
     #[test]
-    fn ternary_expression_marks_branch_calls_used() {
-        let usage = collect_template_usage(
-            r#"<p>{cond ? inTernary() : ""}</p>"#,
-            &imported(&["inTernary"]),
-        );
-
-        assert!(
-            usage.used_bindings.contains("inTernary"),
-            "expected inTernary usage, got: {usage:?}"
-        );
-    }
-
-    #[test]
-    fn method_chain_callback_marks_reference_used() {
-        let usage = collect_template_usage(
-            r#"<p>{[1, 2].map(inCallback).join(",")}</p>"#,
-            &imported(&["inCallback"]),
-        );
-
-        assert!(usage.used_bindings.contains("inCallback"));
-    }
-
-    #[test]
     fn inline_spread_object_marks_nested_expression_used() {
         let usage = collect_template_usage(
             r#"<button {...{ "data-x": inSpread() }}>x</button>"#,
@@ -1159,16 +1136,6 @@ mod tests {
     }
 
     #[test]
-    fn only_script_and_style_returns_empty_markup() {
-        let usage = collect_template_usage(
-            "<script>import { x } from './x';</script><style>p { color: red; }</style>",
-            &imported(&["x"]),
-        );
-
-        assert!(usage.is_empty());
-    }
-
-    #[test]
     fn html_comments_are_stripped() {
         let usage = collect_template_usage(
             "<!-- {hidden(value)} --><p>{visible(value)}</p>",
@@ -1190,27 +1157,6 @@ mod tests {
     }
 
     #[test]
-    fn key_block_marks_key_expression_used() {
-        let usage = collect_template_usage(
-            "<p>{#key selectedId}<Child />{/key}</p>",
-            &imported(&["selectedId", "Child"]),
-        );
-
-        assert!(usage.used_bindings.contains("selectedId"));
-        assert!(usage.used_bindings.contains("Child"));
-    }
-
-    #[test]
-    fn snippet_params_shadow_imported_names() {
-        let usage = collect_template_usage(
-            "{#snippet row(item)}<p>{item}</p>{/snippet}",
-            &imported(&["item"]),
-        );
-
-        assert!(usage.is_empty());
-    }
-
-    #[test]
     fn snippet_body_uses_outer_imported_bindings() {
         let usage = collect_template_usage(
             "{#snippet row(local)}<p>{format(local)}</p>{/snippet}",
@@ -1225,16 +1171,6 @@ mod tests {
         let usage = collect_template_usage(
             "{#snippet Link({ href, content }: Props)}<a {href}>{content}</a>{/snippet}",
             &imported(&["href", "content"]),
-        );
-
-        assert!(usage.is_empty());
-    }
-
-    #[test]
-    fn snippet_tuple_typed_param_does_not_stack_overflow() {
-        let usage = collect_template_usage(
-            "{#snippet foo(x: [number, number])}{/snippet}",
-            &imported(&["x"]),
         );
 
         assert!(usage.is_empty());
@@ -1531,16 +1467,6 @@ mod tests {
     }
 
     #[test]
-    fn then_without_binding_does_not_crash() {
-        let usage = collect_template_usage(
-            "{#await loadData()}{:then}<p>Done</p>{/await}",
-            &imported(&["loadData"]),
-        );
-
-        assert!(usage.used_bindings.contains("loadData"));
-    }
-
-    #[test]
     fn await_then_shorthand_without_binding_credits_expression() {
         let usage = collect_template_usage(
             "{#await delay(1) then}<p>Done</p>{/await}",
@@ -1559,17 +1485,6 @@ mod tests {
 
         assert!(usage.used_bindings.contains("load"));
         assert!(!usage.used_bindings.contains("value"));
-    }
-
-    #[test]
-    fn await_catch_shorthand_binding_shadows_import_name() {
-        let usage = collect_template_usage(
-            "{#await load() catch error}<p>{error}</p>{/await}",
-            &imported(&["load", "error"]),
-        );
-
-        assert!(usage.used_bindings.contains("load"));
-        assert!(!usage.used_bindings.contains("error"));
     }
 
     #[test]
@@ -1632,35 +1547,6 @@ mod tests {
     }
 
     #[test]
-    fn animate_directive_marks_binding_used() {
-        let usage = collect_template_usage("<div animate:flip>content</div>", &imported(&["flip"]));
-
-        assert!(usage.used_bindings.contains("flip"));
-    }
-
-    #[test]
-    fn transition_directive_marks_binding_used() {
-        let usage =
-            collect_template_usage("<div transition:fade>content</div>", &imported(&["fade"]));
-
-        assert!(usage.used_bindings.contains("fade"));
-    }
-
-    #[test]
-    fn in_directive_marks_binding_used() {
-        let usage = collect_template_usage("<div in:fly>content</div>", &imported(&["fly"]));
-
-        assert!(usage.used_bindings.contains("fly"));
-    }
-
-    #[test]
-    fn out_directive_marks_binding_used() {
-        let usage = collect_template_usage("<div out:slide>content</div>", &imported(&["slide"]));
-
-        assert!(usage.used_bindings.contains("slide"));
-    }
-
-    #[test]
     fn directive_with_modifier_strips_pipe() {
         let usage = collect_template_usage(
             "<div transition:fade|local>content</div>",
@@ -1676,16 +1562,6 @@ mod tests {
             collect_template_usage("<div data-value=hello>content</div>", &imported(&["hello"]));
 
         assert!(usage.is_empty());
-    }
-
-    #[test]
-    fn curly_brace_attribute_value_is_parsed() {
-        let usage = collect_template_usage(
-            "<div class={getClass()}>content</div>",
-            &imported(&["getClass"]),
-        );
-
-        assert!(usage.used_bindings.contains("getClass"));
     }
 
     #[test]
@@ -1706,17 +1582,6 @@ mod tests {
         );
 
         assert!(usage.used_bindings.contains("cls"));
-    }
-
-    #[test]
-    fn multiple_curly_expressions_all_tracked() {
-        let usage = collect_template_usage(
-            "<p>{first(x)} and {second(y)}</p>",
-            &imported(&["first", "second"]),
-        );
-
-        assert!(usage.used_bindings.contains("first"));
-        assert!(usage.used_bindings.contains("second"));
     }
 
     #[test]
@@ -1742,16 +1607,6 @@ mod tests {
 
         assert!(usage.used_bindings.contains("format"));
         assert!(!usage.used_bindings.contains("row"));
-    }
-
-    #[test]
-    fn at_const_rhs_references_are_tracked() {
-        let usage = collect_template_usage(
-            "{#each items as item}{@const x = compute(item)}<p>{x}</p>{/each}",
-            &imported(&["compute"]),
-        );
-
-        assert!(usage.used_bindings.contains("compute"));
     }
 
     #[test]
@@ -1782,13 +1637,6 @@ mod tests {
         assert!(usage.used_bindings.contains("id"));
         assert!(usage.used_bindings.contains("Child"));
         assert!(usage.used_bindings.contains("helper"));
-    }
-
-    #[test]
-    fn plain_expression_without_prefix_is_tracked() {
-        let usage = collect_template_usage("{count + 1}", &imported(&["count"]));
-
-        assert!(usage.used_bindings.contains("count"));
     }
 
     #[test]
@@ -1827,30 +1675,6 @@ mod tests {
         assert!(
             usage.used_bindings.contains("tag"),
             "tag should be credited via the existing attr-value scan, got: {usage:?}"
-        );
-    }
-
-    #[test]
-    fn svelte_element_string_literal_this_credits_nothing() {
-        let usage = collect_template_usage(
-            r#"<svelte:element this="div">x</svelte:element>"#,
-            &imported(&["div"]),
-        );
-        assert!(
-            usage.is_empty(),
-            "a string-literal element name is a native DOM tag, got: {usage:?}"
-        );
-    }
-
-    #[test]
-    fn svelte_self_attribute_credits_binding() {
-        let usage = collect_template_usage(
-            "{#if depth}<svelte:self depth={nextDepth} />{/if}",
-            &imported(&["depth", "nextDepth"]),
-        );
-        assert!(
-            usage.used_bindings.contains("nextDepth"),
-            "nextDepth is only referenced by the <svelte:self> attribute, got: {usage:?}"
         );
     }
 

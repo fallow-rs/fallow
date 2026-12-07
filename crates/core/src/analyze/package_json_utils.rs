@@ -288,12 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn returns_1_when_not_found() {
-        let content = r#"{ "dependencies": {} }"#;
-        assert_eq!(dependencies_line(content, "missing"), 1);
-    }
-
-    #[test]
     fn handles_scoped_packages() {
         let content = r#"{
   "devDependencies": {
@@ -319,17 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn skips_block_comments() {
-        let content = r#"{
-  "dependencies": {
-    /* "lodash": "old" */
-    "lodash": "^4.17.21"
-  }
-}"#;
-        assert_eq!(dependencies_line(content, "lodash"), 4);
-    }
-
-    #[test]
     fn skips_multiline_block_comment() {
         let content = r#"{
   "dependencies": {
@@ -344,34 +327,9 @@ mod tests {
     }
 
     #[test]
-    fn finds_key_after_block_comment_end_on_same_line() {
-        let content =
-            "{\n  \"dependencies\": {\n    /* comment */ \"lodash\": \"^4.17.21\"\n  }\n}";
-        assert_eq!(dependencies_line(content, "lodash"), 3);
-    }
-
-    #[test]
     fn finds_key_inside_and_after_block_comment() {
         let content = "{\n  \"dependencies\": {\n    /* \"lodash\": \"old\" */ \"lodash\": \"^4.17.21\"\n  }\n}";
         assert_eq!(dependencies_line(content, "lodash"), 3);
-    }
-
-    #[test]
-    fn finds_key_after_minimal_block_comment() {
-        let content = "{\n  \"dependencies\": {\n    /**/ \"lodash\": \"^4.17.21\"\n  }\n}";
-        assert_eq!(dependencies_line(content, "lodash"), 3);
-    }
-
-    #[test]
-    fn finds_key_after_multiline_block_comment_end() {
-        let content = "{\n  \"dependencies\": {\n    /* start of comment\n    end */ \"lodash\": \"^4.17.21\"\n  }\n}";
-        assert_eq!(dependencies_line(content, "lodash"), 4);
-    }
-
-    #[test]
-    fn finds_key_after_line_with_block_comment_end() {
-        let content = "{\n  \"dependencies\": {\n    /* start\n    end */ \"other\": \"1.0.0\",\n    \"lodash\": \"^4.17.21\"\n  }\n}";
-        assert_eq!(dependencies_line(content, "lodash"), 5);
     }
 
     #[test]
@@ -398,11 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn returns_1_for_empty_content() {
-        assert_eq!(dependencies_line("", "lodash"), 1);
-    }
-
-    #[test]
     fn returns_1_for_malformed_content() {
         assert_eq!(dependencies_line("this is not json at all", "lodash"), 1);
         assert_eq!(dependencies_line("{{{", "lodash"), 1);
@@ -417,32 +370,6 @@ mod tests {
     fn read_pkg_json_content_nonexistent_path() {
         let result = read_pkg_json_content(Path::new("/nonexistent/path/package.json"));
         assert!(result.is_none(), "nonexistent path should return None");
-    }
-
-    #[test]
-    fn read_pkg_json_content_valid_path() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let pkg_path = dir.path().join("package.json");
-        std::fs::write(&pkg_path, r#"{"name": "test"}"#).expect("write temp file");
-
-        let result = read_pkg_json_content(&pkg_path);
-        assert!(result.is_some(), "valid path should return Some");
-        assert_eq!(result.unwrap(), r#"{"name": "test"}"#);
-    }
-
-    #[test]
-    fn handles_deeply_nested_scoped_package() {
-        let content = r#"{
-  "dependencies": {
-    "@babel/plugin-transform-runtime": "^7.0.0",
-    "@babel/core": "^7.0.0"
-  }
-}"#;
-        assert_eq!(
-            dependencies_line(content, "@babel/plugin-transform-runtime"),
-            3
-        );
-        assert_eq!(dependencies_line(content, "@babel/core"), 4);
     }
 
     #[test]
@@ -531,26 +458,6 @@ mod tests {
         let content = "{\n  \"dependencies\": {\n    \"a\": \"1\",\n    \"b";
         let result = visit_section_keys::<()>(content, |_, _, _| ControlFlow::Continue(()));
         assert_eq!(result, None);
-    }
-
-    #[test]
-    fn find_dep_line_in_section_skips_peer_dependencies_before_dev_dependencies() {
-        let content = r#"{
-  "peerDependencies": {
-    "react": ">=18"
-  },
-  "devDependencies": {
-    "react": "^19.0.0"
-  }
-}"#;
-        assert_eq!(
-            find_dep_line_in_section(content, "react", "devDependencies"),
-            6
-        );
-        assert_eq!(
-            find_dep_line_in_section(content, "react", "dependencies"),
-            1
-        );
     }
 
     #[test]

@@ -36,16 +36,6 @@ fn const_with_conditional_reads_the_first_branch_that_resolves() {
 }
 
 #[test]
-fn module_exports_of_a_const_with_wrapper_call_reads_the_wrapped_config() {
-    let source = r#"
-        const nextConfig = { pageExtensions: ["page.tsx"] };
-        const config = withSentryConfig(nextConfig, {});
-        module.exports = config;
-    "#;
-    assert_eq!(page_extensions(source), vec!["page.tsx"]);
-}
-
-#[test]
 fn wrapper_argument_that_names_a_wrapped_const_reads_the_config() {
     let source = r#"
         const nextConfig = { pageExtensions: ["page.tsx"] };

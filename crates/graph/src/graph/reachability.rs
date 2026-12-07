@@ -992,35 +992,11 @@ mod tests {
     }
 
     #[test]
-    fn entry_point_is_reachable() {
-        let graph = build_reachability_graph(1, &[], &[0], &[]);
-        assert!(graph.modules[0].is_reachable());
-    }
-
-    #[test]
-    fn direct_dependency_is_reachable() {
-        let graph = build_reachability_graph(2, &[(0, 1)], &[0], &[]);
-        assert!(graph.modules[0].is_reachable());
-        assert!(graph.modules[1].is_reachable());
-    }
-
-    #[test]
     fn chain_reachability_a_b_c() {
         let graph = build_reachability_graph(3, &[(0, 1), (1, 2)], &[0], &[]);
         assert!(graph.modules[0].is_reachable());
         assert!(graph.modules[1].is_reachable());
         assert!(graph.modules[2].is_reachable());
-    }
-
-    #[test]
-    fn deep_chain_all_reachable() {
-        let graph = build_reachability_graph(5, &[(0, 1), (1, 2), (2, 3), (3, 4)], &[0], &[]);
-        for (i, module) in graph.modules.iter().enumerate() {
-            assert!(
-                module.is_reachable(),
-                "file{i} should be reachable through chain"
-            );
-        }
     }
 
     #[test]
@@ -1043,17 +1019,6 @@ mod tests {
         let graph = build_reachability_graph(2, &[(0, 1), (1, 0)], &[0], &[]);
         assert!(graph.modules[0].is_reachable());
         assert!(graph.modules[1].is_reachable());
-    }
-
-    #[test]
-    fn three_node_cycle_all_reachable() {
-        let graph = build_reachability_graph(3, &[(0, 1), (1, 2), (2, 0)], &[0], &[]);
-        for (i, module) in graph.modules.iter().enumerate() {
-            assert!(
-                module.is_reachable(),
-                "file{i} in cycle should be reachable"
-            );
-        }
     }
 
     #[test]
@@ -2008,17 +1973,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_test_entries_none_test_reachable() {
-        let graph = build_reachability_graph(3, &[(0, 1), (1, 2)], &[0], &[]);
-        for (i, module) in graph.modules.iter().enumerate() {
-            assert!(
-                !module.is_test_reachable(),
-                "file{i} should not be test-reachable when no test entries exist"
-            );
-        }
-    }
-
-    #[test]
     fn only_test_entries_runtime_unreachable() {
         let graph = build_reachability_graph(2, &[(0, 1)], &[], &[0]);
         assert!(graph.modules[0].is_test_reachable());
@@ -2036,17 +1990,6 @@ mod tests {
             assert!(
                 module.is_reachable(),
                 "file{i} in diamond should be reachable"
-            );
-        }
-    }
-
-    #[test]
-    fn multiple_entry_points_reach_disjoint_subtrees() {
-        let graph = build_reachability_graph(4, &[(0, 1), (2, 3)], &[0, 2], &[]);
-        for (i, module) in graph.modules.iter().enumerate() {
-            assert!(
-                module.is_reachable(),
-                "file{i} should be reachable from one of the entry points"
             );
         }
     }

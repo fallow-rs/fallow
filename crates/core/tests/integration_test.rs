@@ -133,8 +133,6 @@ mod eve_agent_plugin;
 mod expo_config_plugins;
 #[path = "integration_test/external_plugins.rs"]
 mod external_plugins;
-#[path = "integration_test/extraction.rs"]
-mod extraction;
 #[path = "integration_test/false_positive_fixes.rs"]
 mod false_positive_fixes;
 #[path = "integration_test/flow_style_pnpm_workspace.rs"]

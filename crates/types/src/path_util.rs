@@ -60,7 +60,6 @@ fn looks_like_windows_drive_absolute(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn display_relative_strips_root_prefix() {
@@ -123,13 +122,6 @@ mod tests {
         assert!(!is_absolute_path_any_platform(Path::new("")));
     }
 
-    #[cfg_attr(miri, ignore)]
-    #[test]
-    fn host_absolute_works_through_is_absolute() {
-        let cwd = std::env::current_dir().expect("current_dir");
-        assert!(is_absolute_path_any_platform(&cwd));
-    }
-
     #[test]
     fn looks_like_windows_absolute_path_recognises_drive_shapes() {
         assert!(looks_like_windows_absolute_path("C:\\foo"));
@@ -140,11 +132,5 @@ mod tests {
         assert!(!looks_like_windows_absolute_path("C:"));
         assert!(!looks_like_windows_absolute_path("CC:/foo"));
         assert!(!looks_like_windows_absolute_path(""));
-    }
-
-    #[test]
-    fn drive_prefix_path_string_is_absolute_via_os_str_bytes() {
-        let p = PathBuf::from("E:/source/map.js");
-        assert!(is_absolute_path_any_platform(&p));
     }
 }

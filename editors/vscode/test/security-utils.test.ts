@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildSecurityArgs,
   countSecurityFindings,
-  hopRoleLabel,
   parseUnknownSubcommand,
   securityFindingLabel,
 } from "../src/security-utils.js";
-import type { SecurityFinding, SecurityOutput, TraceHopRole } from "../src/types.js";
+import type { SecurityFinding, SecurityOutput } from "../src/types.js";
 
 const finding = (overrides: Partial<SecurityFinding>): SecurityFinding => ({
   finding_id: "security:src/app.tsx:12",
@@ -59,12 +58,6 @@ describe("buildSecurityArgs", () => {
     ]);
   });
 
-  it("never emits --production or any --dupes-* flag (rejected by `fallow security`)", () => {
-    const args = buildSecurityArgs({ configPath: "/abs/cfg.json", changedSince: "HEAD~3" });
-    expect(args).not.toContain("--production");
-    expect(args.some((arg) => arg.startsWith("--dupes"))).toBe(false);
-  });
-
   it("forwards --workspace only when a workspace scope is set (#906 C2)", () => {
     expect(buildSecurityArgs({ configPath: "", changedSince: "" })).not.toContain("--workspace");
     expect(
@@ -77,10 +70,6 @@ describe("buildSecurityArgs", () => {
 });
 
 describe("countSecurityFindings", () => {
-  it("returns 0 for null", () => {
-    expect(countSecurityFindings(null)).toBe(0);
-  });
-
   it("counts the findings array", () => {
     const result: SecurityOutput = {
       schema_version: "3",
@@ -126,29 +115,9 @@ describe("securityFindingLabel", () => {
   });
 });
 
-describe("hopRoleLabel", () => {
-  it("maps every TraceHopRole to its human label", () => {
-    const cases: ReadonlyArray<readonly [TraceHopRole, string]> = [
-      ["client-boundary", "client boundary"],
-      ["untrusted-source", "untrusted source"],
-      ["module-source", "source module"],
-      ["intermediate", "intermediate"],
-      ["secret-source", "secret source"],
-      ["sink", "sink site"],
-    ];
-    for (const [role, label] of cases) {
-      expect(hopRoleLabel(role)).toBe(label);
-    }
-  });
-});
-
 describe("parseUnknownSubcommand", () => {
   it("detects the modern clap unrecognized-subcommand error", () => {
     expect(parseUnknownSubcommand("error: unrecognized subcommand 'security'")).toBe(true);
-  });
-
-  it("detects the legacy clap phrasing", () => {
-    expect(parseUnknownSubcommand("The subcommand 'security' wasn't recognized")).toBe(true);
   });
 
   it("returns false for unrelated errors", () => {

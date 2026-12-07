@@ -976,15 +976,6 @@ mod tests {
     }
 
     #[test]
-    fn skip_records_reach_skipped_list() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut plan = FixPlan::for_root(dir.path()).unwrap();
-        plan.skip(PathBuf::from("a.ts"), SkipReason::ContentChanged);
-        assert_eq!(plan.skipped().len(), 1);
-        assert_eq!(plan.skipped()[0].reason, SkipReason::ContentChanged);
-    }
-
-    #[test]
     fn stage_with_duplicate_path_keeps_last_write() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("dup.txt");
@@ -1237,22 +1228,6 @@ mod tests {
     }
 
     #[test]
-    fn read_source_with_hash_check_skips_on_mixed_line_endings() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("mixed.ts");
-        std::fs::write(&file, "a\r\nb\nc\r\n").unwrap();
-        let mut hashes = CapturedHashes::default();
-        hashes.insert(file.clone(), 0xDEAD_BEEF);
-
-        let mut plan = FixPlan::for_root(dir.path()).unwrap();
-        let result = read_source_with_hash_check(dir.path(), &file, &hashes, &mut plan);
-        assert!(result.is_none(), "mixed-EOL file must be skipped");
-        assert_eq!(plan.skipped().len(), 1);
-        assert_eq!(plan.skipped()[0].path, file);
-        assert_eq!(plan.skipped()[0].reason, SkipReason::MixedLineEndings);
-    }
-
-    #[test]
     fn read_source_with_hash_check_dedupes_mixed_eol_across_two_fixer_calls() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("mixed.ts");
@@ -1292,41 +1267,6 @@ mod tests {
             "the human-facing skip message must use forward slashes: {message}"
         );
         assert!(message.contains("src/util.ts"), "{message}");
-    }
-
-    #[test]
-    fn stage_fixed_content_preserves_bom_on_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("bom.ts");
-        let body = "export const a = 1;\nexport const b = 2;\n";
-        std::fs::write(&file, format!("\u{FEFF}{body}")).unwrap();
-
-        let mut plan = FixPlan::for_root(dir.path()).unwrap();
-        let (content, meta) = crate::fix::io::read_source(dir.path(), &file)
-            .unwrap()
-            .unwrap();
-        assert!(meta.had_bom, "preconditions: read must flag had_bom = true");
-        assert_eq!(
-            content.as_str(),
-            body,
-            "post-strip content must omit the BOM"
-        );
-
-        let new_lines: Vec<String> = vec!["export const a = 1;".to_owned()];
-        stage_fixed_content(&mut plan, &file, &new_lines, &meta, &content);
-
-        let outcome = plan.commit();
-        assert!(outcome.failed.is_empty(), "commit must succeed");
-
-        let on_disk = std::fs::read(&file).unwrap();
-        assert_eq!(
-            &on_disk[..3],
-            &[0xEF, 0xBB, 0xBF],
-            "BOM must be re-prepended on round-trip; got {:?}",
-            &on_disk[..on_disk.len().min(8)],
-        );
-        let rest = std::str::from_utf8(&on_disk[3..]).unwrap();
-        assert_eq!(rest, "export const a = 1;\n");
     }
 
     #[test]

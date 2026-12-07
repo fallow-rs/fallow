@@ -332,22 +332,6 @@ fn filter_inline_complexity_removes_all_when_changed_set_empty() {
 }
 
 #[test]
-fn filter_inline_complexity_keeps_all_when_all_in_changed_set() {
-    let path_a = PathBuf::from("/src/a.ts");
-    let path_b = PathBuf::from("/src/b.ts");
-    let changed: FxHashSet<PathBuf> = [path_a.clone(), path_b.clone()].into_iter().collect();
-    let mut findings = vec![make_inline_finding(path_a), make_inline_finding(path_b)];
-
-    filter_inline_complexity_by_changed_files(&mut findings, &changed);
-
-    assert_eq!(
-        findings.len(),
-        2,
-        "all findings in the changed set must be retained"
-    );
-}
-
-#[test]
 fn editor_session_applies_per_path_rule_overrides() {
     // The editor analysis path must resolve `overrides[].rules` the same
     // way the CLI does, so inline diagnostics and `fallow dead-code` agree

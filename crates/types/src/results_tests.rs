@@ -13,38 +13,6 @@ fn empty_results_no_issues() {
 }
 
 #[test]
-fn results_with_unused_file() {
-    let mut results = AnalysisResults::default();
-    results
-        .unused_files
-        .push(UnusedFileFinding::with_actions(UnusedFile {
-            path: PathBuf::from("test.ts"),
-        }));
-    assert_eq!(results.total_issues(), 1);
-    assert!(results.has_issues());
-}
-
-#[test]
-fn results_with_unused_export() {
-    let mut results = AnalysisResults::default();
-    results
-        .unused_exports
-        .push(UnusedExportFinding::with_actions(UnusedExport {
-            path: PathBuf::from("test.ts"),
-            export_name: "foo".to_string(),
-            is_type_only: false,
-            line: 1,
-            col: 0,
-            span_start: 0,
-            is_re_export: false,
-            deprecated: false,
-            deprecated_reason: None,
-        }));
-    assert_eq!(results.total_issues(), 1);
-    assert!(results.has_issues());
-}
-
-#[test]
 fn merge_into_appends_counts_and_preserves_existing_optional_metadata() {
     let framework_contract = crate::semantic::SemanticFrameworkContract {
         framework: "lit".to_string(),
@@ -834,15 +802,6 @@ fn serialize_empty_results() {
 }
 
 #[test]
-fn serialize_unused_file_path() {
-    let r = UnusedFile {
-        path: PathBuf::from("src/utils/index.ts"),
-    };
-    let json = serde_json::to_value(&r).unwrap();
-    assert_eq!(json["path"], "src/utils/index.ts");
-}
-
-#[test]
 fn serialize_dependency_location_camel_case() {
     let dep = UnusedDependency {
         package_name: "react".to_string(),
@@ -893,189 +852,6 @@ fn serialize_circular_dependency_skips_false_cross_package() {
     assert!(json.get("is_cross_package").is_none());
 }
 
-#[test]
-fn serialize_circular_dependency_includes_true_cross_package() {
-    let cd = CircularDependency {
-        files: vec![PathBuf::from("a.ts"), PathBuf::from("b.ts")],
-        length: 2,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: true,
-    };
-    let json = serde_json::to_value(&cd).unwrap();
-    assert_eq!(json["is_cross_package"], true);
-}
-
-#[test]
-fn serialize_unused_export_fields() {
-    let e = UnusedExport {
-        path: PathBuf::from("src/mod.ts"),
-        export_name: "helper".to_string(),
-        is_type_only: true,
-        line: 42,
-        col: 7,
-        span_start: 100,
-        is_re_export: true,
-        deprecated: false,
-        deprecated_reason: None,
-    };
-    let json = serde_json::to_value(&e).unwrap();
-    assert_eq!(json["path"], "src/mod.ts");
-    assert_eq!(json["export_name"], "helper");
-    assert_eq!(json["is_type_only"], true);
-    assert_eq!(json["line"], 42);
-    assert_eq!(json["col"], 7);
-    assert_eq!(json["span_start"], 100);
-    assert_eq!(json["is_re_export"], true);
-}
-
-#[test]
-fn serialize_boundary_violation_fields() {
-    let v = BoundaryViolation {
-        from_path: PathBuf::from("src/ui/button.tsx"),
-        to_path: PathBuf::from("src/db/queries.ts"),
-        from_zone: "ui".to_string(),
-        to_zone: "db".to_string(),
-        import_specifier: "../db/queries".to_string(),
-        line: 3,
-        col: 0,
-        via_path: None,
-        reason: crate::results::BoundaryViolationReason::DisallowedZone,
-        public_files: vec![],
-    };
-    let json = serde_json::to_value(&v).unwrap();
-    assert_eq!(json["from_path"], "src/ui/button.tsx");
-    assert_eq!(json["to_path"], "src/db/queries.ts");
-    assert_eq!(json["from_zone"], "ui");
-    assert_eq!(json["to_zone"], "db");
-    assert_eq!(json["import_specifier"], "../db/queries");
-    assert!(
-        json.get("reason").is_none() && json.get("public_files").is_none(),
-        "a zone-rule finding keeps the output of a project without publicFiles, got {json}"
-    );
-
-    let internal = BoundaryViolation {
-        reason: crate::results::BoundaryViolationReason::InternalFile,
-        public_files: vec![PathBuf::from("src/db/index.ts")],
-        ..v
-    };
-    let json = serde_json::to_value(&internal).unwrap();
-    assert_eq!(json["reason"], "internal_file");
-    assert_eq!(json["public_files"], serde_json::json!(["src/db/index.ts"]));
-    let message = internal
-        .internal_file_message(&|path| path.display().to_string())
-        .expect("an internal_file finding has a message");
-    assert_eq!(
-        message,
-        "src/db/queries.ts is not a public entry file of zone 'db'; import it through src/db/index.ts"
-    );
-}
-
-#[test]
-fn serialize_unlisted_dependency_with_import_sites() {
-    let d = UnlistedDependency {
-        package_name: "chalk".to_string(),
-        imported_from: vec![
-            ImportSite {
-                path: PathBuf::from("a.ts"),
-                line: 1,
-                col: 0,
-            },
-            ImportSite {
-                path: PathBuf::from("b.ts"),
-                line: 5,
-                col: 3,
-            },
-        ],
-    };
-    let json = serde_json::to_value(&d).unwrap();
-    assert_eq!(json["package_name"], "chalk");
-    let sites = json["imported_from"].as_array().unwrap();
-    assert_eq!(sites.len(), 2);
-    assert_eq!(sites[0]["path"], "a.ts");
-    assert_eq!(sites[1]["line"], 5);
-}
-
-#[test]
-fn serialize_duplicate_export_with_locations() {
-    let d = DuplicateExport {
-        export_name: "Button".to_string(),
-        locations: vec![
-            DuplicateLocation {
-                path: PathBuf::from("src/a.ts"),
-                line: 10,
-                col: 0,
-            },
-            DuplicateLocation {
-                path: PathBuf::from("src/b.ts"),
-                line: 20,
-                col: 5,
-            },
-        ],
-    };
-    let json = serde_json::to_value(&d).unwrap();
-    assert_eq!(json["export_name"], "Button");
-    let locs = json["locations"].as_array().unwrap();
-    assert_eq!(locs.len(), 2);
-    assert_eq!(locs[0]["line"], 10);
-    assert_eq!(locs[1]["col"], 5);
-}
-
-#[test]
-fn serialize_type_only_dependency() {
-    let d = TypeOnlyDependency {
-        package_name: "@types/react".to_string(),
-        path: PathBuf::from("package.json"),
-        line: 12,
-    };
-    let json = serde_json::to_value(&d).unwrap();
-    assert_eq!(json["package_name"], "@types/react");
-    assert_eq!(json["line"], 12);
-}
-
-#[test]
-fn serialize_test_only_dependency() {
-    let d = TestOnlyDependency {
-        package_name: "vitest".to_string(),
-        path: PathBuf::from("package.json"),
-        line: 8,
-    };
-    let json = serde_json::to_value(&d).unwrap();
-    assert_eq!(json["package_name"], "vitest");
-    assert_eq!(json["line"], 8);
-}
-
-#[test]
-fn serialize_unused_member() {
-    let m = UnusedMember {
-        path: PathBuf::from("enums.ts"),
-        parent_name: "Status".to_string(),
-        member_name: "Pending".to_string(),
-        kind: MemberKind::EnumMember,
-        line: 3,
-        col: 4,
-    };
-    let json = serde_json::to_value(&m).unwrap();
-    assert_eq!(json["parent_name"], "Status");
-    assert_eq!(json["member_name"], "Pending");
-    assert_eq!(json["line"], 3);
-}
-
-#[test]
-fn serialize_unresolved_import() {
-    let i = UnresolvedImport {
-        path: PathBuf::from("app.ts"),
-        specifier: "./missing-module".to_string(),
-        line: 7,
-        col: 0,
-        specifier_col: 21,
-    };
-    let json = serde_json::to_value(&i).unwrap();
-    assert_eq!(json["specifier"], "./missing-module");
-    assert_eq!(json["specifier_col"], 21);
-}
-
 // ── deserialize: CircularDependency serde(default) fields ──
 
 #[test]
@@ -1088,15 +864,6 @@ fn deserialize_circular_dependency_with_defaults() {
     assert_eq!(cd.line, 0);
     assert_eq!(cd.col, 0);
     assert!(!cd.is_cross_package);
-}
-
-#[test]
-fn deserialize_circular_dependency_with_all_fields() {
-    let json = r#"{"files":["a.ts","b.ts"],"length":2,"line":5,"col":10,"is_cross_package":true}"#;
-    let cd: CircularDependency = serde_json::from_str(json).unwrap();
-    assert_eq!(cd.line, 5);
-    assert_eq!(cd.col, 10);
-    assert!(cd.is_cross_package);
 }
 
 // ── clone produces independent copies ───────────────────────

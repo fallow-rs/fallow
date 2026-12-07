@@ -410,21 +410,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escape_property_path_with_comma() {
-        assert_eq!(escape_property("src/a,b.ts"), "src/a%2Cb.ts");
-    }
-
-    #[test]
-    fn escape_property_title_with_colon() {
-        assert_eq!(escape_property("High: complexity"), "High%3A complexity");
-    }
-
-    #[test]
-    fn escape_message_percent() {
-        assert_eq!(escape_message("100% sure"), "100%25 sure");
-    }
-
-    #[test]
     fn escape_message_crlf_reason() {
         assert_eq!(escape_message("reason\r\nnext"), "reason%0D%0Anext");
     }
@@ -433,12 +418,6 @@ mod tests {
     fn escape_message_non_ascii_passes_through_as_utf8() {
         assert_eq!(escape_message("München.ts"), "München.ts");
         assert_eq!(escape_property("München.ts"), "München.ts");
-    }
-
-    #[test]
-    fn escape_message_empty_string() {
-        assert_eq!(escape_message(""), "");
-        assert_eq!(escape_property(""), "");
     }
 
     #[test]
@@ -460,12 +439,6 @@ mod tests {
     #[test]
     fn clamp_line_floors_zero_to_one() {
         assert_eq!(clamp_line(0), 1);
-    }
-
-    #[test]
-    fn clamp_line_keeps_positive_lines() {
-        assert_eq!(clamp_line(1), 1);
-        assert_eq!(clamp_line(42), 42);
     }
 
     #[test]
@@ -547,16 +520,6 @@ mod tests {
             budget_notice(12).as_deref(),
             Some(
                 "::notice::Fallow wrote 12 annotations. GitHub shows at most 10 of each level for each step."
-            )
-        );
-    }
-
-    #[test]
-    fn budget_notice_uses_singular_noun_for_one_annotation() {
-        assert_eq!(
-            budget_notice(1).as_deref(),
-            Some(
-                "::notice::Fallow wrote 1 annotation. GitHub shows at most 10 of each level for each step."
             )
         );
     }

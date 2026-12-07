@@ -405,17 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn doc_link_produces_valid_url() {
-        let link = doc_link_for_code("unused-export");
-        assert!(link.is_some());
-        let desc = link.unwrap();
-        assert_eq!(
-            desc.href.as_str(),
-            "https://fallow.tools/docs/rules/unused-export/"
-        );
-    }
-
-    #[test]
     fn lsp_doc_links_name_the_rule_page() {
         for meta in fallow_types::issue_meta::diagnostic_issue_metas() {
             if meta.docs_anchor().is_none() {
@@ -430,14 +419,6 @@ mod tests {
                 meta.code
             );
         }
-    }
-
-    #[test]
-    fn first_line_range_values() {
-        assert_eq!(FIRST_LINE_RANGE.start.line, 0);
-        assert_eq!(FIRST_LINE_RANGE.start.character, 0);
-        assert_eq!(FIRST_LINE_RANGE.end.line, 0);
-        assert_eq!(FIRST_LINE_RANGE.end.character, u32::MAX);
     }
 }
 

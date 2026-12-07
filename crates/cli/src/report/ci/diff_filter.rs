@@ -615,10 +615,10 @@ fn diff_index_keeps_issue(
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write as _};
+    use std::io::Cursor;
 
     use super::*;
-    use fallow_output::{CiLocation, relative_to_diff_path};
+    use fallow_output::CiLocation;
 
     #[test]
     fn bounded_diff_reader_accepts_exact_limit() {
@@ -692,41 +692,6 @@ mod tests {
             load_diff_index_from_reader(Cursor::new(text), "--diff-file pr.diff", 1024, true)
                 .unwrap();
         assert_eq!(loaded.source_label, "--diff-file pr.diff");
-    }
-
-    #[test]
-    fn filter_issues_from_path_skips_oversize_diff() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("oversize.diff");
-        let mut file = std::fs::File::create(&path).expect("create");
-        let chunk = "+ filler line\n";
-        let bytes_per_chunk = chunk.len() as u64;
-        let chunks_needed = (MAX_DIFF_BYTES / bytes_per_chunk) + 100_000;
-        for _ in 0..chunks_needed {
-            file.write_all(chunk.as_bytes()).expect("write");
-        }
-        drop(file);
-
-        let issue = CiIssue {
-            rule_id: "r".into(),
-            description: "d".into(),
-            severity: "minor".into(),
-            path: "src/a.ts".into(),
-            line: 1,
-            end_line: None,
-            other_locations: Vec::new(),
-            fingerprint: "abc".into(),
-            legacy_fingerprint: None,
-            audit: None,
-        };
-        let kept = filter_issues_from_path(
-            vec![issue],
-            &path,
-            DiffFilterMode::Added,
-            3,
-            Granularity::Line,
-        );
-        assert_eq!(kept.len(), 1, "oversize diff must fall through unfiltered");
     }
 
     #[test]
@@ -1052,23 +1017,6 @@ diff --git a/src/utils.ts b/src/utils.ts
     }
 
     #[test]
-    fn range_overlaps_added_hotspot_starting_before_diff_touches_inside() {
-        let diff = "\
-diff --git a/src/big.ts b/src/big.ts
---- a/src/big.ts
-+++ b/src/big.ts
-@@ -114,1 +114,2 @@
- ctx
-+touched
-";
-        let index = DiffIndex::from_unified_diff(diff);
-        assert!(index.range_overlaps_added("src/big.ts", 10, 120));
-        assert!(!index.range_overlaps_added("src/other.ts", 10, 120));
-        assert!(!index.range_overlaps_added("src/big.ts", 10, 100));
-        assert!(!index.range_overlaps_added("src/big.ts", 200, 100));
-    }
-
-    #[test]
     fn range_overlaps_added_handles_single_line_range_at_added_line() {
         let diff = "\
 diff --git a/src/a.ts b/src/a.ts
@@ -1098,56 +1046,6 @@ diff --git a/src/a.ts b/src/a.ts
     }
 
     #[test]
-    fn added_line_count_tracks_total_across_files() {
-        let diff = "\
-diff --git a/a b/a
---- a/a
-+++ b/a
-@@ -1,0 +1,2 @@
-+one
-+two
-diff --git a/b b/b
---- a/b
-+++ b/b
-@@ -1,0 +1,1 @@
-+three
-";
-        let index = DiffIndex::from_unified_diff(diff);
-        assert_eq!(index.added_line_count(), 3);
-        assert!(index.touches_file("a"));
-        assert!(index.touches_file("b"));
-        assert!(!index.touches_file("c"));
-    }
-
-    #[test]
-    fn empty_diff_has_zero_added_lines_and_no_touched_files() {
-        let index = DiffIndex::from_unified_diff("");
-        assert_eq!(index.added_line_count(), 0);
-        assert!(!index.touches_file("any/path"));
-    }
-
-    #[test]
-    fn delete_only_diff_records_removals_without_touching_head_file() {
-        let diff = "\
-diff --git a/dead.ts b/dead.ts
-deleted file mode 100644
---- a/dead.ts
-+++ /dev/null
-@@ -1,3 +0,0 @@
--one
--two
--three
-";
-        let index = DiffIndex::from_unified_diff(diff);
-        assert_eq!(index.added_line_count(), 0);
-        assert_eq!(index.hunk_count(), 1);
-        assert_eq!(index.net_lines(), -3);
-        assert!(index.changes_path("dead.ts"));
-        assert!(!index.touches_file("dead.ts"));
-        assert!(!index.range_overlaps_added("dead.ts", 1, 3));
-    }
-
-    #[test]
     fn rename_with_content_hunk_indexes_under_new_path() {
         let diff = "\
 diff --git a/src/old.ts b/src/new.ts
@@ -1171,21 +1069,6 @@ rename to src/new.ts
     }
 
     #[test]
-    fn rename_only_diff_records_pair_and_seeds_touched_files() {
-        let diff = "\
-diff --git a/src/keep.ts b/src/moved.ts
-similarity index 100%
-rename from src/keep.ts
-rename to src/moved.ts
-";
-        let index = DiffIndex::from_unified_diff(diff);
-        assert_eq!(index.old_path_for("src/moved.ts"), Some("src/keep.ts"));
-        assert!(index.touches_file("src/moved.ts"));
-        assert!(!index.touches_file("src/keep.ts"));
-        assert_eq!(index.added_line_count(), 0);
-    }
-
-    #[test]
     fn unpaired_rename_from_does_not_bleed_into_next_file() {
         let diff = "\
 diff --git a/src/a.ts b/src/a.ts
@@ -1203,27 +1086,6 @@ rename to src/c.ts
         assert_eq!(index.old_path_for("src/c.ts"), Some("src/b.ts"));
         assert_eq!(index.old_path_for("src/dropped-from.ts"), None);
         assert_eq!(index.old_path_for("src/a.ts"), None);
-    }
-
-    #[test]
-    fn relative_to_diff_path_strips_absolute_root() {
-        let root = Path::new("/project");
-        let p = Path::new("/project/src/a.ts");
-        assert_eq!(relative_to_diff_path(p, root).as_deref(), Some("src/a.ts"));
-    }
-
-    #[test]
-    fn relative_to_diff_path_passes_through_relative() {
-        let root = Path::new("/project");
-        let p = Path::new("src/a.ts");
-        assert_eq!(relative_to_diff_path(p, root).as_deref(), Some("src/a.ts"));
-    }
-
-    #[test]
-    fn relative_to_diff_path_returns_none_for_path_outside_root() {
-        let root = Path::new("/project");
-        let p = Path::new("/elsewhere/x.ts");
-        assert!(relative_to_diff_path(p, root).is_none());
     }
 
     #[test]

@@ -3,7 +3,7 @@ name = "Fallow"
 version = "0.1.0"
 schema_version = 1
 authors = ["Fallow contributors"]
-description = "Unused code, dependency, and duplication diagnostics for TypeScript and JavaScript projects."
+description = "Diagnostics for dead code, duplication, architecture rule violations, import cycles, and complexity in TypeScript and JavaScript."
 repository = "https://github.com/fallow-rs/fallow"
 
 [lib]

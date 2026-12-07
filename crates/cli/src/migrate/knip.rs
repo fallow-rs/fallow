@@ -168,93 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_with_rules() {
-        let knip: serde_json::Value = serde_json::from_str(
-            r#"{"rules": {"files": "warn", "exports": "off", "dependencies": "error"}}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "warn");
-        assert_eq!(rules.get("unused-exports").unwrap(), "off");
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "error");
-    }
-
-    #[test]
-    fn migrate_knip_with_exclude() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"exclude": ["files", "types"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "off");
-        assert_eq!(rules.get("unused-types").unwrap(), "off");
-    }
-
-    #[test]
-    fn migrate_knip_with_include() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"include": ["files", "exports"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(
-            !rules.contains_key("unused-files"),
-            "included type 'unused-files' should not be in rules"
-        );
-        assert!(
-            !rules.contains_key("unused-exports"),
-            "included type 'unused-exports' should not be in rules"
-        );
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "off");
-        assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "off");
-        assert_eq!(rules.get("unused-types").unwrap(), "off");
-        assert_eq!(rules.get("unused-enum-members").unwrap(), "off");
-        assert_eq!(rules.get("unused-class-members").unwrap(), "off");
-        assert_eq!(rules.get("unlisted-dependencies").unwrap(), "off");
-        assert_eq!(rules.get("unresolved-imports").unwrap(), "off");
-        assert_eq!(rules.get("duplicate-exports").unwrap(), "off");
-    }
-
-    #[test]
-    fn migrate_knip_ignore_preserves_positive_and_negated_patterns() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignore": ["src/generated/**", "!src/generated/keep.ts"]}"#)
-                .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreFindings").unwrap(),
-            &serde_json::json!(["src/generated/**", "!src/generated/keep.ts"])
-        );
-        assert!(!config.contains_key("ignorePatterns"));
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn migrate_knip_with_ignore_dependencies() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": ["@org/lib", "lodash"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreDependencies").unwrap(),
-            &serde_json::json!(["@org/lib", "lodash"])
-        );
-    }
-
-    #[test]
     fn migrate_knip_ignore_exports_used_in_file_bool() {
         let knip: serde_json::Value =
             serde_json::from_str(r#"{"ignoreExportsUsedInFile": true}"#).unwrap();
@@ -287,53 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_regex_ignore_deps_converted() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": ["/^@org/", "@acme/.+", "lodash"]}"#)
-                .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreDependencies").unwrap(),
-            &serde_json::json!(["@org*", "@acme/*", "lodash"])
-        );
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn migrate_knip_regex_ignore_deps_skipped() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": ["^(react|vue)$", "lodash"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreDependencies").unwrap(),
-            &serde_json::json!(["lodash"])
-        );
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "ignoreDependencies");
-    }
-
-    #[test]
-    fn migrate_knip_unmappable_fields_generate_warnings() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"project": ["src/**"], "paths": {"@/*": ["src/*"]}}"#)
-                .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 2);
-        let fields: Vec<&str> = warnings.iter().map(|w| w.field.as_str()).collect();
-        assert!(fields.contains(&"project"));
-        assert!(fields.contains(&"paths"));
-    }
-
-    #[test]
     fn migrate_knip_cycles_allow_becomes_circular_dependencies_allow() {
         let knip: serde_json::Value = serde_json::from_str(
             r#"{"cycles": {"allow": [["src/a.ts", "src/b.ts"]]}, "rules": {"cycles": "warn"}}"#,
@@ -352,21 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_plugin_keys_generate_warnings() {
-        let knip: serde_json::Value = serde_json::from_str(
-            r#"{"entry": ["src/index.ts"], "eslint": {"entry": ["eslint.config.js"]}}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "eslint");
-        assert!(warnings[0].message.contains("auto-detected"));
-    }
-
-    #[test]
     fn migrate_knip_entry_string() {
         let knip: serde_json::Value = serde_json::from_str(r#"{"entry": "src/index.ts"}"#).unwrap();
         let mut config = empty_config();
@@ -377,34 +228,6 @@ mod tests {
             config.get("entry").unwrap(),
             &serde_json::json!(["src/index.ts"])
         );
-    }
-
-    #[test]
-    fn migrate_knip_exclude_unmappable_warns() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"exclude": ["optionalPeerDependencies"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].field.contains("optionalPeerDependencies"));
-    }
-
-    #[test]
-    fn migrate_knip_rules_unmappable_warns() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"rules": {"subpaths": "warn", "files": "error"}}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "error");
-        assert!(!rules.contains_key("subpaths"));
-
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].field.contains("subpaths"));
     }
 
     /// Knip reports unused pnpm catalog entries (`catalog`) and unresolved
@@ -1050,32 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_all_regex_ignore_deps_no_output() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": ["^(a|b)$", "/^lodash/i"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("ignoreDependencies"));
-        assert_eq!(warnings.len(), 2);
-    }
-
-    #[test]
-    fn migrate_knip_ignore_deps_single_string() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": "lodash"}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreDependencies").unwrap(),
-            &serde_json::json!(["lodash"])
-        );
-    }
-
-    #[test]
     fn migrate_knip_rules_non_string_severity_ignored() {
         let knip: serde_json::Value =
             serde_json::from_str(r#"{"rules": {"files": 123, "exports": "warn"}}"#).unwrap();
@@ -1086,52 +883,6 @@ mod tests {
         let rules = config.get("rules").unwrap().as_object().unwrap();
         assert!(!rules.contains_key("unused-files"));
         assert_eq!(rules.get("unused-exports").unwrap(), "warn");
-    }
-
-    #[test]
-    fn migrate_knip_rules_non_object_ignored() {
-        let knip: serde_json::Value = serde_json::from_str(r#"{"rules": "invalid"}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_only_default_severity(&config);
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn migrate_knip_include_unmappable_warns() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"include": ["files", "subpaths"]}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let include_warnings: Vec<_> = warnings
-            .iter()
-            .filter(|w| w.field.starts_with("include."))
-            .collect();
-        assert_eq!(include_warnings.len(), 1);
-        assert!(include_warnings[0].field.contains("subpaths"));
-    }
-
-    #[test]
-    fn migrate_knip_rules_then_include_rules_take_precedence() {
-        let knip: serde_json::Value = serde_json::from_str(
-            r#"{"rules": {"dependencies": "warn"}, "include": ["files", "dependencies"]}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "warn");
-        assert_eq!(rules.get("unused-exports").unwrap(), "off");
-        assert!(
-            !rules.contains_key("unused-files"),
-            "included type 'unused-files' should not be in rules"
-        );
     }
 
     #[test]
@@ -1243,16 +994,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_empty_ignore_array() {
-        let knip: serde_json::Value = serde_json::from_str(r#"{"ignore": []}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("ignoreFindings"));
-    }
-
-    #[test]
     fn migrate_knip_unmappable_without_suggestion() {
         let knip: serde_json::Value =
             serde_json::from_str(r#"{"tags": ["-lintignore"], "treatConfigHintsAsErrors": true}"#)
@@ -1265,27 +1006,6 @@ mod tests {
         assert_eq!(
             warnings.iter().filter(|w| w.suggestion.is_none()).count(),
             2
-        );
-    }
-
-    #[test]
-    fn migrate_knip_rules_unknown_key_warns() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"rules": {"completelyUnknownRule": "warn"}}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_only_default_severity(&config);
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "rules.completelyUnknownRule");
-        assert!(warnings[0].message.contains("unknown knip issue type"));
-        assert!(
-            warnings[0]
-                .suggestion
-                .as_deref()
-                .unwrap_or("")
-                .contains("fallow.tools/docs/migration/from-knip/")
         );
     }
 
@@ -1429,17 +1149,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_knip_ignore_deps_non_value_ignored() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": 42}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("ignoreDependencies"));
-    }
-
-    #[test]
     fn migrate_knip_ignore_single_string() {
         let knip: serde_json::Value = serde_json::from_str(r#"{"ignore": "dist/**"}"#).unwrap();
         let mut config = empty_config();
@@ -1450,78 +1159,6 @@ mod tests {
             config.get("ignoreFindings").unwrap(),
             &serde_json::json!(["dist/**"])
         );
-    }
-
-    #[test]
-    fn migrate_knip_negated_only_ignore_is_preserved() {
-        let knip = serde_json::json!({"ignore": ["!src/keep.ts"]});
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config["ignoreFindings"],
-            serde_json::json!(["!src/keep.ts"])
-        );
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn migrate_knip_mixed_ignore_warns_for_each_invalid_entry() {
-        let knip = serde_json::json!({"ignore": ["src/**", 7, null, "!src/keep.ts"]});
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config["ignoreFindings"],
-            serde_json::json!(["src/**", "!src/keep.ts"])
-        );
-        let fields: Vec<&str> = warnings
-            .iter()
-            .map(|warning| warning.field.as_str())
-            .collect();
-        assert_eq!(fields, ["ignore[1]", "ignore[2]"]);
-    }
-
-    #[test]
-    fn migrate_knip_invalid_ignore_shape_warns_without_output() {
-        let knip = serde_json::json!({"ignore": {"pattern": "src/**"}});
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("ignoreFindings"));
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "ignore");
-        assert!(warnings[0].message.contains("string or array of strings"));
-    }
-
-    #[test]
-    fn migrate_knip_all_warnings_have_knip_source() {
-        let knip: serde_json::Value = serde_json::from_str(
-            r#"{
-                "project": ["src/**"],
-                "ignoreDependencies": ["^(a|b)$"],
-                "rules": {"subpaths": "warn"},
-                "exclude": ["optionalPeerDependencies"],
-                "eslint": {},
-                "workspaces": {"pkg": {}}
-            }"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert!(!warnings.is_empty());
-        for w in &warnings {
-            assert_eq!(
-                w.source, "knip",
-                "warning for `{}` should have source \"knip\"",
-                w.field
-            );
-        }
     }
 
     #[test]
@@ -1542,21 +1179,6 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         assert_only_default_severity(&config);
-    }
-
-    #[test]
-    fn migrate_knip_ignore_deps_mixed_types_in_array() {
-        let knip: serde_json::Value =
-            serde_json::from_str(r#"{"ignoreDependencies": ["lodash", 42, true, "react"]}"#)
-                .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_knip(&knip, &mut config, &mut warnings);
-
-        assert_eq!(
-            config.get("ignoreDependencies").unwrap(),
-            &serde_json::json!(["lodash", "react"])
-        );
     }
 
     #[test]

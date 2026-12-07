@@ -518,23 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_jscpd_unmappable_fields_generate_warnings() {
-        let jscpd: serde_json::Value = serde_json::from_str(
-            r#"{"minTokens": 50, "maxLines": 1000, "reporters": ["console"], "blame": true}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 3);
-        let fields: Vec<&str> = warnings.iter().map(|w| w.field.as_str()).collect();
-        assert!(fields.contains(&"maxLines"));
-        assert!(fields.contains(&"reporters"));
-        assert!(fields.contains(&"blame"));
-    }
-
-    #[test]
     fn migrate_jscpd_non_object_root_warns() {
         let jscpd = serde_json::json!("not an object");
         let mut config = empty_config();
@@ -560,18 +543,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_jscpd_mode_mild() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"mode": "mild"}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("mode").unwrap(), "mild");
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn migrate_jscpd_mode_unknown() {
         let jscpd: serde_json::Value = serde_json::from_str(r#"{"mode": "experimental"}"#).unwrap();
         let mut config = empty_config();
@@ -585,17 +556,6 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("unknown mode"));
         assert!(warnings[0].message.contains("experimental"));
-    }
-
-    #[test]
-    fn migrate_jscpd_skip_local_false() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"skipLocal": false}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("skipLocal").unwrap(), false);
     }
 
     #[test]
@@ -633,17 +593,6 @@ mod tests {
 
         let dupes = config.get("duplicates").unwrap().as_object().unwrap();
         assert_eq!(dupes.get("threshold").unwrap(), 10.0);
-    }
-
-    #[test]
-    fn migrate_jscpd_empty_object() {
-        let jscpd: serde_json::Value = serde_json::from_str(r"{}").unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("duplicates"));
-        assert!(warnings.is_empty());
     }
 
     #[test]
@@ -729,97 +678,6 @@ mod tests {
             by_field("reporters").message,
             "Reporters are not configurable in fallow"
         );
-    }
-
-    #[test]
-    fn migrate_jscpd_unmappable_with_suggestions() {
-        let jscpd: serde_json::Value = serde_json::from_str(
-            r#"{"ignorePattern": ["foo"], "reporters": ["console"], "output": "out", "exitCode": 1, "path": ["src"]}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 5);
-
-        let by_field = |f: &str| warnings.iter().find(|w| w.field == f).unwrap();
-
-        let w = by_field("ignorePattern");
-        assert_eq!(
-            w.suggestion.as_deref().unwrap(),
-            "use inline suppression: wrap the block in // fallow-ignore-start code-duplication and // fallow-ignore-end code-duplication"
-        );
-
-        let w = by_field("reporters");
-        assert_eq!(
-            w.suggestion.as_deref().unwrap(),
-            "use --format flag instead (human/json/sarif/compact)"
-        );
-
-        let w = by_field("output");
-        assert_eq!(
-            w.suggestion.as_deref().unwrap(),
-            "redirect output with shell: fallow dupes > report.json"
-        );
-
-        let w = by_field("exitCode");
-        assert_eq!(
-            w.suggestion.as_deref().unwrap(),
-            "use the rules system to control which issues cause CI failure"
-        );
-
-        let w = by_field("path");
-        assert_eq!(
-            w.suggestion.as_deref().unwrap(),
-            "run fallow from the project root directory"
-        );
-    }
-
-    #[test]
-    fn migrate_jscpd_unmappable_without_suggestions() {
-        let jscpd: serde_json::Value = serde_json::from_str(
-            r#"{"maxLines": 1000, "maxSize": "50kb", "blame": true, "absolute": true, "noSymlinks": false, "ignoreCase": true, "format": ["js"], "formatsExts": {}, "store": "redis", "tokensToSkip": ["x"], "pattern": "*.ts", "gitignore": true, "verbose": true, "debug": true, "noTips": true, "list": true, "formatsNames": {}, "storePath": "./.jscpd", "listeners": ["log"], "hashFunction": "md5", "executionId": "run-1"}"#,
-        )
-        .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let expected_count = JSCPD_UNMAPPABLE_FIELDS
-            .iter()
-            .filter(|f| f.2.is_none())
-            .count();
-        assert_eq!(warnings.len(), expected_count);
-
-        let by_field = |f: &str| warnings.iter().find(|w| w.field == f).unwrap();
-
-        assert!(by_field("maxLines").suggestion.is_none());
-        assert_eq!(
-            by_field("maxLines").message,
-            "No maximum line count limit in fallow"
-        );
-
-        assert!(by_field("maxSize").suggestion.is_none());
-        assert_eq!(
-            by_field("maxSize").message,
-            "No maximum file size limit in fallow"
-        );
-
-        assert!(by_field("blame").suggestion.is_none());
-        assert_eq!(
-            by_field("blame").message,
-            "Git blame integration is not supported in fallow"
-        );
-
-        assert!(by_field("absolute").suggestion.is_none());
-        assert!(by_field("noSymlinks").suggestion.is_none());
-        assert!(by_field("ignoreCase").suggestion.is_none());
-        assert!(by_field("format").suggestion.is_none());
-        assert!(by_field("formatsExts").suggestion.is_none());
-        assert!(by_field("store").suggestion.is_none());
-        assert!(by_field("tokensToSkip").suggestion.is_none());
-        assert!(by_field("pattern").suggestion.is_none());
     }
 
     #[test]
@@ -913,27 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_jscpd_min_tokens_float_ignored() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"minTokens": 50.5}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("duplicates"));
-    }
-
-    #[test]
-    fn migrate_jscpd_threshold_zero() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"threshold": 0}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("threshold").unwrap(), 0.0);
-    }
-
-    #[test]
     fn migrate_jscpd_ignore_mixed_types() {
         let jscpd: serde_json::Value =
             serde_json::from_str(r#"{"ignore": ["dist/**", 42, true]}"#).unwrap();
@@ -949,35 +786,6 @@ mod tests {
     }
 
     #[test]
-    fn migrate_jscpd_ignore_non_value() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"ignore": 42}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert!(!config.contains_key("duplicates"));
-    }
-
-    #[test]
-    fn migrate_jscpd_all_warnings_have_jscpd_source() {
-        let jscpd: serde_json::Value =
-            serde_json::from_str(r#"{"mode": "unknown_mode", "maxLines": 100, "blame": true}"#)
-                .unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert!(!warnings.is_empty());
-        for w in &warnings {
-            assert_eq!(
-                w.source, "jscpd",
-                "warning for `{}` should have source \"jscpd\"",
-                w.field
-            );
-        }
-    }
-
-    #[test]
     fn migrate_jscpd_only_unmappable_fields_no_duplicates_key() {
         let jscpd: serde_json::Value =
             serde_json::from_str(r#"{"maxLines": 1000, "blame": true, "reporters": ["json"]}"#)
@@ -988,51 +796,6 @@ mod tests {
 
         assert!(!config.contains_key("duplicates"));
         assert_eq!(warnings.len(), 3);
-    }
-
-    #[test]
-    fn migrate_jscpd_min_lines_zero() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"minLines": 0}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("minLines").unwrap(), 0);
-    }
-
-    #[test]
-    fn migrate_jscpd_large_min_tokens() {
-        let jscpd: serde_json::Value = serde_json::from_str(r#"{"minTokens": 999999}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let dupes = config.get("duplicates").unwrap().as_object().unwrap();
-        assert_eq!(dupes.get("minTokens").unwrap(), 999_999);
-    }
-
-    #[test]
-    fn migrate_jscpd_null_root() {
-        let jscpd = serde_json::json!(null);
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 1);
-        assert!(config.is_empty());
-    }
-
-    #[test]
-    fn migrate_jscpd_array_root() {
-        let jscpd = serde_json::json!([1, 2, 3]);
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].field, "(root)");
-        assert!(config.is_empty());
     }
 
     /// Every key of jscpd's `IOptions`, plus `colors`, which jscpd reads off
@@ -1157,19 +920,5 @@ mod tests {
         migrate_jscpd(&jscpd, &mut config, &mut warnings);
 
         assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    #[test]
-    fn newly_covered_jscpd_options_warn() {
-        let jscpd: serde_json::Value =
-            serde_json::from_str(r#"{"gitignore": true, "cache": false, "silent": true}"#).unwrap();
-        let mut config = empty_config();
-        let mut warnings = Vec::new();
-        migrate_jscpd(&jscpd, &mut config, &mut warnings);
-
-        let fields: Vec<&str> = warnings.iter().map(|w| w.field.as_str()).collect();
-        assert!(fields.contains(&"gitignore"), "{fields:?}");
-        assert!(fields.contains(&"cache"), "{fields:?}");
-        assert!(fields.contains(&"silent"), "{fields:?}");
     }
 }

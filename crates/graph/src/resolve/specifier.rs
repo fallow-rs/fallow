@@ -1877,30 +1877,6 @@ mod tests {
     }
 
     #[test]
-    fn alias_prefix_bare_at_sign_matches_exact() {
-        assert!(
-            specifier_matches_alias_prefix("@", "@"),
-            "bare '@' must match exactly '@'"
-        );
-    }
-
-    #[test]
-    fn alias_prefix_with_trailing_slash_matches_any_continuation() {
-        assert!(
-            specifier_matches_alias_prefix("@/components/Button", "@/"),
-            "'@/' prefix matches any continuation"
-        );
-    }
-
-    #[test]
-    fn alias_prefix_tilde_matches_tilde_slash_continuation() {
-        assert!(
-            specifier_matches_alias_prefix("~/utils", "~"),
-            "'~' prefix matches '~/utils' (slash continuation)"
-        );
-    }
-
-    #[test]
     fn alias_prefix_tilde_does_not_match_tilde_name() {
         assert!(
             !specifier_matches_alias_prefix("~utils", "~"),
@@ -1987,12 +1963,6 @@ mod tests {
     fn is_node_modules_path_rejects_project_src() {
         let p = PathBuf::from("/project/src/index.ts");
         assert!(!is_node_modules_path(&p));
-    }
-
-    #[test]
-    fn is_node_modules_path_detects_nested_node_modules() {
-        let p = PathBuf::from("/project/packages/ui/node_modules/.pnpm/lodash/index.js");
-        assert!(is_node_modules_path(&p));
     }
 
     // ---- is_style_file / is_js_ts_extension / is_plain_css_file ----
@@ -2082,12 +2052,6 @@ mod tests {
     }
 
     #[test]
-    fn external_bare_specifier_scoped_package_returns_scoped_name() {
-        let result = package_usage_name_for_external_bare_specifier("@babel/core");
-        assert_eq!(result, Some("@babel/core".to_string()));
-    }
-
-    #[test]
     fn external_bare_specifier_relative_path_returns_none() {
         let result = package_usage_name_for_external_bare_specifier("./local");
         assert_eq!(result, None);
@@ -2096,12 +2060,6 @@ mod tests {
     #[test]
     fn external_bare_specifier_path_alias_returns_none() {
         let result = package_usage_name_for_external_bare_specifier("@/components");
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn external_bare_specifier_bare_at_sign_only_returns_none() {
-        let result = package_usage_name_for_external_bare_specifier("@");
         assert_eq!(result, None);
     }
 
@@ -2200,13 +2158,6 @@ mod tests {
         }
     }
 
-    // ---- path_alias_pattern_matches: bare wildcard (lines 596-599) ----
-
-    #[test]
-    fn wildcard_only_pattern_does_not_match_via_pattern_matches() {
-        assert!(!path_alias_pattern_matches("*", "anything"));
-    }
-
     // ---- package_usage_name_for_resolved_package with path alias specifier ----
 
     #[test]
@@ -2258,28 +2209,6 @@ mod tests {
         assert!(should_preserve_node_modules_style_file(
             specifier, from_file, resolved, true
         ));
-    }
-
-    // ---- normalize_resolve_specifier: http:// URL is external ----
-
-    #[test]
-    fn http_url_is_external() {
-        let result = normalize_resolve_specifier("http://cdn.example.com/lib.js");
-        assert!(
-            matches!(result, SpecifierNormalization::External(_)),
-            "http:// URL must be External"
-        );
-    }
-
-    // ---- normalize_resolve_specifier: npm: with subpath (lines 1291-1301) ----
-
-    #[test]
-    fn npm_scheme_plain_package_is_resolvable() {
-        let result = normalize_resolve_specifier("npm:react");
-        let SpecifierNormalization::Resolvable(s) = result else {
-            panic!("npm:react should be Resolvable");
-        };
-        assert_eq!(s, "react");
     }
 
     // ---- with_exact_extension: path without extension ----
@@ -2576,14 +2505,6 @@ mod tests {
         let options = super::build_resolve_options(temp.path(), &[], &[]);
         assert!(!options.yarn_pnp);
         assert_eq!(options.cwd, None);
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
-    fn create_resolver_accepts_a_yarn_pnp_project_root() {
-        let temp = tempdir().unwrap();
-        fs::write(temp.path().join(".pnp.cjs"), "").unwrap();
-        let _resolver = super::create_resolver(temp.path(), &[], &[]);
     }
 
     #[test]

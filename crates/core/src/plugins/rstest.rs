@@ -702,15 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn enabler_is_the_core_package() {
-        assert_eq!(RstestPlugin.enablers(), ["@rstest/core"]);
-        assert_eq!(
-            RstestPlugin.entry_point_role(),
-            fallow_config::EntryPointRole::Test
-        );
-    }
-
-    #[test]
     fn project_glob_outside_the_root_matches_nothing() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path().join("app");

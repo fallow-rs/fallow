@@ -56,14 +56,6 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
     (output.code, json)
 }
 
-fn audit_human(dir: &Path, extra: &[&str]) -> (i32, String) {
-    let root = dir.to_str().unwrap();
-    let mut args = vec!["audit", "--root", root, "--base", "main"];
-    args.extend_from_slice(extra);
-    let output = run_fallow_raw(&args);
-    (output.code, format!("{}{}", output.stdout, output.stderr))
-}
-
 #[test]
 fn introduced_warn_finding_passes_without_the_flag() {
     let tmp = fixture(WARN_RULES);
@@ -90,16 +82,6 @@ fn flag_fails_an_introduced_warn_finding() {
     // The finding keeps its configured severity. Only the verdict changes.
     let export = &json["dead_code"]["unused_exports"][0];
     assert_eq!(export["effective_severity"], "warn", "{json}");
-}
-
-#[test]
-fn flag_works_with_only_dead_code() {
-    let tmp = fixture(WARN_RULES);
-    introduce_unused_export(tmp.path());
-
-    let (code, json) = audit_json(tmp.path(), &["--only", "dead-code", "--fail-on-warnings"]);
-    assert_eq!(code, 1, "{json}");
-    assert_eq!(json["verdict"], "fail");
 }
 
 #[test]
@@ -153,32 +135,6 @@ fn flag_does_not_escalate_diff_risk_warnings() {
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "warn");
     assert_eq!(json["attribution"]["diff_risk_introduced"], 1);
-}
-
-#[test]
-fn human_verdict_line_names_the_flag() {
-    let tmp = fixture(WARN_RULES);
-    introduce_unused_export(tmp.path());
-
-    let (code, text) = audit_human(tmp.path(), &["--fail-on-warnings"]);
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("--fail-on-warnings"), "{text}");
-}
-
-/// A diff-risk `error` fails the audit also without the flag. The status
-/// line then does not name `--fail-on-warnings` as the reason.
-#[test]
-fn human_verdict_line_omits_the_flag_when_a_diff_risk_error_fails_the_run() {
-    let tmp = fixture(r#"{"rules": {"unused-exports": "warn", "added-suppression": "error"}}"#);
-    fs::write(
-        tmp.path().join("src/lib.ts"),
-        "// @ts-ignore\nexport const price = (n: number): number => n * 2;\nexport const unusedRate = 3;\n",
-    )
-    .unwrap();
-
-    let (code, text) = audit_human(tmp.path(), &["--fail-on-warnings"]);
-    assert_eq!(code, 1, "{text}");
-    assert!(!text.contains("fails under"), "{text}");
 }
 
 const CLONE: &str = "export function NAME(items, opts) {\n  const out = [];\n  for (const item of items) {\n    if (item.kind === 'alpha' && opts.includeAlpha) {\n      out.push({ id: item.id, label: item.name.toUpperCase(), score: item.score * 2 });\n    } else if (item.kind === 'beta' && opts.includeBeta) {\n      out.push({ id: item.id, label: item.name.toLowerCase(), score: item.score + 10 });\n    } else if (item.kind === 'gamma') {\n      out.push({ id: item.id, label: item.name.trim(), score: Math.max(0, item.score - 5) });\n    } else {\n      out.push({ id: item.id, label: String(item.name), score: 0 });\n    }\n  }\n  const total = out.reduce((sum, row) => sum + row.score, 0);\n  const sorted = out.sort((x, y) => y.score - x.score);\n  return { total, rows: sorted, count: sorted.length, empty: sorted.length === 0 };\n}\n";

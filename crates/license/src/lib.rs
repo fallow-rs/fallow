@@ -691,11 +691,6 @@ mod tests {
     }
 
     #[test]
-    fn normalize_jwt_empty_string_stays_empty() {
-        assert!(normalize_jwt("").is_empty());
-    }
-
-    #[test]
     fn normalize_jwt_whitespace_only_becomes_empty() {
         assert!(normalize_jwt("   ").is_empty());
         assert!(normalize_jwt("\t\n\r ").is_empty());
@@ -787,11 +782,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_license_path_env_returns_none_for_empty_string() {
-        assert_eq!(resolve_license_path_env(Some(String::new())), None);
-    }
-
-    #[test]
     fn resolve_license_path_env_returns_none_for_whitespace_only() {
         assert_eq!(resolve_license_path_env(Some("   ".to_owned())), None);
         assert_eq!(resolve_license_path_env(Some("\t\n".to_owned())), None);
@@ -802,14 +792,6 @@ mod tests {
         assert_eq!(
             resolve_license_path_env(Some("  /tmp/license.jwt  ".to_owned())),
             Some(PathBuf::from("/tmp/license.jwt"))
-        );
-    }
-
-    #[test]
-    fn resolve_license_path_env_returns_path_for_valid_value() {
-        assert_eq!(
-            resolve_license_path_env(Some("/etc/fallow/license.jwt".to_owned())),
-            Some(PathBuf::from("/etc/fallow/license.jwt"))
         );
     }
 

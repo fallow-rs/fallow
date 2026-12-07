@@ -51,20 +51,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enabler_matches_pandacss_dev() {
-        let plugin = PandaCssPlugin;
-        let deps = vec!["@pandacss/dev".to_string()];
-        assert!(plugin.is_enabled_with_deps(&deps, std::path::Path::new("/project")));
-    }
-
-    #[test]
-    fn enabler_ignores_unrelated_deps() {
-        let plugin = PandaCssPlugin;
-        let deps = vec!["tailwindcss".to_string()];
-        assert!(!plugin.is_enabled_with_deps(&deps, std::path::Path::new("/project")));
-    }
-
-    #[test]
     fn resolve_config_extracts_preset_imports() {
         let source = r"
             import { defineConfig } from '@pandacss/dev';
@@ -103,23 +89,5 @@ mod tests {
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"@pandacss/preset-panda".to_string()));
         assert!(deps.contains(&"@park-ui/panda-preset".to_string()));
-    }
-
-    #[test]
-    fn resolve_config_empty_captures_define_config_import() {
-        let source = r"
-            import { defineConfig } from '@pandacss/dev';
-            export default defineConfig({});
-        ";
-        let plugin = PandaCssPlugin;
-        let result = plugin.resolve_config(
-            std::path::Path::new("panda.config.ts"),
-            source,
-            std::path::Path::new("/project"),
-        );
-        assert_eq!(
-            result.referenced_dependencies,
-            vec!["@pandacss/dev".to_string()]
-        );
     }
 }

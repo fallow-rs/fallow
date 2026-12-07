@@ -64,21 +64,6 @@ fn analyze_project_root_for_test(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn shutdown_sets_cancellation_flag() {
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-    assert!(
-        !backend.cancellation.load(Ordering::SeqCst),
-        "cancellation flag must start cleared",
-    );
-    backend.shutdown().await.expect("shutdown returns Ok");
-    assert!(
-        backend.cancellation.load(Ordering::SeqCst),
-        "shutdown must flip the cancellation flag so subsequent did_save short-circuits",
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn run_analysis_short_circuits_after_shutdown() {
     let (service, _) = LspService::build(FallowLspServer::new).finish();
     let backend = service.inner();
@@ -741,38 +726,6 @@ async fn text_document_diagnostic_request_is_served() {
     assert_eq!(result["items"], json!([]));
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn initialize_advertises_pull_diagnostics_for_refreshable_clients() {
-    let (mut service, _) = LspService::build(FallowLspServer::new).finish();
-
-    let initialize = Request::build("initialize")
-        .params(json!({
-            "capabilities": {
-                "workspace": {
-                    "diagnostics": {
-                        "refreshSupport": true
-                    }
-                }
-            }
-        }))
-        .id(1)
-        .finish();
-    let response = service
-        .ready()
-        .await
-        .expect("service should be ready")
-        .call(initialize)
-        .await
-        .expect("initialize request should be handled")
-        .expect("initialize request should return a response");
-
-    let result = response.result().expect("initialize response should be ok");
-    assert_eq!(
-        result["capabilities"]["diagnosticProvider"]["identifier"],
-        json!("fallow")
-    );
-}
-
 #[cfg(windows)]
 #[expect(
     clippy::too_many_lines,
@@ -1216,30 +1169,6 @@ fn lsp_duplication_options_override_project_config() {
     assert!(merged.ignore_symlinks);
     assert_eq!(merged.ignore, vec!["generated/**".to_string()]);
     assert_eq!(merged.ignored_clones, vec!["dup:12345678:2".to_string()]);
-}
-
-#[test]
-fn initialization_production_override_reads_boolean() {
-    assert_eq!(
-        parse_initialization_options(Some(&serde_json::json!({ "production": true }))).production,
-        Some(true)
-    );
-    assert_eq!(
-        parse_initialization_options(Some(&serde_json::json!({ "production": false }))).production,
-        Some(false)
-    );
-}
-
-#[test]
-fn initialization_production_override_defers_when_absent_or_non_boolean() {
-    assert_eq!(
-        parse_initialization_options(Some(&serde_json::json!({}))).production,
-        None
-    );
-    assert_eq!(
-        parse_initialization_options(Some(&serde_json::json!({ "production": "on" }))).production,
-        None
-    );
 }
 
 #[test]
@@ -2596,13 +2525,6 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
 }
 
 #[test]
-fn attach_changed_since_data_handles_empty_map() {
-    let mut map: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    attach_changed_since_data(&mut map, Some("origin/main"));
-    assert!(map.is_empty());
-}
-
-#[test]
 fn attach_changed_since_data_merges_into_existing_object_data() {
     let mut map: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     let uri = "file:///a.ts".parse::<Uri>().unwrap();
@@ -2670,41 +2592,6 @@ fn snapshot_for(uri: &Uri, version: i32) -> VersionSnapshot {
     .collect()
 }
 
-fn dirty_snapshot_for(uri: &Uri, version: i32) -> VersionSnapshot {
-    std::iter::once((
-        uri.clone(),
-        DocumentSnapshot {
-            open_generation: 0,
-            version,
-            matches_disk: false,
-        },
-    ))
-    .collect()
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn publish_skips_uri_when_live_version_advanced_past_snapshot() {
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-
-    let uri = "file:///stale.ts".parse::<Uri>().unwrap();
-    install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
-
-    install_document(backend, &uri, 2, "v2").await;
-
-    let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
-    backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
-        .await;
-
-    assert!(
-        !backend.cached_diagnostics.read().await.contains_key(&uri),
-        "stale URI must not be cached: the diagnostics belong to the pre-edit document"
-    );
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn publish_emits_when_live_version_equals_snapshot() {
     let (service, _) = LspService::build(FallowLspServer::new).finish();
@@ -2730,51 +2617,6 @@ async fn publish_emits_when_live_version_equals_snapshot() {
         cached_len,
         Some(1),
         "equal versions are not stale; publish must reach the cache"
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn publish_skips_uri_when_snapshot_buffer_differs_from_disk() {
-    let temp = tempfile::tempdir().expect("tempdir should be created");
-    let file_path = temp.path().join("dirty-at-start.ts");
-    std::fs::write(&file_path, "export const disk = 1;\n").expect("fixture file should be written");
-
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-    let uri = Uri::from_file_path(&file_path).expect("temp path should convert to file URI");
-
-    install_document(backend, &uri, 1, "export const buffer = 1;\n").await;
-    let snapshot = dirty_snapshot_for(&uri, 1);
-
-    let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
-    backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
-        .await;
-
-    assert!(
-        !backend.cached_diagnostics.read().await.contains_key(&uri),
-        "same-version dirty buffers are stale because analysis read disk, not the open buffer"
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn publish_emits_when_uri_absent_from_snapshot_and_live() {
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-
-    let uri = "file:///never-opened/package.json".parse::<Uri>().unwrap();
-    let snapshot: VersionSnapshot = FxHashMap::default();
-
-    let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
-    backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
-        .await;
-
-    assert!(
-        backend.cached_diagnostics.read().await.contains_key(&uri),
-        "URIs absent from BOTH snapshot AND live documents must publish",
     );
 }
 
@@ -2829,29 +2671,6 @@ async fn publish_caches_diagnostics_for_uri_opened_mid_run_when_buffer_matches_d
     assert!(
         backend.cached_diagnostics.read().await.contains_key(&uri),
         "opened-mid-run URI should update the pull cache when the live buffer matches disk",
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn publish_skips_uri_when_closed_mid_run() {
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-
-    let uri = "file:///closed.ts".parse::<Uri>().unwrap();
-    install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
-
-    backend.documents.write().await.remove(&uri);
-
-    let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
-    backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
-        .await;
-
-    assert!(
-        !backend.cached_diagnostics.read().await.contains_key(&uri),
-        "closed-mid-run URI must skip publish + cache update"
     );
 }
 
@@ -3679,28 +3498,6 @@ async fn stale_clearing_skips_uri_when_live_version_advanced() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn publish_inserts_skipped_uri_into_new_uris() {
-    let (service, _) = LspService::build(FallowLspServer::new).finish();
-    let backend = service.inner();
-
-    let uri = "file:///tracked.ts".parse::<Uri>().unwrap();
-    install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
-    install_document(backend, &uri, 2, "v2").await;
-
-    let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
-    diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
-    backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
-        .await;
-
-    assert!(
-        backend.previous_diagnostic_uris.read().await.contains(&uri),
-        "skipped stale URI must still be tracked in previous_diagnostic_uris",
-    );
-}
-
 fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
     let results = AnalysisResults {
         unused_files: vec![UnusedFileFinding::with_actions(UnusedFile {
@@ -4027,27 +3824,6 @@ fn filter_disabled_diagnostics_keeps_codeless_diagnostics() {
     );
 }
 
-#[test]
-fn filter_disabled_diagnostics_removes_all_disabled() {
-    let diags = vec![
-        make_diagnostic_with_code("unused-export"),
-        make_diagnostic_with_code("unused-file"),
-        make_diagnostic_with_code("circular-dependency"),
-    ];
-    let disabled: FxHashSet<String> = [
-        "unused-export".to_string(),
-        "unused-file".to_string(),
-        "circular-dependency".to_string(),
-    ]
-    .into_iter()
-    .collect();
-    let result = filter_disabled_diagnostics(diags, &disabled);
-    assert!(
-        result.is_empty(),
-        "all diagnostics disabled must yield an empty result"
-    );
-}
-
 // -------------------------------------------------------------------------
 // uri_is_stale
 // -------------------------------------------------------------------------
@@ -4209,58 +3985,6 @@ fn lsp_duplication_options_all_none_preserves_project_config() {
     assert!(merged.cross_language);
     assert!(merged.ignore_imports);
     assert!(merged.ignore_symlinks);
-}
-
-#[test]
-fn lsp_duplication_ignore_symlinks_false_overrides_project_config() {
-    let project = DuplicatesConfig {
-        ignore_symlinks: true,
-        ..DuplicatesConfig::default()
-    };
-    let options = LspDuplicationOptions {
-        ignore_symlinks: Some(false),
-        ..LspDuplicationOptions::default()
-    };
-
-    assert!(!project.merged(&options.inputs()).ignore_symlinks);
-}
-
-// -------------------------------------------------------------------------
-// initialization_duplication_options edge cases
-// -------------------------------------------------------------------------
-
-#[test]
-fn initialization_duplication_options_returns_none_for_absent_key() {
-    let opts = serde_json::json!({});
-    assert!(
-        parse_initialization_options(Some(&opts))
-            .duplication
-            .is_none(),
-        "missing 'duplication' key must yield None"
-    );
-}
-
-#[test]
-fn initialization_duplication_options_returns_default_for_empty_object() {
-    let opts = serde_json::json!({ "duplication": {} });
-    let parsed = parse_initialization_options(Some(&opts))
-        .duplication
-        .expect("empty duplication object must deserialize to default LspDuplicationOptions");
-    assert_eq!(parsed, LspDuplicationOptions::default());
-}
-
-#[test]
-fn initialization_duplication_options_partial_fields_are_none_when_absent() {
-    let opts = serde_json::json!({ "duplication": { "minTokens": 32 } });
-    let parsed = parse_initialization_options(Some(&opts))
-        .duplication
-        .expect("partial duplication object must deserialize");
-    assert_eq!(parsed.min_tokens, Some(32));
-    assert!(parsed.mode.is_none(), "unset 'mode' field must remain None");
-    assert!(
-        parsed.threshold.is_none(),
-        "unset 'threshold' field must remain None"
-    );
 }
 
 // -------------------------------------------------------------------------

@@ -80,7 +80,7 @@ fn push_member_ref(ident: &str, refs: &mut Vec<String>) {
     }
 }
 
-pub(super) fn is_valid_member_identifier(ident: &str) -> bool {
+fn is_valid_member_identifier(ident: &str) -> bool {
     !ident.is_empty()
         && ident
             .chars()

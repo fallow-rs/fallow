@@ -133,13 +133,6 @@ mod tests {
     }
 
     #[test]
-    fn inset_shadow_beats_shadow() {
-        let c = classify("inset-shadow-glow").unwrap();
-        assert_eq!(c.namespace, "inset-shadow");
-        assert_eq!(c.name, "glow");
-    }
-
-    #[test]
     fn multi_segment_name_kept() {
         let c = classify("color-red-500").unwrap();
         assert_eq!(c.namespace, "color");

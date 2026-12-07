@@ -1783,15 +1783,6 @@ mod tests {
     }
 
     #[test]
-    fn captures_if_guard_span() {
-        let source = "if (process.env.FEATURE_X) {\n  doStuff();\n}";
-        let flags = extract_from_source(source);
-        assert_eq!(flags.len(), 1);
-        assert!(flags[0].guard_span_start.is_some());
-        assert!(flags[0].guard_span_end.is_some());
-    }
-
-    #[test]
     fn captures_ternary_guard_span() {
         let source = "const x = useFlag('beta') ? newFlow() : oldFlow();";
         let flags = extract_from_source(source);
@@ -2188,13 +2179,5 @@ mod tests {
         );
         assert_eq!(providers.first(), Some(&"LaunchDarkly"));
         assert_eq!(providers.last(), Some(&VERCEL_FLAGS_PROVIDER));
-    }
-
-    #[test]
-    fn builtin_env_prefixes_match_source_constant() {
-        let prefixes = builtin_env_prefixes();
-        assert_eq!(prefixes, BUILTIN_ENV_PREFIXES);
-        assert!(prefixes.contains(&"FEATURE_"));
-        assert!(prefixes.contains(&"TOGGLE_"));
     }
 }

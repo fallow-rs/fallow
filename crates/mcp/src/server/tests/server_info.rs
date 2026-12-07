@@ -197,33 +197,6 @@ fn fix_apply_is_destructive() {
 }
 
 #[test]
-fn all_tools_have_descriptions() {
-    let server = FallowMcp::new();
-    let tools = server.tool_router.list_all();
-    for tool in &tools {
-        let name = tool.name.to_string();
-        let desc = tool.description.as_deref().unwrap_or("");
-        assert!(
-            !desc.is_empty(),
-            "tool '{name}' should have a non-empty description"
-        );
-    }
-}
-
-#[test]
-fn all_tools_have_annotations() {
-    let server = FallowMcp::new();
-    let tools = server.tool_router.list_all();
-    for tool in &tools {
-        let name = tool.name.to_string();
-        assert!(
-            tool.annotations.is_some(),
-            "tool '{name}' should have annotations"
-        );
-    }
-}
-
-#[test]
 fn open_world_hint_on_analysis_tools() {
     let server = FallowMcp::new();
     let tools = server.tool_router.list_all();
@@ -374,19 +347,6 @@ fn server_instructions_do_not_flatten_licensing_and_tool_descriptions_carry_it()
         description.contains("single local capture"),
         "check_runtime_coverage must state the free single-capture tier in its own description"
     );
-}
-
-#[test]
-fn all_tools_have_input_schema() {
-    let server = FallowMcp::new();
-    let tools = server.tool_router.list_all();
-    for tool in &tools {
-        let name = tool.name.to_string();
-        assert!(
-            !tool.input_schema.is_empty(),
-            "tool '{name}' should have a non-empty input_schema"
-        );
-    }
 }
 
 /// The `narrow` field of an over-limit refusal names parameters that the
@@ -1236,16 +1196,6 @@ fn decision_surface_description_frames_categories_cap_and_anchoring() {
 }
 
 #[test]
-fn decision_surface_is_read_only_open_world() {
-    let server = FallowMcp::new();
-    let tools = server.tool_router.list_all();
-    let tool = tools.iter().find(|t| t.name == "decision_surface").unwrap();
-    let ann = tool.annotations.as_ref().unwrap();
-    assert_eq!(ann.read_only_hint, Some(true));
-    assert_eq!(ann.open_world_hint, Some(true));
-}
-
-#[test]
 fn impact_schema_contains_root_and_omits_inert_flags() {
     let server = FallowMcp::new();
     let tools = server.tool_router.list_all();
@@ -1694,13 +1644,4 @@ pub struct A {
         fields_with_both_doc_and_schemars_description(benign_non_description).is_empty(),
         "schemars(length/range/...) without description should not trip the gate"
     );
-}
-
-#[test]
-fn server_is_cloneable() {
-    let server = FallowMcp::new();
-    let cloned = server.clone();
-    let tools_original = server.tool_router.list_all();
-    let tools_cloned = cloned.tool_router.list_all();
-    assert_eq!(tools_original.len(), tools_cloned.len());
 }

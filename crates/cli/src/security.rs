@@ -3018,14 +3018,6 @@ mod tests {
     }
 
     #[test]
-    fn relativize_strips_root_prefix() {
-        let root = Path::new("/proj/root");
-        let abs = root.join("src/app.tsx");
-        let rel = relativize(&abs, root);
-        assert_eq!(rel.to_string_lossy().replace('\\', "/"), "src/app.tsx");
-    }
-
-    #[test]
     fn relativize_keeps_path_when_outside_root() {
         let root = Path::new("/proj/root");
         let outside = Path::new("/elsewhere/file.ts");

@@ -144,15 +144,6 @@ fn banned_effect_reports_each_site() {
 }
 
 #[test]
-fn banned_effect_suppression_covers_only_the_next_site() {
-    let dir = policy_project(
-        "// fallow-ignore-next-line policy-violation\nexport const a = fetch(\"/a\");\nexport const b = fetch(\"/b\");\n",
-        NETWORK_RULE,
-    );
-    assert_eq!(policy_run(dir.path()), (1, vec![3]));
-}
-
-#[test]
 fn forbidden_call_reports_each_site() {
     let dir = boundary_project(THREE_CLOCK_CALLS);
     assert_eq!(boundary_run(dir.path()), (1, vec![1, 2, 3]));

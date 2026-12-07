@@ -21,7 +21,7 @@ Analysis:
   dead-code      Analyze unused code and dependency hygiene
   guard          Show which architecture rules apply to files before editing
   architecture   Check import cycles, boundaries, and policy rules after editing
-  dupes          Find copy-paste and structural code duplication
+  dupes          Find exact and structural code duplication
   health         Analyze complexity, maintainability, hotspots, and coverage gaps
   flags          Detect feature flag usage patterns
   security       Find local security candidates for verification (opt-in)
@@ -107,7 +107,7 @@ pub const TOP_LEVEL_AFTER_LONG_HELP: &str = concat!(
 #[derive(Parser)]
 #[command(
     name = "fallow",
-    about = "Codebase analyzer for TypeScript and JavaScript: unused code, circular dependencies, code duplication, complexity hotspots, and architecture boundaries",
+    about = "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
     version,
     disable_version_flag = true,
     help_template = TOP_LEVEL_HELP_TEMPLATE,

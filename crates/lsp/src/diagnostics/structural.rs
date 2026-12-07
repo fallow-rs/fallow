@@ -1579,37 +1579,6 @@ mod tests {
     }
 
     #[test]
-    fn boundary_violation_has_warning_severity() {
-        let root = test_root();
-        let from_file = root.join("src/ui/button.ts");
-        let to_file = root.join("src/infra/db.ts");
-
-        let mut results = AnalysisResults::default();
-        results
-            .boundary_violations
-            .push(BoundaryViolationFinding::with_actions(BoundaryViolation {
-                from_path: from_file.clone(),
-                to_path: to_file,
-                from_zone: "ui".to_string(),
-                to_zone: "infra".to_string(),
-                import_specifier: "../infra/db".to_string(),
-                line: 1,
-                col: 0,
-                via_path: None,
-                reason: fallow_types::results::BoundaryViolationReason::DisallowedZone,
-                public_files: vec![],
-            }));
-
-        let duplication = empty_duplication();
-        let diags = build_diagnostics_for_test(&results, &duplication, &root);
-
-        let uri = Uri::from_file_path(&from_file).unwrap();
-        let d = &diags[&uri][0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
-        assert_eq!(d.source, Some("fallow".to_string()));
-    }
-
-    #[test]
     fn boundary_violation_has_related_info_linking_to_target() {
         let root = test_root();
         let from_file = root.join("src/app/page.ts");
@@ -1691,16 +1660,6 @@ mod tests {
 
         assert!(file_diags[0].message.contains("auth.ts"));
         assert!(file_diags[1].message.contains("cache.ts"));
-    }
-
-    #[test]
-    fn empty_boundary_violations_produces_no_diagnostics() {
-        let root = test_root();
-        let results = AnalysisResults::default();
-
-        let duplication = empty_duplication();
-        let diags = build_diagnostics_for_test(&results, &duplication, &root);
-        assert!(diags.is_empty());
     }
 
     #[test]

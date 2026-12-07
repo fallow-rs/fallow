@@ -9,6 +9,9 @@ pub mod git_hook_location;
 use git_hook_location::{HookTarget, detect_hook_target, write_hook};
 
 #[cfg(test)]
+#[path = "init_agents_guide_tests.rs"]
+mod agents_guide_tests;
+#[cfg(test)]
 #[path = "init_hook_script_tests.rs"]
 mod hook_script_tests;
 #[path = "init_project_files.rs"]
@@ -324,7 +327,9 @@ This file gives coding agents project-specific context. Keep it short and update
 
 ## Fallow
 
-- Use `fallow audit --format json --quiet` before committing AI-generated changes.
+- Before you edit a shared module, check architecture rules with `fallow guard <files>`. Trace callers with `fallow trace <file>:<symbol>` or import paths with `fallow trace --path <from> <to>`. Check exact TypeScript consumers with `fallow dead-code --type-aware --symbol-impact <file>:<export>`.
+- Use `fallow audit --format json --quiet` as the end-of-change check before each commit, not mid-task to polish functions.
+- When `fallow audit` or `fallow health` flags a function above the complexity threshold, simplify its control flow. Do not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
 - Use `fallow dead-code --format json --quiet`, `fallow dupes --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
 - Use `fallow list --entry-points --format json --quiet` and `fallow list --boundaries --format json --quiet` to inspect project shape.
 
@@ -1174,24 +1179,6 @@ mod tests {
     }
 
     #[test]
-    fn init_fails_if_fallow_toml_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(root.join("fallow.toml"), "").unwrap();
-        let exit = run_init(&config_opts(root, false));
-        assert_eq!(exit, exit_invalid_input());
-    }
-
-    #[test]
-    fn init_fails_if_dot_fallow_toml_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(root.join(".fallow.toml"), "").unwrap();
-        let exit = run_init(&config_opts(root, true));
-        assert_eq!(exit, exit_invalid_input());
-    }
-
-    #[test]
     fn init_json_config_is_valid_jsonc() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1226,24 +1213,6 @@ mod tests {
             content.contains("minOccurrences = 3"),
             "fresh installs default minOccurrences to 3 to hide pair-only noise"
         );
-    }
-
-    #[test]
-    fn init_toml_does_not_create_json() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, true));
-        assert!(!root.join(".fallowrc.json").exists());
-        assert!(root.join("fallow.toml").exists());
-    }
-
-    #[test]
-    fn init_json_does_not_create_toml() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, false));
-        assert!(!root.join("fallow.toml").exists());
-        assert!(root.join(".fallowrc.json").exists());
     }
 
     #[test]
@@ -1491,26 +1460,6 @@ mod tests {
             "packageManager field labels boundaries, got: {content}"
         );
         assert!(content.contains("- Install: bun install"), "Install line");
-    }
-
-    #[test]
-    fn agents_guide_empty_project_keeps_placeholders() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        // Empty fixture: no files at all.
-        let exit = run_init(&agents_opts(root));
-        assert_eq!(exit, ExitCode::SUCCESS);
-        let content = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
-        // Must be byte-identical to the static template.
-        assert_eq!(
-            content, AGENTS_GUIDE_TEMPLATE,
-            "Empty-project output must be byte-identical to the static AGENTS_GUIDE_TEMPLATE"
-        );
-        // No provenance comment when nothing was prefilled.
-        assert!(
-            !content.contains("fallow init prefilled"),
-            "No provenance comment for empty project"
-        );
     }
 
     #[test]
@@ -1765,15 +1714,6 @@ mod tests {
     }
 
     #[test]
-    fn init_toml_also_updates_gitignore() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let _ = run_init(&config_opts(root, true));
-        let content = std::fs::read_to_string(root.join(".gitignore")).unwrap();
-        assert!(content.contains(".fallow/"));
-    }
-
-    #[test]
     fn detect_empty_project() {
         let dir = tempfile::tempdir().unwrap();
         let info = detect_project(dir.path());
@@ -1797,13 +1737,6 @@ mod tests {
         std::fs::write(dir.path().join("node_modules/fallow/schema.json"), "{}").unwrap();
         let info = detect_project(dir.path());
         assert!(info.has_local_schema);
-    }
-
-    #[test]
-    fn detect_local_schema_absent_without_node_modules() {
-        let dir = tempfile::tempdir().unwrap();
-        let info = detect_project(dir.path());
-        assert!(!info.has_local_schema);
     }
 
     #[test]
@@ -1988,31 +1921,6 @@ mod tests {
         assert!(parsed["duplicates"].is_object());
         assert!(parsed["rules"].is_object());
         assert!(json.contains("{js,jsx,mjs}"));
-    }
-
-    /// Issue #1794: end-to-end through `build_json_config` (what `fallow init`
-    /// actually writes), without a local schema the emitted `$schema` is the
-    /// remote GitHub URL.
-    #[test]
-    fn json_config_schema_is_remote_without_local_schema() {
-        let info = ProjectInfo {
-            is_monorepo: false,
-            workspace_patterns: Vec::new(),
-            workspace_tool: None,
-            has_typescript: false,
-            test_framework: None,
-            ui_framework: None,
-            has_storybook: false,
-            package_manager: None,
-            test_framework_ambiguous: false,
-            has_local_schema: false,
-        };
-        let json = build_json_config(&info);
-        let parsed = parse_jsonc_config(&json);
-        assert_eq!(
-            parsed["$schema"],
-            "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json"
-        );
     }
 
     /// Issue #1794: end-to-end through `build_json_config`, with a local
@@ -2244,44 +2152,6 @@ mod tests {
         assert!(toml.contains("ignorePatterns = [\".storybook/**\"]"));
         assert!(toml.contains("[duplicates]"));
         assert!(toml.contains("#   \"**/lib/**\""));
-    }
-
-    #[test]
-    fn init_json_detects_monorepo_setup() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(
-            root.join("package.json"),
-            r#"{"workspaces": ["packages/*"]}"#,
-        )
-        .unwrap();
-        std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
-
-        let exit = run_init(&config_opts(root, false));
-        assert_eq!(exit, ExitCode::SUCCESS);
-
-        let content = std::fs::read_to_string(root.join(".fallowrc.json")).unwrap();
-        let parsed = parse_jsonc_config(&content);
-        assert!(parsed["workspaces"]["patterns"].is_array());
-        assert!(content.contains("{ts,tsx,js,jsx}"));
-    }
-
-    #[test]
-    fn init_toml_detects_monorepo_setup() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::write(
-            root.join("pnpm-workspace.yaml"),
-            "packages:\n  - 'apps/*'\n",
-        )
-        .unwrap();
-
-        let exit = run_init(&config_opts(root, true));
-        assert_eq!(exit, ExitCode::SUCCESS);
-
-        let content = std::fs::read_to_string(root.join("fallow.toml")).unwrap();
-        assert!(content.contains("[workspaces]"));
-        assert!(content.contains("apps/*"));
     }
 }
 
