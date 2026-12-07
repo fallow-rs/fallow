@@ -24,7 +24,7 @@ use super::types::ResolveResult;
 
 /// A Vitest mock operation retaining enough resolution state for the global
 /// cross-tsconfig bare-specifier upgrade and canonical final-state selection.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct ResolvedVitestMockOperation {
     /// File that declared this operation.
     pub(super) source_file: FileId,

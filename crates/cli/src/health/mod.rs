@@ -27,10 +27,10 @@ use std::time::Instant;
 use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
 use fallow_engine::health::{
-    HealthError, HealthExecutionOptions, HealthGateOptions, HealthGroupResolver,
+    HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthGroupResolver,
     HealthPipelineInputs, HealthScopeInputs, HealthSeams, HealthSharedParseData, HealthSort,
     PathGroup, RuntimeCoverageSeamInput, execute_health_inner_with_baseline,
-    validate_health_churn_file,
+    execute_health_inner_with_delta, validate_health_churn_file,
 };
 use fallow_engine::resolved_run::Runnable;
 
@@ -268,6 +268,26 @@ pub fn execute_health_with_shared_parse_in(
     )
 }
 
+/// Run health analysis using pre-parsed modules and an optional in-memory delta
+/// mode for `fallow audit`.
+pub fn execute_health_with_shared_parse_and_delta_in<'a>(
+    opts: &HealthOptions<'a>,
+    shared: HealthSharedParseData,
+    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    run: Runnable<'_>,
+    delta_mode: Option<HealthDeltaMode<'a>>,
+) -> Result<HealthResult, ExitCode> {
+    let (config, config_ms) = load_health_config_in(opts, run)?;
+    execute_health_with_shared_parse_and_config_with_delta(
+        opts,
+        shared,
+        pre_computed_duplication,
+        config,
+        config_ms,
+        delta_mode,
+    )
+}
+
 /// [`execute_health_with_shared_parse_in`] with a config that the caller loaded
 /// through [`load_health_config_in`]. `config_ms` is the time of that load.
 pub fn execute_health_with_shared_parse_and_config(
@@ -277,6 +297,24 @@ pub fn execute_health_with_shared_parse_and_config(
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
 ) -> Result<HealthResult, ExitCode> {
+    execute_health_with_shared_parse_and_config_with_delta(
+        opts,
+        shared,
+        pre_computed_duplication,
+        config,
+        config_ms,
+        None,
+    )
+}
+
+fn execute_health_with_shared_parse_and_config_with_delta<'a>(
+    opts: &HealthOptions<'a>,
+    shared: HealthSharedParseData,
+    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    config: fallow_config::ResolvedConfig,
+    config_ms: f64,
+    delta_mode: Option<HealthDeltaMode<'a>>,
+) -> Result<HealthResult, ExitCode> {
     let scope_inputs = build_health_scope_inputs(opts, &config, &shared.files)?;
     let workspace_diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
     let workspaces = shared.workspaces;
@@ -284,30 +322,41 @@ pub fn execute_health_with_shared_parse_and_config(
     // The health pass holds the last other reference to the parsed modules.
     // This reference makes the helper thread, not the report thread, free them.
     let modules = std::sync::Arc::clone(&shared.modules);
-    let result = execute_health_inner_with_baseline(
-        opts,
-        HealthPipelineInputs {
-            config,
-            files: shared.files,
-            modules: shared.modules,
-            config_ms,
-            discover_ms: 0.0,
-            parse_ms: 0.0,
-            parse_cpu_ms: 0.0,
-            shared_parse: true,
-            pre_computed_analysis: shared.analysis_output,
-            dead_code_results: shared.dead_code_results,
-            styling_artifacts: None,
-            pre_computed_duplication,
-            workspaces,
-            workspace_diagnostics,
-        },
-        scope_inputs,
-        &seams,
-    );
-    crate::check::drop_in_background(modules);
+    let is_capture = matches!(delta_mode, Some(HealthDeltaMode::Capture { .. }));
+    let is_replay = matches!(delta_mode, Some(HealthDeltaMode::Replay { .. }));
+    let pipeline_input = HealthPipelineInputs {
+        config,
+        files: shared.files,
+        modules: shared.modules,
+        config_ms,
+        discover_ms: 0.0,
+        parse_ms: 0.0,
+        parse_cpu_ms: 0.0,
+        shared_parse: true,
+        pre_computed_analysis: shared.analysis_output,
+        dead_code_results: shared.dead_code_results,
+        styling_artifacts: None,
+        pre_computed_duplication,
+        workspaces,
+        workspace_diagnostics,
+    };
+    let result = if let Some(mode) = delta_mode {
+        execute_health_inner_with_delta(opts, pipeline_input, scope_inputs, &seams, Some(mode))
+    } else {
+        execute_health_inner_with_baseline(opts, pipeline_input, scope_inputs, &seams)
+    };
+    // Release HEAD's `Arc<[ModuleInfo]>` synchronously when capturing delta so
+    // `AuditDeadCodeDeltaState` gets exclusive ownership for zero-copy in-place
+    // base module patching.
+    if is_capture {
+        drop(modules);
+    } else {
+        crate::check::drop_in_background(modules);
+    }
     let (analysis, saved_baseline_mode) = result.map_err(|e| health_err_to_exit(e, opts.output))?;
-    record_health_telemetry(&analysis.report, analysis.coverage_gaps_has_findings);
+    if !is_replay {
+        record_health_telemetry(&analysis.report, analysis.coverage_gaps_has_findings);
+    }
     Ok(HealthResult {
         analysis,
         saved_baseline_mode,

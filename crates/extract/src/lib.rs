@@ -453,6 +453,38 @@ pub fn parse_all_files_observed(
     }
 }
 
+/// Parse one in-memory source string with the exact request settings of
+/// [`parse_all_files_observed`].
+#[must_use]
+pub fn parse_source_with_request(
+    file_id: FileId,
+    path: &Path,
+    raw_source: &str,
+    request: &ParseRequest<'_>,
+) -> ModuleInfo {
+    let source = strip_bom(raw_source);
+    let content_hash = xxhash_rust::xxh3::xxh3_64(source.as_bytes());
+    css_masked_bytes::take();
+    let module = module_parse::parse_source_without_bom(
+        file_id,
+        path,
+        source,
+        content_hash,
+        request.needs.complexity,
+        &module_parse::ExtractionOptions {
+            flag_patterns: request.flag_patterns,
+            mode: request.mode,
+            call_facts: request.needs.call_facts,
+            flags: request.needs.flags,
+            component_contracts: request.needs.component_contracts,
+            security: request.needs.security,
+            observer: request.observer,
+        },
+    );
+    let _ = css_masked_bytes::take();
+    module
+}
+
 /// Whether the parse served `file_id` from cache metadata, given the sorted
 /// [`ParseResult::metadata_hits`] of that parse.
 ///

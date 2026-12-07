@@ -578,6 +578,8 @@ pub struct AggregatedPluginResult {
     /// a directory to the support role when the directory is not a workspace
     /// package (issue #5270).
     pub web_server_app_dirs: Vec<PathBuf>,
+    /// Absolute paths of configuration files that plugins parsed during this run.
+    pub resolved_config_files: FxHashSet<PathBuf>,
 }
 
 /// A default JSX runtime package credit rule and the config file that sets it.
@@ -778,6 +780,7 @@ impl AggregatedPluginResult {
             jsx_package_credits,
             tsconfig_jsx_dirs,
             web_server_app_dirs,
+            resolved_config_files,
         } = other;
 
         self.entry_patterns.extend(entry_patterns);
@@ -789,11 +792,10 @@ impl AggregatedPluginResult {
         self.used_exports.extend(used_exports);
         self.config_export_credits.extend(config_export_credits);
         self.used_class_members.extend(used_class_members);
-        for contract in framework_class_member_contracts {
-            if !self.framework_class_member_contracts.contains(&contract) {
-                self.framework_class_member_contracts.push(contract);
-            }
-        }
+        push_missing(
+            &mut self.framework_class_member_contracts,
+            framework_class_member_contracts,
+        );
         self.referenced_dependencies.extend(referenced_dependencies);
         self.package_referenced_dependencies
             .extend(package_referenced_dependencies);
@@ -833,6 +835,7 @@ impl AggregatedPluginResult {
         push_missing(&mut self.tsconfig_jsx_dirs, tsconfig_jsx_dirs);
         push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
         push_missing(&mut self.config_diagnostics, config_diagnostics);
+        self.resolved_config_files.extend(resolved_config_files);
     }
 
     /// Add the result of a script stage that ran on an empty result.

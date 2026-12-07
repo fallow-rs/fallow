@@ -248,6 +248,30 @@ impl ThemeUsageScanPlan {
         self.needs_unused_scan() || self.needs_consumer_scan()
     }
 
+    pub(super) fn snapshot_unused_found(&self) -> Vec<bool> {
+        self.unused_found
+            .iter()
+            .map(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            .collect()
+    }
+
+    pub(super) fn apply_pre_found_unused(&self, pre: &[bool]) {
+        for (idx, &found) in pre.iter().enumerate() {
+            if found
+                && let Some(flag) = self.unused_found.get(idx)
+                && !flag.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                self.unused_found_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(super) fn clear_consumer_scan(&mut self) {
+        self.consumer_candidates.clear();
+        self.consumer_dash_names.clear();
+    }
+
     pub(super) fn is_target_extension(extension: Option<&str>) -> bool {
         extension.is_some_and(|ext| THEME_USAGE_SOURCE_EXTS.contains(&ext))
     }

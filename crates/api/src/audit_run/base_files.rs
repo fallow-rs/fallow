@@ -81,6 +81,292 @@ pub fn can_reuse_current_as_base(
     true
 }
 
+/// Result of inspecting changed files against `base_ref` in one batched
+/// `git cat-file --batch` pass for in-memory base execution.
+pub enum InMemoryBaseFiles {
+    /// Every changed file is non-behavioral or token-equivalent to `base_ref`,
+    /// so HEAD's snapshot can stand in for the base.
+    ReuseHead,
+    /// Every analysis input is a modified existing standard JS/TS source file
+    /// whose base content was read in memory, alongside optional base contents
+    /// of modified markdown files and newly added non-behavioral docs.
+    Eligible {
+        /// Modified JS/TS source files mapped to their base text.
+        sources: FxHashMap<PathBuf, String>,
+        /// Modified `.md` files that existed at `base_ref`, mapped to their
+        /// base text. Newly added `.md` files are omitted.
+        markdown_sources: FxHashMap<PathBuf, String>,
+        /// Non-behavioral doc files added in HEAD (absent at `base_ref`).
+        added_docs: Vec<PathBuf>,
+    },
+    /// At least one changed file prevents in-memory base execution.
+    Ineligible,
+}
+
+/// Fast, zero-I/O path pre-filter checking whether every changed path is a
+/// candidate for in-memory base execution (cache artifact, non-behavioral doc,
+/// or standard non-config JS/TS source).
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow standardizes on FxHashSet across the workspace"
+)]
+pub fn is_in_memory_base_path_candidate(
+    changed_files: &FxHashSet<PathBuf>,
+    cache_dir: Option<&Path>,
+) -> bool {
+    if changed_files.is_empty() {
+        return false;
+    }
+    let canonical_cache_dir = cache_dir.and_then(|dir| dunce::canonicalize(dir).ok());
+    changed_files.iter().all(|path| {
+        cache_dir
+            .is_some_and(|dir| is_fallow_cache_artifact(path, dir, canonical_cache_dir.as_deref()))
+            || is_non_behavioral_doc(path)
+            || (is_standard_js_ts_source(path) && !is_likely_config_source(path))
+    })
+}
+
+/// Inspect changed files against `base_ref` in a single batched `git cat-file`
+/// pass, returning either [`InMemoryBaseFiles::ReuseHead`], the in-memory base
+/// sources for delta replay, or [`InMemoryBaseFiles::Ineligible`].
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow standardizes on FxHashSet across the workspace"
+)]
+pub fn inspect_base_files_for_in_memory(
+    root: &Path,
+    cache_dir: Option<&Path>,
+    base_ref: &str,
+    changed_files: &FxHashSet<PathBuf>,
+    compare_line_counts: bool,
+) -> InMemoryBaseFiles {
+    let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
+        return InMemoryBaseFiles::Ineligible;
+    };
+    let ctx = BaseInspectContext {
+        root,
+        base_ref,
+        cache_dir,
+        canonical_cache_dir: cache_dir.and_then(|dir| dunce::canonicalize(dir).ok()),
+        canonical_git_root: dunce::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone()),
+        git_root,
+        compare_line_counts,
+    };
+    let mut state = BaseInspectState::default();
+    for path in changed_files {
+        if !inspect_one_base_file(&ctx, path, &mut state) {
+            return InMemoryBaseFiles::Ineligible;
+        }
+    }
+    if !state.base_paths_to_verify.is_empty()
+        && !all_base_paths_are_regular_files(ctx.root, ctx.base_ref, &state.base_paths_to_verify)
+    {
+        return InMemoryBaseFiles::Ineligible;
+    }
+    if state.all_reusable {
+        InMemoryBaseFiles::ReuseHead
+    } else {
+        InMemoryBaseFiles::Eligible {
+            sources: state.sources,
+            markdown_sources: state.markdown_sources,
+            added_docs: state.added_docs,
+        }
+    }
+}
+
+struct BaseInspectContext<'a> {
+    root: &'a Path,
+    base_ref: &'a str,
+    cache_dir: Option<&'a Path>,
+    canonical_cache_dir: Option<PathBuf>,
+    git_root: PathBuf,
+    canonical_git_root: PathBuf,
+    compare_line_counts: bool,
+}
+
+struct BaseInspectState {
+    reader: Option<BaseFileReader>,
+    all_reusable: bool,
+    sources: FxHashMap<PathBuf, String>,
+    markdown_sources: FxHashMap<PathBuf, String>,
+    added_docs: Vec<PathBuf>,
+    base_paths_to_verify: Vec<PathBuf>,
+}
+
+impl Default for BaseInspectState {
+    fn default() -> Self {
+        Self {
+            reader: None,
+            all_reusable: true,
+            sources: FxHashMap::default(),
+            markdown_sources: FxHashMap::default(),
+            added_docs: Vec::new(),
+            base_paths_to_verify: Vec::new(),
+        }
+    }
+}
+
+fn inspect_one_base_file(
+    ctx: &BaseInspectContext<'_>,
+    path: &Path,
+    state: &mut BaseInspectState,
+) -> bool {
+    if ctx
+        .cache_dir
+        .is_some_and(|dir| is_fallow_cache_artifact(path, dir, ctx.canonical_cache_dir.as_deref()))
+    {
+        return true;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    if is_non_behavioral_doc(path) {
+        return inspect_non_behavioral_doc(ctx, path, state);
+    }
+    if !is_standard_js_ts_source(path) || is_likely_config_source(path) {
+        return false;
+    }
+    let Ok(current) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Some(relative) = strip_git_root(path, &ctx.canonical_git_root, &ctx.git_root) else {
+        return false;
+    };
+    let Some(base) = read_base_content(ctx, relative, &mut state.reader) else {
+        return false;
+    };
+    state.base_paths_to_verify.push(relative.to_path_buf());
+    if current == base {
+        return true;
+    }
+    if (ctx.compare_line_counts && current.lines().count() != base.lines().count())
+        || !js_ts_tokens_equivalent(path, &current, &base)
+    {
+        state.all_reusable = false;
+    }
+    state.sources.insert(path.to_path_buf(), base);
+    true
+}
+
+fn inspect_non_behavioral_doc(
+    ctx: &BaseInspectContext<'_>,
+    path: &Path,
+    state: &mut BaseInspectState,
+) -> bool {
+    let Some(relative) = strip_git_root(path, &ctx.canonical_git_root, &ctx.git_root) else {
+        return false;
+    };
+    let Some(reader) = ensure_base_reader(&mut state.reader, ctx.root) else {
+        return false;
+    };
+    match reader.read(ctx.base_ref, relative) {
+        BaseRead::Content(text) => {
+            state.base_paths_to_verify.push(relative.to_path_buf());
+            if is_markdown_doc(path) {
+                state.markdown_sources.insert(path.to_path_buf(), text);
+            }
+            true
+        }
+        BaseRead::Missing => {
+            state.all_reusable = false;
+            state.added_docs.push(path.to_path_buf());
+            true
+        }
+        BaseRead::Error => false,
+    }
+}
+
+fn read_base_content(
+    ctx: &BaseInspectContext<'_>,
+    relative: &Path,
+    reader_slot: &mut Option<BaseFileReader>,
+) -> Option<String> {
+    let reader = ensure_base_reader(reader_slot, ctx.root)?;
+    match reader.read(ctx.base_ref, relative) {
+        BaseRead::Content(base) => Some(base),
+        BaseRead::Missing | BaseRead::Error => None,
+    }
+}
+
+fn all_base_paths_are_regular_files(root: &Path, base_ref: &str, relatives: &[PathBuf]) -> bool {
+    let mut unique: Vec<String> = relatives
+        .iter()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let mut cmd = fallow_engine::changed_files::git_command_in(root);
+    cmd.args(["ls-tree", "-z", base_ref, "--"])
+        .args(&unique)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let Ok(output) = cmd.output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let mut count = 0usize;
+    for record in output.stdout.split(|&b| b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        let Some(meta) = record.split(|&b| b == b'\t').next() else {
+            return false;
+        };
+        let mut parts = meta.split(|&b| b == b' ');
+        let mode = parts.next();
+        let kind = parts.next();
+        if !matches!(mode, Some(b"100644" | b"100755")) || kind != Some(b"blob") {
+            return false;
+        }
+        count += 1;
+    }
+    count == unique.len()
+}
+
+fn strip_git_root<'a>(path: &'a Path, canonical: &Path, raw: &Path) -> Option<&'a Path> {
+    path.strip_prefix(canonical)
+        .or_else(|_| path.strip_prefix(raw))
+        .ok()
+}
+
+fn ensure_base_reader<'a>(
+    slot: &'a mut Option<BaseFileReader>,
+    root: &Path,
+) -> Option<&'a mut BaseFileReader> {
+    if slot.is_none() {
+        *slot = BaseFileReader::spawn(root);
+    }
+    slot.as_mut()
+}
+
+fn is_standard_js_ts_source(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "mts" | "cjs" | "cts")
+    )
+}
+
+fn is_likely_config_source(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+    lower.contains(".config.")
+        || (lower.starts_with('.') && lower.contains("rc."))
+        || lower.starts_with("fallow.")
+}
+
+fn is_markdown_doc(path: &Path) -> bool {
+    matches!(path.extension().and_then(|ext| ext.to_str()), Some("md"))
+}
+
 /// The export names of changed files at the merge base of `base_ref` and
 /// `HEAD`, the base side of the audit diff.
 ///
@@ -345,5 +631,110 @@ mod tests {
         reader.stdin.take();
 
         assert_eq!(reader.read("HEAD", Path::new("README.md")), BaseRead::Error);
+    }
+
+    #[test]
+    fn in_memory_base_path_candidate_accepts_sources_docs_and_cache_only() {
+        let root = Path::new("/repo");
+        let cache = root.join(".fallow-cache");
+        let ok: FxHashSet<PathBuf> = [
+            root.join("src/app.ts"),
+            root.join("src/widget.tsx"),
+            root.join("README.md"),
+            cache.join("parse.bin"),
+        ]
+        .into_iter()
+        .collect();
+        assert!(is_in_memory_base_path_candidate(&ok, Some(&cache)));
+
+        for rejected in [
+            root.join("package.json"),
+            root.join("src/styles.css"),
+            root.join("vite.config.ts"),
+            root.join(".eslintrc.js"),
+            root.join("fallow.config.mjs"),
+        ] {
+            let mut set = ok.clone();
+            set.insert(rejected.clone());
+            assert!(
+                !is_in_memory_base_path_candidate(&set, Some(&cache)),
+                "expected {} to be rejected",
+                rejected.display()
+            );
+        }
+    }
+
+    #[test]
+    fn inspect_base_files_classifies_reuse_eligible_and_added_source() {
+        let tmp = tempfile::TempDir::new().expect("temp dir should be created");
+        let root = dunce::canonicalize(tmp.path()).expect("temp dir should canonicalize");
+        let git = |args: &[&str]| {
+            let status = fallow_engine::changed_files::git_command_in(&root)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("git command should run");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::create_dir_all(root.join("src")).expect("src dir should be created");
+        let src_a = root.join("src/a.ts");
+        let readme = root.join("README.md");
+        std::fs::write(&src_a, "export const a = 1;\n").expect("src/a.ts should write");
+        std::fs::write(&readme, "# Base\n").expect("README.md should write");
+        git(&["add", "."]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"]);
+
+        // Comment-only change without line-count comparison -> ReuseHead.
+        std::fs::write(&src_a, "export const a = 1; // note\n").expect("comment edit should write");
+        let changed: FxHashSet<PathBuf> = std::iter::once(src_a.clone()).collect();
+        assert!(matches!(
+            inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false),
+            InMemoryBaseFiles::ReuseHead
+        ));
+
+        // Behavioral edit + modified README.md + newly added notes.md -> Eligible
+        // with base texts for modified files and added markdown omitted.
+        let added_md = root.join("notes.md");
+        std::fs::write(&src_a, "export const a = 2;\nexport const b = 3;\n")
+            .expect("behavioral edit should write");
+        std::fs::write(&readme, "# Head\n").expect("README.md edit should write");
+        std::fs::write(&added_md, "# New\n").expect("notes.md should write");
+        let changed: FxHashSet<PathBuf> = [src_a.clone(), readme.clone(), added_md.clone()]
+            .into_iter()
+            .collect();
+        match inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false) {
+            InMemoryBaseFiles::Eligible {
+                sources,
+                markdown_sources,
+                added_docs,
+            } => {
+                assert_eq!(
+                    sources.get(&src_a).map(String::as_str),
+                    Some("export const a = 1;\n")
+                );
+                assert_eq!(
+                    markdown_sources.get(&readme).map(String::as_str),
+                    Some("# Base\n")
+                );
+                assert!(!markdown_sources.contains_key(&added_md));
+                assert_eq!(added_docs, vec![added_md]);
+            }
+            _ => panic!("expected Eligible"),
+        }
+
+        // Adding a new TS file -> Ineligible.
+        let added_ts = root.join("src/new.ts");
+        std::fs::write(&added_ts, "export const n = 1;\n").expect("src/new.ts should write");
+        let changed: FxHashSet<PathBuf> = [src_a, added_ts].into_iter().collect();
+        assert!(matches!(
+            inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false),
+            InMemoryBaseFiles::Ineligible
+        ));
     }
 }

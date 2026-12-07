@@ -63,6 +63,7 @@ pub(super) struct HealthFindingsInput<'a> {
     /// same effective ceilings.
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
     pub(super) score_output: Option<&'a scoring::FileScoreOutput>,
+    pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 pub(super) fn prepare_health_findings(
@@ -158,6 +159,7 @@ fn collect_health_findings(
             changed_files: input.changed_files,
             ws_roots: input.ws_roots,
             threshold_resolver,
+            source_overrides: input.source_overrides,
         },
         threshold_state_tracker,
         &mut findings,

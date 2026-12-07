@@ -78,7 +78,7 @@ impl AnalysisSession {
         result
     }
 
-    fn parse_modules_sharing_parse(
+    pub(crate) fn parse_modules_sharing_parse(
         &self,
         need_complexity: bool,
         cancellation: Option<&AtomicBool>,

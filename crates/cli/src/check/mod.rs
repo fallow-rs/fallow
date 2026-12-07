@@ -269,6 +269,9 @@ pub struct RunHandover<'a> {
     /// A duplication pass that runs on the parse of this analysis. Only an
     /// analysis that keeps its modules for health runs it.
     pub dupes_on_parse: Option<&'a dyn DupesOnSharedParse>,
+    /// Slot that captures HEAD's reusable dead-code state for an in-memory
+    /// audit base pass.
+    pub delta_base: Option<&'a fallow_engine::audit_delta::AuditDeadCodeDeltaSlot>,
 }
 
 /// A duplication pass that uses the parse of the dead-code pass.
@@ -625,13 +628,25 @@ fn run_check_analysis(
         // Health reads the modules only, so it shares the parsed modules of
         // the session. An owned copy holds every module twice until the
         // session drops.
-        match opts.handover.dupes_on_parse {
-            Some(dupes) => {
+        match (opts.handover.dupes_on_parse, opts.handover.delta_base) {
+            (Some(dupes), Some(delta_slot)) => session
+                .analyze_dead_code_sharing_parse_capturing_delta(
+                    true,
+                    true,
+                    dupes.tokens(),
+                    delta_slot,
+                    &|| {
+                        dupes.run();
+                    },
+                ),
+            (Some(dupes), None) => {
                 session.analyze_dead_code_sharing_parse(true, true, dupes.tokens(), &|| {
                     dupes.run();
                 })
             }
-            None => session.analyze_dead_code_with_shared_artifacts(true, true),
+            (None, Some(delta_slot)) => session
+                .analyze_dead_code_with_shared_artifacts_capturing_delta(true, true, delta_slot),
+            (None, None) => session.analyze_dead_code_with_shared_artifacts(true, true),
         }
         .map(|output| check_data_from_shared_artifacts(output, &session))
         .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))

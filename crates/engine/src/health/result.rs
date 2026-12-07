@@ -11,7 +11,8 @@ use crate::results::HealthAnalysisResult;
 
 use super::HealthExecutionOptions;
 use super::css_analytics::{
-    HealthScanCtx, StylingAnalysisArtifacts, compute_css_analytics_report_with_artifacts,
+    HealthDeltaMode, HealthScanCtx, StylingAnalysisArtifacts,
+    compute_css_analytics_report_with_delta,
 };
 use super::pipeline::HealthScope;
 
@@ -37,6 +38,7 @@ struct HealthReportSideEffectsInput<'a> {
     ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     dead_code_results: Option<&'a fallow_types::results::AnalysisResults>,
     styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
+    delta_mode: Option<HealthDeltaMode<'a>>,
 }
 
 pub(super) struct HealthFinalizeInput<'a, R> {
@@ -51,6 +53,7 @@ pub(super) struct HealthFinalizeInput<'a, R> {
     pub(super) dead_code_results: Option<&'a fallow_types::results::AnalysisResults>,
     pub(super) styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
     pub(super) workspace_diagnostics: Vec<WorkspaceDiagnostic>,
+    pub(super) delta_mode: Option<HealthDeltaMode<'a>>,
 }
 
 struct HealthResultInput<R> {
@@ -83,6 +86,7 @@ pub(super) fn finalize_health_result<R>(
         dead_code_results,
         styling_artifacts,
         workspace_diagnostics,
+        delta_mode,
     } = input;
     let HealthOutputParts {
         mut report,
@@ -129,6 +133,7 @@ pub(super) fn finalize_health_result<R>(
         ws_roots: scope.ws_roots.as_ref(),
         dead_code_results,
         styling_artifacts,
+        delta_mode,
     });
 
     let split_facts_by_file =
@@ -157,7 +162,9 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
             input.changed_files
         };
         let output_changed_files = input.opts.css_deep.then_some(input.changed_files).flatten();
-        let computation = compute_css_analytics_report_with_artifacts(
+        let delta_mode = input.delta_mode.take();
+        let source_overrides = delta_mode.as_ref().and_then(HealthDeltaMode::base_sources);
+        let computation = compute_css_analytics_report_with_delta(
             input.files,
             input.modules,
             HealthScanCtx {
@@ -168,6 +175,7 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
                 ws_roots: input.ws_roots,
             },
             input.styling_artifacts,
+            delta_mode,
         );
         input.report.styling_health = computation.as_ref().map(|computation| {
             super::styling_score::compute_styling_health_with_inputs(
@@ -179,15 +187,26 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
         // Graduation (chunk 2): map the descriptive css candidates into first-class
         // styling findings, honoring inline suppression at production time. Styling
         // stays in its own domain (HealthReport), not the dead-code AnalysisResults.
-        input.report.styling_findings = build_styling_findings(
-            input.report.css_analytics.as_ref(),
-            input.modules,
-            input.files,
-            input.config,
-            input.opts.css_deep,
-            input.dead_code_results,
-        );
+        input.report.styling_findings = build_styling_findings(&StylingFindingsInput {
+            css: input.report.css_analytics.as_ref(),
+            modules: input.modules,
+            files: input.files,
+            config: input.config,
+            include_cross_file_reachability: input.opts.css_deep,
+            dead_code_results: input.dead_code_results,
+            source_overrides,
+        });
     }
+}
+
+struct StylingFindingsInput<'a> {
+    css: Option<&'a fallow_output::CssAnalyticsReport>,
+    modules: &'a [fallow_types::extract::ModuleInfo],
+    files: &'a [DiscoveredFile],
+    config: &'a ResolvedConfig,
+    include_cross_file_reachability: bool,
+    dead_code_results: Option<&'a fallow_types::results::AnalysisResults>,
+    source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 /// Graduate the descriptive css candidates into first-class `StylingFinding`s.
@@ -196,14 +215,16 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
 /// the module's parsed suppressions. First family: `css-token-drift` (Tailwind
 /// arbitrary values = hardcoded-instead-of-token). Default severity `warn` is
 /// applied downstream; the finding is verdict-neutral by default.
-fn build_styling_findings(
-    css: Option<&fallow_output::CssAnalyticsReport>,
-    modules: &[fallow_types::extract::ModuleInfo],
-    files: &[DiscoveredFile],
-    config: &ResolvedConfig,
-    include_cross_file_reachability: bool,
-    dead_code_results: Option<&fallow_types::results::AnalysisResults>,
-) -> Vec<fallow_output::StylingFinding> {
+fn build_styling_findings(input: &StylingFindingsInput<'_>) -> Vec<fallow_output::StylingFinding> {
+    let &StylingFindingsInput {
+        css,
+        modules,
+        files,
+        config,
+        include_cross_file_reachability,
+        dead_code_results,
+        source_overrides,
+    } = input;
     let Some(css) = css else {
         return Vec::new();
     };
@@ -214,6 +235,7 @@ fn build_styling_findings(
         config,
         include_cross_file_reachability,
         suppressions: &suppressions,
+        source_overrides,
     };
     let mut findings = Vec::new();
 
@@ -310,6 +332,7 @@ struct StylingFindingContext<'a, 's> {
     config: &'a ResolvedConfig,
     include_cross_file_reachability: bool,
     suppressions: &'s StylingSuppressionIndex<'a>,
+    source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 impl StylingFindingContext<'_, '_> {
@@ -668,7 +691,8 @@ fn append_selector_complexity_finding(
         return;
     }
     let (sub_kind, value, reason) = selector_complexity_finding(rule);
-    let confidence_kind = selector_complexity_confidence_kind(ctx.config, &file.path, rule);
+    let confidence_kind =
+        selector_complexity_confidence_kind(ctx.config, &file.path, rule, ctx.source_overrides);
     let (confidence, agent_disposition, fix_hint) = if let Some(kind) = confidence_kind {
         (
             fallow_output::StylingFindingConfidence::Low,
@@ -1050,7 +1074,7 @@ fn append_dead_style_export_findings(
         ) {
             continue;
         }
-        let Some(surface) = classify_dead_style_export(export) else {
+        let Some(surface) = classify_dead_style_export(export, ctx.source_overrides) else {
             continue;
         };
         findings.push(fallow_output::StylingFinding {
@@ -1087,10 +1111,23 @@ struct DeadStyleExportSurface {
     family: &'static str,
 }
 
+fn read_source_with_overrides<'a>(
+    path: &std::path::Path,
+    source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if let Some(text) = source_overrides.and_then(|map| map.get(path)) {
+        return Some(std::borrow::Cow::Borrowed(text.as_str()));
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .map(std::borrow::Cow::Owned)
+}
+
 fn classify_dead_style_export(
     export: &fallow_types::results::UnusedExport,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 ) -> Option<DeadStyleExportSurface> {
-    let source = std::fs::read_to_string(&export.path).ok()?;
+    let source = read_source_with_overrides(&export.path, source_overrides)?;
     let window = source_window(&source, export.line, 5);
     if window.contains("styled.") || window.contains("styled(") {
         let family = if source.contains("@emotion/styled") {
@@ -1279,14 +1316,13 @@ fn selector_complexity_confidence_kind(
     config: &ResolvedConfig,
     path: &str,
     rule: &fallow_types::extract::CssRuleMetric,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 ) -> Option<SelectorComplexityConfidenceKind> {
     if rule.important_count == 0 {
         return None;
     }
     let full_path = config.root.join(path);
-    let Ok(source) = std::fs::read_to_string(full_path) else {
-        return None;
-    };
+    let source = read_source_with_overrides(&full_path, source_overrides)?;
     let target_line = usize::try_from(rule.line).unwrap_or(usize::MAX);
     let start_line = target_line.saturating_sub(8).max(1);
     let end_line = target_line.saturating_add(4);

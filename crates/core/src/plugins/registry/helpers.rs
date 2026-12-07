@@ -850,6 +850,9 @@ pub fn process_config_result(
     if !regex_errors.is_empty() {
         return Err(regex_errors);
     }
+    if let Some(path) = config_path {
+        result.resolved_config_files.insert(path.to_path_buf());
+    }
     merge_plugin_result_fields(plugin_name, plugin_result, result);
     Ok(())
 }

@@ -106,8 +106,8 @@ impl AnalysisSession {
         let prelude =
             core_backend::prepare_dead_code_backend_prelude(&self.config, &self.discovery)?;
         let entry_points = core_backend::discover_dead_code_entry_points(&prelude);
-        let (_resolved, graph, _rejection) =
-            resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules);
+        let (_resolved, graph, _rejection, _delta) =
+            resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules, false);
         prelude.finish();
         Ok(graph.graph)
     }
@@ -124,21 +124,34 @@ fn resolve_or_build_dead_code_graph(
     prelude: &core_backend::DeadCodeBackendPrelude,
     entry_points: &core_backend::DeadCodeEntryPoints,
     modules: &[ModuleInfo],
+    capture_delta: bool,
 ) -> (
     core_backend::DeadCodeResolvedModules,
     core_backend::DeadCodeGraphRun,
     Option<CacheRejection>,
+    Option<core_backend::DeltaResolveState>,
 ) {
     let rejection =
         match core_backend::try_load_dead_code_graph_cache(prelude, entry_points, modules) {
-            Ok(reused) => return reused,
+            Ok((resolved, graph, graph_rejection)) => {
+                return (resolved, graph, graph_rejection, None);
+            }
             Err(rejection) => rejection,
         };
 
-    let mut resolved = core_backend::resolve_dead_code_imports(prelude, modules);
+    let (mut resolved, delta) = if capture_delta {
+        let (resolved, delta) =
+            core_backend::resolve_dead_code_imports_capturing_delta(prelude, modules);
+        (resolved, Some(delta))
+    } else {
+        (
+            core_backend::resolve_dead_code_imports(prelude, modules),
+            None,
+        )
+    };
     let graph =
         core_backend::build_dead_code_graph(prelude, &mut resolved.project, entry_points, modules);
-    (resolved, graph, rejection)
+    (resolved, graph, rejection, delta)
 }
 
 /// The entry points, the trace provenance and the module graph of one run.
@@ -171,6 +184,30 @@ pub fn discover_entry_points_and_graph(
     retain_traces: bool,
     stopped: &dyn Fn(&str) -> EngineResult<()>,
 ) -> EngineResult<EntryPointsAndGraph> {
+    discover_entry_points_and_graph_inner(config, prelude, modules, retain_traces, false, stopped)
+        .map(|(out, _)| out)
+}
+
+/// Like [`discover_entry_points_and_graph`], also retaining
+/// [`core_backend::DeltaResolveState`] when imports are resolved fresh.
+pub fn discover_entry_points_and_graph_for_delta(
+    config: &ResolvedConfig,
+    prelude: &core_backend::DeadCodeBackendPrelude<'_>,
+    modules: &[ModuleInfo],
+    retain_traces: bool,
+    stopped: &dyn Fn(&str) -> EngineResult<()>,
+) -> EngineResult<(EntryPointsAndGraph, Option<core_backend::DeltaResolveState>)> {
+    discover_entry_points_and_graph_inner(config, prelude, modules, retain_traces, true, stopped)
+}
+
+fn discover_entry_points_and_graph_inner(
+    config: &ResolvedConfig,
+    prelude: &core_backend::DeadCodeBackendPrelude<'_>,
+    modules: &[ModuleInfo],
+    retain_traces: bool,
+    capture_delta: bool,
+    stopped: &dyn Fn(&str) -> EngineResult<()>,
+) -> EngineResult<(EntryPointsAndGraph, Option<core_backend::DeltaResolveState>)> {
     let provenance = |entry_points: &core_backend::DeadCodeEntryPoints| {
         if retain_traces {
             prelude.trace_provenance(modules, true, entry_points)
@@ -178,14 +215,23 @@ pub fn discover_entry_points_and_graph(
             fallow_types::trace::TraceProvenance::default()
         }
     };
-    let mut out = if config.no_cache {
+    let (mut out, delta_resolve) = if config.no_cache {
         let entry_side = || {
             let entry_points = core_backend::discover_dead_code_entry_points(prelude);
             let trace_provenance = provenance(&entry_points);
             (entry_points, trace_provenance)
         };
-        let (side, mut resolved) = run_beside(entry_side, || {
-            core_backend::resolve_dead_code_imports(prelude, modules)
+        let (side, (mut resolved, delta_resolve)) = run_beside(entry_side, || {
+            if capture_delta {
+                let (resolved, delta) =
+                    core_backend::resolve_dead_code_imports_capturing_delta(prelude, modules);
+                (resolved, Some(delta))
+            } else {
+                (
+                    core_backend::resolve_dead_code_imports(prelude, modules),
+                    None,
+                )
+            }
         });
         let (mut entry_points, trace_provenance) = side.unwrap_or_else(entry_side);
         entry_points.mark_beside_resolve_imports();
@@ -196,40 +242,59 @@ pub fn discover_entry_points_and_graph(
             &entry_points,
             modules,
         );
-        EntryPointsAndGraph {
-            entry_points,
-            trace_provenance,
-            resolved,
-            graph,
-            graph_cache_rejection: None,
-        }
+        (
+            EntryPointsAndGraph {
+                entry_points,
+                trace_provenance,
+                resolved,
+                graph,
+                graph_cache_rejection: None,
+            },
+            delta_resolve,
+        )
     } else {
         let entry_points = core_backend::discover_dead_code_entry_points(prelude);
         stopped("import resolution and graph construction")?;
-        let (trace_provenance, (resolved, graph, graph_cache_rejection)) = if retain_traces {
-            // The trace provenance reads only the prelude, the modules and the entry
-            // points, so it runs beside the import resolution.
-            let (trace_provenance, graph_run) = run_beside(
-                || provenance(&entry_points),
-                || resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
-            );
-            (
-                trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
-                graph_run,
-            )
-        } else {
-            (
-                fallow_types::trace::TraceProvenance::default(),
-                resolve_or_build_dead_code_graph(prelude, &entry_points, modules),
-            )
-        };
-        EntryPointsAndGraph {
-            entry_points,
-            trace_provenance,
-            resolved,
-            graph,
-            graph_cache_rejection,
-        }
+        let (trace_provenance, (resolved, graph, graph_cache_rejection, delta_resolve)) =
+            if retain_traces {
+                // The trace provenance reads only the prelude, the modules and the entry
+                // points, so it runs beside the import resolution.
+                let (trace_provenance, graph_run) = run_beside(
+                    || provenance(&entry_points),
+                    || {
+                        resolve_or_build_dead_code_graph(
+                            prelude,
+                            &entry_points,
+                            modules,
+                            capture_delta,
+                        )
+                    },
+                );
+                (
+                    trace_provenance.unwrap_or_else(|| provenance(&entry_points)),
+                    graph_run,
+                )
+            } else {
+                (
+                    fallow_types::trace::TraceProvenance::default(),
+                    resolve_or_build_dead_code_graph(
+                        prelude,
+                        &entry_points,
+                        modules,
+                        capture_delta,
+                    ),
+                )
+            };
+        (
+            EntryPointsAndGraph {
+                entry_points,
+                trace_provenance,
+                resolved,
+                graph,
+                graph_cache_rejection,
+            },
+            delta_resolve,
+        )
     };
     // Only a dependency trace reads these credits.
     if retain_traces {
@@ -240,7 +305,7 @@ pub fn discover_entry_points_and_graph(
             &out.resolved.project.modules,
         );
     }
-    Ok(out)
+    Ok((out, delta_resolve))
 }
 
 /// The content hash of each parsed file, by path.

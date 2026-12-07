@@ -38,7 +38,10 @@ use fallow_types::duplicates::CloneGroup;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
-pub use base_files::{BaseFileReader, BaseRead, can_reuse_current_as_base, export_names_at_base};
+pub use base_files::{
+    BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
+    inspect_base_files_for_in_memory, is_in_memory_base_path_candidate,
+};
 pub use base_ref::{
     AuditBaseError, AuditBaseOrigin, audit_base_override, parse_audit_base_override,
     resolve_audit_base, resolve_audit_base_decided,
@@ -154,6 +157,56 @@ impl BaseCheckout for fallow_engine::repo_refs::TemporaryBaseWorktree {
     }
 }
 
+/// Outcome of a backend attempt to run HEAD and compute the base snapshot in
+/// memory from HEAD's parsed and resolved state.
+pub enum InMemoryBaseOutcome<A, K> {
+    /// The HEAD run stands in for the base snapshot (`can_reuse_current_as_base`).
+    ReusedHead {
+        /// Completed HEAD analyses.
+        analyses: A,
+    },
+    /// A cached base snapshot matched the resolved focus set.
+    Cached {
+        /// Completed HEAD analyses.
+        analyses: A,
+        /// Renames between base and HEAD.
+        renames: Vec<RenamedFile>,
+        /// Base focus files (HEAD changed files plus pre-rename paths).
+        focus: FxHashSet<PathBuf>,
+        /// Loaded base snapshot.
+        snapshot: AuditKeySnapshot,
+    },
+    /// Base snapshot was computed in memory without creating a base worktree.
+    Computed {
+        /// Completed HEAD analyses.
+        analyses: A,
+        /// Renames between base and HEAD.
+        renames: Vec<RenamedFile>,
+        /// Base focus files.
+        focus: FxHashSet<PathBuf>,
+        /// Optional base cache key for persisting `snapshot`.
+        cache_key: Option<K>,
+        /// In-memory base snapshot.
+        snapshot: AuditKeySnapshot,
+    },
+    /// Pre-filter accepted the run and HEAD completed, but post-HEAD checks
+    /// declined in-memory replay. The caller runs the base worktree pass
+    /// without re-running HEAD.
+    Fallback {
+        /// Completed HEAD analyses.
+        analyses: A,
+        /// Renames between base and HEAD.
+        renames: Vec<RenamedFile>,
+        /// Base focus files.
+        focus: FxHashSet<PathBuf>,
+        /// Optional base cache key resolved during the HEAD pass.
+        cache_key: Option<K>,
+    },
+}
+
+/// Return type of [`AuditBackend::run_head_with_in_memory_base`].
+pub type InMemoryBaseResult<A, K, E> = Result<Option<InMemoryBaseOutcome<A, K>>, E>;
+
 /// How one surface runs the analyses of an audit.
 pub trait AuditBackend: Sync {
     /// The analyses of one side.
@@ -235,7 +288,6 @@ pub trait AuditBackend: Sync {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
     }
-
     /// Rule severities for the diff-risk scan when known before `run_head`.
     ///
     /// Returning `Some` lets [`run`] overlap the diff-risk scan with `run_head`
@@ -244,6 +296,22 @@ pub trait AuditBackend: Sync {
     /// exposes to `diff_risk_of`.
     fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
         None
+    }
+
+    /// Attempt to run HEAD and resolve or compute the base snapshot in memory
+    /// without creating a base worktree.
+    ///
+    /// Returns `Ok(None)` immediately when the run is not eligible, in which
+    /// case [`run`] executes the standard parallel HEAD + base worktree path.
+    ///
+    /// # Errors
+    ///
+    /// Returns the surface error when HEAD or base analysis fails.
+    fn run_head_with_in_memory_base(
+        &self,
+        _input: &AuditRunInput<'_>,
+    ) -> InMemoryBaseResult<Self::Analyses, Self::CacheKey, Self::Error> {
+        Ok(None)
     }
 }
 
@@ -575,6 +643,78 @@ fn build_audit_base<B: AuditBackend>(
     }
 }
 
+fn resolve_in_memory_base<B: AuditBackend>(
+    backend: &B,
+    input: &AuditRunInput<'_>,
+    outcome: InMemoryBaseOutcome<B::Analyses, B::CacheKey>,
+) -> Result<(B::Analyses, ResolvedBasePass<B>), B::Error> {
+    match outcome {
+        InMemoryBaseOutcome::ReusedHead { analyses } => Ok((
+            analyses,
+            ResolvedBasePass::ReusedHead {
+                precomputed_diff_risk: None,
+            },
+        )),
+        InMemoryBaseOutcome::Cached {
+            analyses,
+            renames,
+            focus,
+            snapshot,
+        } => Ok((
+            analyses,
+            ResolvedBasePass::Cached {
+                renames,
+                focus,
+                snapshot,
+            },
+        )),
+        InMemoryBaseOutcome::Computed {
+            analyses,
+            renames,
+            focus,
+            cache_key,
+            snapshot,
+        } => Ok((
+            analyses,
+            ResolvedBasePass::Fresh {
+                renames,
+                focus,
+                cache_key,
+                snapshot,
+                checkout: None,
+            },
+        )),
+        InMemoryBaseOutcome::Fallback {
+            analyses,
+            renames,
+            focus,
+            cache_key,
+        } => {
+            let base_sha = cache_key
+                .as_ref()
+                .and_then(|key| backend.cached_base_sha(key));
+            let (snapshot, checkout) = base_snapshot_with_checkout(
+                backend,
+                input.root,
+                input.base_ref,
+                &focus,
+                base_sha,
+                true,
+            )?;
+            Ok((
+                analyses,
+                ResolvedBasePass::Fresh {
+                    renames,
+                    focus,
+                    cache_key,
+                    snapshot,
+                    checkout,
+                },
+            ))
+        }
+    }
+}
+
 /// Run one audit. Returns `None` when the run has no changed files.
 ///
 /// # Errors
@@ -588,10 +728,17 @@ pub fn run<B: AuditBackend>(
     if input.changed_files.is_empty() {
         return Ok(None);
     }
-    let (head_res, base_res) = rayon::join(
-        || backend.run_head(&input.changed_files),
-        || resolve_and_run_base(backend, &input),
-    );
+    let (mut analyses, resolved_base) = if matches!(input.gate, AuditGate::NewOnly)
+        && let Some(in_memory) = backend.run_head_with_in_memory_base(&input)?
+    {
+        resolve_in_memory_base(backend, &input, in_memory)?
+    } else {
+        let (head_res, base_res) = rayon::join(
+            || backend.run_head(&input.changed_files),
+            || resolve_and_run_base(backend, &input),
+        );
+        (head_res?, base_res?)
+    };
     let AuditRunInput {
         root,
         gate,
@@ -605,11 +752,9 @@ pub fn run<B: AuditBackend>(
         compare_line_counts: _,
     } = input;
 
-    let mut analyses = head_res?;
     // Scope head dependency findings before `ReusedHead` takes its snapshot so
     // the reused base snapshot matches the scoped head keys.
     scope_dependency_findings_of(&mut analyses, &changed_files);
-    let resolved_base = base_res?;
     let BuiltAuditBase {
         renames,
         base,

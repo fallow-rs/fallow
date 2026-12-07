@@ -423,7 +423,7 @@ pub fn find_duplicates_touching_files_with_defaults(
     detector::detect_duplicates(root, files, config, Some(&changed_files), cache_dir)
 }
 
-pub use detector::SharedParseTokens;
+pub use detector::{AuditDupeDeltaSlot, AuditDupeDeltaState, SharedParseTokens};
 
 /// [`find_duplicates_with_defaults`], or with `changed_files`
 /// [`find_duplicates_touching_files_with_defaults`], that takes the tokens
@@ -438,16 +438,54 @@ pub fn find_duplicates_sharing_parse(
     cache_dir: Option<&Path>,
     shared_parse: &SharedParseTokens,
 ) -> DuplicationAnalysis {
-    let changed_files =
-        changed_files.map(|changed| changed.iter().cloned().collect::<FxHashSet<_>>());
-    detector::detect_duplicates_sharing_parse(
+    find_duplicates_sharing_parse_with_delta(&SharedParseDuplicationRequest {
         root,
         files,
         config,
-        changed_files.as_ref(),
+        changed_files,
         cache_dir,
-        Some(shared_parse),
-    )
+        shared_parse,
+        delta_slot: None,
+    })
+}
+
+/// Inputs for [`find_duplicates_sharing_parse_with_delta`].
+pub struct SharedParseDuplicationRequest<'a> {
+    /// Project root directory.
+    pub root: &'a Path,
+    /// Discovered files to analyze.
+    pub files: &'a [DiscoveredFile],
+    /// Duplication configuration.
+    pub config: &'a DuplicatesConfig,
+    /// Optional changed-file focus list.
+    pub changed_files: Option<&'a [PathBuf]>,
+    /// Optional cache directory.
+    pub cache_dir: Option<&'a Path>,
+    /// Shared parse tokens collected by the dead-code pass.
+    pub shared_parse: &'a SharedParseTokens,
+    /// Optional slot capturing HEAD's pre-detection corpus for an in-memory
+    /// base delta pass.
+    pub delta_slot: Option<&'a AuditDupeDeltaSlot>,
+}
+
+/// Like [`find_duplicates_sharing_parse`], also capturing HEAD's pre-detection
+/// tokenized corpus into `delta_slot` for an in-memory base delta pass.
+#[must_use]
+pub fn find_duplicates_sharing_parse_with_delta(
+    request: &SharedParseDuplicationRequest<'_>,
+) -> DuplicationAnalysis {
+    let changed_files = request
+        .changed_files
+        .map(|changed| changed.iter().cloned().collect::<FxHashSet<_>>());
+    detector::detect_duplicates_sharing_parse_with_delta(&detector::SharedParseDuplicateInput {
+        root: request.root,
+        files: request.files,
+        config: request.config,
+        focus_files: changed_files.as_ref(),
+        cache_root: request.cache_dir,
+        shared_parse: Some(request.shared_parse),
+        delta_slot: request.delta_slot,
+    })
 }
 
 #[cfg(test)]

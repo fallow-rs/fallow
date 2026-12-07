@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use fallow_engine::discover::DiscoveredFile;
-use fallow_engine::duplicates::SharedParseTokens;
+use fallow_engine::duplicates::{AuditDupeDeltaSlot, SharedParseTokens};
 
 use crate::check::DupesOnSharedParse;
 use crate::dupes::{DupesOptions, DupesResult};
@@ -17,16 +17,25 @@ use crate::dupes::{DupesOptions, DupesResult};
 pub struct CombinedDupesOnParse<'a> {
     dupes_opts: DupesOptions<'a>,
     tokens: SharedParseTokens,
+    delta_slot: Option<&'a AuditDupeDeltaSlot>,
     files: Mutex<Option<Vec<DiscoveredFile>>>,
     result: Mutex<Option<Result<DupesResult, ExitCode>>>,
 }
 
 impl<'a> CombinedDupesOnParse<'a> {
     pub fn new(dupes_opts: DupesOptions<'a>) -> Self {
+        Self::with_delta_slot(dupes_opts, None)
+    }
+
+    pub fn with_delta_slot(
+        dupes_opts: DupesOptions<'a>,
+        delta_slot: Option<&'a AuditDupeDeltaSlot>,
+    ) -> Self {
         let tokens = crate::dupes::shared_parse_tokens(&dupes_opts);
         Self {
             dupes_opts,
             tokens,
+            delta_slot,
             files: Mutex::new(None),
             result: Mutex::new(None),
         }
@@ -66,8 +75,12 @@ impl DupesOnSharedParse for CombinedDupesOnParse<'_> {
         let Some(files) = self.take_files() else {
             return;
         };
-        let result =
-            crate::dupes::execute_dupes_sharing_parse(&self.dupes_opts, files, &self.tokens);
+        let result = crate::dupes::analysis::execute_dupes_sharing_parse_with_delta(
+            &self.dupes_opts,
+            files,
+            &self.tokens,
+            self.delta_slot,
+        );
         if let Ok(mut slot) = self.result.lock() {
             *slot = Some(result);
         }

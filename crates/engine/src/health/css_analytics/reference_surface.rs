@@ -129,7 +129,7 @@ impl<'a> CssReferenceTargetFilter<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct FilteredDynamicWindow {
     file_order: usize,
     class: String,
@@ -138,7 +138,7 @@ struct FilteredDynamicWindow {
     after_budget: u8,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct BoundarySlice {
     file_order: usize,
     head: String,
@@ -147,7 +147,7 @@ struct BoundarySlice {
 }
 
 /// Thread-local accumulator for parallel [`CssReferenceSurface`] construction.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct CssReferenceSurfacePartial {
     static_tokens: rustc_hash::FxHashSet<String>,
     dynamic_class_names: rustc_hash::FxHashSet<String>,
@@ -999,6 +999,19 @@ enum MarkdownWalkTarget {
     Template(std::path::PathBuf, String),
 }
 
+struct WalkedMarkdownTarget {
+    target: MarkdownWalkTarget,
+    oversized_on_disk: bool,
+}
+
+impl WalkedMarkdownTarget {
+    fn path(&self) -> &std::path::PathBuf {
+        match &self.target {
+            MarkdownWalkTarget::Markdown(p) | MarkdownWalkTarget::Template(p, _) => p,
+        }
+    }
+}
+
 #[expect(
     clippy::filetype_is_file,
     reason = "only regular files are read: a FIFO or a device file can block the read"
@@ -1006,7 +1019,8 @@ enum MarkdownWalkTarget {
 fn collect_markdown_walk_targets(
     config: &ResolvedConfig,
     ignore_set: &globset::GlobSet,
-) -> Vec<MarkdownWalkTarget> {
+    split_paths: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+) -> Vec<WalkedMarkdownTarget> {
     let root = config.root.clone();
     let mut builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
         let relative = entry
@@ -1016,7 +1030,7 @@ fn collect_markdown_walk_targets(
         !is_skipped_markdown_reference_path(relative)
     });
     builder.threads(config.threads);
-    let targets = std::sync::Mutex::new(Vec::<MarkdownWalkTarget>::new());
+    let targets = std::sync::Mutex::new(Vec::<WalkedMarkdownTarget>::new());
     builder.build_parallel().run(|| {
         let targets = &targets;
         Box::new(move |entry| {
@@ -1045,29 +1059,25 @@ fn collect_markdown_walk_targets(
             } else {
                 return ignore::WalkState::Continue;
             };
-            if let Some(limit) = config.max_file_size_bytes
-                && entry
+            let oversized_on_disk = config.max_file_size_bytes.is_some_and(|limit| {
+                entry
                     .metadata()
                     .is_ok_and(|metadata| metadata.len() > limit)
-            {
+            });
+            if oversized_on_disk && !split_paths.is_some_and(|set| set.contains(path)) {
                 return ignore::WalkState::Continue;
             }
             if let Ok(mut guard) = targets.lock() {
-                guard.push(target);
+                guard.push(WalkedMarkdownTarget {
+                    target,
+                    oversized_on_disk,
+                });
             }
             ignore::WalkState::Continue
         })
     });
     let mut targets = targets.into_inner().unwrap_or_default();
-    targets.sort_unstable_by(|a, b| {
-        let pa = match a {
-            MarkdownWalkTarget::Markdown(p) | MarkdownWalkTarget::Template(p, _) => p,
-        };
-        let pb = match b {
-            MarkdownWalkTarget::Markdown(p) | MarkdownWalkTarget::Template(p, _) => p,
-        };
-        pa.cmp(pb)
-    });
+    targets.sort_unstable_by(|a, b| a.path().cmp(b.path()));
     targets
 }
 
@@ -1077,31 +1087,132 @@ pub(super) fn collect_markdown_reference_surface_partial(
     ignore_set: &globset::GlobSet,
     filter: Option<&CssReferenceTargetFilter<'_>>,
 ) -> CssReferenceSurfacePartial {
-    collect_markdown_walk_targets(config, ignore_set)
+    collect_markdown_reference_surface_partial_split(order_offset, config, ignore_set, filter, None)
+        .0
+}
+
+/// Collect markdown and template reference surfaces, optionally splitting out
+/// paths in `split_paths` into the second partial so an in-memory base replay
+/// can reuse the unchanged markdown surface and preserve walk order indices.
+pub(super) fn collect_markdown_reference_surface_partial_split(
+    order_offset: usize,
+    config: &ResolvedConfig,
+    ignore_set: &globset::GlobSet,
+    filter: Option<&CssReferenceTargetFilter<'_>>,
+    split_paths: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+) -> (
+    CssReferenceSurfacePartial,
+    CssReferenceSurfacePartial,
+    rustc_hash::FxHashMap<std::path::PathBuf, usize>,
+) {
+    let targets = collect_markdown_walk_targets(config, ignore_set, split_paths);
+    let fold_target =
+        |partial: &mut CssReferenceSurfacePartial, idx: usize, walked: &WalkedMarkdownTarget| {
+            if walked.oversized_on_disk {
+                return;
+            }
+            match &walked.target {
+                MarkdownWalkTarget::Markdown(path) => {
+                    if let Ok(source) = std::fs::read_to_string(path) {
+                        partial.add_markdown_file(order_offset + idx, &source, filter);
+                    }
+                }
+                MarkdownWalkTarget::Template(path, ext) => {
+                    if let Ok(source) = std::fs::read_to_string(path) {
+                        partial.add_template_file(ext.clone(), &source, filter);
+                    }
+                }
+            }
+        };
+    let Some(split_paths) = split_paths else {
+        let partial = targets
+            .into_par_iter()
+            .enumerate()
+            .fold(
+                CssReferenceSurfacePartial::default,
+                |mut partial, (idx, walked)| {
+                    fold_target(&mut partial, idx, &walked);
+                    partial
+                },
+            )
+            .reduce(
+                CssReferenceSurfacePartial::default,
+                CssReferenceSurfacePartial::merge,
+            );
+        return (
+            partial,
+            CssReferenceSurfacePartial::default(),
+            rustc_hash::FxHashMap::default(),
+        );
+    };
+    let mut split_walk_indices = rustc_hash::FxHashMap::default();
+    for (idx, walked) in targets.iter().enumerate() {
+        if let MarkdownWalkTarget::Markdown(path) = &walked.target
+            && split_paths.contains(path)
+        {
+            split_walk_indices.insert(path.clone(), idx);
+        }
+    }
+    let (unchanged, changed) = targets
         .into_par_iter()
         .enumerate()
         .fold(
-            CssReferenceSurfacePartial::default,
-            |mut partial, (idx, target)| {
-                match target {
-                    MarkdownWalkTarget::Markdown(path) => {
-                        if let Ok(source) = std::fs::read_to_string(&path) {
-                            partial.add_markdown_file(order_offset + idx, &source, filter);
-                        }
-                    }
-                    MarkdownWalkTarget::Template(path, ext) => {
-                        if let Ok(source) = std::fs::read_to_string(&path) {
-                            partial.add_template_file(ext, &source, filter);
-                        }
-                    }
+            || {
+                (
+                    CssReferenceSurfacePartial::default(),
+                    CssReferenceSurfacePartial::default(),
+                )
+            },
+            |(mut unchanged, mut changed), (idx, walked)| {
+                if split_paths.contains(walked.path()) {
+                    fold_target(&mut changed, idx, &walked);
+                } else {
+                    fold_target(&mut unchanged, idx, &walked);
                 }
-                partial
+                (unchanged, changed)
             },
         )
         .reduce(
-            CssReferenceSurfacePartial::default,
-            CssReferenceSurfacePartial::merge,
-        )
+            || {
+                (
+                    CssReferenceSurfacePartial::default(),
+                    CssReferenceSurfacePartial::default(),
+                )
+            },
+            |(u1, c1), (u2, c2)| (u1.merge(u2), c1.merge(c2)),
+        );
+    (unchanged, changed, split_walk_indices)
+}
+
+/// Fold in-memory base markdown sources into a reusable unchanged markdown
+/// reference surface partial, keeping the exact walk visibility, size limit,
+/// and `file_order` indices of `collect_markdown_walk_targets`.
+pub(super) fn fold_markdown_source_overrides(
+    mut unchanged: CssReferenceSurfacePartial,
+    order_offset: usize,
+    config: &ResolvedConfig,
+    split_walk_indices: &rustc_hash::FxHashMap<std::path::PathBuf, usize>,
+    base_markdown_sources: &rustc_hash::FxHashMap<std::path::PathBuf, String>,
+    filter: Option<&CssReferenceTargetFilter<'_>>,
+) -> CssReferenceSurfacePartial {
+    let mut entries: Vec<(usize, &String)> = base_markdown_sources
+        .iter()
+        .filter_map(|(path, source)| {
+            let &walk_idx = split_walk_indices.get(path)?;
+            if config
+                .max_file_size_bytes
+                .is_some_and(|limit| source.len() as u64 > limit)
+            {
+                return None;
+            }
+            Some((walk_idx, source))
+        })
+        .collect();
+    entries.sort_unstable_by_key(|(walk_idx, _)| *walk_idx);
+    for (walk_idx, source) in entries {
+        unchanged.add_markdown_file(order_offset + walk_idx, source, filter);
+    }
+    unchanged
 }
 
 fn is_skipped_markdown_reference_path(relative: &std::path::Path) -> bool {

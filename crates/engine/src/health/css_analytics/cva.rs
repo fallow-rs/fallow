@@ -50,7 +50,7 @@ pub(super) fn sort_cva_variant_token_drifts(out: &mut [fallow_output::CvaVariant
     });
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct CvaScanAccum {
     pub(super) blocks: rustc_hash::FxHashMap<String, Vec<fallow_output::CssBlockOccurrence>>,
     pub(super) drifts: Vec<fallow_output::CvaVariantTokenDrift>,

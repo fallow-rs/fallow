@@ -3,7 +3,7 @@
 
 use fallow_api::audit_run::DuplicationView;
 use fallow_config::ResolvedConfig;
-use fallow_engine::duplicates::{DuplicationAnalysis, SharedParseTokens};
+use fallow_engine::duplicates::{AuditDupeDeltaSlot, DuplicationAnalysis, SharedParseTokens};
 
 use std::process::ExitCode;
 
@@ -67,6 +67,7 @@ pub(super) fn print_test_minimum_note(stats: &fallow_engine::duplicates::Duplica
 pub(super) struct PreDiscoveredFiles<'a> {
     pub(super) files: Vec<fallow_types::discover::DiscoveredFile>,
     pub(super) shared_parse: Option<&'a SharedParseTokens>,
+    pub(super) delta_slot: Option<&'a AuditDupeDeltaSlot>,
 }
 
 /// Run duplication analysis using a pre-discovered file list (e.g. from the dead-code
@@ -79,21 +80,25 @@ pub fn execute_dupes_with_files(
     let pre = PreDiscoveredFiles {
         files,
         shared_parse: None,
+        delta_slot: None,
     };
     super::execute_dupes_inner(opts, Some(pre))
 }
 
 /// [`execute_dupes_with_files`] that takes the tokens of each file from
-/// `shared_parse` when the token cache has no entry for it. `shared_parse`
-/// comes from [`shared_parse_tokens`] with the same `opts`.
-pub fn execute_dupes_sharing_parse(
+/// `shared_parse` when the token cache has no entry for it, and optionally
+/// captures the tokenized corpus into `delta_slot` for an in-memory audit base
+/// pass. `shared_parse` comes from [`shared_parse_tokens`] with the same `opts`.
+pub fn execute_dupes_sharing_parse_with_delta(
     opts: &DupesOptions<'_>,
     files: Vec<fallow_types::discover::DiscoveredFile>,
     shared_parse: &SharedParseTokens,
+    delta_slot: Option<&AuditDupeDeltaSlot>,
 ) -> Result<DupesResult, ExitCode> {
     let pre = PreDiscoveredFiles {
         files,
         shared_parse: Some(shared_parse),
+        delta_slot,
     };
     super::execute_dupes_inner(opts, Some(pre))
 }
@@ -122,13 +127,16 @@ pub(super) fn run_duplication_analysis(
     if let Some(shared_parse) = pre.shared_parse {
         let changed_files =
             changed_files.map(|changed| changed.iter().cloned().collect::<Vec<_>>());
-        return fallow_engine::duplicates::find_duplicates_sharing_parse(
-            &config.root,
-            files,
-            dupes_config,
-            changed_files.as_deref(),
-            cache_dir,
-            shared_parse,
+        return fallow_engine::duplicates::find_duplicates_sharing_parse_with_delta(
+            &fallow_engine::duplicates::SharedParseDuplicationRequest {
+                root: &config.root,
+                files,
+                config: dupes_config,
+                changed_files: changed_files.as_deref(),
+                cache_dir,
+                shared_parse,
+                delta_slot: pre.delta_slot,
+            },
         );
     }
     if let Some(changed_files) = changed_files {

@@ -28,6 +28,8 @@ use std::fmt;
 use std::path::Path;
 
 mod api_entry_points;
+/// In-memory delta base snapshot helpers for `fallow audit`.
+pub mod audit_delta;
 /// The private directory of this user that holds the audit base snapshots.
 pub mod audit_snapshot_dir;
 /// Finding-count and finding-identity baselines for suppressing known issues

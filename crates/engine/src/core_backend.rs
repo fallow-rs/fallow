@@ -62,9 +62,28 @@ pub struct ParseMetrics {
     pub parse_cache_load_ms: f64,
 }
 
+pub use fallow_core::OwnedDeadCodePreludeParts;
+pub use fallow_graph::resolve::DeltaResolveState;
+
 pub struct DeadCodeBackendPrelude<'a> {
     inner: fallow_core::DeadCodeBackendPrelude<'a>,
     root: &'a Path,
+}
+
+impl DeadCodeBackendPrelude<'_> {
+    pub fn into_owned_parts(self) -> OwnedDeadCodePreludeParts {
+        self.inner.into_owned_parts()
+    }
+}
+
+pub fn prelude_from_owned_parts(
+    config: &ResolvedConfig,
+    parts: OwnedDeadCodePreludeParts,
+) -> DeadCodeBackendPrelude<'_> {
+    DeadCodeBackendPrelude {
+        inner: parts.into_prelude(config),
+        root: &config.root,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -376,6 +395,39 @@ pub fn resolve_dead_code_imports(
     modules: &[ModuleInfo],
 ) -> DeadCodeResolvedModules {
     let resolved = fallow_core::resolve_dead_code_imports(&prelude.inner, modules);
+    DeadCodeResolvedModules {
+        project: resolved.project,
+        elapsed_ms: resolved.elapsed_ms,
+    }
+}
+
+pub fn resolve_dead_code_imports_capturing_delta(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[ModuleInfo],
+) -> (DeadCodeResolvedModules, DeltaResolveState) {
+    let (resolved, delta) =
+        fallow_core::resolve_dead_code_imports_capturing_delta(&prelude.inner, modules);
+    (
+        DeadCodeResolvedModules {
+            project: resolved.project,
+            elapsed_ms: resolved.elapsed_ms,
+        },
+        delta,
+    )
+}
+
+pub fn resolve_dead_code_delta_imports(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[ModuleInfo],
+    delta: DeltaResolveState,
+    changed_indices: &[usize],
+) -> DeadCodeResolvedModules {
+    let resolved = fallow_core::resolve_dead_code_delta_imports(
+        &prelude.inner,
+        modules,
+        delta,
+        changed_indices,
+    );
     DeadCodeResolvedModules {
         project: resolved.project,
         elapsed_ms: resolved.elapsed_ms,

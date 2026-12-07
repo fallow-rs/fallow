@@ -22,6 +22,7 @@ pub(super) struct FileLinesInput<'a> {
     pub(super) changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
+    pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
 /// Append a file-length finding for each file over its ceiling.
@@ -53,7 +54,7 @@ pub(super) fn append_file_lines_findings(
         }
         let (max_file_lines, matches) = resolver.resolve_max_file_lines(relative);
         let line_count = physical_line_count(module, size_of(input.files, module.file_id), || {
-            file_starts_with_bom(path)
+            file_starts_with_bom(path, input.source_overrides)
         });
         let suppressed = crate::suppress::is_file_suppressed(
             &module.suppressions,
@@ -92,7 +93,13 @@ pub(super) fn append_file_lines_findings(
     }
 }
 
-fn file_starts_with_bom(path: &std::path::Path) -> bool {
+fn file_starts_with_bom(
+    path: &std::path::Path,
+    source_overrides: Option<&rustc_hash::FxHashMap<std::path::PathBuf, String>>,
+) -> bool {
+    if let Some(source) = source_overrides.and_then(|map| map.get(path)) {
+        return source.starts_with('\u{FEFF}');
+    }
     use std::io::Read as _;
     let mut head = [0_u8; 3];
     std::fs::File::open(path)

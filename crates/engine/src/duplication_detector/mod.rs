@@ -9,6 +9,7 @@ mod cache;
 #[cfg(test)]
 mod clone_edge_tests;
 pub mod deepdive;
+mod delta;
 pub mod detect;
 pub mod families;
 mod location;
@@ -49,6 +50,7 @@ pub use deepdive::{
     clone_fingerprints, dominant_identifier, group_refactoring_suggestion,
     is_unparsed_collision_key,
 };
+pub use delta::{AuditDupeDeltaSlot, AuditDupeDeltaState};
 use detect::{CloneDetector, ConsistencyScope};
 use normalize::{IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan};
 pub use shared_parse::SharedParseTokens;
@@ -106,6 +108,7 @@ enum TokenizeOutcome {
 }
 
 /// The tokenized corpus of one run.
+#[derive(Clone)]
 struct TokenizedCorpus {
     files: Vec<TokenizedFile>,
     small_files: Vec<(PathBuf, Vec<Suppression>)>,
@@ -496,6 +499,50 @@ pub fn detect_duplicates_sharing_parse(
     cache_root: Option<&Path>,
     shared_parse: Option<&SharedParseTokens>,
 ) -> DuplicationAnalysis {
+    detect_duplicates_sharing_parse_with_delta(&SharedParseDuplicateInput {
+        root,
+        files,
+        config,
+        focus_files,
+        cache_root,
+        shared_parse,
+        delta_slot: None,
+    })
+}
+
+/// Inputs for [`detect_duplicates_sharing_parse_with_delta`].
+pub struct SharedParseDuplicateInput<'a> {
+    /// Project root directory.
+    pub root: &'a Path,
+    /// Discovered files to analyze.
+    pub files: &'a [DiscoveredFile],
+    /// Duplication configuration.
+    pub config: &'a DuplicatesConfig,
+    /// Optional changed-file focus set.
+    pub focus_files: Option<&'a FxHashSet<PathBuf>>,
+    /// Optional cache root directory.
+    pub cache_root: Option<&'a Path>,
+    /// Optional shared parse tokens from the dead-code pass.
+    pub shared_parse: Option<&'a SharedParseTokens>,
+    /// Optional slot capturing HEAD's pre-detection corpus for an in-memory
+    /// base delta pass.
+    pub delta_slot: Option<&'a AuditDupeDeltaSlot>,
+}
+
+/// Like [`detect_duplicates_sharing_parse`], also capturing the pre-detection
+/// tokenized corpus into `delta_slot` when provided.
+pub fn detect_duplicates_sharing_parse_with_delta(
+    input: &SharedParseDuplicateInput<'_>,
+) -> DuplicationAnalysis {
+    let &SharedParseDuplicateInput {
+        root,
+        files,
+        config,
+        focus_files,
+        cache_root,
+        shared_parse,
+        delta_slot,
+    } = input;
     let _span = tracing::info_span!("find_duplicates").entered();
 
     let extra_ignores = build_ignore_set(config);
@@ -520,6 +567,15 @@ pub fn detect_duplicates_sharing_parse(
         shared_parse,
         symlinks: &symlinks,
     });
+    if let Some(slot) = delta_slot
+        && let Ok(mut guard) = slot.lock()
+    {
+        let mut captured = corpus.clone();
+        for file in &mut captured.files {
+            file.metadata = None;
+        }
+        *guard = Some(AuditDupeDeltaState { corpus: captured });
+    }
 
     let (report, ignored_clone_groups) =
         detect_and_postprocess(root, config, corpus, focus_files, &symlinks);
