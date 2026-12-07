@@ -38,6 +38,11 @@ fn hotspot(name: &str, branches: usize) -> String {
 /// A repository with a small `src/index.js` on the base commit, and a `head`
 /// branch checked out on top of it.
 fn fixture() -> TempDir {
+    fixture_with_audit_config("{}")
+}
+
+/// [`fixture`] with `audit_config` as the `audit` section of the config.
+fn fixture_with_audit_config(audit_config: &str) -> TempDir {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let dir = tmp.path();
     fs::create_dir_all(dir.join("src/__tests__")).unwrap();
@@ -48,7 +53,9 @@ fn fixture() -> TempDir {
     .unwrap();
     fs::write(
         dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/**/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#,
+        format!(
+            r#"{{"entry": ["src/**/*.js"], "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
+        ),
     )
     .unwrap();
     fs::write(dir.join(PRODUCTION_FILE), "export const value = 1;\n").unwrap();
@@ -233,4 +240,42 @@ fn every_output_format_marks_the_test_file_finding() {
         result["properties"]["gate_exemption"], "test-file",
         "{result:#}"
     );
+}
+
+#[test]
+fn gate_test_files_config_gates_an_introduced_test_file_finding() {
+    let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
+    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
+    commit_all(tmp.path(), "head");
+
+    let (code, json) = audit_json(tmp.path(), "new-only");
+
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(json["verdict"], "fail", "{json:#}");
+    let item = finding(&json, TEST_FILE);
+    assert_eq!(item["introduced"], true, "{item:#}");
+    assert_eq!(item["effective_severity"], "error", "{item:#}");
+    assert!(item.get("gate_exemption").is_none(), "{item:#}");
+}
+
+#[test]
+fn gate_test_files_config_keeps_an_inherited_test_file_finding_ungated() {
+    let tmp = fixture_with_audit_config(r#"{"gateTestFiles": true}"#);
+    git(tmp.path(), &["checkout", "main"]);
+    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
+    commit_all(tmp.path(), "base hotspot");
+    git(tmp.path(), &["checkout", "head"]);
+    git(tmp.path(), &["reset", "--hard", "main"]);
+    let mut source = hotspot("testHotspot", 20);
+    source.push_str("export const other = 1;\n");
+    write(tmp.path(), TEST_FILE, &source);
+    commit_all(tmp.path(), "head");
+
+    let (code, json) = audit_json(tmp.path(), "new-only");
+
+    assert_eq!(code, 0, "{json:#}");
+    assert_eq!(json["verdict"], "pass", "{json:#}");
+    let item = finding(&json, TEST_FILE);
+    assert_eq!(item["introduced"], false, "{item:#}");
+    assert!(item.get("gate_exemption").is_none(), "{item:#}");
 }

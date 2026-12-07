@@ -247,6 +247,8 @@ pub struct AuditRunInput<'a> {
     pub worsened: AuditWorsened,
     /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
     pub fail_on_warnings: bool,
+    /// Gate complexity findings in test files (`audit.gateTestFiles`).
+    pub gate_test_files: bool,
     /// Resolved base ref.
     pub base_ref: &'a str,
     /// Cache directory of the run. A changed file inside it never blocks the
@@ -285,6 +287,9 @@ pub struct AuditAttributionInput<'a> {
     pub worsened: AuditWorsened,
     /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
     pub fail_on_warnings: bool,
+    /// Gate complexity findings in test files (`audit.gateTestFiles`).
+    /// When `false`, each one gets the gate exemption `test-file`.
+    pub gate_test_files: bool,
     /// Resolved base ref, for the demotion diff.
     pub base_ref: &'a str,
     /// The base snapshot.
@@ -536,6 +541,7 @@ pub fn run<B: AuditBackend>(
         gate,
         worsened,
         fail_on_warnings,
+        gate_test_files,
         base_ref,
         cache_dir: _,
         changed_files,
@@ -561,6 +567,7 @@ pub fn run<B: AuditBackend>(
                     gate,
                     worsened,
                     fail_on_warnings,
+                    gate_test_files,
                     base_ref,
                     base,
                     renames: &renames,
@@ -612,13 +619,34 @@ fn annotate_health_report(report: &mut HealthReport, comparison: &AuditCompariso
     }
 }
 
+/// Lower the gate severity of the complexity findings that must not fail
+/// the verdict: estimated-CRAP-only findings under the `new-only` gate, and
+/// test-file findings unless `gate_test_files` is set.
+fn lower_complexity_gate_severities<A: AuditAnalyses>(
+    analyses: &mut A,
+    root: &Path,
+    gate: AuditGate,
+    gate_test_files: bool,
+) {
+    let Some(report) = analyses.health_report_mut() else {
+        return;
+    };
+    if matches!(gate, AuditGate::NewOnly) {
+        crate::audit_complexity::demote_estimated_crap_gates(&mut report.findings);
+    }
+    if !gate_test_files {
+        crate::audit_complexity::exempt_test_file_gates(&mut report.findings, root);
+    }
+}
+
 /// Compare head analyses with a base snapshot, decide the verdict, and set
 /// the introduced flags on the dead-code, complexity and styling findings.
 ///
 /// Under the `new-only` gate, a complexity finding that exceeds only CRAP from
 /// estimated coverage gets the gate severity `warn` first, so it does not fail
 /// the verdict. Under every gate, a complexity finding in a test file gets the
-/// gate severity `warn` and the gate exemption `test-file`.
+/// gate severity `warn` and the gate exemption `test-file`, unless
+/// `gate_test_files` is set.
 pub fn attribute<A: AuditAnalyses>(
     analyses: &mut A,
     input: AuditAttributionInput<'_>,
@@ -628,6 +656,7 @@ pub fn attribute<A: AuditAnalyses>(
         gate,
         worsened,
         fail_on_warnings,
+        gate_test_files,
         base_ref,
         base,
         renames,
@@ -639,14 +668,7 @@ pub fn attribute<A: AuditAnalyses>(
         skipped,
         inherited,
     } = base;
-    if matches!(gate, AuditGate::NewOnly)
-        && let Some(report) = analyses.health_report_mut()
-    {
-        crate::audit_complexity::demote_estimated_crap_gates(&mut report.findings);
-    }
-    if let Some(report) = analyses.health_report_mut() {
-        crate::audit_complexity::exempt_test_file_gates(&mut report.findings, root);
-    }
+    lower_complexity_gate_severities(analyses, root, gate, gate_test_files);
     // The head keys that stand in for a skipped base are head paths already.
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
         snapshot.remap_for_renames(renames, root);

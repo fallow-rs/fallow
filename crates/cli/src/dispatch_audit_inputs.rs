@@ -190,3 +190,29 @@ pub(super) fn audit_css_deep_enabled(
         && !args.no_css_deep
         && (args.css_deep || config.css_deep.unwrap_or(true))
 }
+
+/// Name the health-only flags that a skipped health sub-analysis leaves without
+/// effect, so a CI job that skips health does not lose a gate in silence.
+pub(super) fn note_inert_health_flags(
+    args: &AuditDispatchArgs,
+    analyses: audit::AuditAnalysisSelection,
+) {
+    if analyses.health {
+        return;
+    }
+    let inert: Vec<&str> = [
+        (args.max_crap.is_some(), "--max-crap"),
+        (args.coverage.is_some(), "--coverage"),
+        (args.coverage_root.is_some(), "--coverage-root"),
+        (args.runtime_coverage.is_some(), "--runtime-coverage"),
+    ]
+    .into_iter()
+    .filter_map(|(set, flag)| set.then_some(flag))
+    .collect();
+    if !inert.is_empty() {
+        eprintln!(
+            "Note: {} did not run: this audit skips the health sub-analysis.",
+            inert.join(", ")
+        );
+    }
+}

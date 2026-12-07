@@ -471,7 +471,8 @@ gets the skill of the same version as the tools, with no separate install.
   precedence: a `gate`, `worsened`, `fail_on_warnings` or `css_deep`
   parameter wins, then `audit.gate`, `audit.worsened`,
   `audit.failOnWarnings`, `audit.css` and `audit.cssDeep`, then the
-  defaults. An invalid `worsened` value takes the CLI route, so the CLI
+  defaults. The route has no parameter for `audit.gateTestFiles`, so the
+  config key decides. An invalid `worsened` value takes the CLI route, so the CLI
   reports the error, as for `gate`. `css: false` turns
   styling off, as `--no-css` does, but `css: true` cannot override
   `audit.css: false`, because the CLI has no flag for that. `fallow_api::run_audit` resolves the

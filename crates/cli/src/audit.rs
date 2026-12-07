@@ -150,6 +150,8 @@ pub struct AuditOptions<'a> {
     /// Fail the verdict on a counted `warn` finding
     /// (`--fail-on-warnings` / `audit.failOnWarnings`).
     pub fail_on_warnings: FailOnWarnings,
+    /// Gate complexity findings in test files (`audit.gateTestFiles`).
+    pub gate_test_files: bool,
     /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
     pub include_entry_exports: bool,
     /// Keep the export and member findings of unused files (`--show-cascade`).
@@ -1212,6 +1214,7 @@ fn execute_audit_for_host(
                 gate: opts.gate,
                 worsened: opts.worsened,
                 fail_on_warnings: opts.fail_on_warnings.is_on(),
+                gate_test_files: opts.gate_test_files,
                 base_ref: &base_ref,
                 cache_dir: Some(opts.cache_dir),
                 changed_files,
@@ -1391,6 +1394,9 @@ fn prepare_audit_brief_external_data(
     }
 }
 
+#[path = "audit_preloaded_run.rs"]
+mod preloaded_run;
+use preloaded_run::{attribute_preloaded_run, scope_benchmark_dependency_findings};
 #[path = "audit_benchmark_options.rs"]
 mod benchmark_options;
 use benchmark_options::*;
@@ -1557,54 +1563,6 @@ pub fn benchmark_audit_analyses(
         clone_group_count,
         health_finding_count,
     })
-}
-
-/// Scope the dependency findings of one side to `files`, under the root that
-/// the dead-code analysis reports, as the production audit does.
-fn scope_benchmark_dependency_findings(analyses: &mut HeadAnalyses, files: &FxHashSet<PathBuf>) {
-    let Some(root) = analyses
-        .view()
-        .dead_code
-        .map(|dead_code| dead_code.root.to_path_buf())
-    else {
-        return;
-    };
-    if let Some(results) = analyses.dead_code_results_mut() {
-        fallow_api::audit_run::scope_dependency_findings(results, &root, files);
-    }
-}
-
-/// Attribute preloaded head analyses against a preloaded base snapshot, with
-/// no renames, through the production attribution.
-fn attribute_preloaded_run(
-    opts: &AuditOptions<'_>,
-    mut head: HeadAnalyses,
-    base_snapshot: AuditKeySnapshot,
-    changed_files: FxHashSet<PathBuf>,
-) -> AuditRun<HeadAnalyses> {
-    let outcome = fallow_api::audit_run::attribute(
-        &mut head,
-        fallow_api::audit_run::AuditAttributionInput {
-            root: opts.root,
-            gate: opts.gate,
-            worsened: opts.worsened,
-            fail_on_warnings: opts.fail_on_warnings.is_on(),
-            base_ref: "benchmark-base",
-            base: fallow_api::audit_run::AuditBase {
-                snapshot: Some(base_snapshot),
-                skipped: false,
-                inherited: Vec::new(),
-            },
-            renames: &[],
-            changed_files: &changed_files,
-            shared_diff: shared_diff(),
-        },
-    );
-    AuditRun {
-        analyses: head,
-        changed_files,
-        outcome,
-    }
 }
 
 /// Run production audit assembly and compact tagged review-brief JSON rendering
