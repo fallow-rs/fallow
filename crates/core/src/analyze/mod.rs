@@ -703,18 +703,14 @@ pub(crate) fn find_dead_code_full(
     });
     public_packages::record_candidate_diagnostics(graph, config, workspaces, &results);
 
-    // Last, so every finding the detectors and the post-detection passes put
-    // into a caveated array carries the caveat, including ones moved between
-    // arrays by reclassification.
-    //
-    // The diagnostics come from the process registry rather than from a
-    // parameter because a file discovery skipped has no `ModuleInfo` and no
-    // graph node: the registry is the only record this pass can reach that the
-    // run failed to read it at all. `clear_analysis_stage_diagnostics` above
-    // touches only analyze-stage kinds, so the walk's skip list is intact here.
-    let diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
-    graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
-        .annotate(&mut results);
+    // Run last so reclassified findings also receive caveats. Read diagnostics
+    // from the registry because skipped files have no `ModuleInfo`. Skip on
+    // `Base` snapshots, which compare finding keys only.
+    if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
+        let diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
+        graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
+            .annotate(&mut results);
+    }
 
     results.sort();
 
@@ -892,14 +888,13 @@ fn populate_nextjs_findings(input: &mut FrameworkSpecificFindingsInput<'_>) {
     );
 }
 
-/// Populate the descriptive component render fan-in metric (the component-graph
-/// analogue of module fan-in). UNLIKE the prop-drilling / thin-wrapper detectors
-/// this is NOT rule-gated: it is a descriptive blast-radius signal that runs
-/// whenever React is declared (the dep gate lives inside
-/// [`compute_render_fan_in`]). The field is `#[serde(skip)]` on
-/// [`AnalysisResults`], so it never serializes under bare `fallow` / `audit`; it
-/// is read in-process by the health vital-signs computation only.
+/// Populate descriptive React component render fan-in (not rule-gated, gated on
+/// React declaration, `#[serde(skip)]` and read by health vital signs only).
+/// Skip on `Base` snapshots, which do not expose vital signs.
 fn populate_render_fan_in(input: &mut FrameworkSpecificFindingsInput<'_>) {
+    if input.config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
+        return;
+    }
     input.results.render_fan_in = compute_render_fan_in(
         input.graph,
         input.modules,
