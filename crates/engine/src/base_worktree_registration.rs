@@ -252,26 +252,52 @@ fn non_regular_lock_error() -> std::io::Error {
 fn confirm_existing_regular_lock_file(
     lock_path: &Path,
     permission_error: std::io::Error,
-) -> std::io::Result<()> {
+) -> std::io::Result<fs::Metadata> {
     match fs::symlink_metadata(lock_path) {
-        Ok(metadata) if is_regular_file(&metadata) => Ok(()),
+        Ok(metadata) if is_regular_file(&metadata) => Ok(metadata),
         Ok(_) => Err(non_regular_lock_error()),
         Err(_) => Err(permission_error),
     }
 }
 
+fn same_regular_entry(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        before.dev() == after.dev() && before.ino() == after.ino()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        before.creation_time() == after.creation_time()
+            && before.file_size() == after.file_size()
+            && before.file_attributes() == after.file_attributes()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (before, after);
+        true
+    }
+}
+
 fn open_admin_lock_with_fallback(lock_path: &Path) -> std::io::Result<Option<fs::File>> {
-    match open_admin_lock_file(lock_path, true) {
+    let before = match open_admin_lock_file(lock_path, true) {
         Ok(file) => return Ok(Some(file)),
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            confirm_existing_regular_lock_file(lock_path, error)?;
+            confirm_existing_regular_lock_file(lock_path, error)?
         }
         Err(error) => return Err(error),
-    }
+    };
     match open_admin_lock_file(lock_path, false) {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            confirm_existing_regular_lock_file(lock_path, error)?;
+            let after = confirm_existing_regular_lock_file(lock_path, error)?;
+            if !same_regular_entry(&before, &after) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "repository worktree lock changed while checking permissions",
+                ));
+            }
             tracing::debug!(
                 path = %lock_path.display(),
                 "repository worktree lock is not readable; running without it",
@@ -1017,6 +1043,14 @@ mod tests {
         readonly_perms.set_readonly(true);
         fs::set_permissions(&lock_path, readonly_perms).expect("mark lock file read-only");
 
+        let write_open_result = open_admin_lock_file(&lock_path, true);
+        let lock_guard_result = lock_repo_worktree_admin(&repo);
+        let lock_held_file = lock_guard_result
+            .as_ref()
+            .ok()
+            .map(|guard| guard.0.is_some());
+        drop(lock_guard_result);
+
         let destination = temp.path().join("fallow-audit-base-readonly");
         let create_result = create_detached_base_worktree(&repo, &destination, "HEAD");
         let deregister_result = create_result
@@ -1025,6 +1059,29 @@ mod tests {
 
         fs::set_permissions(&lock_path, original_perms).expect("restore original permissions");
 
+        #[cfg(unix)]
+        if !rustix::process::geteuid().is_root() {
+            assert_eq!(
+                write_open_result
+                    .expect_err("read-only lock must reject writable open")
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied,
+            );
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            write_open_result
+                .expect_err("read-only lock must reject writable open")
+                .kind(),
+            std::io::ErrorKind::PermissionDenied,
+        );
+        #[cfg(not(any(unix, windows)))]
+        let _ = write_open_result;
+        assert_eq!(
+            lock_held_file,
+            Some(true),
+            "read-only regular lock must hold a real file handle rather than running unlocked",
+        );
         create_result.expect("registration with a read-only regular lock file must succeed");
         deregister_result
             .expect("create succeeded")
