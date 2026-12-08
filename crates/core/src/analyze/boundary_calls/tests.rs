@@ -260,6 +260,37 @@ fn leading_wildcard_suffix_matches() {
 }
 
 #[test]
+fn leading_wildcard_matches_this_rooted_and_injected_chains() {
+    let root = PathBuf::from("/tmp/boundary-calls-test");
+    let config = make_config(root.clone(), vec![forbid("domain", "*.booking.update")]);
+    let graph = build_graph(&root, &["src/domain/service.ts"]);
+    let modules = vec![module(
+        0,
+        vec![
+            callee("this.prismaClient.booking.update", 0),
+            callee("this.dbWrite.prisma.booking.update", 5),
+            callee("deps.prismaClient.booking.update", 10),
+            callee("this.prismaClient.user.update", 15),
+        ],
+        Vec::new(),
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_boundary_call_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    let callees: Vec<_> = violations.iter().map(|v| v.callee.as_str()).collect();
+    assert_eq!(
+        callees,
+        [
+            "this.prismaClient.booking.update",
+            "this.dbWrite.prisma.booking.update",
+            "deps.prismaClient.booking.update",
+        ]
+    );
+}
+
+#[test]
 fn canonical_match_for_named_import_with_node_prefix() {
     let root = PathBuf::from("/tmp/boundary-calls-test");
     let config = make_config(root.clone(), vec![forbid("domain", "child_process.*")]);
