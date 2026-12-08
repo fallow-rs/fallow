@@ -2149,11 +2149,18 @@ itself, so the next mutant run gets the same process.
 
 ### Child process coverage
 
-A test can assert only on the output of a Node child process, for example a
-CLI test. The Vitest and `node:test` adapters count the hits of such a child
-for the test that started it, so the scheduler selects that test for the
-mutants that the child reaches
-(`tools/mutation-runner/src/runtime/child-coverage.mjs`).
+A test can assert only on the output of a child process, for example a CLI
+test. The Vitest and `node:test` adapters count the hits of a Node child for
+the test that started it. The `bun test` adapter counts the hits of a Bun
+child. The scheduler then selects that test for the mutants that the child
+reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
+
+- The dry run runs only the static test files of the plan: the test files
+  whose static imports reach a mutated file. A test file that names the
+  source file only in the command of a child (for example in a string for
+  `bun -e`) is not a static test file, so it never runs. Add a side-effect
+  import of the source file (`import "./a"`) to make it one. An `import type`
+  is not enough.
 
 - Before each test of a dry run, the test process sets a new token in the
   start file of the subprocess preload in `NODE_OPTIONS`. Tests that run at the
@@ -2183,7 +2190,23 @@ mutants that the child reaches
   signal ended a child. The dry run then lists the file in
   `incomplete_files`, and reach selection keeps the file. The hits of such a
   child are lost.
-- `bun test` has no subprocess preload, so its children give no hits.
+- The `bun test` adapter starts each test process with `BUN_OPTIONS` that
+  preload a start file of `bun-subprocess-preload.mjs`. Bun reads
+  `BUN_OPTIONS` in each `bun` process, so each Bun child and grandchild
+  serves the instrumented files with the active mutant. The test process
+  also reads `BUN_OPTIONS`. Its parent is the companion, so the subprocess
+  preload does nothing there.
+- `Bun.spawn` gives a child the environment of the process start, not the
+  current `process.env`. A Bun child therefore cannot get its token from the
+  environment. In a dry run, the test process writes its child token to
+  `<overlay file>.tokens/<process id>`. A Bun child reads the file of its
+  parent process id and writes the same token for its own process id, so a
+  grandchild finds it too.
+- Bun splits `BUN_OPTIONS` at each space and keeps quotes in a path. When the
+  path of the start file has a space, the adapter adds no preload, and a Bun
+  child loads the original files.
+- A Node child of a `bun test` test gets no subprocess preload, so it loads
+  the original files and gives no hits.
 
 ### Type tests
 

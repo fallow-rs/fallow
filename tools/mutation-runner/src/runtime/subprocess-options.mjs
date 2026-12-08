@@ -29,7 +29,7 @@ const builtin = (name) => process.getBuiltinModule(name);
  * async loader hooks that `module.register` starts. `registerHooks` throws
  * there, so the start file does nothing in that thread.
  */
-const writeStartFile = (url) => {
+export const writeStartFile = (url) => {
   const { createHash } = builtin("node:crypto");
   const { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } = builtin("node:fs");
   const { join } = builtin("node:path");

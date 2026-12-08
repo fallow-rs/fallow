@@ -1,6 +1,6 @@
 // Generated from tools/mutation-runner/src/runtime/child.mjs. Do not edit.
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /**
  * The environment of a test process that a child-process adapter starts.
@@ -32,6 +32,28 @@ export const fileChildHitsPath = (overlayPath) => `${overlayPath}.children`;
 
 /** The private directory where each Node child of a test writes its hits. */
 export const childHitsPath = (overlayPath) => `${overlayPath}.hits`;
+
+/**
+ * The private directory where a Bun test process and each of its Bun children
+ * write the child token of their process id (see `bun-subprocess-preload.mjs`).
+ */
+export const childTokensPath = (overlayPath) => `${overlayPath}.tokens`;
+
+/** Writes the child token of the process `pid`. */
+export const writeChildToken = (overlayPath, pid, token) => {
+  const dir = childTokensPath(overlayPath);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, String(pid)), token);
+};
+
+/** Reads the child token of the process `pid`, or null without one. */
+export const readChildToken = (overlayPath, pid) => {
+  try {
+    return readFileSync(join(childTokensPath(overlayPath), String(pid)), "utf8");
+  } catch {
+    return null;
+  }
+};
 
 /** Records incomplete instrumentation even when a test ignores its child's result. */
 export const recordOverlayError = (overlayPath, message) => {

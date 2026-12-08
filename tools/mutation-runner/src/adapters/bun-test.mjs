@@ -3,7 +3,8 @@ import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
-import { CHILD_ENV } from "../runtime/child.mjs";
+import { CHILD_ENV, childTokensPath } from "../runtime/child.mjs";
+import { writeStartFile } from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
   createWorkDir,
@@ -22,6 +23,7 @@ import {
 
 const RUNNER_NAME = "bun-test";
 const PRELOAD = fileURLToPath(new URL("../runtime/bun-test-preload.mjs", import.meta.url));
+const SUBPROCESS_PRELOAD = new URL("../runtime/bun-subprocess-preload.mjs", import.meta.url);
 const STDERR_TAIL_BYTES = 4000;
 const NO_MATCH = /matched 0 tests/u;
 /** The first line of an error in the Bun output, such as `error: load failure`. */
@@ -246,8 +248,33 @@ const bunArgs = (file, junit, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail })
   `./${file}`,
 ];
 
+/**
+ * The BUN_OPTIONS of a `bun test` process: the project value and a preload
+ * of the start file of the subprocess preload. Each Bun process that a test
+ * starts reads BUN_OPTIONS, so it serves the instrumented files with the
+ * active mutant. Bun splits BUN_OPTIONS at each space and keeps a quote as a
+ * part of the path, so a start file path with a space gets no preload; a Bun
+ * child then loads the original files.
+ */
+const bunOptions = (overlayPath, mutantId) => {
+  const current = process.env.BUN_OPTIONS ?? "";
+  const url = new URL(SUBPROCESS_PRELOAD);
+  url.searchParams.set("overlay", overlayPath);
+  url.searchParams.set("parent", String(process.pid));
+  if (mutantId !== null) url.searchParams.set("active", mutantId);
+  const path = writeStartFile(url);
+  if (/\s/u.test(path)) return current;
+  const flag = `--preload=${path}`;
+  return current.trim().length > 0 ? `${current} ${flag}` : flag;
+};
+
 const childEnv = (workDir, hits, mutantId) => {
-  const env = { ...process.env, [CHILD_ENV.overlay]: workDir.overlayPath, [CHILD_ENV.hits]: hits };
+  const env = {
+    ...process.env,
+    [CHILD_ENV.overlay]: workDir.overlayPath,
+    [CHILD_ENV.hits]: hits,
+    BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
+  };
   if (mutantId !== null) env[CHILD_ENV.active] = mutantId;
   return env;
 };
@@ -349,6 +376,7 @@ export const createAdapter = async (init) => {
     } finally {
       rmSync(junit, { force: true });
       rmSync(hits, { force: true });
+      rmSync(childTokensPath(workDir.overlayPath), { recursive: true, force: true });
     }
   };
 
