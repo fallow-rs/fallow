@@ -160,3 +160,56 @@ fn cloud_finding_without_test_evidence_is_unknown() {
         "unknown"
     );
 }
+
+/// A cold finding with `review_required` from one new deployment. `extra`
+/// adds fields to the never-called row.
+fn cold_finding(extra: &Value) -> Value {
+    let mut index = StaticIndex::default();
+    let mut info = static_info("src/a.ts", "oldFlow", 10, 20);
+    info.static_used = true;
+    index_static_function(&mut index, "src/a.ts", info);
+    let snapshot = snapshot(extra, &Value::Null);
+    let report = merge_cloud_snapshot(&snapshot, &index, 100).report;
+    let report = serde_json::to_value(report).expect("report serializes");
+    report["findings"][0].clone()
+}
+
+/// The function ran in an earlier deployment of the period and only the
+/// newest deployment has not called it yet. That is weak cold evidence.
+#[test]
+fn cloud_cold_finding_called_earlier_in_the_period_is_low_confidence() {
+    for extra in [
+        json!({ "period_tracking_state": "called" }),
+        json!({ "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 2 } }),
+    ] {
+        let finding = cold_finding(&extra);
+
+        assert_eq!(finding["verdict"], "review_required", "{extra}");
+        assert_eq!(finding["confidence"], "low", "{extra}");
+        let reason = finding["actions"][0]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            reason.contains("earlier deployments"),
+            "the action names the reason: {reason}"
+        );
+    }
+}
+
+/// Without a call in the period the cold evidence stays strong. An older
+/// cloud that sends neither field keeps the earlier confidence.
+#[test]
+fn cloud_cold_finding_without_an_earlier_call_keeps_high_confidence() {
+    for extra in [
+        json!({}),
+        json!({
+            "period_tracking_state": "never_called",
+            "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 0 }
+        }),
+    ] {
+        let finding = cold_finding(&extra);
+
+        assert_eq!(finding["verdict"], "review_required", "{extra}");
+        assert_eq!(finding["confidence"], "high", "{extra}");
+    }
+}

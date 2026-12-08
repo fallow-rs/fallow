@@ -989,10 +989,13 @@ pub(super) fn cloud_finding(
             observation_days,
             deployments_observed: cloud_rows::deployments_observed(function),
         },
-        actions: runtime_actions(
-            verdict,
-            local.test_only_reference == Some(true),
-            local.is_callback.then_some(local.name.as_str()),
+        actions: cloud_rows::with_period_reason(
+            function,
+            runtime_actions(
+                verdict,
+                local.test_only_reference == Some(true),
+                local.is_callback.then_some(local.name.as_str()),
+            ),
         ),
         // The cloud-join path (analyze --cloud) does not carry the window
         // trace_count + thresholds here, so it omits the #321 discriminator
@@ -1079,24 +1082,11 @@ pub(super) fn cloud_finding_decision(
 ) {
     match function.tracking_state {
         CloudTrackingState::NeverCalled => match function.never_called_source {
-            CloudNeverCalledSource::RuntimeObserved => (
-                // A function that only a test file reaches is statically
-                // unused in the production graph, but deleting it breaks that
-                // test, so it is never safe to delete on runtime evidence
-                // alone. A function that ran in an earlier deployment of the
-                // period (boot code that a new deployment has not run yet) is
-                // not dead either.
-                if local.static_used
-                    || local.test_only_reference == Some(true)
-                    || function.period_tracking_state == Some(CloudTrackingState::Called)
-                {
-                    RuntimeCoverageVerdict::ReviewRequired
-                } else {
-                    RuntimeCoverageVerdict::SafeToDelete
-                },
-                RuntimeCoverageConfidence::High,
-                Some(0),
-            ),
+            CloudNeverCalledSource::RuntimeObserved => {
+                let review = local.static_used || local.test_only_reference == Some(true);
+                let (verdict, confidence) = cloud_rows::runtime_observed_decision(function, review);
+                (verdict, confidence, Some(0))
+            }
             CloudNeverCalledSource::InventoryBackfill | CloudNeverCalledSource::Unknown => (
                 RuntimeCoverageVerdict::ReviewRequired,
                 RuntimeCoverageConfidence::Low,
@@ -3116,7 +3106,7 @@ export const createStore = (rows: string[]) => {
             cloud_finding_decision(&function, &unused),
             (
                 RuntimeCoverageVerdict::ReviewRequired,
-                RuntimeCoverageConfidence::High,
+                RuntimeCoverageConfidence::Low,
                 Some(0)
             )
         );

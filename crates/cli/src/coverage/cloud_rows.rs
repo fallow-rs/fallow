@@ -4,10 +4,15 @@
 
 use std::path::PathBuf;
 
-use fallow_output::{RuntimeCoverageCloudContext, RuntimeCoverageRiskBand};
+use fallow_output::{
+    RuntimeCoverageAction, RuntimeCoverageCloudContext, RuntimeCoverageConfidence,
+    RuntimeCoverageRiskBand, RuntimeCoverageVerdict,
+};
 use rustc_hash::FxHashMap;
 
-use super::cloud_client::{CloudRuntimeContext, CloudRuntimeFunction, CloudRuntimeRiskBand};
+use super::cloud_client::{
+    CloudRuntimeContext, CloudRuntimeFunction, CloudRuntimeRiskBand, CloudTrackingState,
+};
 use super::risk_band::risk_band;
 
 /// The local AST structure of one called cloud function. It fills the
@@ -208,6 +213,64 @@ pub(super) fn deployments_observed(function: &CloudRuntimeFunction) -> u32 {
     earlier.map_or(window, |earlier| {
         earlier.saturating_add(window.min(1)).max(window)
     })
+}
+
+/// Whether a cloud function ran in an earlier deployment of the period: the
+/// cloud `period_tracking_state` is `called`, or
+/// `previous_deployment_history.deployments_called` is above zero. An older
+/// cloud sends neither field.
+pub(super) fn called_earlier_in_period(function: &CloudRuntimeFunction) -> bool {
+    function.period_tracking_state == Some(CloudTrackingState::Called)
+        || function
+            .extra
+            .get("previous_deployment_history")
+            .and_then(|history| history.get("deployments_called"))
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|called| called > 0)
+}
+
+/// The verdict and confidence of a function that the runtime observed and
+/// never called. `review` is true when the local graph keeps the function:
+/// a static use, or a test-only reference that breaks a test on delete. A
+/// call in an earlier deployment of the period (code that the newest
+/// deployment has not run yet) is weak cold evidence: never `high`.
+pub(super) fn runtime_observed_decision(
+    function: &CloudRuntimeFunction,
+    review: bool,
+) -> (RuntimeCoverageVerdict, RuntimeCoverageConfidence) {
+    let called_earlier = called_earlier_in_period(function);
+    let verdict = if review || called_earlier {
+        RuntimeCoverageVerdict::ReviewRequired
+    } else {
+        RuntimeCoverageVerdict::SafeToDelete
+    };
+    let confidence = if called_earlier {
+        RuntimeCoverageConfidence::Low
+    } else {
+        RuntimeCoverageConfidence::High
+    };
+    (verdict, confidence)
+}
+
+/// The `review-runtime` action of a function that ran in an earlier
+/// deployment of the period names that reason, because the low confidence
+/// has no other field that explains it.
+pub(super) fn with_period_reason(
+    function: &CloudRuntimeFunction,
+    mut actions: Vec<RuntimeCoverageAction>,
+) -> Vec<RuntimeCoverageAction> {
+    if called_earlier_in_period(function) {
+        for action in actions
+            .iter_mut()
+            .filter(|action| action.kind == "review-runtime")
+        {
+            action.description = format!(
+                "Called in earlier deployments in this period; not hit on the current deployment only. {}",
+                action.description
+            );
+        }
+    }
+    actions
 }
 
 const fn map_cloud_risk_band(risk_band: CloudRuntimeRiskBand) -> RuntimeCoverageRiskBand {
