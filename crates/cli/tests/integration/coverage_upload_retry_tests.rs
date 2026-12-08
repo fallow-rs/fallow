@@ -5,8 +5,10 @@ use std::io::Write;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
@@ -94,8 +96,8 @@ fn source_map_command(root: &Path, endpoint: &str) -> Command {
     command
 }
 
-/// Serve the scripted replies in order, then report how many requests
-/// arrived. One request past the script gets no reply and counts as extra.
+/// Serve the scripted replies in order until the command exits, then report
+/// how many requests arrived. A request past the script gets no reply.
 fn run_against_script(
     script: Vec<String>,
     command_for: impl FnOnce(&str) -> Command,
@@ -103,22 +105,29 @@ fn run_against_script(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let mut command = command_for(&endpoint);
+    let exited = Arc::new(AtomicBool::new(false));
+    let server_exited = Arc::clone(&exited);
     let server = thread::spawn(move || {
         let mut served = 0;
-        for response in &script {
-            let Some(mut stream) = accept_within(&listener, Duration::from_secs(30)) else {
-                return served;
-            };
-            let _ = read_request(&mut stream);
-            stream.write_all(response.as_bytes()).unwrap();
-            served += 1;
+        loop {
+            // A connection of the exited command is already in the backlog,
+            // so one more accept after the exit counts it.
+            let done = server_exited.load(Ordering::SeqCst);
+            match accept_within(&listener, Duration::from_millis(50)) {
+                Some(mut stream) => {
+                    let _ = read_request(&mut stream);
+                    if let Some(response) = script.get(served) {
+                        stream.write_all(response.as_bytes()).unwrap();
+                    }
+                    served += 1;
+                }
+                None if done => return served,
+                None => {}
+            }
         }
-        if accept_within(&listener, Duration::from_millis(500)).is_some() {
-            served += 1;
-        }
-        served
     });
     let output = command.output().unwrap();
+    exited.store(true, Ordering::SeqCst);
     let served = server.join().unwrap();
     (output, served)
 }
@@ -146,15 +155,14 @@ fn transient_then_ok(ok_body: &str) -> Vec<String> {
 #[test]
 fn inventory_upload_retries_transient_statuses_and_reports_the_successful_attempt() {
     let project = project();
-    let started = Instant::now();
     let (output, served) = run_against_script(transient_then_ok(INVENTORY_OK), |endpoint| {
         upload_command(project.path(), "upload-inventory", endpoint)
     });
     let stderr = stderr_of(&output);
     assert!(output.status.success(), "{stderr}");
     assert_eq!(served, 3, "{stderr}");
-    // `Retry-After: 0` replaces the default backoff of several seconds.
-    assert!(started.elapsed() < Duration::from_secs(5), "{stderr}");
+    // `Retry-After: 0` replaces the default backoff of 2 s and 4 s.
+    assert_eq!(stderr.matches("retrying in 0s").count(), 2, "{stderr}");
     assert!(stderr.contains("attempt 1/3 failed (HTTP 503)"), "{stderr}");
     assert!(stderr.contains("attempt 2/3 failed (HTTP 429)"), "{stderr}");
     assert!(stderr.contains("succeeded on attempt 3/3"), "{stderr}");
@@ -283,6 +291,71 @@ fn source_map_upload_uses_the_shared_retry_policy() {
     );
     assert!(
         stderr.contains("app.js.map: upload succeeded on attempt 2/3"),
+        "{stderr}"
+    );
+}
+
+fn cut_body_reply() -> String {
+    // The header promises more bytes than the server sends before it closes.
+    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{\"data\":"
+        .to_owned()
+}
+
+#[test]
+fn inventory_upload_does_not_retry_a_request_that_may_have_reached_the_server() {
+    // An inventory upload also registers a deployment. A late repeat can
+    // replace a newer deployment, so only a request that did not reach the
+    // server gets a retry.
+    let project = project();
+    for first in [
+        reply(
+            "502 Bad Gateway",
+            "",
+            r#"{"error":{"code":"bad_gateway","message":"upstream"}}"#,
+        ),
+        cut_body_reply(),
+    ] {
+        let (output, served) = run_against_script(
+            vec![first, reply("201 Created", "", INVENTORY_OK)],
+            |endpoint| {
+                let mut command = upload_command(project.path(), "upload-inventory", endpoint);
+                command.env("FALLOW_API_RETRY_DELAY", "0");
+                command
+            },
+        );
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(13), "{stderr}");
+        assert_eq!(served, 1, "{stderr}");
+        assert!(
+            stderr.contains("no retry, because the server may have received the upload"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn static_findings_upload_retries_a_gateway_error_and_a_cut_response_body() {
+    let project = project();
+    let script = vec![
+        reply(
+            "504 Gateway Timeout",
+            "",
+            r#"{"error":{"code":"timeout","message":"upstream"}}"#,
+        ),
+        cut_body_reply(),
+        reply("201 Created", "", STATIC_FINDINGS_OK),
+    ];
+    let (output, served) = run_against_script(script, |endpoint| {
+        let mut command = upload_command(project.path(), "upload-static-findings", endpoint);
+        command.env("FALLOW_API_RETRY_DELAY", "0");
+        command
+    });
+    let stderr = stderr_of(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(served, 3, "{stderr}");
+    assert!(stderr.contains("attempt 1/3 failed (HTTP 504)"), "{stderr}");
+    assert!(
+        stderr.contains("attempt 2/3 failed (malformed response body"),
         "{stderr}"
     );
 }

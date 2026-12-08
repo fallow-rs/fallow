@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
@@ -34,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::report::colorize::Colorize as _;
 
 use crate::api::{SendCompactJson, try_api_agent_with_timeout};
-use crate::api_retry::{RetryPolicy, retry_upload};
+use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
 use crate::coverage::upload_common::{
     self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
@@ -1106,12 +1107,15 @@ fn upload(
     let agent = try_api_agent_with_timeout(UPLOAD_CONNECT_TIMEOUT_SECS, UPLOAD_TOTAL_TIMEOUT_SECS)
         .map_err(|err| UploadError::Network(err.to_string()))?;
     let data: InventoryResponseEnvelope =
-        retry_upload(RetryPolicy::from_env(), LOG_PREFIX, None, || {
+        retry_upload(&upload_retry(Replay::OnlyUnsent), |timeout| {
             upload_common::send_upload_attempt(
                 "upload-inventory",
                 || {
                     let mut request = agent
                         .post(&url)
+                        .config()
+                        .timeout_global(Some(timeout))
+                        .build()
                         .header("Authorization", &format!("Bearer {api_key}"));
                     if let Some(id) = deployment_id {
                         request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
@@ -1138,6 +1142,16 @@ fn upload(
         print_overlap_warning_if_needed(overlap);
     }
     Ok(())
+}
+
+fn upload_retry(replay: Replay) -> UploadRetry<'static> {
+    UploadRetry {
+        policy: RetryPolicy::from_env(),
+        replay,
+        attempt_timeout: Duration::from_secs(UPLOAD_TOTAL_TIMEOUT_SECS),
+        log_prefix: LOG_PREFIX,
+        subject: None,
+    }
 }
 
 fn classify_upload_error(
