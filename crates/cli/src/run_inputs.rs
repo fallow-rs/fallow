@@ -172,10 +172,11 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
-        // The inventory, its caller edges and its routes cover the files of
-        // the production mode, so `--production` and `--no-production` apply.
+        // These uploads run the dead-code analysis and send what it covers,
+        // so `--production` and `--no-production` apply.
         Command::Coverage {
-            subcommand: CoverageCli::UploadInventory { .. },
+            subcommand:
+                CoverageCli::UploadInventory { .. } | CoverageCli::UploadStaticFindings { .. },
         } => CommandRoute::single(Kind::CoverageUpload, DeadCode, Full),
         Command::Config(args) if args.resolved => config_view_route(args),
         _ => return None,
@@ -226,8 +227,7 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
             subcommand: CoverageCli::Analyze { .. },
         } => CommandKind::CoverageAnalyze,
         Command::Coverage {
-            subcommand:
-                CoverageCli::UploadSourceMaps { .. } | CoverageCli::UploadStaticFindings { .. },
+            subcommand: CoverageCli::UploadSourceMaps { .. },
         } => CommandKind::CoverageUpload,
         Command::Guard { .. } => CommandKind::Guard,
         Command::RulePack {

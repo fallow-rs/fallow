@@ -199,9 +199,8 @@ run:
    `coverage analyze` and the uploads resolve through `coverage::RunContext`,
    which clones the run inputs of the command line. Without `--production`,
    `coverage analyze` reads the production mode from the config.
-   `coverage upload-inventory` reads the global `--production` and
-   `--no-production` flags. `coverage upload-static-findings` reads the
-   production mode from the config only. `mutation`
+   `coverage upload-inventory` and `coverage upload-static-findings` read the
+   global `--production` and `--no-production` flags. `mutation`
    and `similar-code` run through `fallow-api` with the host of
    `run_inputs::cli_host`, so their runs resolve as `Surface::Cli`.
 7. The base side of `fallow security --gate newly-reachable` resolves with
