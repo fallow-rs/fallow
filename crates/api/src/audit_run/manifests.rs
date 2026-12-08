@@ -67,7 +67,7 @@ impl AuditManifestDeltas {
 
         let mut pairs = Vec::with_capacity(manifests.len());
         for (manifest, abs) in manifests {
-            let Ok(head) = std::fs::read_to_string(abs) else {
+            let Some(head) = read_head(root, abs) else {
                 continue;
             };
             let base = match read_base(&mut reader, base_ref, &git_root, abs, renames) {
@@ -138,6 +138,19 @@ impl AuditManifestDeltas {
     }
 }
 
+/// The head text of the manifest at `abs`. A manifest that resolves outside
+/// `root` (a symlink), is not a regular file, is too large or is not UTF-8
+/// gives `None`.
+fn read_head(root: &Path, abs: &Path) -> Option<String> {
+    let bytes = fallow_types::read_guard::read_bytes_inside(
+        root,
+        abs,
+        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
 /// The base text of the manifest at `abs`, read at its pre-rename path when
 /// git reports it as moved from another manifest.
 fn read_base(
@@ -161,4 +174,29 @@ fn read_base(
         .map(|rename| rename.from.as_path())
         .filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")));
     old.map_or(BaseRead::Missing, read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_manifest_inside_root_is_read() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = root.path().join("package.json");
+        std::fs::write(&manifest, "{}").expect("write manifest");
+        assert_eq!(read_head(root.path(), &manifest).as_deref(), Some("{}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn head_manifest_linked_outside_root_is_not_read() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let outside = tempfile::tempdir().expect("temp dir");
+        let target = outside.path().join("secret.json");
+        std::fs::write(&target, r#"{"dependencies":{"x":"1"}}"#).expect("write target");
+        let manifest = root.path().join("package.json");
+        std::os::unix::fs::symlink(&target, &manifest).expect("symlink");
+        assert_eq!(read_head(root.path(), &manifest), None);
+    }
 }

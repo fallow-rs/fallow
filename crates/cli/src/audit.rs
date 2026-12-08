@@ -456,7 +456,7 @@ struct CliAuditBackend<'a> {
 
 impl CliAuditBackend<'_> {
     /// The `workspaces.patterns` that the base checkout and its cache key use.
-    pub(super) fn config_workspace_patterns(&self) -> &[String] {
+    fn config_workspace_patterns(&self) -> &[String] {
         self.workspace_patterns
             .get_or_init(|| audit_workspace_patterns(self.opts))
     }
