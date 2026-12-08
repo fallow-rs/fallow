@@ -159,12 +159,17 @@ struct CoverageGapScan {
 }
 
 /// Walk runtime-reachable modules, collecting untested files and exports.
+///
+/// When `changed_files` is `Some`, modules outside that set are skipped before
+/// export inspection. Subsequent path filtering applies the same changed-file
+/// predicate, so the filtered report is identical.
 fn scan_runtime_files(
     graph: &ModuleGraph,
     test_coverage: StaticTestCoverage<'_>,
     file_paths: &rustc_hash::FxHashMap<FileId, &std::path::PathBuf>,
     module_by_id: &rustc_hash::FxHashMap<FileId, &ModuleInfo>,
     unused_exports: &rustc_hash::FxHashSet<(&std::path::Path, String)>,
+    changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
 ) -> CoverageGapScan {
     let mut scan = CoverageGapScan {
         runtime_files: 0,
@@ -182,6 +187,10 @@ fn scan_runtime_files(
         let Some(path) = file_paths.get(&node.file_id) else {
             continue;
         };
+
+        if changed_files.is_some_and(|changed| !changed.contains(*path)) {
+            continue;
+        }
 
         if is_excluded_coverage_extension(path) {
             continue;
@@ -289,6 +298,33 @@ pub(super) fn compute_coverage_gaps(
         file_paths,
         module_by_id,
         unused_exports,
+        None,
     );
     build_coverage_gap_data(scan, root)
+}
+
+/// Inputs for [`compute_coverage_gaps_for_paths`].
+pub(super) struct CoverageGapInput<'a> {
+    pub(super) graph: &'a ModuleGraph,
+    pub(super) test_coverage: StaticTestCoverage<'a>,
+    pub(super) file_paths: &'a rustc_hash::FxHashMap<FileId, &'a std::path::PathBuf>,
+    pub(super) module_by_id: &'a rustc_hash::FxHashMap<FileId, &'a ModuleInfo>,
+    pub(super) unused_exports: &'a rustc_hash::FxHashSet<(&'a std::path::Path, String)>,
+    pub(super) root: &'a std::path::Path,
+}
+
+/// Compute coverage gaps restricted to `changed_files`.
+pub(super) fn compute_coverage_gaps_for_paths(
+    input: &CoverageGapInput<'_>,
+    changed_files: &rustc_hash::FxHashSet<std::path::PathBuf>,
+) -> CoverageGapData {
+    let scan = scan_runtime_files(
+        input.graph,
+        input.test_coverage,
+        input.file_paths,
+        input.module_by_id,
+        input.unused_exports,
+        Some(changed_files),
+    );
+    build_coverage_gap_data(scan, input.root)
 }

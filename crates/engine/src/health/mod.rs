@@ -1039,4 +1039,47 @@ mod tests {
     fn coverage_root_accepts_windows_absolute_on_all_hosts() {
         assert!(validate_coverage_root_absolute(Some(Path::new(r"C:\ci\workspace"))).is_ok());
     }
+
+    #[test]
+    fn changed_crap_fast_path_preserves_coverage_gap_presence_and_error_flags() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        std::fs::create_dir_all(root.join("src")).expect("mkdir src");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","main":"src/index.ts"}"#,
+        )
+        .expect("package.json");
+        let entry = root.join("src/index.ts");
+        std::fs::write(&entry, "export function run() { return 1; }\n").expect("entry");
+        let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical_entry = std::fs::canonicalize(&entry).unwrap_or(entry);
+
+        let mut project_config = crate::project_config::default_project_config(&canonical_root);
+        project_config.config.rules.coverage_gaps = fallow_config::Severity::Error;
+        let session = crate::session::AnalysisSession::from_project_config(project_config, None);
+
+        let fixture = HealthExecutionOptionsFixture::new();
+        let mut options = fixture.options(&canonical_root);
+        options.coverage_gaps = false;
+        options.config_activates_coverage_gaps = false;
+        options.enforce_coverage_gap_gate = false;
+        options.thresholds.max_crap = Some(100.0);
+
+        let result = run_ungrouped_health_with_session(
+            &options,
+            None,
+            &session,
+            Some(vec![canonical_entry]),
+        )
+        .expect("health analysis");
+        assert!(
+            result.coverage_gaps_has_findings,
+            "changed untested entry point must preserve coverage_gaps_has_findings"
+        );
+        assert!(
+            result.coverage_gaps_has_error_findings,
+            "error rule on changed untested entry point must preserve coverage_gaps_has_error_findings"
+        );
+    }
 }
