@@ -29,8 +29,8 @@ fn upload_inventory_args_debug_masks_api_key() {
 }
 
 #[test]
-fn compile_exclude_matcher_rejects_invalid_glob() {
-    let err = compile_exclude_matcher(&["[".to_owned()])
+fn path_scope_rejects_invalid_exclude_glob() {
+    let err = PathScope::compile(&[], &["[".to_owned()])
         .expect_err("invalid glob should be reported as validation");
 
     let UploadError::Validation(message) = err else {
@@ -44,7 +44,7 @@ fn collect_inventory_applies_path_prefix_and_excludes() {
     let project = project_with_one_function();
     let config = upload_common::load_resolved_config(project.path()).unwrap();
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
 
     let functions = collect_inventory(&session, &include_all, Some("/app"));
 
@@ -52,7 +52,7 @@ fn collect_inventory_applies_path_prefix_and_excludes() {
     assert_eq!(functions[0].file_path, "/app/src/index.ts");
     assert_eq!(functions[0].identity.file, "src/index.ts");
 
-    let exclude_src = compile_exclude_matcher(&["src/**".to_owned()]).unwrap();
+    let exclude_src = PathScope::compile(&[], &["src/**".to_owned()]).unwrap();
     assert!(collect_inventory(&session, &exclude_src, Some("/app")).is_empty());
 }
 
@@ -364,7 +364,7 @@ fn complexity_populates_from_real_walk() {
     let project = project_with_branchy_function();
     let config = upload_common::load_resolved_config(project.path()).unwrap();
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let functions = collect_inventory(&session, &include_all, None);
     let branchy = functions
         .iter()
@@ -435,7 +435,7 @@ fn git_repo_with_history() -> TempDir {
 fn churn_by_path_keys_match_prefixed_file_path() {
     let repo = git_repo_with_history();
     let config = upload_common::load_resolved_config(repo.path()).unwrap();
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
     let functions = collect_inventory(&session, &include_all, Some("/app"));
     let churn = collect_churn(&config, Some("/app"), &functions);
@@ -472,7 +472,7 @@ fn churn_with_path_prefix_keeps_only_inventory_files() {
     run_git(root, &["commit", "-qm", "docs"]);
     let config = upload_common::load_resolved_config(root).unwrap();
     let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let functions = collect_inventory(&session, &include_all, Some("/app"));
     let churn = collect_churn(&config, Some("/app"), &functions);
     let keys: Vec<&str> = churn.keys().map(String::as_str).collect();
@@ -487,7 +487,7 @@ fn churn_is_empty_and_errorless_on_non_git_root() {
     let project = project_with_one_function();
     let config = upload_common::load_resolved_config(project.path()).unwrap();
     let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let functions = collect_inventory(&session, &include_all, None);
     assert!(!functions.is_empty(), "fixture has an inventory function");
     let churn = collect_churn(&config, None, &functions);
@@ -499,7 +499,7 @@ fn request_serializes_v2_version_and_churn_when_present() {
     let repo = git_repo_with_history();
     let config = upload_common::load_resolved_config(repo.path()).unwrap();
     let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let functions = collect_inventory(&session, &include_all, None);
     let churn_by_path = collect_churn(&config, None, &functions);
     let request = InventoryRequest {
@@ -700,9 +700,9 @@ fn fixture_call_graph_round_trips_through_the_blob() {
     let project = project_with_known_call_graph();
     let config = upload_common::load_resolved_config(project.path()).expect("config loads");
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).unwrap();
+    let include_all = PathScope::compile(&[], &[]).unwrap();
     let mut functions = collect_inventory(&session, &include_all, None);
-    let (caller_edges, _) = collect_graph_context(&session, &mut functions);
+    let (caller_edges, _) = collect_graph_context(&session, &include_all, &mut functions);
     let caller_edge_limits = caller_edges.limits();
     let request = InventoryRequest {
         version: INVENTORY_BLOB_VERSION_WITH_CALLERS,
@@ -895,4 +895,218 @@ fn caller_edges_serialize_as_camel_case_and_skip_when_empty() {
     assert_eq!(value["callerEdges"]["sid1"][0]["file"], "src/a.ts");
     assert_eq!(value["callerEdges"]["sid1"][0]["symbols"][0], "foo");
     assert_eq!(value["version"], 3);
+}
+
+#[test]
+fn path_scope_rejects_invalid_include_glob() {
+    let err = PathScope::compile(&["[".to_owned()], &[])
+        .expect_err("invalid glob should be reported as validation");
+
+    let UploadError::Validation(message) = err else {
+        panic!("expected validation error, got {err:?}");
+    };
+    assert!(message.contains("invalid --include-paths"));
+}
+
+/// Next.js project with an API route and an admin page that both import
+/// `classify`, plus a test file that imports it too.
+fn project_with_scoped_routes() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"inv","dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+        ),
+        (
+            "lib/math.ts",
+            "export function classify(x: number) {\n  return x > 0 ? 1 : 0;\n}\n",
+        ),
+        (
+            "lib/math.test.ts",
+            "import { classify } from './math';\nexport function check() {\n  return classify(3);\n}\n",
+        ),
+        (
+            "app/api/users/route.ts",
+            "import { classify } from '../../../lib/math';\nexport function GET() {\n  return classify(1);\n}\n",
+        ),
+        (
+            "app/admin/page.tsx",
+            "import { classify } from '../../lib/math';\nexport default function Page() {\n  return classify(2);\n}\n",
+        ),
+    ];
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, content).expect("write fixture file");
+    }
+    dir
+}
+
+/// The files of the functions, of the importers of `classify`, and of the
+/// routes, plus whether every `routeIds` entry names an uploaded route.
+struct ScopedUpload {
+    function_files: BTreeSet<String>,
+    caller_files: Vec<String>,
+    route_files: Vec<String>,
+    route_ids_resolve: bool,
+}
+
+fn scoped_upload(root: &Path, include: &[&str], exclude: &[&str]) -> ScopedUpload {
+    let owned = |globs: &[&str]| globs.iter().map(|g| (*g).to_owned()).collect::<Vec<_>>();
+    let scope = PathScope::compile(&owned(include), &owned(exclude)).expect("scope compiles");
+    let config = upload_common::load_resolved_config(root).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config).expect("session");
+    let mut functions = collect_inventory(&session, &scope, None);
+    let (caller_edges, routes) = collect_graph_context(&session, &scope, &mut functions);
+    let classify = functions
+        .iter()
+        .find(|f| f.function_name == "classify")
+        .expect("classify is in scope");
+    let caller_files = caller_edges
+        .by_callee
+        .get(&classify.identity.stable_id)
+        .map(|sites| sites.iter().map(|s| s.file.clone()).collect())
+        .unwrap_or_default();
+    let route_ids: BTreeSet<&str> = routes.routes.iter().map(|r| r.id.as_str()).collect();
+    ScopedUpload {
+        function_files: functions.iter().map(|f| f.identity.file.clone()).collect(),
+        caller_files,
+        route_files: routes.routes.iter().map(|r| r.file.clone()).collect(),
+        route_ids_resolve: functions
+            .iter()
+            .flat_map(|f| &f.route_ids)
+            .all(|id| route_ids.contains(id.as_str())),
+    }
+}
+
+#[test]
+fn excluded_files_are_not_callers_or_routes() {
+    let project = project_with_scoped_routes();
+    let all = scoped_upload(project.path(), &[], &[]);
+    assert_eq!(
+        all.caller_files,
+        vec![
+            "app/admin/page.tsx",
+            "app/api/users/route.ts",
+            "lib/math.test.ts"
+        ],
+        "without a scope every importer is a caller"
+    );
+    assert_eq!(all.route_files.len(), 2);
+
+    let scoped = scoped_upload(project.path(), &[], &["app/admin/**", "**/*.test.ts"]);
+    assert_eq!(scoped.caller_files, vec!["app/api/users/route.ts"]);
+    assert_eq!(scoped.route_files, vec!["app/api/users/route.ts"]);
+    assert!(
+        scoped.route_ids_resolve,
+        "routeIds name only uploaded routes"
+    );
+}
+
+#[test]
+fn include_paths_scope_functions_callers_and_routes() {
+    let project = project_with_scoped_routes();
+    let scoped = scoped_upload(project.path(), &["app/api/**", "lib/math.ts"], &[]);
+    assert_eq!(
+        scoped.function_files,
+        BTreeSet::from([
+            "app/api/users/route.ts".to_owned(),
+            "lib/math.ts".to_owned()
+        ])
+    );
+    assert_eq!(scoped.caller_files, vec!["app/api/users/route.ts"]);
+    assert_eq!(scoped.route_files, vec!["app/api/users/route.ts"]);
+    assert!(scoped.route_ids_resolve);
+
+    // An exclude wins over an include.
+    let narrowed = scoped_upload(project.path(), &["app/**", "lib/**"], &["app/admin/**"]);
+    assert!(!narrowed.function_files.contains("app/admin/page.tsx"));
+    assert!(narrowed.function_files.contains("lib/math.test.ts"));
+    assert_eq!(
+        narrowed.caller_files,
+        vec!["app/api/users/route.ts", "lib/math.test.ts"]
+    );
+    assert_eq!(narrowed.route_files, vec!["app/api/users/route.ts"]);
+}
+
+/// The in-scope route keeps its id on `classify`, also when the scope drops
+/// another route that reaches the same function.
+#[test]
+fn in_scope_function_keeps_only_in_scope_route_ids() {
+    let project = project_with_scoped_routes();
+    let config = upload_common::load_resolved_config(project.path()).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config).expect("session");
+    let scope = PathScope::compile(&[], &["app/admin/**".to_owned()]).expect("scope");
+    let mut functions = collect_inventory(&session, &scope, None);
+    let (_, routes) = collect_graph_context(&session, &scope, &mut functions);
+    let classify = functions
+        .iter()
+        .find(|f| f.function_name == "classify")
+        .expect("classify");
+    assert_eq!(routes.routes.len(), 1);
+    assert_eq!(classify.route_ids, vec![routes.routes[0].id.clone()]);
+}
+
+/// A route in scope reaches a function through an excluded file: the route id
+/// stays on the function, and the excluded file is no caller.
+#[test]
+fn route_reach_passes_through_an_excluded_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"inv","dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+        ),
+        (
+            "lib/math.ts",
+            "export function classify(x: number) {\n  return x > 0 ? 1 : 0;\n}\n",
+        ),
+        (
+            "vendor/bridge.ts",
+            "import { classify } from '../lib/math';\nexport function bridge() {\n  return classify(1);\n}\n",
+        ),
+        (
+            "app/api/users/route.ts",
+            "import { bridge } from '../../../vendor/bridge';\nexport function GET() {\n  return bridge();\n}\n",
+        ),
+    ];
+    for (path, content) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, content).expect("write fixture file");
+    }
+    let scoped = scoped_upload(root, &[], &["vendor/**"]);
+    assert!(!scoped.function_files.contains("vendor/bridge.ts"));
+    assert!(
+        scoped.caller_files.is_empty(),
+        "the only importer is excluded"
+    );
+    assert_eq!(scoped.route_files, vec!["app/api/users/route.ts"]);
+
+    let config = upload_common::load_resolved_config(root).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config).expect("session");
+    let scope = PathScope::compile(&[], &["vendor/**".to_owned()]).expect("scope");
+    let mut functions = collect_inventory(&session, &scope, None);
+    let (_, routes) = collect_graph_context(&session, &scope, &mut functions);
+    let classify = functions
+        .iter()
+        .find(|f| f.function_name == "classify")
+        .expect("classify");
+    assert_eq!(classify.route_ids, vec![routes.routes[0].id.clone()]);
+}
+
+#[test]
+fn include_paths_follow_the_config_glob_rules() {
+    let scope = PathScope::compile(&["src/*.ts".to_owned()], &[]).expect("scope");
+    assert!(scope.contains("src/a.ts"));
+    assert!(!scope.contains("src/private/a.ts"), "* stays in one folder");
+
+    let dotted = PathScope::compile(&["./src/**".to_owned()], &[]).expect("scope");
+    assert!(dotted.contains("src/a.ts"), "a leading ./ is accepted");
+
+    // Excludes keep the older rule, where `*` also crosses folders.
+    let exclude = PathScope::compile(&[], &["src/*.ts".to_owned()]).expect("scope");
+    assert!(!exclude.contains("src/private/a.ts"));
 }

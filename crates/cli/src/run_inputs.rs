@@ -17,8 +17,9 @@ use crate::cli_args::{BaselinesCli, Cli, Command, CoverageCli, RulePackCli};
 /// The production inputs that a command reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProductionRule {
-    /// `--production`, `--no-production`, the per-analysis flags, the
-    /// variables and the config.
+    /// `--production`, `--no-production`, the per-analysis flags and the
+    /// config. The engine decides per command whether the production
+    /// variables apply (`env_policy`).
     Full,
     /// The config only: the command ignores the production flags.
     ConfigOnly,
@@ -171,6 +172,11 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
+        // The inventory, its caller edges and its routes cover the files of
+        // the production mode, so `--production` and `--no-production` apply.
+        Command::Coverage {
+            subcommand: CoverageCli::UploadInventory { .. },
+        } => CommandRoute::single(Kind::CoverageUpload, DeadCode, Full),
         Command::Config(args) if args.resolved => config_view_route(args),
         _ => return None,
     };
@@ -221,9 +227,7 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
         } => CommandKind::CoverageAnalyze,
         Command::Coverage {
             subcommand:
-                CoverageCli::UploadInventory { .. }
-                | CoverageCli::UploadSourceMaps { .. }
-                | CoverageCli::UploadStaticFindings { .. },
+                CoverageCli::UploadSourceMaps { .. } | CoverageCli::UploadStaticFindings { .. },
         } => CommandKind::CoverageUpload,
         Command::Guard { .. } => CommandKind::Guard,
         Command::RulePack {

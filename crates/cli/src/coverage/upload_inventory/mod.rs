@@ -125,8 +125,11 @@ pub struct UploadInventoryArgs {
     /// The inventory is still generated from the working copy, so it may
     /// not match the uploaded git SHA.
     pub allow_dirty: bool,
-    /// Additional glob patterns excluded from the walk (applied after the
-    /// configured fallow ignore rules).
+    /// Glob patterns that limit the upload to matching files. Empty means every
+    /// file. Applied after the configured fallow ignore rules.
+    pub include_paths: Vec<String>,
+    /// Additional glob patterns excluded from the upload (applied after the
+    /// configured fallow ignore rules). An exclude wins over an include.
     pub exclude_paths: Vec<String>,
     /// Prefix prepended to every emitted filePath so the static inventory
     /// can match the path shape the runtime beacon reports. Required for
@@ -156,6 +159,7 @@ impl fmt::Debug for UploadInventoryArgs {
             .field("git_sha", &self.git_sha)
             .field("vercel_deployment_id", &self.vercel_deployment_id)
             .field("allow_dirty", &self.allow_dirty)
+            .field("include_paths", &self.include_paths)
             .field("exclude_paths", &self.exclude_paths)
             .field("path_prefix", &self.path_prefix)
             .field("dry_run", &self.dry_run)
@@ -269,13 +273,14 @@ fn prepare_inventory_upload(
     let dead_code = upload_common::dead_code(&run)?;
     let config = dead_code.config().clone();
     let session = dead_code.open_session();
-    let exclude_matcher = compile_exclude_matcher(&args.exclude_paths)?;
-    let mut functions = collect_inventory(&session, &exclude_matcher, path_prefix.as_deref());
+    let scope = PathScope::compile(&args.include_paths, &args.exclude_paths)?;
+    let mut functions = collect_inventory(&session, &scope, path_prefix.as_deref());
     let churn_by_path = collect_churn(&config, path_prefix.as_deref(), &functions);
 
     if functions.is_empty() {
         return Err(UploadError::Validation(
-            "no functions found in walk. Check --exclude-paths and your project's ignore \
+            "no functions found in walk. Check --include-paths, --exclude-paths and your \
+             project's ignore \
              rules, or verify that the root contains JS/TS sources (declaration files \
              `*.d.ts` are intentionally skipped)."
                 .to_owned(),
@@ -285,7 +290,8 @@ fn prepare_inventory_upload(
     if functions.len() > INVENTORY_MAX_FUNCTIONS {
         return Err(UploadError::PayloadTooLarge(format!(
             "inventory has {} functions, exceeds the server limit of {}. \
-             Scope the walk with --exclude-paths '<glob>' or open an issue if \
+             Scope the walk with --include-paths '<glob>' or --exclude-paths '<glob>', \
+             or open an issue if \
              your repo is legitimately larger.",
             functions.len(),
             INVENTORY_MAX_FUNCTIONS
@@ -297,7 +303,7 @@ fn prepare_inventory_upload(
     // fast per-file walk. Best-effort, so a graph-build failure still ships the
     // inventory.
     let (caller_edges, routes) = if args.with_callers {
-        collect_graph_context(&session, &mut functions)
+        collect_graph_context(&session, &scope, &mut functions)
     } else {
         (CallerEdges::default(), InventoryRoutes::default())
     };
@@ -323,22 +329,73 @@ fn prepare_inventory_upload(
     })
 }
 
-fn compile_exclude_matcher(patterns: &[String]) -> Result<GlobSet, UploadError> {
+/// The files that one upload covers: the files that match `--include-paths`
+/// (every file when no include is given) and do not match `--exclude-paths`.
+/// The inventory, the importers in `callerEdges` and the route files all use
+/// this one scope, so the upload never names a file outside it.
+#[derive(Debug)]
+struct PathScope {
+    include: Option<GlobSet>,
+    exclude: GlobSet,
+}
+
+impl PathScope {
+    /// Includes follow the rules of config globs (`*` stays inside one folder,
+    /// a leading `./` is accepted). Excludes keep the older rule, where `*`
+    /// also crosses folders, so an existing exclude glob skips the same files.
+    fn compile(include: &[String], exclude: &[String]) -> Result<Self, UploadError> {
+        let include = if include.is_empty() {
+            None
+        } else {
+            Some(compile_globs("--include-paths", include, GlobRule::Config)?)
+        };
+        Ok(Self {
+            include,
+            exclude: compile_globs("--exclude-paths", exclude, GlobRule::Legacy)?,
+        })
+    }
+
+    /// Whether the scope holds the file at this repo-relative posix path.
+    fn contains(&self, repo_relative: &str) -> bool {
+        if self
+            .include
+            .as_ref()
+            .is_some_and(|include| !include.is_match(repo_relative))
+        {
+            return false;
+        }
+        !self.exclude.is_match(repo_relative)
+    }
+}
+
+/// How a scope flag compiles its globs.
+#[derive(Debug, Clone, Copy)]
+enum GlobRule {
+    /// The rule of config globs: `*` stays inside one folder.
+    Config,
+    /// The rule of `--exclude-paths` before `--include-paths` existed: `*`
+    /// also crosses folders.
+    Legacy,
+}
+
+fn compile_globs(flag: &str, patterns: &[String], rule: GlobRule) -> Result<GlobSet, UploadError> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let glob = Glob::new(pattern).map_err(|e| {
-            UploadError::Validation(format!("invalid --exclude-paths '{pattern}': {e}"))
-        })?;
+        let glob = match rule {
+            GlobRule::Config => fallow_config::compile_path_glob(pattern),
+            GlobRule::Legacy => Glob::new(pattern),
+        }
+        .map_err(|e| UploadError::Validation(format!("invalid {flag} '{pattern}': {e}")))?;
         builder.add(glob);
     }
     builder
         .build()
-        .map_err(|e| UploadError::Validation(format!("failed to compile --exclude-paths: {e}")))
+        .map_err(|e| UploadError::Validation(format!("failed to compile {flag}: {e}")))
 }
 
 fn collect_inventory(
     session: &AnalysisSession,
-    exclude_matcher: &GlobSet,
+    scope: &PathScope,
     path_prefix: Option<&str>,
 ) -> Vec<InventoryFunction> {
     let config = session.config();
@@ -352,7 +409,8 @@ fn collect_inventory(
         if !extension_supported(&rel) {
             continue;
         }
-        if exclude_matcher_matches(exclude_matcher, &rel) {
+        let repo_relative = to_posix_string(&rel);
+        if !scope.contains(&repo_relative) {
             continue;
         }
         let source = match std::fs::read_to_string(&file.path) {
@@ -366,7 +424,6 @@ fn collect_inventory(
                 continue;
             }
         };
-        let repo_relative = to_posix_string(&rel);
         let posix_path = match path_prefix {
             Some(prefix) => format!("{prefix}/{repo_relative}"),
             None => repo_relative.clone(),
@@ -410,7 +467,7 @@ fn collect_inventory(
 /// failure yields an empty map and never an error. Git history also lists
 /// files that the walk skipped (excluded, ignored, unsupported, or deleted
 /// files). The result keeps only the file paths of `functions`, so
-/// `--exclude-paths` and the ignore rules apply to churn too, and the map
+/// `--include-paths`, `--exclude-paths` and the ignore rules apply to churn too, and the map
 /// cannot grow past the inventory (#5522). A file with no emitted function
 /// therefore has no churn entry.
 fn collect_churn(
@@ -521,13 +578,6 @@ fn is_typescript_declaration(path: &Path) -> bool {
                 || lower.ends_with(".d.cts")
                 || lower.ends_with(".d.tsx")
         })
-}
-
-fn exclude_matcher_matches(matcher: &GlobSet, rel_path: &Path) -> bool {
-    if matcher.is_empty() {
-        return false;
-    }
-    matcher.is_match(rel_path)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -786,11 +836,17 @@ fn attribute_caller_edges(functions: &[InventoryFunction], edges: &[ImporterEdge
 /// attributed to a callee function, and each route file is walked forward
 /// through the runtime imports to the functions it can reach.
 ///
+/// An importer or a route file outside `scope` is left out, so `callerEdges`,
+/// `routes` and `routeIds` name only files of the upload. The forward walk
+/// still passes through files outside the scope: a route in the scope that
+/// reaches a function through such a file does reach it at runtime.
+///
 /// Best-effort context: any failure (analysis error, no graph/files retained)
 /// yields empty results so the upload still ships the inventory. Never a
 /// verdict input on the server side.
 fn collect_graph_context(
     session: &AnalysisSession,
+    scope: &PathScope,
     functions: &mut [InventoryFunction],
 ) -> (CallerEdges, InventoryRoutes) {
     let artifacts = match session.analyze_dead_code_retaining_files(false, true) {
@@ -838,6 +894,9 @@ fn collect_graph_context(
             let Some(importer_file) = repo_relative_by_id.get(&summary.source) else {
                 continue;
             };
+            if !scope.contains(importer_file) {
+                continue;
+            }
             for symbol in summary.symbols.iter().filter(|s| !s.type_only) {
                 edges.push(ImporterEdge {
                     callee_file: callee_file.clone(),
@@ -849,28 +908,23 @@ fn collect_graph_context(
     }
 
     let caller_edges = attribute_caller_edges(functions, &edges);
-    let routes = collect_routes(
-        session,
-        graph,
-        files,
-        &forward,
-        &repo_relative_by_id,
-        functions,
-    );
+    let mut candidates = collect_route_candidates(session, graph, files);
+    candidates.retain(|candidate| scope.contains(&candidate.payload.file));
+    let file_index_by_repo_path: FxHashMap<String, usize> = repo_relative_by_id
+        .iter()
+        .map(|(id, path)| (path.clone(), id.0 as usize))
+        .collect();
+    let routes = routes::attach_routes(candidates, &forward, &file_index_by_repo_path, functions);
     (caller_edges, routes)
 }
 
 /// Find the framework route files among the plugin entry points and the routes
-/// that Elysia code defines, and attach the routes that reach each function.
-/// Empty when the project has no route framework.
-fn collect_routes(
+/// that Elysia code defines. Empty when the project has no route framework.
+fn collect_route_candidates(
     session: &AnalysisSession,
     graph: &fallow_engine::module_graph::RetainedModuleGraph,
     files: &[fallow_engine::discover::DiscoveredFile],
-    forward: &[Vec<usize>],
-    repo_relative_by_id: &FxHashMap<fallow_engine::discover::FileId, String>,
-    functions: &mut [InventoryFunction],
-) -> InventoryRoutes {
+) -> Vec<routes::RouteCandidate> {
     let entry_points = match fallow_engine::list_inventory::collect_listing_inventory(session, true)
     {
         Ok(listing) => listing.entry_points.unwrap_or_default(),
@@ -913,11 +967,7 @@ fn collect_routes(
         &config.root,
         &path_by_index,
     ));
-    let file_index_by_repo_path: FxHashMap<String, usize> = repo_relative_by_id
-        .iter()
-        .map(|(id, path)| (path.clone(), id.0 as usize))
-        .collect();
-    routes::attach_routes(candidates, forward, &file_index_by_repo_path, functions)
+    candidates
 }
 
 /// Wire form of a single file's churn. All fields optional so a future

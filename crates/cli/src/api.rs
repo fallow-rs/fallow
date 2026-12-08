@@ -330,7 +330,7 @@ pub fn actionable_error_hint(operation: &str, code: &str) -> Option<&'static str
             "trial creation is rate-limited to 5 per hour per IP. Wait an hour or retry from a different network (in CI, start the trial locally and set FALLOW_LICENSE on the runner).",
         ),
         ("upload-inventory", "payload_too_large") => Some(
-            "inventory exceeds the 200,000-function server limit. Scope the walk with --exclude-paths, or open an issue if this is a legitimately large repo.",
+            "inventory exceeds the 200,000-function server limit. Scope the walk with --include-paths or --exclude-paths, or open an issue if this is a legitimately large repo.",
         ),
         ("upload-static-findings", "unauthorized") => Some(
             "authentication failed. Generate a live API key at https://fallow.cloud/settings#api-keys and set FALLOW_API_KEY on the runner. Note: a publishable ingest key (fallow_pub_k1_) is not accepted here, and `fallow license activate --trial` will not fix this error.",

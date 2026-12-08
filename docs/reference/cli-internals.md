@@ -198,7 +198,10 @@ run:
    symbol, and passes `--allow-remote-extends` to each child process.
    `coverage analyze` and the uploads resolve through `coverage::RunContext`,
    which clones the run inputs of the command line. Without `--production`,
-   `coverage analyze` reads the production mode from the config. `mutation`
+   `coverage analyze` reads the production mode from the config.
+   `coverage upload-inventory` reads the global `--production` and
+   `--no-production` flags. `coverage upload-static-findings` reads the
+   production mode from the config only. `mutation`
    and `similar-code` run through `fallow-api` with the host of
    `run_inputs::cli_host`, so their runs resolve as `Surface::Cli`.
 7. The base side of `fallow security --gate newly-reachable` resolves with

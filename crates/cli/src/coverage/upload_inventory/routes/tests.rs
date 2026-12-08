@@ -1,7 +1,7 @@
 use super::*;
 use crate::coverage::upload_common;
 use crate::coverage::upload_inventory::{
-    InventoryRequest, collect_graph_context, collect_inventory, compile_exclude_matcher,
+    InventoryRequest, PathScope, collect_graph_context, collect_inventory,
 };
 use fallow_engine::session::AnalysisSession;
 use fallow_engine::source::inventory::InventoryEntry;
@@ -428,9 +428,9 @@ fn next_fixture_round_trips_routes_through_the_blob() {
     let project = next_project();
     let config = upload_common::load_resolved_config(project.path()).expect("config loads");
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).expect("matcher");
+    let include_all = PathScope::compile(&[], &[]).expect("matcher");
     let mut functions = collect_inventory(&session, &include_all, Some("/app"));
-    let (_, routes) = collect_graph_context(&session, &mut functions);
+    let (_, routes) = collect_graph_context(&session, &include_all, &mut functions);
     let route_limits = routes.limits();
     let request = InventoryRequest {
         version: 4,
@@ -538,9 +538,9 @@ fn project_without_route_framework_emits_no_routes() {
     );
     let config = upload_common::load_resolved_config(root).expect("config loads");
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).expect("matcher");
+    let include_all = PathScope::compile(&[], &[]).expect("matcher");
     let mut functions = collect_inventory(&session, &include_all, None);
-    let (_, routes) = collect_graph_context(&session, &mut functions);
+    let (_, routes) = collect_graph_context(&session, &include_all, &mut functions);
     assert!(routes.routes.is_empty());
     assert!(routes.limits().is_none());
     assert!(functions.iter().all(|f| f.route_ids.is_empty()));
@@ -554,9 +554,9 @@ type RouteRow = (String, String, Option<String>, String);
 fn project_routes(root: &Path) -> (Vec<RouteRow>, BTreeMap<String, Vec<String>>) {
     let config = upload_common::load_resolved_config(root).expect("config loads");
     let session = AnalysisSession::from_resolved_config(config).expect("session");
-    let include_all = compile_exclude_matcher(&[]).expect("matcher");
+    let include_all = PathScope::compile(&[], &[]).expect("matcher");
     let mut functions = collect_inventory(&session, &include_all, None);
-    let (_, routes) = collect_graph_context(&session, &mut functions);
+    let (_, routes) = collect_graph_context(&session, &include_all, &mut functions);
     let rows = routes
         .routes
         .iter()
