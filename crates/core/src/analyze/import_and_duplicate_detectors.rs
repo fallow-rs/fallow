@@ -24,6 +24,9 @@ pub(super) fn run_import_and_duplicate_detectors(
                 checked_alias_prefixes: input
                     .plugin_result
                     .map_or(&[], |result| result.checked_alias_prefixes.as_slice()),
+                provided_dependencies: input
+                    .plugin_result
+                    .map_or(&[], |result| result.provided_dependencies.as_slice()),
                 line_offsets_by_file: input.line_offsets_by_file,
             })
         },
@@ -105,6 +108,7 @@ struct UnresolvedImportDetectorInput<'a> {
     generated_patterns: &'a [&'a str],
     generated_type_prefixes: &'a [&'a str],
     checked_alias_prefixes: &'a [crate::plugins::CheckedAliasPrefix],
+    provided_dependencies: &'a [crate::plugins::ProvidedDependencyRule],
     line_offsets_by_file: &'a LineOffsetsMap<'a>,
 }
 
@@ -122,6 +126,7 @@ fn run_unresolved_import_detector(
         input.generated_patterns,
         input.generated_type_prefixes,
         input.checked_alias_prefixes,
+        input.provided_dependencies,
         input.line_offsets_by_file,
     )
     .into_iter()

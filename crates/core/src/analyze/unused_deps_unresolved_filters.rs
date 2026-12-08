@@ -4,10 +4,15 @@
 use std::path::Path;
 
 use fallow_config::ResolvedConfig;
+use fallow_types::discover::FileId;
 
 use super::super::predicates::{is_builtin_module, is_virtual_module};
-use super::matches_virtual_prefix;
+use super::{
+    CompiledProvidedDependencyRule, LineOffsetsMap, byte_offset_to_line_col, import_is_provided,
+    matches_virtual_prefix, relative_module_path,
+};
 use crate::plugins::CheckedAliasPrefix;
+use crate::suppress::{IssueKind, SuppressionContext};
 
 /// Plumbing for the per-spec skip checks in `find_unresolved_imports`.
 pub(super) struct UnresolvedImportFilters<'a> {
@@ -16,6 +21,7 @@ pub(super) struct UnresolvedImportFilters<'a> {
     pub(super) generated_patterns: &'a [&'a str],
     pub(super) generated_type_prefixes: &'a [&'a str],
     pub(super) checked_alias_prefixes: &'a [CheckedAliasPrefix],
+    pub(super) provided_rules: &'a [CompiledProvidedDependencyRule<'a>],
 }
 
 /// Whether a virtual module prefix of a plugin covers `spec` in `from_file`.
@@ -72,6 +78,12 @@ pub(super) fn unresolved_spec_is_silenced(
     if is_plugin_virtual_spec(spec, from_file, filters) {
         return true;
     }
+    if !filters.provided_rules.is_empty() {
+        let relative_path = relative_module_path(from_file, &filters.config.root);
+        if import_is_provided(filters.provided_rules, &relative_path, spec) {
+            return true;
+        }
+    }
     if !filters.generated_patterns.is_empty() {
         let bare = spec
             .strip_suffix(".js")
@@ -104,4 +116,24 @@ pub(super) fn unresolved_spec_is_silenced(
         .ignore_unresolved_imports
         .iter()
         .any(|matcher| matcher.is_match(spec) || matcher.is_match(normalized_spec))
+}
+
+pub(super) fn unresolved_import_suppressed(
+    suppressions: &SuppressionContext<'_>,
+    edge: &crate::resolve::ResolvedSourceEdge<'_>,
+    file_id: FileId,
+    anchor_line: u32,
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+) -> bool {
+    let statement_span = edge.statement_span();
+    let statement_line = if statement_span.end > statement_span.start {
+        byte_offset_to_line_col(line_offsets_by_file, file_id, statement_span.start).0
+    } else {
+        byte_offset_to_line_col(line_offsets_by_file, file_id, edge.span().start).0
+    };
+
+    let first = statement_line.min(anchor_line);
+    let last = statement_line.max(anchor_line);
+    (first..=last)
+        .any(|line| suppressions.is_suppressed(file_id, line, IssueKind::UnresolvedImport))
 }

@@ -9,7 +9,7 @@ use crate::results::{
     DependencyLocation, DevDependencyInProduction, ImportSite, TestOnlyDependency,
     TypeOnlyDependency, UnlistedDependency, UnresolvedImport, UnusedDependency,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::SuppressionContext;
 use crate::{discover::FileId, extract::ModuleInfo, graph::ModuleGraph, resolve::ResolvedModule};
 
 use super::bundle_externalization::source_sets_packages_external;
@@ -40,7 +40,9 @@ use peer_closure::{
 };
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
-use unresolved_filters::{UnresolvedImportFilters, unresolved_spec_is_silenced};
+use unresolved_filters::{
+    UnresolvedImportFilters, unresolved_import_suppressed, unresolved_spec_is_silenced,
+};
 use workspace_scope::{collect_unlisted_dependencies, drop_workspace_ignored};
 
 /// Return `true` if a virtual-module `prefix` from the active plugin set covers
@@ -2592,26 +2594,6 @@ fn unresolved_import_location(
 /// suppressions may sit on any binding line in between. Probing every
 /// statement line keeps all three placements working and consumes the
 /// matched suppression so it is not reported stale.
-fn unresolved_import_suppressed(
-    suppressions: &SuppressionContext<'_>,
-    edge: &crate::resolve::ResolvedSourceEdge<'_>,
-    file_id: FileId,
-    anchor_line: u32,
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-) -> bool {
-    let statement_span = edge.statement_span();
-    let statement_line = if statement_span.end > statement_span.start {
-        byte_offset_to_line_col(line_offsets_by_file, file_id, statement_span.start).0
-    } else {
-        byte_offset_to_line_col(line_offsets_by_file, file_id, edge.span().start).0
-    };
-
-    let first = statement_line.min(anchor_line);
-    let last = statement_line.max(anchor_line);
-    (first..=last)
-        .any(|line| suppressions.is_suppressed(file_id, line, IssueKind::UnresolvedImport))
-}
-
 /// Find imports that could not be resolved.
 #[expect(
     clippy::too_many_arguments,
@@ -2625,14 +2607,17 @@ pub fn find_unresolved_imports(
     generated_patterns: &[&str],
     generated_type_prefixes: &[&str],
     checked_alias_prefixes: &[CheckedAliasPrefix],
+    provided_dependencies: &[ProvidedDependencyRule],
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<UnresolvedImport> {
+    let compiled_provided_rules = compile_provided_dependency_rules(provided_dependencies);
     let filters = UnresolvedImportFilters {
         config,
         virtual_prefixes,
         generated_patterns,
         generated_type_prefixes,
         checked_alias_prefixes,
+        provided_rules: &compiled_provided_rules,
     };
     let mut gitignored = GitignoredTargets::new(&config.root);
     let mut unresolved = Vec::new();

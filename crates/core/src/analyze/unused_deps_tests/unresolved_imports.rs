@@ -1665,3 +1665,77 @@ fn broad_extension_or_index_rules_do_not_hide_a_missing_import() {
 
     assert_eq!(unresolved, vec!["./typo-helper", "./nodir"]);
 }
+
+#[test]
+fn provided_dependency_rules_suppress_unresolved_imports_for_matching_files_only() {
+    let resolved_modules = vec![
+        ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/project/apps/storybook/.storybook/manager.ts"),
+            resolved_imports: vec![
+                unresolved_import("storybook/manager-api"),
+                unresolved_import("storybook/theming"),
+                unresolved_import("./missing-theme"),
+            ],
+            ..Default::default()
+        },
+        ResolvedModule {
+            file_id: FileId(1),
+            path: PathBuf::from("/project/src/app.ts"),
+            resolved_imports: vec![
+                unresolved_import("storybook/manager-api"),
+                unresolved_import("./missing-app-helper"),
+            ],
+            ..Default::default()
+        },
+    ];
+
+    let config = test_config(PathBuf::from("/project"));
+    let suppressions = SuppressionContext::empty();
+    let line_offsets: LineOffsetsMap<'_> = FxHashMap::default();
+    let provided = vec![ProvidedDependencyRule::new(
+        "**/.storybook/**",
+        std::iter::empty::<&str>(),
+        ["storybook/"],
+    )];
+
+    let unresolved = find_unresolved_imports_with_provided_deps(
+        &resolved_modules,
+        &config,
+        &suppressions,
+        &[],
+        &[],
+        &[],
+        &[],
+        &provided,
+        &line_offsets,
+    );
+
+    let pairs: Vec<(String, String)> = unresolved
+        .into_iter()
+        .map(|u| {
+            let rel = u
+                .path
+                .strip_prefix("/project")
+                .unwrap_or(&u.path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            (rel, u.specifier)
+        })
+        .collect();
+
+    assert_eq!(
+        pairs,
+        vec![
+            (
+                "apps/storybook/.storybook/manager.ts".to_string(),
+                "./missing-theme".to_string()
+            ),
+            (
+                "src/app.ts".to_string(),
+                "storybook/manager-api".to_string()
+            ),
+            ("src/app.ts".to_string(), "./missing-app-helper".to_string()),
+        ]
+    );
+}

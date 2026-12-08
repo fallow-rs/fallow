@@ -13,7 +13,7 @@ const ENABLERS: &[&str] = &["storybook", "@storybook/"];
 
 const ENTRY_PATTERNS: &[&str] = &[
     "**/*.stories.{ts,tsx,js,jsx,mdx}",
-    ".storybook/**/*.{ts,tsx,js,jsx}",
+    "**/.storybook/**/*.{ts,tsx,js,jsx}",
     ".rnstorybook/index.{ts,tsx,js,jsx}",
     ".rnstorybook/storybook.requires.{ts,js}",
 ];
@@ -60,19 +60,33 @@ const MANAGER_EXACT_SPECIFIERS: &[&str] = &[
     "@emotion/styled",
     "@storybook/components",
     "@storybook/theming",
-    "storybook/manager-api",
-    "storybook/theming",
-    "storybook/core-events",
 ];
 
-const MANAGER_SPECIFIER_PREFIXES: &[&str] = &["storybook/internal/"];
+const STORYBOOK_RUNTIME_PREFIXES: &[&str] = &["storybook/"];
 
-fn manager_runtime_dependencies() -> Vec<ProvidedDependencyRule> {
-    vec![ProvidedDependencyRule::new(
-        ".storybook/manager.{ts,tsx,js,jsx}",
+const STORYBOOK_RUNTIME_FILE_PATTERNS: &[&str] = &[
+    "**/.storybook/**",
+    "**/.rnstorybook/**",
+    "**/*.stories.{ts,tsx,js,jsx,mdx}",
+    "**/*.story.{ts,tsx,js,jsx,mdx}",
+    "**/stories.{ts,tsx,js,jsx,mdx}",
+];
+
+fn storybook_runtime_dependencies() -> Vec<ProvidedDependencyRule> {
+    let mut rules = Vec::with_capacity(1 + STORYBOOK_RUNTIME_FILE_PATTERNS.len());
+    rules.push(ProvidedDependencyRule::new(
+        "**/.storybook/manager.{ts,tsx,js,jsx}",
         MANAGER_EXACT_SPECIFIERS.iter().copied(),
-        MANAGER_SPECIFIER_PREFIXES.iter().copied(),
-    )]
+        std::iter::empty::<&str>(),
+    ));
+    for pattern in STORYBOOK_RUNTIME_FILE_PATTERNS {
+        rules.push(ProvidedDependencyRule::new(
+            *pattern,
+            std::iter::empty::<&str>(),
+            STORYBOOK_RUNTIME_PREFIXES.iter().copied(),
+        ));
+    }
+    rules
 }
 
 fn normalize_mount(to: Option<&str>) -> String {
@@ -147,17 +161,27 @@ fn add_story_patterns(result: &mut PluginResult, source: &str, config_path: &Pat
     let mut globs = config_parser::extract_config_string_array(source, config_path, &["stories"]);
     globs.extend(extract_story_specifier_globs(source, config_path));
     for glob in globs {
-        if let Some(pattern) =
+        let rule = if let Some(pattern) =
             config_parser::normalize_filesystem_config_path(&glob, config_path, root)
         {
-            result.entry_patterns.push(PathRule::from_extglob(&pattern));
+            PathRule::from_extglob(&pattern)
         } else if let Some(pattern) =
             config_parser::parent_relative_config_path(&glob, config_path, root)
         {
             let mut rule = PathRule::from_extglob(&pattern);
             rule.parent_relative = true;
-            result.entry_patterns.push(rule);
-        }
+            rule
+        } else {
+            continue;
+        };
+        result
+            .provided_dependencies
+            .push(ProvidedDependencyRule::from_path_rule(
+                rule.clone(),
+                std::iter::empty::<&str>(),
+                STORYBOOK_RUNTIME_PREFIXES.iter().copied(),
+            ));
+        result.entry_patterns.push(rule);
     }
 }
 
@@ -197,10 +221,10 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     discovery_hidden_dirs: DISCOVERY_HIDDEN_DIRS,
-    provided_dependencies: manager_runtime_dependencies(),
+    provided_dependencies: storybook_runtime_dependencies(),
     used_exports: [
         ("**/*.stories.{ts,tsx,js,jsx,mdx}", STORYBOOK_EXPORTS),
-        (".storybook/**/*.{ts,tsx,js,jsx}", STORYBOOK_EXPORTS),
+        ("**/.storybook/**/*.{ts,tsx,js,jsx}", STORYBOOK_EXPORTS),
         (".rnstorybook/main.{ts,js,mjs,cjs}", STORYBOOK_EXPORTS),
         (".rnstorybook/index.{ts,tsx,js,jsx}", STORYBOOK_EXPORTS),
         (".rnstorybook/storybook.requires.{ts,js}", STORYBOOK_EXPORTS),
@@ -554,5 +578,387 @@ mod tests {
         assert!(deps.contains(&"@storybook/addon-docs".to_string()));
         assert!(deps.contains(&"@storybook/addon-onboarding".to_string()));
         assert!(deps.contains(&"@storybook/react-vite".to_string()));
+    }
+
+    #[test]
+    fn storybook_v9_provided_subpaths_suppressed_in_monorepo_without_node_modules() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+
+        let write = |rel: &str, content: &str| {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent dirs");
+            }
+            std::fs::write(path, content).expect("write fixture file");
+        };
+
+        write(
+            "package.json",
+            r#"{
+                "name": "monorepo",
+                "private": true,
+                "workspaces": ["apps/*"],
+                "devDependencies": {
+                    "@storybook/react": "^9.0.0"
+                }
+            }"#,
+        );
+        write(
+            "apps/storybook/package.json",
+            r#"{ "name": "storybook", "private": true }"#,
+        );
+        write(
+            "apps/storybook/.storybook/manager.ts",
+            "import { addons } from 'storybook/manager-api';\nimport { create } from 'storybook/theming';\nexport const cfg = addons.setConfig({ theme: create({ base: 'light' }) });\n",
+        );
+        write(
+            ".storybook/theme.ts",
+            "import { create } from 'storybook/theming';\nexport const theme = create({ base: 'dark' });\n",
+        );
+        write(
+            "apps/web/package.json",
+            r#"{ "name": "@repo/web", "private": true }"#,
+        );
+        write(
+            "apps/web/modules/ui/components/button/stories.tsx",
+            "import { fn } from 'storybook/test';\nimport { useArgs } from 'storybook/preview-api';\nexport default { title: 'Button' };\nexport const Primary = { args: { onClick: fn(), useArgs } };\n",
+        );
+        write(
+            "apps/web/components/Card.stories.tsx",
+            "import { expect } from 'storybook/test';\nimport { action } from 'storybook/actions';\nimport './missing-relative-helper';\nexport default { title: 'Card' };\nexport const Default = { args: { expect, action } };\n",
+        );
+        write(
+            "stories/InView.story.tsx",
+            "import { action } from 'storybook/actions';\nexport default { title: 'InView' };\nexport const Basic = { args: { onChange: action('change') } };\n",
+        );
+        write(
+            "apps/web/src/broken.ts",
+            "import { missing } from './does-not-exist';\nexport const broken = missing;\n",
+        );
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
+        let results = crate::analyze(&config).expect("analysis should succeed");
+
+        let unresolved: Vec<(String, String)> = results
+            .unresolved_imports
+            .iter()
+            .map(|finding| {
+                let rel = finding
+                    .import
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap_or(&finding.import.path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                (rel, finding.import.specifier.clone())
+            })
+            .collect();
+
+        assert!(
+            !unresolved
+                .iter()
+                .any(|(_, spec)| spec.starts_with("storybook/")),
+            "Storybook 9 runtime subpaths should not be flagged as unresolved, found: {unresolved:?}"
+        );
+        assert!(
+            unresolved.iter().any(|(path, spec)| {
+                path == "apps/web/components/Card.stories.tsx"
+                    && spec == "./missing-relative-helper"
+            }),
+            "broken relative import in a story must still be reported, found: {unresolved:?}"
+        );
+        assert!(
+            unresolved.iter().any(|(path, spec)| {
+                path == "apps/web/src/broken.ts" && spec == "./does-not-exist"
+            }),
+            "broken relative import outside Storybook must still be reported, found: {unresolved:?}"
+        );
+
+        let unlisted_storybook: Vec<_> = results
+            .unlisted_dependencies
+            .iter()
+            .filter(|dep| dep.dep.package_name == "storybook")
+            .collect();
+        assert!(
+            unlisted_storybook.is_empty(),
+            "Storybook 9 runtime subpaths should not be flagged as unlisted dependencies, found: {unlisted_storybook:?}"
+        );
+    }
+
+    #[test]
+    fn storybook_v9_provided_subpaths_suppressed_as_unlisted_deps_without_node_modules() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+
+        let write = |rel: &str, content: &str| {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent dirs");
+            }
+            std::fs::write(path, content).expect("write fixture file");
+        };
+
+        write(
+            "package.json",
+            r#"{
+                "name": "monorepo",
+                "private": true,
+                "workspaces": ["apps/*"],
+                "devDependencies": {
+                    "@storybook/react": "^9.0.0"
+                }
+            }"#,
+        );
+        write(
+            "apps/storybook/package.json",
+            r#"{ "name": "@repo/storybook", "private": true }"#,
+        );
+        write(
+            "apps/storybook/.storybook/manager.ts",
+            "import { addons } from 'storybook/manager-api';\nexport const cfg = addons;\n",
+        );
+        write(
+            ".storybook/theme.ts",
+            "import { create } from 'storybook/theming';\nexport const theme = create({ base: 'dark' });\n",
+        );
+        write(
+            "apps/web/package.json",
+            r#"{ "name": "@repo/web", "private": true }"#,
+        );
+        write(
+            "apps/web/modules/ui/components/button/stories.tsx",
+            "import { fn } from 'storybook/test';\nimport { useArgs } from 'storybook/preview-api';\nexport default { title: 'Button' };\nexport const Primary = { args: { onClick: fn(), useArgs } };\n",
+        );
+        write(
+            "stories/InView.story.tsx",
+            "import { action } from 'storybook/actions';\nexport default { title: 'InView' };\nexport const Basic = { args: { onChange: action('change') } };\n",
+        );
+        write(
+            "apps/web/src/app.ts",
+            "import { fn } from 'storybook/test';\nexport const leaked = fn;\n",
+        );
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
+        let results = crate::analyze(&config).expect("analysis should succeed");
+
+        let unlisted_sites: Vec<String> = results
+            .unlisted_dependencies
+            .iter()
+            .filter(|dep| dep.dep.package_name == "storybook")
+            .flat_map(|dep| dep.dep.imported_from.iter())
+            .map(|site| {
+                site.path
+                    .strip_prefix(&root)
+                    .unwrap_or(&site.path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+
+        assert_eq!(
+            unlisted_sites,
+            vec!["apps/web/src/app.ts".to_string()],
+            "only non-Storybook files should report unlisted storybook imports"
+        );
+    }
+
+    #[test]
+    fn orphan_stories_file_outside_main_globs_stays_unused() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+
+        let write = |rel: &str, content: &str| {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent dirs");
+            }
+            std::fs::write(path, content).expect("write fixture file");
+        };
+
+        write(
+            "package.json",
+            r#"{
+                "name": "monorepo",
+                "private": true,
+                "workspaces": ["apps/*"],
+                "devDependencies": {
+                    "storybook": "^9.0.0",
+                    "@storybook/react": "^9.0.0"
+                }
+            }"#,
+        );
+        write(
+            "apps/storybook/package.json",
+            r#"{ "name": "@repo/storybook", "private": true }"#,
+        );
+        write(
+            "apps/storybook/.storybook/main.ts",
+            r#"export default { stories: ["../src/**/*.stories.tsx"] };"#,
+        );
+        write(
+            "apps/storybook/src/Button.stories.tsx",
+            "export default { title: 'Button' };\nexport const Primary = {};\n",
+        );
+        write(
+            "apps/web/package.json",
+            r#"{ "name": "@repo/web", "private": true }"#,
+        );
+        write(
+            "apps/web/src/orphan/stories.tsx",
+            "export default { title: 'Orphan' };\nexport const Unused = {};\n",
+        );
+        write(
+            "apps/web/src/orphan/Button.story.tsx",
+            "export default { title: 'OrphanStory' };\nexport const Unused = {};\n",
+        );
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
+        let results = crate::analyze(&config).expect("analysis should succeed");
+
+        let unused_files: Vec<String> = results
+            .unused_files
+            .iter()
+            .map(|f| {
+                f.file
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap_or(&f.file.path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+
+        assert!(
+            unused_files.contains(&"apps/web/src/orphan/stories.tsx".to_string()),
+            "orphan stories.tsx outside main.ts globs must stay reported as unused: {unused_files:?}"
+        );
+        assert!(
+            unused_files.contains(&"apps/web/src/orphan/Button.story.tsx".to_string()),
+            "orphan *.story.tsx outside main.ts globs must stay reported as unused: {unused_files:?}"
+        );
+        assert!(
+            !unused_files.contains(&"apps/storybook/src/Button.stories.tsx".to_string()),
+            "story matched by main.ts must stay an entry point: {unused_files:?}"
+        );
+    }
+
+    #[test]
+    fn main_config_stories_globs_build_provided_runtime_rules() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+
+        let write = |rel: &str, content: &str| {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent dirs");
+            }
+            std::fs::write(path, content).expect("write fixture file");
+        };
+
+        write(
+            "package.json",
+            r#"{
+                "name": "monorepo",
+                "private": true,
+                "workspaces": ["apps/*"],
+                "devDependencies": {
+                    "@storybook/react": "^9.0.0"
+                }
+            }"#,
+        );
+        write(
+            "apps/storybook/package.json",
+            r#"{ "name": "storybook", "private": true, "devDependencies": { "@storybook/react": "^9.0.0" } }"#,
+        );
+        write(
+            "apps/storybook/.storybook/main.ts",
+            r#"export default {
+                stories: [
+                    "../../web/src/**/*.docs.@(ts|tsx)",
+                    { directory: "../catalog", files: "**/!(*.dev).tsx" }
+                ]
+            };"#,
+        );
+        write(
+            "apps/web/package.json",
+            r#"{ "name": "@repo/web", "private": true }"#,
+        );
+        write(
+            "apps/web/src/Button.docs.tsx",
+            "import { fn } from 'storybook/test';\nexport default { title: 'Button' };\nexport const Demo = { args: { onClick: fn() } };\n",
+        );
+        write(
+            "apps/web/src/app.ts",
+            "import { fn } from 'storybook/test';\nexport const leaked = fn;\n",
+        );
+        write(
+            "apps/storybook/catalog/Card.tsx",
+            "import { action } from 'storybook/actions';\nexport default { title: 'Card' };\nexport const Basic = { args: { onClick: action('click') } };\n",
+        );
+        write(
+            "apps/storybook/catalog/Scratch.dev.tsx",
+            "import { action } from 'storybook/actions';\nexport const scratch = action;\n",
+        );
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        #[expect(deprecated, reason = "unit test exercises crate::analyze directly")]
+        let results = crate::analyze(&config).expect("analysis should succeed");
+
+        let mut unresolved_storybook: Vec<String> = results
+            .unresolved_imports
+            .iter()
+            .filter(|finding| finding.import.specifier.starts_with("storybook/"))
+            .map(|finding| {
+                finding
+                    .import
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap_or(&finding.import.path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        unresolved_storybook.sort();
+
+        assert_eq!(
+            unresolved_storybook,
+            vec![
+                "apps/storybook/catalog/Scratch.dev.tsx".to_string(),
+                "apps/web/src/app.ts".to_string(),
+            ],
+            "stories globs from main.ts must suppress matching files only, found: {unresolved_storybook:?}"
+        );
     }
 }
