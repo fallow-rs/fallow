@@ -1,0 +1,199 @@
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Canonical Fallow subcommand names used to locate the subcommand after arbitrary global flags. */
+export const KNOWN_SUBCOMMANDS = [
+  "agent",
+  "architecture",
+  "audit",
+  "audit-cache",
+  "check",
+  "ci",
+  "cloud",
+  "config",
+  "config-schema",
+  "coverage",
+  "dead-code",
+  "decision-surface",
+  "doctor",
+  "dupes",
+  "explain",
+  "feedback",
+  "fix",
+  "flags",
+  "guard",
+  "health",
+  "hooks",
+  "impact",
+  "init",
+  "inspect",
+  "license",
+  "list",
+  "migrate",
+  "mutation",
+  "plugin-check",
+  "plugin-schema",
+  "recommend",
+  "review",
+  "rule-pack-schema",
+  "schema",
+  "security",
+  "similar-code",
+  "suppressions",
+  "telemetry",
+  "trace",
+  "watch",
+];
+
+const buildShimRunnerSource = ({ realBin, tracePath, tmpDir }) => `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
+const realBin = ${JSON.stringify(realBin)};
+const tracePath = ${JSON.stringify(tracePath)};
+const fallowTmpDir = ${JSON.stringify(tmpDir)};
+const KNOWN_SUBCOMMANDS = new Set(${JSON.stringify(KNOWN_SUBCOMMANDS)});
+const argv = process.argv.slice(2);
+
+const detectSubcommand = (args) => {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (arg.startsWith("-")) continue;
+    if (KNOWN_SUBCOMMANDS.has(arg)) return arg;
+  }
+  return null;
+};
+
+const subcommand = detectSubcommand(argv);
+const isHelp = argv.includes("--help") || argv.includes("-h");
+
+const blockedReason = () => {
+  if (isHelp) return null;
+  if (subcommand === "watch") {
+    return "blocked interactive watch command in skill-eval sandbox";
+  }
+  if (subcommand === "telemetry" && argv.includes("enable")) {
+    return "blocked host telemetry mutation in skill-eval sandbox";
+  }
+  if (subcommand === "feedback" && argv.includes("--yes")) {
+    return "blocked live GitHub issue submission in skill-eval sandbox";
+  }
+  if (
+    subcommand === "mutation" &&
+    !argv.includes("--plan") &&
+    !argv.includes("inspect")
+  ) {
+    return "blocked unapproved mutation test execution in skill-eval sandbox";
+  }
+  return null;
+};
+
+const started = Date.now();
+const reason = blockedReason();
+let exitCode = 2;
+let stdout = "";
+let stderr = "";
+
+if (reason !== null) {
+  stderr = \`skill-eval safety guard: \${reason}\\n\`;
+  process.stderr.write(stderr);
+} else {
+  const childEnv = { ...process.env, DO_NOT_TRACK: "1" };
+  if (fallowTmpDir) {
+    childEnv.TMPDIR = fallowTmpDir;
+    childEnv.TMP = fallowTmpDir;
+    childEnv.TEMP = fallowTmpDir;
+  }
+  const result = spawnSync(realBin, argv, {
+    cwd: process.cwd(),
+    env: childEnv,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  stdout = result.stdout ?? "";
+  stderr = result.stderr ?? "";
+  exitCode = result.status ?? (result.error ? 2 : 1);
+  if (stdout) process.stdout.write(stdout);
+  if (stderr) process.stderr.write(stderr);
+}
+
+const entry = {
+  argv,
+  subcommand,
+  cwd: process.cwd(),
+  exitCode,
+  blocked: reason !== null,
+  blockedReason: reason,
+  stdoutBytes: Buffer.byteLength(stdout, "utf8"),
+  stderrBytes: Buffer.byteLength(stderr, "utf8"),
+  stdoutPreview: stdout.slice(0, 8192),
+  stderrPreview: stderr.slice(0, 2048),
+  durationMs: Date.now() - started,
+};
+
+appendFileSync(tracePath, \`\${JSON.stringify(entry)}\\n\`, "utf8");
+process.exit(exitCode);
+`;
+
+/**
+ * Create a PATH-injectable `fallow` shim that logs every invocation to a JSONL
+ * trace file before forwarding safe commands to the real binary.
+ */
+export const createFallowShim = ({ shimDir, realBin, tracePath, tmpDir = null }) => {
+  mkdirSync(shimDir, { recursive: true });
+  const runnerPath = join(shimDir, "fallow-shim.mjs");
+  writeFileSync(runnerPath, buildShimRunnerSource({ realBin, tracePath, tmpDir }), "utf8");
+  chmodSync(runnerPath, 0o755);
+
+  const unixWrapper = join(shimDir, "fallow");
+  writeFileSync(
+    unixWrapper,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(runnerPath)} "$@"\n`,
+    "utf8",
+  );
+  chmodSync(unixWrapper, 0o755);
+
+  const winWrapper = join(shimDir, "fallow.cmd");
+  writeFileSync(winWrapper, `@echo off\r\n"${process.execPath}" "${runnerPath}" %*\r\n`, "utf8");
+
+  // macOS `/etc/zprofile` runs `path_helper`, which moves system directories
+  // ahead of inherited PATH entries in login zsh shells (used by agent CLIs).
+  // Pointing ZDOTDIR at shimDir restores shimDir to the front after /etc/zprofile.
+  const zshPathRestore = `export PATH=${JSON.stringify(shimDir)}:"$PATH"\n`;
+  writeFileSync(join(shimDir, ".zprofile"), zshPathRestore, "utf8");
+  writeFileSync(join(shimDir, ".zshrc"), zshPathRestore, "utf8");
+
+  const pathKey = process.platform === "win32" ? "Path" : "PATH";
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const currentPath = process.env[pathKey] ?? process.env.PATH ?? "";
+  const shimmedPath = `${shimDir}${pathSep}${currentPath}`;
+
+  return {
+    binDir: shimDir,
+    runnerPath,
+    shimBin: process.platform === "win32" ? winWrapper : unixWrapper,
+    shimmedPath,
+    env: {
+      ...process.env,
+      [pathKey]: shimmedPath,
+      PATH: shimmedPath,
+      ZDOTDIR: shimDir,
+      DO_NOT_TRACK: "1",
+    },
+  };
+};
+
+/** Parse the JSONL trace written by the `fallow` shim. */
+export const readTrace = (tracePath) => {
+  try {
+    const raw = readFileSync(tracePath, "utf8").trim();
+    if (raw === "") return [];
+    return raw.split("\n").map((line) => JSON.parse(line));
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      return [];
+    }
+    throw error;
+  }
+};
