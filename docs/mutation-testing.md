@@ -2048,9 +2048,10 @@ itself, so the next mutant run gets the same process.
   adapter preload first in `[test] preload`. It passes the file with
   `--config`, and Bun then does not read the project file. Bun resolves the
   relative paths of a config file from the working folder, so the copy keeps
-  their meaning. When the project file does not parse, or holds a value with
-  no TOML text in the copy (a date), the adapter uses `--preload` instead
-  (`writeBunConfig`, issue #6030).
+  their meaning. A `--config=<path>` option in `BUN_OPTIONS` names the
+  project file in place of `bunfig.toml`; Bun 1.4.3 reads no other form of
+  that option from `BUN_OPTIONS`. When the project file does not parse, the
+  adapter uses `--preload` instead (`writeBunConfig`, issue #6030).
 - The `node:test` adapter loads its preload with `--require`, not with
   `--import`. An `--import` flag makes Node load the test file through the
   ESM loader. That loader does not call a require hook such as

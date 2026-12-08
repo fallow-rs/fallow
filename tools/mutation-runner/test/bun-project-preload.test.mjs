@@ -18,7 +18,7 @@ const TEST_ID = `${TEST_FILE}::inRange checks bounds`;
  * Creates a project with a project preload that imports the source file
  * `src/a.ts`. `bunfig` is the text of `bunfig.toml`, or null for no file.
  */
-const createProject = (bunfig) => {
+const createProject = (bunfig, extraFiles = {}) => {
   const workspace = mkdtempSync(join(tmpdir(), "fallow-mutation-bun-preload-"));
   const files = {
     "project/package.json": '{"name":"p","private":true,"type":"module"}\n',
@@ -39,6 +39,7 @@ export const inRange = (n: number): boolean => (__fallow_m_a("e1") ? (true) : (_
 `,
   };
   if (bunfig !== null) files["project/bunfig.toml"] = bunfig;
+  for (const [path, text] of Object.entries(extraFiles)) files[`project/${path}`] = text;
   for (const [path, text] of Object.entries(files)) {
     const target = join(workspace, path);
     mkdirSync(dirname(target), { recursive: true });
@@ -81,6 +82,38 @@ const CASES = [
     bunfig: null,
     env: { BUN_OPTIONS: "--preload=./setup.ts --define=globalThis.FLAG:'set'" },
   },
+  {
+    name: "a bunfig.toml with a large float, a DEL character and dates",
+    bunfig: [
+      "max = 1e20",
+      'marker = "\\u007F"',
+      "published = 1979-05-27",
+      "stamp = 1979-05-27T07:32:00+02:00",
+      "at = 07:32:00",
+      "[define]",
+      '"globalThis.FLAG" = "\'set\'"',
+      "[test]",
+      'preload = ["./setup.ts"]',
+      "",
+    ].join("\n"),
+    env: {},
+  },
+  {
+    name: "a config file that a BUN_OPTIONS --config names",
+    bunfig: '[define]\n"globalThis.FLAG" = "\'wrong file\'"\n',
+    files: {
+      "custom.toml": '[define]\n"globalThis.FLAG" = "\'set\'"\n[test]\npreload = "./setup.ts"\n',
+    },
+    env: { BUN_OPTIONS: "--config=./custom.toml" },
+  },
+  {
+    name: "a config file with a space that a quoted BUN_OPTIONS --config names",
+    bunfig: null,
+    files: {
+      "my config.toml": '[define]\n"globalThis.FLAG" = "\'set\'"\n[test]\npreload = "./setup.ts"\n',
+    },
+    env: { BUN_OPTIONS: '"--config=./my config.toml"' },
+  },
 ];
 
 describe("bun-test adapter with a project preload that imports a source file", { skip }, () => {
@@ -95,9 +128,9 @@ describe("bun-test adapter with a project preload that imports a source file", {
     project?.cleanup();
   });
 
-  for (const { name, bunfig, env } of CASES) {
+  for (const { name, bunfig, files, env } of CASES) {
     test(`the test file gets the instrumented file with ${name}`, async () => {
-      project = createProject(bunfig);
+      project = createProject(bunfig, files);
       companion = startCompanion({ runtime: "bun" });
       const ready = await request({
         type: "init",
