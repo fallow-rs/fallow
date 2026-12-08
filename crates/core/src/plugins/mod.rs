@@ -984,13 +984,22 @@ pub struct ProvidedDependencyRule {
 
 impl ProvidedDependencyRule {
     #[must_use]
-    fn new(
+    pub(crate) fn new(
         pattern: impl Into<String>,
         exact_specifiers: impl IntoIterator<Item = impl Into<String>>,
         specifier_prefixes: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
+        Self::from_path_rule(PathRule::new(pattern), exact_specifiers, specifier_prefixes)
+    }
+
+    #[must_use]
+    pub(super) fn from_path_rule(
+        path: PathRule,
+        exact_specifiers: impl IntoIterator<Item = impl Into<String>>,
+        specifier_prefixes: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
         Self {
-            path: PathRule::new(pattern),
+            path,
             exact_specifiers: exact_specifiers.into_iter().map(Into::into).collect(),
             specifier_prefixes: specifier_prefixes.into_iter().map(Into::into).collect(),
         }

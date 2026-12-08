@@ -9,7 +9,7 @@ pub(super) use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSo
 pub(super) use fallow_types::extract::{ImportInfo, ImportedName, ReExportInfo};
 
 pub(super) use crate::graph::ModuleGraph;
-pub(super) use crate::plugins::AggregatedPluginResult;
+pub(super) use crate::plugins::{AggregatedPluginResult, ProvidedDependencyRule};
 pub(super) use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule, ResolvedReExport};
 pub(super) use crate::results::*;
 pub(super) use crate::suppress::{self, Suppression, SuppressionContext};
@@ -17,9 +17,63 @@ pub(super) use crate::suppress::{self, Suppression, SuppressionContext};
 pub(super) use super::super::{
     DepCategoryConfig, LineOffsetsMap, SharedDepSets, UnlistedDependencyInput,
     collect_unused_for_category, find_dev_dependencies_in_production, find_test_only_dependencies,
-    find_type_only_dependencies, find_unresolved_imports, find_unused_dependencies,
-    workspace_dependency_map,
+    find_type_only_dependencies, find_unused_dependencies, workspace_dependency_map,
 };
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper; thin wrapper passing empty provided_dependencies for existing tests"
+)]
+pub(super) fn find_unresolved_imports(
+    resolved_modules: &[ResolvedModule],
+    config: &ResolvedConfig,
+    suppressions: &SuppressionContext<'_>,
+    virtual_prefixes: &[&str],
+    generated_patterns: &[&str],
+    generated_type_prefixes: &[&str],
+    checked_alias_prefixes: &[crate::plugins::CheckedAliasPrefix],
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+) -> Vec<UnresolvedImport> {
+    super::super::find_unresolved_imports(
+        resolved_modules,
+        config,
+        suppressions,
+        virtual_prefixes,
+        generated_patterns,
+        generated_type_prefixes,
+        checked_alias_prefixes,
+        &[],
+        line_offsets_by_file,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper; thin wrapper mirroring find_unresolved_imports with provided_dependencies"
+)]
+pub(super) fn find_unresolved_imports_with_provided_deps(
+    resolved_modules: &[ResolvedModule],
+    config: &ResolvedConfig,
+    suppressions: &SuppressionContext<'_>,
+    virtual_prefixes: &[&str],
+    generated_patterns: &[&str],
+    generated_type_prefixes: &[&str],
+    checked_alias_prefixes: &[crate::plugins::CheckedAliasPrefix],
+    provided_dependencies: &[ProvidedDependencyRule],
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+) -> Vec<UnresolvedImport> {
+    super::super::find_unresolved_imports(
+        resolved_modules,
+        config,
+        suppressions,
+        virtual_prefixes,
+        generated_patterns,
+        generated_type_prefixes,
+        checked_alias_prefixes,
+        provided_dependencies,
+        line_offsets_by_file,
+    )
+}
 
 #[expect(
     clippy::too_many_arguments,
