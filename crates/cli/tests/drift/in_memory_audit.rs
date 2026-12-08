@@ -415,9 +415,13 @@ fn render_edit_file(state: &EditState, file: &EditFileDef) -> String {
 fn count_audit_snapshots_under(temp_dir: &Path) -> usize {
     const PREFIX: &str = "fallow-audit-base-cache-";
 
-    let mut dirs = vec![temp_dir.to_path_buf()];
     #[cfg(unix)]
-    dirs.push(temp_dir.join(fallow_types::audit_snapshot::snapshot_dir_name()));
+    let dirs = [
+        temp_dir.to_path_buf(),
+        temp_dir.join(fallow_types::audit_snapshot::snapshot_dir_name()),
+    ];
+    #[cfg(not(unix))]
+    let dirs = [temp_dir.to_path_buf()];
 
     let mut count = 0;
     for dir in dirs {
