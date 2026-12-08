@@ -170,11 +170,15 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
             && workspace_names.is_none()
         {
             let workspaces = match input.rules {
-                DiffRiskRules::Config(config) => fallow_config::discover_workspaces_with_patterns(
-                    input.root,
-                    &config.workspace_patterns,
-                ),
-                DiffRiskRules::Rules(_) => fallow_config::discover_workspaces(input.root),
+                DiffRiskRules::Config(config) => {
+                    fallow_engine::discover::discover_workspace_packages_with_patterns(
+                        input.root,
+                        &config.workspace_patterns,
+                    )
+                }
+                DiffRiskRules::Rules(_) => {
+                    fallow_engine::discover::discover_workspace_packages(input.root)
+                }
             };
             workspace_names = Some(crate::dependency_deltas::workspace_name_set(&workspaces));
         }

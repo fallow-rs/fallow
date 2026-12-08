@@ -260,7 +260,8 @@ pub fn dependency_anchors_from_manifests_with_workspaces(
 
 /// Return `<manifest>::<name>` keys for newly added workspace packages whose
 /// `package.json` did not exist at base. Renamed manifests carry a populated
-/// `base` and are not reported as new.
+/// `base` and are not reported as new. Without a discovered workspace list
+/// no manifest is reported: a new `package.json` can also be a test fixture.
 #[must_use]
 #[expect(
     clippy::implicit_hasher,
@@ -275,12 +276,7 @@ pub fn workspace_package_deltas_from_manifests(
         if pair.base.is_some() || pair.manifest == "package.json" {
             continue;
         }
-        let name = if let Some(known) = workspace_manifests {
-            known.get(&pair.manifest).cloned()
-        } else {
-            manifest_package_name(&pair.head)
-        };
-        if let Some(name) = name {
+        if let Some(name) = workspace_manifests.and_then(|known| known.get(&pair.manifest)) {
             keys.push(format!("{}::{name}", pair.manifest));
         }
     }
@@ -315,17 +311,6 @@ pub fn fill_workspace_package_delta_keys(deltas: &mut ReviewDeltas, keys: Vec<St
     deltas.workspace_package_added.extend(keys);
     deltas.workspace_package_added.sort();
     deltas.workspace_package_added.dedup();
-}
-
-fn manifest_package_name(text: &str) -> Option<String> {
-    let Value::Object(manifest) = serde_json::from_str::<Value>(text).ok()? else {
-        return None;
-    };
-    manifest
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
 }
 
 fn to_anchor(
@@ -704,6 +689,16 @@ mod tests {
         assert_eq!(deltas.added[0].name, "dayjs");
         assert_eq!(deltas.workspace_added.len(), 1);
         assert_eq!(deltas.workspace_added[0].name, "@acme/shared");
+    }
+
+    #[test]
+    fn new_manifest_is_not_a_workspace_package_without_a_workspace_list() {
+        let pairs = vec![ManifestPair {
+            manifest: "tests/fixtures/sample/package.json".to_string(),
+            base: None,
+            head: r#"{ "name": "fixture-only" }"#.to_string(),
+        }];
+        assert!(workspace_package_deltas_from_manifests(&pairs, None).is_empty());
     }
 
     #[test]
