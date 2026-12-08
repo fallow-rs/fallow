@@ -296,3 +296,84 @@ fn cloud_finding_with_a_multi_deployment_window_does_not_sum() {
 
     assert_eq!(finding["evidence"]["deployments_observed"], 18);
 }
+
+/// A runtime-context body where half of the functions are untracked, with
+/// the cloud `provenance.coverage_source` when `source` is a string.
+fn half_untracked_report(source: &Value) -> Value {
+    let mut body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 2,
+            "functions_hit": 1, "functions_unhit": 1, "functions_untracked": 2,
+            "coverage_percent": 50.0
+        },
+        "functions": []
+    });
+    if !source.is_null() {
+        body["provenance"] = json!({ "coverage_source": source });
+    }
+    let snapshot: CloudRuntimeContext = serde_json::from_value(body).expect("body parses");
+    let report = merge_cloud_snapshot(&snapshot, &index(), 100).report;
+    serde_json::to_value(report).expect("report serializes")
+}
+
+fn warning_codes(report: &Value) -> Vec<String> {
+    report["warnings"]
+        .as_array()
+        .map(|warnings| {
+            warnings
+                .iter()
+                .filter_map(|warning| warning["code"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Istanbul instruments every function when the module loads, so V8 lazy
+/// parsing cannot explain untracked functions. The report keeps the
+/// untracked warning but does not blame lazy parsing.
+#[test]
+fn cloud_istanbul_untracked_warning_does_not_blame_lazy_parsing() {
+    let report = half_untracked_report(&json!("istanbul"));
+
+    assert_eq!(
+        report["summary"]["capture_quality"]["lazy_parse_warning"],
+        false
+    );
+    assert!(warning_codes(&report).contains(&"high_untracked_ratio".to_owned()));
+}
+
+/// Without a coverage source, or with V8, lazy parsing stays the likely
+/// cause, and the source-neutral warning names the share.
+#[test]
+fn cloud_v8_or_unknown_source_keeps_the_lazy_parse_warning() {
+    for source in [Value::Null, json!("v8"), json!("mixed")] {
+        let report = half_untracked_report(&source);
+
+        assert_eq!(
+            report["summary"]["capture_quality"]["lazy_parse_warning"], true,
+            "{source}"
+        );
+        assert!(
+            warning_codes(&report).contains(&"high_untracked_ratio".to_owned()),
+            "{source}"
+        );
+    }
+}
+
+/// The provenance names the coverage source for a reader of the JSON.
+#[test]
+fn cloud_provenance_keeps_the_coverage_source() {
+    let report = half_untracked_report(&json!("istanbul"));
+
+    assert_eq!(report["provenance"]["coverage_source"], "istanbul");
+}
+
+/// A capture with few untracked functions gets no untracked warning.
+#[test]
+fn cloud_low_untracked_share_has_no_untracked_warning() {
+    let report = report_json(&snapshot(&json!({}), &Value::Null));
+
+    assert!(!warning_codes(&report).contains(&"high_untracked_ratio".to_owned()));
+}
