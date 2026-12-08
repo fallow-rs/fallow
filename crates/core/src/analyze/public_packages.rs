@@ -193,6 +193,10 @@ pub(super) fn record_candidate_diagnostics(
     workspaces: &[WorkspaceInfo],
     results: &AnalysisResults,
 ) {
+    // Base audit snapshots read finding keys only, not workspace diagnostics.
+    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
+        return;
+    }
     fallow_config::record_workspace_diagnostics(
         &config.root,
         candidate_diagnostics(graph, config, workspaces, results),

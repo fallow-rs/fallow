@@ -673,6 +673,9 @@ fn run_check_analysis(
             .map(|output| check_data_from_plain_artifacts(output, &session))
             .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output))
     };
+    if opts.handover.delta_base.is_some() {
+        session.clear_parsed_cache();
+    }
     drop_in_background(session);
     result
 }

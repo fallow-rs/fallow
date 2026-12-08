@@ -42,7 +42,7 @@ pub struct AuditDeadCodeDeltaState {
 /// Output of an in-memory base dead-code delta pass, matching the artifacts
 /// needed for base key extraction and base health analysis.
 pub struct BaseDeadCodeDeltaOutput {
-    /// Unscoped base dead-code findings (after ID stamping and configured ignores).
+    /// Unscoped base dead-code findings (after configured ignores).
     pub results: AnalysisResults,
     /// Config used by the base pass (same as head config, with `AnalysisSnapshot::Base`).
     pub config: ResolvedConfig,
@@ -180,8 +180,8 @@ impl AuditDeadCodeDeltaState {
         let script_used_packages = prelude.script_used_packages();
         prelude.finish();
         base_config.rules = saved_rules;
-        crate::dead_code::stamp_finding_ids(&mut detector.results, &base_config.root);
-        crate::security::stamp_security_finding_ids(&mut detector.results, &base_config.root);
+        // Base audit snapshots compare stable finding keys and never read
+        // stamped finding IDs.
         crate::dead_code::filter_configured_ignored_findings(&mut detector.results, &base_config);
 
         Some(BaseDeadCodeDeltaOutput {
