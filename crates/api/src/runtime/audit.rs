@@ -152,6 +152,7 @@ pub fn run_audit(options: &AuditOptions) -> ProgrammaticResult<AuditProgrammatic
         complexity: head.complexity,
         diff_risk: outcome.diff_risk,
         cleared_complexity,
+        workspace_changes: outcome.manifests.workspace_changes(),
         next_steps,
         telemetry_analysis_run_id: None,
     })
@@ -192,6 +193,10 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             config: self.config,
             own_config_unused_code: None,
         })
+    }
+
+    fn workspace_patterns(&self) -> Vec<String> {
+        self.config.workspace_patterns.clone()
     }
 
     fn create_base_checkout(
@@ -536,6 +541,7 @@ fn empty_audit_output(
         complexity: None,
         diff_risk: fallow_output::DiffRiskReport::default(),
         cleared_complexity: None,
+        workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         next_steps: Vec::new(),
         telemetry_analysis_run_id: None,
     }

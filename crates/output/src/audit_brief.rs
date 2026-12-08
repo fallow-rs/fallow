@@ -434,6 +434,33 @@ pub struct ReviewDeltas {
     pub workspace_package_added: Vec<String>,
 }
 
+/// Advisory workspace changes of an audit: new workspace packages and new
+/// internal workspace dependencies. Facts only: no entry is a finding, and
+/// none changes the verdict or the exit code.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkspaceChangesReport {
+    /// Workspace packages whose `package.json` did not exist at base, as
+    /// `<manifest>::<name>` keys. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_package_added: Vec<String>,
+    /// Internal workspace dependencies that a changed `package.json` declares
+    /// and the base manifest did not (`workspace:` protocol or a discovered
+    /// workspace package name), as `<manifest>::<name>` keys. Omitted when
+    /// empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_dependency_added: Vec<String>,
+}
+
+impl WorkspaceChangesReport {
+    /// Whether the change added no workspace package and no workspace
+    /// dependency.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.workspace_package_added.is_empty() && self.workspace_dependency_added.is_empty()
+    }
+}
+
 /// The full `fallow audit --brief --format json` envelope. Carries the
 /// informational verdict, the triage and graph-facts orientation stages, plus
 /// the reused "subtract" section (the same dead-code / duplication / complexity

@@ -118,10 +118,9 @@ fn a_moved_manifest_adds_no_dependency_on_the_typed_decision_route() {
     );
 }
 
-#[test]
-fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
-    let tmp = TempDir::new().expect("temp dir");
-    let dir = tmp.path();
+/// A workspace repository whose `head` branch adds the internal edge
+/// `@acme/app -> @acme/shared` and the new workspace package `@acme/billing`.
+fn workspace_change_fixture(dir: &std::path::Path) {
     fs::create_dir_all(dir.join("packages/shared/src")).unwrap();
     fs::create_dir_all(dir.join("packages/app/src")).unwrap();
     fs::write(
@@ -178,6 +177,13 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
     )
     .unwrap();
     commit_all(dir, "add workspace edge and billing package");
+}
+
+#[test]
+fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
 
     // 1. fallow audit --brief --format json
     let brief_json_out = Command::new(fallow_bin())
@@ -242,16 +248,92 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
         "brief human must not report third-party dependency:\n{brief_stderr}"
     );
 
-    // 3. fallow audit --format json: the brief owns the workspace advisories.
-    let audit_json_out = Command::new(fallow_bin())
+    // 3. fallow audit --format json reports the same advisories in
+    // `workspace_changes`, and they do not fail the default gate.
+    let audit = audit_json(dir, &[]);
+    assert_eq!(audit["workspace_changes"], expected_workspace_changes());
+
+    // 4. fallow audit (human output) prints the advisory section.
+    let audit_human_out = Command::new(fallow_bin())
+        .args(["audit", "--base", "main"])
+        .current_dir(dir)
+        .output()
+        .expect("audit human runs");
+    assert!(audit_human_out.status.success());
+    let audit_stdout = String::from_utf8_lossy(&audit_human_out.stdout);
+    assert!(
+        audit_stdout
+            .contains("new workspace package: @acme/billing (packages/billing/package.json)")
+            && audit_stdout
+                .contains("new workspace dependency: @acme/shared (packages/app/package.json)"),
+        "audit human must report the workspace changes:\n{audit_stdout}"
+    );
+}
+
+fn expected_workspace_changes() -> Value {
+    serde_json::json!({
+        "workspace_package_added": ["packages/billing/package.json::@acme/billing"],
+        "workspace_dependency_added": ["packages/app/package.json::@acme/shared"],
+    })
+}
+
+fn audit_json(dir: &std::path::Path, extra: &[&str]) -> Value {
+    let output = Command::new(fallow_bin())
         .args(["audit", "--base", "main", "--format", "json"])
+        .args(extra)
         .current_dir(dir)
         .output()
         .expect("audit json runs");
     assert!(
-        audit_json_out.status.success(),
-        "advisory workspace changes must not fail the default gate: stderr={}",
-        String::from_utf8_lossy(&audit_json_out.stderr)
+        output.status.success(),
+        "advisory workspace changes must not fail the audit {extra:?}: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("audit JSON")
+}
+
+/// The workspace changes come from the shared audit runner, not from the
+/// dead-code result or the base snapshot.
+#[test]
+fn workspace_changes_survive_domain_selection_and_the_all_gate() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    for extra in [
+        &["--skip", "dead-code"][..],
+        &["--only", "dupes"][..],
+        &["--gate", "all"][..],
+    ] {
+        let audit = audit_json(dir, extra);
+        assert_eq!(
+            audit["workspace_changes"],
+            expected_workspace_changes(),
+            "audit {extra:?} must keep the workspace changes: {audit}"
+        );
+    }
+}
+
+/// The typed audit (the route of the MCP `audit` tool) reports the same
+/// workspace changes as the CLI.
+#[test]
+fn typed_audit_reports_the_cli_workspace_changes() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let output = fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            ..Default::default()
+        },
+        base: Some("main".to_string()),
+        ..Default::default()
+    })
+    .expect("typed audit runs");
+    let typed = fallow_api::serialize_audit_programmatic_json(output).expect("typed audit JSON");
+    assert_eq!(typed["workspace_changes"], expected_workspace_changes());
+    assert_eq!(
+        typed["workspace_changes"],
+        audit_json(dir, &[])["workspace_changes"]
     );
 }
 

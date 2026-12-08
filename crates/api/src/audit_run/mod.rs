@@ -14,6 +14,8 @@
 //!   paths,
 //! - the base snapshot: checkout, analysis root, focus remap, dependency scope,
 //!   and keys,
+//! - the changed `package.json` manifests at head and at base, with the
+//!   workspaces that classify them ([`AuditManifestDeltas`]),
 //! - the rename remap of base keys, the degraded type-aware comparison, the
 //!   clone-group demotion, the verdict, and the introduced flags on the head
 //!   findings.
@@ -21,6 +23,7 @@
 mod base_files;
 mod base_ref;
 mod clone_regions;
+mod manifests;
 mod outcome;
 mod own_config;
 mod scope;
@@ -47,6 +50,7 @@ pub use base_ref::{
     resolve_audit_base, resolve_audit_base_decided,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
+pub use manifests::AuditManifestDeltas;
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
     attribute_clone_regions, clone_group_effective_severity, compare, outcome,
@@ -288,6 +292,13 @@ pub trait AuditBackend: Sync {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
     }
+
+    /// The `workspaces.patterns` of the resolved config. [`run`] asks for
+    /// them only when a `package.json` changed.
+    fn workspace_patterns(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Rule severities for the diff-risk scan when known before `run_head`.
     ///
     /// Returning `Some` lets [`run`] overlap the diff-risk scan with `run_head`
@@ -407,6 +418,9 @@ pub struct AuditOutcome {
     /// Diff-risk findings. Every one is introduced by the change. Empty until
     /// [`run`] computes them, and in [`attribute`] alone.
     pub diff_risk: fallow_output::DiffRiskReport,
+    /// The changed manifests at head and at base. Empty until [`run`] reads
+    /// them, and in [`attribute`] alone.
+    pub manifests: AuditManifestDeltas,
 }
 
 impl AuditOutcome {
@@ -762,8 +776,13 @@ pub fn run<B: AuditBackend>(
         precomputed_diff_risk,
     } = build_audit_base(backend, root, inherited_base_refs, &analyses, resolved_base);
 
-    let ((), outcome) = rayon::join(
-        || drop(deferred_checkout),
+    let (manifests, mut outcome) = rayon::join(
+        || {
+            drop(deferred_checkout);
+            AuditManifestDeltas::read(root, base_ref, &changed_files, &renames, || {
+                backend.workspace_patterns()
+            })
+        },
         || {
             let mut outcome = attribute(
                 &mut analyses,
@@ -794,6 +813,7 @@ pub fn run<B: AuditBackend>(
             outcome
         },
     );
+    outcome.manifests = manifests;
     Ok(Some(AuditRun {
         analyses,
         changed_files,
@@ -956,6 +976,7 @@ pub fn attribute<A: AuditAnalyses>(
         dupe_demotion_diff_source,
         type_aware_degrade_warning,
         diff_risk: fallow_output::DiffRiskReport::default(),
+        manifests: AuditManifestDeltas::default(),
     }
 }
 

@@ -535,6 +535,9 @@ pub struct AuditProgrammaticOutput {
     /// Facts about the complexity findings that the change cleared. `None`
     /// without a base comparison, or when the change cleared none.
     pub cleared_complexity: Option<fallow_output::ClearedComplexityReport>,
+    /// New workspace packages and new internal workspace dependencies of the
+    /// change. Advisory: it does not change the verdict.
+    pub workspace_changes: fallow_output::WorkspaceChangesReport,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
     /// Analysis run id stamped into telemetry metadata when present.

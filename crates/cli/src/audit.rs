@@ -71,6 +71,9 @@ pub struct AuditResult {
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
     /// `added-dependency`). Computed on every audit, not only the brief path.
     pub diff_risk: fallow_output::DiffRiskReport,
+    /// New workspace packages and new internal workspace dependencies of the
+    /// change. Advisory, computed on every audit from the changed manifests.
+    pub workspace_changes: fallow_output::WorkspaceChangesReport,
     pub routing: Option<routing::RoutingFacts>,
     /// Owner-group reach of the change, computed from the CODEOWNERS file.
     /// Populated only on the brief path when a CODEOWNERS file exists.
@@ -359,8 +362,8 @@ pub mod manifest_deltas;
 pub mod routing;
 
 use fallow_api::audit_run::{
-    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, BaseCheckout,
-    DeadCodeView, SharedDiff,
+    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
+    BaseCheckout, DeadCodeView, SharedDiff,
 };
 
 struct HeadAnalyses {
@@ -453,7 +456,7 @@ struct CliAuditBackend<'a> {
 
 impl CliAuditBackend<'_> {
     /// The `workspaces.patterns` that the base checkout and its cache key use.
-    fn workspace_patterns(&self) -> &[String] {
+    pub(super) fn config_workspace_patterns(&self) -> &[String] {
         self.workspace_patterns
             .get_or_init(|| audit_workspace_patterns(self.opts))
     }
@@ -501,7 +504,7 @@ impl AuditBackend for CliAuditBackend<'_> {
             self.host_root,
             base_ref,
             base_sha,
-            self.workspace_patterns(),
+            self.config_workspace_patterns(),
         )
         .ok_or_else(|| {
             use std::fmt::Write as _;
@@ -556,6 +559,10 @@ impl AuditBackend for CliAuditBackend<'_> {
         if !self.type_aware.cli_enabled() {
             save_cached_base_snapshot(self.opts, self.host_root, key, snapshot);
         }
+    }
+
+    fn workspace_patterns(&self) -> Vec<String> {
+        self.config_workspace_patterns().to_vec()
     }
 
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
@@ -700,6 +707,7 @@ struct AuditResultParts {
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     weakening_signals: Vec<weakening::WeakeningSignal>,
     diff_risk: fallow_output::DiffRiskReport,
+    workspace_changes: fallow_output::WorkspaceChangesReport,
     routing: Option<routing::RoutingFacts>,
     ownership: Option<fallow_output::OwnershipFacts>,
     decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
@@ -734,6 +742,8 @@ struct AuditBriefDataInput<'a> {
     /// Diff-risk findings of the run. The brief weakening signals for tests,
     /// thresholds and suppressions come from this report.
     diff_risk: &'a fallow_output::DiffRiskReport,
+    /// The changed manifests of the run, read by the shared audit runner.
+    manifests: &'a AuditManifestDeltas,
 }
 
 /// Owned production-analysis inputs for the stable review-brief benchmark.
@@ -1274,6 +1284,7 @@ fn finish_audit_result(
         head_sha: head_sha.as_deref(),
         diff_evidence: brief_diff_evidence,
         diff_risk: &outcome.diff_risk,
+        manifests: &outcome.manifests,
     });
 
     build_audit_result(AuditResultParts {
@@ -1303,6 +1314,7 @@ fn finish_audit_result(
         review_deltas: brief.review_deltas,
         weakening_signals: brief.weakening_signals,
         diff_risk: outcome.diff_risk,
+        workspace_changes: outcome.manifests.workspace_changes(),
         routing: brief.routing,
         ownership: brief.ownership,
         decision_surface: brief.decision_surface,
@@ -1342,13 +1354,16 @@ fn prepare_audit_brief_external_data(
     let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
-    let (dependency_anchors, workspace_packages_added) = manifest_deltas::compute_manifest_deltas(
+    let manifests = AuditManifestDeltas::read(
         opts.root,
         base_ref,
         changed_files,
-        check,
-        &|rel| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel),
+        &fallow_api::audit_run::renamed_files(opts.root, base_ref),
+        || audit_workspace_patterns(opts),
     );
+    let dependency_anchors =
+        manifests.dependency_anchors(check.and_then(|check| check.package_importers.as_ref()));
+    let workspace_packages_added = manifests.workspace_packages_added();
     AuditBriefExternalData {
         security_step_signals,
         routing,
@@ -1358,6 +1373,9 @@ fn prepare_audit_brief_external_data(
     }
 }
 
+#[path = "audit_brief_diff_evidence.rs"]
+mod brief_diff_evidence;
+use brief_diff_evidence::{BriefDiffEvidence, compute_brief_diff_evidence, diff_rename_old_path};
 #[path = "audit_preloaded_run.rs"]
 mod preloaded_run;
 use preloaded_run::{attribute_preloaded_run, scope_benchmark_dependency_findings};
@@ -1555,6 +1573,10 @@ fn benchmark_audit_review_brief_started_at(
     let opts = audit_review_benchmark_options(&corpus.root, &config_path, &cache_dir, 1);
     let head_source = |relative: &str| corpus.head_sources.get(relative).cloned();
     let changed_files_count = changed_files.len();
+    // The next iteration reuses the preloaded manifest deltas, so the
+    // benchmark never reads git.
+    let dependency_anchors = external.dependency_anchors.clone();
+    let workspace_packages_added = external.workspace_packages_added.clone();
     let run = attribute_preloaded_run(&opts, head, base_snapshot, changed_files);
     let mut result = finish_audit_result(
         AuditFinishInput {
@@ -1601,13 +1623,6 @@ fn benchmark_audit_review_brief_started_at(
         rendered_bytes: rendered.len(),
     };
     let changed_files: FxHashSet<PathBuf> = result.changed_files.drain(..).collect();
-    let (dependency_anchors, workspace_packages_added) = manifest_deltas::compute_manifest_deltas(
-        &corpus.root,
-        &result.base_ref,
-        &changed_files,
-        result.check.as_ref(),
-        &|rel| diff_rename_old_path(result.diff_index.as_ref(), rel),
-    );
     corpus.state = Some(AuditReviewBenchmarkState {
         head: HeadAnalyses {
             check: result.check.take(),
@@ -1674,13 +1689,12 @@ fn compute_audit_brief_data_with_lookups(
     let rename_old_path = |rel: &str| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel);
     let (security_step_signals, routing, dependency_anchors, workspace_packages_added) = preloaded
         .unwrap_or_else(|| {
-            let (anchors, workspace_packages) = manifest_deltas::compute_manifest_deltas(
-                input.opts.root,
-                input.base_ref,
-                input.changed_files,
-                input.check,
-                &rename_old_path,
+            let anchors = input.manifests.dependency_anchors(
+                input
+                    .check
+                    .and_then(|check| check.package_importers.as_ref()),
             );
+            let workspace_packages = input.manifests.workspace_packages_added();
             (
                 compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
                 input.check.map(|check| {
@@ -1772,61 +1786,6 @@ fn compute_ownership(
         affected,
         check.partition_order.as_ref(),
     ))
-}
-
-#[derive(Default)]
-struct BriefDiffEvidence {
-    change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
-    diff_index: Option<fallow_output::DiffIndex>,
-}
-
-/// Derive anchors and triage metrics from the SAME diff source the run used:
-/// the opt-in shared diff when present, else the committed merge-base diff.
-/// The normal git diff is fetched once and parsed into both representations.
-fn compute_brief_diff_evidence(
-    root: &std::path::Path,
-    base_ref: &str,
-    walkthrough_file: Option<&std::path::Path>,
-) -> BriefDiffEvidence {
-    let excluded_file = walkthrough_file_relative_to_root(root, walkthrough_file);
-    let shared = crate::report::ci::diff_filter::shared_diff_raw()
-        .zip(crate::report::ci::diff_filter::shared_diff_index());
-    let worktree;
-    let (raw, diff_index) = if let Some((raw, index)) = shared {
-        (raw, index.clone())
-    } else {
-        let Ok(diff) = fallow_engine::changed_files::try_get_changed_diff(root, base_ref) else {
-            return BriefDiffEvidence::default();
-        };
-        worktree = diff;
-        let index = fallow_output::DiffIndex::from_unified_diff(&worktree);
-        (worktree.as_str(), index)
-    };
-    let mut change_anchors = crate::audit_walkthrough::parse_change_anchors(raw);
-    if let Some(excluded) = excluded_file.as_deref() {
-        change_anchors.retain(|anchor| anchor.file != excluded);
-    }
-    BriefDiffEvidence {
-        change_anchors,
-        diff_index: Some(diff_index),
-    }
-}
-
-/// The pre-rename path of a head root-relative path in the diff of the run.
-fn diff_rename_old_path(index: Option<&fallow_output::DiffIndex>, rel: &str) -> Option<String> {
-    index?
-        .old_path_for_root_relative(rel)
-        .map(std::borrow::Cow::into_owned)
-}
-
-fn walkthrough_file_relative_to_root(
-    root: &Path,
-    walkthrough_file: Option<&Path>,
-) -> Option<String> {
-    let root = dunce::canonicalize(root).ok()?;
-    let file = dunce::canonicalize(walkthrough_file?).ok()?;
-    let relative = file.strip_prefix(root).ok()?;
-    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// Compute the decision surface from the assembled brief inputs: gather the
@@ -2051,6 +2010,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         review_deltas: parts.review_deltas,
         weakening_signals: parts.weakening_signals,
         diff_risk: parts.diff_risk,
+        workspace_changes: parts.workspace_changes,
         routing: parts.routing,
         ownership: parts.ownership,
         decision_surface: parts.decision_surface,
