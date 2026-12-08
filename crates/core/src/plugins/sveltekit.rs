@@ -78,29 +78,38 @@ const VIRTUAL_MODULE_PREFIXES: &[&str] = &["$app/", "$env/", "$service-worker"];
 /// containing type definitions for `PageLoad`, `PageData`, etc.
 const GENERATED_IMPORT_PATTERNS: &[&str] = &["/$types"];
 
-const PAGE_EXPORTS: &[&str] = &["default"];
-const PAGE_LOAD_EXPORTS: &[&str] = &[
-    "load",
-    "prerender",
-    "csr",
-    "ssr",
-    "trailingSlash",
-    "entries",
-];
-const PAGE_SERVER_EXPORTS: &[&str] = &[
-    "load",
-    "prerender",
-    "csr",
-    "ssr",
-    "trailingSlash",
-    "entries",
-    "actions",
-];
-const LAYOUT_EXPORTS: &[&str] = &["default"];
-const LAYOUT_LOAD_EXPORTS: &[&str] = &["load", "prerender", "csr", "ssr", "trailingSlash"];
-const SERVER_EXPORTS: &[&str] = &[
-    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "fallback",
-];
+// Shared route options for every SvelteKit route module (`+page`, `+layout`,
+// and `+server`). One macro keeps every route export table in sync.
+macro_rules! route_option_exports {
+    ($($export:literal),* $(,)?) => {
+        &[
+            $($export,)*
+            "prerender",
+            "trailingSlash",
+            "config",
+        ]
+    };
+}
+
+// Page and layout module exports (`+page.{ts,js}`, `+page.server.{ts,js}`,
+// `+layout.{ts,js}`, `+layout.server.{ts,js}`). These modules add `load`,
+// `csr`, and `ssr` to the shared route options.
+macro_rules! page_layout_module_exports {
+    ($($export:literal),* $(,)?) => {
+        route_option_exports!("load", "csr", "ssr", $($export,)*)
+    };
+}
+
+const ROUTE_COMPONENT_EXPORTS: &[&str] = &["default", "snapshot"];
+const PAGE_LOAD_EXPORTS: &[&str] = page_layout_module_exports!("entries");
+const PAGE_SERVER_EXPORTS: &[&str] = page_layout_module_exports!("entries", "actions");
+const LAYOUT_LOAD_EXPORTS: &[&str] = page_layout_module_exports!();
+// Server endpoints (`+server.{ts,js}`) handle HTTP requests and accept
+// `entries` plus the shared route options. They omit `load`, `csr`, `ssr`, and
+// `actions` because those exports apply only to page and layout routes.
+const SERVER_EXPORTS: &[&str] = route_option_exports!(
+    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY", "fallback", "entries",
+);
 const HOOKS_SERVER_EXPORTS: &[&str] = &["handle", "handleError", "handleFetch", "init"];
 const HOOKS_CLIENT_EXPORTS: &[&str] = &["handleError", "init"];
 const HOOKS_SHARED_EXPORTS: &[&str] = &["reroute", "transport", "handleError", "init"];
@@ -174,12 +183,12 @@ impl Plugin for SvelteKitPlugin {
 
     fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
         vec![
-            ("src/routes/**/+page.svelte", PAGE_EXPORTS),
-            ("src/routes/**/+page@*.svelte", PAGE_EXPORTS),
+            ("src/routes/**/+page.svelte", ROUTE_COMPONENT_EXPORTS),
+            ("src/routes/**/+page@*.svelte", ROUTE_COMPONENT_EXPORTS),
             ("src/routes/**/+page.{ts,js}", PAGE_LOAD_EXPORTS),
             ("src/routes/**/+page.server.{ts,js}", PAGE_SERVER_EXPORTS),
-            ("src/routes/**/+layout.svelte", LAYOUT_EXPORTS),
-            ("src/routes/**/+layout@*.svelte", LAYOUT_EXPORTS),
+            ("src/routes/**/+layout.svelte", ROUTE_COMPONENT_EXPORTS),
+            ("src/routes/**/+layout@*.svelte", ROUTE_COMPONENT_EXPORTS),
             ("src/routes/**/+layout.{ts,js}", LAYOUT_LOAD_EXPORTS),
             ("src/routes/**/+layout.server.{ts,js}", LAYOUT_LOAD_EXPORTS),
             ("src/routes/**/+server.{ts,js}", SERVER_EXPORTS),
@@ -424,5 +433,233 @@ mod tests {
                 ("$lib".to_string(), "src/components".to_string()),
             ]
         );
+    }
+
+    fn matched_used_exports(path: &str) -> Vec<String> {
+        SvelteKitPlugin
+            .used_export_rules()
+            .into_iter()
+            .filter(|rule| {
+                super::super::CompiledPathRule::for_used_export_rule(&rule.path, "test")
+                    .is_some_and(|compiled| compiled.matches(path))
+            })
+            .flat_map(|rule| rule.exports)
+            .collect()
+    }
+
+    #[test]
+    fn server_route_option_rules_credit_endpoint_options_only() {
+        let expected = [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "HEAD",
+            "OPTIONS",
+            "QUERY",
+            "fallback",
+            "prerender",
+            "trailingSlash",
+            "entries",
+            "config",
+        ];
+        for path in [
+            "src/routes/api/items/+server.js",
+            "src/routes/api/items/[id]/+server.ts",
+        ] {
+            let exports = matched_used_exports(path);
+            for name in expected {
+                assert!(
+                    exports.iter().any(|e| e == name),
+                    "{path} must credit `{name}`: {exports:?}"
+                );
+            }
+            for disallowed in ["load", "csr", "ssr", "actions"] {
+                assert!(
+                    exports.iter().all(|e| e != disallowed),
+                    "{path} must not credit `{disallowed}`: {exports:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_layout_and_component_rules_credit_route_options() {
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            (
+                "src/routes/blog/[slug]/+page.ts",
+                &[
+                    "load",
+                    "prerender",
+                    "csr",
+                    "ssr",
+                    "trailingSlash",
+                    "entries",
+                    "config",
+                ],
+                &["actions"],
+            ),
+            (
+                "src/routes/blog/[slug]/+page.server.ts",
+                &[
+                    "load",
+                    "prerender",
+                    "csr",
+                    "ssr",
+                    "trailingSlash",
+                    "entries",
+                    "config",
+                    "actions",
+                ],
+                &[],
+            ),
+            (
+                "src/routes/+layout.ts",
+                &["load", "prerender", "csr", "ssr", "trailingSlash", "config"],
+                &["entries", "actions"],
+            ),
+            (
+                "src/routes/+layout.server.js",
+                &["load", "prerender", "csr", "ssr", "trailingSlash", "config"],
+                &["entries", "actions"],
+            ),
+            ("src/routes/+page.svelte", &["default", "snapshot"], &[]),
+            (
+                "src/routes/marketing/+page@named.svelte",
+                &["default", "snapshot"],
+                &[],
+            ),
+            ("src/routes/+layout.svelte", &["default", "snapshot"], &[]),
+            (
+                "src/routes/marketing/+layout@.svelte",
+                &["default", "snapshot"],
+                &[],
+            ),
+        ];
+
+        for (path, expected, disallowed) in cases {
+            let exports = matched_used_exports(path);
+            for name in *expected {
+                assert!(
+                    exports.iter().any(|e| e == name),
+                    "{path} must credit `{name}`: {exports:?}"
+                );
+            }
+            for name in *disallowed {
+                assert!(
+                    exports.iter().all(|e| e != name),
+                    "{path} must not credit `{name}`: {exports:?}"
+                );
+            }
+        }
+    }
+
+    #[expect(deprecated, reason = "runs the full in-crate analysis pipeline")]
+    fn analyze_sveltekit_fixture(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        for (rel_path, source) in files {
+            let full_path = root.join(rel_path);
+            std::fs::create_dir_all(full_path.parent().expect("parent dir"))
+                .expect("create parent dirs");
+            std::fs::write(&full_path, source).expect("write fixture file");
+        }
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Human,
+            2,
+            true,
+            true,
+            None,
+        );
+        let results = crate::analyze(&config).expect("analysis should succeed");
+        results
+            .unused_exports
+            .into_iter()
+            .map(|item| {
+                let rel = item
+                    .export
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap_or(&item.export.path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                (rel, item.export.export_name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn analysis_credits_sveltekit_route_options_and_reports_unrecognized_exports() {
+        let unused = analyze_sveltekit_fixture(&[
+            (
+                "package.json",
+                r#"{"name":"sveltekit-route-options","private":true,"dependencies":{"@sveltejs/kit":"^2.0.0","svelte":"^5.0.0"}}"#,
+            ),
+            (
+                "src/routes/api/feed/+server.js",
+                r#"export const prerender = true;
+                   export const trailingSlash = "never";
+                   export const config = { runtime: "nodejs22.x" };
+                   export function entries() { return [{ slug: "a" }]; }
+                   export function GET() { return new Response("ok"); }"#,
+            ),
+            (
+                "src/routes/api/strict/+server.ts",
+                r#"export const csr = false;
+                   export const actions = {};
+                   export const unusedServerHelper = 1;
+                   export function GET() { return new Response("ok"); }"#,
+            ),
+            (
+                "src/routes/blog/[slug]/+page.server.ts",
+                r#"export const config = { runtime: "edge" };
+                   export const entries = () => [{ slug: "hello" }];
+                   export const actions = { default: async () => ({ ok: true }) };
+                   export const load = () => ({ title: "hello" });
+                   export const unusedPageHelper = 2;"#,
+            ),
+            (
+                "src/routes/+layout.ts",
+                "export const config = { maxDuration: 30 };\nexport const load = () => ({});",
+            ),
+            (
+                "src/routes/+page.svelte",
+                r#"<script lang="ts">export const snapshot = { capture: () => "", restore: () => {} };</script><p>Home</p>"#,
+            ),
+            (
+                "src/routes/+layout.svelte",
+                r#"<script lang="ts">export const snapshot = { capture: () => "", restore: () => {} };</script><slot />"#,
+            ),
+        ]);
+
+        for (path, name) in [
+            ("src/routes/api/feed/+server.js", "prerender"),
+            ("src/routes/api/feed/+server.js", "trailingSlash"),
+            ("src/routes/api/feed/+server.js", "entries"),
+            ("src/routes/api/feed/+server.js", "config"),
+            ("src/routes/blog/[slug]/+page.server.ts", "config"),
+            ("src/routes/+layout.ts", "config"),
+            ("src/routes/+page.svelte", "snapshot"),
+            ("src/routes/+layout.svelte", "snapshot"),
+        ] {
+            assert!(
+                !unused.iter().any(|(p, e)| p == path && e == name),
+                "expected {path}#{name} to be credited, got unused: {unused:?}"
+            );
+        }
+
+        for (path, name) in [
+            ("src/routes/api/strict/+server.ts", "csr"),
+            ("src/routes/api/strict/+server.ts", "actions"),
+            ("src/routes/api/strict/+server.ts", "unusedServerHelper"),
+            ("src/routes/blog/[slug]/+page.server.ts", "unusedPageHelper"),
+        ] {
+            assert!(
+                unused.iter().any(|(p, e)| p == path && e == name),
+                "expected {path}#{name} to report as unused, got unused: {unused:?}"
+            );
+        }
     }
 }
