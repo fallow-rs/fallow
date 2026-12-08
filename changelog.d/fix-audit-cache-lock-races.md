@@ -1,4 +1,0 @@
-### Fixed
-
-- **`fallow audit` no longer falls back to a full base checkout when two audits start at the same time.** Two processes can find no lock file for a cache and both try to create it. Before, the process that lost the create gave up the cache lock and built a new, non-reusable base worktree. A lock file that a cache sweep removed between the check and the open had the same effect. Now the process opens the path again and takes the lock in the normal way.
-- **The audit cache sweep no longer removes a cache that an audit used after the sweep checked it.** The sweep reads the `.last-used` time of an entry, decides to remove the entry, and then takes its lock. An audit could use the entry between the decision and the lock. Now the sweep reads `.last-used` again under the lock and keeps the entry as `fresh` when the time changed. This applies to the age limit, the size cap and the removal of entries whose owner is gone.

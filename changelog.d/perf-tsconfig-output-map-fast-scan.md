@@ -1,3 +1,0 @@
-### Performance
-
-- **Package entry resolution avoids redundant `tsconfig` directory scans and parses.** `TsconfigOutputMap` now filters directory entries by `tsconfig*.json` / `tsconfig*.jsonc` file name before calling `is_file()`, skipping metadata syscalls for unrelated files in each workspace directory. Package entry discovery and public-package surface resolution now initialize `TsconfigOutputMap` lazily per package only when an entry carries an emitted JavaScript or declaration suffix, and share one map across all entries of a package instead of rebuilding it per export field. On large monorepos, this saves 30 to 70 ms of CPU time (mostly system time) with no output changes.

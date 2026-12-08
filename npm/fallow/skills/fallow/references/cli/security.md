@@ -92,7 +92,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 {
   "kind": "security",
   "schema_version": "8",
-  "version": "3.54.0",
+  "version": "3.55.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -121,7 +121,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 {
   "kind": "security",
   "schema_version": "8",
-  "version": "3.54.0",
+  "version": "3.55.0",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -236,7 +236,7 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
 {
   "kind": "security-survivors",
   "schema_version": "2",
-  "version": "3.54.0",
+  "version": "3.55.0",
   "elapsed_ms": 3,
   "summary": {
     "candidates": 4,

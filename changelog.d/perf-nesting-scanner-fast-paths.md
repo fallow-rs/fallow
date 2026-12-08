@@ -1,3 +1,0 @@
-### Performance
-
-- **The nesting scanner now skips strings, comments, templates, and JSX text with `memchr` and resumes the JSX pass at the first tag.** Script scanning classifies plain bytes with a lookup table and skips `extends` and type-argument checks when no type-argument list is open. Well-formed script strings scan without allocating a literal-guess trail, and the JSX view resumes from a snapshot at the first top-level JSX-capable `<` instead of rescanning from byte 0. On large TypeScript monorepos, this saves 50 to 110 ms of CPU time and lowers peak memory slightly with no output changes.

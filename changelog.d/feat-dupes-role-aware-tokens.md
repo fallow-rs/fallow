@@ -1,3 +1,0 @@
-### Performance
-
-- **Duplication identifier consistency refinement now scales linearly on large clone groups.** `detect/consistency.rs` groups full-length instances by canonical alpha-renaming signature and finds maximal consistent windows in a single linear pass. It also skips suffix groups already covered by a full-length emitted clone. Duplication tokens now record syntactic identifier roles and dedicated TypeScript primitive keyword variants. Existing `strict`, `mild`, `weak`, and `semantic` modes keep identical clone groups and `dup:` fingerprints. The token cache format changed, so the first run after the upgrade tokenizes files again (`DUPES_CACHE_VERSION` 35). (Refs [#5956](https://github.com/fallow-rs/fallow/issues/5956))
