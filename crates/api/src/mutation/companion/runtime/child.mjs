@@ -33,6 +33,12 @@ export const fileChildHitsPath = (overlayPath) => `${overlayPath}.children`;
 /** The private directory where each Node child of a test writes its hits. */
 export const childHitsPath = (overlayPath) => `${overlayPath}.hits`;
 
+/**
+ * The variable that gives a Bun child of a dry run the token of the test that
+ * started it (see `bun-subprocess-preload.mjs`).
+ */
+export const CHILD_TOKEN_ENV = "FALLOW_MUTATION_CHILD_TOKEN";
+
 /** Records incomplete instrumentation even when a test ignores its child's result. */
 export const recordOverlayError = (overlayPath, message) => {
   appendFileSync(overlayErrorsPath(overlayPath), `${message}\n`);

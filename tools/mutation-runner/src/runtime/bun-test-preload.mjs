@@ -1,43 +1,74 @@
-import { appendFileSync, readFileSync } from "node:fs";
-import { extname } from "node:path";
+import { appendFileSync } from "node:fs";
+import { basename } from "node:path";
 
-import { plugin } from "bun";
-import { afterEach, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeEach } from "bun:test";
 
+import { serveBunOverlay } from "./bun-overlay.mjs";
+import { CHILD_ENV, CHILD_TOKEN_ENV, readOverlay, takeChildEnv } from "./child.mjs";
+import { createChildHooks } from "./child-coverage.mjs";
 import { installChildHooks } from "./child-hooks.mjs";
-import { CHILD_ENV, escapeRegExp, readOverlay, realPath, takeChildEnv } from "./child.mjs";
 
 // The bun-test adapter starts one `bun test` process for each test file with
 // `--preload` of this file. It runs before the test file loads.
 const overlayPath = takeChildEnv(CHILD_ENV.overlay);
-const overlay = readOverlay(overlayPath);
 const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
-const loaded = new Set();
+const loaded = serveBunOverlay(readOverlay(overlayPath));
 
-const LOADERS = { ".tsx": "tsx", ".jsx": "jsx", ".js": "js", ".mjs": "js", ".cjs": "js" };
+const isBun = (command) =>
+  typeof command === "string" &&
+  (command === process.execPath || /^bun(?:\.exe)?$/iu.test(basename(command)));
 
-// The filter names each overlay file by its real path and by the path in the
-// map, so that no other file goes through the hook.
-const overlayPaths = [
-  ...new Set([...overlay].flatMap(([real, entry]) => [real, entry.path ?? real])),
-];
-if (overlayPaths.length > 0) {
-  const filter = new RegExp(`^(?:${overlayPaths.map(escapeRegExp).join("|")})$`, "u");
-  plugin({
-    name: "fallow-mutation-overlay",
-    setup(build) {
-      build.onLoad({ filter }, (args) => {
-        const entry = overlay.get(realPath(args.path));
-        loaded.add(entry.source);
-        return {
-          contents: readFileSync(entry.target, "utf8"),
-          loader: LOADERS[extname(args.path)] ?? "ts",
-        };
-      });
+/**
+ * Gives each Bun child of a dry run the token of the test that starts it.
+ *
+ * A `node:child_process` child gets the environment of `process.env`, so the
+ * token goes there. A `Bun.spawn` or `Bun.spawnSync` call without an `env`
+ * option gives the child the environment of the process start instead, and
+ * a later change of `process.env` does not reach it. The wrapper then passes
+ * that start environment with the token, so the child gets the token at its
+ * start, also when the test does not wait for it. The wrapper also tracks
+ * each Bun child, so a child that a signal ends before it writes its run
+ * marker still makes the record of the file incomplete.
+ */
+const childHooks = () => {
+  const startEnv = { ...process.env };
+  let token = null;
+  // `bun test` emits no `exit` event. An `afterAll` hook of a preload runs
+  // after the `afterAll` hooks of the test file.
+  const hooks = createChildHooks(
+    overlayPath,
+    loaded,
+    (next) => {
+      token = next;
+      process.env[CHILD_TOKEN_ENV] = next;
     },
-  });
-}
+    afterAll,
+  );
+  const withToken = (options) =>
+    options?.env === undefined
+      ? { ...options, env: { ...startEnv, [CHILD_TOKEN_ENV]: token } }
+      : options;
+  const wrap = (original, track) =>
+    function (command, options) {
+      const args = Array.isArray(command)
+        ? [command, withToken(options)]
+        : [withToken(command), options];
+      const result = original.apply(this, args);
+      const argv = Array.isArray(command) ? command : command?.cmd;
+      if (Array.isArray(argv) && isBun(argv[0])) track(result);
+      return result;
+    };
+  const { spawn, spawnSync } = Bun;
+  Bun.spawn = wrap(spawn, (child) => hooks.watchChild(child.exited, () => child.signalCode));
+  Bun.spawnSync = wrap(spawnSync, (result) =>
+    hooks.watchChild(Promise.resolve(), () => result.signalCode ?? null),
+  );
+  return hooks;
+};
+
+// A mutant run reads no hits, so it needs no token.
+const children = active === null && overlayPath !== null ? childHooks() : null;
 
 // A Bun hook gets no test context. The adapter joins the lines to the test
 // results by their order.
@@ -46,6 +77,7 @@ installChildHooks({
   active,
   beforeEach,
   afterEach,
+  children,
   report: (row) => {
     if (hitsFile === null) return;
     appendFileSync(hitsFile, `${JSON.stringify({ ...row, loaded: [...loaded] })}\n`);
