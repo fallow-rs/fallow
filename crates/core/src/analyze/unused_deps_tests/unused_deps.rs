@@ -796,6 +796,7 @@ fn platform_binary_package_matcher_cases() {
         "@esbuild/linux-x64",
         "@esbuild/linux-arm64",
         "@esbuild/freebsd-x64",
+        "@esbuild/netbsd-x64",
         "@esbuild/openbsd-arm64",
         "@esbuild/sunos-x64",
         "@esbuild/aix-ppc64",
@@ -804,21 +805,35 @@ fn platform_binary_package_matcher_cases() {
         "@esbuild/linux-riscv64",
         "@esbuild/linux-mips",
         "@esbuild/linux-mipsel",
+        "@esbuild/linux-mips64el",
         "@esbuild/linux-loong64",
         "@esbuild/win32-ia32",
         "@fallow-cli/darwin-arm64",
         "@scope/linux-x64-gnu",
+        "@scope/linux-x64-glibc",
         "@scope/linux-x64-musl",
         "@scope/win32-x64-msvc",
         "@scope/linux-arm-gnueabihf",
         "@scope/linux-arm-gnueabi",
+        "@scope/linux-arm-musleabihf",
         "@scope/android-arm-eabi",
         "@scope/linux-x64-gnux32",
         "@scope/darwin-universal",
         "@scope/wasm32-wasi",
+        "@scope/haiku-x64",
+        "@scope/cygwin-x64",
+        "@scope/linux-ppc",
+        "@scope/linux-s390",
         "@rollup/rollup-linux-arm64-gnu",
         "@rollup/rollup-linux-x64-gnu",
+        "@rollup/rollup-linux-arm-musleabihf",
+        "@rollup/rollup-openharmony-arm64",
         "@rollup/rollup-win32-x64-msvc",
+        "@parcel/watcher-linux-x64-glibc",
+        "@oxfmt/binding-openharmony-arm64",
+        "@oxlint/binding-linux-arm-musleabihf",
+        "@typescript/typescript-linux-mips64el",
+        "@typescript/typescript-netbsd-arm64",
         "@swc/core-linux-x64-gnu",
         "@tailwindcss/oxide-linux-x64-gnu",
         "@img/sharp-darwin-arm64",
@@ -826,6 +841,8 @@ fn platform_binary_package_matcher_cases() {
         "@img/sharp-linux-arm",
         "@img/sharp-linux-arm64",
         "@img/sharp-linux-x64",
+        "@img/sharp-linuxmusl-x64",
+        "@img/sharp-freebsd-wasm32",
         "@e2e-dev/desktop-darwin-arm64",
         "@e2e-dev/desktop-darwin-x64",
         "@e2e-dev/desktop-win32-x64",
@@ -866,4 +883,33 @@ fn platform_binary_package_matcher_cases() {
             "expected {non_matching} NOT to match as a platform binary package"
         );
     }
+}
+
+#[test]
+fn ignore_dependencies_entry_for_platform_optional_dep_is_redundant() {
+    let (graph, _) = build_graph_with_npm_imports(&[]);
+    let pkg = make_pkg(&[], &[], &["@rollup/rollup-linux-x64-gnu", "redis"]);
+    let config = FallowConfig {
+        ignore_dependencies: vec![
+            "@rollup/rollup-linux-x64-gnu".to_string(),
+            "redis".to_string(),
+        ],
+        ..Default::default()
+    }
+    .resolve(
+        PathBuf::from("/project"),
+        OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+
+    let (_, _, unused_optional) = find_unused_dependencies(&graph, &pkg, &config, None, &[]);
+    assert!(unused_optional.is_empty());
+    assert_eq!(
+        config.ignore_dependencies.redundant_entries(),
+        vec!["@rollup/rollup-linux-x64-gnu"],
+        "an ignoreDependencies entry for an automatically skipped platform optional dep must be reported as redundant"
+    );
 }

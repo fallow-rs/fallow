@@ -68,7 +68,19 @@ fn platform_tuple_suffix_len(basename: &str) -> Option<usize> {
 fn is_platform_os(segment: &str) -> bool {
     matches!(
         segment,
-        "darwin" | "linux" | "win32" | "freebsd" | "openbsd" | "sunos" | "aix" | "android"
+        "darwin"
+            | "linux"
+            | "linuxmusl"
+            | "win32"
+            | "freebsd"
+            | "netbsd"
+            | "openbsd"
+            | "sunos"
+            | "aix"
+            | "android"
+            | "openharmony"
+            | "haiku"
+            | "cygwin"
     )
 }
 
@@ -79,12 +91,16 @@ fn is_platform_arch(segment: &str) -> bool {
             | "arm64"
             | "arm"
             | "ia32"
+            | "ppc"
             | "ppc64"
+            | "s390"
             | "s390x"
             | "riscv64"
             | "mips"
             | "mipsel"
+            | "mips64el"
             | "loong64"
+            | "wasm32"
             | "universal"
     )
 }
@@ -92,6 +108,14 @@ fn is_platform_arch(segment: &str) -> bool {
 fn is_platform_abi(segment: &str) -> bool {
     matches!(
         segment,
-        "gnu" | "musl" | "msvc" | "gnueabihf" | "gnueabi" | "eabi" | "gnux32"
+        "gnu"
+            | "glibc"
+            | "musl"
+            | "msvc"
+            | "gnueabihf"
+            | "gnueabi"
+            | "musleabihf"
+            | "eabi"
+            | "gnux32"
     )
 }
