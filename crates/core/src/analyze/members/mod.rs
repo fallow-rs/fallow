@@ -40,7 +40,7 @@ mod typed_property;
 use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
 use lifecycle::{
     is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
-    is_runtime_protocol_method,
+    is_runtime_protocol_method, is_thenable_class_protocol_member,
 };
 
 use cloudflare_runtime::{
@@ -95,11 +95,10 @@ const NATIVE_ERROR_BASE_NAMES: &[&str] = &[
     "AggregateError",
 ];
 
-/// Runtime-used members on error subclasses: the `Error` instance protocol
-/// that runtimes read to print and to inspect an error, and `toString`, which
-/// string conversion calls. Kept narrow so unrelated members on error classes
-/// still report.
-const ERROR_SUBCLASS_RUNTIME_MEMBERS: &[&str] = &["name", "message", "stack", "cause", "toString"];
+/// Runtime-used members on error subclasses: the `Error` instance properties
+/// that runtimes read to print and inspect an error. Kept narrow so unrelated
+/// members on error classes still report.
+const ERROR_SUBCLASS_RUNTIME_MEMBERS: &[&str] = &["name", "message", "stack", "cause"];
 
 fn is_native_error_base_name(name: &str) -> bool {
     NATIVE_ERROR_BASE_NAMES.contains(&name)
@@ -186,6 +185,7 @@ struct MemberSkipContext<'a> {
     file_self_accesses: Option<&'a FxHashSet<String>>,
     ignore_decorators: &'a IgnoreDecoratorSet,
     error_subclass_keys: &'a FxHashSet<ExportKey>,
+    thenable_class_keys: &'a FxHashSet<ExportKey>,
     ol_interaction_subclass_keys: &'a FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: &'a FxHashMap<ExportKey, &'static [&'static str]>,
     allowlist: &'a ClassMemberAllowlist<'a>,
@@ -569,6 +569,28 @@ fn export_is_class_with_members_or_parent(module: &ResolvedModule, name: &str) -
 
 /// Build the set of exported class `ExportKey`s whose heritage chain reaches a
 /// native JavaScript `Error` constructor.
+/// Expand `keys` in place with every transitive subclass reachable through
+/// `parent_to_children`.
+fn propagate_to_descendants(
+    keys: &mut FxHashSet<ExportKey>,
+    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
+) {
+    if keys.is_empty() {
+        return;
+    }
+
+    let mut stack: Vec<ExportKey> = keys.iter().cloned().collect();
+    while let Some(parent_key) = stack.pop() {
+        if let Some(children) = parent_to_children.get(&parent_key) {
+            for child in children {
+                if keys.insert(child.clone()) {
+                    stack.push(child.clone());
+                }
+            }
+        }
+    }
+}
+
 fn build_error_subclass_export_keys(
     parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
     class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
@@ -583,22 +605,39 @@ fn build_error_subclass_export_keys(
         .map(|(key, _)| key.clone())
         .collect();
 
-    if error_keys.is_empty() {
-        return error_keys;
-    }
+    propagate_to_descendants(&mut error_keys, parent_to_children);
+    error_keys
+}
 
-    let mut stack: Vec<ExportKey> = error_keys.iter().cloned().collect();
-    while let Some(parent_key) = stack.pop() {
-        if let Some(children) = parent_to_children.get(&parent_key) {
-            for child in children {
-                if error_keys.insert(child.clone()) {
-                    stack.push(child.clone());
-                }
+/// Build the set of exported class `ExportKey`s that implement the
+/// `PromiseLike` thenable protocol: classes with an instance `then` member,
+/// classes whose heritage chain reaches `Promise`, and subclasses of either.
+fn build_thenable_class_export_keys(
+    graph: &ModuleGraph,
+    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
+    class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
+) -> FxHashSet<ExportKey> {
+    let mut thenable_keys: FxHashSet<ExportKey> = FxHashSet::default();
+
+    for module in graph.modules() {
+        for export in &module.exports {
+            let declares_instance_then = export.members.iter().any(|member| {
+                is_class_member_kind(member.kind) && !member.is_static && member.name == "then"
+            });
+            if declares_instance_then {
+                thenable_keys.insert(ExportKey::new(module.file_id, export.name.to_string()));
             }
         }
     }
 
-    error_keys
+    for (key, (super_class, _)) in class_heritage_by_export {
+        if super_class.as_deref() == Some("Promise") {
+            thenable_keys.insert(key.clone());
+        }
+    }
+
+    propagate_to_descendants(&mut thenable_keys, parent_to_children);
+    thenable_keys
 }
 
 /// Cross-file member-usage detection results, split by member kind. Store
@@ -827,6 +866,7 @@ struct PreparedMemberScan<'a> {
     /// a consumer in the project. `None` means `public_class_exports`.
     public_enums: Option<FxHashSet<ExportKey>>,
     error_subclass_keys: FxHashSet<ExportKey>,
+    thenable_class_keys: FxHashSet<ExportKey>,
     ol_interaction_subclass_keys: FxHashSet<ExportKey>,
     cloudflare_runtime_handlers: FxHashMap<ExportKey, &'static [&'static str]>,
     ancestor_heritage: FxHashMap<ExportKey, AncestorHeritage>,
@@ -1015,6 +1055,7 @@ impl MemberReportContext<'_, '_> {
                     file_self_accesses,
                     ignore_decorators: self.ignore_decorators,
                     error_subclass_keys: &self.prepared.error_subclass_keys,
+                    thenable_class_keys: &self.prepared.thenable_class_keys,
                     ol_interaction_subclass_keys: &self.prepared.ol_interaction_subclass_keys,
                     cloudflare_runtime_handlers: &self.prepared.cloudflare_runtime_handlers,
                     allowlist: self.allowlist,
@@ -1153,6 +1194,13 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         &heritage_context.class_heritage_by_export,
     );
 
+    let mut thenable_class_keys = build_thenable_class_export_keys(
+        input.graph,
+        &parent_to_children,
+        &heritage_context.class_heritage_by_export,
+    );
+    class_aliases.unify_keys(&mut thenable_class_keys);
+
     let ol_interaction_subclass_keys =
         build_ol_interaction_subclass_keys(input.resolved_modules, &parent_to_children);
 
@@ -1183,6 +1231,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         public_class_exports,
         public_enums,
         error_subclass_keys,
+        thenable_class_keys,
         ol_interaction_subclass_keys,
         cloudflare_runtime_handlers,
         ancestor_heritage,
@@ -1223,21 +1272,7 @@ fn build_ol_interaction_subclass_keys(
         }
     }
 
-    if ol_keys.is_empty() {
-        return ol_keys;
-    }
-
-    let mut stack: Vec<ExportKey> = ol_keys.iter().cloned().collect();
-    while let Some(parent_key) = stack.pop() {
-        if let Some(children) = parent_to_children.get(&parent_key) {
-            for child in children {
-                if ol_keys.insert(child.clone()) {
-                    stack.push(child.clone());
-                }
-            }
-        }
-    }
-
+    propagate_to_descendants(&mut ol_keys, parent_to_children);
     ol_keys
 }
 
@@ -1711,6 +1746,7 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
             || (member.is_static && is_react_class_static_property(&member.name)))
             && !semantic_framework_candidate)
             || is_runtime_protocol_method(&member.name)
+            || is_thenable_class_protocol_member(member, ctx.export_key, ctx.thenable_class_keys)
             || member.pairs_with_symbol_dispose
             || is_native_custom_element_lifecycle_method(&member.name, ctx.super_class)
             || is_error_subclass_runtime_member(

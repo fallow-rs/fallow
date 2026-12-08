@@ -1,3 +1,9 @@
+use rustc_hash::FxHashSet;
+
+use crate::extract::{MemberInfo, MemberKind};
+
+use super::ExportKey;
+
 /// Angular lifecycle hooks and framework-invoked methods.
 ///
 /// These should never be flagged as unused class members because they are
@@ -63,12 +69,38 @@ pub(super) fn is_react_class_static_property(name: &str) -> bool {
     )
 }
 
-/// Methods that the JavaScript runtime calls by protocol on any object.
+/// Members that the JavaScript runtime calls by protocol on any object.
 ///
-/// `JSON.stringify` calls `toJSON`, so the member is used even when no code
-/// reads it by name.
+/// `JSON.stringify` calls `toJSON`, string conversion calls `toString`,
+/// primitive coercion calls `valueOf`, and locale formatting calls
+/// `toLocaleString`. Both class methods and function-valued class properties
+/// satisfy these protocols.
 pub(super) fn is_runtime_protocol_method(name: &str) -> bool {
-    name == "toJSON"
+    matches!(name, "toJSON" | "toString" | "valueOf" | "toLocaleString")
+}
+
+/// Instance members of the ECMAScript `PromiseLike` thenable protocol.
+///
+/// Callers must gate this on classes that define an instance `then` member or
+/// extend `Promise`, so ordinary classes with an unused `catch` or `finally`
+/// member still report.
+fn is_thenable_protocol_method(name: &str) -> bool {
+    matches!(name, "then" | "catch" | "finally")
+}
+
+/// A thenable protocol member is runtime-used when its declaring class defines
+/// an instance `then` member or inherits from a thenable or `Promise`.
+pub(super) fn is_thenable_class_protocol_member(
+    member: &MemberInfo,
+    export_key: &ExportKey,
+    thenable_class_keys: &FxHashSet<ExportKey>,
+) -> bool {
+    matches!(
+        member.kind,
+        MemberKind::ClassMethod | MemberKind::ClassProperty
+    ) && !member.is_static
+        && is_thenable_protocol_method(&member.name)
+        && thenable_class_keys.contains(export_key)
 }
 
 #[cfg(test)]
@@ -78,9 +110,23 @@ mod tests {
     #[test]
     fn runtime_protocol_methods() {
         assert!(is_runtime_protocol_method("toJSON"));
+        assert!(is_runtime_protocol_method("toString"));
+        assert!(is_runtime_protocol_method("valueOf"));
+        assert!(is_runtime_protocol_method("toLocaleString"));
         assert!(!is_runtime_protocol_method("toJson"));
         assert!(!is_runtime_protocol_method("dispose"));
-        assert!(!is_runtime_protocol_method("toString"));
+        assert!(!is_runtime_protocol_method("then"));
+        assert!(!is_runtime_protocol_method("catch"));
+    }
+
+    #[test]
+    fn thenable_protocol_methods() {
+        assert!(is_thenable_protocol_method("then"));
+        assert!(is_thenable_protocol_method("catch"));
+        assert!(is_thenable_protocol_method("finally"));
+        assert!(!is_thenable_protocol_method("resolve"));
+        assert!(!is_thenable_protocol_method("reject"));
+        assert!(!is_thenable_protocol_method("toString"));
     }
 
     #[test]

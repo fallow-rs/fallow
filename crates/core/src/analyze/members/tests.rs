@@ -3327,3 +3327,254 @@ fn unmatched_implements_pattern_warning_has_no_extends_hint() {
          class member. A scoped rule matches the members of a class that implements 'Runner'"
     );
 }
+
+#[test]
+fn runtime_protocol_members_credited_on_methods_and_properties() {
+    let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/value.ts", false)]);
+    graph.set_reachable(1);
+    set_exports(
+        &mut graph,
+        1,
+        &[
+            make_export_with_members(
+                "AstNode",
+                vec![
+                    make_member("toJSON", MemberKind::ClassMethod),
+                    make_member("toString", MemberKind::ClassMethod),
+                    make_member("valueOf", MemberKind::ClassMethod),
+                    make_member("toLocaleString", MemberKind::ClassMethod),
+                    make_member("unusedHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+            make_export_with_members(
+                "ArrowProtocolFields",
+                vec![
+                    make_member("toJSON", MemberKind::ClassProperty),
+                    make_member("toString", MemberKind::ClassProperty),
+                    make_member("valueOf", MemberKind::ClassProperty),
+                    make_member("toLocaleString", MemberKind::ClassProperty),
+                    make_member("unusedField", MemberKind::ClassProperty),
+                ],
+                Some(0),
+            ),
+        ],
+    );
+
+    let (_, class_members) = find_unused_members(
+        &graph,
+        &[],
+        &[],
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+        &[],
+        &[],
+    );
+
+    let reported: Vec<(&str, &str)> = class_members
+        .iter()
+        .map(|m| (m.parent_name.as_str(), m.member_name.as_str()))
+        .collect();
+    assert_eq!(
+        reported,
+        vec![
+            ("AstNode", "unusedHelper"),
+            ("ArrowProtocolFields", "unusedField"),
+        ]
+    );
+}
+
+#[test]
+fn thenable_protocol_methods_credited_on_class_with_then_method() {
+    let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/query.ts", false)]);
+    graph.set_reachable(1);
+    let mut static_catch = make_member("catch", MemberKind::ClassMethod);
+    static_catch.is_static = true;
+    set_exports(
+        &mut graph,
+        1,
+        &[
+            make_export_with_members(
+                "QueryBuilder",
+                vec![
+                    make_member("then", MemberKind::ClassMethod),
+                    make_member("catch", MemberKind::ClassMethod),
+                    make_member("finally", MemberKind::ClassMethod),
+                    static_catch,
+                    make_member("unusedHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+            make_export_with_members(
+                "ArrowThenable",
+                vec![
+                    make_member("then", MemberKind::ClassProperty),
+                    make_member("catch", MemberKind::ClassProperty),
+                    make_member("finally", MemberKind::ClassMethod),
+                    make_member("unusedArrowHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+        ],
+    );
+
+    let (_, class_members) = find_unused_members(
+        &graph,
+        &[],
+        &[],
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+        &[],
+        &[],
+    );
+
+    let reported: Vec<(&str, &str)> = class_members
+        .iter()
+        .map(|m| (m.parent_name.as_str(), m.member_name.as_str()))
+        .collect();
+    assert_eq!(
+        reported,
+        vec![
+            ("QueryBuilder", "catch"),
+            ("QueryBuilder", "unusedHelper"),
+            ("ArrowThenable", "unusedArrowHelper"),
+        ]
+    );
+}
+
+#[test]
+fn thenable_protocol_methods_credited_on_promise_subclass_and_transitive_subclass() {
+    let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/promises.ts", false)]);
+    graph.set_reachable(1);
+    set_exports(
+        &mut graph,
+        1,
+        &[
+            make_export_with_members(
+                "CustomPromise",
+                vec![
+                    make_member("catch", MemberKind::ClassMethod),
+                    make_member("finally", MemberKind::ClassMethod),
+                    make_member("unusedPromiseHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+            make_export_with_members(
+                "BaseQuery",
+                vec![make_member("then", MemberKind::ClassMethod)],
+                Some(0),
+            ),
+            make_export_with_members(
+                "SelectQuery",
+                vec![
+                    make_member("catch", MemberKind::ClassMethod),
+                    make_member("finally", MemberKind::ClassMethod),
+                    make_member("unusedQueryHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+        ],
+    );
+
+    let resolved_modules = vec![ResolvedModule {
+        file_id: FileId(1),
+        path: PathBuf::from("/src/promises.ts"),
+        exports: vec![
+            make_export_info("CustomPromise", Some("Promise")),
+            make_export_info("BaseQuery", None),
+            make_export_info("SelectQuery", Some("BaseQuery")),
+        ]
+        .into(),
+        ..Default::default()
+    }];
+
+    let mut promises_module =
+        make_module_with_class_heritage(1, "CustomPromise", Some("Promise"), &[]);
+    promises_module.class_heritage.push(ClassHeritageInfo {
+        export_name: "SelectQuery".to_string(),
+        super_class: Some("BaseQuery".to_string()),
+        implements: Vec::new(),
+        type_parameters: Vec::new(),
+        instance_bindings: Vec::new(),
+        super_class_type_args: Vec::new(),
+        generic_instance_bindings: Vec::new(),
+        binding_super_class: None,
+        extends_root: None,
+        local_base_extends: Vec::new(),
+        local_base_implements: Vec::new(),
+    });
+    let modules = vec![promises_module];
+
+    let (_, class_members) = find_unused_members(
+        &graph,
+        &resolved_modules,
+        &modules,
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+        &[],
+        &[],
+    );
+
+    let reported: Vec<(&str, &str)> = class_members
+        .iter()
+        .map(|m| (m.parent_name.as_str(), m.member_name.as_str()))
+        .collect();
+    assert_eq!(
+        reported,
+        vec![
+            ("CustomPromise", "unusedPromiseHelper"),
+            ("SelectQuery", "unusedQueryHelper"),
+        ]
+    );
+}
+
+#[test]
+fn non_thenable_class_catch_and_finally_still_flagged() {
+    let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/ordinary.ts", false)]);
+    graph.set_reachable(1);
+    let mut static_then = make_member("then", MemberKind::ClassMethod);
+    static_then.is_static = true;
+    set_exports(
+        &mut graph,
+        1,
+        &[
+            make_export_with_members(
+                "OrdinaryClass",
+                vec![
+                    make_member("catch", MemberKind::ClassMethod),
+                    make_member("finally", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+            make_export_with_members(
+                "StaticThenOnly",
+                vec![static_then, make_member("catch", MemberKind::ClassMethod)],
+                Some(0),
+            ),
+        ],
+    );
+
+    let (_, class_members) = find_unused_members(
+        &graph,
+        &[],
+        &[],
+        &SuppressionContext::empty(),
+        &FxHashMap::default(),
+        &[],
+        &[],
+    );
+
+    let reported: Vec<(&str, &str)> = class_members
+        .iter()
+        .map(|m| (m.parent_name.as_str(), m.member_name.as_str()))
+        .collect();
+    assert_eq!(
+        reported,
+        vec![
+            ("OrdinaryClass", "catch"),
+            ("OrdinaryClass", "finally"),
+            ("StaticThenOnly", "then"),
+            ("StaticThenOnly", "catch"),
+        ]
+    );
+}
