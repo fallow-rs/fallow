@@ -11,7 +11,8 @@ use fallow_output::{
 use rustc_hash::FxHashMap;
 
 use super::cloud_client::{
-    CloudRuntimeContext, CloudRuntimeFunction, CloudRuntimeRiskBand, CloudTrackingState,
+    CloudNeverCalledSource, CloudRuntimeContext, CloudRuntimeFunction, CloudRuntimeRiskBand,
+    CloudTrackingState,
 };
 use super::risk_band::risk_band;
 
@@ -178,13 +179,7 @@ pub(super) fn cloud_context(
 /// three-state: `true` when a test called the function, `false` when a test
 /// tracked it with zero calls, `null` when there is no test evidence. No
 /// evidence is `unknown`, never `not_covered`.
-pub(super) fn test_coverage(
-    function: &CloudRuntimeFunction,
-    local_test_covered: bool,
-) -> &'static str {
-    if local_test_covered {
-        return "covered";
-    }
+pub(super) fn test_coverage(function: &CloudRuntimeFunction) -> &'static str {
     match function
         .extra
         .get("covered_by_test")
@@ -197,48 +192,69 @@ pub(super) fn test_coverage(
 }
 
 /// The deployments that observed a cloud function. `deployments_observed`
-/// on the row counts the deployments of the coverage window (the current
-/// one); `previous_deployment_history.deployments_observed` counts the
-/// earlier deployments. The window can hold an earlier deployment too, so
-/// the sum counts the current deployment once and never goes below the
-/// window count.
+/// on the row counts the deployments of the coverage window, and
+/// `previous_deployment_history.deployments_observed` counts the deployments
+/// before the current one. A window of at most one deployment is the current
+/// deployment, so the sum is exact. A wider window can overlap the history,
+/// and the counts alone cannot give the union: the larger count is then a
+/// lower bound.
 pub(super) fn deployments_observed(function: &CloudRuntimeFunction) -> u32 {
-    let earlier = function
-        .extra
-        .get("previous_deployment_history")
-        .and_then(|history| history.get("deployments_observed"))
-        .and_then(serde_json::Value::as_u64)
-        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    let earlier = history_count(function, "deployments_observed");
     let window = function.deployments_observed;
     earlier.map_or(window, |earlier| {
-        earlier.saturating_add(window.min(1)).max(window)
+        if window <= 1 {
+            earlier.saturating_add(window)
+        } else {
+            earlier.max(window)
+        }
     })
 }
 
-/// Whether a cloud function ran in an earlier deployment of the period: the
-/// cloud `period_tracking_state` is `called`, or
-/// `previous_deployment_history.deployments_called` is above zero. An older
-/// cloud sends neither field.
-pub(super) fn called_earlier_in_period(function: &CloudRuntimeFunction) -> bool {
-    function.period_tracking_state == Some(CloudTrackingState::Called)
-        || function
-            .extra
-            .get("previous_deployment_history")
-            .and_then(|history| history.get("deployments_called"))
-            .and_then(serde_json::Value::as_u64)
-            .is_some_and(|called| called > 0)
+fn history_count(function: &CloudRuntimeFunction, field: &str) -> Option<u32> {
+    function
+        .extra
+        .get("previous_deployment_history")
+        .and_then(|history| history.get(field))
+        .and_then(serde_json::Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+/// The evidence that a never-called cloud function ran in an earlier
+/// deployment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EarlierCall {
+    /// `period_tracking_state` is `called`: a deployment inside the
+    /// requested period ran the function.
+    InPeriod,
+    /// No period state, and the deployment history has a call. The history
+    /// is not bounded by the period, so the date of the call is not known.
+    InHistory,
+    None,
+}
+
+/// The cloud `period_tracking_state` is bounded by the period and wins when
+/// the cloud sends it. Only an older cloud without it falls back to
+/// `previous_deployment_history.deployments_called`.
+fn earlier_call(function: &CloudRuntimeFunction) -> EarlierCall {
+    let called = match function.period_tracking_state {
+        Some(state) => (state == CloudTrackingState::Called).then_some(EarlierCall::InPeriod),
+        None => history_count(function, "deployments_called")
+            .is_some_and(|count| count > 0)
+            .then_some(EarlierCall::InHistory),
+    };
+    called.unwrap_or(EarlierCall::None)
 }
 
 /// The verdict and confidence of a function that the runtime observed and
 /// never called. `review` is true when the local graph keeps the function:
 /// a static use, or a test-only reference that breaks a test on delete. A
-/// call in an earlier deployment of the period (code that the newest
-/// deployment has not run yet) is weak cold evidence: never `high`.
+/// call in an earlier deployment (code that the newest deployment has not
+/// run yet) is weak cold evidence: never `high` and never `safe_to_delete`.
 pub(super) fn runtime_observed_decision(
     function: &CloudRuntimeFunction,
     review: bool,
 ) -> (RuntimeCoverageVerdict, RuntimeCoverageConfidence) {
-    let called_earlier = called_earlier_in_period(function);
+    let called_earlier = earlier_call(function) != EarlierCall::None;
     let verdict = if review || called_earlier {
         RuntimeCoverageVerdict::ReviewRequired
     } else {
@@ -252,23 +268,31 @@ pub(super) fn runtime_observed_decision(
     (verdict, confidence)
 }
 
-/// The `review-runtime` action of a function that ran in an earlier
-/// deployment of the period names that reason, because the low confidence
-/// has no other field that explains it.
+/// The `review-runtime` action of a runtime-observed cold function that ran
+/// in an earlier deployment names that reason, because the low confidence
+/// has no other field that explains it. An inventory backfill row has no
+/// observed zero on the current deployment, so it gets no reason.
 pub(super) fn with_period_reason(
     function: &CloudRuntimeFunction,
     mut actions: Vec<RuntimeCoverageAction>,
 ) -> Vec<RuntimeCoverageAction> {
-    if called_earlier_in_period(function) {
-        for action in actions
-            .iter_mut()
-            .filter(|action| action.kind == "review-runtime")
-        {
-            action.description = format!(
-                "Called in earlier deployments in this period; not hit on the current deployment only. {}",
-                action.description
-            );
+    if function.never_called_source != CloudNeverCalledSource::RuntimeObserved {
+        return actions;
+    }
+    let reason = match earlier_call(function) {
+        EarlierCall::InPeriod => {
+            "Called in an earlier deployment in this period; not hit on the current deployment."
         }
+        EarlierCall::InHistory => {
+            "Called in an earlier deployment; not hit on the current deployment."
+        }
+        EarlierCall::None => return actions,
+    };
+    for action in actions
+        .iter_mut()
+        .filter(|action| action.kind == "review-runtime")
+    {
+        action.description = format!("{reason} {}", action.description);
     }
     actions
 }

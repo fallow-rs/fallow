@@ -356,9 +356,10 @@ pub struct RuntimeCoverageEvidence {
     /// `used` when the function is reachable in the module graph, `unused`
     /// otherwise.
     pub static_status: String,
-    /// `covered` when a test hits this function, `not_covered` when test
-    /// evidence shows that no test hits it, `unknown` when there is no test
-    /// evidence (for example a Fallow Cloud report without test coverage).
+    /// Local analysis: `covered` when the local test signal hits this
+    /// function, `not_covered` otherwise. Fallow Cloud: `covered` when a test
+    /// called it, `not_covered` when a test tracked it with zero calls,
+    /// `unknown` when the cloud has no test evidence for it.
     pub test_coverage: String,
     /// `true` when the function is unreachable in the production module graph
     /// but still referenced from a file that production mode excludes (test,

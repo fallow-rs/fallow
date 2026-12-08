@@ -49,7 +49,7 @@ fallow coverage upload-source-maps --dry-run            # print maps and fileNam
 | `--repo <OWNER/REPO>` | string | `$FALLOW_REPO`, then parsed git origin | Repository whose latest cloud runtime facts should be pulled. Slashes are percent-encoded as one route segment. |
 | `--coverage-period <DAYS>` | integer | 30 | Cloud observation window, 1 through 90 days. |
 | `--project-id <ID>` | string | none | Optional project discriminator for monorepos. |
-| `--environment <NAME>` | string | none | Optional environment filter. |
+| `--environment <NAME>` | string | none | Not supported: the command exits 2. Fallow Cloud stores no environment label, and its read covers every origin except test and ci. |
 | `--commit-sha <SHA>` | string | none | Optional advanced filter for a specific observed commit. |
 | `--top <N>` | integer | unset | Show only the top N runtime findings, hot paths, blast-radius entries, and importance entries. Truncation happens before rendering, so it propagates to JSON, human, and cloud-merge output equally. |
 | `--blast-radius` | bool | false | Show the first-class blast-radius section in human output. JSON always includes `runtime_coverage.blast_radius` whenever runtime coverage analysis runs. |

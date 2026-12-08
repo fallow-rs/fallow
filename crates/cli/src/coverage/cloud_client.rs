@@ -189,7 +189,7 @@ pub struct CloudEvidenceWindow {
 /// Fallow Cloud stores no environment label on runtime coverage, so it
 /// refuses an environment filter. Local runtime coverage is one capture from
 /// one environment. The flag has nothing to narrow on either source.
-pub(super) const ENVIRONMENT_UNSUPPORTED: &str = "--environment is not supported: Fallow Cloud stores no environment label on runtime coverage, and the runtime-context read already covers every origin except test and ci. Remove --environment.";
+pub(super) const ENVIRONMENT_UNSUPPORTED: &str = "--environment is not supported: Fallow Cloud stores no environment label on runtime coverage, and the runtime-context read already covers every origin except test and ci. A local --runtime-coverage capture comes from one environment. Remove --environment.";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CloudRuntimeSummary {

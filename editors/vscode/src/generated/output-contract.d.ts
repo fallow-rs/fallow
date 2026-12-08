@@ -11528,9 +11528,10 @@ export interface RuntimeCoverageEvidence {
  */
 static_status: string
 /**
- * `covered` when a test hits this function, `not_covered` when test
- * evidence shows that no test hits it, `unknown` when there is no test
- * evidence (for example a Fallow Cloud report without test coverage).
+ * Local analysis: `covered` when the local test signal hits this
+ * function, `not_covered` otherwise. Fallow Cloud: `covered` when a test
+ * called it, `not_covered` when a test tracked it with zero calls,
+ * `unknown` when the cloud has no test evidence for it.
  */
 test_coverage: string
 /**

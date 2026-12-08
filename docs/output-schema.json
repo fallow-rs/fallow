@@ -2737,7 +2737,7 @@
         },
         "test_coverage": {
           "type": "string",
-          "description": "`covered` when a test hits this function, `not_covered` when test\nevidence shows that no test hits it, `unknown` when there is no test\nevidence (for example a Fallow Cloud report without test coverage)."
+          "description": "Local analysis: `covered` when the local test signal hits this\nfunction, `not_covered` otherwise. Fallow Cloud: `covered` when a test\ncalled it, `not_covered` when a test tracked it with zero calls,\n`unknown` when the cloud has no test evidence for it."
         },
         "test_only_reference": {
           "type": [
@@ -10349,7 +10349,7 @@
           ]
         },
         {
-          "description": "`fallow coverage analyze --format json`. Required current\n`schema_version: \"2\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+          "description": "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
           "allOf": [
             {
               "$ref": "#/definitions/CoverageAnalyzeOutput"

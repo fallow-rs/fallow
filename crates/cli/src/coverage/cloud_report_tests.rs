@@ -190,7 +190,7 @@ fn cloud_cold_finding_called_earlier_in_the_period_is_low_confidence() {
             .as_str()
             .unwrap_or_default();
         assert!(
-            reason.contains("earlier deployments"),
+            reason.contains("earlier deployment"),
             "the action names the reason: {reason}"
         );
     }
@@ -212,4 +212,87 @@ fn cloud_cold_finding_without_an_earlier_call_keeps_high_confidence() {
         assert_eq!(finding["verdict"], "review_required", "{extra}");
         assert_eq!(finding["confidence"], "high", "{extra}");
     }
+}
+
+/// The finding of the never-called function, with the local static answer
+/// `static_used`. Both functions match, so the join is complete.
+fn finding_with_static_use(extra: &Value, static_used: bool) -> Value {
+    let mut index = StaticIndex::default();
+    let mut info = static_info("src/a.ts", "oldFlow", 10, 20);
+    info.static_used = static_used;
+    index_static_function(&mut index, "src/a.ts", info);
+    index_static_function(
+        &mut index,
+        "src/api.ts",
+        static_info("src/api.ts", "handler", 10, 22),
+    );
+    let report = merge_cloud_snapshot(&snapshot(extra, &Value::Null), &index, 100).report;
+    serde_json::to_value(report).expect("report serializes")["findings"][0].clone()
+}
+
+/// A call in an earlier deployment keeps an unused function out of
+/// `safe_to_delete`, also when only the history shows the call.
+#[test]
+fn cloud_history_call_keeps_an_unused_function_in_review() {
+    let extra = json!({ "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 3 } });
+    let finding = finding_with_static_use(&extra, false);
+
+    assert_eq!(finding["verdict"], "review_required");
+    assert_eq!(finding["confidence"], "low");
+}
+
+/// `period_tracking_state` is bounded by the period. A history call from
+/// before the period does not override a period state of `never_called`.
+#[test]
+fn cloud_period_state_wins_over_an_older_history_call() {
+    let extra = json!({
+        "period_tracking_state": "never_called",
+        "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 1 }
+    });
+    let finding = finding_with_static_use(&extra, false);
+
+    assert_eq!(finding["verdict"], "safe_to_delete");
+    assert_eq!(finding["confidence"], "high");
+}
+
+/// Without a period state, a history call has no known date: the action
+/// does not claim that the call was in this period.
+#[test]
+fn cloud_history_only_reason_does_not_claim_the_period() {
+    let extra = json!({ "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 3 } });
+    let finding = finding_with_static_use(&extra, true);
+    let reason = finding["actions"][0]["description"]
+        .as_str()
+        .unwrap_or_default();
+
+    assert!(reason.contains("earlier deployment"), "{reason}");
+    assert!(!reason.contains("this period"), "{reason}");
+}
+
+/// An inventory backfill row has no observed zero on the current
+/// deployment, so its action does not claim one.
+#[test]
+fn cloud_backfill_row_gets_no_current_deployment_reason() {
+    let extra =
+        json!({ "never_called_source": "inventory_backfill", "period_tracking_state": "called" });
+    let finding = finding_with_static_use(&extra, true);
+    let reason = finding["actions"][0]["description"]
+        .as_str()
+        .unwrap_or_default();
+
+    assert!(!reason.contains("current deployment"), "{reason}");
+}
+
+/// The history counts the deployments before the current one. A coverage
+/// window with more than one deployment can overlap it, so the count is a
+/// lower bound and never the sum.
+#[test]
+fn cloud_finding_with_a_multi_deployment_window_does_not_sum() {
+    let extra = json!({
+        "deployments_observed": 3,
+        "previous_deployment_history": { "deployments_observed": 18, "deployments_called": 0 }
+    });
+    let finding = finding_with_static_use(&extra, true);
+
+    assert_eq!(finding["evidence"]["deployments_observed"], 18);
 }

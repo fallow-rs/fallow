@@ -386,7 +386,6 @@ pub(super) struct StaticFunctionInfo {
     /// `Some(false)` when both graphs were built and no such reference exists,
     /// `None` when the run was not filtered and there is no second answer.
     pub(super) test_only_reference: Option<bool>,
-    pub(super) test_covered: bool,
     pub(super) cyclomatic: u32,
     /// Static cost inputs for the hot-path optimization target. `None` when
     /// the source inventory carried no complexity for the function.
@@ -620,7 +619,6 @@ fn instrumenter_function_info(
         end_line: entry.end_line,
         static_used,
         test_only_reference,
-        test_covered: false,
         cyclomatic: metrics.map_or(0, |metrics| u32::from(metrics.cyclomatic)),
         cost: metrics.map(|metrics| StaticCost {
             cognitive: metrics.cognitive,
@@ -717,7 +715,6 @@ fn static_function_info(
         test_only_reference: reachability.full_tree.map(|full| {
             !static_used && full.function_is_used(path, function.identity_name(), function.line)
         }),
-        test_covered: false,
         cyclomatic: u32::from(function.cyclomatic),
         cost: Some(StaticCost {
             cognitive: function.cognitive,
@@ -982,7 +979,7 @@ pub(super) fn cloud_finding(
         confidence,
         evidence: RuntimeCoverageEvidence {
             static_status: if local.static_used { "used" } else { "unused" }.to_owned(),
-            test_coverage: cloud_rows::test_coverage(function, local.test_covered).to_owned(),
+            test_coverage: cloud_rows::test_coverage(function).to_owned(),
             test_only_reference: local.test_only_reference,
             v8_tracking: cloud_v8_tracking(function.tracking_state).to_owned(),
             untracked_reason: function.untracked_reason.clone(),
@@ -1869,7 +1866,6 @@ pub(super) mod tests {
             end_line: 20,
             static_used: false,
             test_only_reference: None,
-            test_covered: false,
             cyclomatic: 4,
             cost: None,
             caller_count: 0,
@@ -2921,7 +2917,6 @@ export const createStore = (rows: string[]) => {
             end_line,
             static_used: false,
             test_only_reference: None,
-            test_covered: false,
             cyclomatic: 1,
             cost: None,
             caller_count: 0,
