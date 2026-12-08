@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { childHitsPath } from "./child.mjs";
+import { childHitsPath, fileChildHitsPath } from "./child.mjs";
 
 /**
  * The coverage of the Node processes that a test file starts.
@@ -205,6 +205,41 @@ export const createChildCoverage = (overlayPath) => {
       children.stop();
       const taken = takeReports(dir, tokens);
       return { ...taken, lost: taken.lost || children.lost() };
+    },
+  };
+};
+
+/**
+ * Gives the child coverage of a dry run to the test hooks of one test file
+ * process. `share(token)` gives the token to the children that start next:
+ * the token of the running test, or the file token outside each test. At exit, after the `after` hooks, the process
+ * writes the reports of the file token and the late reports of its test
+ * tokens to one file, and the adapter reads it. The paths that a child loads
+ * join `loaded`.
+ */
+export const createChildHooks = (overlayPath, loaded, share) => {
+  const coverage = createChildCoverage(overlayPath);
+  const shareToken = () => share(coverage.childToken());
+  shareToken();
+  process.on("exit", () => {
+    const children = coverage.finishFile();
+    if (children.hits.length === 0 && children.loaded.length === 0 && !children.lost) return;
+    try {
+      writeFileSync(fileChildHitsPath(overlayPath), JSON.stringify(children));
+    } catch {
+      // The exit code of the test file stays as it is.
+    }
+  });
+  return {
+    startTest: () => {
+      coverage.startTest();
+      shareToken();
+    },
+    finishTest: () => {
+      const children = coverage.finishTest();
+      shareToken();
+      for (const source of children.loaded) loaded.add(source);
+      return children.hits;
     },
   };
 };
