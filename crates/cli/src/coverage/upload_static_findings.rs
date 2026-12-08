@@ -134,14 +134,7 @@ fn run_inner(
     )?;
 
     let run = resolve().map_err(UploadError::Validation)?;
-    let dead_code = upload_common::dead_code(&run)?;
-    let config = dead_code.config().clone();
-    let results = dead_code
-        .open_session()
-        .analyze_dead_code_with_artifacts(false, false)
-        .map(|analysis| analysis.results)
-        .map_err(|err| UploadError::Validation(format!("analysis failed: {err}")))?;
-    let findings = collect_findings(&config, &results);
+    let findings = analyze_findings(&run)?;
 
     if findings.len() > STATIC_FINDINGS_MAX {
         return Err(UploadError::PayloadTooLarge(format!(
@@ -176,6 +169,21 @@ fn run_inner(
         &api_key,
         &payload,
     )
+}
+
+/// Run the dead-code analysis of the resolved run and map its results to the
+/// findings of the upload.
+fn analyze_findings(
+    run: &fallow_engine::resolved_run::ResolvedRun,
+) -> Result<Vec<StaticFinding>, UploadError> {
+    let dead_code = upload_common::dead_code(run)?;
+    let config = dead_code.config().clone();
+    let results = dead_code
+        .open_session()
+        .analyze_dead_code_with_artifacts(false, false)
+        .map(|analysis| analysis.results)
+        .map_err(|err| UploadError::Validation(format!("analysis failed: {err}")))?;
+    Ok(collect_findings(&config, &results))
 }
 
 /// Map the static analysis results into the cloud finding wire shape.
@@ -632,5 +640,68 @@ mod tests {
             crate::coverage::upload_common::test_run(project.path())
         });
         assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    /// The files of the findings that a parsed command line uploads.
+    fn finding_files(root: &Path, global_flags: &[&str]) -> Vec<String> {
+        use clap::Parser as _;
+        let root_arg = root.to_string_lossy().into_owned();
+        let mut argv = vec!["fallow"];
+        argv.extend_from_slice(global_flags);
+        argv.extend(["--root", &root_arg, "coverage", "upload-static-findings"]);
+        let cli = crate::cli_args::Cli::try_parse_from(argv).expect("argv parses");
+        let mut inputs =
+            crate::run_inputs::command_run_inputs(&cli, fallow_config::EnvSnapshot::none())
+                .expect("the command loads a config");
+        inputs.threads = Some(fallow_types::sourced::Given {
+            value: 1,
+            origin: fallow_types::sourced::Origin::Flag("--threads"),
+        });
+        let run = fallow_engine::resolved_run::resolve_run(&inputs).expect("run resolves");
+        let mut files: Vec<String> = analyze_findings(&run)
+            .expect("analysis runs")
+            .into_iter()
+            .map(|finding| finding.file_path)
+            .collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// `--production` drops the test file that keeps `src/helper.ts` alive, so
+    /// the upload then reports the helper.
+    #[test]
+    fn production_flag_changes_the_uploaded_findings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let files = [
+            (
+                "package.json",
+                r#"{"name":"inv","main":"src/index.ts","devDependencies":{"vitest":"3.0.0"}}"#,
+            ),
+            ("src/index.ts", "export const main = 1;\n"),
+            (
+                "src/helper.ts",
+                "export function helper() {\n  return 1;\n}\n",
+            ),
+            (
+                "src/helper.test.ts",
+                "import { helper } from './helper';\nhelper();\n",
+            ),
+        ];
+        for (path, content) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(path, content).expect("write fixture file");
+        }
+
+        assert!(
+            !finding_files(root, &[]).contains(&"src/helper.ts".to_owned()),
+            "the test file keeps the helper alive"
+        );
+        assert!(
+            finding_files(root, &["--production"]).contains(&"src/helper.ts".to_owned()),
+            "--production reports the helper"
+        );
     }
 }
